@@ -93,6 +93,12 @@ pub struct GeneralRules {
     /// (0x4DD0C0, gamemd's ReadInteger) without a clamp. Retail sets 1. It
     /// acts only while `[CombatDamage] TerrainDeformation=` is on.
     pub crater_level: i32,
+    /// Phobos `[General] AnimCraterDestroyTiberium=` (`RulesExt::AnimCraterDestroyTiberium`,
+    /// constructor `true`): whether a `Crater=yes` anim calls `CellClass::Reduce_Tiberium`
+    /// from `AnimClass::Middle @ 0x004250E7`. A `Crater.DestroyTiberium=`
+    /// override on the animation's ART section takes precedence. Read through
+    /// `phobos_read`; with Phobos off the stock call always runs.
+    pub anim_crater_destroy_tiberium: bool,
     /// `[AudioVisual]` thresholds copied to the presentation frame-rate
     /// controller by Fill_In_Data6850F5 and the radar movie transitions.
     pub detail: DetailRules,
@@ -770,6 +776,10 @@ pub struct GeneralRules {
     pub chrono_sparkle1: AnimRef,
     /// Wake animation spawned behind ships moving on water (Wake= in [General]).
     pub wake: AnimRef,
+    /// Phobos `[AudioVisual] SmallFire=` fallback for fire anims.
+    pub small_fire: AnimRef,
+    /// Phobos `[AudioVisual] LargeFire=` fallback for Flamer fire anims.
+    pub large_fire: AnimRef,
     /// Phobos `[General] Wake.Grapple=`: the parasite wake used when a type
     /// sets no `Wake.Grapple`; unset means that type's `Wake`.
     pub wake_grapple: Option<String>,
@@ -2484,6 +2494,7 @@ impl Default for GeneralRules {
             vein_attack: None,
             radar_combat_flash_time: 21,
             crater_level: 4,
+            anim_crater_destroy_tiberium: true,
             detail: DetailRules::default(),
             pose_dir: 0,
             pose_dir_production_override: None,
@@ -2660,6 +2671,12 @@ impl Default for GeneralRules {
                 name: String::new(),
             },
             wake: AnimRef {
+                name: String::new(),
+            },
+            small_fire: AnimRef {
+                name: String::new(),
+            },
+            large_fire: AnimRef {
                 name: String::new(),
             },
             wake_grapple: None,
@@ -4425,6 +4442,8 @@ impl GeneralRules {
             warp_away: defaults.warp_away.clone(),
             chrono_sparkle1: defaults.chrono_sparkle1.clone(),
             wake: defaults.wake.clone(),
+            small_fire: defaults.small_fire.clone(),
+            large_fire: defaults.large_fire.clone(),
             wake_grapple: phobos_read(|| {
                 general.read_phobos_nullable_with(
                     "Wake.Grapple",
@@ -4625,6 +4644,12 @@ impl GeneralRules {
             repair_percent: general.read_double("RepairPercent", defaults.repair_percent),
             fix_repair_step_cost: phobos_read(|| {
                 general.read_bool("FixRepairStepCost", defaults.fix_repair_step_cost)
+            }),
+            anim_crater_destroy_tiberium: phobos_read(|| {
+                general.read_bool(
+                    "AnimCraterDestroyTiberium",
+                    defaults.anim_crater_destroy_tiberium,
+                )
             }),
             bunker_state_update_delay: phobos_read(|| {
                 general

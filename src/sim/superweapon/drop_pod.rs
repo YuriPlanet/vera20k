@@ -89,7 +89,6 @@ use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -612,7 +611,6 @@ fn spawn_drop_pod_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -638,7 +636,6 @@ fn spawn_drop_pod_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -773,7 +770,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -856,7 +852,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.houses,
                 &mut self.map,
                 &mut self.dirty_cells,
@@ -914,7 +909,6 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.houses,
             &self.effect_anims,
             &mut self.map,
@@ -952,7 +946,6 @@ fn fly_drop_pod<'r>(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -1033,7 +1026,6 @@ fn fly_drop_pod<'r>(
                 lifecycle_test_events,
                 sounds,
                 projectiles,
-                waves,
                 &mut map.resolved_terrain,
                 &map.shared_cell_dummy,
                 &mut map.overlay_grid,
@@ -1217,7 +1209,6 @@ fn drop_pod_explosion(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &mut Houses,
     effect_anims: &EffectAnims,
     map: &mut WorldMap,
@@ -1255,7 +1246,6 @@ fn drop_pod_explosion(
             lifecycle_test_events,
             sounds,
             projectiles,
-            waves,
             houses,
             effect_anims,
             &mut map.resolved_terrain,
@@ -1332,7 +1322,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,
@@ -1360,7 +1349,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &mut self.map.resolved_terrain,
                 &self.map.shared_cell_dummy,
                 &mut self.map.overlay_grid,

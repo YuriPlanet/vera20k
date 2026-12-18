@@ -164,6 +164,7 @@ lang: zh-CN
 - [自定义掀翻幅度](phobos-rocker-amplitude.md)（每个弹头的 `Rocker.AmplitudeMultiplier` 和 `Rocker.AmplitudeOverride`）
 - [磁电拖拽弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)（每个弹头的九个可空 `Jumpjet*` 键，由磁电坦克类 Jumpjet 拖拽应用）
 - [自定义寄生与乌贼缠绕](phobos-parasite-grapple.md)（全局和按弹头的 `Parasite.GrappleAnim`、`Parasite.ParticleSystem`、`Parasite.DisableParticleSystem` 与 `Parasite.CullingTarget`）
+- [Temporal 伤害与 Psychedelic 叠加](phobos-temporal-psychedelic.md)（全局和按弹头的 `Temporal.ApplyVersus`、`Temporal.ApplyMultiplier`、`Damage.Deployed` 与 `Psychedelic.StackingMode`）
 - [Airstrike flare](phobos-airstrike-flare.md)（每个 TechnoType `LaserTargetColor` 和 `AirstrikeLineColor`，以及线深度修复）
 - [AttachEffect](phobos-attach-effect.md)（`[AttachEffectTypes]`目录、弹头和TechnoType附加列表、统计乘数、色调、丢弃条件、过期/复仇/反射武器和武器侧门）
 - [Critical hits](phobos-critical-hit.md)（每个弹头`Crit.*`机会，额外伤害，第二弹头和动画，`ImmuneToCrit`，等级能力）
@@ -183,6 +184,15 @@ lang: zh-CN
 - [弹头闪光规则与战斗光照](phobos-warhead-combat-light.md)（`[AudioVisual]` 与按弹头的 `CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`，以及 `CombatLightChance` 和 `CLIsBlack`）
 - [自定义电弧](phobos-electric-bolt.md)（`Bolt.Disable1/2/3`、`Bolt.Arcs`、`Bolt.Duration`、`Bolt.FollowFLH`，以及全局和按武器的 `EBoltZAdjust`/`EBoltZAdjust.ClampInitialDepthForBuilding`）
 - [FireOnce 重置序列、充能炮塔间隔与飞机踢出乘客](phobos-fireonce-charge-kick.md)（`FireOnce.ResetSequence`、`ChargeTurret.Delays`、`KickOutPassengers` 与 `[General] AircraftWeapon.KickOutPassengers`）
+- [被心控单位的自动攻击延迟](phobos-mind-control-threat-delay.md)（`[General]` 与按弹头的 `MindControl.ThreatDelay`）
+- [Nonprovocative 弹头](phobos-nonprovocative-warheads.md)（`[Warhead] Nonprovocative`）
+- [对友军施加狂暴](phobos-allow-berzerk-on-allies.md)（`[CombatDamage] AllowBerzerkOnAllies`）
+- [火焰子动画与碎片水面撞击行为](phobos-anim-fire-and-water.md)（`Scorch=`/`Flamer=` 的 `SmallFire*`/`LargeFire*`、`FireAnimDisallowedLandTypes`、`ConstrainFireAnimsToCellSpots`、`AttachFireAnimsToParent`，以及 `ExplodeOnWater`、`Warhead.Detonate`、`WakeAnim`、`SplashAnims*` 与 `ExtraShadow`）
+- [动画武器、伤害与附着](phobos-animation-weapon-attach.md)（`Animation.Weapon=`、Phobos `Damage.*` 键、`AttachedAnimPosition=` 与 `Layer.UseObjectLayer=`）
+- [弹坑矿石销毁与动画独立声音](phobos-anim-crater-sound.md)（`[General] AnimCraterDestroyTiberium`、按动画覆盖的 `Crater.DestroyTiberium` 与 `DetachedReport`）
+- [动画色盘与光照增强](phobos-anim-palette.md)（`AltPalette` 所属方/默认配色、`NO_REMAP` 与迷雾层级、格子抽屉判定优先于 `AltPalette`、`AltPalette.ApplyLighting=`、`[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`、建筑槽与 `TheaterPalette=`）
+- [Tiled 动画间距与对齐](phobos-tiled-anim.md)（`Tiled.Interval=`、`Tiled.AlignToCenter=` 与 Tiled `CustomPalette=` 色盘钩子）
+- [隐形附着动画透明度与关键帧](phobos-cloaked-translucency.md)（`Translucency.Cloaked=`、`Translucency`/`Translucency.Cloaked` 关键帧、`Absolute=` 延迟解析、建筑槽帧与插值）
 
 <a id="reference-only"></a>
 ## 仅供参考

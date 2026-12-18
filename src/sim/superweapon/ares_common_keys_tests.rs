@@ -109,8 +109,12 @@ fn ares_timer_visibility_treats_live_watch_and_replay_observers_as_observers() {
     };
 
     // Following an enemy player hides team-only timers.
-    sim.houses.get_mut(&enemy).unwrap().set_is_human_for_test(true);
-    sim.session.set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+    sim.houses
+        .get_mut(&enemy)
+        .unwrap()
+        .set_is_human_for_test(true);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
     sim.session.set_current_house_for_test(Some(enemy));
     sim.install_watcher();
     assert_eq!(seen(&sim), [false, true, false]);

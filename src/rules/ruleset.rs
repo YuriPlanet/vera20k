@@ -952,6 +952,14 @@ pub struct RuleSet {
     /// house-color producer (loading-bar backing, lobby swatch, map `Color=`,
     /// skirmish slot priority).
     pub color_schemes: Vec<crate::rules::color_scheme::ColorSchemeEntry>,
+    /// Phobos `[AudioVisual] AnimRemapDefaultColorScheme=` resolved against
+    /// `color_schemes` (case-insensitive; unknown, empty and blank names fall
+    /// back to entry 0, the first `[Colors]` entry). Used by AltPalette
+    /// animations without an owning house.
+    pub anim_remap_default_color_scheme: crate::rules::house_colors::HouseColorIndex,
+    /// Phobos `[AudioVisual] AnimRemapUseInvokerFallback=` (default false):
+    /// allows an ownerless AltPalette animation to use its invoker's house.
+    pub anim_remap_use_invoker_fallback: bool,
     /// The warm colours enemies draw in under VERA's team-colour view
     /// (Alt+T), team A first, taken from the colours a lobby already offers
     /// ([`crate::rules::team_colors`]). Empty when the rules list no warm
@@ -1076,6 +1084,11 @@ pub struct RuleSet {
     /// keys (`auto` setting and no `[General] Kratos=`), decided in
     /// `from_processed_rules`; `install_art_data` may turn `kratos` on.
     kratos_auto_from_art: bool,
+    /// Kratos DamageText's global `[AudioVisual] DamageText.Hidden` kill
+    /// switch, including the `DamageText.0.` layer its `Awake` reads.
+    kratos_damage_text_disabled: bool,
+    /// Kratos DamageText config for a synthetic warhead with no section.
+    kratos_damage_text_default: crate::rules::kratos_damage_text::DamageTextData,
     /// Whether NPatch plays in this game, decided once from the reads its
     /// processed rules and projection made by `rules::npatch_switch`. Read
     /// through [`Self::npatch`]. Individual NPatch keys may turn this on so
@@ -1204,7 +1217,7 @@ pub struct RuleSet {
     /// Kratos `[CombatDamage] AllowAIAttackFriendlies=`.
     pub kratos_ai_attack_friendlies:
         crate::rules::kratos_ai_attack_friendlies::KratosAiAttackFriendlies,
-/// Kratos debris and water-landing switches.
+    /// Kratos debris and water-landing switches.
     pub kratos_debris: crate::rules::kratos_debris::KratosDebrisRules,
     /// Kratos `[CombatDamage] AllowUnitAsBaseNormal=`,
     /// `AllowJumpjetAsBaseNormal=` and `AllowStandAsBaseNormal=`.

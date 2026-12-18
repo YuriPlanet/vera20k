@@ -98,6 +98,11 @@ impl Houses {
             house.configure_spatial_threat_grid(grid);
         }
     }
+
+    #[inline]
+    pub(crate) fn cell_grid(&self) -> crate::map::cell_index::CellGrid {
+        self.cell_grid
+    }
     /// Append a constructed House to the array under its own name.
     ///
     /// Panics when a House of that name is already registered: scenario
@@ -185,17 +190,16 @@ impl Houses {
         self.order.iter().map(|name| &self.states[name])
     }
 
-    /// A copy for the presentation world, which no simulation writes: the
-    /// House bodies clone on the worker pool, one House an item, and the
-    /// registration order and grid clone beside them. Every key keeps its
-    /// body, so lookups and [`Self::order`] answer as the source did.
-    pub(crate) fn presentation_copy(&self) -> Self {
-        let keys: Vec<_> = self.states.keys().copied().collect();
-        let bodies: Vec<_> = self.states.values().collect();
-        let cloned = crate::sim::parallel::map(&bodies, |house| (**house).clone());
+    /// Capture each house in isolation, preserving both the pass stamp
+    /// and the cached human control flags.
+    pub(crate) fn presentation_copy(&mut self) -> Self {
+        let mut entries: Vec<_> = self.states.iter_mut().collect();
+        let states = crate::sim::parallel::map_mut(&mut entries, |(key, house)| {
+            (**key, house.presentation_copy())
+        });
         Self {
             cell_grid: self.cell_grid,
-            states: keys.into_iter().zip(cloned).collect(),
+            states: states.into_iter().collect(),
             order: self.order.clone(),
             module_seats: self.module_seats.clone(),
             bot_seats: self.bot_seats.clone(),

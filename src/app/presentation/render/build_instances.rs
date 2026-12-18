@@ -37,6 +37,8 @@ mod build_area_lines;
 mod ferry_lines;
 #[path = "guard_zone_lines.rs"]
 mod guard_zone_lines;
+#[path = "kratos_building_range.rs"]
+mod kratos_building_range;
 #[path = "planning_lines.rs"]
 mod planning_lines;
 use crate::app::strings::Strings;
@@ -113,13 +115,20 @@ pub(super) struct UiInstances {
     pub software_cursor: Vec<SpriteInstance>,
     /// The frame `software_cursor` was built from, whose texture draws it.
     pub software_cursor_draw: Option<crate::app::presentation::ui_overlays::SoftwareCursorDraw>,
-    pub drag: Vec<SpriteInstance>,
+    pub drag: Option<[SpriteInstance; 4]>,
     /// World-surface stores that lie on the ground: drawn before the
     /// buildings and objects, which cover them. The VERA formation line's
     /// dots, then the ferry's circles.
     pub ground_marks: Vec<SpriteInstance>,
     pub ground_strokes: Vec<SurfaceStroke>,
     pub placement: Vec<SpriteInstance>,
+    /// Kratos `BuildingRange.Mode=LINE|CELL` strokes, drawn after the PLACE
+    /// cells and before the Phobos placement ghost.
+    pub building_range_lines: Vec<SurfaceStroke>,
+    /// Kratos `BuildingRange.Mode=SHP` centered sprites.
+    pub building_range_shapes: Vec<SpriteInstance>,
+    /// SHP file name for `building_range_shapes`, used to bind its atlas.
+    pub building_range_shape: Option<String>,
     /// Phobos placement preview artwork, drawn after the PLACE cells when
     /// Phobos plays.
     pub placement_ghost: Vec<SpriteInstance>,
@@ -223,7 +232,11 @@ fn convenience_info_lines_admitted(
 /// The SHP visitor, as the unit visitor draws a Carryall's SHP cargo with it.
 fn shp_cargo<'a, V>(shp: &'a mut Option<V>) -> Option<&'a mut instances::ShpVisit<'a>>
 where
-    V: FnMut(instances::ShpDraw<'_>, &crate::app::presentation::frame::ObjectRecord) + 'a,
+    V: FnMut(
+            &mut crate::app::renderer_state::UnitFrameCaches,
+            instances::ShpDraw<'_>,
+            &crate::app::presentation::frame::ObjectRecord,
+        ) + 'a,
 {
     shp.as_mut()
         .map(|visit| visit as &mut instances::ShpVisit<'a>)
@@ -232,7 +245,7 @@ where
 pub(super) fn build_world_instances(
     platform: &PlatformState,
     config: &crate::app::config::Config,
-    renderer: &RendererState,
+    renderer: &mut RendererState,
     diag: &DiagnosticsState,
     screen: &GameScreen,
     match_state: &mut PresentationMatchMut<'_>,
@@ -376,12 +389,7 @@ pub(super) fn build_world_instances(
     #[cfg(feature = "perf")]
     let before_objects = planned_objects.iter().len();
     let objects_started = Instant::now();
-    {
-        let images = match_state.match_presentation.voxel_images();
-        let mut poses = renderer.unit_frame.poses().borrow_mut();
-        poses.release_dropped(images.generation(), || images.stale_pages().collect());
-        poses.begin_frame();
-    }
+    renderer.unit_frame.begin_poses();
     // Every voxel render shares the renderer's buffers and the UseBuffer
     // latch (`crate::render::voxel_image_cache`), so the objects draw in
     // the order Tactical draws them: the Display members, layer by layer
@@ -410,6 +418,7 @@ pub(super) fn build_world_instances(
             local_owner.as_deref(),
         );
         let mut units = instances::unit_visitor(
+            frame,
             platform,
             renderer,
             screen,
@@ -456,6 +465,7 @@ pub(super) fn build_world_instances(
             shp_inputs.as_ref().map(|input| input.building_viewport),
         );
         use crate::app::presentation::display_members::ObjectKind;
+        let caches = &mut renderer.unit_frame;
         for member in frame
             .display_members(&runtime.simulation)
             .objects(Some(window))
@@ -474,10 +484,10 @@ pub(super) fn build_world_instances(
                                 let mut scratch =
                                     super::draw_plan_lowering::PlannedObjects::default();
                                 if let Some(visit) = units.as_mut() {
-                                    visit(&mut scratch, entity, band, shp_cargo(&mut shp));
+                                    visit(caches, &mut scratch, entity, band, shp_cargo(&mut shp));
                                 }
                                 if let Some(visit) = shp.as_mut() {
-                                    visit(instances::ShpDraw::Member(&mut scratch), entity);
+                                    visit(caches, instances::ShpDraw::Member(&mut scratch), entity);
                                 }
                                 scratch.is_empty()
                             });
@@ -491,13 +501,13 @@ pub(super) fn build_world_instances(
                 }
                 ObjectKind::Debris => {
                     if let Some(visit) = debris.as_mut() {
-                        visit(objects, member.id);
+                        visit(caches, objects, member.id);
                     }
                     continue;
                 }
                 ObjectKind::Bullet => {
                     if let Some(visit) = bullets.as_mut() {
-                        visit(objects, member.id);
+                        visit(caches, objects, member.id);
                     }
                     continue;
                 }
@@ -510,21 +520,21 @@ pub(super) fn build_world_instances(
             };
             // A Carryall's SHP cargo draws inside the Carryall's draw.
             if let Some(visit) = units.as_mut() {
-                visit(objects, entity, band, shp_cargo(&mut shp));
+                visit(caches, objects, entity, band, shp_cargo(&mut shp));
             }
             if let Some(visit) = shp.as_mut() {
-                visit(instances::ShpDraw::Member(objects), entity);
+                visit(caches, instances::ShpDraw::Member(objects), entity);
             }
         }
     }
     #[cfg(feature = "perf")]
     let object_plans = planned_objects.iter().len().saturating_sub(before_objects);
     let objects_span = objects_started.elapsed();
-    let mut particle_draws = crate::app::diagnostics::state::diagnostic_presentation_ms(
+    let diagnostic_ms = crate::app::diagnostics::state::diagnostic_presentation_ms(
         diag,
         match_state.sim_runtime.committed_tick(),
-    )
-    .map(|_| Vec::new());
+    );
+    let mut particle_draws = diagnostic_ms.map(|_| Vec::new());
     let display_inputs = match_state
         .sim_runtime
         .presentation()
@@ -567,11 +577,7 @@ pub(super) fn build_world_instances(
                 hidden_super_anims: presentation.super_timers().hidden_super_anims(),
                 show_hidden: presentation.in_game_options().show_hidden,
                 local_owner,
-                observe_particles: crate::app::diagnostics::state::diagnostic_presentation_ms(
-                    diag,
-                    match_state.sim_runtime.committed_tick(),
-                )
-                .is_some(),
+                observe_particles: diagnostic_ms.is_some(),
             }
         });
     #[cfg(feature = "perf")]
@@ -1107,23 +1113,7 @@ pub(super) fn build_world_instances(
         }
     }
 
-    // PixelFX water/ore sparkles — per-frame 1-pixel cell dots. The draw
-    // steps the cells beside the world it reads, then hands them back.
-    let mut pixel_fx = match_state
-        .match_presentation
-        .effects_mut()
-        .take_pixel_fx();
-    let cell_sparkles: Vec<SpriteInstance> = build_pixel_fx_sparkle_instances(
-        match_state.as_view(),
-        crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
-        &mut pixel_fx,
-        sw,
-        sh,
-    );
-    match_state
-        .match_presentation
-        .effects_mut()
-        .return_pixel_fx(pixel_fx);
+    let cell_sparkles = build_pixel_fx_sparkle_instances(match_state, diagnostic_ms, [sw, sh]);
 
     // One-time first-frame statistics.
     static LOGGED: std::sync::Once = std::sync::Once::new();
@@ -1205,88 +1195,59 @@ pub(super) fn build_world_instances(
     }
 }
 
-/// Build PixelFX sparkle instances by calling into the dedicated render module.
-/// Assembles the SparkleInput from the match, steps `cells` and returns the
-/// Vec. The module itself gates on the extra_animations toggle; the wrapper
-/// short-circuits when required sim/render state is missing (no map loaded).
-fn pixel_fx_enabled_for_detail_level(detail_level: u32) -> bool {
-    // Retail provenance: `DrawPixelFXSparkles @ 0x006D7840` tests
-    // `g_ExtraAnimationsEnabled @ 0x00A8EB78` for nonzero. The write/read
-    // owners bind that global to `OptionsClass::DetailLevel +0x18` in
-    // `OptionsClass__ApplyFromInGameDialog @ 0x004E1DE0` and
-    // `OptionsClass__ReadFromINI @ 0x005FA620`.
-    detail_level != 0
-}
-
 fn build_pixel_fx_sparkle_instances(
-    match_state: PresentationMatch<'_>,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    cells: &mut crate::render::pixel_fx_sparkles::PixelFxCells,
-    sw: f32,
-    sh: f32,
+    state: &mut PresentationMatchMut<'_>,
+    diagnostic_ms: Option<u64>,
+    viewport: [f32; 2],
 ) -> Vec<SpriteInstance> {
-    use crate::render::pixel_fx_sparkles::{SparkleInput, build_sparkle_instances};
-
-    // F10 cone entry: read-only assembly consumes the runtime through the
-    // view; fields without getters use the escape hatch until their cone.
-    let Some(view) = match_state.sim_view() else {
+    let Some(runtime) = state.sim_runtime.runtime() else {
         return Vec::new();
     };
-    let sim = view.simulation();
-    let Some(resolved) = match_state.terrain_template() else {
-        return Vec::new();
-    };
-    let Some(overlay_registry) = overlay_registry else {
-        return Vec::new();
-    };
-    let Some(overlays) = sim.overlay_grid() else {
-        return Vec::new();
-    };
-    let Some(map_size) = sim.map_size_diamond() else {
+    let sim = &runtime.simulation;
+    let (Some(resolved_terrain), Some(overlays), Some(map_size)) = (
+        runtime.resources.terrain_template.as_ref(),
+        sim.overlay_grid(),
+        sim.map_size_diamond(),
+    ) else {
         return Vec::new();
     };
 
-    // gamemd-derived: the `DAT_00A8EB78 != 0` PixelFX gate is the process
-    // `[Options] DetailLevel` field (`OptionsClass + 0x18`). The in-game state
-    // reflects the retained detail level, including changes made during play.
-    // `DrawPixelFXSparkles @ 0x006D7840` first asks `Game__GetMinFrameRate
-    // @ 0x0055AF60` (`0x006D7847`, the latch Anim and LaserDraw share) and
-    // draws nothing while the published rate is below it (`0x006D784C`).
-    let frame_rate_holds = {
-        let mut detail = match_state.match_presentation.detail_mut();
-        let minimum = detail.minimum_frame_rate();
-        minimum <= detail.frame_rate()
+    // Query the shared threshold before the detail option. A skipped pass
+    // leaves the sparkle clock and random stream unchanged.
+    let rate_holds = {
+        let mut detail = state.match_presentation.detail_mut();
+        detail.minimum_frame_rate() <= detail.frame_rate()
     };
-    let enable_extra_animations = frame_rate_holds
-        && pixel_fx_enabled_for_detail_level(
-            match_state.match_presentation.in_game_options().detail_level,
-        );
+    if !rate_holds || state.match_presentation.in_game_options().detail_level == 0 {
+        return Vec::new();
+    }
 
-    let local_owner_name = crate::app::input::commands::preferred_local_owner_name(match_state.sim_runtime);
-    let local_owner_id = match (match_state.sandbox_full_visibility(), &local_owner_name) {
-        (false, Some(owner)) => sim.interner().get(owner),
-        _ => None,
+    let sandbox_full_visibility = state.sandbox_full_visibility();
+    let local_owner_id = if sandbox_full_visibility {
+        None
+    } else {
+        crate::app::input::commands::preferred_local_owner_name(state.sim_runtime)
+            .and_then(|owner| sim.interner().get(&owner))
     };
-
-    let input = SparkleInput {
-        wall_ms: crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
-        enable_extra_animations,
+    let input = crate::render::pixel_fx_sparkles::SparkleInput {
+        now_ms: diagnostic_ms.unwrap_or_else(crate::app::match_runtime::frame_pacer::wall_clock_ms)
+            as u32,
         local_owner_id,
-        sandbox_full_visibility: match_state.sandbox_full_visibility(),
-        resolved_terrain: resolved,
+        sandbox_full_visibility,
+        resolved_terrain,
         overlays,
-        overlay_registry,
+        overlay_registry: runtime.resources.rules.overlay_registry(),
         occupancy: sim.occupancy(),
         fog: sim.fog(),
-        camera_x: match_state.input.camera_x(),
-        camera_y: match_state.input.camera_y(),
-        viewport_w: sw,
-        viewport_h: sh,
+        camera: [state.input.camera_x(), state.input.camera_y()],
+        viewport,
         map_size,
-        white_uv_origin: [0.0, 0.0],
-        white_uv_size: [1.0, 1.0],
     };
-    build_sparkle_instances(&input, cells)
+    state
+        .match_presentation
+        .effects_mut()
+        .pixel_fx_mut()
+        .draw(&input)
 }
 
 /// Build static smudge decal instances for the current frame.
@@ -1577,14 +1538,18 @@ pub(super) fn build_ui_instances(
         settings,
         cursor,
     );
-    let drag = match match_state.match_presentation.atlases().selection_overlay() {
-        Some(o) => o.build_drag_rect_from(
-            match_state.input.selection_state().drag_rect(),
-            match_state.input.camera_x(),
-            match_state.input.camera_y(),
-        ),
-        None => Vec::new(),
-    };
+    let drag = match_state
+        .match_presentation
+        .atlases()
+        .selection_overlay()
+        .and(match_state.input.selection_state().drag_rect())
+        .map(|rect| {
+            crate::render::selection_overlay::SelectionOverlay::drag_edges(
+                rect,
+                match_state.input.camera_x(),
+                match_state.input.camera_y(),
+            )
+        });
     // VERA formation line: its dots, in world pixels, in the Move action
     // line's colour from the palette those lines read. They lie on the
     // ground, with the ferry's circles.
@@ -1607,6 +1572,7 @@ pub(super) fn build_ui_instances(
         shell_rules,
         match_state.sim_runtime.rules(),
     );
+    let view = tactical_world_view(platform, renderer, screen, match_state.as_view(), settings);
     let placement_preview = build_placement_preview(
         platform,
         renderer,
@@ -1618,10 +1584,10 @@ pub(super) fn build_ui_instances(
         process_assets,
         settings,
         config.high_terrain_building_lift(),
+        view,
     );
 
     let input = &*match_state.input;
-    let view = tactical_world_view(platform, renderer, screen, match_state.as_view(), settings);
     // The drained action stores go onto the same logical surface as the
     // interleaved designation beams (`prepare_surface_lines`). At zoom <= 1
     // the surface uses zero subpixel shift and drained action stores keep the
@@ -1761,6 +1727,9 @@ pub(super) fn build_ui_instances(
         ground_marks,
         ground_strokes,
         placement: placement_preview.cells,
+        building_range_lines: placement_preview.range_lines,
+        building_range_shapes: placement_preview.range_shapes,
+        building_range_shape: placement_preview.range_shape,
         placement_ghost: placement_preview.ghost,
         target_line,
         target_line_animated,
@@ -1879,6 +1848,9 @@ fn build_beacon_instances(match_state: PresentationMatch<'_>) -> Vec<Vec<SpriteI
 struct PlacementPreviewInstances {
     cells: Vec<SpriteInstance>,
     ghost: Vec<SpriteInstance>,
+    range_lines: Vec<SurfaceStroke>,
+    range_shapes: Vec<SpriteInstance>,
+    range_shape: Option<String>,
 }
 
 /// The current and pending PLACE cells. Tactical6D5030 suppresses the
@@ -1897,10 +1869,14 @@ fn build_placement_preview(
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
     high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+    view: crate::app::presentation::target_lines::TacticalViewport,
 ) -> PlacementPreviewInstances {
     let mut out = PlacementPreviewInstances {
         cells: Vec::new(),
         ghost: Vec::new(),
+        range_lines: Vec::new(),
+        range_shapes: Vec::new(),
+        range_shape: None,
     };
     let current = input.building_placement_preview();
     let cursor_in = crate::app::input::camera::cursor_over_battlefield(
@@ -1932,6 +1908,67 @@ fn build_placement_preview(
     // The ghost (`0x6D528A`) follows the current grid, inside the same
     // tactical-rect gate.
     if let Some(preview) = current.filter(|_| cursor_in) {
+        // Kratos `0x6D5116`: between the stock PLACE cells and Phobos' ghost.
+        if let Some(rules) = rules.filter(|rules| rules.kratos())
+            && let Some(type_id) = input.armed_building_type()
+            && let Some(object) = rules.object(type_id)
+        {
+            let data = object.kratos_building_range();
+            if data.mode != crate::rules::kratos_building_range::BuildingRangeMode::None {
+                let terrain = sim_runtime
+                    .presentation()
+                    .map(|rt| &rt.simulation)
+                    .and_then(|sim| sim.resolved_terrain());
+                match data.mode {
+                    crate::rules::kratos_building_range::BuildingRangeMode::Line
+                    | crate::rules::kratos_building_range::BuildingRangeMode::Cell => {
+                        out.range_lines = kratos_building_range::build_strokes(
+                            preview,
+                            object.adjacent,
+                            data,
+                            terrain,
+                            view,
+                        );
+                    }
+                    crate::rules::kratos_building_range::BuildingRangeMode::Shp => {
+                        if let Some(name) = data.effective_shp_file() {
+                            let draws = kratos_building_range::shp_draws(
+                                preview,
+                                object.adjacent,
+                                data,
+                                terrain,
+                                view,
+                            );
+                            if !draws.is_empty()
+                                && let Some(strip) = match_presentation
+                                    .atlases()
+                                    .selection_overlay()
+                                    .and_then(|overlay| overlay.building_range_shape(name))
+                            {
+                                let shapes: Vec<_> = draws
+                                    .into_iter()
+                                    .filter_map(|draw| {
+                                        let frame = usize::try_from(draw.frame).ok()?;
+                                        let mut instance =
+                                            strip.instance(frame, draw.point, 0.0)?;
+                                        instance.palette_light =
+                                            crate::render::palette_light::PaletteLight::plain(
+                                                53, 1000,
+                                            );
+                                        Some(instance)
+                                    })
+                                    .collect();
+                                if !shapes.is_empty() {
+                                    out.range_shapes = shapes;
+                                    out.range_shape = Some(name.to_owned());
+                                }
+                            }
+                        }
+                    }
+                    crate::rules::kratos_building_range::BuildingRangeMode::None => {}
+                }
+            }
+        }
         out.ghost = build_placement_ghost(
             renderer,
             sim_runtime,

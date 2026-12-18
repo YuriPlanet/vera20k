@@ -361,23 +361,23 @@ pub fn render_game<S>(
         .match_presentation
         .frame(state.match_state.sim_runtime)
         .is_some_and(|frame| {
-        let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
-            entity.category() == crate::map::entities::EntityCategory::Structure
-                && entity.selection.is_selected()
-        };
-        let found = cursor_targets
-            .selected
-            .iter()
-            .any(|&id| frame.object(id).is_some_and(selected_structure));
-        // A pending selection lists input's order before the frame has
-        // selected it, so only a committed one must agree with the records.
-        debug_assert!(
-            state.match_state.input.selection_order_pending()
-                || found == frame.objects().any(selected_structure),
-            "a selected building is missing from the selection"
-        );
-        found
-    });
+            let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
+                entity.category() == crate::map::entities::EntityCategory::Structure
+                    && entity.selected
+            };
+            let found = cursor_targets
+                .selected
+                .iter()
+                .any(|&id| frame.object(id).is_some_and(selected_structure));
+            // A pending selection lists input's order before the frame has
+            // selected it, so only a committed one must agree with the records.
+            debug_assert!(
+                state.match_state.input.selection_order_pending()
+                    || found == frame.objects().any(selected_structure),
+                "a selected building is missing from the selection"
+            );
+            found
+        });
     // FileSystem52BE61..52BFCE's PALETTE.PAL plain N53 Convert is shared
     // by Bolt, action lines, and the selected Building's 15/12 bracket colors.
     state
@@ -482,9 +482,9 @@ pub fn render_game<S>(
     // The skip table the bodies just built name, before any of this picture's
     // command buffers (`PassSubmission` submits inside the draw passes).
     state
-        .match_state
-        .match_presentation
-        .zshape_skips_mut()
+        .renderer
+        .unit_frame
+        .zshape_skips()
         .upload(&state.renderer.batch_renderer, state.renderer.gpu.queue());
     for layer in &mut world.object_layers {
         object_extras::defer_health_to_frame(layer, world_camera.camera_pos, z);
@@ -626,6 +626,32 @@ pub fn render_game<S>(
         for _ in 0..steps {
             credits.step();
         }
+    }
+    // Kratos `PrintRollingText` runs in `GScreenClass_Render_Late` (`0x4F4583`)
+    // on every rendered frame, independent of the tactical composite skipped
+    // by the chrono screen's `0x4F4480` interception. Lifetime still follows
+    // the native frame clock; rolling and visibility checks run once per draw.
+    if let Some(rt) = state.match_state.sim_runtime.runtime() {
+        let damage_frame =
+            crate::app::presentation::kratos_damage_text::last_completed_native_frame(
+                rt.simulation.session().binary_frame(),
+            );
+        let sim = rt.simulation.client_world();
+        let camera = [
+            state.match_state.input.camera_x(),
+            state.match_state.input.camera_y(),
+        ];
+        let zoom = state.match_state.input.zoom_level();
+        let (target_width, target_height) =
+            state.renderer.composition_size(state.frontend.screen);
+        let bound = crate::app::presentation::kratos_damage_text::damage_text_bound(
+            target_width,
+            target_height,
+            state.renderer.frame_scale(state.frontend.screen),
+        );
+        state.match_state.match_presentation.damage_text_mut().step(
+            sim, damage_frame, camera, zoom, bound,
+        );
     }
 
     // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
@@ -1077,6 +1103,7 @@ pub fn render_game<S>(
             object_layers: &world.object_layers,
             fogged_objects: &world.fogged_objects,
             building_status_text: &world.building_status_text,
+            building_range_shape: ui.building_range_shape.as_deref(),
             surface_effects,
             tactical_lines,
             persistent_lights,
@@ -1868,6 +1895,36 @@ fn upload_to_gpu(
         ui_camera
     };
 
+    let kratos_damage_text = if map_picture
+        || !crate::app::shell_rules::active_rules(
+            rules_source,
+            state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        )
+        .is_some_and(|rules| rules.kratos())
+    {
+        crate::app::presentation::kratos_damage_text::DamageTextInstances::default()
+    } else {
+        let (target_width, target_height) = state.renderer.composition_size(state.frontend.screen);
+        let bound = crate::app::presentation::kratos_damage_text::damage_text_bound(
+            target_width,
+            target_height,
+            state.renderer.frame_scale(state.frontend.screen),
+        );
+        let presentation = &*state.match_state.match_presentation;
+        presentation.damage_text().build_instances(
+            &state.renderer.bit_font,
+            presentation.atlases().selection_overlay(),
+            [
+                state.match_state.input.camera_x(),
+                state.match_state.input.camera_y(),
+            ],
+            state.match_state.input.zoom_level(),
+            bound,
+            ui_camera,
+        )
+    };
+
     let border = map_area.map_or_else(Vec::new, |area| {
         let view = tactical_world_view(
             state.platform,
@@ -1935,6 +1992,10 @@ fn upload_to_gpu(
     if ares {
         pool.upload("bounty_text", &bounty_text);
     }
+    pool.upload("damage_text", &kratos_damage_text.text);
+    for (name, instances) in &kratos_damage_text.shapes {
+        pool.upload_named(name, instances);
+    }
 
     // UI overlays
     for (house, beacons) in ui.beacons.iter().enumerate() {
@@ -1943,11 +2004,13 @@ fn upload_to_gpu(
     pool.upload("beacon_label_fill", &beacon_label_fill);
     pool.upload("beacon_label_outline", &beacon_label_outline);
     pool.upload("beacon_label_text", &beacon_label_text);
-    pool.upload("drag", &ui.drag);
+    pool.upload("drag", ui.drag.as_slice().as_flattened());
     pool.upload("ground_marks", &ui.ground_marks);
     pool.upload_strokes("ground_strokes", &ui.ground_strokes);
     pool.upload("software_cursor", &software_cursor);
     pool.upload("placement", &ui.placement);
+    pool.upload_strokes("building_range_lines", &ui.building_range_lines);
+    pool.upload("building_range_shapes", &ui.building_range_shapes);
     pool.upload("placement_ghost", &ui.placement_ghost);
     pool.upload_strokes("factory_rally_first", &ui.factory_rally_first);
     pool.upload_strokes("target_lines", &ui.target_line);

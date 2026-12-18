@@ -238,8 +238,7 @@ fn stop_admits_a_live_actor_at_zero_strength() {
             40,
         ),
     );
-    *sim.substrate.entities.health_mut_for_test(42).unwrap() =
-        crate::sim::combat::Health::new(0);
+    *sim.substrate.entities.health_mut_for_test(42).unwrap() = crate::sim::combat::Health::new(0);
     sim.substrate
         .mission_assign_exact(42, MissionId::from_known(MissionType::Harvest), 0)
         .expect("miner");

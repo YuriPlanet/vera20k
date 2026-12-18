@@ -5,6 +5,7 @@ use crate::app::types::{CursorId, HoverTargetKind};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn scene(patch: &str) -> Option<(RuleSet, OverlayTypeRegistry, Simulation, u64, u64)> {
@@ -39,11 +40,8 @@ fn scene(patch: &str) -> Option<(RuleSet, OverlayTypeRegistry, Simulation, u64, 
         let owner = sim.interner().get(name).unwrap();
         sim.fog_mut_for_test().reveal_all_for_owner(owner);
     }
-    sim.entity_mut_for_test(actor)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.entities_mut_for_test()
+        .set_selected_for_test(actor, true);
     Some((rules, overlays, sim, actor, mirage))
 }
 

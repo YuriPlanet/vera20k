@@ -595,7 +595,13 @@ pub(crate) fn bullet_effects(
         } else {
             placement
         };
-        let admission = context.admit(placed_effect_with_z_adjust(type_id, coordinate, z_adjust));
+        let invoker = (rules.phobos() && source_id != crate::sim::combat::RAD_NO_ATTACKER)
+            .then_some(source_id);
+        let mut admitted_effect = placed_effect_with_z_adjust(type_id, coordinate, z_adjust);
+        // Phobos `BulletClass_Logics_DamageAnimSelected` (`0x469C46`):
+        // `SetInvoker(pOwner)` with the bullet's firing Techno.
+        admitted_effect.invoker = invoker;
+        let admission = context.admit(admitted_effect);
         let owner_house = anim_owner_house(
             &*context.interner,
             &mut *context.rng,
@@ -608,6 +614,7 @@ pub(crate) fn bullet_effects(
         context.apply_anim_owner_house(type_id, admission.anim, owner_house);
         let mut effect = placed_effect_with_z_adjust(type_id, coordinate, z_adjust);
         effect.owner_house = owner_house;
+        effect.invoker = invoker;
         effects.push(effect);
     }
     effects
@@ -637,6 +644,7 @@ pub(crate) fn placed_effect_with_z_adjust(
         world_z,
         z_adjust,
         owner_house: None,
+        invoker: None,
         kratos_creator: None,
         death: None,
     }
@@ -1215,7 +1223,6 @@ mod phobos_enhancement_tests {
             sounds: &mut world.sound_events,
             projectiles: &mut world.projectiles,
             warhead_anim_runtime: &mut world.warhead_anim_runtime,
-            waves: &mut world.waves,
             houses: &mut world.houses,
             effect_anims: &world.effect_anims,
             resolved_terrain: &mut world.map.resolved_terrain,
@@ -1250,7 +1257,7 @@ mod phobos_enhancement_tests {
         )
         .with_installed_weapon(Some(sim.interner.intern("Gun")))
         .with_source_house(sim.interner.get("Russians"));
-        sim.commit_logic_projectile_detonations(
+        sim.commit_projectile_detonations(
             rules,
             None,
             &[crate::sim::projectile::ProjectileDetonation {
@@ -1706,6 +1713,68 @@ mod phobos_enhancement_tests {
         );
     }
 
+    /// Phobos `AnimZAdjust=0` is a set override of the global
+    /// `WarheadAnimZAdjust=` (default -15), carried by every animation the
+    /// bullet creates (CreateAll AnimList and SplashList members).
+    #[test]
+    fn anim_z_adjust_zero_overrides_global_for_bullet_create_all_and_splash() {
+        let rules = animation_rules(
+            "AnimList.CreateAll=yes\nSplashList=C,D\nSplashList.CreateAll=yes\nAnimZAdjust=0\n",
+            "",
+            "Phobos=yes\nWarheadAnimZAdjust=-15",
+        );
+        let mut world = Simulation::with_seed(7);
+        let selected = SelectedAnim {
+            name: world.interner.intern("A"),
+            splashed: false,
+        };
+        let effects = run_effects(
+            &mut world,
+            &rules,
+            selected,
+            ProjectileCoord::new(2_688, 2_688, 0),
+        );
+        assert!(effects.len() >= 2, "CreateAll expands the warhead AnimList");
+        assert!(
+            effects.iter().all(|effect| effect.z_adjust == 0),
+            "explicit AnimZAdjust=0 overrides WarheadAnimZAdjust=-15"
+        );
+
+        let mut splash_world = Simulation::with_seed(7);
+        let splash_selected = SelectedAnim {
+            name: splash_world.interner.intern("C"),
+            splashed: true,
+        };
+        let splash = run_effects(
+            &mut splash_world,
+            &rules,
+            splash_selected,
+            ProjectileCoord::new(2_688, 2_688, 0),
+        );
+        assert!(splash.len() >= 2, "CreateAll expands the SplashList");
+        assert!(
+            splash.iter().all(|effect| effect.z_adjust == 0),
+            "SplashList animations keep the explicit zero adjustment"
+        );
+
+        let default = animation_rules_with_audio("", "", "Phobos=yes", "");
+        let mut default_world = Simulation::with_seed(7);
+        let default_selected = SelectedAnim {
+            name: default_world.interner.intern("A"),
+            splashed: false,
+        };
+        let default_effects = run_effects(
+            &mut default_world,
+            &default,
+            default_selected,
+            ProjectileCoord::new(2_688, 2_688, 0),
+        );
+        assert!(
+            default_effects.iter().all(|effect| effect.z_adjust == -15),
+            "the unset global keeps Phobos' constructor default -15"
+        );
+    }
+
     #[test]
     fn global_create_anims_on_zero_damage_fallback_runs_in_selection() {
         let rules = animation_rules("", "", "Phobos=yes\nCreateAnimsOnZeroDamage=yes");
@@ -1725,6 +1794,54 @@ mod phobos_enhancement_tests {
         )
         .expect("[General] CreateAnimsOnZeroDamage=yes admits zero damage");
         assert_eq!(name(&world.interner, selected.name), "A");
+    }
+
+    #[test]
+    fn anim_z_adjust_zero_with_zero_damage_reaches_the_final_anim_object() {
+        let art = IniFile::from_str(
+            "[A]\nRate=100\nZAdjust=7\n[B]\nRate=100\nZAdjust=3\n[G1]\nRate=100\nZAdjust=9\n",
+        );
+        let rules = animated_rules(
+            "AnimZAdjust=0\n",
+            "Phobos=yes\nCreateAnimsOnZeroDamage=yes\nWarheadAnimZAdjust=-15",
+            &art,
+        );
+        let mut world = Simulation::with_seed(7);
+        let selected = select_with_context(
+            &mut world.interner,
+            &mut world.scenario_rng,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.lightning_storm,
+            &rules,
+            rules.warhead("WH").unwrap(),
+            0,
+            0,
+            ProjectileCoord::new(2_688, 2_688, 0),
+            false,
+        )
+        .expect("zero damage selects an AnimList entry with CreateAnimsOnZeroDamage");
+        let effects = run_effects(
+            &mut world,
+            &rules,
+            selected,
+            ProjectileCoord::new(2_688, 2_688, 0),
+        );
+        assert_eq!(effects.len(), 1);
+        assert_eq!(
+            effects[0].z_adjust, 0,
+            "AnimZAdjust=0 overrides WarheadAnimZAdjust=-15 in the effect packet"
+        );
+        let anims: Vec<(String, i32)> = world
+            .anims()
+            .map(|(_, anim)| (name(&world.interner, anim.type_id()), anim.z_adjust()))
+            .collect();
+        assert!(
+            anims
+                .iter()
+                .any(|(type_name, z_adjust)| type_name == "A" && *z_adjust == 7),
+            "the final AnimObject takes the anim art ZAdjust rather than the global -15: {anims:?}"
+        );
     }
 
     fn ship_water_art() -> IniFile {

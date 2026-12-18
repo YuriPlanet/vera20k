@@ -86,7 +86,7 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
         .seldom
         .discovery
         .set_owned_by_current_house_for_test(true);
-    entity.seldom.selection.set_selected_for_test(true);
+    sim.entities_mut_for_test().set_selected_for_test(id, true);
     // The held constructor binds the shield but deliberately skips Unlimbo's
     // Display submission. Establish that drawing prior for this consumer test.
     sim.resubmit_entity_display_for_test(id);
@@ -334,7 +334,7 @@ fn native_self_heal_draw_fault_order() {
             5,
             false,
         );
-        entity.seldom.selection.set_selected_for_test(true);
+        hot.set_selected_for_test(true);
         entity
             .seldom
             .discovery
@@ -634,10 +634,7 @@ fn native_building_status_labels(fixture: &'static str) {
                     y: xyz[1],
                     z: xyz[2],
                 });
-                entity
-                    .seldom
-                    .selection
-                    .set_selected_for_test(actor["selected"].as_bool().unwrap());
+                hot.set_selected_for_test(actor["selected"].as_bool().unwrap());
                 let status = hot.status_mut_for_test();
                 status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
                 status
@@ -1080,10 +1077,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 if let Some(repairing) = actor["repairing"].as_bool() {
                     crate::sim::arena_fixture::install_status_repair(&mut entity, repairing);
                 }
-                entity
-                    .seldom
-                    .selection
-                    .set_selected_for_test(actor["selected"].as_bool().unwrap());
+                hot.set_selected_for_test(actor["selected"].as_bool().unwrap());
                 entity.seldom.discovery.set_owned_by_current_house_for_test(
                     actor["owned_by_current_house"].as_bool().unwrap_or(true),
                 );

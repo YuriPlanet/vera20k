@@ -11,7 +11,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback};
 use crate::sim::combat::TargetKind;
 use crate::sim::projectile::ProjectileCoord;
-use crate::sim::touch_log::{TouchLogs, Touched};
+use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::native_coord::interpolate as interpolate_axes;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, X87Chop53, X87Ordering, X87Value, adjust_for_z_standard,
@@ -184,8 +184,6 @@ pub struct AresWaveTracking {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Wave {
     id: u64,
-    #[serde(skip)]
-    in_logic_vector: bool,
     wave_type: u8,
     owner_id: Option<u64>,
     target_ref: Option<TargetKind>,
@@ -248,11 +246,6 @@ impl Wave {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_in_logic_vector_for_test(&mut self, value: bool) {
-        self.in_logic_vector = value;
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn set_lifetime_for_test(&mut self, value: i32) {
         self.lifetime = value;
     }
@@ -267,19 +260,8 @@ impl Wave {
         self.target_ref = value;
     }
 
-    /// LogicClass membership: RegisterObject sets it (`0x0055BAC6`),
-    /// UnregisterObject clears it (`0x0055BB27`). Only the logic vector's
-    /// owner writes it, and a load rebuilds it from the saved vector.
-    pub(crate) fn mark_logic_membership(&mut self, member: bool) {
-        self.in_logic_vector = member;
-    }
-
     pub const fn id(&self) -> u64 {
         self.id
-    }
-
-    pub const fn in_logic_vector(&self) -> bool {
-        self.in_logic_vector
     }
 
     pub const fn wave_type(&self) -> u8 {
@@ -363,7 +345,6 @@ impl Wave {
     pub const fn new(wave_type: u8, first: ProjectileCoord, second: ProjectileCoord) -> Self {
         Self {
             id: 0,
-            in_logic_vector: false,
             wave_type,
             owner_id: None,
             target_ref: None,
@@ -839,7 +820,7 @@ pub struct WaveStore {
     /// the pointer-expiry listener index. Transient: never saved, compared or
     /// hashed.
     #[serde(skip)]
-    touched: TouchLogs<1>,
+    touched: TouchLog,
 }
 
 impl std::hash::Hash for Wave {
@@ -888,11 +869,6 @@ impl WaveStore {
         self.waves.iter()
     }
 
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&u64, &mut Wave)> {
-        self.touched.note_all();
-        self.waves.iter_mut()
-    }
-
     pub(crate) fn get(&self, id: u64) -> Option<&Wave> {
         self.waves.get(&id)
     }
@@ -914,7 +890,7 @@ impl WaveStore {
 
     /// Take the touch log, leaving it empty.
     pub(crate) fn take_touched(&mut self) -> Touched {
-        self.touched.take(0)
+        self.touched.take()
     }
 
     /// gamemd-derived: `WaveClass::PointerExpired @ 0x0075F610` clears only
@@ -938,7 +914,6 @@ impl WaveStore {
 
     pub fn spawn(&mut self, id: u64, mut wave: Wave) -> u64 {
         wave.id = id;
-        wave.in_logic_vector = false;
         self.touched.note(id, self.waves.len());
         self.waves.insert(id, wave);
         id

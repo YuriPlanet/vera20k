@@ -1066,10 +1066,10 @@ impl App {
                         &state.frontend.chrome,
                         &state.frontend.scores,
                     ) {
-                        Self::leave_shell_dialog(
+                        Self::leave_shell_dialog_then(
                             state,
                             crate::app::frontend::shell_transition::ShellSlideKind::Score,
-                            App::leave_mission_result_screen,
+                            crate::app::shell_driver::ShellExitThen::LeaveMissionResult,
                         );
                     } else {
                         Self::leave_mission_result_screen(state);

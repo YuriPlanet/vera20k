@@ -52,9 +52,12 @@ fn run() -> Result<i32> {
         return Ok(0);
     }
     let mut args = Vec::new();
+    let mut decoder_on_stdin = false;
     let mut input = std::env::args_os().skip(1);
     while let Some(arg) = input.next() {
-        if arg == "--settings-dir" {
+        if arg == vera20k::util::content_crypt::STDIN_FLAG {
+            decoder_on_stdin = true;
+        } else if arg == "--settings-dir" {
             let folder = input
                 .next()
                 .ok_or_else(|| anyhow::anyhow!("--settings-dir needs a folder"))?;
@@ -62,6 +65,13 @@ fn run() -> Result<i32> {
         } else {
             args.push(arg);
         }
+    }
+    // The launcher's content decoder, before anything reads a mod or a map:
+    // the probes below read them too.
+    if decoder_on_stdin {
+        let handoff = vera20k::util::content_crypt::Handoff::read_from(&mut std::io::stdin().lock())
+            .map_err(|error| anyhow::anyhow!("cannot read the content decoder on standard input: {error}"))?;
+        vera20k::app::content_decoder::install(handoff).map_err(anyhow::Error::msg)?;
     }
     // The Windows installer delegates byte-preserving profile updates to the
     // same code the desktop folder picker uses, before the game opens a window.

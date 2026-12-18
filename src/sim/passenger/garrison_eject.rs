@@ -511,7 +511,7 @@ pub(crate) fn kill_building_occupants(
     let Some(building) = sim.substrate.entities.get_mut(building_id) else {
         return;
     };
-    let occupants = &mut building.passenger_role_mut().occupants;
+    let occupants = building.passenger_role_mut().occupants_mut();
     occupants.reset_fire_index();
     let initial_count = occupants.ids().len();
     for index in (0..initial_count).rev() {
@@ -588,7 +588,7 @@ pub(crate) fn kill_building_occupants(
         sim.apply_call_follow_ups(context.rules(), context.effects());
     }
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building.passenger_role_mut().occupants.clear();
+        building.passenger_role_mut().occupants_mut().clear();
     }
     // Ares 3.0 100136C0 (hook 0x458729): an emptied raided building goes back.
     if ares {
@@ -639,7 +639,10 @@ pub(crate) fn sell_building_occupants(
     // SellBuilding457DEB clears CurrentFireIdx before testing Occupants.Count,
     // including CheckAutoSellOrCivilian's red-health call on an empty building.
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building.passenger_role_mut().occupants.reset_fire_index();
+        building
+            .passenger_role_mut()
+            .occupants_mut()
+            .reset_fire_index();
         if building.passenger_role().occupants().is_empty() {
             return 0;
         }
@@ -666,7 +669,7 @@ pub(crate) fn sell_building_occupants(
         return 0;
     }
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building.passenger_role_mut().occupants.clear();
+        building.passenger_role_mut().occupants_mut().clear();
     }
     // Ares 3.0 100136C0 (hook 0x4581CD): an emptied raided building goes back.
     if rules.ares_form() {

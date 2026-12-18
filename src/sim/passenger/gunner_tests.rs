@@ -125,9 +125,9 @@ fn assert_boarded(sim: &Simulation, ifv: u64, passenger: u64) {
         .passenger_role()
         .cargo()
         .expect("IFV cargo");
-    assert_eq!(cargo.passengers, [passenger]);
-    assert_eq!(cargo.passenger_sizes, [1.0]);
-    assert_eq!(cargo.total_size, 1);
+    assert_eq!(cargo.passengers(), [passenger]);
+    assert_eq!(cargo.passenger_sizes(), [1.0]);
+    assert_eq!(cargo.total_size(), 1);
     let pax = entity(sim, passenger);
     assert_eq!(pax.passenger_role().inside_transport(), Some((ifv, false)));
     assert!(sim.substrate.entities.in_limbo(passenger));
@@ -171,8 +171,8 @@ fn unload_at_clear_exit(sim: &mut Simulation, rules: &RuleSet, ifv: u64, passeng
     assert_current_weapon(sim, rules, ifv, "HoverMissile");
     let cargo = entity(sim, ifv).passenger_role().cargo().unwrap();
     assert!(cargo.is_empty());
-    assert!(cargo.passenger_sizes.is_empty());
-    assert_eq!(cargo.total_size, 0);
+    assert!(cargo.passenger_sizes().is_empty());
+    assert_eq!(cargo.total_size(), 0);
     let pax = entity(sim, passenger);
     assert!(pax.passenger_role().is_none());
     assert!(!sim.substrate.entities.in_limbo(passenger));
@@ -275,8 +275,8 @@ fn retail_loaded_ifv_survives_transport_snapshot_unload_and_reentry() {
     assert_boarded(&sim, ifv, engineer);
     assert_selection(&sim, ifv, (1, 2));
     let outer_cargo = entity(&sim, boat).passenger_role().cargo().unwrap();
-    assert_eq!(outer_cargo.passengers, [ifv]);
-    assert_eq!(outer_cargo.total_size, 3);
+    assert_eq!(outer_cargo.passengers(), [ifv]);
+    assert_eq!(outer_cargo.total_size(), 3);
 
     let terrain_template = sim.map.resolved_terrain.as_ref().unwrap().clone();
     let bytes = GameSnapshot::save(&sim, 0, 0, "nested repair IFV", 0);

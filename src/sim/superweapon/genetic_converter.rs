@@ -129,7 +129,6 @@ pub(crate) fn launch(
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,

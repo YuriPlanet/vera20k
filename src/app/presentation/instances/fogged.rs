@@ -29,7 +29,7 @@ use smol_str::StrExt;
 
 pub(crate) fn build_fogged_instances(
     platform: &PlatformState,
-    renderer: &RendererState,
+    renderer: &mut RendererState,
     screen: &GameScreen,
     match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
@@ -45,8 +45,9 @@ pub(crate) fn build_fogged_instances(
         return ObjectLayerPass::default();
     }
     let sim = &runtime.simulation;
-    let Some(viewer) = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
-        .and_then(|owner| sim.interner().get(&owner))
+    let Some(viewer) =
+        crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
+            .and_then(|owner| sim.interner().get(&owner))
     else {
         return ObjectLayerPass::default();
     };
@@ -62,7 +63,8 @@ pub(crate) fn build_fogged_instances(
         house_colors: presentation.effective_house_color_map(),
         axis: super::depth_axis(&match_state.match_presentation),
         building_zshape: presentation
-            .atlases().building_zshape()
+            .atlases()
+            .building_zshape()
             .map(|zshape| zshape.frame_offset),
         view_left: crate::app::presentation::render::tactical_world_view(
             platform,
@@ -72,7 +74,6 @@ pub(crate) fn build_fogged_instances(
             settings,
         )
         .camera[0],
-        zshape_skips: presentation.zshape_skips_cell(),
         detail_level: presentation.in_game_options().detail_level as i32,
         high_terrain,
     };
@@ -86,26 +87,30 @@ pub(crate) fn build_fogged_instances(
         renderer.render_height(screen) as f32 / zoom,
     ];
     let window = frozen_building_window(sim.resolved_terrain(), camera, viewport);
+    // Testing a rejected picture must not consume any of the visible slots.
     let near_view = |draw: &FrozenBuilding| {
         let near = frozen_building_in_window(draw, window);
         debug_assert!(
-            near || frozen_building_pieces(&input, draw).iter().all(|piece| {
-                let [x, y] = piece.instance.position;
-                let [width, height] = piece.instance.size;
-                x >= camera[0] + viewport[0]
-                    || y >= camera[1] + viewport[1]
-                    || x + width <= camera[0]
-                    || y + height <= camera[1]
-            }),
+            near || frozen_building_pieces(&input, draw, &mut Default::default())
+                .iter()
+                .all(|piece| {
+                    let [x, y] = piece.instance.position;
+                    let [width, height] = piece.instance.size;
+                    x >= camera[0] + viewport[0]
+                        || y >= camera[1] + viewport[1]
+                        || x + width <= camera[0]
+                        || y + height <= camera[1]
+                }),
             "the frozen building window left out a picture in view"
         );
         near
     };
     let snapshots = fogged_draw_order(sim.fog().fogged_objects().values(), viewer, near_view);
+    let skips = renderer.unit_frame.zshape_skips();
     lower_fogged_object_pieces(
         snapshots
             .into_iter()
-            .map(|(id, draw)| (id, frozen_building_pieces(&input, draw))),
+            .map(|(id, draw)| (id, frozen_building_pieces(&input, draw, skips))),
     )
 }
 
@@ -178,9 +183,6 @@ struct FrozenDrawInputs<'a> {
     building_zshape: Option<(i32, i32)>,
     /// The world column of the tactical view's left edge.
     view_left: i32,
-    /// The skip table the left-edge building bodies of this picture fill
-    /// (`MatchPresentationState::zshape_skips`).
-    zshape_skips: &'a std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     detail_level: i32,
     /// Where the saved pictures of buildings on high terrain draw, as the
     /// live ones do (`[graphics] high_terrain_building_lift`).
@@ -203,6 +205,7 @@ fn frozen_mask_anchor(width: u16, fixes: bool) -> Option<(i32, i32)> {
 fn frozen_building_pieces(
     input: &FrozenDrawInputs<'_>,
     frozen: &FrozenBuilding,
+    skips: &mut crate::render::zshape_skips::ZShapeSkips,
 ) -> Vec<ObjectPieceInstance> {
     let mut pieces = Vec::new();
     let Some(body) = frozen.records.first() else {
@@ -308,11 +311,7 @@ fn frozen_building_pieces(
         }
         if instance.z_gradient & native_z::Z_GRADIENT_ZSHAPE_FLAG != 0 {
             let skip = native_z::zshape_lead_skip(input.view_left, instance.position[0]);
-            instance.draw_state.fx_params[3] =
-                input
-                    .zshape_skips
-                    .borrow_mut()
-                    .slot(input.atlas, &body_key, entry, skip);
+            instance.draw_state.fx_params[3] = skips.slot(input.atlas, &body_key, entry, skip);
         }
         pieces.push(piece(entry, instance, RenderZPolicy::ReadWrite));
     }
@@ -525,6 +524,7 @@ mod tests {
                     house_color: HouseColorIndex(1),
                 },
                 ShpSpriteEntry {
+                    custom_palette: false,
                     uv_origin: [0.0; 2],
                     uv_size: [1.0; 2],
                     pixel_size: [8.0; 2],
@@ -552,7 +552,6 @@ mod tests {
         lighting.retint_normal_rgb([1200, 800, 600]);
         lighting.reset_cell_converts(None);
         let colors = [("A".into(), HouseColorIndex(1))].into_iter().collect();
-        let zshape_skips = std::cell::RefCell::default();
         let input = FrozenDrawInputs {
             interner: &interner,
             rules: &rules,
@@ -565,7 +564,6 @@ mod tests {
             },
             building_zshape: Some((0, 0)),
             view_left: 0,
-            zshape_skips: &zshape_skips,
             detail_level: 2,
             high_terrain: HighTerrainLift::Native,
         };
@@ -581,7 +579,7 @@ mod tests {
         let selected = fogged_draw_order(std::iter::once(&record), owner, |_| true);
         assert_eq!(selected.len(), 1);
         assert!(fogged_draw_order(std::iter::once(&record), building, |_| true).is_empty());
-        let pieces = frozen_building_pieces(&input, selected[0].1);
+        let pieces = frozen_building_pieces(&input, selected[0].1, &mut Default::default());
         assert_eq!(
             pieces.iter().map(|piece| piece.target).collect::<Vec<_>>(),
             vec![
@@ -623,6 +621,7 @@ mod tests {
                 ..input
             },
             selected[0].1,
+            &mut Default::default(),
         );
         assert_eq!(corrected[0].instance.zshape_origin, [x - 198.0, y - 446.0]);
         assert_eq!(corrected.len(), pieces.len());
@@ -631,14 +630,17 @@ mod tests {
             assert_eq!(fixed.instance.position, original.instance.position);
             assert_eq!(fixed.instance.depth, original.instance.depth);
             if fixed.target != ObjectTexture::ShpPage(0) {
-                assert_eq!(fixed.instance.zshape_origin, original.instance.zshape_origin);
+                assert_eq!(
+                    fixed.instance.zshape_origin,
+                    original.instance.zshape_origin
+                );
             }
         }
 
         let mut raised = selected[0].1.clone();
         raised.level = 36;
         raised.location.z = 3744;
-        let raised = frozen_building_pieces(&input, &raised);
+        let raised = frozen_building_pieces(&input, &raised, &mut Default::default());
         assert_eq!(raised.len(), pieces.len());
         // FoggedObject 0x004D1E5B lifts by AdjustForZ alone.
         let lift = (crate::util::native_x87::adjust_for_z_standard(3744)
@@ -656,9 +658,8 @@ mod tests {
         let owner = interner.intern("A");
         let building = interner.intern("TEST");
         let orphan = interner.intern("ORPHAN");
-        let art = IniFile::from_str(
-            "[TEST]\nFoundation=1x1\n[ORPHAN]\nXDrawOffset=-7\nYDrawOffset=42\n",
-        );
+        let art =
+            IniFile::from_str("[TEST]\nFoundation=1x1\n[ORPHAN]\nXDrawOffset=-7\nYDrawOffset=42\n");
         // ORPHAN is allocated after the [Animations] sweep (via DestroyAnim),
         // so its art body is unread (`art_body_read == false`) and SpriteAtlas
         // does not bake its art draw offsets; fogged.rs must not subtract them.
@@ -696,6 +697,7 @@ mod tests {
             ],
         };
         let entry = ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.0; 2],
             uv_size: [1.0; 2],
             pixel_size: [8.0; 2],
@@ -733,7 +735,6 @@ mod tests {
         );
         let lighting = CellLightGrid::new();
         let colors = [("A".into(), HouseColorIndex(1))].into_iter().collect();
-        let zshape_skips = std::cell::RefCell::default();
         let input = FrozenDrawInputs {
             interner: &interner,
             rules: &rules,
@@ -746,11 +747,10 @@ mod tests {
             },
             building_zshape: None,
             view_left: 0,
-            zshape_skips: &zshape_skips,
             detail_level: 2,
             high_terrain: HighTerrainLift::Native,
         };
-        let pieces = frozen_building_pieces(&input, &frozen);
+        let pieces = frozen_building_pieces(&input, &frozen, &mut Default::default());
         assert_eq!(pieces.len(), 2);
         let (x, y) = crate::util::lepton::absolute_leptons_to_screen(7 * 256, 8 * 256, 0);
         assert_eq!(pieces[1].instance.position, [x + 3.0, y - 4.0]);

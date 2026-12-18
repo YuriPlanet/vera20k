@@ -58,6 +58,7 @@ pub struct TickBoundaryPresentationMut<'a> {
     pub has_radar: &'a mut bool,
     pub radar_anim: Option<&'a mut crate::render::radar::anim::RadarAnimState>,
     pub flying_credits: &'a mut super::flying_credits::FlyingCredits,
+    pub kratos_damage_text: &'a mut super::kratos_damage_text::KratosDamageText,
     pub scenario_pause: &'a mut crate::app::match_runtime::scenario_pause::ScenarioPauseClock,
     pub sidebar_projection: &'a mut crate::app::sidebar_projection::SidebarProjectionState,
 }
@@ -88,19 +89,13 @@ pub struct MatchPresentationState {
     /// A `RefCell`: the unit visitor writes it while the Display-order
     /// visitors share the match (`build_world_instances`).
     sinking_waterlines: std::cell::RefCell<crate::render::sinking::SinkingWaterlines>,
-    /// The original voxel image caches and UseBuffer flag every voxel draw
-    /// replays: which style and barrel pitch each type's stored images hold.
-    /// A `RefCell`: the unit, debris, building and bullet visitors, all alive
-    /// at once over the shared match, render through it in Display order.
-    voxel_images: std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache>,
-    /// The skip table of the building bodies the view's left edge cuts in
-    /// this picture, and the frames it decoded for them. A `RefCell`: the
-    /// building and fogged-object visitors fill it over the shared match.
-    zshape_skips: std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips>,
     /// PALETTE.PAL as `ensure_surface_palette` parsed it; a world install empties it.
     surface_palette: Option<crate::assets::pal_file::Palette>,
     /// Ares DisplayCredits labels, admitted at the tick boundary and stepped on render.
     flying_credits: super::flying_credits::FlyingCredits,
+    /// Kratos DamageText rolling numbers, admitted at the tick boundary and
+    /// drawn on render.
+    kratos_damage_text: super::kratos_damage_text::KratosDamageText,
     /// Native process-lived FPS counter and detail hysteresis, never sim state.
     /// A `RefCell`: the particle, overlay-anim and light draws step it while
     /// they read the presentation through `&`.
@@ -141,10 +136,9 @@ impl MatchPresentationState {
             beacons: Default::default(),
             dialog_ui: Default::default(),
             sinking_waterlines: Default::default(),
-            voxel_images: Default::default(),
-            zshape_skips: Default::default(),
             surface_palette: Default::default(),
             flying_credits: Default::default(),
+            kratos_damage_text: Default::default(),
             detail: Default::default(),
             placement_preview_art: Default::default(),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -260,46 +254,33 @@ impl MatchPresentationState {
         self.dialog_ui = Default::default();
     }
 
-    pub fn sinking_waterlines(
-        &self,
-    ) -> std::cell::Ref<'_, crate::render::sinking::SinkingWaterlines> {
-        self.sinking_waterlines.borrow()
+    pub fn saved_waterlines(&self) -> Vec<(u64, i16)> {
+        self.sinking_waterlines.borrow().saved()
     }
 
-    pub fn sinking_waterlines_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::sinking::SinkingWaterlines> {
-        self.sinking_waterlines.borrow_mut()
+    pub fn restore_waterlines(&mut self, rows: Vec<(u64, i16)>) {
+        self.sinking_waterlines.get_mut().restore(rows);
     }
 
-    pub(crate) fn voxel_images(
-        &self,
-    ) -> std::cell::Ref<'_, crate::render::voxel_image_cache::VoxelImageCache> {
-        self.voxel_images.borrow()
+    pub fn clear_waterlines(&mut self) {
+        self.sinking_waterlines.get_mut().clear();
     }
 
-    pub fn voxel_images_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::voxel_image_cache::VoxelImageCache> {
-        self.voxel_images.borrow_mut()
+    pub(crate) fn retain_frame_waterlines(&self, frame: &super::frame::PresentationFrame) {
+        self.sinking_waterlines
+            .borrow_mut()
+            .retain(|id| frame.contains(id));
     }
 
-    pub(crate) fn voxel_images_cell(
+    pub(crate) fn unit_waterline(
         &self,
-    ) -> &std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache> {
-        &self.voxel_images
-    }
-
-    pub(crate) fn zshape_skips_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, crate::render::zshape_skips::ZShapeSkips> {
-        self.zshape_skips.borrow_mut()
-    }
-
-    pub(crate) fn zshape_skips_cell(
-        &self,
-    ) -> &std::cell::RefCell<crate::render::zshape_skips::ZShapeSkips> {
-        &self.zshape_skips
+        id: u64,
+        sinking: bool,
+        raster_bottom: Option<i32>,
+    ) -> Option<i16> {
+        self.sinking_waterlines
+            .borrow_mut()
+            .unit_draw(id, sinking, raster_bottom)
     }
 
     pub(crate) fn flying_credits(&self) -> &super::flying_credits::FlyingCredits {
@@ -308,6 +289,14 @@ impl MatchPresentationState {
 
     pub fn flying_credits_mut(&mut self) -> &mut super::flying_credits::FlyingCredits {
         &mut self.flying_credits
+    }
+
+    pub fn damage_text(&self) -> &super::kratos_damage_text::KratosDamageText {
+        &self.kratos_damage_text
+    }
+
+    pub fn damage_text_mut(&mut self) -> &mut super::kratos_damage_text::KratosDamageText {
+        &mut self.kratos_damage_text
     }
 
     pub fn detail(&self) -> std::cell::Ref<'_, super::detail::DetailState> {
@@ -430,12 +419,12 @@ impl MatchPresentationState {
     ) {
         self.effects.reset_for_load();
         self.flying_credits.clear_on_load();
+        self.kratos_damage_text.clear_on_load();
         if let Some(detail) = detail_rules {
             self.detail.get_mut().configure_normal(detail);
         }
         self.super_timers.reset_for_load();
         self.surface_palette = None;
-        self.zshape_skips.get_mut().forget_frames();
         self.placement_preview_art.reset();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -444,24 +433,21 @@ impl MatchPresentationState {
     }
 
     /// Install incoming world GPU atlases atomically, resetting growth/check
-    /// and cached surface palette/z-shape skips.
+    /// and the cached surface palette.
     pub fn install_world_atlases(&mut self, install: WorldAtlasInstall) {
         self.atlases.install_world_atlases(install);
         self.surface_palette = None;
-        self.zshape_skips.get_mut().forget_frames();
     }
 
     /// Free outgoing map/entity GPU atlases before loading a new match.
     pub fn drop_outgoing_map_atlases(&mut self) {
         self.atlases.drop_world_map_atlases();
-        self.zshape_skips.get_mut().forget_frames();
     }
 
     /// Drop every GPU resource held outside `RendererState` on device loss.
     pub fn drop_device_art(&mut self) {
         self.atlases.drop_device_art();
         self.radar.drop_device_art();
-        self.zshape_skips.get_mut().forget_frames();
         self.placement_preview_art.reset();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -539,6 +525,7 @@ impl MatchPresentationState {
             has_radar,
             radar_anim,
             flying_credits: &mut self.flying_credits,
+            kratos_damage_text: &mut self.kratos_damage_text,
             scenario_pause: self.effects.scenario_pause_mut(),
             sidebar_projection: self.sidebar.projection_mut(),
         }

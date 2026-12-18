@@ -46,7 +46,6 @@ use crate::sim::world::LoadObjectLifecycle;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::publish_tiberium_cells;
-use crate::sim::world::unregister_non_entity_object;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 
 /// Native Terrain AI71C745..71C796: signed abs/remainder, PC53/chop
@@ -202,7 +201,6 @@ pub(crate) fn tick_terrain_object_ai(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut crate::sim::projectile::ProjectileStore,
-    waves: &mut crate::sim::wave::WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -233,7 +231,6 @@ pub(crate) fn tick_terrain_object_ai(
             &mut *lifecycle_test_events,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut map.resolved_terrain,
             &map.shared_cell_dummy,
             &mut map.overlay_grid,
@@ -313,7 +310,6 @@ pub(crate) fn tick_terrain_object_ai(
         sounds,
         lighting_sources,
         projectiles,
-        waves,
         houses,
         map,
         dirty_cells,
@@ -348,7 +344,6 @@ fn tick_terrain_animation(
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     lighting_sources: &mut LightingSources,
     projectiles: &mut crate::sim::projectile::ProjectileStore,
-    waves: &mut crate::sim::wave::WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -444,7 +439,6 @@ fn tick_terrain_animation(
             &mut *sounds,
             &mut *lighting_sources,
             &mut *projectiles,
-            &mut *waves,
             houses,
             &mut *map,
             &mut *dirty_cells,
@@ -493,9 +487,7 @@ fn tick_terrain_animation(
         &mut *native_unique_ids_slot,
         &mut *lifecycle_test_events,
         &mut *projectiles,
-        &mut *waves,
         map.resolved_terrain.as_ref(),
-        map.smudge_grid.as_ref(),
         &mut *alpha_shapes,
         rules,
         stable_id,
@@ -518,9 +510,7 @@ fn spawn_spawner_particle(
     native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
     lifecycle_test_events: &mut crate::sim::world::gated::LifecycleTestEvents,
     projectiles: &mut crate::sim::projectile::ProjectileStore,
-    waves: &mut crate::sim::wave::WaveStore,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    smudge_grid: Option<&crate::sim::smudge_grid::SmudgeGrid>,
     alpha_shapes: &mut crate::sim::world::AlphaShapes,
     rules: &crate::rules::ruleset::RuleSet,
     stable_id: u64,
@@ -551,9 +541,7 @@ fn spawn_spawner_particle(
         native_unique_ids_slot,
         lifecycle_test_events,
         projectiles,
-        waves,
         resolved_terrain,
-        smudge_grid,
         alpha_shapes,
         kind,
         glam::IVec3::new(location.x, location.y, location.z),
@@ -667,14 +655,7 @@ pub fn construct_terrain_objects_with_rules(
         .copied()
         .collect::<Vec<_>>();
     for stable_id in old_terrain_ids {
-        unregister_non_entity_object(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            stable_id,
-        );
+        sim.substrate.withdraw_non_actor(stable_id);
     }
     let cell_grid = crate::sim::world::cell_grid(
         sim.playfield_bounds(),
@@ -1143,7 +1124,6 @@ mod tests {
                     &mut self.sim.sound_events,
                     &mut self.sim.lighting_sources,
                     &mut self.sim.projectiles,
-                    &mut self.sim.waves,
                     &self.sim.houses,
                     &mut self.sim.map,
                     &mut self.sim.dirty_cells,
@@ -2081,7 +2061,7 @@ mod tests {
             zero.native_unique_id(),
             Some(before_id.wrapping_add(1) as i32)
         );
-        assert!(zero.object_alive() && !zero.is_live() && !zero.in_logic_vector());
+        assert!(zero.object_alive() && !zero.is_live() && !sim.in_logic_vector(zero.stable_id()));
         assert_eq!(
             zero.health(),
             rules

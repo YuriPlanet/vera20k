@@ -192,7 +192,10 @@ fn play_next_clip(state: &mut AppState) {
                 .and_then(|rules| rules.movies().name(index))
                 .map(str::to_owned);
             if let Some(name) = name {
-                App::start_fullscreen_movie(state, &name, MovieReturn::RunningScenario);
+                App::fullscreen_movie(
+                    state,
+                    crate::app::shell_driver::MovieStep::Start(&name, MovieReturn::RunningScenario),
+                );
             }
         }
         Some(Clip::Radar(index)) => {
@@ -257,7 +260,7 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
                 },
             );
         }
-        App::finish_fullscreen_movie(state);
+        App::fullscreen_movie(state, crate::app::shell_driver::MovieStep::Finish);
         App::return_disconnected_to_main_menu(state);
         crate::app::shell_main_menu::open_shell_notice(
             &state.platform.window,

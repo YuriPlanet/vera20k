@@ -2,6 +2,7 @@ use super::{ConversionKind, native_health};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::estimated_health::EstimatedHealth;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::world::Simulation;
 
 #[test]

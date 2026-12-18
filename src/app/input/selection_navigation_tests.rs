@@ -268,11 +268,7 @@ fn veterancy_navigation_keeps_shared_snapshot_without_pointer_expiry() {
         .unwrap()
         .lifecycle_mut_for_test()
         .set_object_alive_for_test(false);
-    sim.entity_mut_for_test(40)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(false);
+    sim.entities_mut_for_test().set_selected_for_test(40, false);
 
     reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
 
@@ -367,7 +363,7 @@ fn assert_navigation_boundary(
             continue;
         };
         assert_eq!(
-            entity.seldom.selection.is_selected(),
+            sim.entities().is_selected(id),
             actor["selected"].as_bool().unwrap(),
             "{label}: committed bit{id}"
         );
@@ -828,11 +824,8 @@ fn replay_category_history(
                             .lifecycle_mut_for_test()
                             .set_in_limbo_for_test(value.as_bool().unwrap()),
                         "selected" => sim
-                            .entity_mut_for_test(id)
-                            .unwrap()
-                            .seldom
-                            .selection
-                            .set_selected_for_test(value.as_bool().unwrap()),
+                            .entities_mut_for_test()
+                            .set_selected_for_test(id, value.as_bool().unwrap()),
                         "health" => sim
                             .entities_mut_for_test()
                             .health_mut_for_test(id)
@@ -914,15 +907,12 @@ fn replay_category_history(
                 input.set_follow_target(serde_json::from_value(step["follow"].clone()).unwrap());
                 *input.type_select_mut() = boundary_mode(step);
                 for actor in &history.inputs.actors {
-                    sim.entity_mut_for_test(actor.id)
-                        .unwrap()
-                        .seldom
-                        .selection
-                        .set_selected_for_test(
-                            step["selected_flags"][actor.id.to_string()]
-                                .as_bool()
-                                .unwrap(),
-                        );
+                    sim.entities_mut_for_test().set_selected_for_test(
+                        actor.id,
+                        step["selected_flags"][actor.id.to_string()]
+                            .as_bool()
+                            .unwrap(),
+                    );
                 }
                 for draw in step["main_draws"].as_array().unwrap() {
                     assert_eq!(
@@ -1157,7 +1147,7 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
                     continue;
                 }
                 let boundary = &cleanup["actor_state"][actor.id.to_string()];
-                let (entity, status) = sim
+                let (_, status) = sim
                     .entities_mut_for_test()
                     .get_mut_with_status_for_test(actor.id)
                     .unwrap();
@@ -1167,10 +1157,8 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
                 status
                     .lifecycle_mut_for_test()
                     .set_in_limbo_for_test(boundary["limbo"].as_bool().unwrap());
-                entity
-                    .seldom
-                    .selection
-                    .set_selected_for_test(boundary["selected"].as_bool().unwrap());
+                sim.entities_mut_for_test()
+                    .set_selected_for_test(actor.id, boundary["selected"].as_bool().unwrap());
             }
             // A consumed input can leave a different committed selection
             // after lifecycle/refusal. Matching selected bits alone must not
@@ -1573,12 +1561,7 @@ fn combatant_histories_match_native_membership_scope_follow_and_voice_continuati
             ));
             for actor in &history.inputs.actors {
                 assert_eq!(
-                    sim.entities()
-                        .get(actor.id)
-                        .unwrap()
-                        .seldom
-                        .selection
-                        .is_selected(),
+                    sim.entities().hot_of(actor.id).unwrap().is_selected(),
                     step["selected_flags"][actor.id.to_string()]
                         .as_bool()
                         .unwrap(),
@@ -1855,7 +1838,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
             other => panic!("unexpected native owner {other}"),
         };
         let type_ref = sim.intern(&format!("ACTOR{}", actor.id));
-        let (mut entity, mut hot) = GameEntity::new_at_frame_with_hot_for_test(
+        let (mut entity, mut hot) = GameEntity::new_at_frame_for_test(
             actor.id,
             0,
             0,
@@ -1882,10 +1865,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
             .seldom
             .discovery
             .set_discovered_by_current_house_for_test(actor.discovered);
-        entity
-            .seldom
-            .selection
-            .set_selected_for_test(selected.contains(&actor.id));
+        hot.set_selected_for_test(selected.contains(&actor.id));
         if let Some(bits) = actor.veterancy_raw_bits {
             entity
                 .veterancy
@@ -2202,12 +2182,7 @@ fn execute_histories_match_selection_follow_modes_placement_and_camera() {
                     actor.id
                 );
                 assert_eq!(
-                    sim.entities()
-                        .get(actor.id)
-                        .unwrap()
-                        .seldom
-                        .selection
-                        .is_selected(),
+                    sim.entities().hot_of(actor.id).unwrap().is_selected(),
                     row.selected.contains(&actor.id),
                     "{} step {index}: sim must remain uncommitted",
                     row.id
@@ -2228,12 +2203,7 @@ fn execute_histories_match_selection_follow_modes_placement_and_camera() {
         let expected = row.steps.last().unwrap();
         for actor in &row.inputs.actors {
             assert_eq!(
-                sim.entities()
-                    .get(actor.id)
-                    .unwrap()
-                    .seldom
-                    .selection
-                    .is_selected(),
+                sim.entities().hot_of(actor.id).unwrap().is_selected(),
                 expected.selected_flags[&actor.id.to_string()],
                 "{}: committed bit for {}",
                 row.id,
@@ -2336,13 +2306,7 @@ fn snapshot_restores_singleton_anchor_and_retained_layer_order_for_next_key() {
     }
     for actor in &row.inputs.actors {
         assert_eq!(
-            restored
-                .entities()
-                .get(actor.id)
-                .unwrap()
-                .seldom
-                .selection
-                .is_selected(),
+            restored.entities().hot_of(actor.id).unwrap().is_selected(),
             row.steps[0].selected_flags[&actor.id.to_string()]
         );
     }

@@ -168,6 +168,7 @@ impl RuleSet {
                         &config.stop_sound,
                         &config.bounce_sound,
                         &config.expire_sound,
+                        &config.phobos_detached_report,
                     ]
                 })
                 .flatten()

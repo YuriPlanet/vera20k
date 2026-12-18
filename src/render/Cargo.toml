@@ -30,6 +30,7 @@ render-s-z = ["render"]
 [features]
 # Browser builds; the client forwards its own features of the same names.
 wasm = [
+    "vera20k-render-voxel/wasm",
     "vera20k-util/wasm",
     "vera20k-rules/wasm",
     "vera20k-map/wasm",
@@ -64,6 +65,7 @@ tests-render-a-r = []
 tests-render-s-z = []
 
 [dependencies]
+vera20k-render-voxel = { path = "voxel" }
 vera20k-util = { path = "../util" }
 vera20k-rules = { path = "../rules" }
 vera20k-map = { path = "../map" }

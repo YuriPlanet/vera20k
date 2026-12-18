@@ -8,6 +8,7 @@
 mod action_kinds;
 pub mod client;
 pub mod decide;
+pub mod decoder;
 mod event_kinds;
 pub mod sections;
 pub mod triggers;

@@ -175,6 +175,7 @@ fn disk_unload_keeps_roof_art_after_contact_release() {
 
 fn entry(page: u8) -> ShpSpriteEntry {
     ShpSpriteEntry {
+        custom_palette: false,
         uv_origin: [0.0; 2],
         uv_size: [1.0; 2],
         pixel_size: [8.0; 2],

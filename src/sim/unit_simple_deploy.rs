@@ -30,7 +30,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -94,7 +93,6 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &mut self.projectiles,
-                &mut self.waves,
                 &self.houses,
                 &mut self.map,
                 &mut self.dirty_cells,
@@ -196,7 +194,6 @@ pub(crate) fn update_unit_simple_deploy(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     houses: &Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -382,7 +379,6 @@ pub(crate) fn update_unit_simple_deploy(
                         &mut *lifecycle_test_events,
                         &mut *sounds,
                         &mut *projectiles,
-                        &mut *waves,
                         &mut map.resolved_terrain,
                         &map.shared_cell_dummy,
                         &mut map.overlay_grid,
@@ -393,6 +389,7 @@ pub(crate) fn update_unit_simple_deploy(
                         name,
                         !deploying && object.deploying_anim_reverse_for_undeploy,
                         rules,
+                        Some(&*houses),
                     )?
                 };
                 let anim = substrate
@@ -609,7 +606,6 @@ fn start_unit_deploy_anim(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
     resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     overlay_grid: &mut Option<OverlayGrid>,
@@ -620,6 +616,7 @@ fn start_unit_deploy_anim(
     name: &str,
     reverse: bool,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) -> Result<u64, String> {
     let (entity, status) = substrate
         .entities
@@ -664,7 +661,6 @@ fn start_unit_deploy_anim(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -678,6 +674,7 @@ fn start_unit_deploy_anim(
             y: coord.y,
             z: coord.z,
         },
+        houses,
     )
     .map_err(|error| error.to_string())?;
     substrate

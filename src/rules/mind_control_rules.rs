@@ -76,6 +76,10 @@ pub struct MindControlRules {
     /// (`Valueable<bool>`, constructor false): a multi-slot manager releases
     /// its oldest victim when a capture would exceed its size.
     pub multi_mind_control_release_victim: bool,
+    /// Phobos `[General] MindControl.ThreatDelay=` (`Valueable<int>`,
+    /// constructor 0): frames a freshly mind-controlled victim of the original
+    /// owner's side ignores automatic targeting and retaliation.
+    pub mind_control_threat_delay: i32,
 }
 
 impl Default for MindControlRules {
@@ -96,6 +100,7 @@ impl Default for MindControlRules {
             mind_control_ignore_size: true,
             mind_control_link_visible_to_house: crate::rules::phobos_shields::AffectedHouse::ALL,
             multi_mind_control_release_victim: false,
+            mind_control_threat_delay: 0,
         }
     }
 }
@@ -150,6 +155,9 @@ impl MindControlRules {
             }),
             #[cfg(not(feature = "phobos"))]
             multi_mind_control_release_victim: false,
+            mind_control_threat_delay: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_phobos_int("MindControl.ThreatDelay", 0)
+            }),
         }
     }
 

@@ -692,7 +692,6 @@ fn open_skirmish_game_options(
         original_ai: options_profile.original_ai(),
         building_production_queue: options_profile.building_production_queue(),
         auto_repair: options_profile.auto_repair(),
-        automation_allowed: options_profile.automation_allowed(),
         session: *skirmish_shell.session(),
         short_game: skirmish_shell.short_game(),
     };
@@ -750,7 +749,6 @@ pub fn close_skirmish_game_options(
         settings.retail_pathfinding(),
         settings.original_ai(),
         settings.building_production_queue(),
-        settings.automation_allowed(),
     ) != (
         rules.superweapon_limit,
         rules.production_queue_limit,
@@ -760,7 +758,6 @@ pub fn close_skirmish_game_options(
         rules.retail_pathfinding,
         rules.original_ai,
         rules.building_production_queue,
-        rules.automation_allowed,
     );
     let mut changed = shared_rules_changed
         || settings.skirmish_cheats() != rules.skirmish_cheats
@@ -779,7 +776,6 @@ pub fn close_skirmish_game_options(
         rules.building_production_queue,
         rules.auto_repair,
     );
-    settings.set_automation_allowed(rules.automation_allowed);
     if shared_rules_changed {
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
         process_assets.set_terrain_deformation(rules.terrain_deformation);
@@ -789,7 +785,6 @@ pub fn close_skirmish_game_options(
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
         process_assets.set_original_ai(rules.original_ai);
         process_assets.set_building_production_queue(rules.building_production_queue);
-        process_assets.set_automation_allowed(rules.automation_allowed);
     }
     if let Some(superweapons) = open.superweapons()
         && superweapons.is_dirty()
@@ -2832,7 +2827,7 @@ mod tests {
     }
 
     #[test]
-    fn selecting_skirmish_copilot_enables_offline_automation_and_surfaces_game_options_in_basic() {
+    fn selecting_skirmish_copilot_updates_settings_without_surfacing_hidden_ui() {
         let dir = crate::assets::asset_manager::test_support::TestDirectory::new(
             "skirmish-copilot-selection",
         );
@@ -2851,6 +2846,7 @@ mod tests {
         );
         assert!(settings.copilot().is_empty());
         assert!(!settings.automation_allowed());
+        assert!(!skirmish_shell.shows_copilot_menu());
         assert!(
             !skirmish_shell.shows_game_options_button(),
             "Basic hides Game Options before any match rule changes"
@@ -2869,46 +2865,14 @@ mod tests {
         assert!(settings.automation_allowed());
         assert_eq!(skirmish_shell.selected_copilot(), "autoplay_copilot.wasm");
         assert!(
-            skirmish_shell.shows_game_options_button(),
-            "enabling Allow Automation must surface Game Options in Basic"
+            !skirmish_shell.shows_copilot_menu(),
+            "Co-pilot dropdown stays hidden from Skirmish UI"
         );
         assert!(
-            forked.is_none(),
-            "Default profile is the VERA.INI base layer and does not fork on live edits"
+            !skirmish_shell.shows_game_options_button(),
+            "Hidden AutomationAllowed must not surface Game Options in Basic"
         );
-
-        // On a built-in preset that pins AutomationAllowed=false (Classic YR), selecting
-        // an installed co-pilot forks a writable custom copy carrying AutomationAllowed=true.
-        let mut preset_settings = RetailOptionsProfile::default();
-        let mut preset_shell = SkirmishShellState::default();
-        let mut preset_session = *preset_shell.session();
-        let classic = crate::util::play_profiles::PlayProfile::classic_yr_preset();
-        crate::app::persistence::play_profiles::switch_active_profile(
-            dir.path(),
-            None,
-            &classic,
-            &mut preset_settings,
-            &mut preset_session,
-        )
-        .unwrap();
-        let forked_classic = apply_skirmish_copilot_selection(
-            Some(dir.path()),
-            None,
-            &installed,
-            &mut preset_shell,
-            &mut process_assets,
-            &mut preset_settings,
-            "autoplay_copilot.wasm".into(),
-        );
-        assert!(
-            forked_classic.is_some(),
-            "enabling Allow Automation on the built-in Classic YR preset forks a custom copy"
-        );
-        assert_ne!(
-            preset_settings.active_profile_id(),
-            crate::util::play_profiles::CLASSIC_YR_PROFILE_ID
-        );
-        assert!(preset_settings.automation_allowed());
+        assert!(forked.is_none());
 
         // Turning the co-pilot off clears the module without clobbering the user's automation flag.
         apply_skirmish_copilot_selection(

@@ -48,14 +48,79 @@ fn traffic_wait(
         return None;
     }
     let blocked = matches!(request, WaitingRequest::Code2Ladder { .. });
-    // A health write clears the mark. On a healing pulse recheck even
-    // a stationary unit so that its repair can take effect this turn.
-    if entities.held_move_at(slot, blocked) && !view.healing.due() {
+    // A held mover passed `stationary_move`; a healing pulse is the one later
+    // check that can refuse an already parked mover, including one parked
+    // while damaged once repairs start. Recheck the shared health/strength
+    // gate; the remaining checks stay behind the held invariant.
+    if entities.held_move_at(slot, blocked) {
+        if view.healing.due() && !held_stationary_on_heal(view, slot) {
+            return None;
+        }
         debug_assert!(stationary_move(view, request, slot).is_some());
     } else {
         stationary_move(view, request, slot)?;
     }
     Some(request)
+}
+
+/// Whether `stationary_move` refuses this mover on its health/strength gate.
+/// Shared by the full check and the held-mover healing pulse fast path so
+/// their rules stay in one place.
+fn stationary_refuses_strength(
+    view: &ActorView<'_>,
+    slot: crate::sim::entity_store::EntitySlot,
+    health: crate::sim::combat::Health,
+    entity: &crate::sim::game_entity::GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+) -> bool {
+    let entities = view.world.entities;
+    let hp = health.current();
+    if hp < object.strength
+        && (view.healing.due()
+            || entities.estimated_health_at(slot).get() != hp
+            || entity.behind_anim().is_some()
+            || view.rules.ares()
+            || entity
+                .seldom
+                .crate_multipliers
+                .level(crate::sim::crates::UpgradeKind::Healing)
+                != 0
+            || crate::sim::particles::spawn::damage_sparks_admit(health, object, view.rules))
+    {
+        return true;
+    }
+    object.is_train
+        || object.harvester
+        || hp > object.strength
+        // A stopped firing loop needs its last release. A negative
+        // RateDown can even wind up a stationary vehicle with no target.
+        || (object.is_gattling
+            && (object.gattling_stages.rate_down() < 0
+                || *entity.gattling() != Default::default()))
+}
+
+/// A held mover passed `stationary_move` when it was parked. On a healing
+/// pulse that check can refuse a mover below full strength without a write
+/// clearing its held mark, so evaluate the shared health/strength gate. The
+/// rest of `stationary_move` remains behind the held invariant and its debug
+/// assertion.
+fn held_stationary_on_heal(
+    view: &ActorView<'_>,
+    slot: crate::sim::entity_store::EntitySlot,
+) -> bool {
+    let entities = view.world.entities;
+    let health = entities.core_at(slot).health();
+    let Some(entity) = entities.get_slot(slot) else {
+        return false;
+    };
+    let Some(object) = view
+        .world
+        .interner
+        .object_type(entity.type_ref(), view.rules)
+    else {
+        return false;
+    };
+    !stationary_refuses_strength(view, slot, health, entity, object)
 }
 
 fn stationary_move(
@@ -132,29 +197,7 @@ fn stationary_move(
         _ => return None,
     }
     let object = world.interner.object_type(entity.type_ref(), view.rules)?;
-    let hp = core.health().current();
-    if hp < object.strength
-        && (view.healing.due()
-            || entities.estimated_health_at(slot).get() != hp
-            || entity.behind_anim().is_some()
-            || view.rules.ares()
-            || entity
-                .seldom
-                .crate_multipliers
-                .level(crate::sim::crates::UpgradeKind::Healing)
-                != 0
-            || crate::sim::particles::spawn::damage_sparks_admit(core.health(), object, view.rules))
-    {
-        return None;
-    }
-    if object.is_train
-        || object.harvester
-        || hp > object.strength
-        // A stopped firing loop needs its last release. A negative
-        // RateDown can even wind up a stationary vehicle with no target.
-        || (object.is_gattling
-            && (object.gattling_stages.rate_down() < 0 || *entity.gattling() != Default::default()))
-    {
+    if stationary_refuses_strength(view, slot, core.health(), entity, object) {
         return None;
     }
     Some(())
@@ -251,9 +294,10 @@ impl Simulation {
         admission: Option<(&SharedCellDummy, bool)>,
         plans: &mut Batch,
     ) {
+        let entities = &self.substrate.entities;
         self.substrate
             .logic
-            .sync_entity_slots(&self.substrate.entities);
+            .sync_entity_slots(entities.slot_layout_version(), |id| entities.slot_of(id));
         let scan_enabled = self.scan_batch.is_some() && self.map.resolved_terrain.is_some();
         let path_area =
             crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
@@ -287,6 +331,11 @@ impl Simulation {
             let id = ids[index];
             (id, self.substrate.entities.resolve_slot(slots[index], id))
         };
+        let coordinated = self
+            .path_batch
+            .as_ref()
+            .map(|batch| batch.coordinated_slots(&self.substrate.entities));
+        let frame = self.session.binary_frame();
         let answers = {
             let fallback;
             let (dummy, sound) = match admission {
@@ -307,10 +356,11 @@ impl Simulation {
             };
             let wait = |slot, id| {
                 admission?;
-                let request =
-                    self.path_batch
-                        .as_ref()?
-                        .waiting(slot, id, self.session.binary_frame())?;
+                let batch = self.path_batch.as_ref()?;
+                let request = match coordinated.as_ref() {
+                    Some(coordinated) => batch.waiting_with(slot, id, frame, coordinated)?,
+                    None => batch.waiting(slot, id, frame)?,
+                };
                 traffic_wait(&view, request, slot, id)
             };
             let objects = if plan.is_some() || scan_enabled {
@@ -354,11 +404,13 @@ impl Simulation {
             );
         }
         if let Some(paths) = self.path_batch.as_mut() {
+            let voice_interest = !self.unit_voice_visit_interest.is_empty();
             plans.continue_waits(
                 self.substrate.logic.as_slice(),
                 &mut self.substrate.entities,
                 paths,
                 self.session.binary_frame(),
+                voice_interest,
                 |id| {
                     crate::sim::world::sim_frame_upkeep::record_unit_voice_visit(
                         &self.unit_voice_visit_interest,
@@ -376,6 +428,45 @@ mod tests {
     use super::*;
     use crate::sim::arena_fixture::rival_arena;
     use crate::sim::mission::{MissionId, MissionType};
+    #[test]
+    fn entity_slots_stay_in_lockstep_across_push_remove_load_and_compaction() {
+        use crate::sim::world::{LogicVector, ObjectKind};
+        let mut store = crate::sim::entity_store::EntityStore::new();
+        let mut v = LogicVector::new();
+        for id in 1..=100u64 {
+            let entity =
+                crate::sim::game_entity::GameEntity::test_default(id, "MTNK", "Americans", 10, 10);
+            store.insert(entity);
+            let slot = store.slot_of(id);
+            v.try_register(id, ObjectKind::Entity, slot).unwrap();
+        }
+        v.try_register(999, ObjectKind::Projectile, None).unwrap();
+        v.sync_entity_slots(store.slot_layout_version(), |id| store.slot_of(id));
+        assert_eq!(v.entity_slots().len(), v.len());
+        assert_eq!(v.entity_slots()[0], store.slot_of(1));
+        assert_eq!(v.entity_slots()[100], None);
+
+        // Remove 65 entities to trigger EntityStore compaction and verify
+        // sync_entity_slots refreshes shifted generational slots.
+        let version_before = store.slot_layout_version();
+        for id in 1..=65u64 {
+            assert!(v.remove_first(id));
+            assert!(store.remove(id).is_some());
+        }
+        assert_ne!(store.slot_layout_version(), version_before);
+        v.sync_entity_slots(store.slot_layout_version(), |id| store.slot_of(id));
+        for (&id, &slot) in v.as_slice().iter().zip(v.entity_slots().iter()) {
+            assert_eq!(slot, store.slot_of(id), "slot mismatch for id {id}");
+        }
+
+        // Loaded vector resolves slots on first sync.
+        let mut loaded: LogicVector = serde_json::from_str("[66, 999, 100]").unwrap();
+        loaded.sync_entity_slots(store.slot_layout_version(), |id| store.slot_of(id));
+        assert_eq!(loaded.entity_slots()[0], store.slot_of(66));
+        assert_eq!(loaded.entity_slots()[1], None);
+        assert_eq!(loaded.entity_slots()[2], store.slot_of(100));
+    }
+
     #[test]
     fn only_a_stationary_mover_waits_and_a_hit_target_or_order_wakes_it() {
         for extra in ["", "IsGattling=yes\nRateDown=1\n"] {
@@ -527,6 +618,16 @@ mod tests {
             .unwrap()
             .set_for_test(300);
         assert!(waits(&sim));
+        sim.substrate.entities.count_held_move(slot, id, 73, true);
+        {
+            let dummy = sim.effective_shared_cell_dummy();
+            let mut view = parallel_ai::make_view(&sim, &rules, &dummy);
+            view.healing.house = true;
+            assert!(traffic_wait(&view, jam, slot, id).is_some());
+            view.healing.house = false;
+            view.healing.personal = true;
+            assert!(traffic_wait(&view, jam, slot, id).is_some());
+        }
         sim.substrate
             .entities
             .get_mut(id)

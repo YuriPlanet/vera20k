@@ -65,6 +65,14 @@ pub(crate) fn apply_deferred_effects(
                         .admit(rt.simulation.client_world(), &rt.resources.rules, text);
                 }
             }
+            DeferredEffect::DamageText(notice) => {
+                if let Some(rt) = match_state.sim_runtime.runtime() {
+                    match_state
+                        .match_presentation
+                        .damage_text_mut()
+                        .admit(rt.simulation.client_world(), &rt.resources.rules, notice);
+                }
+            }
             DeferredEffect::FrameChecksum { frame, checksum } => {
                 if let Some((_, checksums)) = match_state.sim_runtime.tick_parts() {
                     checksums.record_frame_checksum(frame, checksum);

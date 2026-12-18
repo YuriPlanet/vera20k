@@ -222,8 +222,6 @@ fn facing_octant(body_facing: super::FacingClass, frame: u32) -> u8 {
     crate::util::direction_tables::dir_from_facing16(body_facing.current(frame))
 }
 
-pub use vera20k_sim_world::sim::movement::state::SetterForceReassign;
-
 /// The destination the Unit setter's Dock arm leaves
 /// ([`Simulation::unit_dock_arm`]).
 enum UnitDockArm {
@@ -1413,10 +1411,8 @@ impl Simulation {
             &mut self.fog,
             &mut self.sound_events,
             &mut self.projectiles,
-            &mut self.waves,
             &mut self.expiry_listeners,
             self.map.resolved_terrain.as_ref(),
-            self.map.smudge_grid.as_ref(),
             &mut self.alpha_shapes,
             rules,
             id,

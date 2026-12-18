@@ -45,12 +45,12 @@ pub(super) fn ion_blast_draws(
         viewport[0] as i32,
         viewport[1] as i32 - CLIP_BOTTOM_ROWS,
     ];
-    let admission = super::instances::TacticalAdmission::at(camera, origin, viewport);
+    let admission = super::instances::LocalTacticalView::from_camera(camera, origin, viewport);
     blasts
         .rev()
         .filter_map(|([x, y, z], frame)| {
             let (px, py) = crate::util::lepton::absolute_leptons_to_screen(x, y, z);
-            if !super::instances::projection_admitted([px, py], admission) {
+            if !admission.contains_world_point([px, py]) {
                 return None;
             }
             let point = [

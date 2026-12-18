@@ -25,6 +25,8 @@ use crate::sim::ares_firestorm::ares_foot_firestorm;
 use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::parasite::ParasiteRelease;
+use crate::sim::combat::world_receiver::{apply_radiation, foot_radiation_dose};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_motion_active;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -57,6 +59,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::client_world;
 use crate::sim::world::crash::aircraft_crash_smoke;
+use crate::sim::world::damage_consequences::DamageConsequences;
 use crate::sim::world::follow_ups::has_world_follow_ups;
 use crate::sim::world::idle_sleep::sleep_after_turn;
 use crate::sim::world::lifecycle::lose_projectile_targets;
@@ -427,17 +430,17 @@ impl Simulation {
         use crate::rules::locomotor_type::LocomotorKind;
         // A quiet unit is not falling (`world::quiet_units`).
         let quiet = self.quiet(stable_id);
-        let admitted = self
-            .substrate
-            .entities
-            .get_with_status(stable_id)
-            .and_then(|(entity, status)| {
-                let sinking = entity.sinking().is_active();
-                entity.locomotor.as_ref().and_then(|locomotor| {
-                    (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
-                        .then(|| locomotor.active_kind())
-                })
-            });
+        let admitted =
+            self.substrate
+                .entities
+                .get_with_status(stable_id)
+                .and_then(|(entity, status)| {
+                    let sinking = entity.sinking().is_active();
+                    entity.locomotor.as_ref().and_then(|locomotor| {
+                        (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
+                            .then(|| locomotor.active_kind())
+                    })
+                });
         let Some(kind) = admitted else {
             return Ok(LocomotorProcess::default());
         };
@@ -743,7 +746,6 @@ impl Simulation {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -754,6 +756,7 @@ impl Simulation {
                 false,
                 false,
                 rules,
+                Some(&sim.houses),
             );
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
             // suppression).
@@ -763,7 +766,7 @@ impl Simulation {
                 .get(stable_id)
                 .and_then(|entity| entity.parasite().eater())
             {
-                sim.parasite_exit_unit(eater, rules, &mut ctx.effects);
+                sim.parasite_release(eater, ParasiteRelease::Exit, rules, &mut ctx.effects);
             }
             // `0x007195DB` Mark(UP) and `0x007196BF` Mark(DOWN) bracket the
             // relocation: the cell list entry, and a Unit's raw 0x20, leave
@@ -863,7 +866,6 @@ impl Simulation {
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -874,6 +876,7 @@ impl Simulation {
                 true,
                 false,
                 rules,
+                Some(&sim.houses),
             );
         }
         Ok(process)
@@ -1301,11 +1304,7 @@ impl Simulation {
             let Some(invocation) = pending_movement
                 .take_native_track()
                 // Ordinary Process reloads Object+90 after the fresh receiver.
-                .filter(|invocation| {
-                    sim.substrate
-                        .entities
-                        .is_object_alive(invocation.entity_id)
-                })
+                .filter(|invocation| sim.substrate.entities.is_object_alive(invocation.entity_id))
             else {
                 break;
             };
@@ -1908,10 +1907,13 @@ impl Simulation {
                                     object_ctx
                                         .effects
                                         .flush_sound(|| self.client_world(), rules);
-                                    let receipt =
-                                        self.commit_no_fire(rules, &mut object_ctx.effects);
-                                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                                    outcome.destroyed_structure |= receipt.structure_destroyed;
+                                    if let Some(pending) = DamageConsequences::no_fire(&self.map) {
+                                        let receipt =
+                                            pending.commit(self, rules, &mut object_ctx.effects);
+                                        outcome.bridge_state_changed |=
+                                            receipt.bridge_state_changed;
+                                        outcome.destroyed_structure |= receipt.structure_destroyed;
+                                    }
                                     changes = None;
                                 }
                                 continue;
@@ -1996,11 +1998,8 @@ impl Simulation {
                     object_ctx
                         .effects
                         .flush_sound(|| self.client_world(), rules);
-                    if super::damage_consequences::commit_work_pending(
-                        self.map.overlay_grid.as_ref(),
-                        self.map.smudge_grid.as_ref(),
-                    ) {
-                        let receipt = self.commit_no_fire(rules, &mut object_ctx.effects);
+                    if let Some(pending) = DamageConsequences::no_fire(&self.map) {
+                        let receipt = pending.commit(self, rules, &mut object_ctx.effects);
                         outcome.bridge_state_changed |= receipt.bridge_state_changed;
                         outcome.destroyed_structure |= receipt.structure_destroyed;
                     }
@@ -2055,12 +2054,9 @@ impl Simulation {
                 // post-turn parallel pass (neither post-move nor move sounds
                 // produce overlay/smudge dirt).
                 if walked.is_ok()
-                    && super::damage_consequences::commit_work_pending(
-                        self.map.overlay_grid.as_ref(),
-                        self.map.smudge_grid.as_ref(),
-                    )
+                    && let Some(pending) = DamageConsequences::no_fire(&self.map)
                 {
-                    let receipt = self.commit_no_fire(rules, &mut object_ctx.effects);
+                    let receipt = pending.commit(self, rules, &mut object_ctx.effects);
                     outcome.bridge_state_changed |= receipt.bridge_state_changed;
                     outcome.destroyed_structure |= receipt.structure_destroyed;
                 }
@@ -2089,7 +2085,9 @@ impl Simulation {
                         // VERA-only (sim-scale, results unchanged): ask for the
                         // record of the turn a few on.
                         if let Some(ahead) = deferred_post.get(turn + WARM_AHEAD) {
-                            self.substrate.entities.warm_at_slot(candidates[ahead.index].slot);
+                            self.substrate
+                                .entities
+                                .warm_at_slot(candidates[ahead.index].slot);
                         }
                         let candidate = candidates[idx];
                         let stable_id = candidate.id;
@@ -2206,8 +2204,7 @@ impl Simulation {
                                 dummy: &dummy,
                             };
                             crate::sim::combat::parallel_bullets::compute_bullet_batch(
-                                &view,
-                                bullet_ids,
+                                &view, bullet_ids,
                             )
                         };
                         crate::sim::combat::parallel_bullets::apply_pure_bullet_batch(
@@ -2371,11 +2368,7 @@ impl Simulation {
                         if let Some(runtime) = plain_runtime {
                             #[cfg(any(test, feature = "test-support"))]
                             let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
-                            enter_turn_stream(
-                                &mut self.scenario_rng,
-                                self.turn_streams,
-                                stable_id,
-                            );
+                            enter_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                             {
                                 let _area = crate::sim::frame_profile::area(
                                     crate::sim::frame_profile::phase::EFFECTS,
@@ -2419,11 +2412,7 @@ impl Simulation {
                             ) {
                                 self.apply_world_follow_ups(rules, &mut object_ctx.effects);
                             }
-                            leave_turn_stream(
-                                &mut self.scenario_rng,
-                                self.turn_streams,
-                                stable_id,
-                            );
+                            leave_turn_stream(&mut self.scenario_rng, self.turn_streams, stable_id);
                             continue;
                         }
                         if let Err(error) = visit_full_turn(
@@ -2544,7 +2533,6 @@ impl Simulation {
         end_turn_streams(&mut self.scenario_rng, self.turn_streams);
         walked?;
         mark_resting_after_pass(
-            &self.substrate.logic,
             &self.substrate.hidden_occupation,
             &mut self.substrate.entities,
             &self.substrate.spawn_managers,
@@ -2905,9 +2893,11 @@ impl Simulation {
                             &mut object_ctx.effects,
                         );
                         // A visit that fires nothing commits no consequences.
-                        let receipt = sim.commit_no_fire(rules, &mut object_ctx.effects);
-                        outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                        outcome.destroyed_structure |= receipt.structure_destroyed;
+                        if let Some(pending) = DamageConsequences::no_fire(&sim.map) {
+                            let receipt = pending.commit(sim, rules, &mut object_ctx.effects);
+                            outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                            outcome.destroyed_structure |= receipt.structure_destroyed;
+                        }
                     }
                     return Ok(outcome);
                 }
@@ -2973,10 +2963,22 @@ impl Simulation {
                 // suffix. A field created by a later Logic slot cannot hit this Foot
                 // retroactively. Complete its receiver/lifecycle callbacks now.
                 if !tube_active_at_entry
-                    && let Some(receipt) = crate::sim::combat::world_receiver::apply_foot_radiation(
+                    && let Some(dose) = foot_radiation_dose(
+                        &sim.receiver_fixture,
+                        &sim.substrate,
+                        &mut sim.interner,
+                        &sim.terrain_objects,
+                        sim.map.resolved_terrain.as_ref(),
+                        &sim.radiation,
+                        sim.session.binary_frame(),
+                        rules,
+                        stable_id,
+                    )
+                    && let Some(receipt) = apply_radiation(
                         sim,
                         rules,
                         stable_id,
+                        dose,
                         overlay_registry,
                         &mut object_ctx.effects,
                     )
@@ -3253,7 +3255,6 @@ impl Simulation {
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
                     &mut sim.map.overlay_grid,
@@ -3262,6 +3263,7 @@ impl Simulation {
                     &mut sim.alpha_shapes,
                     stable_id,
                     rules,
+                    Some(&sim.houses),
                 )
                 .map_err(|cause| super::FrameAdvanceError {
                     tick: sim.session.tick(),
@@ -3412,7 +3414,9 @@ impl Simulation {
                 // A quiet unit's fire visit fires nothing and changes nothing
                 // (`world::quiet_units`); its commit remains.
                 let receipt = if quiet(sim) {
-                    sim.commit_no_fire(rules, &mut object_ctx.effects)
+                    DamageConsequences::no_fire(&sim.map)
+                        .map(|pending| pending.commit(sim, rules, &mut object_ctx.effects))
+                        .unwrap_or_default()
                 } else {
                     sim.commit_fire_visit(
                         crate::sim::combat::world_fire::FireVisit::UnitTarget(stable_id),
@@ -3460,11 +3464,22 @@ impl Simulation {
                         && sim
                             .interner
                             .object_type(entity.type_ref(), rules)
-                            .is_some_and(|obj| entity.reload_unit_ammo_writes(obj, now))
+                            .is_some_and(|obj| {
+                                entity.reload_unit_ammo_writes(
+                                    obj,
+                                    now,
+                                    crate::sim::movement::motion_query::is_moving,
+                                )
+                            })
                 }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
                 {
                     entity
-                        .reload_unit_ammo(obj, sim.session.binary_frame() as i32, rules.ares())
+                        .reload_unit_ammo(
+                            obj,
+                            sim.session.binary_frame() as i32,
+                            rules.ares(),
+                            crate::sim::movement::motion_query::is_moving,
+                        )
                         .map_err(|cause| super::FrameAdvanceError {
                             tick: sim.session.tick(),
                             binary_frame: sim.session.binary_frame(),
@@ -3530,7 +3545,6 @@ impl Simulation {
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.houses,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,

@@ -1,8 +1,8 @@
 //! Aircraft Mission_Attack's strike states 4..9 (`0x00417FE0`), run by the
 //! receiver where VERA's FireAt lives, inside the aircraft's own AI visit:
-//! the host [`aircraft::attack_mission`]'s [`strike_visit`] asks for
-//! GetFireError, IsClose, the facings, the state-4 burst and the single shots
-//! of states 5..9. Each shot is
+//! [`visit`] answers what [`aircraft::attack_mission`]'s strike asks
+//! (GetFireError, IsClose) and does what it names, the facings, the state-4
+//! burst and the single shots of states 5..9. Each [`shoot`] is
 //! [`aircraft::fire_at`], whose TechnoClass::FireAt is the receiver's
 //! emission.
 //!
@@ -10,21 +10,29 @@
 //! [`aircraft::fire_at`]: crate::sim::aircraft::fire_at
 
 use super::*;
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::sim::aircraft::attack_mission::{StrikeFacts, StrikeHost, strike_visit};
-use crate::sim::aircraft::fire_at::{AircraftShot, FireAtHost};
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
+use crate::sim::aircraft::attack_mission::{
+    StrikeAct, StrikeFacts, StrikeSeen, Visit, strike_acts, strike_aims, strike_asks_close,
+    strike_leaves, strike_visit,
+};
+use crate::sim::aircraft::fire_at::{
+    FireAtAct, ShroudedClient, drops_payload, fire_at_acts, shrouded_client,
+};
 use crate::sim::combat::combat_weapon::SelectedWeapon;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::scatter_target_cell_from;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::projectile::ProjectileVelocity;
+use crate::sim::projectile::launch::{AircraftBulletCourse, aircraft_bullet_velocity};
+use crate::sim::projectile::{ProjectileStore, ProjectileVelocity};
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::world::HumanPlayerClients;
-use crate::sim::world::human_player_client_set;
-use crate::sim::world::sight_height_grid;
-use crate::sim::world::sight_reveal_config;
+use crate::sim::vision::{FogState, VisionConfig};
+use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::{
+    HumanPlayerClients, UninitContext, human_player_client_set, seat_map_walk, sight_height_grid,
+    sight_reveal_config,
+};
 
 #[cfg(all(test, any(tests_sim_combat_a_c, tests_sim_combat_d_z)))]
 #[path = "aircraft_release_tests.rs"]
@@ -147,40 +155,29 @@ fn live_shot<'r>(
     })
 }
 
-/// One strike visit (states 4..9), inside the aircraft's own dispatch. Its
-/// Mission+0xBC write is `AircraftClass::Mission_Attack`'s own
-/// (`0x00417FE0`, stores at `0x0041801B..0x00418D17`).
-pub(super) fn visit(
-    world: &mut Simulation,
-    run: &mut ReceiverRun,
-    rules: &RuleSet,
+/// The facts of an aircraft's strike visit, with its type. `None` when the
+/// aircraft is not in a strike state (4..9).
+fn strike_facts<'r>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    rules: &'r RuleSet,
     id: u64,
-    out: &mut CombatEmit,
-    under_attack_events: &mut Vec<UnderAttackEvent>,
-) {
-    let Some((slot, entity)) = world.substrate.entities.get_in_hot_slot(id) else {
-        return;
-    };
-    let Some(state) =
-        crate::sim::aircraft::attack_state(entity, world.substrate.entities.mission_at(slot))
-            .filter(|state| (4..=9).contains(state))
-    else {
-        return;
-    };
-    let Some(obj) = world.interner.object_type(entity.type_ref(), rules) else {
-        return;
-    };
-    let binary_frame = world.session.binary_frame();
+) -> Option<(StrikeFacts, &'r ObjectType)> {
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let state = crate::sim::aircraft::attack_state(entity, entities.mission_at(slot))
+        .filter(|state| (4..=9).contains(state))?;
+    let obj = interner.object_type(entity.type_ref(), rules)?;
     let weapon0 = combat_weapon::primary_for_tier(obj, entity.veterancy.rank())
         .and_then(|name| rules.weapon(name));
     let facts = StrikeFacts {
         state,
         target: crate::sim::combat::target_present(
-            world.substrate.entities.attack_target_at(slot).target(),
-            &world.substrate.entities,
-            &world.terrain_objects,
+            entities.attack_target_at(slot).target(),
+            entities,
+            terrain_objects,
         ),
-        ammo: entity.ammo().map_or(-1, |ammo| ammo.current()),
+        ammo: live_ammo(entities, id),
         strafe: combat_weapon::aircraft_strafes(rules, obj, entity.veterancy.rank()),
         fighter: obj.fighter,
         curley_shuffle: rules.curley_shuffle_for(obj),
@@ -189,19 +186,265 @@ pub(super) fn visit(
         speed: crate::util::fixed_math::ra2_speed_to_leptons_per_frame(obj.speed),
         charge_follow_up: rules.charges_follow_up_aircraft_shot(),
     };
-    let mut host = CombatStrike {
-        fog_enabled: fog_enabled_in(&world.receiver_fixture),
-        world: &mut *world,
-        run,
-        rules,
-        binary_frame,
-        out,
-        under_attack_events,
-        obj,
-        id,
-        firing_force_scatter: rules.firing_force_scatter_for(obj),
+    Some((facts, obj))
+}
+
+/// Ammo `+0x2FC` as it stands now; -1 is unlimited.
+fn live_ammo(entities: &EntityStore, id: u64) -> i32 {
+    entities
+        .get(id)
+        .and_then(|entity| entity.ammo())
+        .map_or(-1, |ammo| ammo.current())
+}
+
+/// State4 setters4182D3..41830C and state 5's `0x004185AC..0x004185DF`;
+/// Set does not snap.
+fn face_target(
+    entities: &mut EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    frame: u32,
+) {
+    let Some(target) = entities.attack_target_of(id) else {
+        return;
     };
-    let visit = strike_visit(&facts, &mut host);
+    let Some(desired) = entities.get(id).and_then(|entity| {
+        crate::sim::movement::turret::facing_toward_target(
+            entity,
+            &target,
+            entities,
+            terrain_objects,
+            terrain,
+        )
+    }) else {
+        return;
+    };
+    if let Some((entity, body_facing)) = entities.get_mut_with_body_facing(id) {
+        entity.ensure_fly_secondary_facing(*body_facing);
+        body_facing.set(desired, frame);
+        if let Some(secondary) = entity.barrel_facing.as_mut() {
+            secondary.set(desired, frame);
+        }
+    }
+}
+
+/// What the visit's questions answer: GetFireError
+/// (`vt+0x3C0(Target, vt+0x2E4 SelectWeapon(Target), 1)`), then IsClose
+/// (`vt+0x3AC`) where the strike asks it. Each reads its own SelectWeapon
+/// with the live target, `subject`'s, and puts that slot in `subject`;
+/// without a weapon the shot is illegal and the target not close.
+fn strike_answers(
+    facts: &StrikeFacts,
+    mut subject: fire_error_world::FireSubject<'_>,
+) -> (fire_error::FireError, bool) {
+    let cells = subject.terrain.map(NativeCellQuery::canonical);
+    let select_weapon = |subject: &fire_error_world::FireSubject<'_>| {
+        let (slot, _) = subject
+            .entities
+            .get_in_hot_slot(subject.firer.stable_id())?;
+        combat_weapon::select_weapon_index_against_in_query(
+            subject.rules,
+            subject.firer,
+            subject.obj,
+            &combat_weapon::attacker_facts(
+                subject.firer,
+                subject.entities.mission_at(slot),
+                subject.obj,
+            ),
+            subject.target.as_ref(),
+            subject.entities,
+            subject.terrain_objects,
+            subject.overlays,
+            subject.session.binary_frame(),
+            subject.interner,
+            cells.as_ref(),
+            Some(subject.alliances),
+        )
+    };
+    let mut code = fire_error::FireError::Illegal;
+    if let Some(weapon_index) = select_weapon(&subject) {
+        subject.weapon_index = weapon_index;
+        code = subject.fire_error(true);
+    }
+    let close = strike_asks_close(facts, code)
+        && select_weapon(&subject).is_some_and(|weapon_index| {
+            subject.weapon_index = weapon_index;
+            subject.in_range()
+        });
+    (code, close)
+}
+
+/// One strike visit (states 4..9), inside the aircraft's own dispatch. Its
+/// Mission+0xBC write is `AircraftClass::Mission_Attack`'s own
+/// (`0x00417FE0`, stores at `0x0041801B..0x00418D17`). Target (`+0x2B4`) is
+/// read live at each step, as the original reads it.
+pub(super) fn visit(
+    world: &mut Simulation,
+    run: &mut ReceiverRun,
+    rules: &RuleSet,
+    id: u64,
+    out: &mut CombatEmit,
+    under_attack_events: &mut Vec<UnderAttackEvent>,
+) {
+    let Some((facts, obj)) = strike_facts(
+        &world.substrate.entities,
+        &world.interner,
+        &world.terrain_objects,
+        rules,
+        id,
+    ) else {
+        return;
+    };
+    let binary_frame = world.session.binary_frame();
+    let visit = if strike_leaves(facts.state, facts.target, facts.ammo) {
+        Visit::to(10, 1)
+    } else {
+        if strike_aims(&facts) {
+            face_target(
+                &mut world.substrate.entities,
+                &world.terrain_objects,
+                world.map.resolved_terrain.as_ref(),
+                id,
+                binary_frame,
+            );
+        }
+        let mut seen = StrikeSeen::default();
+        let entities = &world.substrate.entities;
+        let mut code = fire_error::FireError::Illegal;
+        if let Some(firer) = entities.get(id)
+            && let Some(target) = entities.attack_target_of(id)
+        {
+            (code, seen.close) = strike_answers(
+                &facts,
+                fire_error_world::FireSubject {
+                    occupancy: &world.substrate.occupancy,
+                    entities,
+                    spawn_managers: &world.substrate.spawn_managers,
+                    bombs: &world.bombs,
+                    voxel_anims: &world.substrate.voxel_anims,
+                    interner: &world.interner,
+                    terrain_objects: &world.terrain_objects,
+                    session: &world.session,
+                    alliances: &world.house_alliances,
+                    active_wave_links: &world.active_wave_links,
+                    houses: &world.houses,
+                    terrain: world.map.resolved_terrain.as_ref(),
+                    overlays: world.map.overlay_grid.as_ref(),
+                    power_states: &world.power_states,
+                    rules,
+                    // GetFireError reads the live fog when the scenario has it.
+                    fog: fog_enabled_in(&world.receiver_fixture)
+                        .then(|| world.fog.fire_view(&world.house_alliances)),
+                    firer,
+                    obj,
+                    target: Some(target),
+                    weapon_index: 0,
+                },
+            );
+        }
+        for act in strike_acts(&facts, code) {
+            match act {
+                StrikeAct::Uncloak => uncloak_to_fire(
+                    &world.session,
+                    &mut world.substrate,
+                    &mut world.sound_events,
+                    rules,
+                    obj,
+                    id,
+                    sound_enabled_in(&world.receiver_fixture),
+                ),
+                // Pending ammo first (`0x0041840E`, before the first
+                // SelectWeapon and the signed Burst test), then the burst,
+                // each shot re-reading SelectWeapon's Burst.
+                StrikeAct::Release => {
+                    if let Some(ammo) = world
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(|entity| entity.ammo_mut())
+                    {
+                        ammo.begin_release();
+                    }
+                    let mut count = 0i32;
+                    while let Some(live) = live_shot(
+                        &world.substrate.entities,
+                        &world.interner,
+                        &world.terrain_objects,
+                        &world.house_alliances,
+                        world.map.resolved_terrain.as_ref(),
+                        world.map.overlay_grid.as_ref(),
+                        binary_frame,
+                        rules,
+                        id,
+                    ) {
+                        if count >= live.burst {
+                            break;
+                        }
+                        shoot(world, run, rules, obj, id, out, under_attack_events);
+                        count = count.wrapping_add(1);
+                    }
+                }
+                // An object without ammo has no round to charge, so it
+                // answers as if one were pending.
+                StrikeAct::MarkRelease => {
+                    seen.pending = world
+                        .substrate
+                        .entities
+                        .get_mut(id)
+                        .and_then(|entity| entity.ammo_mut())
+                        .is_none_or(|ammo| ammo.mark_release());
+                }
+                StrikeAct::FireAt => shoot(world, run, rules, obj, id, out, under_attack_events),
+                // `0x00418478..0x004184BD` and the later shots' copies, away
+                // from the aircraft. Phobos `FiringForceScatter` false skips
+                // it after every strike shot: its hooks at those calls
+                // (`0x0041847E`, `0x004186DD`, `0x0041882C`, `0x0041893B`,
+                // `0x00418A4A`, `0x00418B46`) return to the instruction after
+                // the call. Native reads the Target unchecked (`0x004184A5`);
+                // VERA skips a missing one.
+                StrikeAct::Scatter => {
+                    if rules.firing_force_scatter_for(obj)
+                        && let Some(target) = world.substrate.entities.attack_target_of(id)
+                    {
+                        scatter_target_cell_from(
+                            &world.substrate.occupancy,
+                            &world.substrate.entities,
+                            &mut world.substrate.call_follow_ups,
+                            &world.substrate.voxel_anims,
+                            &world.interner,
+                            &world.terrain_objects,
+                            &world.houses,
+                            &world.map.resolved_terrain,
+                            id,
+                            target,
+                            rules,
+                        );
+                        world.apply_call_follow_ups(rules, run.effects());
+                    }
+                }
+                StrikeAct::AssignTarget => {
+                    if let Some(target) = world.substrate.entities.attack_target_of(id) {
+                        world.assign_aircraft_destination(
+                            id,
+                            Some(target.into()),
+                            rules,
+                            run.effects(),
+                        );
+                    }
+                }
+                StrikeAct::Epilogue => {
+                    seen.epilogue = crate::sim::mission::authority::rate_epilogue(
+                        rules,
+                        MissionType::Attack,
+                        &mut world.scenario_rng,
+                    );
+                }
+            }
+        }
+        seen.ammo = live_ammo(&world.substrate.entities, id);
+        strike_visit(&facts, code, &seen)
+    };
     let (entity, mission) = world.substrate.entities.get_mut_with_mission(id).unwrap();
     mission.set_handler_state(u32::from(visit.state));
     if let Some(latch) = visit.latch
@@ -212,371 +455,139 @@ pub(super) fn visit(
     mission.write_dispatch_epilogue(binary_frame as i32, visit.delay);
 }
 
-/// The receiver's side of a strike visit.
-struct CombatStrike<'w, 'r, 'f> {
-    world: &'w mut Simulation,
-    run: &'w mut ReceiverRun<'f>,
-    rules: &'r RuleSet,
-    /// GetFireError reads the live fog when the scenario has it.
-    fog_enabled: bool,
-    binary_frame: u32,
-    out: &'w mut CombatEmit,
-    under_attack_events: &'w mut Vec<UnderAttackEvent>,
-    obj: &'r ObjectType,
+/// The first passenger (`+0x118`) `AircraftClass::Fire_At` (`0x00415EE0`)
+/// reads at `0x00415EEE`.
+fn carries_passenger(aircraft: Option<&GameEntity>) -> bool {
+    aircraft
+        .and_then(|entity| entity.passenger_role().cargo())
+        .is_some_and(|cargo| !cargo.is_empty())
+}
+
+/// Phobos hook `0x415EEE` (`Ext/Aircraft/Hooks.cpp:455-473`): read
+/// `GetWeapon(weaponIdx)->WeaponType` for `weapon_index`, the Fire_At
+/// weapon index (`SelectWeapon(Target)`) this shot's emission also uses. A
+/// missing selection or an unresolvable weapon keeps the stock drop; a
+/// weapon's `KickOutPassengers=` falls back to `[General]
+/// AircraftWeapon.KickOutPassengers`.
+fn kicks_out_passengers(
+    rules: &RuleSet,
+    obj: &ObjectType,
+    aircraft: Option<&GameEntity>,
+    weapon_index: Option<i32>,
+) -> bool {
+    let Some((index, entity)) = weapon_index.zip(aircraft) else {
+        return true;
+    };
+    let Some(weapon) = combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), index)
+        .and_then(|record| record.weapon(rules))
+    else {
+        return true;
+    };
+    weapon.kick_out_passengers(
+        rules.phobos(),
+        rules.general.aircraft_weapon_kick_out_passengers,
+    )
+}
+
+/// `ROT=0`'s course: Fly's Apparent_Speed (`0x004CFE20`) along
+/// SecondaryFacing. RESIDUAL: another Locomotor answers its own speed
+/// natively and 0 here; no aircraft that fires flies one (the Rocket missiles
+/// carry no weapon).
+///
+/// An aircraft's SecondaryFacing is its `barrel_facing`, which every
+/// aircraft gets at construction (`world_spawn::construction`); a
+/// fixture without one stands in with its body.
+fn level_course(
+    entities: &EntityStore,
+    obj: &ObjectType,
     id: u64,
-    /// Phobos `FiringForceScatter`: false skips the target-cell Scatter after
-    /// every strike shot (hook sites `0x0041847E`, `0x004186DD`,
-    /// `0x0041882C`, `0x0041893B`, `0x00418A4A`, `0x00418B46`).
-    firing_force_scatter: bool,
-}
-
-impl CombatStrike<'_, '_, '_> {
-    fn id(&self) -> u64 {
-        self.id
-    }
-
-    /// Target (`+0x2B4`), read live as `AircraftClass::Mission_Attack`
-    /// (`0x00417FE0`)'s strike states read it.
-    fn target(&self) -> Option<TargetKind> {
-        self.world.substrate.entities.attack_target_of(self.id())
-    }
-
-    /// `vt+0x2E4` SelectWeapon(Target) with the live target, and the question
-    /// `ask` puts to GetFireError's owner with that slot.
-    fn with_subject<T>(
-        &self,
-        ask: impl FnOnce(&fire_error_world::FireSubject<'_>) -> T,
-    ) -> Option<T> {
-        let world = &*self.world;
-        let (slot, firer) = world.substrate.entities.get_in_hot_slot(self.id())?;
-        let target = self.target()?;
-        let cells = world
-            .map
-            .resolved_terrain
-            .as_ref()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        let weapon_index = combat_weapon::select_weapon_index_against_in_query(
-            self.rules,
-            firer,
-            self.obj,
-            &combat_weapon::attacker_facts(
-                firer,
-                world.substrate.entities.mission_at(slot),
-                self.obj,
-            ),
-            Some(&target),
-            &world.substrate.entities,
-            &world.terrain_objects,
-            world.map.overlay_grid.as_ref(),
-            world.session.binary_frame(),
-            &world.interner,
-            cells.as_ref(),
-            Some(&world.house_alliances),
-        )?;
-        Some(ask(&fire_error_world::FireSubject {
-            occupancy: &world.substrate.occupancy,
-            entities: &world.substrate.entities,
-            spawn_managers: &world.substrate.spawn_managers,
-            bombs: &world.bombs,
-            voxel_anims: &world.substrate.voxel_anims,
-            interner: &world.interner,
-            terrain_objects: &world.terrain_objects,
-            session: &world.session,
-            alliances: &world.house_alliances,
-            active_wave_links: &world.active_wave_links,
-            houses: &world.houses,
-            terrain: world.map.resolved_terrain.as_ref(),
-            overlays: world.map.overlay_grid.as_ref(),
-            power_states: &world.power_states,
-            rules: self.rules,
-            fog: self
-                .fog_enabled
-                .then(|| world.fog.fire_view(&world.house_alliances)),
-            firer,
-            obj: self.obj,
-            target: Some(target),
-            weapon_index,
-        }))
-    }
-
-    /// `vt+0x3CC FireAt(Target, SelectWeapon(Target))` once:
-    /// `AircraftClass::Fire_At @ 0x00415EE0`. The selection is read once here
-    /// and its weapon index handed to both `Fire_At`'s `0x415EEE` passenger
-    /// check and its emission.
-    fn shoot(&mut self) {
-        let live = live_shot(
-            &self.world.substrate.entities,
-            &self.world.interner,
-            &self.world.terrain_objects,
-            &self.world.house_alliances,
-            self.world.map.resolved_terrain.as_ref(),
-            self.world.map.overlay_grid.as_ref(),
-            self.world.session.binary_frame(),
-            self.rules,
-            self.id(),
-        );
-        let target = self.target();
-        let weapon_index = live.as_ref().map(|live| live.weapon_index);
-        crate::sim::aircraft::fire_at::fire_at(
-            &mut AircraftFireAt {
-                strike: self,
-                target,
-                live,
-                bullet: None,
-            },
-            weapon_index,
-        );
-    }
-}
-
-/// The receiver's side of one `AircraftClass::Fire_At`.
-struct AircraftFireAt<'s, 'w, 'r, 'f> {
-    strike: &'s mut CombatStrike<'w, 'r, 'f>,
-    /// Fire_At's target, Mission_Attack's Target as the shot read it.
-    target: Option<TargetKind>,
-    /// The shot's one `SelectWeapon(Target)` answer.
-    live: Option<LiveShot<'r>>,
-    /// The bullet TechnoClass::FireAt answered.
-    bullet: Option<u64>,
-}
-
-impl AircraftFireAt<'_, '_, '_, '_> {
-    fn entity(&self) -> Option<&GameEntity> {
-        self.strike.world.substrate.entities.get(self.strike.id())
-    }
-}
-
-impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
-    /// The first passenger (`+0x118`) `AircraftClass::Fire_At` (`0x00415EE0`)
-    /// reads at `0x00415EEE`.
-    fn carries_passenger(&mut self) -> bool {
-        self.entity()
-            .and_then(|entity| entity.passenger_role().cargo())
-            .is_some_and(|cargo| !cargo.is_empty())
-    }
-
-    /// Phobos hook `0x415EEE` (`Ext/Aircraft/Hooks.cpp:455-473`): read
-    /// `GetWeapon(weaponIdx)->WeaponType` for `weapon_index`, the Fire_At
-    /// weapon index (`SelectWeapon(Target)`) this shot's emission also uses. A
-    /// missing selection or an unresolvable weapon keeps the stock drop; a
-    /// weapon's `KickOutPassengers=` falls back to `[General]
-    /// AircraftWeapon.KickOutPassengers`.
-    fn kicks_out_passengers(&mut self, weapon_index: Option<i32>) -> bool {
-        let strike = &*self.strike;
-        let rules = strike.rules;
-        let Some(index) = weapon_index else {
-            return true;
-        };
-        let Some(entity) = self.entity() else {
-            return true;
-        };
-        let Some(weapon) =
-            combat_weapon::weapon_for_index(strike.obj, entity.veterancy.rank(), index)
-                .and_then(|record| record.weapon(rules))
-        else {
-            return true;
-        };
-        weapon.kick_out_passengers(
-            rules.phobos(),
-            rules.general.aircraft_weapon_kick_out_passengers,
-        )
-    }
-
-    fn drop_payload(&mut self) {
-        let strike = &mut *self.strike;
-        crate::sim::aircraft::drop_payload::drop_payload(
-            strike.world,
-            strike.id,
-            strike.rules,
-            strike.run.effects(),
-        );
-    }
-
-    /// The shared emission, its inline damage committed after the shot.
-    fn techno_fire_at(&mut self) -> Option<AircraftShot> {
-        let strike = &mut *self.strike;
-        let boundary = FireCommitBoundary::capture(strike.out);
-        let mut fired = None;
-        if let Some(LiveShot {
-            shot: Some(shot), ..
-        }) = self.live.take()
-        {
-            let rot = bullet_type(shot.selected.weapon, strike.rules).rot;
-            fired = emit_admitted_fire(
-                strike.world,
-                strike.rules,
-                shot,
-                strike.binary_frame,
-                strike.out,
-                Some(strike.rules.overlay_registry()),
-                strike.run.effects(),
-            )
-            .map(|bullet| (bullet, rot));
-        }
-        boundary.commit(
-            strike.world,
-            strike.run,
-            strike.rules,
-            Some(strike.rules.overlay_registry()),
-            strike.out,
-            strike.under_attack_events,
-        );
-        let (bullet, rot) = fired?;
-        self.bullet = Some(bullet);
-        let velocity = strike
-            .world
-            .projectiles
-            .get(bullet)
-            .map_or(ProjectileVelocity::new(0, 0, 0), |bullet| bullet.velocity());
-        Some(AircraftShot::new(rot, velocity))
-    }
-
-    /// Fly's Apparent_Speed (`0x004CFE20`). RESIDUAL: another Locomotor
-    /// answers its own speed natively and 0 here; no aircraft that fires
-    /// flies one (the Rocket missiles carry no weapon).
-    fn apparent_speed(&mut self) -> i32 {
-        let fraction = self
-            .entity()
-            .and_then(|entity| entity.locomotor.as_ref())
-            .and_then(|locomotor| locomotor.fly_runtime())
-            .map_or(
-                crate::util::native_x87::NativeF64Bits::POSITIVE_ZERO,
-                |fly| fly.current_speed(),
-            );
-        crate::sim::movement::air_movement::current_fly_speed(
-            crate::util::fixed_math::ra2_speed_to_leptons_per_frame(self.strike.obj.speed),
+    frame: u32,
+) -> AircraftBulletCourse {
+    let aircraft = entities.get_in_hot_slot(id);
+    let fraction = aircraft
+        .and_then(|(_, entity)| entity.locomotor.as_ref())
+        .and_then(|locomotor| locomotor.fly_runtime())
+        .map_or(NativeF64Bits::POSITIVE_ZERO, |fly| fly.current_speed());
+    AircraftBulletCourse::Level {
+        apparent_speed: crate::sim::movement::air_movement::current_fly_speed(
+            crate::util::fixed_math::ra2_speed_to_leptons_per_frame(obj.speed),
             fraction,
-        )
+        ),
+        facing: aircraft.map_or(0, |(slot, entity)| {
+            entity.barrel_facing.map_or_else(
+                || entities.body_facing_current_at(slot, frame),
+                |barrel| barrel.current(frame),
+            )
+        }),
     }
+}
 
-    /// An aircraft's SecondaryFacing is its `barrel_facing`, which every
-    /// aircraft gets at construction (`world_spawn::construction`); a
-    /// fixture without one stands in with its body.
-    fn facing(&mut self) -> u16 {
-        let frame = self.strike.binary_frame;
-        let id = self.strike.id();
-        self.strike
-            .world
-            .substrate
-            .entities
-            .get_in_hot_slot(id)
-            .map_or(0, |(slot, entity)| {
-                entity.barrel_facing.map_or_else(
-                    || {
-                        self.strike
-                            .world
-                            .substrate
-                            .entities
-                            .body_facing_current_at(slot, frame)
-                    },
-                    |barrel| barrel.current(frame),
-                )
-            })
-    }
-
-    fn coords(&mut self) -> ProjectileCoord {
-        object_get_coords(
-            &self.strike.world.substrate.entities,
-            &self.strike.world.substrate.voxel_anims,
-            &self.strike.world.terrain_objects,
-            self.strike.world.map.resolved_terrain.as_ref(),
-            self.strike.id(),
-        )
-        .unwrap_or(ProjectileCoord::new(0, 0, 0))
-    }
-
-    fn target_coords(&mut self) -> ProjectileCoord {
-        let world = &*self.strike.world;
-        let cells = world
-            .map
-            .resolved_terrain
-            .as_ref()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        self.target
-            .and_then(|target| {
-                crate::sim::movement::ground_pose::target_get_coords(
-                    target,
-                    &world.substrate.entities,
-                    &world.substrate.voxel_anims,
-                    &world.terrain_objects,
-                    cells.as_ref(),
-                )
-            })
-            .map_or(ProjectileCoord::new(0, 0, 0), |coord| {
-                ProjectileCoord::new(coord.x, coord.y, coord.z)
-            })
-    }
-
-    /// GetWeapon(0) at the aircraft's rank, whatever slot fired. A type
-    /// without one faults natively (`0x004162ED` reads its NULL type); VERA
-    /// scales to 0.
-    fn weapon0_speed(&mut self) -> i32 {
-        let strike = &*self.strike;
-        self.entity()
-            .and_then(|entity| combat_weapon::primary_for_tier(strike.obj, entity.veterancy.rank()))
-            .and_then(|name| strike.rules.weapon(name))
-            .map_or(0, |weapon| weapon.speed)
-    }
-
-    fn set_velocity(&mut self, velocity: ProjectileVelocity) {
-        if let Some(bullet) = self.bullet {
-            self.strike.world.projectiles.redirect(bullet, velocity);
-        }
-    }
-
-    /// [`Simulation::human_player_client_set`] of the owner: each human
-    /// house's map takes what its own client would, and in a campaign a
-    /// `PlayerControl=` house's shot asks the player's map too.
-    fn player_clients(&mut self) -> HumanPlayerClients {
-        self.entity().map_or(HumanPlayerClients::None, |entity| {
-            human_player_client_set(
-                &self.strike.world.session,
-                &self.strike.world.houses,
-                &self.strike.world.reveal_viewers,
-                entity.owner(),
+/// The GetCoords (vt+0x48) of the target Fire_At was given.
+fn strike_target_coords(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    target: Option<TargetKind>,
+) -> ProjectileCoord {
+    let cells = terrain.map(NativeCellQuery::canonical);
+    target
+        .and_then(|target| {
+            crate::sim::movement::ground_pose::target_get_coords(
+                target,
+                entities,
+                voxel_anims,
+                terrain_objects,
+                cells.as_ref(),
             )
         })
-    }
+        .map_or(ProjectileCoord::new(0, 0, 0), |coord| {
+            ProjectileCoord::new(coord.x, coord.y, coord.z)
+        })
+}
 
-    fn seat_map_walk(
-        &mut self,
-        client: InternedId,
-    ) -> Option<crate::map::resolved_terrain::DetachedRun> {
-        let world = &*self.strike.world;
-        crate::sim::world::seat_map_walk(
-            &world.session,
-            &world.houses,
-            world.map.resolved_terrain.as_ref(),
-            client,
-        )
-    }
+/// GetWeapon(0)'s `Speed=` at the aircraft's rank, whatever slot fired. A
+/// type without one faults natively (`0x004162ED` reads its NULL type); VERA
+/// scales to 0.
+fn weapon0_speed(rules: &RuleSet, obj: &ObjectType, aircraft: Option<&GameEntity>) -> i32 {
+    aircraft
+        .and_then(|entity| combat_weapon::primary_for_tier(obj, entity.veterancy.rank()))
+        .and_then(|name| rules.weapon(name))
+        .map_or(0, |weapon| weapon.speed)
+}
 
-    fn location(&mut self) -> ProjectileCoord {
-        let world = &*self.strike.world;
-        world
-            .substrate
-            .entities
-            .get_with_status(self.strike.id)
-            .map_or(ProjectileCoord::new(0, 0, 0), |(entity, status)| {
-                let location = crate::sim::movement::ground_pose::object_location(
-                    entity,
-                    status.on_bridge(),
-                    world.map.resolved_terrain.as_ref(),
-                );
-                ProjectileCoord::new(location.x, location.y, location.z)
-            })
-    }
+/// Sends the bullet on `course` from FireAt's velocity.
+fn set_course(projectiles: &mut ProjectileStore, bullet: u64, course: AircraftBulletCourse) {
+    let velocity = projectiles
+        .get(bullet)
+        .map_or(ProjectileVelocity::new(0, 0, 0), |bullet| bullet.velocity());
+    projectiles.redirect(bullet, aircraft_bullet_velocity(velocity, course));
+}
 
-    /// On `client`'s map. A world without a map (a fixture) has nothing to
-    /// ask.
-    fn is_shrouded(&mut self, client: InternedId, point: ProjectileCoord) -> bool {
-        let world = &*self.strike.world;
-        let Some(terrain) = world.map.resolved_terrain.as_ref() else {
-            return false;
-        };
+/// The aircraft's Location (`+0x9C`).
+fn aircraft_location(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+) -> Option<ProjectileCoord> {
+    let (entity, status) = entities.get_with_status(id)?;
+    let location =
+        crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
+    Some(ProjectileCoord::new(location.x, location.y, location.z))
+}
+
+/// `MapClass::IsShrouded` on `client`'s map. A world without a map (a
+/// fixture) has nothing to ask.
+fn is_shrouded(
+    fog: &FogState,
+    terrain: Option<&ResolvedTerrainGrid>,
+    client: InternedId,
+    point: ProjectileCoord,
+) -> bool {
+    terrain.is_some_and(|terrain| {
         crate::sim::vision::point_is_shrouded(
-            &world.fog,
-            &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),
+            fog,
+            &NativeCellQuery::canonical(terrain),
             client,
             crate::sim::components::DriveCoord {
                 x: point.x,
@@ -584,245 +595,220 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
                 z: point.z,
             },
         )
-    }
-
-    /// On `client`'s map, when RevealArea's house gate
-    /// (`0x00567AB0..0x00567B12`, [`crate::sim::vision::reveal_admits`])
-    /// admits the owner there: the owner's own map, or an ally's under
-    /// `AllyReveal=`.
-    /// RESIDUAL: a negative `AttackingAircraftSightRange=` indexes before
-    /// RevealArea's count table natively; VERA reveals nothing. Retail is 2.
-    fn reveal_area(&mut self, client: InternedId, final_pass: bool) {
-        let strike = &mut *self.strike;
-        let world = &mut *strike.world;
-        let Some((entity, status)) = world.substrate.entities.get_with_status(strike.id) else {
-            return;
-        };
-        let owner = entity.owner();
-        let location = crate::sim::movement::ground_pose::object_location(
-            entity,
-            status.on_bridge(),
-            world.map.resolved_terrain.as_ref(),
-        );
-        let radius = strike
-            .rules
-            .general
-            .attacking_aircraft_sight_range
-            .clamp(0, i32::from(u16::MAX)) as u16;
-        let config = sight_reveal_config(
-            world.playfield_bounds(),
-            world.playfield_size_height(),
-            &world.houses,
-            strike.rules,
-        );
-        if !crate::sim::vision::reveal_admits(
-            &world.house_alliances,
-            owner,
-            client,
-            &config,
-            &world.interner,
-        ) {
-            return;
-        }
-        let heights = sight_height_grid(
-            &world.fog,
-            &world.map.path_grid,
-            world.map.resolved_terrain.as_ref(),
-            &config,
-        );
-        let _ = world.reveal_area(
-            &[client],
-            (
-                location.x.div_euclid(256) as u16,
-                location.y.div_euclid(256) as u16,
-            ),
-            location.z,
-            radius,
-            Some(&heights),
-            final_pass,
-            &config,
-            crate::sim::world::UninitContext::new(strike.rules).with_effects(strike.run.effects()),
-            crate::sim::vision::MapRevealProjection::Transient,
-            world.session.current_house(),
-        );
-    }
-
-    /// The kamikaze tracker's membership stands for `+0x6CA`.
-    fn destroy_after_firing(&mut self) -> bool {
-        self.strike.world.kamikaze.contains(self.strike.id())
-    }
-
-    fn uninit(&mut self) {
-        let strike = &mut *self.strike;
-        strike.world.uninit_with_context(
-            strike.id,
-            crate::sim::world::UninitContext::new(strike.rules).with_effects(strike.run.effects()),
-        );
-    }
+    })
 }
 
-impl StrikeHost for CombatStrike<'_, '_, '_> {
-    fn fire_error(&mut self) -> fire_error::FireError {
-        self.with_subject(|subject| subject.fire_error(true))
-            .unwrap_or(fire_error::FireError::Illegal)
-    }
+/// The cell and height `client`'s map is revealed around: the aircraft's
+/// Location, when RevealArea's house gate (`0x00567AB0..0x00567B12`,
+/// [`crate::sim::vision::reveal_admits`]) admits the owner on that map: the
+/// owner's own, or an ally's under `AllyReveal=`.
+fn reveal_center(
+    entities: &EntityStore,
+    alliances: &HouseAlliances,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    client: InternedId,
+    config: &VisionConfig,
+) -> Option<((u16, u16), i32)> {
+    let owner = entities.get(id)?.owner();
+    let location = aircraft_location(entities, terrain, id)?;
+    crate::sim::vision::reveal_admits(alliances, owner, client, config, interner).then_some((
+        (
+            location.x.div_euclid(256) as u16,
+            location.y.div_euclid(256) as u16,
+        ),
+        location.z,
+    ))
+}
 
-    fn is_close(&mut self) -> bool {
-        self.with_subject(|subject| subject.in_range())
-            .unwrap_or(false)
+/// `vt+0x3CC FireAt(Target, SelectWeapon(Target))` once:
+/// `AircraftClass::Fire_At @ 0x00415EE0`. The selection is read once here
+/// and its weapon index handed to both `Fire_At`'s `0x415EEE` passenger
+/// check and its emission.
+fn shoot(
+    world: &mut Simulation,
+    run: &mut ReceiverRun,
+    rules: &RuleSet,
+    obj: &ObjectType,
+    id: u64,
+    out: &mut CombatEmit,
+    under_attack_events: &mut Vec<UnderAttackEvent>,
+) {
+    let binary_frame = world.session.binary_frame();
+    let live = live_shot(
+        &world.substrate.entities,
+        &world.interner,
+        &world.terrain_objects,
+        &world.house_alliances,
+        world.map.resolved_terrain.as_ref(),
+        world.map.overlay_grid.as_ref(),
+        binary_frame,
+        rules,
+        id,
+    );
+    // Fire_At's target, Mission_Attack's Target as the shot read it.
+    let target = world.substrate.entities.attack_target_of(id);
+    let aircraft = world.substrate.entities.get(id);
+    if drops_payload(
+        live.as_ref().map(|live| live.weapon_index),
+        carries_passenger(aircraft),
+        |weapon_index| kicks_out_passengers(rules, obj, aircraft, weapon_index),
+    ) {
+        crate::sim::aircraft::drop_payload::drop_payload(world, id, rules, run.effects());
+        return;
     }
-
-    /// State4 setters4182D3..41830C and state 5's `0x004185AC..0x004185DF`;
-    /// Set does not snap.
-    fn face_target(&mut self) {
-        let id = self.id();
-        let Some(target) = self.target() else {
-            return;
-        };
-        let world = &mut *self.world;
-        let Some(desired) = world.substrate.entities.get(id).and_then(|entity| {
-            crate::sim::movement::turret::facing_toward_target(
-                entity,
-                &target,
-                &world.substrate.entities,
-                &world.terrain_objects,
-                world.map.resolved_terrain.as_ref(),
-            )
-        }) else {
-            return;
-        };
-        let frame = self.binary_frame;
-        if let Some((entity, body_facing)) = world.substrate.entities.get_mut_with_body_facing(id) {
-            entity.ensure_fly_secondary_facing(*body_facing);
-            body_facing.set(desired, frame);
-            if let Some(secondary) = entity.barrel_facing.as_mut() {
-                secondary.set(desired, frame);
-            }
-        }
-    }
-
-    /// `0x00418403..0x004184BD`: pending ammo first (`0x0041840E`, before the
-    /// first SelectWeapon and the signed Burst test), then the burst, each
-    /// shot re-reading SelectWeapon's Burst; then the Scatter.
-    fn release(&mut self) {
-        let id = self.id();
-        if let Some(ammo) = self
-            .world
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|e| e.ammo_mut())
-        {
-            ammo.begin_release();
-        }
-        let mut count = 0i32;
-        while let Some(live) = live_shot(
-            &self.world.substrate.entities,
-            &self.world.interner,
-            &self.world.terrain_objects,
-            &self.world.house_alliances,
-            self.world.map.resolved_terrain.as_ref(),
-            self.world.map.overlay_grid.as_ref(),
-            self.world.session.binary_frame(),
-            self.rules,
-            id,
-        ) {
-            if count >= live.burst {
-                break;
-            }
-            self.shoot();
-            count = count.wrapping_add(1);
-        }
-        self.scatter();
-    }
-
-    /// An object without ammo has no round to charge, so it answers as if
-    /// one were pending.
-    fn mark_release(&mut self) -> bool {
-        let id = self.id();
-        self.world
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|e| e.ammo_mut())
-            .is_none_or(|ammo| ammo.mark_release())
-    }
-
-    fn fire_at(&mut self) {
-        self.shoot();
-    }
-
-    /// `0x00418478..0x004184BD` and the later shots' copies:
-    /// [`Simulation::scatter_target_cell_from`] away from the aircraft. The
-    /// Phobos hooks at those calls return to the instruction after the call
-    /// when `FiringForceScatter` is false, so no Scatter runs. Native reads the
-    /// Target unchecked (`0x004184A5`); VERA skips a missing one.
-    fn scatter(&mut self) {
-        if !self.firing_force_scatter {
-            return;
-        }
-        let id = self.id();
-        let Some(target) = self.target() else {
-            return;
-        };
-        scatter_target_cell_from(
-            &self.world.substrate.occupancy,
-            &self.world.substrate.entities,
-            &mut self.world.substrate.call_follow_ups,
-            &self.world.substrate.voxel_anims,
-            &self.world.interner,
-            &self.world.terrain_objects,
-            &self.world.houses,
-            &self.world.map.resolved_terrain,
-            id,
-            target,
-            self.rules,
-        );
-        self.world
-            .apply_call_follow_ups(self.rules, self.run.effects());
-    }
-
-    fn assign_target_destination(&mut self) {
-        let id = self.id();
-        if let Some(target) = self.target() {
-            let destination = target.into();
-            self.world.assign_aircraft_destination(
-                id,
-                Some(destination),
-                self.rules,
-                self.run.effects(),
-            );
-        }
-    }
-
-    fn uncloak(&mut self) {
-        let sound = sound_enabled_in(&self.world.receiver_fixture);
-        let id = self.id();
-        uncloak_to_fire(
-            &self.world.session,
-            &mut self.world.substrate,
-            &mut self.world.sound_events,
-            self.rules,
-            self.obj,
-            id,
-            sound,
-        );
-    }
-
-    fn epilogue(&mut self) -> i32 {
-        crate::sim::mission::authority::rate_epilogue(
-            self.rules,
-            crate::sim::mission::MissionType::Attack,
-            &mut self.world.scenario_rng,
+    // TechnoClass::FireAt: the shared emission, its inline damage committed
+    // after the shot.
+    let boundary = FireCommitBoundary::capture(out);
+    let mut fired = None;
+    if let Some(shot) = live.and_then(|live| live.shot) {
+        let rot = bullet_type(shot.selected.weapon, rules).rot;
+        fired = emit_admitted_fire(
+            world,
+            rules,
+            shot,
+            binary_frame,
+            out,
+            Some(rules.overlay_registry()),
+            run.effects(),
         )
+        .map(|bullet| (bullet, rot));
     }
-
-    fn ammo(&mut self) -> i32 {
-        self.world
-            .substrate
-            .entities
-            .get(self.id)
-            .and_then(|entity| entity.ammo())
-            .map_or(-1, |ammo| ammo.current())
+    if let Some(shot) = boundary.split(out) {
+        commit_shot(
+            world,
+            run,
+            shot,
+            rules,
+            Some(rules.overlay_registry()),
+            out,
+            under_attack_events,
+        );
+    }
+    for act in fire_at_acts(fired.map(|(_, rot)| rot)) {
+        match act {
+            FireAtAct::LevelCourse => {
+                if let Some((bullet, _)) = fired {
+                    let course = level_course(&world.substrate.entities, obj, id, binary_frame);
+                    set_course(&mut world.projectiles, bullet, course);
+                }
+            }
+            FireAtAct::TargetCourse => {
+                if let Some((bullet, _)) = fired {
+                    let course = AircraftBulletCourse::AtTarget {
+                        from: object_get_coords(
+                            &world.substrate.entities,
+                            &world.substrate.voxel_anims,
+                            &world.terrain_objects,
+                            world.map.resolved_terrain.as_ref(),
+                            id,
+                        )
+                        .unwrap_or(ProjectileCoord::new(0, 0, 0)),
+                        to: strike_target_coords(
+                            &world.substrate.entities,
+                            &world.substrate.voxel_anims,
+                            &world.terrain_objects,
+                            world.map.resolved_terrain.as_ref(),
+                            target,
+                        ),
+                        speed: weapon0_speed(rules, obj, world.substrate.entities.get(id)),
+                    };
+                    set_course(&mut world.projectiles, bullet, course);
+                }
+            }
+            // [`human_player_client_set`] of the owner: each human
+            // house's map takes what its own client would, and in a campaign
+            // a `PlayerControl=` house's shot asks the player's map too.
+            FireAtAct::AskShroud => {
+                let clients =
+                    world
+                        .substrate
+                        .entities
+                        .get(id)
+                        .map_or(HumanPlayerClients::None, |entity| {
+                            human_player_client_set(
+                                &world.session,
+                                &world.houses,
+                                &world.reveal_viewers,
+                                entity.owner(),
+                            )
+                        });
+                for &client in clients.iter() {
+                    let terrain = world.map.resolved_terrain.as_ref();
+                    let Some(_client_map) = shrouded_client(
+                        seat_map_walk(&world.session, &world.houses, terrain, client),
+                        aircraft_location(&world.substrate.entities, terrain, id)
+                            .unwrap_or(ProjectileCoord::new(0, 0, 0)),
+                        || {
+                            strike_target_coords(
+                                &world.substrate.entities,
+                                &world.substrate.voxel_anims,
+                                &world.terrain_objects,
+                                terrain,
+                                target,
+                            )
+                        },
+                        |point| is_shrouded(&world.fog, terrain, client, point),
+                    ) else {
+                        continue;
+                    };
+                    for final_pass in ShroudedClient::PASSES {
+                        let config = sight_reveal_config(
+                            world.playfield_bounds(),
+                            world.playfield_size_height(),
+                            &world.houses,
+                            rules,
+                        );
+                        let Some((cell, z)) = reveal_center(
+                            &world.substrate.entities,
+                            &world.house_alliances,
+                            &world.interner,
+                            world.map.resolved_terrain.as_ref(),
+                            id,
+                            client,
+                            &config,
+                        ) else {
+                            continue;
+                        };
+                        let heights = sight_height_grid(
+                            &world.fog,
+                            &world.map.path_grid,
+                            world.map.resolved_terrain.as_ref(),
+                            &config,
+                        );
+                        // RESIDUAL: a negative `AttackingAircraftSightRange=`
+                        // indexes before RevealArea's count table natively;
+                        // VERA reveals nothing. Retail is 2.
+                        let radius = rules
+                            .general
+                            .attacking_aircraft_sight_range
+                            .clamp(0, i32::from(u16::MAX))
+                            as u16;
+                        let _ = world.reveal_area(
+                            &[client],
+                            cell,
+                            z,
+                            radius,
+                            Some(&heights),
+                            final_pass,
+                            &config,
+                            UninitContext::new(rules).with_effects(run.effects()),
+                            crate::sim::vision::MapRevealProjection::Transient,
+                            world.session.current_house(),
+                        );
+                    }
+                }
+            }
+            // The kamikaze tracker's membership stands for `+0x6CA`.
+            FireAtAct::Expire => {
+                if world.kamikaze.contains(id) {
+                    world.uninit_with_context(
+                        id,
+                        UninitContext::new(rules).with_effects(run.effects()),
+                    );
+                }
+            }
+        }
     }
 }

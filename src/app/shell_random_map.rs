@@ -1320,7 +1320,7 @@ pub fn show_choose_map_after_random_map(skirmish_shell: &mut SkirmishShellState)
 }
 
 /// Commit the dialog's options and close it. Returns a `ChooseMapSelection`
-/// when the caller should run `commit_choose_map_use` (not ejected and valid);
+/// when the caller should run `ChooseMapInput::Use` (not ejected and valid);
 /// always call [`show_choose_map_after_random_map`] afterwards.
 #[must_use]
 pub fn accept_random_map_setup(

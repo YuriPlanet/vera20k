@@ -36,6 +36,9 @@
 //! Direct source-aware writes publish viewer knowledge. Queries use a cached
 //! visibility grid so each cell lookup is O(1) instead of iterating all owners.
 
+pub use vera20k_sim_world::sim::vision::vision_state::{
+    FoggedObjectFootprintRecord, FoggedObjectId,
+};
 mod cell_reveal;
 mod fog_objects;
 pub use fog_objects::{FoggedDrawKind, FoggedDrawRecord, FrozenBuilding};
@@ -59,7 +62,7 @@ use cell_reveal::{CellBounds, DummyVisibility, EdgeCells, MapCellEdgeCache, Stal
 pub use cell_reveal::{ListedEdgeCells, MapCellNotification, MapRevealProjection};
 use shroud_knowledge::ShroudKnowledge;
 pub use shroud_knowledge::SightAdmission;
-pub(crate) use shroud_knowledge::{SightFacts, SightRefreshTimers, SightSource};
+pub(crate) use shroud_knowledge::SightSource;
 
 use std::collections::BTreeMap;
 
@@ -733,24 +736,6 @@ impl OwnerVisibility {
             }
         }
     }
-}
-
-/// Stable Rust identity for one native FoggedObjectClass allocation.
-pub type FoggedObjectId = u64;
-
-/// One shared FoggedObjectClass allocation and its ordered Cell links.
-/// The diagnostic source ID never controls the snapshot lifetime.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct FoggedObjectFootprintRecord {
-    pub id: FoggedObjectId,
-    /// VERA's per-house projection of native `CurrentPlayer` fog state.
-    pub viewer: InternedId,
-    pub source_entity_id: u64,
-    /// Occupy-list order, with the anchor already applied and invalid cells
-    /// omitted by the caller that owns map bounds.
-    pub occupied_cells: Vec<(u16, u16)>,
-    #[serde(default)]
-    pub drawing: Option<FrozenBuilding>,
 }
 
 /// Last admitted generator identity/geometry, retained to distinguish a new
@@ -2278,7 +2263,7 @@ impl FogState {
 
     /// Shroud `owner`'s whole buffer again for fog-only fixtures, re-admitting
     /// only its own admitted sight: no live callbacks, gap pass or map-clear
-    /// byte. The game resets a map through `Simulation::reset_shroud_for_owner`
+    /// byte. The game resets a map through the house map owner
     /// (`MapClass::Reset_Shroud @ 0x00577AB0`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn reset_explored_for_owner(&mut self, owner: InternedId) {
@@ -2308,7 +2293,7 @@ impl FogState {
 
     /// Explore `owner`'s whole buffer for fog-only fixtures, without granting
     /// current sight. The game reveals a map through
-    /// `Simulation::reveal_map_for_owner` (`MapClass::Reveal @ 0x00577D90`) or
+    /// the house map owner (`MapClass::Reveal @ 0x00577D90`) or
     /// `Simulation::reveal_entire_map` (`MapClass::RevealEntireMap @
     /// 0x00577F30`).
     #[cfg(any(test, feature = "test-support"))]

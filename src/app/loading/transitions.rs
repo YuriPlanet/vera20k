@@ -211,9 +211,7 @@ pub(crate) fn install_world_presentation(
             software_cursor: assets.software_cursor,
         },
     );
-    // Both voxel caches resolve model images through the replaced RuleSet,
-    // and the declared models' GPU copies belong to it.
-    renderer.unit_frame.reset();
+    renderer.unit_frame.reset_world_art();
     // Android's Touch Controls box as the battle begins: the touch overlay,
     // or the original sidebar and command bar, for the whole battle, so the
     // layout never changes under the player. The overlay's battlefield fills
@@ -456,6 +454,13 @@ pub(crate) fn build_selection_overlay(
             assets,
             rules,
         );
+        selection_overlay.load_building_range_shapes(
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
+            &renderer.batch_renderer,
+            assets,
+            rules,
+        );
     }
     // Ares `IvanBomb.Image` SHPs, retained once per match like the
     // WeaponTypeExt's SHPStruct pointers, when the Rules were read the Ares
@@ -602,10 +607,12 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
             &mut state.loading,
             &mut state.process_assets,
         );
-        crate::app::App::start_fullscreen_movie(
+        crate::app::App::fullscreen_movie(
             state,
-            &movie,
-            crate::app::shell_driver::MovieReturn::CampaignLoaded(Box::new(result)),
+            crate::app::shell_driver::MovieStep::Start(
+                &movie,
+                crate::app::shell_driver::MovieReturn::CampaignLoaded(Box::new(result)),
+            ),
         );
     } else {
         apply_map_load_result(state, result);
@@ -808,21 +815,9 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     ) {
-        state
-            .match_state
-            .match_presentation
-            .voxel_images_mut()
-            .start_scenario(|type_id| {
-                rules
-                    .object(type_id)
-                    .is_some_and(|object| object.voxel_image_load().is_some())
-            });
+        state.renderer.unit_frame.start_scenario(rules);
     }
-    state
-        .match_state
-        .match_presentation
-        .sinking_waterlines_mut()
-        .clear();
+    state.match_state.match_presentation.clear_waterlines();
     // Fresh SidebarClass admission silently seeds its first projection.
     // ClearScene685573 -> Mouse5BDF50 -> Sidebar6A5030 -> Power63F730:
     // fresh matches clear the retained Power fields. The saved-load route

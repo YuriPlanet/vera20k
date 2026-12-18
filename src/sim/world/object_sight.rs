@@ -9,7 +9,6 @@ use super::*;
 /// object pass when `RevealViewers::pass_clients_slice` is active.
 enum ViewersSlice<'a> {
     Borrowed(&'a [InternedId]),
-    Owned(std::sync::Arc<[InternedId]>),
     Vec(Vec<InternedId>),
 }
 
@@ -18,7 +17,6 @@ impl ViewersSlice<'_> {
     fn as_slice(&self) -> &[InternedId] {
         match self {
             Self::Borrowed(slice) => slice,
-            Self::Owned(arc) => arc,
             Self::Vec(vec) => vec,
         }
     }
@@ -32,13 +30,17 @@ fn fog_viewers_slice<'a>(
 ) -> ViewersSlice<'a> {
     if let Some(clients) = reveal_viewers.pass_clients_slice() {
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || clients == &*fog_viewers(session, houses, reveal_viewers),
             "cached pass clients diverged"
         );
         ViewersSlice::Borrowed(clients)
     } else {
-        ViewersSlice::Owned(fog_viewers(session, houses, reveal_viewers))
+        // No pass clients: `fog_viewers` would only convert this fresh list to
+        // a new `Arc<[InternedId]>`, so build the `Vec` directly.
+        ViewersSlice::Vec(crate::sim::world::shroud_refresh::read_fog_viewers(
+            session, houses,
+        ))
     }
 }
 
@@ -75,12 +77,13 @@ pub(crate) fn update_object_sight_with_context(
     id: u64,
     radius: i32,
     only_viewer: Option<crate::sim::intern::InternedId>,
+    precomputed_clients: Option<&[InternedId]>,
     context: UninitContext<'_>,
 ) {
     let owned_config;
     let config = if let Some(cached) = reveal_viewers.pass_config(houses.len()) {
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || *cached
                     == read_sight_reveal_config(
                         playfield_bounds,
@@ -118,6 +121,7 @@ pub(crate) fn update_object_sight_with_context(
         id,
         radius,
         only_viewer,
+        precomputed_clients,
         config,
         SightHeightsSource::Lazy(path_grid_slot),
         context,
@@ -165,6 +169,7 @@ pub(crate) fn update_object_sight_in_view(
         id,
         radius,
         only_viewer,
+        None,
         config,
         SightHeightsSource::Prebuilt(heights),
         context,
@@ -190,6 +195,7 @@ fn update_object_sight_in_view_source(
     id: u64,
     radius: i32,
     only_viewer: Option<crate::sim::intern::InternedId>,
+    precomputed_clients: Option<&[InternedId]>,
     config: &vision::VisionConfig,
     heights: SightHeightsSource<'_>,
     context: UninitContext<'_>,
@@ -199,10 +205,13 @@ fn update_object_sight_in_view_source(
     let clients;
     let requested = match &only_viewer {
         Some(viewer) => std::slice::from_ref(viewer),
-        None => {
-            clients = fog_viewers_slice(session, &*houses, reveal_viewers);
-            clients.as_slice()
-        }
+        None => match precomputed_clients {
+            Some(clients) => clients,
+            None => {
+                clients = fog_viewers_slice(session, &*houses, reveal_viewers);
+                clients.as_slice()
+            }
+        },
     };
     update_object_sight_for_viewers_source(
         object_placement_scope_depth,
@@ -546,7 +555,7 @@ pub fn release_object_sight_with_context(
     let owned_config;
     let config = if let Some(cached) = reveal_viewers.pass_config(houses.len()) {
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || *cached
                     == read_sight_reveal_config(
                         playfield_bounds,
@@ -848,6 +857,7 @@ pub(crate) fn reveal_object_sight_on_unlimbo(
     id: u64,
     mut context: UninitContext<'_>,
 ) {
+    let clients = fog_viewers_slice(session, houses, reveal_viewers);
     update_object_sight_with_context(
         playfield_bounds,
         playfield_size_height,
@@ -869,9 +879,10 @@ pub(crate) fn reveal_object_sight_on_unlimbo(
         id,
         0,
         None,
+        Some(clients.as_slice()),
         context.reborrow(),
     );
-    refresh_object_sight_border(
+    refresh_object_sight_border_on(
         &*entities,
         session,
         &mut *fog,
@@ -879,6 +890,8 @@ pub(crate) fn reveal_object_sight_on_unlimbo(
         reveal_viewers,
         resolved_terrain,
         id,
+        None,
+        Some(clients.as_slice()),
         context,
     );
 }
@@ -906,6 +919,7 @@ pub(crate) fn refresh_object_sight_border(
         resolved_terrain,
         id,
         None,
+        None,
         context,
     );
 }
@@ -922,6 +936,7 @@ pub(super) fn refresh_object_sight_border_on(
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     id: u64,
     only_viewer: Option<crate::sim::intern::InternedId>,
+    precomputed_clients: Option<&[InternedId]>,
     mut context: UninitContext<'_>,
 ) {
     let Some((entity, status)) = entities.get_with_status(id) else {
@@ -941,10 +956,13 @@ pub(super) fn refresh_object_sight_border_on(
     let clients;
     let viewers = match &only_viewer {
         Some(viewer) => std::slice::from_ref(viewer),
-        None => {
-            clients = fog_viewers_slice(session, houses, reveal_viewers);
-            clients.as_slice()
-        }
+        None => match precomputed_clients {
+            Some(clients) => clients,
+            None => {
+                clients = fog_viewers_slice(session, houses, reveal_viewers);
+                clients.as_slice()
+            }
+        },
     };
     for &viewer in viewers {
         let _seat = seat_map_walk(
@@ -1571,7 +1589,7 @@ pub(crate) fn refresh_object_sight(
     let owned_config;
     let config = if let Some(cached) = reveal_viewers.pass_config(houses.len()) {
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || *cached
                     == read_sight_reveal_config(
                         playfield_bounds,
@@ -1643,7 +1661,7 @@ pub(crate) fn refresh_object_sight(
     // size and playfield and each House's construction make them, and
     // no release callback writes those (VERA-only; debug builds check).
     debug_assert!(
-        !crate::sim::touch_log::live_read_check_enabled()
+        !crate::sim::live_read_check_enabled()
             || *config
                 == read_sight_reveal_config(
                     playfield_bounds,
@@ -1670,6 +1688,7 @@ pub(crate) fn refresh_object_sight(
         triggers,
         stable_id,
         radius,
+        None,
         None,
         config,
         SightHeightsSource::Lazy(path_grid_slot),

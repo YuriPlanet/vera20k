@@ -240,46 +240,27 @@ fn capture_process(
     stats
 }
 
-/// Resident palette-index texture bytes, in MiB.
-///
-/// Both atlases page palette-index (`R8Uint`, one byte per pixel) textures, so
-/// a page's footprint is exactly its pixel count. This is deliberately the
-/// renderer's own accounting and not a driver query: it is exact for what we
-/// allocate and needs no vendor API.
+/// The dashboard counts one byte per atlas pixel, including free space
+/// on each page. This is the indexed texture budget in MiB, excluding
+/// auxiliary textures, driver overhead and extra channels on RGBA pages.
 fn resident_texture_mib(
     presentation: &crate::app::presentation::state::MatchPresentationState,
 ) -> f64 {
-    const BYTES_PER_PIXEL: f64 = 1.0;
-    let pixels = (sprite_atlas_bytes(presentation) + unit_atlas_bytes(presentation)) as f64;
-    pixels * BYTES_PER_PIXEL / (1024.0 * 1024.0)
-}
-
-fn sprite_atlas_bytes(
-    presentation: &crate::app::presentation::state::MatchPresentationState,
-) -> u64 {
-    presentation
-        .atlases().sprite_atlas()
-        .map(|atlas| {
-            atlas
-                .pages
-                .iter()
-                .map(|page| u64::from(page.texture.width) * u64::from(page.texture.height))
-                .sum::<u64>()
-        })
-        .unwrap_or(0)
-}
-
-fn unit_atlas_bytes(presentation: &crate::app::presentation::state::MatchPresentationState) -> u64 {
-    presentation
-        .atlases().unit_atlas()
-        .map(|atlas| {
-            atlas
-                .pages
-                .iter()
-                .map(|page| u64::from(page.texture.width) * u64::from(page.texture.height))
-                .sum::<u64>()
-        })
-        .unwrap_or(0)
+    let atlases = presentation.atlases();
+    let sprites = atlases
+        .sprite_atlas()
+        .map(|atlas| atlas.pages())
+        .unwrap_or_default();
+    let units = atlases
+        .unit_atlas()
+        .map(|atlas| atlas.pages())
+        .unwrap_or_default();
+    let pixels: u64 = sprites
+        .iter()
+        .chain(units)
+        .map(|page| u64::from(page.width) * u64::from(page.height))
+        .sum();
+    pixels as f64 / (1024.0 * 1024.0)
 }
 
 /// Release a pre-match hold when the dashboard presses "start".
@@ -645,9 +626,9 @@ fn capture_debug(
 
 fn capture_selection(sim: &Simulation) -> Vec<SelectedDebug> {
     sim.entities()
-        .values()
-        .filter(|entity| entity.seldom.selection.is_selected())
+        .selected_ids()
         .take(MAX_SELECTED)
+        .filter_map(|id| sim.entities().get(id))
         .map(|entity| capture_selected(sim, entity, sim.path_grid()))
         .collect()
 }
@@ -709,11 +690,7 @@ mod tests {
                 1,
                 true,
             );
-            sim.entity_mut_for_test(id)
-                .unwrap()
-                .seldom
-                .selection
-                .set_selected_for_test(true);
+            sim.entities_mut_for_test().set_selected_for_test(id, true);
         }
         let before = crate::util::save_codec::serialize(&sim).unwrap();
         let selected = capture_selection(&sim);

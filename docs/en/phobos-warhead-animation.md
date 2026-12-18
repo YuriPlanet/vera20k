@@ -77,7 +77,9 @@ unregistered spelling out of the multiplayer rules digest. The global
 `bullet_effects` owns construction. It raises the animation to the cell floor
 when `PlayAnimAboveSurface=yes`, drops it below the floor when
 `PlayAnimUnderground=no`, applies `AnimZAdjust` (falling back to
-`[AudioVisual] WarheadAnimZAdjust`), and then handles each list entry in
+`[AudioVisual] WarheadAnimZAdjust`; an explicit `AnimZAdjust=0` is not unset —
+it overrides the global with zero and uses the animation's own art `ZAdjust`),
+and then handles each list entry in
 Phobos' order: scatter the coordinates by `ScatterMin..ScatterMax` cells,
 construct the animation (the constructor consumes the Scenario RNG for
 `RandomRate=`, bouncer and meteor draws), and only then select the owner House

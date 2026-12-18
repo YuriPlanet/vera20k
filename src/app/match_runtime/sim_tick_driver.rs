@@ -2905,6 +2905,15 @@ fn advance_one_simulation_frame(
                     flying_credits.admit(sim, rules, text);
                 }
             };
+        let damage_text = tick_parts.kratos_damage_text;
+        let mut queue_damage_text =
+            |sim: crate::sim::world::ClientWorld<'_>,
+             rules: &crate::rules::ruleset::RuleSet,
+             notice: crate::sim::combat::damage_text::DamageTextNotice| {
+                if !watcher_catching_up {
+                    damage_text.admit(sim, rules, notice);
+                }
+            };
         let (sound_events, quiet_sounds) = state.match_state.match_audio.parts_mut();
         let (planning, selection_state) = state.match_state.input.planning_and_selection_mut();
         let mut boundary = super::frame_effects::FrameClientBoundary::new(
@@ -2937,7 +2946,8 @@ fn advance_one_simulation_frame(
         let effects = FrameEffects::for_client(&mut boundary)
             .with_trigger_movie_hold(!replaying)
             .with_production_strip(&production_visits)
-            .with_bounty_text(&mut queue_bounty);
+            .with_bounty_text(&mut queue_bounty)
+            .with_damage_text(&mut queue_damage_text);
         let mut effects = if observing_commands {
             effects.with_command_applied(&mut command_applied)
         } else {
@@ -3546,6 +3556,19 @@ fn finish_simulation_frame(
                 &mut state.audio.sfx_player,
             );
         }
+        if frame_committed
+            && !watcher_catching_up
+            && let Some(rt) = state.match_state.sim_runtime.runtime()
+        {
+            // The damage hooks ran on the pre-commit native frame; `binary_frame`
+            // has already advanced to the next frame at this point.
+            let frame = rt.simulation.session().binary_frame().saturating_sub(1) as i32;
+            state
+                .match_state
+                .match_presentation
+                .damage_text_mut()
+                .flush(rt.simulation.client_world(), frame);
+        }
         if frame_committed {
             let combat_lights = state
                 .match_state
@@ -3897,8 +3920,19 @@ fn finish_simulation_frame(
                         .lasers_mut();
                     if let Some(runtime) = runtime {
                         let rules = &runtime.resources.rules;
+                        let sim = &runtime.simulation;
+                        let dummy = sim.effective_shared_cell_dummy();
                         lasers.update_tracking(frame, |follow| {
-                            runtime.simulation.laser_tracking_update(rules, follow)
+                            crate::sim::combat::laser::laser_tracking_update(
+                                sim.entities(),
+                                sim.interner(),
+                                sim.terrain_objects(),
+                                sim.resolved_terrain(),
+                                &dummy,
+                                sim.session().binary_frame(),
+                                rules,
+                                follow,
+                            )
                         });
                     } else {
                         lasers.update(frame);
@@ -4325,10 +4359,12 @@ pub(crate) fn apply_trigger_effects(
                     .and_then(|rules| rules.movies().name(*index))
                     .map(str::to_owned);
                 if let Some(name) = name {
-                    crate::app::App::start_fullscreen_movie(
+                    crate::app::App::fullscreen_movie(
                         state,
-                        &name,
-                        crate::app::shell_driver::MovieReturn::RunningScenario,
+                        crate::app::shell_driver::MovieStep::Start(
+                            &name,
+                            crate::app::shell_driver::MovieReturn::RunningScenario,
+                        ),
                     );
                 }
             }

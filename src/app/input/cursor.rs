@@ -90,6 +90,14 @@ impl CursorVisibility {
             self.level = 0;
         }
     }
+
+    /// Main-menu loads have no in-game `State_Machine` exit to reconcile a
+    /// depth left by the previous scenario. Start from the visible menu depth
+    /// and apply the restored Scenario lock.
+    pub fn reconcile_for_loaded_scenario(&mut self, locked: bool) {
+        self.reset();
+        self.apply_input_lock(locked, false);
+    }
 }
 
 /// What the cursor's action reads, once per draw: the selection in order

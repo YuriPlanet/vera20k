@@ -457,7 +457,10 @@ fn crash_stops_when_a_real_tag_action_uninits_before_or_during_record_kill() {
             "event{kind}: a callback removal still accepts Crash"
         );
         let (entity, core) = sim.entities().get_with_core(victim).unwrap();
-        assert!(!core.status().is_object_alive(), "event{kind}: real C4/UnInit");
+        assert!(
+            !core.status().is_object_alive(),
+            "event{kind}: real C4/UnInit"
+        );
         assert_eq!(core.health().current(), 0);
         assert!(
             !entity.crash.is_crashing(),
@@ -685,5 +688,99 @@ fn damage_event_single_register_history_matches_original() {
             corpus["predicate_rng"]["full_after"],
             "{name}: all three complete native RNG states"
         );
+    }
+}
+
+#[test]
+fn phobos_nonprovocative_suppresses_attacked_tag_events_but_keeps_damage_tags() {
+    use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
+    use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
+    use crate::sim::trigger_runtime::tests::event_ingress_fixture_with_rules;
+
+    let hit = |nonprovocative: bool, ares: bool| -> (Vec<i32>, i32) {
+        let (mut sim, mut rules, _, houses) = event_ingress_fixture_with_rules("");
+        rules.set_phobos_for_test(true);
+        rules.set_ares_for_test(ares);
+        if nonprovocative {
+            rules
+                .warhead_mut("SA")
+                .unwrap()
+                .set_nonprovocative_for_test(true);
+        }
+        install_event_ingress_map(
+            &mut sim,
+            &rules,
+            "[Triggers]\nATTACKED=Country0,<none>,Attacked,0,1,1,1,0\n\
+             SOURCE=Country0,<none>,Source,0,1,1,1,0\n\
+             [Tags]\nATTACKTAG=2,Attacked,ATTACKED\n\
+             [Events]\nATTACKED=1,6,0,0\nSOURCE=1,44,0,0\n\
+             [Actions]\nATTACKED=1,28,0,6,0,0,0,0,A\nSOURCE=1,28,0,44,0,0,0,0,A\n",
+        );
+        let target = spawn_event_ingress_unit(&mut sim, &rules, houses[1], (15, 15));
+        let attacker = spawn_event_ingress_unit(&mut sim, &rules, houses[0], (14, 15));
+        sim.attach_object_trigger_tag_for_test(target, Some("ATTACKTAG"));
+        crate::sim::trigger_runtime::clear_tag_dispatch_trace_for_test(&mut sim.trigger_runtime);
+        let attacker_owner = sim.substrate.entities.get(attacker).unwrap().owner();
+        let warhead = sim.interner.intern("SA");
+        let event = EntityDamageEvent::direct_receiver(
+            target,
+            10,
+            0,
+            attacker,
+            Some(attacker_owner),
+            warhead,
+            ReceiverCallFlags {
+                ignore_defenses: false,
+                arg6: false,
+            },
+        );
+        commit_entities(
+            &mut sim,
+            &mut ReceiverRun::default(),
+            &[event],
+            None,
+            &rules,
+            None,
+            &mut Vec::new(),
+        );
+        let kinds = crate::sim::trigger_runtime::tag_dispatch_trace_for_test(&sim.trigger_runtime)
+            .iter()
+            .map(|(_, kind)| *kind)
+            .collect();
+        let health = sim.substrate.entities.health(target).unwrap().current();
+        (kinds, health)
+    };
+
+    for ares in [false, true] {
+        let (control, control_health) = hit(false, ares);
+        assert_eq!(control_health, 90);
+        for expected in [6, 38, 41, 44] {
+            assert!(
+                control.contains(&expected),
+                "control ares={ares} dispatches {expected}: {control:?}"
+            );
+        }
+        if ares {
+            for expected in [83, 84] {
+                assert!(
+                    control.contains(&expected),
+                    "Ares attacked trigger {expected} is raised: {control:?}"
+                );
+            }
+        }
+        let (nonprovocative, nonprovocative_health) = hit(true, ares);
+        assert_eq!(nonprovocative_health, 90);
+        for kept in [38, 41] {
+            assert!(
+                nonprovocative.contains(&kept),
+                "actual-damage tag {kept} still runs: {nonprovocative:?}"
+            );
+        }
+        for blocked in [6, 44, 83, 84] {
+            assert!(
+                !nonprovocative.contains(&blocked),
+                "Nonprovocative blocks attacked tag {blocked}: {nonprovocative:?}"
+            );
+        }
     }
 }

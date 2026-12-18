@@ -307,7 +307,11 @@ fn retail_chrono_warped_harrier_takes_off_at_its_next_order() {
             .entities
             .get_with_status(harrier)
             .expect("alive");
-        current_fly_height(entity, status.on_bridge(), sim.map.resolved_terrain.as_ref())
+        current_fly_height(
+            entity,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        )
     };
     assert_eq!(height(&sim), 0);
     charge_chronosphere(&mut sim, americans);

@@ -770,9 +770,8 @@ bridge asks the tree the current page owns for its focused edit, and takes from 
 the text and caret to seed the platform buffer with, the node's rectangle for the
 candidate window, and `Prop::Password` for the input method's password flag. The
 finished text and each Backspace go back through that screen's own key entry
-(`handle_wol_key`, `shell_lan::key_press`, `multiplayer_setup::key_press`,
-`choose_map_search_text`, the saved-game browser's), the path a typed character
-takes on the desktop. No screen keeps IME state of its own; the in-game message
+(`WolCall::Key`, `LanInput::Press`, `SetupInput::Press`, `choose_map_search_text`,
+the saved-game browser's), the path a typed character takes on the desktop. No screen keeps IME state of its own; the in-game message
 lane is the one edit outside the GUI trees, and keeps the bridge it always had.
 
 The keyboard comes up for the edit the player tapped. A press that lands on a GUI
@@ -811,8 +810,8 @@ Both put VERA's key where the online room's emote button sits,
 using that button's own square art: `atlas.wol_emote_images()`'s released frame
 (`wodact.pcx`, the `Picture::Emote` path), 26 x 23 authored pixels, six authored
 pixels right of the box and one pixel above it. A tap sends through the screen's
-own `Enter` path (`key_press`), so the chat, its length cap and its prefix behave
-as typed text does. The online room keeps its native emote button. The LAN key
+own `Enter` path (`LanInput::Press`, `SetupInput::Press`), so the chat, its length
+cap and its prefix behave as typed text does. The online room keeps its native emote button. The LAN key
 is host-drawn rather than a GUI node, so it
 needs `!leaving` or it hangs over the next page's slide, and it answers the
 emote button's hint (`STT:EmoteButton`) in the status line while the pointer is

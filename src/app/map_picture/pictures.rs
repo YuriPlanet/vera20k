@@ -404,7 +404,13 @@ fn start(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    Ok(command.spawn()?)
+    // A map or mod the launcher handed over encrypted needs its decoder there too.
+    let passing = crate::util::content_crypt::pass_to_child(&mut command);
+    let mut child = command.spawn()?;
+    if passing && let Err(error) = crate::util::content_crypt::finish_pass_to_child(&mut child) {
+        log::warn!("Cannot start the map picture decoder handoff: {error}");
+    }
+    Ok(child)
 }
 
 /// Kill a run and reap it on a thread of its own: a run stuck in a GPU

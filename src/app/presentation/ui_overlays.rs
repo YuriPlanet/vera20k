@@ -144,7 +144,7 @@ impl HudFacts {
         location: DriveCoord,
     ) -> Self {
         let sim = at.sim;
-        let rules = at.rules();
+        let rules = at.rules;
         let id = entity.stable_id();
         let structure = (entity.category() == EntityCategory::Structure).then(|| StructureHud {
             center: crate::sim::movement::ground_pose::object_center_xy(entity),
@@ -252,7 +252,7 @@ impl HudFacts {
             },
             // Convenience Help's rows: captured only while it is on, and only
             // for the observer's and its allies' objects, which alone draw them.
-            info: if at.status_rows && (at.observer_view || allied) {
+            info: if at.options.status_rows && (at.observer_view || allied) {
                 StatusInfo::capture(entity, health, object, rules, at.binary_frame)
             } else {
                 StatusInfo::default()
@@ -594,7 +594,7 @@ fn health_strip_visibility(
     permanent: bool,
     ares: bool,
 ) -> (bool, bool) {
-    let selected = entity.selection.is_selected();
+    let selected = entity.selected;
     // Ares TechnoClass_DrawExtras_Submerged10048350 (hook6F5388) also
     // treats an object below the surface (IsSurfaced5F6C10: GetHeight >
     // -20) whose cell the player senses as selected here, when Ares plays.
@@ -846,7 +846,7 @@ fn entity_status_pips_drawable(
     // number while idle unless `HealthBar.Permanent.PipScale=` keeps them.
     if permanent
         && !object.is_some_and(|object| object.health_bar_permanent_pip_scale())
-        && !entity.selection.is_selected()
+        && !entity.selected
         && hovered_entity_id != Some(entity.stable_id())
     {
         return false;
@@ -1349,7 +1349,7 @@ pub(crate) fn build_building_status_render_instances(
         // DrawExtraInfo needs the building selected, including when it is
         // also hovered.
         let label = (status_shift.is_some()
-            && entity.selection.is_selected()
+            && entity.selected
             && body_opportunities.contains(&entity.stable_id()))
         .then(|| building_status_text(entity, object, allied, primary, ares_form))
         .flatten();
@@ -2129,7 +2129,7 @@ fn shield_bar_instances(
     let infantry = entity.category() == EntityCategory::Infantry;
     let custom = custom_background.is_some();
     let board = custom_background.or_else(|| overlay.pipbrd());
-    if entity.selection.is_selected()
+    if entity.selected
         && let Some(board) = board
     {
         let board_frame = if custom {
@@ -2269,10 +2269,7 @@ fn phobos_insignia_draw<'a>(
     Option<String>,
 )> {
     let globals = rules.phobos_draw_globals();
-    if globals.only_on_selected
-        && !entity.selection.is_selected()
-        && hovered_id != Some(entity.stable_id())
-    {
+    if globals.only_on_selected && !entity.selected && hovered_id != Some(entity.stable_id()) {
         return None;
     }
     let object = phobos_insignia_type(sim, entity, rules, observer_id, disguised)?;
@@ -2825,7 +2822,7 @@ pub(crate) fn techno_extras_for_parent(
     // Phobos `HealthBar.Permanent.PipScale=`: an idle permanent bar keeps
     // only its health pips unless this is set (0x6F67E8 / 0x6F6A58).
     let show_pip_scale = !permanent
-        || entity.selection.is_selected()
+        || entity.selected
         || hovered_id == Some(entity.stable_id())
         || object.is_some_and(|object| object.health_bar_permanent_pip_scale());
     // Both 6F65D7 and 6F697C use Object5F5C60 then multiply/ftol 7C5F00.
@@ -4330,10 +4327,7 @@ mod tests {
                     disguise.acquire(0, None, None);
                     *entity.disguise_mut_for_test() = disguise;
                 }
-                entity
-                    .seldom
-                    .selection
-                    .set_selected_for_test(input["selected"].as_bool().unwrap());
+                hot.set_selected_for_test(input["selected"].as_bool().unwrap());
                 entity
                     .seldom
                     .discovery

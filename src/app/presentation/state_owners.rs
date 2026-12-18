@@ -1344,12 +1344,8 @@ impl MatchEffectsPresentation {
         )
     }
 
-    pub(crate) fn take_pixel_fx(&mut self) -> PixelFxCells {
-        std::mem::take(&mut self.pixel_fx)
-    }
-
-    pub(crate) fn return_pixel_fx(&mut self, pixel_fx: PixelFxCells) {
-        self.pixel_fx = pixel_fx;
+    pub(crate) fn pixel_fx_mut(&mut self) -> &mut PixelFxCells {
+        &mut self.pixel_fx
     }
 
     pub fn combat_lights(&self) -> &crate::app::presentation::combat_lights::CombatLightRuntime {

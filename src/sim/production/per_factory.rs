@@ -1539,15 +1539,9 @@ mod tests {
 
         let saved = crate::util::save_codec::serialize(&restored.production).unwrap();
         restored.production = crate::util::save_codec::deserialize(&saved).unwrap();
-        crate::sim::production::validate_restored_factory_state(
-            &restored.substrate.entities,
-            &restored.substrate.slave_managers,
-            &restored.substrate.spawn_managers,
-            &restored.interner,
-            &restored.production,
-            &rules,
-        )
-        .expect("the saved slots and orders restore");
+        restored
+            .validate_restored_factory_state(&rules)
+            .expect("the saved slots and orders restore");
         assert_eq!(restored.state_hash(), live.state_hash());
 
         advance(&mut live, &rules, 900);

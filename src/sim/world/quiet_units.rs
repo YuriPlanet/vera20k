@@ -8,7 +8,7 @@
 //! questions at once, side by side ([`quiet_candidate`],
 //! [`super::steady_ai::mark_resting_after_pass`]); when all answer off, the store
 //! marks the unit quiet. Every mutable hand-out clears the mark
-//! (`EntityStore::wake_slot`), so while it is set the unit's state is what it
+//! through the store, so while it is set the unit's state is what it
 //! was when it was set, and only the frame moves on. Each answer in [`quiet_candidate`]
 //! therefore still holds: it reads the unit's own state and type, and the
 //! frame only where a later frame cannot turn it on again (a spent curtain
@@ -29,7 +29,7 @@ use super::Simulation;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntityStore, RestState as Rest};
 use crate::sim::game_entity::GameEntity;
 #[cfg(debug_assertions)]
 use crate::sim::houses::Houses;
@@ -62,8 +62,7 @@ pub(super) fn quiet_candidate(
     frame: u32,
     rules: &RuleSet,
     speed: SpeedRules<'_>,
-) -> super::steady_ai::Rest<bool> {
-    use super::steady_ai::Rest;
+) -> Rest<bool> {
     let status = entities.status_at(slot);
     let health = entities.health_at(slot);
     if object.is_gattling
@@ -140,7 +139,7 @@ pub(super) fn check_quiet(
                 rules,
                 speed
             ),
-            super::steady_ai::Rest::Ready(_)
+            Rest::Ready(_)
         ),
         "quiet unit {id} ({}) no longer rests on frame {frame}",
         interner.resolve(entity.type_ref())

@@ -754,3 +754,106 @@ fn slave_miner_return_fire_skips_packing_refinery_and_unloading_miner() {
         );
     }
 }
+
+#[test]
+fn slave_miner_custom_return_fire_obeys_mind_control_threat_delay() {
+    use crate::sim::capture_manager::CaptureManagerState;
+
+    let Some(mut battle) = retail_battle_rules() else {
+        return;
+    };
+    battle.rules.set_phobos_for_test(true);
+    let rules = battle.rules;
+    let mut sim = skirmish(&rules);
+    sim.session_mut_for_test().set_binary_frame_for_test(100);
+    let smin = sim
+        .spawn_object("SMIN", "Americans", 12, 16, 0, &rules)
+        .expect("mobile slave miner");
+    let controlled = sim
+        .spawn_object("MTNK", "Americans", 13, 16, 0, &rules)
+        .expect("future mind-controlled attacker");
+    let controller = sim
+        .spawn_object("MTNK", "Neutral", 14, 16, 0, &rules)
+        .expect("neutral controller");
+    let now = sim.session.binary_frame();
+    sim.substrate
+        .entities
+        .mission_mut_for_test(smin)
+        .unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Guard), now);
+    sim.substrate
+        .entities
+        .get_mut(controller)
+        .unwrap()
+        .set_capture_manager_for_test(Box::new(CaptureManagerState::with_victims_for_test(
+            1,
+            false,
+            &[],
+        )));
+    assert!(sim.capture_unit_with_ring(
+        controller,
+        controlled,
+        None,
+        120,
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+    ));
+    assert_eq!(
+        sim.substrate.entities.get(controlled).unwrap().owner(),
+        sim.interner.intern("Neutral"),
+        "capture transfers the attacker to the neutral controller"
+    );
+    let should_fire = combat_targeting::slave_miner_should_return_fire(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
+        &sim.substrate.slave_managers,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        smin,
+        controlled,
+    );
+    assert!(
+        should_fire,
+        "the Slave Miner return-fire branch admits the hit"
+    );
+    let queued = |sim: &mut Simulation| {
+        combat_targeting::maybe_queue_slave_miner_return_fire(
+            &mut sim.substrate,
+            &sim.bombs,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &sim.houses,
+            &sim.map,
+            &sim.power_states,
+            &rules,
+            smin,
+            controlled,
+        )
+    };
+    assert!(
+        !queued(&mut sim),
+        "during ThreatDelay the custom Slave Miner return fire stays blocked"
+    );
+    sim.session_mut_for_test().set_binary_frame_for_test(220);
+    assert!(
+        queued(&mut sim),
+        "once the threat frame arrives the custom return fire queues the attacker"
+    );
+}

@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::pathfinding::terrain_speed;
@@ -24,7 +23,6 @@ use super::LoadObjectLifecycle;
 use super::NavigationRequests;
 use super::ObjectSubstrate;
 use super::Simulation;
-use super::SyncedWorld;
 use super::TypeTechLevels;
 use super::WorldMap;
 use super::disk_laser;
@@ -493,6 +491,12 @@ impl Simulation {
         &self.substrate.entities
     }
 
+    /// Keep `stable_id`'s storage slot focused for repeated id lookups in
+    /// the current owner operation. A lookup hint only; answers never change.
+    pub fn focus_entity(&mut self, stable_id: u64) {
+        self.substrate.entities.focus(stable_id);
+    }
+
     /// The raw per-cell occupation bits. Read access for systems above sim/.
     pub fn raw_cell_occupation(&self) -> &crate::sim::occupancy::RawCellOccupationGrid {
         &self.substrate.raw_cell_occupation
@@ -573,217 +577,6 @@ pub fn take_looks(entities: &mut EntityStore, anims: &mut AnimStore) -> ChangedL
 }
 
 impl Simulation {
-    /// The copy of the world drawing reads while this one ticks elsewhere
-    /// (docs/en/sim-thread.md). It shares no storage with this world:
-    ///
-    /// - it holds no objects (its entity store is [`EntityStore::detached`];
-    ///   the presentation frame holds their draw records), and none of the
-    ///   state only gameplay reads (the triggers and the pointer-expiry index,
-    ///   both refusing reads in debug builds like the entity store, the zone
-    ///   and path grids, the team script VM, the turn order and its indexes,
-    ///   movement and scan queues, the reveal pass's answers, the Houses' spatial threat
-    ///   grids, the AI's base reservations and the structures' navigation
-    ///   cells);
-    /// - its fog is only what `viewer`, the local player, sees
-    ///   ([`FogState::presentation_copy`]);
-    /// - its terrain, overlays, smudges, terrain objects, interner and
-    ///   occupation grids are `reuse`'s, the last copy, brought up to this
-    ///   world by copying only what changed since (`util::synced`); without
-    ///   `reuse` they are copied whole;
-    /// - its Dummy cell and its Main RNG are its own.
-    pub fn presentation_copy(
-        &mut self,
-        viewer: Option<InternedId>,
-        reuse: Option<Simulation>,
-    ) -> Simulation {
-        // What the copy leaves out.
-        let mut fog = std::mem::take(&mut self.fog);
-        let entities = std::mem::replace(&mut self.substrate.entities, EntityStore::detached());
-        // In the scale benchmark's battle the triggers took half the copy's
-        // time and the expiry index a seventh.
-        let trigger_runtime = std::mem::replace(
-            &mut self.trigger_runtime,
-            crate::sim::trigger_runtime::TriggerRuntime::detached(),
-        );
-        let expiry_listeners = std::mem::replace(
-            &mut self.expiry_listeners,
-            super::expiry_listeners::ExpiryListeners::detached(),
-        );
-        let zone_grid = self.map.zone_grid.take();
-        let path_grid = self.map.path_grid.take();
-        let team_script_vm = std::mem::take(&mut self.team_script_vm);
-        let movement_pass_cache = std::mem::take(&mut self.movement_pass_cache);
-        // Only the simulation schedules turns. Radar takes its ordered IDs
-        // with the picture, before this copy is needed.
-        let logic = std::mem::take(&mut self.substrate.logic);
-        let path_batch = self.path_batch.take();
-        let scan_batch = self.scan_batch.take();
-        let reveal_viewers = std::mem::take(&mut self.reveal_viewers);
-        // CellClass +0xDC, one word per reserved cell: a city map's thousands
-        // of buildings reserve tens of thousands, which cloned took most of
-        // the copy. Only the AI's base planning reads them.
-        let base_reservations = std::mem::take(&mut self.substrate.base_reservations);
-        let structure_navigation_cells = std::mem::take(&mut self.map.structure_navigation_cells);
-        // Each House's spatial threat grid (a large map's is 66,564 dwords,
-        // thirty Houses about 8 MB) is AI state only gameplay reads.
-        let spatial_threats: Vec<_> = self
-            .houses
-            .values_mut()
-            .map(HouseState::take_spatial_threat)
-            .collect();
-        // The other large bodies the copy carries but no draw writes: a House
-        // array and the substrate stores whose clone ran on the main thread's
-        // critical path. Each is taken out and cloned on the pool below; the
-        // placeholders are empty and cost no clone here.
-        let houses = std::mem::take(&mut self.houses);
-        let production = std::mem::take(&mut self.production);
-        let display = std::mem::take(&mut self.substrate.display);
-        let voxel_anims = std::mem::take(&mut self.substrate.voxel_anims);
-        let spotlights = std::mem::take(&mut self.substrate.spotlights);
-        let particle_systems = std::mem::take(&mut self.substrate.particle_systems);
-        let pending_delete = std::mem::take(&mut self.substrate.pending_delete);
-        #[cfg(any(test, feature = "test-support"))]
-        let test_recorders = (
-            std::mem::take(&mut self.lifecycle_test_events),
-            std::mem::take(&mut self.frame_step_trace),
-            std::mem::take(&mut self.house_ai_activation_order_test_trace),
-        );
-        // What it syncs. The previous copy's other parts are freed on the
-        // pool, and the syncs run there beside the clone of the rest.
-        let mut synced = SyncedWorld::take(
-            &mut self.substrate.occupancy,
-            &mut self.substrate.raw_cell_occupation,
-            &mut self.substrate.hidden_occupation,
-            &mut self.substrate.air_slots,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-        );
-        let (mut theirs, old_fog) = reuse.map_or_else(Default::default, |mut old| {
-            let theirs = SyncedWorld::take(
-                &mut old.substrate.occupancy,
-                &mut old.substrate.raw_cell_occupation,
-                &mut old.substrate.hidden_occupation,
-                &mut old.substrate.air_slots,
-                &mut old.interner,
-                &mut old.terrain_objects,
-                &mut old.map.resolved_terrain,
-                &mut old.map.overlay_grid,
-                &mut old.map.smudge_grid,
-            );
-            let old_fog = std::mem::take(&mut old.fog);
-            crate::sim::parallel::drop_on_pool(old);
-            (theirs, old_fog)
-        });
-        // The Anim store, which took half the clone of the rest in the scale
-        // benchmark's battle, is cloned beside it.
-        let anims = std::mem::take(&mut self.substrate.anims);
-        let stores = || {
-            (
-                houses.presentation_copy(),
-                production.clone(),
-                display.clone(),
-                voxel_anims.clone(),
-                spotlights.clone(),
-                particle_systems.clone(),
-                pending_delete.clone(),
-            )
-        };
-        // A whole world is large. Give the calling thread one place
-        // to write it instead of returning it through nested scopes.
-        let mut copy = None;
-        let world = || {
-            crate::sim::parallel::alongside(
-                || (fog.presentation_copy(viewer, old_fog), anims.clone()),
-                || copy = Some(self.clone()),
-            )
-            .0
-        };
-        let ((), (draw_stores, (fog_copy, anims_copy))) = crate::sim::parallel::alongside(
-            || synced.sync_into(&mut theirs),
-            || crate::sim::parallel::alongside(stores, world),
-        );
-        let mut copy = copy.expect("the caller copied the world");
-        copy.fog = fog_copy;
-        copy.substrate.anims = anims_copy;
-        // Put the live world's House bodies back before restoring their
-        // threat grids and before its sync writes into them.
-        self.houses = houses;
-        for (house, grid) in self.houses.values_mut().zip(spatial_threats) {
-            house.restore_spatial_threat(grid);
-        }
-        self.production = production;
-        self.substrate.logic = logic;
-        self.path_batch = path_batch;
-        self.scan_batch = scan_batch;
-        self.substrate.display = display;
-        self.substrate.voxel_anims = voxel_anims;
-        self.substrate.spotlights = spotlights;
-        self.substrate.particle_systems = particle_systems;
-        self.substrate.pending_delete = pending_delete;
-        synced.put(
-            &mut self.substrate.occupancy,
-            &mut self.substrate.raw_cell_occupation,
-            &mut self.substrate.hidden_occupation,
-            &mut self.substrate.air_slots,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &mut self.map.resolved_terrain,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-        );
-        (
-            copy.houses,
-            copy.production,
-            copy.substrate.display,
-            copy.substrate.voxel_anims,
-            copy.substrate.spotlights,
-            copy.substrate.particle_systems,
-            copy.substrate.pending_delete,
-        ) = draw_stores;
-        {
-            let sim = &mut copy;
-            theirs.put(
-                &mut sim.substrate.occupancy,
-                &mut sim.substrate.raw_cell_occupation,
-                &mut sim.substrate.hidden_occupation,
-                &mut sim.substrate.air_slots,
-                &mut sim.interner,
-                &mut sim.terrain_objects,
-                &mut sim.map.resolved_terrain,
-                &mut sim.map.overlay_grid,
-                &mut sim.map.smudge_grid,
-            );
-        }
-        copy.house_alliances = self
-            .house_alliances
-            .detached(&self.interner, &copy.interner);
-        copy.map.shared_cell_dummy = copy.map.shared_cell_dummy.fork_query_identity();
-        self.fog = fog;
-        self.substrate.anims = anims;
-        self.substrate.entities = entities;
-        self.trigger_runtime = trigger_runtime;
-        self.expiry_listeners = expiry_listeners;
-        self.map.zone_grid = zone_grid;
-        self.map.path_grid = path_grid;
-        self.team_script_vm = team_script_vm;
-        self.movement_pass_cache = movement_pass_cache;
-        self.reveal_viewers = reveal_viewers;
-        self.substrate.base_reservations = base_reservations;
-        self.map.structure_navigation_cells = structure_navigation_cells;
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            (
-                self.lifecycle_test_events,
-                self.frame_step_trace,
-                self.house_ai_activation_order_test_trace,
-            ) = test_recorders;
-        }
-        copy
-    }
-
     /// The live terrain objects and their indexes. Read access for systems
     /// above sim/.
     pub fn terrain_objects(&self) -> &crate::sim::terrain_object::TerrainObjectStore {
@@ -795,6 +588,13 @@ impl Simulation {
         &mut self,
     ) -> &mut crate::sim::terrain_object::TerrainObjectStore {
         &mut self.terrain_objects
+    }
+
+    /// Whether this object has a live turn, including during deferred
+    /// removal. The turn index excludes holes before the order compacts.
+    #[inline]
+    pub fn in_logic_vector(&self, id: u64) -> bool {
+        self.substrate.logic.contains(id)
     }
 
     /// Logic scheduling order, also consumed by the current radar pipeline.
@@ -822,15 +622,6 @@ impl Simulation {
     ) -> Option<&mut crate::sim::game_entity::GameEntity> {
         self.substrate.entities.get_mut(stable_id)
     }
-}
-
-/// Disjoint access to the entity store (mutable) and the interner (shared)
-/// for callers that need both at once.
-pub(in crate::sim) fn entities_mut_and_interner<'w>(
-    entities: &'w mut EntityStore,
-    interner: &'w crate::sim::intern::StringInterner,
-) -> (&'w mut EntityStore, &'w crate::sim::intern::StringInterner) {
-    (&mut *entities, interner)
 }
 
 impl Simulation {

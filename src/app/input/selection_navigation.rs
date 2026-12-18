@@ -377,8 +377,6 @@ impl CategoryNavigation {
 pub fn reset_for_world_replacement(input: &mut crate::app::input::state::MatchInputState) {
     input.category_navigation_mut().candidates.clear();
     input.clear_selection_order();
-    // The committed ledger named the outgoing world's objects.
-    *input.selection_committed_slot_mut() = None;
 }
 
 fn category_key(kind: CategoryNavigationKind, category: u8) -> &'static str {
@@ -801,11 +799,7 @@ mod tests {
             input.type_select_mut().set_across_map_for_test(true);
             input.replace_selection_order(vec![20], false);
             // Deselect and its normal app reconciliation have no expiry fact.
-            sim.entity_mut_for_test(20)
-                .unwrap()
-                .seldom
-                .selection
-                .set_selected_for_test(false);
+            sim.entities_mut_for_test().set_selected_for_test(20, false);
             super::super::reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &[]);
             assert_eq!(input.category_navigation().candidates, [10, 20, 30]);
 

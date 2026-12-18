@@ -166,7 +166,9 @@ fn fixture(input: &Value) -> (Simulation, RuleSet, u64) {
         .occupants_mut()
         .set_ids_for_test(occupants);
     hot.health_mut().set_for_test(integer(&input["current_hp"]));
-    building.building_art.damage_state_active = input["retained_damage_state"].as_bool().unwrap();
+    building
+        .building_art
+        .set_damage_state_active_for_test(input["retained_damage_state"].as_bool().unwrap());
     (sim, rules, id)
 }
 
@@ -189,7 +191,7 @@ fn native_refresh_corpus_replays_through_live_animation_slots() {
             continue;
         }
         let (mut sim, rules, id) = fixture(input);
-        let before = sim.entities().get(id).unwrap().building_art.anim_slots;
+        let before = *sim.entities().get(id).unwrap().building_art.anim_slots();
         refresh_garrison_anims(
             sim.object_placement_scope_depth(),
             &mut sim.substrate,
@@ -217,7 +219,7 @@ fn native_refresh_corpus_replays_through_live_animation_slots() {
             id,
             &rules,
         );
-        let after = sim.entities().get(id).unwrap().building_art.anim_slots;
+        let after = *sim.entities().get(id).unwrap().building_art.anim_slots();
         let expected_calls = output["calls"].as_array().unwrap();
         let mut replaced = BTreeSet::new();
         let mut last_replacement = None;

@@ -173,16 +173,6 @@ pub(super) enum TubeEntry {
     Empty,
 }
 
-impl GameEntity {
-    /// Unit AI 7363A4 and Infantry AI 51BAB8 require a nonnegative signed
-    /// byte to run TubeMovement. GetDestinationCoords 4DBDF7 and
-    /// ShouldBeOnBridge 4DDC40 use the same gate.
-    pub fn active_tube(&self) -> Option<&LowBridgeTubeMovementState> {
-        self.low_bridge_tube_state()
-            .filter(|state| state.tube_id().0 <= i8::MAX as u16)
-    }
-}
-
 /// Walk's fresh-head tube check (`0x0075B302..0x0075B599`), ahead of the
 /// admission the Process resumes at `0x0075B59C`
 /// ([`Simulation::run_walk_admission_request`]). A path head word of 8
@@ -1625,6 +1615,8 @@ mod tests {
                 y: 200,
                 z: 0,
             });
+        sim.substrate.entities.set_steady(1);
+        assert!(sim.substrate.entities.is_steady(1));
         assert_eq!(
             track_tube_head(
                 sim.playfield_bounds(),
@@ -1643,6 +1635,7 @@ mod tests {
             ),
             Ok(true)
         );
+        assert!(!sim.substrate.entities.is_steady(1));
         let vehicle = sim.substrate.entities.get(1).unwrap();
         assert_eq!(
             vehicle.low_bridge_tube_state(),

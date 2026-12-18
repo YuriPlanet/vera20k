@@ -17,6 +17,11 @@ pub(super) fn engine() -> &'static Engine {
     })
 }
 
+/// No engine of machine code here: modules are interpreted.
+pub(super) fn machine_code_engine() -> Option<&'static Engine> {
+    None
+}
+
 pub(super) fn trap_kind(error: &Error) -> TrapKind {
     match error.as_trap_code() {
         Some(TrapCode::UnreachableCodeReached) => TrapKind::Unreachable,

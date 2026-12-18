@@ -633,7 +633,7 @@ pub(crate) enum CallFollowUp {
         bullet_id: u64,
         bullet: crate::sim::combat::FiredBullet,
     },
-    /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_exit_unit`]) a
+    /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_release`]) a
     /// forced release made on `owner`'s parasite as its last act, or before
     /// the notes after it: Phobos AutoDeath's limbo arm
     /// ([`crate::sim::auto_death`]) and PassengerDeletion's parasite
@@ -872,7 +872,7 @@ pub(crate) enum CallFollowUp {
         tail: crate::sim::vehicle_theft::AftermathTail,
     },
     /// A bare `DetonateAtCoord` of `detonation`
-    /// ([`Simulation::commit_logic_projectile_detonations`]) that its callee
+    /// ([`Simulation::commit_projectile_detonations`]) that its callee
     /// made as its last act: `TechnoClass::Fire_Death_Weapon @ 0x0070D690`
     /// at a crash's impact, Ares AnimClass_Update_DamageDelay's `Weapon=`
     /// arm (`1000B116..1000B169`) and SW_EMPulse's `EMPulse.TargetSelf`
@@ -1553,11 +1553,7 @@ impl Simulation {
                     if let Some(partners) = self.planning.begin_select_expansion(id, planning_mode)
                     {
                         for member in partners {
-                            let selected = self
-                                .substrate
-                                .entities
-                                .get(member)
-                                .is_some_and(|entity| entity.seldom.selection.is_selected());
+                            let selected = self.substrate.entities.is_selected(member);
                             if !selected {
                                 super::techno_select(
                                     &mut self.substrate.entities,
@@ -1927,12 +1923,13 @@ impl Simulation {
                     // The callee named a weapon the rules hold.
                     if let Some(weapon) = self.interner.weapon_type(weapon, rules) {
                         crate::sim::combat::admit_fired_bullet(
-                            self, rules, weapon, bullet_id, bullet,
+                            self, rules, weapon, bullet_id, bullet, false,
                         );
                     }
                 }
                 CallFollowUp::ParasiteExit { owner } => {
-                    self.parasite_exit_unit(owner, rules, frame_effects);
+                    let exit = crate::sim::combat::parasite::ParasiteRelease::Exit;
+                    self.parasite_release(owner, exit, rules, frame_effects);
                 }
                 CallFollowUp::SpawnOwnedAnim {
                     type_name,
@@ -1965,11 +1962,7 @@ impl Simulation {
                 CallFollowUp::OpenToppedLogic { id } => {
                     register_open_topped_passenger(
                         &mut self.substrate,
-                        &mut self.terrain_objects,
                         &mut self.lifecycle_test_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        self.map.smudge_grid.as_ref(),
                         id,
                     );
                 }
@@ -2233,7 +2226,6 @@ impl Simulation {
                             &mut self.lifecycle_test_events,
                             &mut self.sound_events,
                             &mut self.projectiles,
-                            &mut self.waves,
                             &mut self.map,
                             &mut self.dirty_cells,
                             &mut self.alpha_shapes,
@@ -2304,7 +2296,7 @@ impl Simulation {
                     registry,
                 } => {
                     let registry = registry.then(|| rules.overlay_registry());
-                    let _ = self.commit_logic_projectile_detonations(
+                    let _ = self.commit_projectile_detonations(
                         rules,
                         registry,
                         &[detonation],
@@ -2494,11 +2486,7 @@ impl Simulation {
                     }
                     finish_particle_system_retirement(
                         &mut self.substrate,
-                        &mut self.terrain_objects,
                         &mut self.lifecycle_test_events,
-                        &mut self.projectiles,
-                        &mut self.waves,
-                        &self.map,
                         id,
                         expire,
                     );

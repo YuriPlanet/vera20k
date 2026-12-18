@@ -28,7 +28,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::validate_restored_trigger_runtime;
 use crate::sim::world::Simulation;
 use crate::sim::world::map_size_diamond;
-use crate::sim::world::rebuild_logic_membership;
 use crate::sim::world::validate_restored_spotlights;
 
 /// An ordinary player-file load re-anchors object-owned clocks after the
@@ -38,17 +37,23 @@ pub(super) fn restore_object_timers_after_player_load(
     binary_frame: u32,
 ) {
     let frame = binary_frame as i32;
-    for id in substrate.entities.keys_sorted() {
-        // BuildingLoad453ECF calls NoInit43B680 for the independent repair Stage.
-        if let Some(entity) = substrate.entities.get_mut(id) {
-            entity
+    substrate.entities.for_each_entry_mut(
+        |_| true,
+        |entry| {
+            let actor = entry.into_mut();
+            if let Some(cloak) = actor.cloak_mut() {
+                cloak.restart_progress_after_player_load(frame);
+            }
+            actor
                 .mission_leaf
                 .reconstruct_building_repair_progress_after_player_load(frame);
-        }
-        substrate.update_capture_manager(id, |manager| manager.restart_timers_after_load(frame));
-        substrate.update_spawn_manager(id, |manager| manager.restart_timers_after_load(frame));
-        substrate.update_slave_manager(id, |manager| manager.restart_timer_after_load(frame));
-    }
+            if let Some(manager) = actor.capture_manager_mut() {
+                manager.restart_timers_after_load(frame);
+            }
+        },
+    );
+    substrate.spawn_managers.restart_after_player_load(frame);
+    substrate.slave_managers.restart_after_player_load(frame);
 }
 
 /// Saved Ares state (a delivery base override, an attached superweapon,
@@ -313,17 +318,12 @@ impl Simulation {
         }
 
         let (index, identities) = RestoredObjectIndex::build(self)?;
-        let seen_logic = self
-            .substrate
+        self.substrate
             .validate_restored_counters_and_logic(index.highest_id, &identities)?;
-        let pending_delete_ids = self
-            .substrate
-            .pending_delete
-            .object_tickets()
-            .collect::<BTreeSet<_>>();
+        let deletions = &self.substrate.pending_delete;
         for (object_id, _, alive, in_limbo) in self.substrate.particle_systems.detached_particles()
         {
-            if seen_logic.contains(&object_id)
+            if self.substrate.logic.contains(object_id)
                 || (in_limbo && self.display_layers().layer_of(object_id).is_some())
                 || (!alive && !in_limbo)
             {
@@ -332,14 +332,14 @@ impl Simulation {
                     reason: "detached body remains in Logic, limbo body remains in Display, or dead body is not in limbo",
                 });
             }
-            if !alive && !pending_delete_ids.contains(&object_id) {
+            if !alive && !deletions.contains_object(&object_id) {
                 return Err(SnapshotRestoreError::MissingDeferredDeleteIdentity {
                     registry: "ParticleSystemStore.detached",
                     object_id,
                 });
             }
         }
-        for ticket in self.substrate.pending_delete.retained_tickets() {
+        for ticket in deletions.retained_tickets() {
             use crate::sim::world::DeferredDeleteTicket;
             let (registry, identity, resolves) = match ticket {
                 DeferredDeleteTicket::Object(id) => ("Object", id, identities.contains_key(&id)),
@@ -368,13 +368,13 @@ impl Simulation {
                 if object.object_alive() || !object.in_limbo() {
                     return Err(SnapshotRestoreError::InvalidSmudgeLifetime { object_id });
                 }
-                if seen_logic.contains(&object_id) {
+                if self.substrate.logic.contains(object_id) {
                     return Err(SnapshotRestoreError::InactiveLogicIdentity {
                         registry: "SmudgeGrid",
                         object_id,
                     });
                 }
-                if !pending_delete_ids.contains(&object_id) {
+                if !deletions.contains_object(&object_id) {
                     return Err(SnapshotRestoreError::MissingDeferredDeleteIdentity {
                         registry: "SmudgeGrid",
                         object_id,
@@ -393,8 +393,8 @@ impl Simulation {
             .validate_membership()
             .map_err(|reason| SnapshotRestoreError::InvalidCellMembership { reason })?;
         for terrain in self.terrain_objects.objects().values() {
-            let in_logic = seen_logic.contains(&terrain.stable_id());
-            let pending_delete = pending_delete_ids.contains(&terrain.stable_id());
+            let in_logic = self.substrate.logic.contains(terrain.stable_id());
+            let pending_delete = deletions.contains_object(&terrain.stable_id());
             if !terrain.is_live() && in_logic {
                 return Err(SnapshotRestoreError::InactiveLogicIdentity {
                     registry: "TerrainObjectStore",
@@ -417,36 +417,30 @@ impl Simulation {
                 });
             }
         }
-        for (&object_id, _) in self.projectiles.iter() {
-            let in_logic = seen_logic.contains(&object_id);
-            let pending_delete = pending_delete_ids.contains(&object_id);
-            if !in_logic && !pending_delete {
-                return Err(SnapshotRestoreError::MissingRequiredLogicIdentity {
-                    registry: "ProjectileStore",
-                    object_id,
-                });
-            }
-            if in_logic && pending_delete {
-                return Err(SnapshotRestoreError::DeferredDeleteLogicIdentity {
-                    registry: "ProjectileStore",
-                    object_id,
-                });
-            }
-        }
-        for (&object_id, _) in self.waves.iter() {
-            let in_logic = seen_logic.contains(&object_id);
-            let pending_delete = pending_delete_ids.contains(&object_id);
-            if !in_logic && !pending_delete {
-                return Err(SnapshotRestoreError::MissingRequiredLogicIdentity {
-                    registry: "WaveStore",
-                    object_id,
-                });
-            }
-            if in_logic && pending_delete {
-                return Err(SnapshotRestoreError::DeferredDeleteLogicIdentity {
-                    registry: "WaveStore",
-                    object_id,
-                });
+        // A fired projectile or wave is either scheduled or awaiting destruction.
+        let shots = self
+            .projectiles
+            .iter()
+            .map(|(&id, _)| (id, "ProjectileStore"));
+        let waves = self.waves.iter().map(|(&id, _)| (id, "WaveStore"));
+        for (object_id, registry) in shots.chain(waves) {
+            match (
+                self.substrate.logic.contains(object_id),
+                deletions.contains_object(&object_id),
+            ) {
+                (false, false) => {
+                    return Err(SnapshotRestoreError::MissingRequiredLogicIdentity {
+                        registry,
+                        object_id,
+                    });
+                }
+                (true, true) => {
+                    return Err(SnapshotRestoreError::DeferredDeleteLogicIdentity {
+                        registry,
+                        object_id,
+                    });
+                }
+                _ => {}
             }
         }
 
@@ -461,7 +455,7 @@ impl Simulation {
                 entity.clear_distributed_fire_after_load();
             }
         }
-        restore_object_references(self, &identities)?;
+        restore_object_references(self)?;
 
         // EntityStore already restored its indexes during Deserialize (Clone
         // retains them too). Reference restoration above changes no indexed identity.
@@ -492,15 +486,9 @@ impl Simulation {
                 }
             }
         }
-        rebuild_logic_membership(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
-        );
-        self.substrate.rebuild_building_anim_slot_indices();
-        self.substrate.mirror_manager_caches();
+        self.bind_turn_kinds();
+        #[cfg(debug_assertions)]
+        self.substrate.debug_assert_spawn_managers();
         if !retain_continuation {
             // The kamikaze tracker's Load (`0x0054E7B0`) follows its Clear.
             self.kamikaze.restart_after_load(frame);
@@ -604,7 +592,7 @@ impl Simulation {
                     reason: error.to_string(),
                 }
             })?;
-            if !terrain.in_logic_vector()
+            if !self.in_logic_vector(terrain.stable_id())
                 && terrain.joins_logic_on_unlimbo(
                     terrain_type,
                     self.session.rule_policy(),
@@ -635,6 +623,7 @@ impl Simulation {
         if rules.phobos() {
             self.rebuild_phobos_stat_multipliers(rules);
         }
+        self.restore_phobos_anim_state_after_load(rules);
         self.validate_disk_lasers_after_restore(rules)
             .map_err(
                 |(object_id, reason)| SnapshotRestoreError::InvalidDiskLaserState {
@@ -859,20 +848,16 @@ impl Simulation {
         // allocation is restored. Keep their final owner validation in this
         // shared admission seam, before an app can publish the candidate.
         validate_restored_trigger_runtime(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
+            &self.substrate.object_stores(
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+            ),
             &self.substrate.pending_delete,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
             &*self.team_script_vm,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
-            self.map.smudge_grid.as_ref(),
             &self.trigger_runtime,
             rules.ares_form(),
         )

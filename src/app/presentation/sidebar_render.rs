@@ -2250,7 +2250,7 @@ pub(crate) struct BombTick {
 impl UiFrame {
     pub(crate) fn capture(at: &crate::app::presentation::frame::Capture<'_>) -> Self {
         use crate::map::entities::EntityCategory::{Aircraft, Infantry, Unit};
-        let (sim, rules) = (at.sim, at.rules());
+        let (sim, rules) = (at.sim, at.rules);
         let sidebar = at.observer.map(|owner| {
             std::sync::Arc::new(crate::app::sidebar_projection::SidebarSimInputs::derive(
                 sim,

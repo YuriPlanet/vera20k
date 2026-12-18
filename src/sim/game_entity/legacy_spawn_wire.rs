@@ -6,7 +6,7 @@ use serde::de::{self, Visitor};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
-use crate::sim::spawn_manager::SpawnManagerState;
+use crate::sim::spawn_manager_state::SpawnManagerState;
 use crate::util::save_codec;
 
 /// Zero-sized old-layout field; the entity carries no spawn-manager record.

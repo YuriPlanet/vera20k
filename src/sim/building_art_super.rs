@@ -395,10 +395,9 @@ pub(crate) fn update_super_weapon_anims(
         } else {
             (SUPER_ANIM_OPEN, SUPER_ANIM_CLOSING)
         };
-        let present = substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.building_art.anim_slots[usize::from(occupied)].is_some());
+        let present = substrate.entities.get(id).is_some_and(|entity| {
+            entity.building_art.anim_slots()[usize::from(occupied)].is_some()
+        });
         if !present {
             continue;
         }
@@ -408,9 +407,7 @@ pub(crate) fn update_super_weapon_anims(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            map.smudge_grid.as_ref(),
             &mut *alpha_shapes,
             id,
             occupied,
@@ -611,7 +608,7 @@ mod tests {
         let entity = entities.get(id).unwrap();
         (SUPER_ANIM..=SUPER_ANIM_CLOSING)
             .filter_map(|slot| {
-                let anim = entity.building_art.anim_slots[usize::from(slot)]?;
+                let anim = entity.building_art.anim_slots()[usize::from(slot)]?;
                 let anim = anims.get(anim)?;
                 Some((slot, interner.resolve(anim.type_id()).to_string()))
             })

@@ -242,7 +242,7 @@ fn a_ready_aircraft_needs_a_current_contact_to_attack() {
             None,
             &mut Vec::new(),
         );
-        orders.groups
+        orders.into_groups()
     };
     assert!(orders_for(&view).is_empty());
     view.seen.push(contact);
@@ -332,7 +332,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         None,
         &mut Vec::new(),
     );
-    assert!(orders.groups.is_empty());
+    assert!(orders.groups().is_empty());
 
     // Once both are ready, both launch together.
     let mut orders = Orders::new(view.owner, 130, 130);
@@ -350,8 +350,8 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         None,
         &mut Vec::new(),
     );
-    assert_eq!(orders.groups.len(), 1);
-    assert_eq!(orders.groups[0].len(), 2);
+    assert_eq!(orders.groups().len(), 1);
+    assert_eq!(orders.groups()[0].len(), 2);
 
     // GroupForces=no preserves legacy 1-of-2 staggered launch.
     let legacy = BrainTuning {
@@ -373,8 +373,8 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
         None,
         &mut Vec::new(),
     );
-    assert_eq!(orders.groups.len(), 1);
-    assert_eq!(orders.groups[0].len(), 1);
+    assert_eq!(orders.groups().len(), 1);
+    assert_eq!(orders.groups()[0].len(), 1);
 }
 
 #[test]
@@ -841,7 +841,7 @@ fn multi_tactics_siege_chopper_deploys_at_standoff_and_undeploys_on_retreat() {
         &mut Vec::new(),
     );
     let deployed_cmd = orders
-        .groups
+        .groups()
         .iter()
         .flatten()
         .any(|env| matches!(env.payload, Command::DeployMcv { entity_id: 1 }));
@@ -866,7 +866,7 @@ fn multi_tactics_siege_chopper_deploys_at_standoff_and_undeploys_on_retreat() {
         &mut Vec::new(),
     );
     let undeploy_cmd = orders_retreat
-        .groups
+        .groups()
         .iter()
         .flatten()
         .any(|env| matches!(env.payload, Command::DeployMcv { entity_id: 1 }));
@@ -996,7 +996,7 @@ fn multi_tactics_floating_disc_drains_safe_power_plant_and_skips_heavy_aa() {
     assert_eq!(assigned.len(), 2);
     assert!(
         orders
-            .groups
+            .groups()
             .iter()
             .flatten()
             .any(|env| matches!(env.payload, Command::Attack { target_id: 700, .. })),
@@ -1122,7 +1122,7 @@ fn multi_tactics_spy_disguises_then_infiltrates_and_c4_sabotages_building() {
         &mut Vec::new(),
     );
     assert!(
-        orders1.groups.iter().flatten().any(|env| matches!(
+        orders1.groups().iter().flatten().any(|env| matches!(
             env.payload,
             Command::Attack {
                 attacker_id: 10,
@@ -1150,7 +1150,7 @@ fn multi_tactics_spy_disguises_then_infiltrates_and_c4_sabotages_building() {
         &mut Vec::new(),
     );
     assert!(
-        orders2.groups.iter().flatten().any(|env| matches!(
+        orders2.groups().iter().flatten().any(|env| matches!(
             env.payload,
             Command::CaptureBuilding {
                 engineer_id: 10,
@@ -1188,7 +1188,7 @@ fn multi_tactics_spy_disguises_then_infiltrates_and_c4_sabotages_building() {
     );
     assert!(
         !orders3
-            .groups
+            .groups()
             .iter()
             .flatten()
             .any(|env| matches!(env.payload, Command::CaptureBuilding { .. })),
@@ -1218,7 +1218,7 @@ fn multi_tactics_spy_disguises_then_infiltrates_and_c4_sabotages_building() {
         &mut Vec::new(),
     );
     assert!(
-        orders4.groups.iter().flatten().any(|env| matches!(
+        orders4.groups().iter().flatten().any(|env| matches!(
             env.payload,
             Command::PlantC4 {
                 attacker_id: 20,
@@ -1289,7 +1289,7 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
         &mut Vec::new(),
     );
     assert!(
-        orders_mid.groups.is_empty(),
+        orders_mid.groups().is_empty(),
         "transitioning Siege Chopper must not receive Attack or DeployMcv orders"
     );
     assert!(
@@ -1322,7 +1322,7 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
         &mut Vec::new(),
     );
     assert!(
-        orders_dep.groups.iter().flatten().any(|env| matches!(
+        orders_dep.groups().iter().flatten().any(|env| matches!(
             env.payload,
             Command::Attack {
                 attacker_id,
@@ -1348,7 +1348,7 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
         &mut Vec::new(),
     );
     assert!(
-        orders_idle1.groups.is_empty() && orders_idle1.held(schp_id),
+        orders_idle1.groups().is_empty() && orders_idle1.held(schp_id),
         "newly idle Siege Chopper must wait 90 frames before undeploying"
     );
     view_idle.frame = 700;
@@ -1363,11 +1363,9 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
         &mut Vec::new(),
     );
     assert!(
-        orders_idle2
-            .groups
-            .iter()
-            .flatten()
-            .any(|env| matches!(env.payload, Command::DeployMcv { entity_id } if entity_id == schp_id)),
+        orders_idle2.groups().iter().flatten().any(
+            |env| matches!(env.payload, Command::DeployMcv { entity_id } if entity_id == schp_id)
+        ),
         "Siege Chopper idle for >= 90 frames must undeploy via SIEGE_IDLE hysteresis"
     );
 
@@ -1397,11 +1395,9 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
         &mut Vec::new(),
     );
     assert!(
-        !orders_occ
-            .groups
-            .iter()
-            .flatten()
-            .any(|env| matches!(env.payload, Command::DeployMcv { entity_id } if entity_id == schp_id)),
+        !orders_occ.groups().iter().flatten().any(
+            |env| matches!(env.payload, Command::DeployMcv { entity_id } if entity_id == schp_id)
+        ),
         "Siege Chopper must not deploy onto an occupied ground cell"
     );
 
@@ -1430,11 +1426,9 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
         &mut Vec::new(),
     );
     assert!(
-        !orders_wasm
-            .groups
-            .iter()
-            .flatten()
-            .any(|env| matches!(env.payload, Command::DeployMcv { entity_id } if entity_id == schp2)),
+        !orders_wasm.groups().iter().flatten().any(
+            |env| matches!(env.payload, Command::DeployMcv { entity_id } if entity_id == schp2)
+        ),
         "Wasm DOMAIN_ABILITIES claim must suppress Siege Chopper deploy commands"
     );
 }
@@ -1647,7 +1641,7 @@ fn multi_tactics_drain_fliers_per_disc_ordering_retreat_and_drainable_checks() {
     );
     assert_eq!(assigned, vec![1, 2]);
     assert!(
-        orders.groups.iter().flatten().any(|env| matches!(
+        orders.groups().iter().flatten().any(|env| matches!(
             env.payload,
             Command::Attack {
                 attacker_id: 1,
@@ -1657,10 +1651,11 @@ fn multi_tactics_drain_fliers_per_disc_ordering_retreat_and_drainable_checks() {
         "Disc 1 already near target must keep attacking (not pulled off by Disc 2 centroid)"
     );
     assert!(
-        orders.groups.iter().flatten().any(|env| matches!(
-            env.payload,
-            Command::Move { entity_id: 2, .. }
-        )),
+        orders
+            .groups()
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::Move { entity_id: 2, .. })),
         "Disc 2 far from target must move toward the drain target"
     );
 
@@ -1798,7 +1793,7 @@ fn multi_tactics_spy_falls_back_to_unguarded_target_when_top_target_has_dog() {
         &mut Vec::new(),
     );
     assert!(
-        orders.groups.iter().flatten().any(|env| matches!(
+        orders.groups().iter().flatten().any(|env| matches!(
             env.payload,
             Command::CaptureBuilding {
                 engineer_id: 10,
@@ -2118,7 +2113,7 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
         &ic_refs,
     );
     assert!(
-        ic_orders.groups.is_empty(),
+        ic_orders.groups().is_empty(),
         "Iron Curtain must not fire when an enemy heavy tank overlaps the 3x3 box"
     );
 }
@@ -2406,7 +2401,7 @@ fn engineers_single_claim_tech_shun_stalled_and_fallback_to_repair_or_base() {
         &mut log,
     );
     let cap_targets: Vec<(u64, u64)> = orders
-        .groups
+        .groups()
         .iter()
         .flatten()
         .filter_map(|env| match env.payload {
@@ -2449,16 +2444,20 @@ fn engineers_single_claim_tech_shun_stalled_and_fallback_to_repair_or_base() {
         &Default::default(),
         &mut log,
     );
-    assert!(hut_given_up(&state, oil_id, later), "stalled tech building must be shunned");
     assert!(
-        orders2.groups.iter().flatten().any(|env| matches!(
-            env.payload,
-            Command::Move { entity_id: 1, .. }
-        )),
+        hut_given_up(&state, oil_id, later),
+        "stalled tech building must be shunned"
+    );
+    assert!(
+        orders2
+            .groups()
+            .iter()
+            .flatten()
+            .any(|env| matches!(env.payload, Command::Move { entity_id: 1, .. })),
         "surplus engineer far from base must be recalled toward base"
     );
     assert!(
-        !orders2.groups.iter().flatten().any(|env| matches!(
+        !orders2.groups().iter().flatten().any(|env| matches!(
             env.payload,
             Command::CaptureBuilding { engineer_id: 1, target_building_id } if target_building_id == oil_id
         )),
@@ -2584,7 +2583,7 @@ fn engineers_repair_trip_stalls_tech_capture_logs_and_hut_fallback_works() {
     );
     assert!(hut_given_up(&state, 500, stall_frame), "stalled repair building must be shunned");
     assert!(
-        orders_stall.groups.iter().flatten().any(|env| matches!(
+        orders_stall.groups().iter().flatten().any(|env| matches!(
             env.payload,
             Command::Move { entity_id: 10, target_rx: 14, target_ry: 10 }
         )),
@@ -2794,25 +2793,33 @@ fn engineers_repair_filters_and_hunt_or_ifv_handoff() {
         mission: Some(MissionType::Hunt),
         ..engineer_at(2, (12, 10))
     };
-    let mut cmd_orders = Orders::new(InternedId::default(), 300, 300);
-    cmd_orders.commander_control = true;
-    let mut hunt_state = ArmyState::default();
-    hunt_state.orders.insert(
-        2,
-        LastOrder {
-            kind: MOVE,
-            target: 0,
-            frame: 295,
-        },
-    );
-    assert_eq!(
-        cmd_orders.needing(&mut hunt_state, &[&hunt_eng], MOVE, 0, Some((25, 10))),
-        vec![2],
-        "commander_control Orders::needing must reclaim an engineer in MissionType::Hunt"
-    );
+    for control in [true, false] {
+        let mut cmd_orders =
+            Orders::new(InternedId::default(), 300, 300).with_commander_control(control);
+        let mut hunt_state = ArmyState::default();
+        hunt_state.orders.insert(
+            2,
+            LastOrder {
+                kind: MOVE,
+                target: cell_key((25, 10)),
+                frame: 295,
+            },
+        );
+        cmd_orders.move_to(&mut hunt_state, &[&hunt_eng], (25, 10));
+        assert_eq!(cmd_orders.groups().len(), usize::from(control));
+        assert_eq!(hunt_state.orders[&2].frame, if control { 300 } else { 295 });
+        if control {
+            assert!(matches!(
+                cmd_orders.groups()[0][0].payload,
+                Command::Move {
+                    entity_id: 2,
+                    target_rx: 25,
+                    target_ry: 10
+                }
+            ));
+        }
+    }
 
-    // 3. `fill_carriers` must NOT steal an engineer on an active `hut_trips`,
-    //    but MUST board an engineer whose prior CAPTURE trip ended and cleared.
     let fv = Own {
         type_id: fv_ty,
         category: crate::map::entities::EntityCategory::Unit,
@@ -3416,7 +3423,7 @@ fn nighthawk_drops_board_only_combat_infantry_never_engineers_spies_or_dogs() {
     );
     // Verify idle lifts with identical id % 3 (3, 6, 9) are routed to distinct home pads.
     let pad_targets: Vec<(u16, u16)> = orders
-        .groups
+        .groups()
         .iter()
         .flatten()
         .filter_map(|e| match e.payload {
@@ -3684,7 +3691,12 @@ fn nighthawk_three_lift_team_undeploys_boarding_gis_waits_and_launches_together_
         12_000,
         &mut Vec::new(),
     );
-    let cmds: Vec<&Command> = orders.groups.iter().flatten().map(|e| &e.payload).collect();
+    let cmds: Vec<&Command> = orders
+        .groups()
+        .iter()
+        .flatten()
+        .map(|e| &e.payload)
+        .collect();
     assert!(
         cmds.iter().any(|c| matches!(c, Command::ToggleInfantryDeploy { entity_id: 301 })),
         "deployed boarding GI must receive ToggleInfantryDeploy"
@@ -3800,7 +3812,7 @@ fn nighthawk_three_lift_team_undeploys_boarding_gis_waits_and_launches_together_
     );
     assert!(state.drops.iter().all(|d| d.leg == Leg::Landing));
     let unload_ids: std::collections::BTreeSet<u64> = orders_arr
-        .groups
+        .groups()
         .iter()
         .flatten()
         .filter_map(|e| match e.payload {
@@ -4003,7 +4015,12 @@ fn nighthawk_raiders_plant_c4_and_deploy_against_buildings_while_boarding_gis_do
         12_000,
         &mut Vec::new(),
     );
-    let cmds: Vec<&Command> = orders.groups.iter().flatten().map(|e| &e.payload).collect();
+    let cmds: Vec<&Command> = orders
+        .groups()
+        .iter()
+        .flatten()
+        .map(|e| &e.payload)
+        .collect();
     assert!(
         cmds.iter().any(|c| matches!(
             c,
@@ -4027,8 +4044,20 @@ fn nighthawk_raiders_plant_c4_and_deploy_against_buildings_while_boarding_gis_do
         frame: 10_950,
     });
     let mut dep_orders = Orders::new(owner, 11_000, 11_000);
-    deploy_infantry(&sim, &view, &profiles, &mut state, &mut dep_orders, &mut Vec::new());
-    let dep_cmds: Vec<&Command> = dep_orders.groups.iter().flatten().map(|e| &e.payload).collect();
+    deploy_infantry(
+        &sim,
+        &view,
+        &profiles,
+        &mut state,
+        &mut dep_orders,
+        &mut Vec::new(),
+    );
+    let dep_cmds: Vec<&Command> = dep_orders
+        .groups()
+        .iter()
+        .flatten()
+        .map(|e| &e.payload)
+        .collect();
     assert!(
         dep_cmds.iter().any(|c| matches!(c, Command::ToggleInfantryDeploy { entity_id: 502 })),
         "dropped GI raider must deploy against target Kind::Building"
@@ -4189,7 +4218,7 @@ fn nighthawk_crossing_aborts_on_live_aa_home_emergency_and_lift_seats_needed() {
         &mut Vec::new(),
     );
     let ret_cmds: Vec<&Command> = ret_orders
-        .groups
+        .groups()
         .iter()
         .flatten()
         .map(|e| &e.payload)
@@ -4438,7 +4467,7 @@ impl FerryField {
             &mut Vec::new(),
         );
         orders
-            .groups
+            .into_groups()
             .into_iter()
             .flatten()
             .map(|envelope| envelope.payload)
@@ -4834,7 +4863,7 @@ impl NavyField {
             log,
         );
         orders
-            .groups
+            .into_groups()
             .into_iter()
             .flatten()
             .map(|envelope| envelope.payload)

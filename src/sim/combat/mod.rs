@@ -30,10 +30,14 @@ mod ares_warhead_effects;
 mod attack_target;
 pub(crate) mod base_defense_response;
 pub use vera20k_sim_world::sim::combat::burst;
+
+pub(crate) use vera20k_sim_world::sim::combat::combat_state::health_in_threshold;
+
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod burst_tests;
 pub mod cell_spread;
 pub mod combat_aoe;
+pub mod damage_text;
 pub(crate) mod combat_targeting;
 pub mod combat_weapon;
 pub(crate) mod crit;
@@ -43,7 +47,6 @@ pub(crate) mod damage;
 mod damage_incoming;
 mod death_plan;
 pub mod destruction_effects;
-pub use destruction_effects::aircraft_death_explosion;
 pub(crate) mod detonation_anim;
 mod effects;
 pub mod electric_bolt;
@@ -175,12 +178,14 @@ pub use effects::{
 pub use in_range::can_fire_at_target;
 pub use in_range::{MaplessTarget, can_fire_at_target_in_query, mapless_in_range};
 pub use object_health::{Health, health_category};
-pub(crate) use projectile_delivery::{FiredBullet, admit_fired_bullet, admit_techno_fired_bullet};
+pub(crate) use projectile_delivery::{FiredBullet, admit_fired_bullet};
 pub use receiver_call::{
     BaseDefenseResponseCallSite, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
     receiver_divisors,
 };
+pub(crate) use receiver_call::current_armor_multiplier;
 pub use receiver_call::{DamageWriteback, TerrainDamageEvent};
+#[cfg(test)]
 pub(crate) use receiver_health::BerserkState;
 pub use record_kill::{KillCallback, KillRecord, KillSource};
 pub use techno_death::FatalLifecycleStage;
@@ -209,11 +214,10 @@ use receiver_call::resolve_receive_damage;
 use receiver_call::resolve_receive_damage_with_input;
 use receiver_call::{
     BuildingReceivePrelude, ResolvedReceiveDamage, apply_building_receive_prelude,
-    area_near_center_ic_isolation_armed, near_center_ic_isolation_armed,
-    postmortem_duration_for_event, receiver_anger_delta,
+    area_near_center_ic_isolation_armed, postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
-use techno_death::{ConcreteDeathSmudgePlan, throw_debris_for_death};
+use techno_death::ConcreteDeathSmudgePlan;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use attack_target::{
@@ -228,7 +232,7 @@ pub(crate) use effects::ReceiverStageTrace;
 #[cfg(any(test, feature = "test-support"))]
 use effects::tiberium_reduction_amount;
 #[cfg(any(test, feature = "test-support"))]
-use receiver_call::infantry_prone_raw_damage;
+use receiver_call::{infantry_prone_raw_damage, near_center_ic_isolation_armed};
 #[cfg(any(test, feature = "test-support"))]
 pub use receiver_fixture::{
     BaseDefenseResponseTraceEntry, FixtureTrace, commit_area_damage_receivers,
@@ -382,24 +386,10 @@ pub struct CombatEmit {
 /// have committed, but before the world retires the Bullet object itself.
 pub(crate) struct LogicProjectileCommit {
     pub(crate) effects: DeathEffects,
+    /// Every receiver the detonations' area damage collected, in order.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) damage_events: Vec<combat_aoe::AreaDamageReceiver>,
     pub(crate) under_attack_events: Vec<UnderAttackEvent>,
-}
-
-/// `TechnoExt::IsHealthInThreshold` (`Ext/Techno/Body.cpp:752..759`): the
-/// interval `(above, below]`, `above` inclusive at non-positive health; a
-/// non-positive-health, zero-strength object matches unconditionally. A
-/// positive health over a zero strength is the native `inf` and misses every
-/// finite bound.
-pub(crate) fn health_in_threshold(health: i32, strength: i32, above: f64, below: f64) -> bool {
-    if health <= 0 && strength == 0 {
-        return true;
-    }
-    let ratio = f64::from(health) / f64::from(strength);
-    (if ratio > 0.0 {
-        ratio > above
-    } else {
-        ratio >= above
-    }) && ratio <= below
 }
 
 /// Phobos `EnumFunctions::CanTargetVeterancy` (`EnumFunctions.cpp:18`): the

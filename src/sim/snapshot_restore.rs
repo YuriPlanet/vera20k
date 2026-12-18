@@ -24,7 +24,6 @@ use crate::sim::light_sources::{
 };
 use crate::sim::occupancy::RawCellOccupation;
 use crate::sim::pathfinding::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
-use crate::sim::world::techno_ai_cloak::restart_cloak_progress_after_player_load;
 use crate::sim::world::{
     Simulation, bind_shared_cell_dummy, effective_shared_cell_dummy, intern_rule_type_ids,
     reconstruct_cellclass_dummy_for_map_resize, retain_process_state_for_load,
@@ -32,9 +31,7 @@ use crate::sim::world::{
 pub use vera20k_sim_world::sim::snapshot::saved_ids;
 pub use vera20k_sim_world::sim::snapshot::saved_ids::SavedIdError;
 
-/// Test fixtures that insert an entity with an installed manager cache
-/// bypass the owner's construction import. Adopt those caches before a save
-/// so it still writes the stores, as production construction does.
+/// Move historical records seeded by a fixture into their live stores.
 #[cfg(any(test, feature = "test-support"))]
 pub fn adopt_manager_caches_for_test(sim: &mut Simulation) {
     let stores = ManagerStores::from_entity_caches(sim);
@@ -473,10 +470,6 @@ impl Simulation {
                 &self.map.shared_cell_dummy,
                 &mut self.trigger_runtime,
             );
-            restart_cloak_progress_after_player_load(
-                &mut self.substrate,
-                self.session.binary_frame(),
-            );
             restore_object_timers_after_player_load(
                 &mut self.substrate,
                 self.session.binary_frame(),
@@ -490,14 +483,7 @@ impl Simulation {
         )?;
         self.validate_side_registry_for_load(rules)?;
         self.restore_after_snapshot_load()?;
-        crate::sim::production::validate_restored_factory_state(
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.substrate.spawn_managers,
-            &self.interner,
-            &self.production,
-            rules,
-        )?;
+        self.validate_restored_factory_state(rules)?;
         self.rebuild_caches_after_load(terrain_template, terrain_speed_config, rules);
 
         let map_restore = match cells {
@@ -635,7 +621,6 @@ impl Simulation {
         let frame = self.session.binary_frame();
         self.scenario_rng = crate::sim::rng::SimRng::new(0);
         self.reset_planning_after_player_load();
-        restart_cloak_progress_after_player_load(&mut self.substrate, frame);
         restore_object_timers_after_player_load(&mut self.substrate, frame);
         for id in self.substrate.entities.keys_sorted() {
             self.substrate.restore_move_sound_state_after_load(id);
@@ -782,6 +767,55 @@ mod tests {
     use crate::sim::world::Simulation;
     use crate::util::save_codec;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn borrowed_manager_rows_are_the_ordered_tables_and_install_only_on_admitted_owners() {
+        use super::{ManagerStores, ManagerStoresRef};
+        use crate::sim::cloak_disguise::CloakRuntime;
+        use crate::sim::game_entity::GameEntity;
+        crate::test_fixture::on_game_stack(|| {
+            let (mut sim, first) = crate::sim::snapshot_restore::manager_state_fixture_for_test();
+            let actors = &mut sim.substrate.entities;
+            let source = actors.capture_manager(first).unwrap().clone();
+            for id in [400, 7, 90] {
+                let mut actor = GameEntity::test_default(id, "MTNK", "Americans", 5, 6);
+                actor.install_capture_manager(Box::new(source.clone()));
+                actor.install_cloak(Some(Box::new(CloakRuntime::new(id as i32))));
+                actors.insert(actor);
+            }
+            actors.remove(7).unwrap();
+            let stored = actors.get(90).unwrap().capture_manager().unwrap();
+            assert!(std::ptr::eq(stored, actors.capture_manager(90).unwrap()));
+
+            let borrowed = ManagerStoresRef::capture(&sim);
+            let records = ManagerStores::capture(&sim);
+            assert_eq!(
+                records.cloaks().keys().copied().collect::<Vec<_>>(),
+                [first, 90, 400]
+            );
+            assert_eq!(
+                save_codec::serialize(&borrowed).unwrap(),
+                save_codec::serialize(&records).unwrap()
+            );
+
+            sim.substrate.entities.remove(90).unwrap();
+            ManagerStores::default().install(&mut sim);
+            assert!(sim.substrate.entities.capture_manager(400).is_none());
+            assert!(sim.substrate.entities.cloak(first).is_none());
+            records.install(&mut sim);
+            records.install(&mut sim);
+            let restored = ManagerStores::capture(&sim);
+            assert_eq!(restored.cloaks().len(), 2);
+            assert_eq!(restored.capture_managers().len(), 2);
+            for id in [first, 400] {
+                assert_eq!(restored.cloaks()[&id], records.cloaks()[&id]);
+                assert_eq!(
+                    restored.capture_managers()[&id],
+                    records.capture_managers()[&id]
+                );
+            }
+        });
+    }
 
     fn flat_terrain(width: u16, height: u16) -> ResolvedTerrainGrid {
         crate::map::resolved_terrain::test_grid(

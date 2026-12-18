@@ -1436,9 +1436,7 @@ where
         &mut sim.fog,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.expiry_listeners,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
     );
     if removed > 0 {

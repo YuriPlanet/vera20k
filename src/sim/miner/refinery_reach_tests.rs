@@ -295,7 +295,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
         if sim
             .miner_of(entity)
             .expect("miner component")
-            .cargo
+            .cargo()
             .is_empty()
         {
             deposited_at = Some(tick);
@@ -314,7 +314,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
         .get(miner)
         .and_then(|entity| sim.miner_of(entity))
         .expect("miner component")
-        .capacity_bales;
+        .capacity_bales();
     assert_eq!(
         paid,
         rules
@@ -407,7 +407,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
         if sim
             .miner_of(entity)
             .expect("miner component")
-            .cargo
+            .cargo()
             .is_empty()
         {
             deposited = true;
@@ -426,7 +426,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
         .get(miner)
         .and_then(|entity| sim.miner_of(entity))
         .expect("miner component")
-        .capacity_bales;
+        .capacity_bales();
     assert_eq!(
         paid,
         rules
@@ -446,7 +446,7 @@ fn arm_full_ore_return(sim: &mut Simulation, miner: u64, rules: &crate::rules::r
         .get(miner)
         .and_then(|entity| sim.miner_of(entity))
         .expect("miner component")
-        .capacity_bales;
+        .capacity_bales();
     let bales = (0..capacity)
         .map(|_| {
             CargoBale::of_type(TiberiumTypeId(0), ResourceType::Ore, rules)
@@ -454,7 +454,7 @@ fn arm_full_ore_return(sim: &mut Simulation, miner: u64, rules: &crate::rules::r
         })
         .collect();
     sim.substrate
-        .update_miner(miner, |record| record.cargo = bales);
+        .update_miner(miner, |record| record.load_cargo(bales));
     sim.substrate
         .entities
         .mission_mut_for_test(miner)

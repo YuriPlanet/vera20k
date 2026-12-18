@@ -9,6 +9,7 @@ use super::*;
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::types::CursorId;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_state::HouseState;
 use crate::sim::world::Simulation;
 
@@ -66,11 +67,8 @@ fn object_pair(rules: &RuleSet, actor_kind: &str, relation: &str) -> (Simulation
         )
         .unwrap();
     sim.fog_mut_for_test().reveal_all_for_owner(owner);
-    sim.entity_mut_for_test(actor)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.entities_mut_for_test()
+        .set_selected_for_test(actor, true);
     (sim, actor, target)
 }
 

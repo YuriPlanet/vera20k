@@ -763,12 +763,19 @@
           "build_off_ally": true,
           "crates": true,
           "default_ai_difficulty": 0,
+          "extra_upgrade_crates": true,
           "fog_of_war": false,
           "game_speed": 1,
           "harvester_truce": false,
           "host_rules": {
+            "automation_allowed": true,
+            "building_production_queue": true,
+            "fix_original_bugs": true,
+            "retail_pathfinding": true,
             "superweapon_limit": 20,
-            "terrain_deformation": true
+            "terrain_deformation": true,
+            "unit_rebalance": true,
+            "wasm_budget": 4294967295
           },
           "mcv_redeploy": true,
           "multi_engineer": false,
@@ -784,7 +791,8 @@
           "teams": 15,
           "tech_level": 10,
           "tiberium_grows": true,
-          "unit_count": 10
+          "unit_count": 10,
+          "upgrade_crate_limit": 1024
         },
         "pre_fill_house_roster": {
           "ai_slots": [

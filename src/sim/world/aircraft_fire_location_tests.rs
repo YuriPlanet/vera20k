@@ -8,8 +8,6 @@ use crate::sim::vision::OwnerVisibility;
 use crate::sim::world::aircraft_move::aircraft_find_attack_cell;
 use crate::sim::world::fly_landing::foot_land_zone_clear;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_state_access::set_next_stable_object_id_for_test;
@@ -427,14 +425,7 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
         || unreachable!(),
     );
     entity.locomotor = Some(loco);
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        vec![1],
-    );
+    sim.set_logic_order_for_test(vec![1]);
     (sim, rules)
 }
 
@@ -520,14 +511,7 @@ fn aircraft_reengagement_reserves_in_logic_order_and_ignores_inactive_objects() 
             sim.substrate.entities.insert_pair((other, hot));
         }
         set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 10);
-        set_logic_order_for_test(
-            &mut sim.substrate,
-            &mut sim.terrain_objects,
-            &mut sim.projectiles,
-            &mut sim.waves,
-            sim.map.smudge_grid.as_ref(),
-            order.clone(),
-        );
+        sim.set_logic_order_for_test(order.clone());
         crate::sim::aircraft::tick_aircraft_missions(&mut sim, &rules);
         let (first, first_hot) = sim.substrate.entities.get_with_hot(order[0]).unwrap();
         assert_eq!(selected(first.navigation.nav_com()), base["nav"]);

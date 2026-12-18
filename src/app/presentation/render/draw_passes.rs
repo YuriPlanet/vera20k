@@ -67,6 +67,9 @@ pub(super) struct DrawPassData<'a> {
     pub fogged_objects: &'a super::draw_plan_lowering::ObjectLayerPass,
     pub building_status_text:
         &'a crate::app::presentation::ui_overlays::BuildingStatusTextInstances,
+    /// Kratos `BuildingRange.Mode=SHP` atlas file name for the frame's
+    /// `building_range_shapes` stream, when that mode drew.
+    pub building_range_shape: Option<&'a str>,
     pub surface_effects: crate::render::terrain_draw::SurfaceLineBatch,
     pub tactical_lines: crate::render::terrain_draw::SurfaceLineBatch,
     pub persistent_lights: std::ops::Range<usize>,
@@ -440,7 +443,7 @@ pub(super) fn dispatch_draw_passes<S>(
         data,
     );
     let pool: &InstanceBufferPool = &renderer.instance_pool;
-    let pose_cache = renderer.unit_frame.poses().borrow();
+    let pose_cache = renderer.unit_frame.poses();
     let world_depth = renderer.depth_target.view().clone();
 
     // Everything from here to the screen-fixed chrome block is battlefield: it
@@ -580,7 +583,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 data.fogged_objects,
                 match_state.match_presentation.atlases().overlay_atlas(),
                 match_state.match_presentation.atlases().unit_atlas(),
-                Some(&pose_cache),
+                Some(pose_cache),
                 match_state.match_presentation.atlases().sprite_atlas(),
                 match_state.match_presentation.atlases().palette_set(),
                 match_state
@@ -726,7 +729,7 @@ pub(super) fn dispatch_draw_passes<S>(
             &data.object_layers[2],
             match_state.match_presentation.atlases().overlay_atlas(),
             match_state.match_presentation.atlases().unit_atlas(),
-            Some(&pose_cache),
+            Some(pose_cache),
             match_state.match_presentation.atlases().sprite_atlas(),
             match_state.match_presentation.atlases().palette_set(),
             match_state
@@ -793,7 +796,7 @@ pub(super) fn dispatch_draw_passes<S>(
             &data.object_layers[layer],
             match_state.match_presentation.atlases().overlay_atlas(),
             match_state.match_presentation.atlases().unit_atlas(),
-            Some(&pose_cache),
+            Some(pose_cache),
             match_state.match_presentation.atlases().sprite_atlas(),
             match_state.match_presentation.atlases().palette_set(),
             match_state
@@ -860,7 +863,7 @@ pub(super) fn dispatch_draw_passes<S>(
         &data.object_layers[layer],
         match_state.match_presentation.atlases().overlay_atlas(),
         match_state.match_presentation.atlases().unit_atlas(),
-        Some(&pose_cache),
+        Some(pose_cache),
         match_state.match_presentation.atlases().sprite_atlas(),
         match_state.match_presentation.atlases().palette_set(),
         match_state
@@ -1091,6 +1094,30 @@ pub(super) fn dispatch_draw_passes<S>(
             .and_then(|overlay| overlay.placement_shape()),
         pool.get("placement"),
     ) {
+        renderer.batch_renderer.draw_with_buffer_passthrough(
+            &mut pass,
+            shape.texture(),
+            buffer,
+            count,
+        );
+    }
+    // Kratos `BuildingRange` (`TacticalClass_Draw_Placement_Recheck 0x6D5116`)
+    // runs after stock PLACE cells and before the Phobos ghost (`0x6D528A`).
+    draw_pooled_surface_strokes(
+        &mut pass,
+        &renderer.batch_renderer,
+        pool,
+        "building_range_lines",
+    );
+    if let Some(name) = data.building_range_shape
+        && let Some((buffer, count)) = pool.get("building_range_shapes")
+        && count > 0
+        && let Some(shape) = match_state
+            .match_presentation
+            .atlases()
+            .selection_overlay()
+            .and_then(|overlay| overlay.building_range_shape(name))
+    {
         renderer.batch_renderer.draw_with_buffer_passthrough(
             &mut pass,
             shape.texture(),
@@ -1354,7 +1381,6 @@ pub(super) fn dispatch_draw_passes<S>(
     if replay_hide_ui {
         return;
     }
-    drop(pose_cache);
     let surrender_overlay = prepare_surrender(renderer, match_state.as_view());
     let frame_depth = renderer.depth_target.view();
     let pool: &InstanceBufferPool = &renderer.instance_pool;
@@ -1758,7 +1784,45 @@ pub(super) fn dispatch_draw_passes<S>(
     }
     // Tournament surrender confirmation over the live battlefield.
     draw_surrender(&surrender_overlay, &mut pass, renderer, shell_art, screen);
-    pass.set_scissor_rect(0, 0, target_width, target_height);
+    let kratos = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .is_some_and(|rules| rules.kratos());
+    let clip_height = if kratos {
+        crate::app::presentation::kratos_damage_text::damage_text_scissor_height(
+            target_height,
+            renderer.frame_scale(screen),
+        )
+    } else {
+        target_height
+    };
+    if kratos && clip_height > 0 {
+        pass.set_scissor_rect(0, 0, target_width, clip_height);
+        let overlay = match_state.match_presentation.atlases().selection_overlay();
+        if let Some(overlay) = overlay {
+            for (name, buffer, count) in pool.named_buffers() {
+                if let Some(shape) = overlay.damage_text_shape(name) {
+                    renderer.batch_renderer.draw_with_buffer_ui_passthrough(
+                        &mut pass,
+                        shape.texture(),
+                        buffer,
+                        count,
+                    );
+                }
+            }
+        }
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "damage_text",
+        );
+    } else {
+        pass.set_scissor_rect(0, 0, target_width, target_height);
+    }
 
     // Active YR ScreenCaptureCommandClass::Execute (0x00537BC0) hides
     // WWMouse while copying the already-presented client. This frame keeps
@@ -1828,12 +1892,12 @@ fn fogged_sources(
         .map_or(batch.default_zshape_bind_group(), |z| &z.bind_group);
     let pages = runs.iter().filter_map(|run| match run.target {
         ObjectTexture::ShpPage(page) | ObjectTexture::SpriteAtlasEdit(page, _) => {
-            presentation.atlases().sprite_atlas()?.page(page)
+            presentation.atlases().sprite_atlas()?.pages().get(page)
         }
         _ => None,
     });
     std::iter::once(zshape)
-        .chain(pages.map(|page| &page.texture.bind_group))
+        .chain(pages.map(|page| &page.bind_group))
         .cloned()
         .collect()
 }

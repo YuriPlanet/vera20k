@@ -116,7 +116,6 @@ fn original_meteor_shower_controls_preserve_signed_spread_and_interleaved_constr
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -683,12 +682,7 @@ fn kratos_only_warhead_anim_gets_owner_and_creator_through_detonation() {
         payload: crate::sim::projectile::ProjectilePayload::new(100, warhead_ref, None, false),
         reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
     };
-    world.commit_logic_projectile_detonations(
-        &rules,
-        None,
-        &[detonation],
-        &mut FrameEffects::empty(),
-    );
+    world.commit_projectile_detonations(&rules, None, &[detonation], &mut FrameEffects::empty());
     let anim_id = world
         .anims()
         .find(|(_, anim)| world.interner.resolve(anim.type_id) == "METSMALL")
@@ -1025,7 +1019,6 @@ fn meteor_flight_restores_native_rng_prior_and_cleans_up() {
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &mut sim.map.resolved_terrain,
         &sim.map.shared_cell_dummy,
         &mut sim.map.overlay_grid,

@@ -116,6 +116,41 @@ impl InGameShellGeometry {
     }
 }
 
+/// The active-game shell and the pointer on it, as values, so that a dialog
+/// over it can change its own state while it handles the pointer.
+#[derive(Debug, Clone, Copy)]
+pub struct InGameShellSurface {
+    pub shell: InGameShellGeometry,
+    pub pointer: (i32, i32),
+}
+
+/// Measure the active-game shell for one input; nothing without its art.
+pub fn current_surface(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    sim_runtime: &SimHost,
+    input: &MatchInputState,
+    presentation: &MatchPresentationState,
+    menus: &MatchMenusState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
+) -> Option<InGameShellSurface> {
+    Some(InGameShellSurface {
+        shell: current_in_game_shell_layout(
+            platform,
+            renderer,
+            screen,
+            sim_runtime,
+            presentation,
+            menus,
+            rules,
+            settings,
+        )?,
+        pointer: in_game_shell_cursor(platform, renderer, screen, input, presentation, settings),
+    })
+}
+
 /// Resolve the active-game shell geometry for the current sidebar chrome atlas.
 pub fn current_in_game_shell_layout(
     platform: &PlatformState,

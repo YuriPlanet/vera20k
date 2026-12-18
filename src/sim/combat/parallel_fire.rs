@@ -999,14 +999,30 @@ fn compute_pure_unit(
     // (`0x007366FD`) follow the fire visit. Of what the planned visit
     // writes, only the hull's facing reaches either: readiness asks whether
     // the hull turns (checked with the facing write below).
-    if entity.reload_unit_ammo_writes(obj, now)
-        || queued_mission_commences_after_move(view, mission, stable_id)
-    {
+    // Only a Drive/Ship vehicle whose `LOCOMOTOR_RESTS` proof is set answers
+    // `is_moving` false: `ground_process_rests` rules out the locomotor,
+    // destination and head that the query reads. A `QUIET`-only mark (or
+    // Walk/Mech) may still report moving or a missing locomotor.
+    let locomotor_rests = quiet
+        && world.entities.is_locomotor_resting_at(slot)
+        && entity.locomotor.as_ref().is_some_and(|locomotor| {
+            matches!(
+                locomotor.active_kind(),
+                LocomotorKind::Drive | LocomotorKind::Ship
+            )
+        });
+    let reload_writes = if locomotor_rests {
+        entity.reload_unit_ammo_writes_when_locomotor_rests(obj, now)
+    } else {
+        entity.reload_unit_ammo_writes(obj, now, crate::sim::movement::motion_query::is_moving)
+    };
+    if reload_writes || queued_mission_commences_after_move(view, mission, stable_id) {
         return PostTurnPlan::Deferred;
     }
     // `unit_ai_seek_repair` (`unit_repair_seek.rs:212-238`) runs on `frame & 0xF == 0`
-    // for damaged AI units on Guard/AreaGuard.
-    if binary_frame & 0xF == 0 {
+    // for damaged AI units on Guard/AreaGuard. A quiet unit's health is still
+    // full (`quiet_candidate`), so the damaged gate cannot fire.
+    if !quiet && binary_frame & 0xF == 0 {
         let current = mission.current();
         let area_guard = current == MissionId::from_known(MissionType::AreaGuard);
         let guard_or_area = area_guard || current == MissionId::from_known(MissionType::Guard);
@@ -1401,7 +1417,8 @@ fn compute_pure_infantry(
     if obj.fraidycat && infantry.fear_level() != 0 {
         return PostTurnPlan::Deferred;
     }
-    let Ok(fear) = infantry.fear_turn(
+    let Ok(fear) = crate::sim::infantry::fear_turn(
+        infantry,
         entity,
         obj,
         world.session,
@@ -3717,6 +3734,70 @@ mod tests {
     }
 
     #[test]
+    fn quiet_without_locomotor_rests_defers_reload_timer_reanchor() {
+        use crate::sim::components::DriveCoord;
+        use crate::sim::movement::DriveLocomotionRuntime;
+        use crate::sim::movement::locomotor::LocomotorState;
+        use crate::sim::movement::track_process::TrackFamily;
+
+        let rules = combat_rules_with("[MTNK]\nAmmo=5\nReload=10\nMobileFire=no\n");
+        let mut sim = rival_arena(&rules, 0x52);
+        let id = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn tank");
+        let now = sim.session.binary_frame() as i32;
+        let obj = rules.object("MTNK").expect("MTNK");
+        {
+            let entity = sim.substrate.entities.get_mut(id).expect("tank");
+            entity.install_ammo_for_test(Some(crate::sim::ammo::TechnoAmmo::new(2)));
+            entity.start_reloading_ammo(obj, now);
+            let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+            loco.install_drive_state_for_test(Some(DriveLocomotionRuntime::default()));
+            assert!(loco.store_track_destination(
+                TrackFamily::Drive,
+                Some(DriveCoord::cell(12, 10, 0))
+            ));
+            entity.locomotor = Some(loco);
+        }
+        sim.substrate.entities.set_quiet_for_test(id, false);
+        let slot = sim.substrate.entities.get_in_hot_slot(id).expect("slot").0;
+        assert!(sim.substrate.entities.is_quiet_at(slot));
+        assert!(!sim.substrate.entities.is_locomotor_resting_at(slot));
+        let entity = sim.substrate.entities.get(id).expect("tank");
+        assert_eq!(
+            crate::sim::movement::motion_query::is_moving(entity),
+            Some(true)
+        );
+        assert!(entity.reload_unit_ammo_writes(
+            obj,
+            now,
+            crate::sim::movement::motion_query::is_moving
+        ));
+
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+        let candidates = [MoveCandidate::new(id, slot, true)];
+        let plans = compute_post_turn_batch(&view, &candidates, &[true]);
+        assert_eq!(
+            plans[0],
+            PostTurnPlan::Deferred,
+            "a QUIET-only unit that is still moving must defer for serial reload clock re-anchoring"
+        );
+
+        // Once the locomotor-rests proof holds, the same unit stays pure.
+        sim.substrate.entities.set_quiet_for_test(id, true);
+        assert!(sim.substrate.entities.is_locomotor_resting_at(slot));
+        let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+        let plans = compute_post_turn_batch(&view, &candidates, &[true]);
+        assert!(matches!(plans[0], PostTurnPlan::PureUnit { .. }));
+    }
+
+    #[test]
     fn latched_infantry_non_fire_frame_and_latch_clear_run_pure_matching_serial() {
         let rules = combat_rules();
         let mut sim_par = rival_arena(&rules, 0x4A);
@@ -4164,15 +4245,40 @@ ArmorMultiplier=0.5
         };
         assert!(answer.target_unchanged(&sim.substrate.entities));
         let warhead = sim.interner.intern("HIT");
-        sim.apply_warhead_attach_effects(
+        let detonations = crate::sim::attach_effect::apply_warhead_attach_effects(
             target,
             warhead,
             None,
             None,
             &rules,
-            &mut crate::sim::world::FrameEffects::empty(),
-            None,
+            &mut crate::sim::attach_effect::AttachEffectAnimOwners {
+                object_placement_scope_depth: sim.object_placement_scope_depth(),
+                substrate: &mut sim.substrate,
+                interner: &mut sim.interner,
+                building_upgrade_art_names: &sim.building_upgrade_art_names,
+                terrain_objects: &mut sim.terrain_objects,
+                ore_growth_config: &sim.ore_growth_config,
+                ore_growth_state: &mut sim.ore_growth_state,
+                houses: &sim.houses,
+                session: &sim.session,
+                rng: &mut sim.scenario_rng,
+                native_unique_ids: &mut sim.native_unique_ids,
+                fog: &mut sim.fog,
+                lifecycle_test_events: &mut sim.lifecycle_test_events,
+                sounds: &mut sim.sound_events,
+                projectiles: &mut sim.projectiles,
+                waves: &mut sim.waves,
+                expiry_listeners: &mut sim.expiry_listeners,
+                resolved_terrain: &mut sim.map.resolved_terrain,
+                shared_cell_dummy: &sim.map.shared_cell_dummy,
+                overlay_grid: &mut sim.map.overlay_grid,
+                smudge_grid_slot: &mut sim.map.smudge_grid,
+                dirty_cells: &mut sim.dirty_cells,
+                power_states: &sim.power_states,
+                alpha_shapes: &mut sim.alpha_shapes,
+            },
         );
+        assert!(detonations.is_empty());
         let entity = sim.substrate.entities.get(target).expect("target");
         assert!(
             !entity.has_attachments(),

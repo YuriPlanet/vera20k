@@ -221,11 +221,8 @@ fn retail_tank_being_warped_out_neither_attacks_nor_fires() {
     // The warp arm precedes Shift's Select and the self rung: Select over
     // the own tank, which is not selected, and the arrow over itself, which
     // is.
-    sim.entity_mut_for_test(tank)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.entities_mut_for_test()
+        .set_selected_for_test(tank, true);
     let own_cursor = |sim: &Simulation, target, modifier| {
         hover_cursor(
             sim,
@@ -267,11 +264,7 @@ fn retail_mcv_being_warped_out_does_not_deploy() {
     let mcv = sim
         .spawn_object("AMCV", "Americans", 16, 16, 0, rules)
         .expect("mcv");
-    sim.entity_mut_for_test(mcv)
-        .unwrap()
-        .seldom
-        .selection
-        .set_selected_for_test(true);
+    sim.entities_mut_for_test().set_selected_for_test(mcv, true);
     let owner = sim.entities().get(mcv).unwrap().owner();
     let hover = HoverTargetKindWithId {
         kind: HoverTargetKind::FriendlyUnit,

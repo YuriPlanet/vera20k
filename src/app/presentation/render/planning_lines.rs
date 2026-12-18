@@ -94,9 +94,7 @@ pub(super) fn build(
         if highlighted.is_some() {
             highlighted_members.contains(&actor_id)
         } else {
-            frame
-                .object(actor_id)
-                .is_some_and(|actor| actor.selection.is_selected())
+            frame.object(actor_id).is_some_and(|actor| actor.selected)
         }
     };
     emit_graph_strokes(
@@ -615,8 +613,8 @@ mod tests {
         actor
             .navigation
             .set_nav_com_for_test(Some(NavTargetRef::cell(14, 10)));
-        actor.seldom.selection.set_selected_for_test(true);
         let id = sim.entities_mut_for_test().insert(actor);
+        sim.entities_mut_for_test().set_selected_for_test(id, true);
         sim.entities_mut_for_test()
             .status_mut_for_test(id)
             .unwrap()
@@ -649,7 +647,7 @@ mod tests {
         emit_graph_strokes(
             &mut strokes,
             graph,
-            |id| frame.object(id).is_some_and(|obj| obj.selection.is_selected()),
+            |id| frame.object(id).is_some_and(|obj| obj.selected),
             |_, _| house_dark,
             None,
             0,

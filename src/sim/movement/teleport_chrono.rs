@@ -450,7 +450,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -461,6 +460,7 @@ impl Simulation {
                     false,
                     true,
                     rules,
+                    Some(&self.houses),
                 );
                 self.foot_mark_remove(id, rules, registry);
                 Self::teleport_warp_sound(
@@ -636,7 +636,6 @@ impl Simulation {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.projectiles,
-                    &mut self.waves,
                     &mut self.map.resolved_terrain,
                     &self.map.shared_cell_dummy,
                     &mut self.map.overlay_grid,
@@ -647,6 +646,7 @@ impl Simulation {
                     true,
                     true,
                     rules,
+                    Some(&self.houses),
                 );
                 if let Some(warp) = self.substrate.chrono_warp_mut(id) {
                     warp.set_state(6);

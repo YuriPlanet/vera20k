@@ -326,7 +326,8 @@ impl Simulation {
             .spawn_managers
             .get(actor.stable_id())
             .is_some_and(|manager| {
-                manager.count_launched_missiles(
+                crate::sim::spawn_manager::count_launched_missiles(
+                    manager,
                     &self.substrate.entities,
                     call.rules,
                     &self.interner,
@@ -1677,7 +1678,7 @@ fn crossing_in_use(
                 return false;
             }
             coord_cell(head) == to
-                || super::track_host::track_handoff_coord(family, &track, head, head.z)
+                || super::track_process::track_handoff_coord(family, &track, head, head.z)
                     .is_some_and(|via| coord_cell(via) == to)
         })
     };
@@ -2639,7 +2640,7 @@ mod tests {
         assert!(!sim.substrate.entities.contains(tree));
         // ObjectClass::Unlimbo5F4FEF..5F5045 admits only spawners to
         // Logic; an ordinary TREE01 remains indexed and displayed without it.
-        assert!(!sim.terrain_objects.objects()[&tree].in_logic_vector());
+        assert!(!sim.in_logic_vector(tree));
         let cell = sim
             .map
             .resolved_terrain
