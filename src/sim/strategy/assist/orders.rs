@@ -1320,7 +1320,11 @@ pub(super) fn spy_capture_route_safe(rules:&RuleSet,obs:&Observation<'_>,actor:u
         return remembered.is_some_and(|at|!obs.is_cell_visible(at.0,at.1)
             && spy_leg_safe(guns,from,at,false));
     }
-    if !obs.is_hostile(target) || !obs.can_take_building(rules,actor,target) {return false;}
+    let mut query = crate::sim::control::knowledge_query::Query::new(
+        obs, rules, crate::sim::control::knowledge_query::QueryBudget::new(3));
+    if !query.infiltration(actor, target).value.is_some_and(|entry| entry.native_entrance) {
+        return false;
+    }
     building_perimeter(rules,obs,target).into_iter().any(|at|
         obs.can_reach(ty.movement_zone,from,at) && spy_leg_safe(guns,from,at,false))
 }

@@ -14,6 +14,7 @@ use crate::rules::unit_role::RoleTable;
 use crate::sim::control::{Goal, Intent, Order, Observation};
 use crate::sim::control::engagement::{Assessment, assess};
 use crate::sim::control::observation::Engage;
+use crate::sim::control::knowledge_query::{Query, QueryBudget};
 use crate::sim::control::spatial_field::{self as field, Accumulator, Field, Layout, RegionGraph, TileKnowledge};
 
 const SAMPLE_TICKS:u64=150;
@@ -121,12 +122,15 @@ impl Shadow {
         self.own_cursor=if visited==0{0}else{self.own_cursor.saturating_add(visited)};
         let mut counts=[0usize;5];
         let mut detail=0;
+        let mut query = Query::new(obs, rules, QueryBudget::new(3 * (MAX_PAIRS + MAX_BUILD_QUOTES)));
         for (actor,target) in pairs {
             if !obs.owns_object(actor)||obs.owned_by_hand(actor)||obs.observed_object_cell(actor).is_none()
                 ||!obs.intelligence_contact(rules,target) {continue;}
             let (Some(ty),Some(victim))=(obs.entity_type(rules,actor),obs.entity_type(rules,target))else{continue;};
-            let fire=obs.fire_estimate(rules,actor,target);
-            let engage=obs.engage(rules,actor,target);
+            let answer = query.fire(actor, target);
+            let Some(quote) = answer.value else { continue; };
+            let fire = quote.model;
+            let engage = quote.engagement;
             let legal=engage!=Engage::Cannot && obs.can_hurt(rules,actor,target);
             let verdict=assess(legal,fire,obs.health(target).unwrap_or(0));
             counts[verdict as usize]+=1;
@@ -143,9 +147,11 @@ impl Shadow {
             let Intent::QueueProduction{type_id}=intent else{continue;};
             let Some(ty)=obs.object_type(rules,*type_id)else{continue;};
             let Some(profile)=k.profile(&ty.id)else{continue;};
-            log::info!("auto play: ap013_build_quote tick={tick} type={} tech={} prerequisites={} override_count={} can_build={:?} producer={:?} current_cost={} authored_cost={}",
+            let answer = query.build_quote(*type_id);
+            let Some(quote) = answer.value else { continue; };
+            log::info!("auto play: ap013_build_quote tick={tick} type={} tech={} prerequisites={} override_count={} can_build={:?} producer={:?} current_cost={} authored_cost={} coverage={:?}",
                 ty.id,profile.tech_level,profile.prerequisites.len(),profile.prerequisite_override.len(),
-                obs.can_build(rules,ty,true),obs.current_producer(rules,ty),obs.cost_of(rules,ty),profile.cost);
+                quote.eligibility,quote.producer,quote.price,profile.cost,answer.coverage);
         }
         log::info!("auto play: ap013_shadow tick={tick} pairs={} ineligible={} unresolved={} no_output={} slow={} effective={} elapsed_us={} field_tick={:?}",
             counts.iter().sum::<usize>(),counts[0],counts[1],counts[2],counts[3],counts[4],

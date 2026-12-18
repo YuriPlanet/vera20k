@@ -31,7 +31,9 @@ use crate::sim::behavior::{Goal, MicroStep};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::control::brain::{Brain, Outbox};
 use crate::sim::control::budget::Budget;
-use crate::sim::control::intent::Intent;
+use crate::sim::control::intent::{
+    AdmissionDelay, AdmissionRefusal, AdmissionStatus, Intent, IntentReceipt, Order, OrderReceipt, OrderStatus,
+};
 use crate::sim::control::micro::{ManagedReceipt, MicroTable};
 use crate::sim::control::observation::Observation;
 use crate::sim::control::player_authority::PlayerAuthority;
@@ -176,8 +178,9 @@ fn filter_group_scope(
     out: &mut Outbox,
     domains: AutoPlayDomains,
     player_groups: &BTreeSet<u64>,
-) -> Vec<(u64, Goal)> {
+) -> (Vec<(u64, Goal)>, Vec<Intent>) {
     let mut suppressed = Vec::new();
+    let mut suppressed_intents = Vec::new();
     out.orders.retain(|order| {
         if domains.admits_actor(order.actor, player_groups) {
             true
@@ -189,8 +192,12 @@ fn filter_group_scope(
     out.attachments
         .retain(|request| domains.admits_actor(request.actor, player_groups));
     out.intents.retain(|intent| {
-        actor_of(&intent.clone().command())
-            .is_none_or(|actor| domains.admits_actor(actor, player_groups))
+        let keep = actor_of(&intent.clone().command())
+            .is_none_or(|actor| domains.admits_actor(actor, player_groups));
+        if !keep {
+            suppressed_intents.push(intent.clone());
+        }
+        keep
     });
     out.commands.retain_mut(|command| {
         if let Command::SetRally { producer_ids, .. } = command {
@@ -199,7 +206,7 @@ fn filter_group_scope(
         }
         actor_of(command).is_none_or(|actor| domains.admits_actor(actor, player_groups))
     });
-    suppressed
+    (suppressed, suppressed_intents)
 }
 
 /// Filter temporary input priority before the normal group/domain gate.
@@ -426,8 +433,12 @@ impl ControlBoard {
     /// longer in scope, so a paused retreat cannot fire after the user takes
     /// the unit back or changes the control-group filter.
     pub fn set_domains(&mut self, domains: AutoPlayDomains) {
+        let changed = self.domains.grouped_only != domains.grouped_only;
         self.domains = domains;
         self.retain_managed_scope();
+        if changed {
+            self.actor_scope_changed();
+        }
     }
 
     /// Current player control-group membership (not an AI tactical squad).
@@ -439,8 +450,23 @@ impl ControlBoard {
     /// callers call this `take_back`: the scope key now decides whether the
     /// grouped units are *handed back* or *handed to the AI*.
     pub fn take_back(&mut self, groups: BTreeSet<u64>) {
-        self.player_groups = groups;
-        self.retain_managed_scope();
+        if self.player_groups != groups {
+            self.player_groups = groups;
+            self.retain_managed_scope();
+            self.actor_scope_changed();
+        }
+    }
+
+    fn actor_scope_changed(&mut self) {
+        // Decisions are synchronous: no old Outbox survives this call.
+        // Clear stale dedupe entries for withdrawn actors without cancelling
+        // commands that already entered the native queue.
+        let domains = self.domains;
+        let groups = &self.player_groups;
+        self.recent_orders.retain(|(actor, _, _)| domains.admits_actor(*actor, groups));
+        self.recent_intents.retain(|(intent, _)| actor_of(&intent.clone().command())
+            .is_none_or(|actor| domains.admits_actor(actor, groups)));
+        self.brain.actor_scope_changed(domains.grouped_only, groups);
     }
 
     fn effective_domains(&self) -> AutoPlayDomains {
@@ -625,66 +651,64 @@ impl ControlBoard {
                 crate::sim::production::trace::board(sim, owner, &intent.clone().command(), "proposed");
             }
         }
-        let (mut suppressed, deferred, waiting) = filter_manual_scope(&mut out,
-            self.player_authority.active(), self.domains, effective);
-        suppressed.extend(filter_group_scope(&mut out, self.domains, &self.player_groups));
-        if !deferred.is_empty() { self.brain.orders_deferred(&deferred); }
-        if !waiting.is_empty() {
+        let tick = sim.session().tick();
+        let (mut suppressed, deferred, waiting) = filter_manual_scope(
+            &mut out, self.player_authority.active(), self.domains, effective,
+        );
+        let (group_orders, group_intents) =
+            filter_group_scope(&mut out, self.domains, &self.player_groups);
+        suppressed.extend(group_orders);
+        if !deferred.is_empty() {
+            let receipts: Vec<_> = deferred.iter().map(|&(actor, goal)| OrderReceipt {
+                tick, order: Order { actor, goal }, status: OrderStatus::ManualPriority,
+            }).collect();
+            self.brain.order_receipts(&receipts);
+        }
+        let mut scope_receipts = Vec::with_capacity(waiting.len() + group_intents.len());
+        for intent in waiting {
             if crate::sim::production::trace::enabled() {
-                for intent in &waiting {
-                    crate::sim::production::trace::board(sim, owner, &intent.clone().command(), "scope_yield");
-                }
+                crate::sim::production::trace::board(
+                    sim, owner, &intent.clone().command(), "scope_yield",
+                );
             }
-            // Preserve the existing rollback convention for non-power proposals.
-            // The legacy non-power callback is not a native-refusal proof.
-            let (powers, other): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|i|
-                matches!(i, Intent::LaunchSuperWeapon { .. }));
-            if !powers.is_empty() { self.brain.intents_waiting(&powers); }
-            if !other.is_empty() { self.brain.intents_refused(&other); }
+            scope_receipts.push(IntentReceipt {
+                tick, intent, status: AdmissionStatus::Deferred(AdmissionDelay::ManualPriority),
+            });
+        }
+        scope_receipts.extend(group_intents.into_iter().map(|intent| IntentReceipt {
+            tick, intent, status: AdmissionStatus::SuppressedByGroup,
+        }));
+        if !scope_receipts.is_empty() {
+            self.brain.intent_receipts(&scope_receipts);
         }
         if !suppressed.is_empty() {
-            self.brain.orders_suppressed(&suppressed);
+            let receipts: Vec<_> = suppressed.iter().map(|&(actor, goal)| OrderReceipt {
+                tick, order: Order { actor, goal }, status: OrderStatus::SuppressedByScope,
+            }).collect();
+            self.brain.order_receipts(&receipts);
         }
-        let tick = sim.session().tick();
         self.managed_tick = tick;
-        let mut asked: Vec<Intent> = Vec::new();
-        let mut refused_intents: Vec<Intent> = Vec::new();
-        let mut waiting_intents: Vec<Intent> = Vec::new();
+        let mut receipts = Vec::with_capacity(out.intents.len());
         for intent in out.intents {
-            // The same request again inside one term is the brain asking for a
-            // state it has already asked for: the yard is already making that
-            // type, the building is already waiting for its cell. Held for a
-            // term and dropped, so a frame cannot turn one request into twenty
-            // thousand. See [`INTENT_ISSUE_COOLDOWN`].
-            if intent_on_cooldown(&self.recent_intents, tick, &intent) {
+            let status = if intent_on_cooldown(&self.recent_intents, tick, &intent) {
                 if crate::sim::production::trace::enabled() {
-                    crate::sim::production::trace::board(sim, owner, &intent.clone().command(), "cooldown");
+                    crate::sim::production::trace::board(
+                        sim, owner, &intent.clone().command(), "cooldown",
+                    );
                 }
-                continue;
-            }
-            let command = intent.clone().command();
-            match self.admit_receipt(sim,rules,&owner_name,command,&mut issued){
-                OrderAdmission::Queued => asked.push(intent),
-                OrderAdmission::Waiting(_) | OrderAdmission::Deferred => {
-                    if matches!(intent,Intent::LaunchSuperWeapon{..}) {
-                        waiting_intents.push(intent);
-                    }else{
-                        // Other house intents keep the historical callback
-                        // semantics until their owners gain typed receipts.
-                        refused_intents.push(intent);
-                    }
-                },
-                OrderAdmission::Refused(_) => refused_intents.push(intent),
-                // House intents have no persistent actor whose native
-                // mission can independently prove Standing.
-                OrderAdmission::Standing => asked.push(intent),
-            }
+                AdmissionStatus::Deferred(AdmissionDelay::Cooldown)
+            } else {
+                self.admit_receipt(sim, rules, &owner_name, intent.clone().command(), &mut issued)
+            };
+            receipts.push(IntentReceipt { tick, intent, status });
         }
-        if !waiting_intents.is_empty(){self.brain.intents_waiting(&waiting_intents);}
-        if !refused_intents.is_empty(){self.brain.intents_refused(&refused_intents);}
-        if !asked.is_empty(){self.brain.intents_queued(&asked);}
-        for intent in asked {
-            self.recent_intents.push((intent, tick));
+        if !receipts.is_empty() {
+            self.brain.intent_receipts(&receipts);
+        }
+        for receipt in receipts {
+            if receipt.status == AdmissionStatus::Queued {
+                self.recent_intents.push((receipt.intent, tick));
+            }
         }
         self.recent_intents
             .retain(|(_, at)| tick.saturating_sub(*at) < INTENT_ISSUE_COOLDOWN);
@@ -858,11 +882,18 @@ impl ControlBoard {
         }
         self.recent_orders
             .retain(|(_, _, at)| tick.saturating_sub(*at) < ORDER_ISSUE_COOLDOWN);
-        if !refused.is_empty(){self.brain.orders_refused(&refused);}
-        if !deferred.is_empty(){self.brain.orders_deferred(&deferred);}
-        if !queued.is_empty()||!standing.is_empty(){
-            self.brain.orders_admitted(&queued,&standing);
+        let mut order_receipts = Vec::with_capacity(
+            refused.len() + deferred.len() + queued.len() + standing.len(),
+        );
+        for (status, pairs) in [
+            (OrderStatus::Refused, refused), (OrderStatus::Deferred, deferred),
+            (OrderStatus::Queued, queued), (OrderStatus::Standing, standing),
+        ] {
+            order_receipts.extend(pairs.into_iter().map(|(actor, goal)| OrderReceipt {
+                tick, order: Order { actor, goal }, status,
+            }));
         }
+        if !order_receipts.is_empty() { self.brain.order_receipts(&order_receipts); }
 
         // 2. Delivery: take what the factories have finished out of them. A
         // factory keeps its product until the house takes it, so a build that
@@ -1188,7 +1219,7 @@ impl ControlBoard {
         disengage:bool,
         issued: &mut Vec<Command>,
     ) -> OrderAdmission {
-        if self.unload_conflicts_with_manual_hold(sim, &goal.command(actor)) {
+        if self.release_conflicts_with_manual_hold(sim, &goal.command(actor)) {
             return OrderAdmission::Deferred;
         }
         // Two orders are not sent: the one the object already stands on, and a
@@ -1221,7 +1252,16 @@ impl ControlBoard {
                     self.budget_waits=self.budget_waits.saturating_add(1);
                     return OrderAdmission::Waiting(ApplyOutcome::Rejected);
                 }
-                self.admit_receipt(sim,rules,owner_name,command,issued)
+                // The actor/managed-policy contract remains unchanged while
+                // house intents consume the more precise admission status.
+                match self.admit_receipt(sim, rules, owner_name, command, issued) {
+                    AdmissionStatus::Queued => OrderAdmission::Queued,
+                    AdmissionStatus::Deferred(AdmissionDelay::BoardBudget | AdmissionDelay::NativeCapacity) =>
+                        OrderAdmission::Waiting(ApplyOutcome::Rejected),
+                    AdmissionStatus::Deferred(_) | AdmissionStatus::SuppressedByGroup =>
+                        OrderAdmission::Deferred,
+                    AdmissionStatus::Refused(_) => OrderAdmission::Refused(ApplyOutcome::Rejected),
+                }
             }
             Err(refusal) => {
                 let outcome = refusal.outcome();
@@ -1245,26 +1285,50 @@ impl ControlBoard {
         command: Command,
         issued: &mut Vec<Command>,
     ) -> bool {
-        self.admit_receipt(sim,rules,owner_name,command,issued)==OrderAdmission::Queued
+        self.admit_receipt(sim, rules, owner_name, command, issued) == AdmissionStatus::Queued
     }
 
     /// Shared command/actor gate. Group admission must never bypass any
     /// of these checks simply because L3 approved its firepower forecast.
-    fn unload_conflicts_with_manual_hold(&self, sim: &Simulation, command: &Command) -> bool {
-        let Command::UnloadPassengers { transport_id } = command else { return false; };
+    fn release_conflicts_with_manual_hold(&self, sim: &Simulation, command: &Command) -> bool {
         let held = self.player_authority.active();
         if held.is_empty() { return false; }
-        sim.entities().get(*transport_id).is_some_and(|carrier| {
-            let role = carrier.passenger_role();
-            role.cargo().is_some_and(|cargo| any_held(cargo.passengers(), held))
-                || any_held(role.occupants().ids(), held)
-        })
+        match command {
+            Command::UnloadPassengers { transport_id } => sim.entities().get(*transport_id)
+                .is_some_and(|carrier| {
+                    let role = carrier.passenger_role();
+                    role.cargo().is_some_and(|cargo| any_held(cargo.passengers(), held))
+                        || any_held(role.occupants().ids(), held)
+                }),
+            Command::EjectBunker { bunker_id } => sim.entities().get(*bunker_id)
+                .and_then(|bunker| bunker.bunker.occupant()).is_some_and(|id| held.contains(&id)),
+            _ => false,
+        }
+    }
+
+    /// A direct unload/eject also exercises authority over the actors
+    /// it releases. Limbo is expected for cargo, so do not test ordinary
+    /// map-order admission for the passengers.
+    fn release_scope_admits(&self, sim: &Simulation, command: &Command) -> bool {
+        let allowed = |id: u64| self.actor_authorized(id)
+            && sim.entities().get(id).is_some_and(|e| e.owner() == self.owner);
+        match command {
+            Command::UnloadPassengers { transport_id } => sim.entities().get(*transport_id)
+                .is_some_and(|carrier| {
+                    let role = carrier.passenger_role();
+                    role.cargo().is_none_or(|cargo| cargo.passengers().iter().copied().all(|id| allowed(id)))
+                        && role.occupants().ids().iter().copied().all(|id| allowed(id))
+                }),
+            Command::EjectBunker { bunker_id } => sim.entities().get(*bunker_id)
+                .is_some_and(|bunker| bunker.bunker.occupant().is_none_or(|id| allowed(id))),
+            _ => true,
+        }
     }
 
     fn command_gate(&mut self,sim:&Simulation,rules:&RuleSet,owner_name:&str,
         command:&Command)->bool{
         if !bot_command_allowed(command)
-            || self.unload_conflicts_with_manual_hold(sim, command)
+            || self.release_conflicts_with_manual_hold(sim, command)
             || !self.effective_domains().admits(command) || !admits(sim, owner_name, command) {
             log::debug!("auto play: refused by the gate {command:?}");
             self.rejected += 1;
@@ -1306,7 +1370,7 @@ impl ControlBoard {
                 self.actor_authorized(actor)
             }),
         };
-        if !scoped {
+        if !scoped || !self.release_scope_admits(sim, command) {
             log::debug!("auto play: refused by the player group scope {command:?}");
             self.rejected += 1;
             return false;
@@ -1331,37 +1395,37 @@ impl ControlBoard {
         owner_name: &str,
         command: Command,
         issued: &mut Vec<Command>,
-    ) -> OrderAdmission {
-        if self.unload_conflicts_with_manual_hold(sim, &command) {
+    ) -> AdmissionStatus {
+        if self.release_conflicts_with_manual_hold(sim, &command) {
             crate::sim::production::trace::board(sim,self.owner,&command,"deferred");
-            return OrderAdmission::Deferred;
+            return AdmissionStatus::Deferred(AdmissionDelay::ManualPriority);
         }
         if !self.command_gate(sim,rules,owner_name,&command){
             crate::sim::production::trace::board(sim,self.owner,&command,"gate_refused");
-            return OrderAdmission::Refused(ApplyOutcome::Rejected);
+            return AdmissionStatus::Refused(AdmissionRefusal::ControlGate);
         }
         if !self.budget.try_command() {
             self.budget_waits=self.budget_waits.saturating_add(1);
             crate::sim::production::trace::board(sim,self.owner,&command,"board_budget_wait");
-            return OrderAdmission::Waiting(ApplyOutcome::Rejected);
+            return AdmissionStatus::Deferred(AdmissionDelay::BoardBudget);
         }
         let envelope = CommandEnvelope::new(self.owner, sim.session().tick(), command.clone());
         match sim.issue_local_command_receipt(envelope) {
             LocalCommandAdmission::Accepted=>{
                 crate::sim::production::trace::board(sim,self.owner,&command,"queued");
                 issued.push(command);
-                OrderAdmission::Queued
+                AdmissionStatus::Queued
             }
             LocalCommandAdmission::Capacity=>{
                 self.native_capacity_waits=self.native_capacity_waits.saturating_add(1);
                 crate::sim::production::trace::board(sim,self.owner,&command,"queue_capacity_wait");
-                OrderAdmission::Waiting(ApplyOutcome::Rejected)
+                AdmissionStatus::Deferred(AdmissionDelay::NativeCapacity)
             }
             LocalCommandAdmission::Rejected=>{
                 crate::sim::production::trace::board(sim,self.owner,&command,"queue_refused");
                 log::debug!("auto play: refused by the command queue {command:?}");
                 self.rejected+=1;
-                OrderAdmission::Refused(ApplyOutcome::Rejected)
+                AdmissionStatus::Refused(AdmissionRefusal::NativeQueue)
             }
         }
     }
@@ -1587,7 +1651,8 @@ mod tests {
         out.order(8,Goal::Attack{target:42});
         out.resolve();
         out.require_attack_cohort(42,BTreeSet::from([7,8]));
-        let suppressed=filter_group_scope(&mut out,AutoPlayDomains::ALL,&BTreeSet::from([8]));
+        let (suppressed, suppressed_intents) = filter_group_scope(&mut out, AutoPlayDomains::ALL, &BTreeSet::from([8]));
+        assert!(suppressed_intents.is_empty());
         assert_eq!(suppressed,vec![(8,Goal::Attack{target:42})]);
         assert_eq!(out.attack_cohorts[&42],BTreeSet::from([7,8]));
         assert_eq!(out.orders.len(),1);
@@ -1605,7 +1670,8 @@ mod tests {
         out.intent(Intent::QueueProduction {
             type_id: InternedId::from_index(0),
         });
-        let suppressed = filter_group_scope(&mut out, AutoPlayDomains::ALL, &BTreeSet::from([8]));
+        let (suppressed, suppressed_intents) = filter_group_scope(&mut out, AutoPlayDomains::ALL, &BTreeSet::from([8]));
+        assert!(suppressed_intents.is_empty());
         assert_eq!(suppressed, vec![(8, Goal::Move { cell: (13, 12) })]);
         assert_eq!(out.orders.len(), 1);
         assert_eq!(out.attachments.len(), 1);
@@ -1653,7 +1719,8 @@ mod tests {
         out.intent(Intent::LaunchSuperWeapon { sw_type_id: type_id, cell: (14, 14) });
         let mut domains = AutoPlayDomains::ALL;
         domains.grouped_only = true;
-        let suppressed = filter_group_scope(&mut out, domains, &BTreeSet::from([8]));
+        let (suppressed, suppressed_intents) = filter_group_scope(&mut out, domains, &BTreeSet::from([8]));
+        assert_eq!(suppressed_intents, vec![Intent::SellBuilding { entity_id: 7 }]);
         assert_eq!(suppressed, vec![(7, Goal::Move { cell: (12, 12) })]);
         assert_eq!(out.orders.len(), 1);
         assert_eq!(out.orders[0].actor, 8);

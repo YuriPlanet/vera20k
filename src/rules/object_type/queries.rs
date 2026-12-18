@@ -2217,6 +2217,12 @@ impl ObjectType {
         self.weapon_list.len()
     }
 
+    /// Number of authored/processed slots across both ranks. Used for
+    /// static possibility enumeration, never as a count of usable guns.
+    pub fn weapon_mode_count(&self) -> usize {
+        self.weapon_list.len().max(self.elite_weapon_list.len())
+    }
+
     /// `Weapon[index]` (`TechnoTypeClass+0x898 + index*0x1C`): the weapon in
     /// base slot `index`, or `None` for an empty slot or an index past the
     /// array. `TechnoTypeClass::ReadINI @ 0x007128B2` writes `Weapon1=` and

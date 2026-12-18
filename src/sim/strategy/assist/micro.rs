@@ -1010,44 +1010,6 @@ fn neutral_in_the_way(
 /// map costs a hundred asks rather than four thousand.
 const RECON_STEP_CELLS: u16 = 6;
 
-/// What is worth raiding, nearest first: an ore carrier before the bay it
-/// unloads into, because the carrier is worth the load it is carrying and the
-/// bay is a building that can be rebuilt.
-#[allow(dead_code)]
-fn enemy_economy(
-    rules: &RuleSet,
-    obs: &Observation<'_>,
-    census: &crate::sim::strategy::assist::census::Census,
-    from: (u16, u16),
-) -> Option<(u64, (u16, u16))> {
-    let mut best: Option<(u8, i32, u64, (u16, u16))> = None;
-    for enemy in &census.enemies {
-        let Some(ty) = obs.object_type(rules, enemy.type_id) else {
-            continue;
-        };
-        // The same tags the house's own ledger reads, not the two keys this
-        // used to test on its own: `Harvester=` and `ResourceGatherer=` are
-        // both a mod's way of saying the same thing, and `Traits` is where the
-        // brain decides which key it means.
-        let traits = super::census::Traits::of(rules, ty);
-        let rank = if traits.harvester {
-            0
-        } else if traits.refinery {
-            1
-        } else {
-            continue;
-        };
-        let distance = squared_distance(enemy.cell, from);
-        if best.is_none_or(|(best_rank, best_distance, _, _)| {
-            (rank, distance) < (best_rank, best_distance)
-        }) {
-            best = Some((rank, distance, enemy.entity_id, enemy.cell));
-        }
-    }
-    best.map(|(_, _, id, cell)| (id, cell))
-}
-
-
 /// The value of a mining raid is denying deliveries, not trading our own
 /// expensive units under the opponent's fixed defences. Every test below is
 /// grounded in a currently visible weapon, its real reach and a native path.

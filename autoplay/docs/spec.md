@@ -336,3 +336,17 @@ provide game capability, and an independent delegation layer to give the player
 authorizable, understandable, take-overable assistance. The computer performs
 the operations the player wants to delegate; the player keeps the game they
 want to play.
+
+## SkyLyn Native migration boundaries
+
+Native player assistance and fully delegated play share one intelligence
+implementation, with authority supplied by the host. Migration is progressive:
+existing AutoPlay abilities and player control are retained until their
+replacement has passed the relevant behavior and architecture checks. Knowledge
+and recommendations do not confer control permission. Player takeover and
+legal observation remain mandatory in every mode. A proposal, queue acceptance,
+observed effect and verified task completion are distinct facts.
+
+This development phase does not introduce WASM, network control, LLM decisions
+or replacement of the native computer opponent. See the
+[development plan](skylyn-development.md) for sequencing.

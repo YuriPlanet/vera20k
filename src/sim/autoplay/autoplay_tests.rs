@@ -1653,7 +1653,94 @@ fn rejected_house_intents_are_reported_without_ghost_deduplication() {
         sim.advance_tick(&[], Some(&rules), None, None, 33);
     }
     assert_eq!(count.get(), 3,
-        "each native-gate rejection has feedback and may retry next tick");
+        "the legacy rollback callback still sees each budget wait");
+}
+
+/// No budget means no native submission. The typed consumer sees a
+/// recoverable wait on each tick, rather than a refusal or a cooldown.
+#[test]
+fn ap021_typed_house_intent_reports_budget_wait_without_ghost_deduplication() {
+    use crate::sim::control::intent::{AdmissionDelay, AdmissionStatus, Intent, IntentReceipt};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct Placer {
+        request: Intent,
+        receipts: Rc<RefCell<Vec<IntentReceipt>>>,
+    }
+
+    impl Brain for Placer {
+        fn name(&self) -> &'static str { "typed-placer" }
+        fn think(&mut self, _: &RuleSet, _: &Observation<'_>, out: &mut Outbox) {
+            out.intent(self.request.clone());
+        }
+        fn intent_receipts(&mut self, receipts: &[IntentReceipt]) {
+            self.receipts.borrow_mut().extend_from_slice(receipts);
+        }
+    }
+
+    let (mut sim, rules) = synthetic_arena(0xA17);
+    let owner = american(&mut sim);
+    let request = Intent::PlaceBuilding {
+        type_id: sim.interner.intern("GAPOWR"),
+        cell: (14, 14),
+    };
+    let receipts = Rc::new(RefCell::new(Vec::new()));
+    let mut host = AutoPlayHost::new(Box::new(Placer {
+        request: request.clone(),
+        receipts: Rc::clone(&receipts),
+    }), owner, 0);
+    for _ in 0..3 {
+        let tick = sim.session().tick();
+        assert!(host.step(&mut sim, &rules).is_empty());
+        assert_eq!(receipts.borrow().last(), Some(&IntentReceipt {
+            tick,
+            intent: request.clone(),
+            status: AdmissionStatus::Deferred(AdmissionDelay::BoardBudget),
+        }));
+        sim.advance_tick(&[], Some(&rules), None, None, 33);
+    }
+    assert_eq!(receipts.borrow().len(), 3);
+}
+
+#[test]
+fn ap021_explicit_scope_change_and_typed_order_receipt_are_observable() {
+    use crate::sim::control::intent::{OrderReceipt, OrderStatus};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::collections::BTreeSet;
+    struct Probe {
+        receipts: Rc<RefCell<Vec<OrderReceipt>>>,
+        scope: Rc<RefCell<Vec<(bool, BTreeSet<u64>)>>>,
+    }
+    impl Brain for Probe {
+        fn name(&self) -> &'static str { "scope-probe" }
+        fn think(&mut self, _: &RuleSet, _: &Observation<'_>, out: &mut Outbox) {
+            out.order(7, Goal::Guard);
+        }
+        fn order_receipts(&mut self, receipts: &[OrderReceipt]) {
+            self.receipts.borrow_mut().extend_from_slice(receipts);
+        }
+        fn actor_scope_changed(&mut self, grouped_only: bool, groups: &BTreeSet<u64>) {
+            self.scope.borrow_mut().push((grouped_only, groups.clone()));
+        }
+    }
+    let (mut sim, rules) = synthetic_arena(0xA21);
+    let owner = american(&mut sim);
+    let receipts = Rc::new(RefCell::new(Vec::new()));
+    let scope = Rc::new(RefCell::new(Vec::new()));
+    let mut host = AutoPlayHost::new(Box::new(Probe {
+        receipts: Rc::clone(&receipts), scope: Rc::clone(&scope),
+    }), owner, 8);
+    host.take_back(BTreeSet::from([7]));
+    assert_eq!(scope.borrow().len(), 1);
+    host.take_back(BTreeSet::from([7]));
+    assert_eq!(scope.borrow().len(), 1, "unchanged scope is not a revision");
+    assert!(host.step(&mut sim, &rules).is_empty());
+    let receipts = receipts.borrow();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].status, OrderStatus::SuppressedByScope);
+    assert_eq!(receipts[0].order.actor, 7);
 }
 
 /// A brain with one house request it asks for again every frame.
@@ -1664,10 +1751,13 @@ fn rejected_house_intents_are_reported_without_ghost_deduplication() {
 /// tick, and the yard never finished it. The board holds the request for a term.
 #[test]
 fn a_house_request_repeated_every_frame_is_issued_once_a_term() {
-    use crate::sim::control::intent::Intent;
+    use crate::sim::control::intent::{AdmissionDelay, AdmissionStatus, Intent, IntentReceipt};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     struct Nagging {
         power: InternedId,
+        receipts: Rc<RefCell<Vec<IntentReceipt>>>,
     }
 
     impl Brain for Nagging {
@@ -1680,6 +1770,9 @@ fn a_house_request_repeated_every_frame_is_issued_once_a_term() {
                 type_id: self.power,
             });
         }
+        fn intent_receipts(&mut self, receipts: &[IntentReceipt]) {
+            self.receipts.borrow_mut().extend_from_slice(receipts);
+        }
     }
 
     let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(""))
@@ -1687,7 +1780,11 @@ fn a_house_request_repeated_every_frame_is_issued_once_a_term() {
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xA17);
     let owner = american(&mut sim);
     let type_id = sim.interner.intern("GAPOWR");
-    let mut host = AutoPlayHost::new(Box::new(Nagging { power: type_id }), owner, 8);
+    let receipts = Rc::new(RefCell::new(Vec::new()));
+    let mut host = AutoPlayHost::new(Box::new(Nagging {
+        power: type_id,
+        receipts: Rc::clone(&receipts),
+    }), owner, 8);
 
     let mut issued = Vec::new();
     for _ in 0..30 {
@@ -1702,6 +1799,11 @@ fn a_house_request_repeated_every_frame_is_issued_once_a_term() {
         queued, 2,
         "one request when asked, one after the term, not one a frame"
     );
+    let receipts = receipts.borrow();
+    assert_eq!(receipts.len(), 30, "every final proposal has a receipt");
+    assert_eq!(receipts.iter().filter(|r| r.status == AdmissionStatus::Queued).count(), 2);
+    assert_eq!(receipts.iter().filter(|r|
+        r.status == AdmissionStatus::Deferred(AdmissionDelay::Cooldown)).count(), 28);
 }
 
 /// A brain that gives one object the same order every frame.

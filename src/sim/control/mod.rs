@@ -28,6 +28,7 @@ pub mod brain;
 pub mod budget;
 pub mod external;
 pub mod intent;
+pub mod knowledge_query;
 pub mod micro;
 pub mod observation;
 pub mod perception;

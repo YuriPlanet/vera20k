@@ -247,7 +247,7 @@ fn ap020_r5f_site_pages_do_not_mark_partial_search_exhausted(){
     job.no_space(400);
     assert_eq!(job.exit_page,0);
     assert_eq!(job.exhausted_since,Some(400));
-    job.submitted((11,12),600);
+    job.propose_placement((11,12),600);
     assert_eq!(job.exhausted_since,Some(400),"proposal is not a receipt");
     job.no_space(900);
     assert_eq!(job.exhausted_since,Some(400));
@@ -328,7 +328,9 @@ fn ap020_r5b_research_appointment_does_not_renew_same_type(){
 #[test]
 fn site_job_waits_for_place_feedback_before_advancing() {
     let mut job = SiteJob::default();
-    job.submitted((18, 22), 100);
+    job.propose_placement((18, 22), 100);
+    assert!(matches!(job.phase, SitePhase::PlacementProposed { cell: (18, 22), tick: 100 }));
+    job.placement_admission((18, 22), 100, crate::sim::control::intent::AdmissionStatus::Queued);
     assert!(matches!(job.phase, SitePhase::AwaitingPlacement { cell: (18, 22) }));
     assert!(!job.ready(115));
     assert_eq!(job.attempt, 0, "no candidate is skipped by a new frame");
@@ -347,13 +349,13 @@ fn l2_refusal_keeps_the_same_building_site() {
     let mut brain = AssistBrain::new(0xA17);
     brain.last_tick = 100;
     let mut job = SiteJob::default();
-    job.submitted((18, 22), 100);
+    job.propose_placement((18, 22), 100);
     brain.site_jobs.insert(ty, job);
     <AssistBrain as crate::sim::control::brain::Brain>::intents_refused(
         &mut brain,
         &[Intent::PlaceBuilding { type_id: ty, cell: (99, 99) }],
     );
-    assert!(matches!(brain.site_jobs[&ty].phase, SitePhase::AwaitingPlacement { .. }),
+    assert!(matches!(brain.site_jobs[&ty].phase, SitePhase::PlacementProposed { .. }),
         "a stale refusal must not touch a newer mission");
     <AssistBrain as crate::sim::control::brain::Brain>::intents_refused(
         &mut brain,
@@ -364,6 +366,36 @@ fn l2_refusal_keeps_the_same_building_site() {
     assert!(matches!(job.phase, SitePhase::Search));
     assert!(!job.ready(115), "a budget rejection must not cause a storm");
     assert!(job.ready(116));
+}
+
+#[test]
+fn ap021_typed_placement_receipts_preserve_candidate_on_wait_and_reject_stale_evidence() {
+    use crate::sim::control::brain::Brain;
+    use crate::sim::control::intent::{AdmissionDelay, AdmissionStatus, IntentReceipt};
+    let mut brain = AssistBrain::new(0xA17);
+    let ty = InternedId::from_index(22);
+    let cell = (18, 22);
+    let mut job = SiteJob::default();
+    job.propose_placement(cell, 100);
+    brain.site_jobs.insert(ty, job);
+    let receipt = |tick, status| IntentReceipt {
+        tick,
+        intent: Intent::PlaceBuilding { type_id: ty, cell },
+        status,
+    };
+    brain.intent_receipts(&[receipt(99, AdmissionStatus::Queued)]);
+    assert!(matches!(brain.site_jobs[&ty].phase, SitePhase::PlacementProposed { tick: 100, .. }));
+    brain.intent_receipts(&[receipt(100, AdmissionStatus::Deferred(AdmissionDelay::BoardBudget))]);
+    let job = brain.site_jobs.get_mut(&ty).unwrap();
+    assert_eq!(job.phase, SitePhase::Search);
+    assert_eq!(job.attempt, 0);
+    assert!(!job.ready(115));
+    job.propose_placement(cell, 116);
+    brain.intent_receipts(&[receipt(116, AdmissionStatus::Queued)]);
+    assert_eq!(brain.site_jobs[&ty].phase, SitePhase::AwaitingPlacement { cell });
+    // A second late receipt must not erase already established admission.
+    brain.intent_receipts(&[receipt(116, AdmissionStatus::Deferred(AdmissionDelay::Cooldown))]);
+    assert_eq!(brain.site_jobs[&ty].phase, SitePhase::AwaitingPlacement { cell });
 }
 
 /// Repeated Scatter requests cannot consume a whole match. The job keeps

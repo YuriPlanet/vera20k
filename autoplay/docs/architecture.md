@@ -144,3 +144,74 @@ competing commanders.
 Do not move large file batches, force crate splits, change game rules or touch
 the network/replay protocol in the early stage. A standalone bot crate is a
 later engineering option, not a prerequisite for new functionality.
+
+## SkyLyn Native migration: responsibility and host boundary
+
+The existing engine dependency guard remains in force. L1 (strategic intent),
+L2 (coordination), L3 (actor autonomy) and L4 (admission and native execution)
+are SkyLyn logical responsibilities, not replacements for the old engine
+directory numbering. L0 is shared read-only knowledge. These responsibilities
+may coexist inside a component until a tested slice allows extraction.
+
+* Observe using the delegated viewer's legal facts and effective RuleSet.
+* Keep strategic decisions, persistent task/operation state, and actual
+  execution evidence separate. Only L2 owns resource commitments.
+* Reuse AutoPlayHost, AutoplaySession, ControlBoard, Outbox, Funnel and the
+  native command queue. Native state remains authoritative.
+* Assisted and fully delegated play use the same intelligence. Domain switches,
+  group scope and manual reservation remain the current host authorization
+  contract. Neither a mode name nor a prediction grants new authority.
+* Keep logic independent of a specific guest SDK. Native is the only target
+  in this migration; no WASM work or new native-to-guest ABI is required.
+
+### House-intent admission
+
+`sim::control::intent::IntentReceipt` reports the board tick, the actual
+intent entry and its `AdmissionStatus`. It is not a native attempt ID or
+an effect receipt. An intent may be queued, deferred (manual priority,
+board budget, native capacity or cooldown), refused (control gate or native
+queue), or suppressed by group scope. A gate refusal does not assert its
+precise rule/authority cause. Cooldown only refers to recent admission; it
+does not prove that a previously submitted action still stands.
+
+`Brain::intent_receipts` is the typed consumer port for house intents.
+The legacy callback adapter deliberately retains historical rollback ordering
+and scope/cooldown silence for unmigrated policy consumers. Do not interpret
+legacy refusals as actual execution failure.
+
+For a ready building, the placement job records a proposal (type by job key,
+cell, tick), then moves to awaiting placement only on matching queue
+admission. Deferred/refused/suppressed proposals preserve the paid product
+and candidate progression. The observation of actual placement, not admission,
+is required before claiming delivery. The existing timeout and native
+placement checks remain in force.
+
+### Object orders, persistent tasks and L0
+
+`Brain::order_receipts` is the corresponding typed port for actor orders.
+Queued, standing, deferred, manual priority, refusal and scope suppression
+are distinct admission facts. A standing order is not a fresh queue event;
+neither is execution or effect evidence. Legacy callbacks remain compatible
+while consumers migrate. Explicit group changes notify the Brain even when
+paused; revoked actor tasks are released, but native in-flight actions are
+not retroactively cancelled. Passenger release also checks the authority
+and manual priority of actors affected by the release.
+
+`control::knowledge_query` exposes read-only stamped, seat-bound answers with
+evidence, completeness and caller-supplied deterministic work budgets. It
+reuses native processed rules and observation instead of granting authority.
+Missing, partial or budget-exhausted results are not negative rule decisions.
+The current port covers type description, contact/memory, basic economy
+and production quotes, resolved weapon records, direct fire, bounded regional
+fire, candidate-site checks and a partial spy-entry quote. These are not
+complete models of native special effects, navigation or destruction.
+
+Task identities survive a refresh or proposal rollback, not reacquisition.
+MCV conversion witnesses require matching queue admission and observation;
+they do not yet supply native object-lineage proof. Regional production
+admission is correlated with the proposed type and tick; its delivery ledger
+distinguishes holders from distinct delivered actors. The current regional
+routing producer requests single units, not a global batch operation.
+
+See [the native work plan](skylyn-development.md) for migration and cleanup
+gates.

@@ -844,6 +844,24 @@ def compare(args) -> int:
             a = dict(a, observed_tick_rate=observed_tick_rate(a))
             b = dict(b, observed_tick_rate=observed_tick_rate(b))
             valid.append((c, a, b))
+    all_pairs_output = getattr(args, "all_pairs_output", None)
+    if all_pairs_output:
+        # Preserve the denominator and every excluded outcome in a separate
+        # research artifact. Leave the historical valid-pairs CSV unchanged.
+        status = {seed: "missing" for seed in missing}
+        status.update({seed: "error" for seed in errors})
+        status.update({seed: "opening_or_protocol_drift" for seed in drift})
+        fields = ("outcome", "tick", "seconds", "error", "run_id", "log", "log_sha256")
+        buf = io.StringIO(newline="")
+        writer = csv.writer(buf)
+        writer.writerow(["seed", "map", "local", "opponent", "pair_status",
+                         *[f"{side}_{field}" for side in ("before", "after") for field in fields]])
+        for c in cases:
+            seed = c["seed"]
+            a, b = before.get(seed, {}), after.get(seed, {})
+            writer.writerow([seed, c["map"], c["local"], c["opponent"], status.get(seed, "paired"),
+                             *[row.get(field) for row in (a, b) for field in fields]])
+        atomic_text(all_pairs_output, buf.getvalue())
     print(f"paired={len(valid)}/{len(cases)} missing={len(missing)} errors={len(errors)} opening_drift={len(drift)}")
     if missing or errors or drift:
         print(f"missing seeds={missing}; error seeds={errors}; opening drift seeds={drift}")
@@ -970,6 +988,8 @@ def main(argv=None):
             modes.add_argument("--p3-transport-ab", action="store_true", help="allow only P3 transport 0->1 with fixed earlier P3 policies, same binary and verified AI profile")
             modes.add_argument("--p3-economy-ab", action="store_true", help="allow only P3 economy 0->1 with fixed earlier P3 policies, same binary and verified AI profile")
             p.add_argument("--output", type=Path, help="write a detailed CSV of valid paired results")
+            p.add_argument("--all-pairs-output", type=Path,
+                           help="record all seeds, outcomes and exclusion reasons, including failed runs")
     args = parser.parse_args(argv)
     try:
         if args.action == "import-v41":

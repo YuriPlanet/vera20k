@@ -340,10 +340,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::unit_role::RoleTable;
 use crate::sim::control::Goal;
-use crate::sim::control::brain::{Brain, Outbox};
+use crate::sim::control::brain::{dispatch_legacy_intent_receipts, Brain, Outbox};
+use crate::sim::control::intent::{AdmissionRefusal, AdmissionStatus, IntentReceipt};
 use crate::sim::control::observation::Observation;
 use crate::sim::intern::InternedId;
-use crate::sim::rng::SimRng;
 
 use census::Census;
 use tracked::Tracker;
@@ -402,11 +402,6 @@ fn top_groups(units: Vec<(String, crate::sim::mission::MissionId)>) -> Vec<Strin
 
 /// Plays one house the way a player would, through commands only.
 pub struct AssistBrain {
-    /// This brain's own generator. Nothing draws on it yet — every decision
-    /// here is deterministic — but the stream stays the brain's own, never
-    /// the world's.
-    #[allow(dead_code)]
-    pub(super) rng: SimRng,
     /// What each unit has already been told, and when it may be told again.
     ///
     /// Every order the brain issues goes through it — this is the L4 layer, and
@@ -843,9 +838,10 @@ impl AssistBrain {
         out.resolve();
     }
 
-    /// `seed` seeds this brain's own generator. It must not be a simulation
-    /// stream: the brain's draws are not part of the world's random sequence.
-    pub fn new(seed: u64) -> Self {
+    /// Retain the seed parameter for host compatibility. The current policy
+    /// uses deterministic ranking, not an unused private random stream.
+    /// Match seeds still determine the native world and rule transitions.
+    pub fn new(_seed: u64) -> Self {
         log::info!("auto play: p3_standoff_policy enabled={}",p3_standoff_enabled());
         log::info!("auto play: p3_continuity_policy enabled={}",p3_continuity_enabled());
         log::info!("auto play: p3_core_policy enabled={}",p3_core_enabled());
@@ -858,7 +854,6 @@ impl AssistBrain {
         log::info!("auto play: p35_integration_policy revision=integration_v1 front_retry={} counter_route={}",
             experimental_label(p3_front_retry_setting()),experimental_label(p3_counter_route_setting()));
         Self {
-            rng: SimRng::new(seed),
             tracked: Tracker::new(),
             safety: safety::Director::default(),
             factory_delivery: factory_handoff::Director::default(),
@@ -1088,14 +1083,12 @@ impl AssistBrain {
             // The native overlay grid is omniscient. Update last-seen data
             // only for visible ore, removing a depleted field only when this
             // house actually sees its cell empty.
-            let seen: BTreeMap<(u16, u16), u8> = obs.ore_cells(rules).into_iter()
-                .filter(|cell| obs.is_cell_visible(cell.0, cell.1))
-                .filter_map(|cell| obs.overlay_data_at(cell.0, cell.1).map(|stage| (cell, stage)))
-                .collect();
-            self.ore_known.retain(|cell, _| {
-                !obs.is_cell_visible(cell.0, cell.1) || seen.contains_key(cell)
-            });
-            self.ore_known.extend(seen);
+            if let Some(seen) = obs.visible_ore_stages(rules) {
+                self.ore_known.retain(|cell, _| {
+                    !obs.is_cell_visible(cell.0, cell.1) || seen.contains_key(cell)
+                });
+                self.ore_known.extend(seen);
+            }
             // A deployed Enslaves= resource building is an economic anchor,
             // not a walker. Its movement zone cannot stand in for the real
             // mobile miner's when testing a known seam's connectivity.
@@ -1278,11 +1271,6 @@ impl AssistBrain {
         }
     }
 
-    /// This brain's own draw, for the native decisions it asks.
-    #[allow(dead_code)]
-    pub(super) fn draw(&mut self, low: i32, high: i32) -> i32 {
-        self.rng.next_range_i32_inclusive(low, high)
-    }
 }
 
 impl Brain for AssistBrain {
@@ -1325,9 +1313,10 @@ impl Brain for AssistBrain {
         // The observation and tactical memories share the same live feed.
         // Durable strategic sightings are coordinate-only, never the
         // short-lived tactical Perception list used as live attack data.
-        let sightings:Vec<_>=obs.visible_enemy_entities().collect();
+        let sightings: Vec<_> = obs.visible_enemy_entities()
+            .filter(|enemy| obs.intelligence_contact(rules, enemy.entity_id)).collect();
         self.perception
-            .observe(obs.tick(), sightings.iter().copied(), |cell| {
+            .observe_for(obs.house(), obs.tick(), sightings.iter().copied(), |cell| {
                 obs.is_cell_visible(cell.0, cell.1)
             });
         if self.honest {
@@ -2057,6 +2046,35 @@ impl Brain for AssistBrain {
         self.intelligence_shadow.sample(rules,self.roles.as_ref(),obs,&out.orders,&out.intents);
     }
 
+    fn intent_receipts(&mut self, receipts: &[IntentReceipt]) {
+        use crate::sim::control::intent::Intent;
+        // Placement now consumes typed evidence, rather than the historical
+        // refusal/rollback conversion. Other consumers keep their old behavior
+        // until their own persistent operation contracts are migrated.
+        for receipt in receipts {
+            if let Intent::QueueProduction { type_id } = &receipt.intent {
+                regional_production::settle_admission(self, *type_id, receipt.tick, receipt.status);
+                // Cooldown used to be silent. Only roll back the matching
+                // unsubmitted engineer proposal, not a native purchase.
+                if matches!(receipt.status, AdmissionStatus::Deferred(
+                    crate::sim::control::intent::AdmissionDelay::Cooldown))
+                    && self.engineers.refuse_proposal(*type_id, receipt.tick)
+                {
+                    self.tracked.settle_capture_proposal(false);
+                }
+            }
+            if let Intent::PlaceBuilding { type_id, cell } = &receipt.intent
+                && let Some(job) = self.site_jobs.get_mut(type_id)
+            {
+                job.placement_admission(*cell, receipt.tick, receipt.status);
+            }
+        }
+        dispatch_legacy_intent_receipts(
+            self,
+            receipts.iter().filter(|receipt| !matches!(receipt.intent, Intent::PlaceBuilding { .. })),
+        );
+    }
+
     fn intents_waiting(&mut self,waiting:&[crate::sim::control::intent::Intent]){
         for request in waiting {
             let crate::sim::control::intent::Intent::LaunchSuperWeapon{sw_type_id,..}=request
@@ -2102,7 +2120,7 @@ impl Brain for AssistBrain {
                     self.tracked.settle_capture_proposal(false);
                     log::info!("auto play: stable_u19_engineer_refused tick={} type={type_id}",self.last_tick);
                 }
-                regional_production::refused(self,*type_id,self.last_tick);
+                regional_production::discard_proposal(self,*type_id,self.last_tick);
             }
             match intent {
                 crate::sim::control::intent::Intent::QueueProduction { type_id }
@@ -2112,7 +2130,11 @@ impl Brain for AssistBrain {
                 }
                 crate::sim::control::intent::Intent::PlaceBuilding { type_id, cell } => {
                     if let Some(job) = self.site_jobs.get_mut(type_id) {
-                        job.refused(*cell, self.last_tick);
+                        // Compatibility for direct users of the historical callback.
+                        job.placement_admission(
+                            *cell, self.last_tick,
+                            AdmissionStatus::Refused(AdmissionRefusal::ControlGate),
+                        );
                     }
                 }
                 crate::sim::control::intent::Intent::LaunchSuperWeapon { sw_type_id, .. } => {
@@ -2153,6 +2175,16 @@ impl Brain for AssistBrain {
         log::info!("auto play: u28_retreat_release tick={tick} actor={actor} reason={} retry_at={until}", reason.describe());
     }
 
+    fn actor_scope_changed(&mut self, grouped_only: bool, groups: &BTreeSet<u64>) {
+        let mut known: BTreeSet<_> = self.census.units.iter().map(|unit| unit.entity_id).collect();
+        known.extend(self.tracked.tasks.entries().map(|(actor, _)| actor));
+        for actor in known {
+            if groups.contains(&actor) != grouped_only {
+                self.release_actor_to_player(actor);
+            }
+        }
+    }
+
     fn actors_handed_to_player(&mut self, actors: &[u64]) {
         for &actor in actors {
             self.release_actor_to_player(actor);
@@ -2181,6 +2213,9 @@ impl Brain for AssistBrain {
         self.joint_ops.observe_receipts(self.last_tick,queued,true);
         self.joint_ops.observe_receipts(self.last_tick,standing,true);
         for &(actor,goal) in queued {
+            if goal == Goal::Deploy {
+                self.tracked.tasks.yard_queue_admitted(self.last_tick, actor);
+            }
             match goal {
                 Goal::Capture{target}=>{
                     // Capture is also the native spy-infiltrate and garrison

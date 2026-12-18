@@ -530,16 +530,14 @@ pub(super) fn favourable_ready_trade(
     {return false;}
     let (Some(own_hp),Some(enemy_hp))=(obs.health(actor),obs.health(target))
     else{return false;};
-    let ours=obs.fire_estimate(rules,actor,target);
-    if ours.uncertain || ours.output90_milli==0 {return false;}
-    let mut output=ours.output90_milli;
-    for id in allies {
-        if id==actor || obs.attack_target(id)!=Some(target) || obs.out_of_ammo(id)
-            || obs.engage(rules,id,target)!=Engage::Ready || !obs.can_hurt(rules,id,target)
-        {continue;}
-        let support=obs.fire_estimate(rules,id,target);
-        if !support.uncertain {output=output.saturating_add(support.output90_milli);}
-    }
+    use crate::sim::control::knowledge_query::{Coverage, Query, QueryBudget};
+    // The caller already supplies its local eligible roster. Do not invent
+    // a strategic cohort; independently bound and deduplicate its gun probes.
+    let answer = Query::new(obs, rules, QueryBudget::new(1024))
+        .regional_fire(actor, target, at, u16::MAX, allies);
+    if answer.coverage == Coverage::BudgetExhausted { return false; }
+    let Some(support) = answer.value.filter(|quote| quote.lead_ready) else { return false; };
+    let output = support.output90_milli;
     // Count only actual committed, in-range friendly guns, discounted for
     // movement, imperfect simultaneous fire and target selection.
     let effective=output.saturating_mul(65)/100;

@@ -637,6 +637,17 @@ pub struct EnemyEntity {
     pub cell: (u16, u16),
 }
 
+/// Seat-legal current object facts. Absence of a contact is not death proof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CurrentContact {
+    pub actor: u64,
+    pub cell: (u16, u16),
+    pub type_id: InternedId,
+    pub own: bool,
+    pub health: i32,
+}
+
+
 /// Observation of a live superweapon area member. Non-owned rows require
 /// live sight and native cloak detection. Allied/civilian actors are risk,
 /// not offensive value. Type facts stay in Rules.
@@ -1512,9 +1523,7 @@ impl<'a> Observation<'a> {
     pub(crate) fn observed_actor_weapon<'r>(&self,rules:&'r RuleSet,actor:u64,slot:usize)
         ->Option<&'r crate::rules::weapon_type::WeaponType> {
         let e=self.sim.entities().get(actor)?;
-        if e.owner()!=self.house && !self.is_cell_visible(e.position.rx(),e.position.ry()) {
-            return None;
-        }
+        if self.current_contact(rules, actor).is_none() { return None; }
         let ty=self.sim.object_type(e.type_ref(),rules)?;
         if ty.gunner {
             return if slot==0 {self.active_gunner_weapon(rules,actor)}else{None};
@@ -1635,7 +1644,8 @@ impl<'a> Observation<'a> {
         // The estimate must not resolve unseen live enemy types or weapons.
         if !(self.owns_object(actor) || self.visible_enemy_contains(actor))
             || !(self.owns_object(target) || self.visible_enemy_contains(target))
-            || self.observed_object_cell(actor).is_none() || self.observed_object_cell(target).is_none()
+            || self.current_contact(rules, actor).is_none()
+            || self.current_contact(rules, target).is_none()
         {
             return unknown;
         }
@@ -2016,7 +2026,7 @@ impl<'a> Observation<'a> {
             if owner == house || self.el(entity).in_limbo() || self.eh(entity).current() <= 0 {
                 return None;
             }
-            if visible_only&&!self.is_cell_visible(entity.position.rx(),entity.position.ry()){
+            if visible_only && self.observed_object_cell(entity.stable_id()).is_none() {
                 return None;
             }
             let target = houses.get(&owner)?;
@@ -2151,7 +2161,7 @@ impl<'a> Observation<'a> {
         let existing=self.decision_entities.as_ref().and_then(|c|c.enemies.get());
         let direct=existing.is_none().then(||self.scan_enemy_rows(true));
         existing.into_iter().flatten().copied()
-            .filter(move |e|self.is_cell_visible(e.cell.0,e.cell.1))
+            .filter(move |e| self.observed_object_cell(e.entity_id).is_some())
             .chain(direct.into_iter().flatten())
     }
 
@@ -2595,7 +2605,30 @@ impl<'a> Observation<'a> {
         let e = self.sim.entities().get(actor)?;
         let cell = (e.position.rx(), e.position.ry());
         if self.el(e).in_limbo() || self.eh(e).current() <= 0 { return None; }
-        (e.owner() == self.house || self.is_cell_visible(cell.0,cell.1)).then_some(cell)
+        if e.owner() == self.house { return Some(cell); }
+        if !self.is_cell_visible(cell.0, cell.1) { return None; }
+        // Cell vision alone is not a current contact with a cloaked object.
+        if e.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
+            && !self.sim.fog().has_sensor_for_house(self.house, cell.0, cell.1)
+        { return None; }
+        Some(cell)
+    }
+
+    /// A currently observable contact, with no distinction between hidden,
+    /// dead or nonexistent foreign objects. Raw omniscient accessors remain
+    /// legacy/native diagnostic APIs, not part of the L0 query contract.
+    pub fn current_contact(&self, rules: &RuleSet, actor: u64) -> Option<CurrentContact> {
+        if !self.super_actor_observable(rules, actor) { return None; }
+        let cell = self.observed_object_cell(actor)?;
+        let entity = self.sim.entities().get(actor)?;
+        if entity.owner() != self.house && entity.is_disguised_to(
+            self.house, Some(self.sim.fog()), Some(&self.sim.house_alliances),
+            self.sim.interner(),
+        ) { return None; }
+        Some(CurrentContact {
+            actor, cell, type_id: entity.type_ref(), own: entity.owner() == self.house,
+            health: self.eh(entity).current(),
+        })
     }
 
     /// Native factory-to-unit delivery is not an ordinary player mission.
@@ -4159,6 +4192,26 @@ impl<'a> Observation<'a> {
             }
         }
         cells
+    }
+
+    /// Current seat-visible ore stages. None means the overlay authority is
+    /// absent, not that all visible ore has been depleted.
+    pub(crate) fn visible_ore_stages(&self, rules: &RuleSet)
+        -> Option<std::collections::BTreeMap<(u16, u16), u8>>
+    {
+        let grid = self.sim.overlay_grid()?;
+        let registry = rules.overlay_registry();
+        let mut seen = std::collections::BTreeMap::new();
+        for y in 0..grid.height() {
+            for x in 0..grid.width() {
+                if !self.is_cell_visible(x, y) { continue; }
+                let cell = grid.cell(x, y);
+                if cell.overlay_id.and_then(|id| registry.flags(id)).is_some_and(|flags| flags.tiberium) {
+                    seen.insert((x, y), cell.overlay_data);
+                }
+            }
+        }
+        Some(seen)
     }
 
     /// Whether this structure may be packed back into its maker right now.

@@ -76,8 +76,13 @@ impl JobEnd {
     }
 }
 
+/// Identity of a task instance within one AssistBrain lifetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct TaskId(pub u64);
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Job {
+    pub id: TaskId,
     pub kind: JobKind,
     pub target: Option<u64>,
     pub cell: Option<(u16, u16)>,
@@ -170,6 +175,8 @@ struct TargetAudit {
 /// requested plot/type and all already-owned matching ids at that boundary.
 #[derive(Debug)]
 struct YardWitness {
+    task: TaskId,
+    queued: bool,
     at:u64,
     site:(u16,u16),
     expected:InternedId,
@@ -183,7 +190,8 @@ fn unique_new_yard(before:&BTreeSet<u64>,candidates:impl Iterator<Item=u64>)->Op
 }
 
 fn yard_witness_matches(job:&Job,witness:&YardWitness,now:u64)->bool {
-    job.kind==JobKind::Yard && job.phase==Phase::AwaitingResult
+    witness.queued && witness.task == job.id
+        && job.kind==JobKind::Yard && job.phase==Phase::AwaitingResult
         && job.last_requested==witness.at && job.cell==Some(witness.site)
         && job.expected_building==Some(witness.expected)
         && now>witness.at && now.saturating_sub(witness.at)<150
@@ -206,6 +214,7 @@ fn observed_yard_result(obs:&Observation<'_>,actor:u64,job:&Job,
 #[derive(Debug)]
 pub(super) struct TaskLedger {
     jobs: BTreeMap<u64, Job>,
+    next_task_id: u64,
     // Same-frame writes caused by an accepted Outbox proposal. An observed
     // native job and a proposed replacement are not interchangeable.
     proposed:BTreeMap<u64,JobProposal>,
@@ -225,7 +234,7 @@ impl TaskLedger {
 
     fn with_target_index(mode:Option<bool>)->Self {
         Self {
-            jobs:BTreeMap::new(),proposed:BTreeMap::new(),
+            jobs:BTreeMap::new(),next_task_id:1,proposed:BTreeMap::new(),
             yard_witnesses:BTreeMap::new(),
             target_index_mode:mode,
             target_counts:(mode==Some(true)).then(BTreeMap::new),
@@ -426,8 +435,12 @@ impl TaskLedger {
             if let Some(job) = self.jobs.get_mut(&actor) { job.last_requested = now; }
             return;
         }
+        let id = TaskId(self.next_task_id);
+        // Exhaustion is not permitted to alias an earlier live identity.
+        let Some(next) = self.next_task_id.checked_add(1) else { return; };
+        self.next_task_id = next;
         self.insert_job(actor, Job {
-            kind, target, cell, phase: Phase::Traveling,
+            id, kind, target, cell, phase: Phase::Traveling,
             assigned_at: now, last_progress: now, last_cell: from,
             last_requested: now, refusals: 0, expected_building: None,
             crate_until:if kind==JobKind::Crate {
@@ -488,7 +501,19 @@ impl TaskLedger {
         let before=obs.own_entities().filter(|e|e.type_id==expected)
             .map(|e|e.entity_id).chain(obs.visible_map_structures()
                 .filter(|e|e.type_id==expected).map(|e|e.entity_id)).collect();
-        self.yard_witnesses.insert(actor,YardWitness{at:now,site,expected,before});
+        self.yard_witnesses.insert(actor, YardWitness {
+            task: job.id, queued: false, at: now, site, expected, before,
+        });
+    }
+
+    pub(super) fn yard_queue_admitted(&mut self, now: u64, actor: u64) {
+        if !self.proposed.get(&actor).is_some_and(|p| p.at == now && p.goal == Goal::Deploy) {
+            return;
+        }
+        if let Some(witness) = self.yard_witnesses.get_mut(&actor)
+            && witness.at == now
+            && self.jobs.get(&actor).is_some_and(|j| j.id == witness.task)
+        { witness.queued = true; }
     }
 
     /// Read the same accepted witness as reconcile, for the existing
@@ -1021,10 +1046,13 @@ mod tests {
         l.yard_type(actor,ty);
         l.yard_requested(20,actor);
         l.yard_witnesses.insert(actor,YardWitness{
+            task: l.jobs[&actor].id, queued: false,
             at:20,site:(30,30),expected:ty,before:BTreeSet::from([11])});
         let matches=|l:&TaskLedger,now:u64|yard_witness_matches(
             l.jobs.get(&actor).unwrap(),l.yard_witnesses.get(&actor).unwrap(),now);
         assert!(!matches(&l,20));
+        assert!(!matches(&l,21), "a proposed deployment is not a queued witness");
+        l.yard_queue_admitted(20, actor);
         assert!(matches(&l,21));
         assert!(matches(&l,169));
         assert!(!matches(&l,170));
@@ -1032,7 +1060,9 @@ mod tests {
         assert!(!l.yard_witnesses.contains_key(&actor));
         l.yard_requested(25,actor);
         l.yard_witnesses.insert(actor,YardWitness{
+            task: l.jobs[&actor].id, queued: false,
             at:25,site:(30,30),expected:ty,before:BTreeSet::new()});
+        l.yard_queue_admitted(25, actor);
         assert!(l.settle_request(25,actor,Goal::Deploy,true));
         assert!(matches(&l,26));
         l.yard_site(30,actor,(40,40),(31,31));
@@ -1145,6 +1175,25 @@ mod u25_receipts {
         l.yard_site(23,7,(40,40),(30,30));
         assert!(!l.settle_request(22,7,Goal::Deploy,false));
         assert_eq!(l.get(7).unwrap().cell,Some((40,40)));
+    }
+
+    #[test]
+    fn ap021_persistent_task_identity_survives_refresh_and_rollback_not_reacquisition() {
+        let mut ledger = TaskLedger::new();
+        ledger.claim(10, 7, JobKind::Engineer, Some(80), Some((30, 30)), (2, 2));
+        let old = ledger.get(7).unwrap().id;
+        ledger.claim(11, 7, JobKind::Engineer, Some(80), Some((30, 30)), (3, 3));
+        assert_eq!(ledger.get(7).unwrap().id, old);
+        let goal = Goal::Capture { target: 81 };
+        ledger.claim_requested(12, 7, JobKind::Engineer, Some(81), Some((40, 40)), (3, 3), goal);
+        let proposal = ledger.get(7).unwrap().id;
+        assert_ne!(proposal, old);
+        assert!(ledger.settle_request(12, 7, goal, false));
+        assert_eq!(ledger.get(7).unwrap().id, old);
+        ledger.release(7);
+        ledger.claim(13, 7, JobKind::Engineer, Some(80), Some((30, 30)), (3, 3));
+        assert!(ledger.get(7).unwrap().id > proposal);
+        assert!(!ledger.settle_request(12, 7, goal, false));
     }
 
     #[test]

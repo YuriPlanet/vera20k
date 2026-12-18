@@ -66,6 +66,64 @@ pub enum Intent {
     },
 }
 
+/// Actor-order admission, not execution. Standing is an independently read
+/// native state, not a newly issued command; it cannot certify completion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderStatus {
+    Queued,
+    Standing,
+    Deferred,
+    ManualPriority,
+    Refused,
+    SuppressedByScope,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrderReceipt {
+    pub tick: u64,
+    pub order: Order,
+    pub status: OrderStatus,
+}
+
+/// Why a request did not reach the native command queue this tick. A wait
+/// is not a native execution failure and does not consume a task retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdmissionDelay {
+    ManualPriority,
+    BoardBudget,
+    NativeCapacity,
+    Cooldown,
+}
+
+/// Where admission was refused. A control-gate refusal does not by itself
+/// identify which rule or permission failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdmissionRefusal {
+    ControlGate,
+    NativeQueue,
+}
+
+/// Admission only: even Queued does not establish that the command ran,
+/// spent money, delivered a unit or completed a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdmissionStatus {
+    Queued,
+    Deferred(AdmissionDelay),
+    Refused(AdmissionRefusal),
+    SuppressedByGroup,
+}
+
+/// Outcome of one surviving house-intent proposal in the current board step.
+/// One receipt per surviving outbox entry (including scope-filtered entries).
+/// Tick + intent are correlation hints, not a unique or persistent native
+/// attempt ID. An earlier matching admission may still be in flight.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntentReceipt {
+    pub tick: u64,
+    pub intent: Intent,
+    pub status: AdmissionStatus,
+}
+
 impl Intent {
     /// The command this request is issued as.
     pub fn command(self) -> Command {

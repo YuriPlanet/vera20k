@@ -20,7 +20,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::behavior::goal::Goal;
 use crate::sim::behavior::managed::{FallbackReason, MicroKind, MicroParams};
 use crate::sim::command::Command;
-use crate::sim::control::intent::{Intent, Order};
+use crate::sim::control::intent::{AdmissionDelay, AdmissionStatus, Intent, IntentReceipt, Order, OrderReceipt, OrderStatus};
 use crate::sim::control::observation::Observation;
 
 /// A request to hand one object to a managed routine.
@@ -536,6 +536,33 @@ pub trait Brain {
     /// and owns, never from a simulation stream.
     fn think(&mut self, rules: &RuleSet, obs: &Observation<'_>, out: &mut Outbox);
 
+    /// One admission outcome per surviving explicit actor request. The
+    /// compatibility adapter deliberately preserves old batch ordering.
+    fn order_receipts(&mut self, receipts: &[OrderReceipt]) {
+        let (mut refused, mut deferred, mut queued, mut standing, mut suppressed) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for receipt in receipts {
+            let pair = (receipt.order.actor, receipt.order.goal);
+            match receipt.status {
+                OrderStatus::Queued => queued.push(pair),
+                OrderStatus::Standing => standing.push(pair),
+                OrderStatus::Refused => refused.push(pair),
+                OrderStatus::Deferred | OrderStatus::ManualPriority => deferred.push(pair),
+                OrderStatus::SuppressedByScope => suppressed.push(pair),
+            }
+        }
+        if !refused.is_empty() { self.orders_refused(&refused); }
+        if !deferred.is_empty() { self.orders_deferred(&deferred); }
+        if !suppressed.is_empty() { self.orders_suppressed(&suppressed); }
+        if !queued.is_empty() || !standing.is_empty() {
+            self.orders_admitted(&queued, &standing);
+        }
+    }
+
+    /// Explicit actor-scope revision, even if the next frame is paused.
+    /// Implementations must not restore withdrawn proposals.
+    fn actor_scope_changed(&mut self, _grouped_only: bool, _groups: &std::collections::BTreeSet<u64>) {}
+
     /// The object orders the gate would not admit, called once after
     /// [`Self::think`] with the orders that never left.
     ///
@@ -563,10 +590,15 @@ pub trait Brain {
     fn managed_fallback(&mut self, _actor: u64, _kind: MicroKind,
         _reason: FallbackReason, _tick: u64) {}
 
-    /// House-level intents rejected by L2 *before* joining the native command
-    /// queue. A waiting building may keep its candidate instead of skipping
-    /// it as though a placement had been attempted. This is not a native
-    /// execution-result callback: accepted placements can still fail later.
+    /// Typed house-intent admission. Implementations consuming this port must
+    /// settle only their matching proposal, never treat queue acceptance as
+    /// proof of execution. The default preserves legacy policy behavior.
+    fn intent_receipts(&mut self, receipts: &[IntentReceipt]) {
+        dispatch_legacy_intent_receipts(self, receipts.iter());
+    }
+
+    /// Legacy rollback callback. Historically it also receives temporary
+    /// waits for non-power intents; it is not evidence of native refusal.
     fn intents_refused(&mut self, _refused: &[Intent]) {}
 
     /// An L2 or native Capacity wait is not an invalid plan. In particular,
@@ -589,6 +621,42 @@ pub trait Brain {
     }
 
 
+}
+
+/// Preserve the old callback batch ordering and rollback semantics until a
+/// consumer migrates. Group filtering and dedupe used to be silent; new
+/// consumers can see both through intent_receipts without changing old ones.
+pub(crate) fn dispatch_legacy_intent_receipts<'a, B: Brain + ?Sized>(
+    brain: &mut B,
+    receipts: impl Iterator<Item = &'a IntentReceipt>,
+) {
+    let mut waiting = Vec::new();
+    let mut refused = Vec::new();
+    let mut queued = Vec::new();
+    for receipt in receipts {
+        match receipt.status {
+            AdmissionStatus::Queued => queued.push(receipt.intent.clone()),
+            AdmissionStatus::Deferred(AdmissionDelay::Cooldown)
+            | AdmissionStatus::SuppressedByGroup => {}
+            AdmissionStatus::Deferred(_) => {
+                if matches!(receipt.intent, Intent::LaunchSuperWeapon { .. }) {
+                    waiting.push(receipt.intent.clone());
+                } else {
+                    refused.push(receipt.intent.clone());
+                }
+            }
+            AdmissionStatus::Refused(_) => refused.push(receipt.intent.clone()),
+        }
+    }
+    if !waiting.is_empty() {
+        brain.intents_waiting(&waiting);
+    }
+    if !refused.is_empty() {
+        brain.intents_refused(&refused);
+    }
+    if !queued.is_empty() {
+        brain.intents_queued(&queued);
+    }
 }
 
 #[cfg(all(test,tests_sim_c_g))]

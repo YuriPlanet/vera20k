@@ -16,8 +16,41 @@ const MIN_SAVING:i32=8;
 #[derive(Debug,Clone,Copy)]
 struct Request {type_id:InternedId,producer:u64,at:u64}
 
-#[derive(Debug,Clone,Copy)]
-struct Route {type_id:InternedId,target:u64,producer:u64,at:u64}
+#[derive(Debug)]
+struct Route {
+    type_id: InternedId,
+    target: u64,
+    producer: u64,
+    at: u64,
+    admitted: bool,
+    progress: DeliveryProgress,
+}
+
+/// Quantity accounting for a persistent output commitment. Only a product
+/// identity taken from the native holder can advance delivery. Losing an
+/// undelivered holder does not undo earlier deliveries.
+#[derive(Debug)]
+struct DeliveryProgress {
+    requested: usize,
+    held: BTreeSet<u64>,
+    delivered: BTreeSet<u64>,
+}
+
+impl DeliveryProgress {
+    fn new(requested: usize) -> Self {
+        Self { requested, held: BTreeSet::new(), delivered: BTreeSet::new() }
+    }
+    fn remaining(&self) -> usize { self.requested.saturating_sub(self.delivered.len()) }
+    fn observe_holder(&mut self, actor: u64) -> bool {
+        if self.held.len() >= self.remaining() || self.delivered.contains(&actor) { return false; }
+        self.held.insert(actor)
+    }
+    fn lose_holder(&mut self, actor: u64) { self.held.remove(&actor); }
+    fn observe_delivery(&mut self, actor: u64) -> bool {
+        if !self.held.remove(&actor) { return false; }
+        self.delivered.insert(actor)
+    }
+}
 
 #[derive(Debug,Default)]
 pub(super) struct Director {
@@ -155,13 +188,28 @@ fn combat_producer(brain:&AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
 
 /// A refused purchase cannot authorize the associated output switch or
 /// later attach a newly produced unit to a speculative front.
-pub(super) fn refused(brain:&mut AssistBrain,type_id:InternedId,now:u64){
+pub(super) fn discard_proposal(brain:&mut AssistBrain,type_id:InternedId,now:u64){
     brain.regional_production.queued_routes.retain(|_,r|r.type_id!=type_id||r.at!=now);
     let lines:Vec<_>=brain.regional_production.pending.iter()
         .filter(|(_,r)|r.type_id==type_id&&r.at==now).map(|(line,_)|*line).collect();
     for line in lines{
         brain.regional_production.pending.remove(&line);
         brain.regional_production.next_change.remove(&line);
+    }
+}
+
+/// Settle the exact same-frame production proposal. A cooldown is not an
+/// acceptance for a new route even when an older matching purchase exists.
+pub(super) fn settle_admission(brain: &mut AssistBrain, type_id: InternedId, tick: u64,
+    status: crate::sim::control::intent::AdmissionStatus)
+{
+    use crate::sim::control::intent::AdmissionStatus;
+    if status != AdmissionStatus::Queued {
+        discard_proposal(brain, type_id, tick);
+        return;
+    }
+    for route in brain.regional_production.queued_routes.values_mut() {
+        if route.type_id == type_id && route.at == tick { route.admitted = true; }
     }
 }
 
@@ -174,17 +222,25 @@ pub(super) fn observe_deliveries(brain:&mut AssistBrain,rules:&RuleSet,obs:&Obse
         return;
     }
     let now=obs.tick();
-    for (line,route) in std::mem::take(&mut brain.regional_production.queued_routes){
+    for (line, mut route) in std::mem::take(&mut brain.regional_production.queued_routes) {
+        if !route.admitted || !obs.owns_object(route.producer) || obs.owned_by_hand(route.producer) {
+            continue;
+        }
         if let Some(id)=obs.factory_line(line).filter(|f|f.product==Some(route.type_id))
-            .and_then(|f|f.product_entity){
-            brain.regional_production.deliveries.insert(id,route);
+            .and_then(|f|f.product_entity) {
+            if !route.progress.observe_holder(id) { continue; }
             log::debug!("auto play: stable_u19_product_bound tick={now} actor={id} target={} producer={}",route.target,route.producer);
+            brain.regional_production.deliveries.insert(id,route);
         }else if now.saturating_sub(route.at)<450{
             brain.regional_production.queued_routes.insert(line,route);
         }
     }
-    for (actor,route) in std::mem::take(&mut brain.regional_production.deliveries){
-        if !obs.owns_object(actor)||obs.owned_by_hand(actor){continue;}
+    for (actor, mut route) in std::mem::take(&mut brain.regional_production.deliveries) {
+        if !obs.owns_object(actor) {
+            route.progress.lose_holder(actor);
+            continue;
+        }
+        if obs.owned_by_hand(actor) { continue; }
         if obs.object_type(rules,route.type_id).is_some_and(|ty|
             obs.factory_line(category_for_object(ty)).is_some_and(|f|f.product_entity==Some(actor)))
             ||brain.census.factory_handoffs.contains_key(&actor){
@@ -193,7 +249,10 @@ pub(super) fn observe_deliveries(brain:&mut AssistBrain,rules:&RuleSet,obs:&Obse
         }
         let Some(unit)=brain.census.unit(actor).copied()else{continue;};
         let Some(ty)=obs.object_type(rules,unit.type_id)else{continue;};
-        if unit.type_id!=route.type_id||!brain.census.main_available(&unit)
+        if unit.type_id != route.type_id || !route.progress.observe_delivery(actor) { continue; }
+        log::info!("auto play: skylyn_delivery tick={now} actor={actor} type={} delivered={} remaining={}",
+            route.type_id, route.progress.delivered.len(), route.progress.remaining());
+        if !brain.census.main_available(&unit)
             ||brain.tracked.tasks.get(actor).is_some()||obs.attack_target(actor).is_some()
             ||!ordinary::search_ready(brain,actor)||!obs.visible_enemy_contains(route.target)
             ||!obs.can_contribute_attack(rules,actor,route.target){continue;}
@@ -227,7 +286,10 @@ pub(super) fn route_queues(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observatio
         let Some(ty)=obs.object_type(rules,type_id)else{continue;};
         let line=category_for_object(ty);
         if !switchable(line)||!reviewed.insert(line){continue;}
-        brain.regional_production.queued_routes.remove(&line);
+        if brain.regional_production.queued_routes.contains_key(&line) { continue; }
+        // Bind only to a fresh holder of an actually idle native strip.
+        if obs.factory_line(line).is_some_and(|f| f.product_entity.is_some()
+            || f.product.is_some() || f.queued != 0) { continue; }
         let producers=options(brain,rules,obs,ty);
         if producers.len()<2{continue;}
         let current=producers[0];
@@ -258,7 +320,8 @@ pub(super) fn route_queues(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observatio
         if !obs.can_switch_own_primary(rules,producer){continue;}
         out.primary_after_queue(producer,type_id);
         if let Some((_,target))=combat{
-            brain.regional_production.queued_routes.insert(line,Route{type_id,target,producer,at:now});
+            brain.regional_production.queued_routes.insert(line,Route { type_id, target, producer, at: now, admitted: false,
+                progress: DeliveryProgress::new(1) });
         }
         brain.regional_production.pending.insert(line,Request{type_id,producer,at:now});
         brain.regional_production.next_change.insert(line,now.saturating_add(CHANGE_TERM));
@@ -269,6 +332,27 @@ pub(super) fn route_queues(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observatio
 #[cfg(all(test,tests_sim_p_s))]
 mod tests{
     use super::*;
+
+    #[test]
+    fn ap021_delivery_quantity_survives_loss_of_undelivered_holders() {
+        let mut progress = DeliveryProgress::new(10);
+        for id in 1..=6 {
+            assert!(progress.observe_holder(id));
+            assert!(progress.observe_delivery(id));
+            assert!(!progress.observe_delivery(id));
+        }
+        for id in 7..=10 { assert!(progress.observe_holder(id)); }
+        for id in 7..=10 { progress.lose_holder(id); }
+        assert_eq!(progress.remaining(), 4);
+        assert!(!progress.observe_holder(1), "delivered identity cannot be credited twice");
+        for id in 11..=14 {
+            assert!(progress.observe_holder(id));
+            assert!(progress.observe_delivery(id));
+        }
+        assert_eq!(progress.remaining(), 0);
+        assert!(!progress.observe_holder(15));
+    }
+
     #[test]
     fn regional_output_requires_real_connectivity_or_material_savings(){
         assert!(materially_better(None,70));

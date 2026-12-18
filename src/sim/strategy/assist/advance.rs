@@ -101,7 +101,7 @@ fn armour_wave_missing(close: usize, waiting: u64) -> bool {
 /// A distant army is not a column standing beside its lead scout. Requiring
 /// actual local companions prevents a lone vehicle from probing a prism or
 /// heavy artillery emplacement while the main fist is still on the road.
-#[allow(dead_code)]
+#[cfg(all(test, tests_sim_p_s))]
 fn battery_wave_ready(nearby: usize) -> bool {
     nearby >= ARMOUR_WAVE_MIN
 }
@@ -1495,57 +1495,6 @@ fn resting(brain: &AssistBrain, tick: u64) -> bool {
     brain.push_rest.0 != 0 && tick.saturating_sub(brain.push_rest.0) < PUSH_REST_FRAMES
 }
 
-/// Whether `unit`'s type answers the job `target`'s armour asks for.
-///
-/// The native fire test this replaces asks whether the gun can point at the
-/// target at all — a verses line, non-zero or not. That is the wrong question
-/// for a Mirage Tank in front of a concrete wall. `MirageWH` sits at 30/20/20
-/// percent against the three structure armours, which is non-zero, so
-/// `Engage::Ready` says yes, and the house spends 1000 credits to do a fifth of
-/// a Grizzly's work against a building it cannot afford to trade for. The role
-/// table answers the question the player is asking: is this unit *for* this job.
-///
-/// The bar is [`ROLE_FLOOR`] — the same quarter-of-the-best the census counts as
-/// "able". A unit under it is not bad at the job; it is for a different one, and
-/// the house has one of those in every slot. That reading is also why the answer
-/// stays a *relative* one: the weights are scaled against the best the same rule
-/// set offers, so a mod that swaps the line tank changes which unit leads and
-/// never needs this function to change with it.
-///
-/// A target whose type or armour the ledger cannot describe answers `true`: the
-/// refusal exists to hold back the wrong specialist, not to hold the whole fist
-/// home over an unknown.
-#[allow(dead_code)]
-fn able_for(
-    census: &Census,
-    unit_type: InternedId,
-    target: u64,
-    rules: &RuleSet,
-    obs: &Observation<'_>,
-) -> bool {
-    let Some(target_type) = obs.entity_type(rules, target) else {
-        return true;
-    };
-    let Some(role) = crate::rules::unit_role::role_against_armour(target_type.armor_id()) else {
-        return true;
-    };
-    census.facts(unit_type).is_none_or(|facts| {
-        // Against the unit's *own* best answer, not against the ruleset's. The
-        // question is "is this its job?", and a Mirage is 85.7 against armour
-        // and 20.0 against concrete: 23% of its own best is a specialist being
-        // sent to do something else, and the refinery it would take an hour to
-        // chew through is one a Grizzly (36.8 against concrete, 62% of its own
-        // best) takes in a minute. The ruleset-wide floor cannot tell those two
-        // apart, because it asks how good anything is against buildings rather
-        // than how good *this* is.
-        let own_best = crate::rules::unit_role::ROLES
-            .iter()
-            .map(|role| facts.weights.get(*role))
-            .fold(0.0_f64, f64::max);
-        own_best <= 0.0 || facts.weights.get(role) >= own_best * crate::rules::unit_role::ROLE_FLOOR
-    })
-}
-
 /// Only regroup *ground vehicles* and only when dispersed far behind a
 /// leading vehicle that is still outside the battle. The caller keeps its
 /// original single enemy target; this waypoint is solely a marching aid for
@@ -2191,7 +2140,7 @@ fn stage_reinforcements(
 /// Permit a stalled, well-supported heavy tank column to breach a visible
 /// gunline even when the perfect counter is not affordable. No infantry or
 /// damaged lone vehicles are authorized to trade against multiple towers.
-#[allow(dead_code)]
+#[cfg(all(test, tests_sim_p_s))]
 fn forced_armor_commit(armored: bool, health_permille: u16, own: i32, enemy: i32) -> bool {
     armored && health_permille >= 780 && own >= 2_000
         && own >= enemy.max(1).saturating_mul(2)

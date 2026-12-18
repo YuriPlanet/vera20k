@@ -1,5 +1,5 @@
 {
-  "candidate": "AP-020",
+  "candidate": "AP-021",
   "expected_test_names": [
     "ap003_only_screen_requests_the_engineer_handoff",
     "ap003_visible_garrison_without_authored_gun_blocks_capture",
@@ -173,7 +173,16 @@
     "ap020_r5f_recovery_wallet_requires_known_unfundability",
     "ap020_r5f_site_pages_do_not_mark_partial_search_exhausted",
     "ap020_r5f_strike_progress_has_a_bound_and_new_geometry_wins",
-    "ap020_site_probe_memo_matches_native_and_is_borrow_local"
+    "ap020_site_probe_memo_matches_native_and_is_borrow_local",
+    "ap021_delivery_quantity_survives_loss_of_undelivered_holders",
+    "ap021_explicit_scope_change_and_typed_order_receipt_are_observable",
+    "ap021_hidden_worlds_do_not_reveal_live_contact_or_fire",
+    "ap021_legal_memory_is_bound_to_viewer_and_monotone_time",
+    "ap021_persistent_task_identity_survives_refresh_and_rollback_not_reacquisition",
+    "ap021_query_budget_never_spends_partial_cost_or_underflows",
+    "ap021_typed_house_intent_reports_budget_wait_without_ghost_deduplication",
+    "ap021_typed_placement_receipts_preserve_candidate_on_wait_and_reject_stale_evidence",
+    "ap021_weapon_capability_scans_past_eight_and_counts_elite_alternatives"
   ],
   "required_client_tests": [
     "autoplay_v4_borrowed_cameo_ids_match_saved_order",

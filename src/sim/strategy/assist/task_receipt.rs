@@ -125,7 +125,7 @@ pub(super) fn ended(house: InternedId, now: u64, end: JobEnd) {
     let job = end.job;
     log::info!("auto play: ap020_task_receipt {}", json!({
         "schema": 1, "event": "end", "tick": now, "house_id": house.index(),
-        "actor": end.actor, "kind": format!("{:?}", job.kind),
+        "actor": end.actor, "task_id": job.id.0, "kind": format!("{:?}", job.kind),
         "phase": format!("{:?}", job.phase), "reason": format!("{:?}", end.reason),
         "target": job.target, "cell": job.cell,
         "assigned_at": job.assigned_at, "last_progress": job.last_progress,

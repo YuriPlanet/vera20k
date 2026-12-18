@@ -909,7 +909,9 @@ impl Census {
     /// Do not count a completed paid product as a second bill. The actual
     /// queued type is read from the native queue, never inferred from its head.
     pub(super) fn committed(&self, rules: &RuleSet, obs: &Observation<'_>) -> i32 {
-        obs.production_commitment(rules).saturating_add(obs.repair_commitment(rules))
+        use crate::sim::control::knowledge_query::{Query, QueryBudget};
+        Query::new(obs, rules, QueryBudget::new(4)).economy().value
+            .map_or(i32::MAX, |quote| quote.committed())
     }
 
     /// Rebuild the ledger from this frame's projection. Called once, at the

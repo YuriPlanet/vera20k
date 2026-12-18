@@ -262,7 +262,14 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(b.compare(compare_args), 0)
                 self.assertEqual(len((root / 'paired.csv').read_text().splitlines()), 3)
                 compare_args.suite = 'all'
+                compare_args.all_pairs_output = root / 'all-pairs.csv'
                 self.assertEqual(b.compare(compare_args), 2)  # 1 missing
+                import csv
+                with compare_args.all_pairs_output.open(newline="", encoding="utf-8") as f:
+                    rows = list(csv.DictReader(f))
+                self.assertEqual(len(rows), 3)
+                self.assertEqual(sum(row["pair_status"] == "missing" for row in rows), 1)
+                self.assertEqual(sum(row["pair_status"] == "paired" for row in rows), 2)
                 args.jobs = 3
                 with self.assertRaisesRegex(ValueError, 'jobs'):
                     b.execute(args)

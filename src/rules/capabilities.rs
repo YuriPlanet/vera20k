@@ -88,7 +88,10 @@ impl Capabilities {
         let mut armed = false;
         let mut parasite = false;
         let mut mind_control = false;
-        for slot in 0..8 {
+        // This legacy policy classification describes base potential only.
+        // Scan the complete processed native slot array; a type may have
+        // more than eight. Elite and selected live modes are separate.
+        for slot in 0..ty.weapon_record_count() {
             let Some(weapon) = ty.weapon_at(slot).and_then(|name| rules.weapon(name)) else {
                 continue;
             };

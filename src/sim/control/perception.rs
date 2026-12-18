@@ -8,8 +8,8 @@
 //!
 //! This is that memory, and it is deliberately a separate owner from the
 //! census: the census answers "what exists", this answers "what is known".
-//! `AUTOPLAY_HONEST=1` swaps the brain's enemy list for this one; the default
-//! keeps the omniscient list while the policy is moved onto it.
+//! `AUTOPLAY_HONEST=1` is the default; omniscient comparison is an explicit
+//! diagnostic override, not part of the legal query interface.
 //!
 //! Staleness is a frame budget, not a fade: an object seen at `t` is a fact
 //! about `t` only, and after [`MEMORY_FRAMES`] it is forgotten rather than
@@ -38,11 +38,27 @@ pub struct Remembered {
 #[derive(Debug, Default)]
 pub struct Perception {
     memory: BTreeMap<u64, Remembered>,
+    viewer: Option<crate::sim::intern::InternedId>,
+    last_tick: Option<u64>,
 }
 
 impl Perception {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Seat-bound entry point for the live controller. Unbound legacy/test
+    /// memory cannot be presented as another viewer's knowledge.
+    pub fn observe_for(
+        &mut self, viewer: crate::sim::intern::InternedId, now: u64,
+        enemies: impl Iterator<Item = EnemyEntity>, visible: impl Fn((u16, u16)) -> bool,
+    ) -> usize {
+        if self.viewer != Some(viewer) || self.last_tick.is_some_and(|old| now < old) {
+            self.memory.clear();
+        }
+        self.viewer = Some(viewer);
+        self.last_tick = Some(now);
+        self.observe(now, enemies, visible)
     }
 
     /// Take this frame's sightings, forget what has aged out and invalidate
@@ -52,7 +68,7 @@ impl Perception {
     /// house can see, this only keeps the answer. A sighting that has gone out
     /// of sight keeps its last cell and its last frame; the term is what stops
     /// the memory being a second omniscient list.
-    pub fn observe(
+    fn observe(
         &mut self,
         now: u64,
         enemies: impl Iterator<Item = EnemyEntity>,
@@ -93,6 +109,16 @@ impl Perception {
             .collect()
     }
 
+    /// The last sighting is a dated fact, not the live position or health.
+    pub fn last_sighting(&self, viewer: crate::sim::intern::InternedId, actor: u64, now: u64)
+        -> Option<Remembered>
+    {
+        if self.viewer != Some(viewer) { return None; }
+        let sighting = self.memory.get(&actor).copied()?;
+        (sighting.seen_at <= now
+            && now.saturating_sub(sighting.seen_at) < MEMORY_FRAMES).then_some(sighting)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.memory.is_empty()
     }
@@ -127,6 +153,21 @@ mod tests {
     /// A sighting is remembered after it leaves the shroud, and for the term
     /// only: a memory that never expires is an omniscient list with extra
     /// steps.
+    #[test]
+    fn ap021_legal_memory_is_bound_to_viewer_and_monotone_time() {
+        let a = InternedId::from_index(1);
+        let b = InternedId::from_index(2);
+        let mut memory = Perception::new();
+        memory.observe_for(a, 10, [enemy(7, (10, 10))].into_iter(), |_| true);
+        assert_eq!(memory.last_sighting(a, 11).unwrap().seen_at, 10);
+        assert!(memory.last_sighting(b, 11).is_none());
+        memory.observe_for(b, 11, std::iter::empty(), |_| false);
+        assert!(memory.last_sighting(b, 11).is_none());
+        memory.observe_for(b, 20, [enemy(7, (10, 10))].into_iter(), |_| true);
+        memory.observe_for(b, 5, std::iter::empty(), |_| false);
+        assert!(memory.last_sighting(b, 5).is_none());
+    }
+
     #[test]
     fn a_sighting_is_remembered_for_its_term() {
         let mut perception = Perception::new();

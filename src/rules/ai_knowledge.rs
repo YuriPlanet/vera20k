@@ -100,7 +100,7 @@ impl Knowledge {
                 ObjectCategory::Aircraft | ObjectCategory::Building) { continue; }
             let mut modes = Vec::new();
             let mut unknown_weapon_records = 0;
-            for slot in 0..ty.weapon_record_count() {
+            for slot in 0..ty.weapon_mode_count() {
                 for (elite, name) in [(false, ty.weapon_at(slot)), (true, ty.elite_weapon_at(slot))] {
                     let Some(name) = name else { continue; };
                     let Some(weapon) = rules.weapon(name) else {
@@ -181,6 +181,23 @@ mod tests {
         ));
         RuleSet::from_ini(&ini).expect("knowledge rules")
     }
+    #[test]
+    fn ap021_weapon_capability_scans_past_eight_and_counts_elite_alternatives() {
+        use crate::rules::capabilities::Tag;
+        let rules = fixture();
+        let mut ty = rules.object("GUN").unwrap().clone();
+        ty.weapon_list = vec![None; 17];
+        ty.elite_weapon_list = vec![None; 19];
+        ty.weapon_list[16] = Some("Rifle".to_owned());
+        ty.elite_weapon_list[18] = Some("Rifle".to_owned());
+        assert_eq!(ty.weapon_mode_count(), 19);
+        assert!(Capabilities::of(&rules, &ty).has(Tag::Armed));
+        ty.weapon_list[16] = None;
+        assert!(!Capabilities::of(&rules, &ty).has(Tag::Armed),
+            "elite potential is not a new base pilot weapon");
+        assert_eq!(ty.elite_weapon_at(18), Some("Rifle"));
+    }
+
     #[test]
     fn ap013_absolute_output_is_not_a_normalized_role() {
         let rules = fixture();

@@ -164,8 +164,10 @@ pub(super) enum SitePhase {
     Search,
     /// A candidate was found but our mobile units must leave its foundation.
     Clearing { cell: (u16, u16), since: u64 },
-    /// One placement Intent entered L3; wait for the finished item to vanish
-    /// before inferring failure and trying a *different* candidate.
+    /// A placement was proposed this tick, but has no admission receipt yet.
+    PlacementProposed { cell: (u16, u16), tick: u64 },
+    /// The placement reached the native queue; only observation can prove its
+    /// effect. Wait before considering a different candidate.
     AwaitingPlacement { cell: (u16, u16) },
     /// No candidate is legal yet. A future MCV, wall removal or unit move can
     /// make an old map buildable; a ready product is never automatically sold.
@@ -188,18 +190,31 @@ impl SiteJob {
         now >= self.retry_at
     }
 
-    fn submitted(&mut self, cell: (u16, u16), now: u64) {
-        self.phase = SitePhase::AwaitingPlacement { cell };
+    fn propose_placement(&mut self, cell: (u16, u16), now: u64) {
+        self.phase = SitePhase::PlacementProposed { cell, tick: now };
         self.retry_at = now.saturating_add(SITE_PLACEMENT_SETTLE_FRAMES);
     }
 
-    /// L2 rejected the click before it reached the simulation: its site has
-    /// *not* failed. Repeat that candidate after a short budget backoff.
-    pub(super) fn refused(&mut self, cell: (u16, u16), now: u64) {
-        if matches!(self.phase, SitePhase::AwaitingPlacement { cell: proposed } if proposed == cell) {
-            self.phase = SitePhase::Search;
-            self.retry_at = now.saturating_add(SITE_PLACEMENT_SETTLE_FRAMES);
+    /// Match both the cell and the proposal tick. A late or unrelated
+    /// admission must not change a newer placement job.
+    pub(super) fn placement_admission(
+        &mut self,
+        cell: (u16, u16),
+        tick: u64,
+        status: crate::sim::control::intent::AdmissionStatus,
+    ) {
+        use crate::sim::control::intent::AdmissionStatus;
+        if self.phase != (SitePhase::PlacementProposed { cell, tick }) {
+            return;
         }
+        self.phase = if status == AdmissionStatus::Queued {
+            SitePhase::AwaitingPlacement { cell }
+        } else {
+            // No new placement entered the queue. Cooldown may refer to an
+            // earlier accepted click; retain the product and candidate.
+            SitePhase::Search
+        };
+        self.retry_at = tick.saturating_add(SITE_PLACEMENT_SETTLE_FRAMES);
     }
 
     fn advance(&mut self, now: u64) {
@@ -1185,6 +1200,11 @@ fn place_finished(
         }
 
         match job.phase {
+            SitePhase::PlacementProposed { .. } => {
+                // Missing admission evidence is not a failed placement.
+                // After the settle interval, retry without spending a candidate.
+                job.phase = SitePhase::Search;
+            }
             SitePhase::AwaitingPlacement { cell } => {
                 // Still in the ready list after the settle window means the
                 // last click did not place it; the next distinct site may.
@@ -1201,7 +1221,7 @@ fn place_finished(
                 if blockers.is_empty() {
                     if placement.pinned_cell_where(type_id,cell,|at|allowed(at,&brain.census)) {
                         out.intent(Intent::PlaceBuilding { type_id, cell });
-                        job.submitted(cell, now);
+                        job.propose_placement(cell, now);
                     } else {
                         // The obstacle was not just our unit, or another
                         // building consumed the space while it was moving.
@@ -1319,7 +1339,7 @@ fn place_finished(
             log::debug!("auto play: place {} at {cell:?} (attempt {attempt})",
                 obs.object_type(rules, type_id).map_or("?", |ty| ty.id.as_str()));
             out.intent(Intent::PlaceBuilding { type_id, cell });
-            job.submitted(cell, now);
+            job.propose_placement(cell, now);
         }
         brain.site_jobs.insert(type_id, job);
     }
@@ -2142,10 +2162,16 @@ fn asset_defense_site<'r>(brain:&AssistBrain,rules:&'r RuleSet,obs:&Observation<
         for (ty,type_id) in candidates.into_iter().take(3) {
             let allowed=|cell:(u16,u16)|super::advance::cell_distance(cell,anchor)<=8
                 && obs.is_cell_revealed(cell.0,cell.1);
-            if Placement::new(obs,rules).preferring(anchor)
-                .cell_for_where(type_id,0,allowed).is_some_and(|cell|
-                    super::site_risk::prospective_ground_leg(rules,obs,ty,&visible,cell,cell)) {
-                return Some((plan::Chosen{step:None,item:Item::Defense,ty,type_id},anchor,asset));
+            if let Some(cell) = Placement::new(obs,rules).preferring(anchor)
+                .cell_for_where(type_id,0,allowed)
+            {
+                use crate::sim::control::knowledge_query::{Query, QueryBudget};
+                let answer = Query::new(obs, rules, QueryBudget::new(1)).sites(type_id, &[cell], 0);
+                let supported = answer.value.is_some_and(|page| page.sites.first()
+                    .is_some_and(|site| site.admits == Some(true)));
+                if supported && super::site_risk::prospective_ground_leg(rules,obs,ty,&visible,cell,cell) {
+                    return Some((plan::Chosen{step:None,item:Item::Defense,ty,type_id},anchor,asset));
+                }
             }
         }
     }
