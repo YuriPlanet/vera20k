@@ -124,11 +124,14 @@ one command from the checkout root writes it and appends its line to
 `SHA256SUMS`:
 
 ```sh
-python -m tools.cargo_run -- test --locked -p vera20k-sim-snapshot --lib -- sim::snapshot::release_save_tests::freeze_the_current_layout --exact --ignored
+python -m tools.cargo_run -- test --locked -p vera20k-sim-snapshot --lib -- sim::snapshot::release_save_tests::freeze_the_current_layout --exact --ignored --nocapture
 ```
 
 It needs no game files, and it does nothing when a frozen save already holds
-the layout. Such a file has no row in this table or in the release tests: the
+the layout. It prints the file it wrote; the runner then reports that the
+source changed during the tests and exits with status 2, since a run that
+writes files is not a validation. Run the tests again to validate the new
+save. Such a file has no row in this table or in the release tests: the
 tests find every frozen save by the layout its header names, and the history
 entry says what that layout adds. Commit the file with its checksum line.
 

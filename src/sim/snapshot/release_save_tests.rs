@@ -193,9 +193,11 @@ fn layout_named(name: &str) -> Option<u32> {
     spelled.then(|| u32::from_str_radix(name, 16).unwrap())
 }
 
-/// The command `freeze_the_current_layout` runs as.
+/// The command `freeze_the_current_layout` runs as. The runner then reports
+/// the files it wrote as a source change.
 const FREEZE_COMMAND: &str = "python -m tools.cargo_run -- test --locked -p vera20k-sim-snapshot \
-     --lib -- sim::snapshot::release_save_tests::freeze_the_current_layout --exact --ignored";
+     --lib -- sim::snapshot::release_save_tests::freeze_the_current_layout --exact --ignored \
+     --nocapture";
 
 #[test]
 fn current_writer_has_a_frozen_player_save() {
