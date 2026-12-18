@@ -14,6 +14,7 @@ use crate::app::diagnostics::shell_capture::host::{
     ShellMoviePlayerView,
 };
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::menu_page_render::FamilyPage;
 use crate::app::frontend::shell_transition::{hold_shell_exit_for_capture, shell_exit_kind_wave};
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::keyboard::KeyboardInput;
@@ -26,9 +27,9 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::online_driver::setup::{WolRoomEvent, wol_room_event};
 use crate::app::online_driver::wol::WolCall;
 use crate::app::online_driver::{lan, setup, wol};
-use crate::app::shell_driver::MovieReturn;
+use crate::app::shell_driver::{CampaignPageInput, MovieReturn, ShellExitThen};
 use crate::app::shell_lan::LanInput;
-use crate::app::shell_rules::{RulesSource, active_rules};
+use crate::app::shell_rules::active_rules;
 use crate::app::shell_wol::leaf::Pointer;
 use crate::app::{App, AppState};
 
@@ -279,10 +280,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::TestServiceMatchbotOptions { host, guest } => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 let rules = active_rules(
                     rules_source,
                     &state.shell_rules,
@@ -300,10 +298,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::HostOptions(Box::new(options)))
             }
             ShellCaptureCommand::UseLanguage(tag) => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 let applied = crate::app::shell_driver::use_language(
                     &mut state.frontend,
                     &mut state.maps,
@@ -365,10 +360,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::EnterInGameMenuState(next) => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 App::enter_in_game_menu_state(
                     &mut state.platform,
                     &state.config,
@@ -390,7 +382,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleCampaignMouseUp => {
-                App::handle_campaign_mouse_up(state);
+                App::campaign_page(state, CampaignPageInput::Pointer(Some(false)));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleCampaignScoreMouse(down) => {
@@ -398,10 +390,10 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleChooseMapPromptMouseDown => Ok(ShellCaptureReply::Bool(
-                App::handle_choose_map_prompt_mouse_down(state),
+                App::choose_map_prompt_pointer(state, Some(true)),
             )),
             ShellCaptureCommand::HandleChooseMapPromptMouseUp => Ok(ShellCaptureReply::Bool(
-                App::handle_choose_map_prompt_mouse_up(state),
+                App::choose_map_prompt_pointer(state, Some(false)),
             )),
             ShellCaptureCommand::HandleLauncherOptionsMouse(down) => {
                 App::handle_launcher_options_mouse(state, down);
@@ -419,7 +411,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleMainMenuShellMouse(down) => {
-                App::handle_main_menu_shell_mouse(state, down);
+                App::handle_family_page_mouse(state, FamilyPage::MainMenu, down);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleModsMouse(down) => {
@@ -451,15 +443,15 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleSkirmishShellMouseDown => {
-                App::handle_skirmish_shell_mouse_down(state);
+                App::skirmish_pointer(state, Some(true));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleSkirmishShellMouseMove => {
-                App::handle_skirmish_shell_mouse_move(state);
+                App::skirmish_pointer(state, None);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleSkirmishShellMouseUp => {
-                App::handle_skirmish_shell_mouse_up(state);
+                App::skirmish_pointer(state, Some(false));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleWolKey {
@@ -491,28 +483,14 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::LeaveShellDialog { kind, then } => {
-                match then {
-                    LeaveShellThen::MainMenuAction(action) => {
-                        App::leave_shell_dialog(state, kind, move |state| {
-                            App::handle_main_menu_shell_action(state, action);
-                        });
-                    }
+                let then = match then {
+                    LeaveShellThen::MainMenuAction(action) => ShellExitThen::MainMenuAction(action),
                     LeaveShellThen::SinglePlayerAction(action) => {
-                        App::leave_shell_dialog(state, kind, move |state| {
-                            App::handle_single_player_shell_action(state, action);
-                        });
+                        ShellExitThen::SinglePlayerAction(action)
                     }
-                    LeaveShellThen::OpenMoviesCreditsPage => {
-                        App::leave_shell_dialog(state, kind, |state| {
-                            crate::app::shell_movies_credits::open_movies_credits_page(
-                                &mut state.frontend.chrome,
-                                &mut state.frontend.main_menu,
-                                &mut state.movies,
-                                &mut state.dialogs,
-                            );
-                        });
-                    }
-                }
+                    LeaveShellThen::OpenMoviesCreditsPage => ShellExitThen::OpenMoviesCredits,
+                };
+                App::leave_shell_dialog_then(state, kind, then);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ReturnToMainMenu => {
@@ -536,10 +514,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ApplySidebarAction(action) => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 crate::app::in_game_dispatch::apply_sidebar_action(
                     &mut state.platform,
                     &state.config,
@@ -585,10 +560,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::ChromeRoute(route))
             }
             ShellCaptureCommand::ChatReceivePacket { name, color, text } => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 let mut sounds = crate::app::ui_sound::UiSounds::default();
                 crate::app::input_driver::chat_receive_packet(
                     &state.platform,
@@ -655,10 +627,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 pressed,
                 repeat,
             } => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 let handled = crate::app::input_driver::watching_key(
                     &state.platform,
                     &mut state.match_state,
@@ -672,10 +641,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Bool(handled))
             }
             ShellCaptureCommand::WatchingMouse { button, pressed } => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 crate::app::input_driver::watching_mouse(
                     &state.platform,
                     &mut state.renderer,
@@ -701,10 +667,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ActivateAbort(button) => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 crate::app::menus_driver::activate_abort(
                     &mut state.platform,
                     &state.config,
