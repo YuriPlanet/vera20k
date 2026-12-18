@@ -45,8 +45,9 @@ const MAX_TAG: u16 = 64;
 /// Decrypted blocks kept across files, the most recently used ones: an
 /// archive's neighbouring entries, read one after another while a match loads, share a block.
 pub const CACHE_BLOCKS: usize = 8;
-/// Total decrypted plaintext bytes kept in the block cache across all open files.
-pub const CACHE_MAX_BYTES: usize = 16 << 20;
+/// Total decrypted plaintext bytes kept in the block cache across all open files
+/// (enough for two maximum-sized blocks without thrashing on alternating reads).
+pub const CACHE_MAX_BYTES: usize = 32 << 20;
 
 /// The command-line switch that hands the decoder over on standard input.
 pub const STDIN_FLAG: &str = "--content-decoder-stdin";
@@ -929,6 +930,7 @@ mod tests {
 
     #[test]
     fn block_cache_enforces_lru_byte_cap_and_deduplication() {
+        assert!(CACHE_MAX_BYTES >= 2 * MAX_BLOCK as usize);
         let mut cache = BlockCache::new(4, 10);
         let mk = |len: usize, fill: u8| -> Arc<[u8]> { vec![fill; len].into() };
 
