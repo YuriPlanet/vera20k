@@ -1188,6 +1188,10 @@ fn load_with_inputs(
     }
     sim.publish_scenario_started();
     sim.attach_drivers(plugins.drivers());
+    #[cfg(any(test, feature = "test-support"))]
+    if plugins.driverless_for_test() {
+        sim.run_teams_without_scripts_for_test();
+    }
     Ok(HeadlessScenario {
         runtime: crate::sim::runtime::SimRuntime {
             simulation: sim,
@@ -1239,6 +1243,14 @@ pub trait ScenarioPlugins {
 
     /// The drivers the loaded world runs with.
     fn drivers(&self) -> SimDrivers;
+
+    /// Whether this load is a driverless test scene: its teams run without
+    /// the scripts on purpose, reported and logged instead of stopping a
+    /// debug build.
+    #[cfg(any(test, feature = "test-support"))]
+    fn driverless_for_test(&self) -> bool {
+        false
+    }
 }
 
 /// A load's prepared modules: their `on_rules` runs at their rules layers,
@@ -1292,6 +1304,10 @@ impl ScenarioPlugins for NoPlugins {
             ext: None,
             teams: None,
         }
+    }
+
+    fn driverless_for_test(&self) -> bool {
+        true
     }
 }
 
