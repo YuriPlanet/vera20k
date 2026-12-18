@@ -142,11 +142,6 @@ VERA20K 默认使用《尤里的复仇》原版规则。你可以在 **Options**
 
 ## 媒体
 
-<p dir="ltr">
-  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="哔哩哔哩上的 VERA20K" height="23" align="middle"></a>
-  <a href="https://space.bilibili.com/24957695"><img src="https://img.shields.io/badge/Bilibili-Rust%E7%BA%A2%E8%AD%A6-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="哔哩哔哩上的 Rust红警" height="23" align="middle"></a>
-</p>
-
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   Command &amp; Conquer Vietnam 频道介绍了 VERA20K。<br>

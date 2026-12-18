@@ -147,11 +147,6 @@ cargo run --locked --profile fast --bin vera20k
 
 ## إعلام
 
-<p dir="ltr">
-  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="VERA20K على Bilibili" height="23" align="middle"></a>
-  <a href="https://space.bilibili.com/24957695"><img src="https://img.shields.io/badge/Bilibili-Rust%E7%BA%A2%E8%AD%A6-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="Rust红警 على Bilibili" height="23" align="middle"></a>
-</p>
-
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="right" alt="Command &amp; Conquer Vietnam (YouTube)">
   تسلّط قناة Command &amp; Conquer Vietnam الضوء على VERA20K.<br>
