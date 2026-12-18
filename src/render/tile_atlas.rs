@@ -26,7 +26,9 @@
 use std::collections::HashMap;
 
 use crate::map::theater::{TileImage, TileKey};
-use crate::render::atlas_growth;
+use crate::render::atlas_mips::{
+    self, SlotMipScratch, SlotMipSource, SlotMipTarget, SrgbTables,
+};
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::util::lookup_hash::LookupMap;
 
@@ -37,7 +39,7 @@ const TILE_PADDING: u32 = 1;
 /// 100%, 50%, 25%, 12.5%, 6.25%, 3.125%). A standard 60×30 tile fits in a
 /// 64×32 block (2×1 texels at level 5) with minimal packing overhead while
 /// covering deep zoom-out levels smoothly.
-pub const MAX_MIP_LEVELS: u32 = 6;
+pub use crate::render::atlas_mips::MAX_MIP_LEVELS;
 
 /// UV coordinates and rendering metadata for a tile within the atlas texture.
 #[derive(Debug, Clone, Copy)]
@@ -236,15 +238,6 @@ pub fn build_atlas(
     }
 }
 
-/// CPU-side planned layout for the tile atlas at a chosen mip level count.
-struct AtlasLayoutPlan {
-    width: u32,
-    height: u32,
-    mip_levels: u32,
-    slot_sizes: Vec<[u32; 2]>,
-    placements: Vec<atlas_growth::ShelfPlacement>,
-}
-
 /// CPU-built tile atlas planes ready for GPU upload and unit-test inspection.
 struct BuiltAtlasCpu {
     width: u32,
@@ -269,107 +262,7 @@ impl BuiltAtlasCpu {
 
     #[cfg(all(test, tests_render_s_z))]
     fn mip_level(&self, level: u32) -> &[u8] {
-        let mut offset = 0usize;
-        for l in 0..level {
-            let w = (self.width >> l).max(1) as usize;
-            let h = (self.height >> l).max(1) as usize;
-            offset += w * h * 4;
-        }
-        let w = (self.width >> level).max(1) as usize;
-        let h = (self.height >> level).max(1) as usize;
-        &self.mip_chain_rgba[offset..offset + w * h * 4]
-    }
-}
-
-/// Choose the deepest mip chain (`MAX_MIP_LEVELS` down to 1) whose block-aligned
-/// shelves fit inside `max_texture_dim` without dropping tiles.
-fn plan_atlas_layout(sizes: &[[u32; 2]], max_texture_dim: u32) -> AtlasLayoutPlan {
-    let max_texture_dim = max_texture_dim.max(1);
-    for mip_levels in (2..=MAX_MIP_LEVELS).rev() {
-        let align = 1u32 << (mip_levels - 1);
-        if max_texture_dim < align {
-            continue;
-        }
-        let aligned_max_dim = max_texture_dim - (max_texture_dim % align);
-        let mut slot_sizes = Vec::with_capacity(sizes.len());
-        let mut fits_all = true;
-        for &[w, h] in sizes {
-            let Some(sw) = w
-                .checked_add(TILE_PADDING)
-                .and_then(|v| v.checked_next_multiple_of(align))
-            else {
-                fits_all = false;
-                break;
-            };
-            let Some(sh) = h
-                .checked_add(TILE_PADDING)
-                .and_then(|v| v.checked_next_multiple_of(align))
-            else {
-                fits_all = false;
-                break;
-            };
-            if sw > aligned_max_dim || sh > aligned_max_dim {
-                fits_all = false;
-                break;
-            }
-            slot_sizes.push([sw, sh]);
-        }
-        if !fits_all {
-            continue;
-        }
-        let plan = atlas_growth::plan_initial_shelves(
-            &slot_sizes,
-            atlas_growth::InitialShelfPolicy {
-                padding: 0,
-                max_dim: aligned_max_dim,
-                split_pages: false,
-            },
-        );
-        let used_height = plan.single_page_height();
-        let used_width = plan
-            .placements
-            .iter()
-            .map(|placed| placed.origin[0] + slot_sizes[placed.index][0])
-            .max()
-            .unwrap_or(align);
-        if plan.placements.len() == sizes.len()
-            && used_width <= aligned_max_dim
-            && used_height <= aligned_max_dim
-        {
-            return AtlasLayoutPlan {
-                width: used_width.max(align),
-                height: used_height.max(align),
-                mip_levels,
-                slot_sizes,
-                placements: plan.placements,
-            };
-        }
-    }
-
-    // Fallback: single-level atlas with 1px padding (identical to pre-mipmap layout).
-    let plan = atlas_growth::plan_initial_shelves(
-        sizes,
-        atlas_growth::InitialShelfPolicy {
-            padding: TILE_PADDING,
-            max_dim: max_texture_dim,
-            split_pages: false,
-        },
-    );
-    let used_height = plan.single_page_height();
-    if used_height > max_texture_dim {
-        log::warn!(
-            "Tile atlas height {} exceeds GPU limit {} even at max width {}",
-            used_height,
-            max_texture_dim,
-            plan.width
-        );
-    }
-    AtlasLayoutPlan {
-        width: plan.width.max(1),
-        height: used_height.min(max_texture_dim).max(1),
-        mip_levels: 1,
-        slot_sizes: sizes.to_vec(),
-        placements: plan.placements,
+        atlas_mips::mip_level_slice(&self.mip_chain_rgba, self.width, self.height, level)
     }
 }
 
@@ -381,27 +274,21 @@ fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) ->
         .iter()
         .map(|key| [tiles[key].width, tiles[key].height])
         .collect();
-    let layout = plan_atlas_layout(&sizes, max_texture_dim);
+    let layout = atlas_mips::plan_aligned_atlas_layout(
+        &sizes,
+        TILE_PADDING,
+        MAX_MIP_LEVELS,
+        max_texture_dim,
+        "Tile atlas",
+    );
     let atlas_width = layout.width;
     let atlas_height = layout.height;
     let mip_levels = layout.mip_levels;
 
     let atlas_pixels = (atlas_width as usize) * (atlas_height as usize);
     let mut base_rgba: Vec<u8> = vec![0u8; atlas_pixels * 4];
-    let (mut mip_chain_rgba, mip_level_ranges) = if mip_levels > 1 {
-        let mut ranges = Vec::with_capacity(mip_levels as usize);
-        let mut offset = 0usize;
-        for level in 0..mip_levels {
-            let w = (atlas_width >> level).max(1) as usize;
-            let h = (atlas_height >> level).max(1) as usize;
-            let len = w * h * 4;
-            ranges.push((offset, offset + len));
-            offset += len;
-        }
-        (vec![0u8; offset], ranges)
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let (mut mip_chain_rgba, mip_level_ranges) =
+        atlas_mips::allocate_mip_chain(atlas_width, atlas_height, mip_levels);
     let mut depth_buf: Vec<u8> = vec![0u8; atlas_pixels];
     let mut uv_map: LookupMap<TileKey, TileUV> =
         LookupMap::with_capacity_and_hasher(layout.placements.len(), Default::default());
@@ -411,7 +298,7 @@ fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) ->
     let mut left_out = 0usize;
 
     let srgb_tables = (mip_levels > 1).then(SrgbTables::new);
-    let mut scratch = TileMipScratch::default();
+    let mut scratch = SlotMipScratch::default();
 
     for placed in &layout.placements {
         let [px, py] = placed.origin;
@@ -426,9 +313,14 @@ fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) ->
         }
         blit_tile(&mut base_rgba, atlas_width, px, py, tile);
         if let Some(tables) = &srgb_tables {
-            scratch.build_tile_slot_mips(
-                tile,
-                TileSlotTarget {
+            scratch.build_slot_mips(
+                SlotMipSource {
+                    width: tile.width,
+                    height: tile.height,
+                    rgba: &tile.rgba,
+                    mip_mask: &tile.mip_mask,
+                },
+                SlotMipTarget {
                     atlas_size: [atlas_width, atlas_height],
                     origin: [px, py],
                     slot_size,
@@ -469,352 +361,6 @@ fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) ->
         pictures,
         left_out,
     }
-}
-
-/// Target slot geometry for one tile's mipmap generation pass.
-#[derive(Clone, Copy)]
-struct TileSlotTarget {
-    atlas_size: [u32; 2],
-    origin: [u32; 2],
-    slot_size: [u32; 2],
-    mip_levels: u32,
-}
-
-/// Reusable BFS buffers for per-level edge dilation.
-#[derive(Default)]
-struct DilationScratch {
-    filled: Vec<bool>,
-    queued: Vec<bool>,
-    frontier: Vec<u32>,
-    next_frontier: Vec<u32>,
-    wave_colors: Vec<[f32; 3]>,
-}
-
-/// Reusable scratch buffers for per-tile mipmap generation and edge dilation.
-#[derive(Default)]
-struct TileMipScratch {
-    lin_levels: Vec<Vec<[f32; 3]>>,
-    weight_levels: Vec<Vec<f32>>,
-    dilation: DilationScratch,
-}
-
-impl TileMipScratch {
-    /// Build all mip levels (`0..target.mip_levels`) for one tile strictly within
-    /// its aligned slot `[px..px+sw, py..py+sh)`.
-    fn build_tile_slot_mips(
-        &mut self,
-        tile: &TileImage,
-        target: TileSlotTarget,
-        srgb: &SrgbTables,
-        mip_chain: &mut [u8],
-        level_ranges: &[(usize, usize)],
-    ) {
-        let expected_rgba = (tile.width as usize)
-            .saturating_mul(tile.height as usize)
-            .saturating_mul(4);
-        if tile.width == 0 || tile.height == 0 || tile.rgba.len() != expected_rgba {
-            return;
-        }
-
-        let levels = target.mip_levels as usize;
-        if self.lin_levels.len() < levels {
-            self.lin_levels.resize_with(levels, Vec::new);
-            self.weight_levels.resize_with(levels, Vec::new);
-        }
-
-        let [sw, sh] = target.slot_size;
-        let sw_usize = sw as usize;
-        let count0 = sw_usize * (sh as usize);
-        self.lin_levels[0].clear();
-        self.lin_levels[0].resize(count0, [0.0; 3]);
-        self.weight_levels[0].clear();
-        self.weight_levels[0].resize(count0, 0.0);
-
-        let pixel_count = (tile.width as usize).saturating_mul(tile.height as usize);
-        let use_mip_mask = tile.mip_mask.len() == pixel_count
-            && (0..pixel_count).any(|i| tile.rgba[i * 4 + 3] > 0 && tile.mip_mask[i] != 0);
-
-        let mut any_covered = false;
-        let tw = tile.width as usize;
-        let th = tile.height as usize;
-        for y in 0..th {
-            for x in 0..tw {
-                let p_idx = y * tw + x;
-                let src = p_idx * 4;
-                let a = tile.rgba[src + 3];
-                let covered = a > 0 && (!use_mip_mask || tile.mip_mask[p_idx] != 0);
-                if covered {
-                    any_covered = true;
-                    let dst = y * sw_usize + x;
-                    self.lin_levels[0][dst] = [
-                        srgb.decode[usize::from(tile.rgba[src])],
-                        srgb.decode[usize::from(tile.rgba[src + 1])],
-                        srgb.decode[usize::from(tile.rgba[src + 2])],
-                    ];
-                    self.weight_levels[0][dst] = f32::from(a) / 255.0;
-                }
-            }
-        }
-
-        if !any_covered {
-            return;
-        }
-
-        // Downsample levels 1..mip_levels strictly from covered pixels (before
-        // dilating level 0) so transparent corners never bias mip averages.
-        for level in 1..levels {
-            let prev_w = (sw >> (level - 1)) as usize;
-            let cur_w = (sw >> level) as usize;
-            let cur_h = (sh >> level) as usize;
-            let cur_count = cur_w * cur_h;
-
-            let (head, tail) = self.lin_levels.split_at_mut(level);
-            let prev_lin = &head[level - 1];
-            let cur_lin = &mut tail[0];
-            let (w_head, w_tail) = self.weight_levels.split_at_mut(level);
-            let prev_weight = &w_head[level - 1];
-            let cur_weight = &mut w_tail[0];
-
-            cur_lin.clear();
-            cur_lin.resize(cur_count, [0.0; 3]);
-            cur_weight.clear();
-            cur_weight.resize(cur_count, 0.0);
-
-            for y in 0..cur_h {
-                let sy0 = (y * 2) * prev_w;
-                let sy1 = (y * 2 + 1) * prev_w;
-                for x in 0..cur_w {
-                    let sx0 = x * 2;
-                    let sx1 = sx0 + 1;
-                    let children = [sy0 + sx0, sy0 + sx1, sy1 + sx0, sy1 + sx1];
-                    let mut total_w = 0.0f32;
-                    let mut acc = [0.0f32; 3];
-                    for idx in children {
-                        let w = prev_weight[idx];
-                        if w > 0.0 {
-                            total_w += w;
-                            let c = prev_lin[idx];
-                            acc[0] += c[0] * w;
-                            acc[1] += c[1] * w;
-                            acc[2] += c[2] * w;
-                        }
-                    }
-                    let dst = y * cur_w + x;
-                    if total_w > 0.0 {
-                        let inv = 1.0 / total_w;
-                        cur_lin[dst] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
-                        cur_weight[dst] = total_w;
-                    }
-                }
-            }
-        }
-
-        // Dilate uncovered texels at every level strictly within this tile's slot,
-        // then write directly into the contiguous atlas mip chain.
-        for (level, &(start, end)) in level_ranges.iter().enumerate().take(levels) {
-            let cur_w = sw >> level;
-            let cur_h = sh >> level;
-            self.dilation.dilate_uncovered(
-                &mut self.lin_levels[level],
-                &self.weight_levels[level],
-                cur_w,
-                cur_h,
-            );
-
-            let atlas_w = (target.atlas_size[0] >> level) as usize;
-            let dst_ox = (target.origin[0] >> level) as usize;
-            let dst_oy = (target.origin[1] >> level) as usize;
-            let atlas_buf = &mut mip_chain[start..end];
-            let cur_lin = &self.lin_levels[level];
-            let cur_weight = &self.weight_levels[level];
-            let cur_w_usize = cur_w as usize;
-            let cur_h_usize = cur_h as usize;
-
-            for y in 0..cur_h_usize {
-                for x in 0..cur_w_usize {
-                    let slot_idx = y * cur_w_usize + x;
-                    let dst = ((dst_oy + y) * atlas_w + (dst_ox + x)) * 4;
-                    if level == 0 && cur_weight[slot_idx] > 0.0 && x < tw && y < th {
-                        let src = (y * tw + x) * 4;
-                        atlas_buf[dst] = tile.rgba[src];
-                        atlas_buf[dst + 1] = tile.rgba[src + 1];
-                        atlas_buf[dst + 2] = tile.rgba[src + 2];
-                        atlas_buf[dst + 3] = 255;
-                    } else {
-                        let c = cur_lin[slot_idx];
-                        atlas_buf[dst] = srgb.encode_u8(c[0]);
-                        atlas_buf[dst + 1] = srgb.encode_u8(c[1]);
-                        atlas_buf[dst + 2] = srgb.encode_u8(c[2]);
-                        atlas_buf[dst + 3] = 255;
-                    }
-                }
-            }
-        }
-    }
-}
-
-impl DilationScratch {
-    /// Fill every uncovered (`weight == 0`) texel inside a single tile slot using
-    /// isotropic wave-by-wave 8-connected BFS dilation in linear light.
-    fn dilate_uncovered(&mut self, lin: &mut [[f32; 3]], weight: &[f32], width: u32, height: u32) {
-        let count = (width as usize) * (height as usize);
-        self.filled.clear();
-        self.filled.resize(count, false);
-        self.queued.clear();
-        self.queued.resize(count, false);
-        self.frontier.clear();
-
-        let mut uncovered_count = 0usize;
-        for (i, &w) in weight.iter().enumerate() {
-            if w > 0.0 {
-                self.filled[i] = true;
-            } else {
-                uncovered_count += 1;
-            }
-        }
-        if uncovered_count == 0 || uncovered_count == count {
-            return;
-        }
-
-        let w_i = width as i32;
-        let h_i = height as i32;
-        const OFFSETS: [(i32, i32, f32); 8] = [
-            (-1, 0, 2.0),
-            (1, 0, 2.0),
-            (0, -1, 2.0),
-            (0, 1, 2.0),
-            (-1, -1, 1.0),
-            (1, -1, 1.0),
-            (-1, 1, 1.0),
-            (1, 1, 1.0),
-        ];
-
-        for y in 0..h_i {
-            for x in 0..w_i {
-                let idx = (y * w_i + x) as usize;
-                if !self.filled[idx] {
-                    continue;
-                }
-                for &(dx, dy, _) in &OFFSETS {
-                    let nx = x + dx;
-                    let ny = y + dy;
-                    if nx >= 0 && nx < w_i && ny >= 0 && ny < h_i {
-                        let nidx = (ny * w_i + nx) as usize;
-                        if !self.filled[nidx] && !self.queued[nidx] {
-                            self.queued[nidx] = true;
-                            self.frontier.push(nidx as u32);
-                        }
-                    }
-                }
-            }
-        }
-
-        while !self.frontier.is_empty() {
-            self.wave_colors.clear();
-            self.wave_colors.reserve(self.frontier.len());
-            for &raw_idx in &self.frontier {
-                let idx = raw_idx as i32;
-                let x = idx % w_i;
-                let y = idx / w_i;
-                let mut sum = [0.0f32; 3];
-                let mut total_w = 0.0f32;
-                for &(dx, dy, nw) in &OFFSETS {
-                    let nx = x + dx;
-                    let ny = y + dy;
-                    if nx >= 0 && nx < w_i && ny >= 0 && ny < h_i {
-                        let nidx = (ny * w_i + nx) as usize;
-                        if self.filled[nidx] {
-                            let c = lin[nidx];
-                            sum[0] += c[0] * nw;
-                            sum[1] += c[1] * nw;
-                            sum[2] += c[2] * nw;
-                            total_w += nw;
-                        }
-                    }
-                }
-                let inv = if total_w > 0.0 { 1.0 / total_w } else { 0.0 };
-                self.wave_colors.push([sum[0] * inv, sum[1] * inv, sum[2] * inv]);
-            }
-
-            for (&raw_idx, &color) in self.frontier.iter().zip(self.wave_colors.iter()) {
-                let idx = raw_idx as usize;
-                lin[idx] = color;
-                self.filled[idx] = true;
-            }
-
-            self.next_frontier.clear();
-            for &raw_idx in &self.frontier {
-                let idx = raw_idx as i32;
-                let x = idx % w_i;
-                let y = idx / w_i;
-                for &(dx, dy, _) in &OFFSETS {
-                    let nx = x + dx;
-                    let ny = y + dy;
-                    if nx >= 0 && nx < w_i && ny >= 0 && ny < h_i {
-                        let nidx = (ny * w_i + nx) as usize;
-                        if !self.filled[nidx] && !self.queued[nidx] {
-                            self.queued[nidx] = true;
-                            self.next_frontier.push(nidx as u32);
-                        }
-                    }
-                }
-            }
-            std::mem::swap(&mut self.frontier, &mut self.next_frontier);
-        }
-    }
-}
-
-/// Precomputed sRGB decode and sqrt-indexed linear-to-sRGB encode tables.
-/// Indexing by `sqrt(linear)` spreads resolution uniformly across dark tones
-/// where `c^(1/2.4)` has its steepest slope, keeping encode error below 1/25
-/// of an sRGB step while avoiding per-texel `powf()` calls during atlas load.
-struct SrgbTables {
-    decode: [f32; 256],
-    encode_sqrt: Box<[u8; 4096]>,
-}
-
-impl SrgbTables {
-    fn new() -> Self {
-        let decode = std::array::from_fn(|i| srgb_decode_channel(i as f32 / 255.0));
-        let mut encode_sqrt = Box::new([0u8; 4096]);
-        for (i, slot) in encode_sqrt.iter_mut().enumerate() {
-            let u = i as f32 / 4095.0;
-            *slot = linear_to_srgb_u8(u * u);
-        }
-        Self {
-            decode,
-            encode_sqrt,
-        }
-    }
-
-    #[inline]
-    fn encode_u8(&self, linear: f32) -> u8 {
-        let idx = (linear.clamp(0.0, 1.0).sqrt() * 4095.0 + 0.5) as usize;
-        self.encode_sqrt[idx.min(4095)]
-    }
-}
-
-/// IEC 61966-2-1 sRGB decode matching `palette_light.wgsl::srgb_decode`.
-fn srgb_decode_channel(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-/// IEC 61966-2-1 sRGB encode matching `palette_light.wgsl::srgb_encode`.
-fn srgb_encode_channel(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.0031308 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
-
-fn linear_to_srgb_u8(c: f32) -> u8 {
-    (srgb_encode_channel(c) * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// Create an R8Unorm GPU texture from a single-channel byte buffer.
@@ -897,6 +443,7 @@ fn packing_order(keys: impl IntoIterator<Item = TileKey>) -> Vec<TileKey> {
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
+    use crate::render::atlas_mips::{linear_to_srgb_u8, srgb_decode_channel};
 
     fn diamond_tile(
         width: u32,

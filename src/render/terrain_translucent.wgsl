@@ -172,7 +172,7 @@ fn apply_replayed(
             return dst;
         }
     }
-    let color = source_color_at(uv, index, rec.params.z);
+    let color = source_color_rect_fast(uv, rec.uv, index, rec.params.z);
     let rgb = vec3u(round(color.rgb * 255.0));
     let src = native_palette_word(rgb, index, rec.light, a);
     return blend_packed_word(src, dst, rec.params.w & 7u);
@@ -213,7 +213,7 @@ fn translucent_finish(
     if earlier.y != 0u { word = replay_mask(earlier.y, 32u, input.position.xy, old_z, a, word); }
     if earlier.z != 0u { word = replay_mask(earlier.z, 64u, input.position.xy, old_z, a, word); }
     if earlier.w != 0u { word = replay_mask(earlier.w, 96u, input.position.xy, old_z, a, word); }
-    let own_color = source_color_at(input.uv, index, rec.params.z);
+    let own_color = source_color_rect_fast(input.uv, rec.uv, index, rec.params.z);
     let own_rgb = vec3u(round(own_color.rgb * 255.0));
     let own_word = native_palette_word(own_rgb, index, rec.light, a);
     word = blend_packed_word(own_word, word, rec.params.w & 7u);

@@ -2132,6 +2132,120 @@ impl BatchRenderer {
         self.batch_texture(device, &texture, source_indices, width, height)
     }
 
+    /// Upload an RGBA sprite atlas page paired with a prebuilt multi-level
+    /// dilated sRGB mip chain (`OverlayAtlas`, `BridgeAtlas`).
+    ///
+    /// Keeps unmodified level-0 RGBA on binding 0 (`t_sprite`) for pixel-exact
+    /// 100%/zoomed-in reads and crisp cutouts, binds the multi-level
+    /// `Rgba8UnormSrgb` mip chain on binding 4 (`source_house`), and encodes
+    /// `max_lod` in a 1x1 `Rgba8Unorm` texture on binding 5 (`source_ramps`,
+    /// preserving `textureDimensions(source_ramps).x == 1` so `source_hd()`
+    /// stays false).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors create_texture_on_device plus contiguous mip chain and level count"
+    )]
+    pub fn create_mip_texture_on_device(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        base_rgba: &[u8],
+        mip_chain_rgba: &[u8],
+        [width, height]: [u32; 2],
+        mip_level_count: u32,
+        indices: Option<&[u8]>,
+    ) -> BatchTexture {
+        if mip_level_count <= 1 || mip_chain_rgba.is_empty() || (width <= 1 && height <= 1) {
+            return self.create_texture_on_device(device, queue, base_rgba, width, height, indices);
+        }
+        let source_indices = indices
+            .map(|bytes| source_index_texture_on_device(device, queue, bytes, width, height));
+        let source_indices = source_indices
+            .as_ref()
+            .unwrap_or(&self.default_source_indices);
+        let base_texture = page_texture_on_device(
+            device,
+            queue,
+            base_rgba,
+            [width, height],
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        );
+        let mip_texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
+                label: Some("RGBA Atlas sRGB Mips"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            mip_chain_rgba,
+        );
+        let max_lod_byte = mip_level_count.saturating_sub(1).min(255) as u8;
+        let mip_params_view = page_texture_on_device(
+            device,
+            queue,
+            &[max_lod_byte, 0, 0, 0],
+            [1, 1],
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+        .create_view(&Default::default());
+        let mip_view = mip_texture.create_view(&Default::default());
+        let base_view = base_texture.create_view(&Default::default());
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("RGBA Mip Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Batch Mip Texture BG"),
+            layout: &self.texture_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&base_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(source_indices),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&mip_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&mip_params_view),
+                },
+            ],
+        });
+        BatchTexture {
+            bind_group,
+            view: base_view,
+            source_indices: source_indices.clone(),
+            width,
+            height,
+        }
+    }
+
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): an RGBA source
     /// page with its palette-index plane, both of which a render pass can draw
     /// into (`render::model_draw`), for the SHP blitters' RGBA source mode.

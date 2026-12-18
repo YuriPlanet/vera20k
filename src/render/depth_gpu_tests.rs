@@ -987,6 +987,187 @@ fn indexed_shp_pages_draw_the_pixels_their_rgba_pages_drew() {
     }
 }
 
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn indexed_shp_zoom_out_filters_in_linear_light_without_bleed() {
+    // Indexed SHP sprites (buildings, animations, infantry) must stay pixel-exact
+    // at 100% zoom, average in linear light below 100% (50%, 25%, and 12.5% with
+    // the rotated 4x4 grid avoiding stripe/checkerboard parity lock), preserve
+    // crisp index-0 cutouts, and never bleed across a 0-padding slot boundary.
+    let gpu = Gpu::new();
+    const ATLAS_W: u32 = 64;
+    const ATLAS_H: u32 = 32;
+    const SLOT_W: u32 = 32;
+    const SLOT_H: u32 = 32;
+    const CUTOUT_ROWS: u32 = 4;
+
+    // Row 1 (decoy): solid green; Row 2 (active): index 1 = black, 2 = white, 3 = magenta.
+    let mut rows = vec![0u8; 2 * 256 * 4];
+    for i in 0..256 {
+        let base = i * 4;
+        rows[base..base + 4].copy_from_slice(&[0, 255, 0, 255]);
+    }
+    let row2 = 256 * 4;
+    rows[row2 + 4..row2 + 8].copy_from_slice(&[0, 0, 0, 255]);
+    rows[row2 + 8..row2 + 12].copy_from_slice(&[255, 255, 255, 255]);
+    rows[row2 + 12..row2 + 16].copy_from_slice(&[255, 0, 255, 255]);
+
+    for (pattern_name, is_stripes) in [("checkerboard", false), ("vertical_stripes", true)] {
+        let mut indices = vec![0u8; (ATLAS_W * ATLAS_H) as usize];
+        for y in 0..ATLAS_H {
+            for x in 0..ATLAS_W {
+                let idx = (y * ATLAS_W + x) as usize;
+                if x < SLOT_W {
+                    if y < CUTOUT_ROWS {
+                        indices[idx] = 0;
+                    } else if is_stripes {
+                        indices[idx] = if x % 2 == 0 { 1 } else { 2 };
+                    } else {
+                        indices[idx] = if (x + y) % 2 == 0 { 1 } else { 2 };
+                    }
+                } else {
+                    // Adjacent sprite packed with 0-pixel padding: bright magenta.
+                    indices[idx] = 3;
+                }
+            }
+        }
+
+        let make_layer = |shader: Shader| {
+            let mut layer = Layer::solid(shader, RED, 0.0);
+            layer.indices = indices.clone();
+            layer.source_size = [ATLAS_W, ATLAS_H];
+            layer.z_bytes = vec![0; (ATLAS_W * ATLAS_H) as usize];
+            layer.palette_rows = Some(rows.clone());
+            layer.instance.source_palette = 2;
+            layer.instance.uv_origin = [0.0, 0.0];
+            layer.instance.uv_size = [SLOT_W as f32 / ATLAS_W as f32, 1.0];
+            layer.instance.size = [SLOT_W as f32, SLOT_H as f32];
+            layer
+        };
+
+        let mut backdrop = Layer::solid(Shader::Batch, BLUE, 0.0);
+        backdrop.instance.size = [SLOT_W as f32, SLOT_H as f32];
+
+        for shader in [Shader::Batch, Shader::SpriteRead, Shader::SpriteWrite] {
+            // 100% zoom: exact cutout (revealing blue backdrop) and exact 0/255 pattern.
+            let exact = gpu.render_sized_zoom(
+                &[backdrop.clone(), make_layer(shader)],
+                [SLOT_W, SLOT_H],
+                1.0,
+            );
+            for y in 0..SLOT_H {
+                for x in 0..SLOT_W {
+                    let px = exact[(y * SLOT_W + x) as usize];
+                    if y < CUTOUT_ROWS {
+                        assert_eq!(px, BLUE, "{pattern_name} {shader:?} 100% cutout ({x},{y})");
+                    } else {
+                        let expect = if is_stripes {
+                            if x % 2 == 0 { 0 } else { 255 }
+                        } else if (x + y) % 2 == 0 {
+                            0
+                        } else {
+                            255
+                        };
+                        assert_eq!(
+                            px,
+                            [expect, expect, expect, 255],
+                            "{pattern_name} {shader:?} 100% pixel ({x},{y})"
+                        );
+                    }
+                }
+            }
+
+            // 50%, 25%, and 12.5% zoom: smooth linear-light average (~188),
+            // crisp cutout at y=0 (at 50%/25%), and zero magenta bleed on the right edge.
+            for (zoom, out_size, check_cutout_y0) in [
+                (0.5_f32, [SLOT_W / 2, SLOT_H / 2], true),
+                (0.25_f32, [SLOT_W / 4, SLOT_H / 4], true),
+                (0.125_f32, [SLOT_W / 8, SLOT_H / 8], false),
+            ] {
+                let drawn = gpu.render_sized_zoom(
+                    &[backdrop.clone(), make_layer(shader)],
+                    out_size,
+                    zoom,
+                );
+                if check_cutout_y0 {
+                    for x in 0..out_size[0] {
+                        assert_eq!(
+                            drawn[x as usize], BLUE,
+                            "{pattern_name} {shader:?} zoom {zoom} cutout row ({x},0)"
+                        );
+                    }
+                }
+                let start_y = ((CUTOUT_ROWS as f32 * zoom).ceil() as u32).max(1);
+                for y in start_y..out_size[1] {
+                    for x in 0..out_size[0] {
+                        let px = drawn[(y * out_size[0] + x) as usize];
+                        assert_eq!(
+                            px[3], 255,
+                            "{pattern_name} {shader:?} zoom {zoom} solid ({x},{y})"
+                        );
+                        // Linear-light 50/50 mix of 0 and 255 is srgb_encode(0.5) ≈ 188.
+                        assert!(
+                            (183..=193).contains(&px[0])
+                                && (183..=193).contains(&px[1])
+                                && (183..=193).contains(&px[2]),
+                            "{pattern_name} {shader:?} zoom {zoom} expected linear-light ~188 at ({x},{y}), got {px:?}"
+                        );
+                        // Neutral grey proves zero magenta bleed from adjacent slot
+                        // and zero green bleed from decoy palette row 1.
+                        assert!(
+                            px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1,
+                            "{pattern_name} {shader:?} zoom {zoom} bleed detected at ({x},{y}): {px:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Non-dyadic odd dimensions (37x29), horizontally flipped uv_size (< 0),
+    // and fractional zooms (0.75, 1/2.3) stay smooth, neutral, and bleed-free.
+    const ODD_W: u32 = 37;
+    const ODD_H: u32 = 29;
+    let mut odd_indices = vec![3u8; (ATLAS_W * ATLAS_H) as usize];
+    for y in 0..ODD_H {
+        for x in 0..ODD_W {
+            odd_indices[(y * ATLAS_W + x) as usize] = if (x + y) % 2 == 0 { 1 } else { 2 };
+        }
+    }
+    let mut odd_layer = Layer::solid(Shader::SpriteWrite, RED, 0.0);
+    odd_layer.indices = odd_indices;
+    odd_layer.source_size = [ATLAS_W, ATLAS_H];
+    odd_layer.z_bytes = vec![0; (ATLAS_W * ATLAS_H) as usize];
+    odd_layer.palette_rows = Some(rows);
+    odd_layer.instance.source_palette = 2;
+    odd_layer.instance.uv_origin = [ODD_W as f32 / ATLAS_W as f32, 0.0];
+    odd_layer.instance.uv_size = [-(ODD_W as f32) / ATLAS_W as f32, ODD_H as f32 / ATLAS_H as f32];
+    odd_layer.instance.size = [ODD_W as f32, ODD_H as f32];
+
+    for (zoom, out_size) in [
+        (0.75_f32, [28u32, 22]),
+        (0.5_f32, [19u32, 15]),
+        (1.0_f32 / 2.3, [16u32, 13]),
+    ] {
+        let drawn = gpu.render_sized_zoom(&[odd_layer.clone()], out_size, zoom);
+        // Check interior pixels away from clipped outer half-pixel edges.
+        for y in 1..out_size[1] - 1 {
+            for x in 1..out_size[0] - 1 {
+                let px = drawn[(y * out_size[0] + x) as usize];
+                assert!(
+                    px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1,
+                    "odd flipped zoom {zoom} bleed at ({x},{y}): {px:?}"
+                );
+                // Smoothly filtered away from pure 0/255 aliasing.
+                assert!(
+                    (120..=230).contains(&px[0]),
+                    "odd flipped zoom {zoom} expected filtered grey at ({x},{y}), got {px:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Offscreen consumer seam for app-layer tests of production lighting inputs.
 /// Uses the ordinary terrain WGSL and real TMP pixels; no CPU color substitute.
 pub fn render_terrain_lighting_probe(
