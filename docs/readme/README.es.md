@@ -42,7 +42,10 @@ Si te pide la carpeta del juego, elige la que contiene tanto `ra2md.mix` como `r
 
 ## Estado
 
-Las escaramuzas y las partidas en red local y por internet funcionan, y VERA20K ya tiene funciones que el original nunca tuvo, como órdenes de formación, deformación del terreno y un modo RA2. Los mods y los mapas también pueden añadir su propio código con [módulos Wasm](../en/wasm-modules/guide.md). Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir nuevos modos de juego y funciones. También queremos corregir errores, mejorar el generador de mapas aleatorios y renovar la interfaz, sobre todo para el multijugador.
+- **Escaramuza y multijugador:** Escaramuza sin conexión (hasta 120 jugadores) y partidas en red local y por internet (hasta 30 jugadores), con partida rápida, partidas clasificatorias, modo espectador, repeticiones y ejércitos compartidos.
+- **Campañas:** Jugables en solitario y en cooperativo, aunque algunas misiones todavía necesitan pruebas y correcciones.
+- **Plataformas:** Windows, macOS, Linux y Android, además de un lanzador opcional de escritorio y una [vista previa en el navegador](../en/wasm.md).
+- **Más allá del original:** VERA AI, búsqueda de rutas mejorada, órdenes de formación, [capas de hielo rompibles](../en/ts-ice.md), mapas aleatorios ampliados, un modo Red Alert 2 experimental y [módulos Wasm](../en/wasm-modules/guide.md).
 
 ## Contribuir
 
