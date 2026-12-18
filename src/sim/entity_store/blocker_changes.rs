@@ -55,7 +55,7 @@ impl BlockerChanges {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::sim::{

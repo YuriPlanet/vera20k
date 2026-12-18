@@ -818,6 +818,6 @@ impl EntityStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world))]
 #[path = "entity_store_tests.rs"]
 mod tests;

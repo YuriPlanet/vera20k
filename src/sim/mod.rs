@@ -86,7 +86,7 @@ pub(crate) mod crew_survival; // building SpawnSurvivors and vehicle crew escape
 pub mod debug_event_log;
 pub mod economy; // per-house wallet/storage/statistics value-type (production+economy substrate)
 pub use vera20k_sim_world::sim::entity_store;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_c_g))]
 mod entity_store_world_tests;
 pub(crate) mod factory_owners;
 pub(crate) mod flashing;

@@ -82,6 +82,6 @@ impl GameEntity {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world))]
 #[path = "voxel_recoil_tests.rs"]
 mod tests;

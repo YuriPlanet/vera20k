@@ -81,7 +81,7 @@ impl GameEntity {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use serde_json::Value;

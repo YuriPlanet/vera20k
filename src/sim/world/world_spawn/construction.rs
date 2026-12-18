@@ -24,6 +24,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use vera20k_sim_world::sim::authority_tokens::TypeProjectionWrite;
 
 pub use vera20k_sim_world::sim::world::construction_state::TypeFacts;
 #[cfg(test)]
@@ -397,7 +398,7 @@ impl Simulation {
             ge.initialize_building_loss_index(i32::from(index.0));
         }
 
-        ge.refresh_type_projection(obj, rules);
+        ge.refresh_type_projection(TypeProjectionWrite::issue(), obj, rules);
         // Phobos `TechnoClass_Init` (`Hooks.cpp:297..301`): allocate the
         // ShieldClass only when the bound type resolves and its `Strength` is
         // above zero; `SetHP(InitialStrength.Get(Strength))` clamps at creation.

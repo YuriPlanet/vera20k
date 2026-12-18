@@ -75,10 +75,7 @@ impl GameEntity {
     }
     /// Installed IsDeactivationAdvisable10062D60, shared by the EMP and
     /// PoweredBy (`sim::powered_by`) deactivations.
-    pub fn ares_deactivation_advisable(
-        &self,
-        mission: crate::sim::mission::MissionCom,
-    ) -> bool {
+    pub fn ares_deactivation_advisable(&self, mission: crate::sim::mission::MissionCom) -> bool {
         crate::sim::game_entity::emp_state::advisable(mission)
     }
     pub fn hash_emp_state<H: Hasher>(&self, hasher: &mut H) {
@@ -91,7 +88,11 @@ impl GameEntity {
     /// isEMPImmune10062D90's type and rank terms: the type's
     /// `ImmuneToEMP=`, else IsTypeEMPProne's default, or the rank's
     /// `EMPIMMUNE`. A type without EMP rules is immune.
-    pub fn ares_emp_immune(&self, object: &crate::rules::object_type::ObjectType, rules: &crate::rules::ruleset::RuleSet) -> bool {
+    pub fn ares_emp_immune(
+        &self,
+        object: &crate::rules::object_type::ObjectType,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
         let Some(kind) = object.emp_rules() else {
             return true;
         };
@@ -100,7 +101,9 @@ impl GameEntity {
             EntityCategory::Infantry => !object.cyborg,
             // IsTypeEMPProne: every other Foot type is prone unless Organic.
             EntityCategory::Unit | EntityCategory::Aircraft => object.organic,
-            EntityCategory::Structure => !crate::sim::game_entity::emp_state::building_emp_prone(object, rules),
+            EntityCategory::Structure => {
+                !crate::sim::game_entity::emp_state::building_emp_prone(object, rules)
+            }
         };
         kind.immune().unwrap_or(default_immune)
             || object

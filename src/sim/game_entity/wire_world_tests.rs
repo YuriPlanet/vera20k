@@ -45,11 +45,21 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
     let allies = sim.intern("Americans");
     let soviets = sim.intern("Russians");
 
-    let gi = sim.spawn_object("E1", "Americans", 8, 10, 0, &rules).expect("GI");
-    let grizzly = sim.spawn_object("MTNK", "Americans", 8, 12, 0, &rules).expect("Grizzly");
-    let ifv = sim.spawn_object("FV", "Americans", 8, 14, 0, &rules).expect("IFV");
-    let conscript = sim.spawn_object("E2", "Russians", 13, 10, 0, &rules).expect("Conscript");
-    let rhino = sim.spawn_object("HTNK", "Russians", 13, 12, 0, &rules).expect("Rhino");
+    let gi = sim
+        .spawn_object("E1", "Americans", 8, 10, 0, &rules)
+        .expect("GI");
+    let grizzly = sim
+        .spawn_object("MTNK", "Americans", 8, 12, 0, &rules)
+        .expect("Grizzly");
+    let ifv = sim
+        .spawn_object("FV", "Americans", 8, 14, 0, &rules)
+        .expect("IFV");
+    let conscript = sim
+        .spawn_object("E2", "Russians", 13, 10, 0, &rules)
+        .expect("Conscript");
+    let rhino = sim
+        .spawn_object("HTNK", "Russians", 13, 12, 0, &rules)
+        .expect("Rhino");
 
     for id in [gi, grizzly, ifv] {
         own(&mut sim, id);
@@ -60,10 +70,24 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
     }
 
     let assert_moved_states_unstored = |entity: &GameEntity, label: &str| {
-        assert!(entity.parasite().is_unlinked(), "{label}: parasite unlinked");
-        assert!(entity.invulnerability().is_none(), "{label}: invulnerability none");
-        assert_eq!(entity.berserk(), BerserkState::CALM, "{label}: berserk calm");
-        assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL, "{label}: flight level");
+        assert!(
+            entity.parasite().is_unlinked(),
+            "{label}: parasite unlinked"
+        );
+        assert!(
+            entity.invulnerability().is_none(),
+            "{label}: invulnerability none"
+        );
+        assert_eq!(
+            entity.berserk(),
+            BerserkState::CALM,
+            "{label}: berserk calm"
+        );
+        assert_eq!(
+            *entity.flight_attitude(),
+            FlightAttitude::LEVEL,
+            "{label}: flight level"
+        );
         assert_eq!(entity.sinking(), SinkingState::AFLOAT, "{label}: afloat");
         assert!(!entity.is_falling_down(), "{label}: not falling");
         assert!(
@@ -71,14 +95,25 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
             "{label}: lift unstored"
         );
         assert!(!entity.gattling_is_stored(), "{label}: gattling unstored");
-        assert!(entity.low_bridge_tube_state().is_none(), "{label}: tube none");
+        assert!(
+            entity.low_bridge_tube_state().is_none(),
+            "{label}: tube none"
+        );
         assert!(!entity.temporal_is_stored(), "{label}: temporal unstored");
-        assert!(!entity.damage_fires_is_stored(), "{label}: damage_fires unstored");
+        assert!(
+            !entity.damage_fires_is_stored(),
+            "{label}: damage_fires unstored"
+        );
         assert!(entity.rocking().is_none(), "{label}: rocking none");
     };
 
     // Immediately after construction: non-transport ground units allocate no Attachments.
-    for (label, id) in [("GI", gi), ("Grizzly", grizzly), ("Conscript", conscript), ("Rhino", rhino)] {
+    for (label, id) in [
+        ("GI", gi),
+        ("Grizzly", grizzly),
+        ("Conscript", conscript),
+        ("Rhino", rhino),
+    ] {
         let entity = sim.substrate.entities.get(id).expect("spawned unit");
         assert!(
             !entity.has_attachments(),
@@ -134,8 +169,18 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
     // Confirm real movement and combat actually occurred during those ticks.
     let grizzly_end = sim.substrate.entities.get(grizzly).unwrap().position;
     assert_ne!(
-        (grizzly_start.rx(), grizzly_start.ry(), grizzly_start.sub_x(), grizzly_start.sub_y()),
-        (grizzly_end.rx(), grizzly_end.ry(), grizzly_end.sub_x(), grizzly_end.sub_y()),
+        (
+            grizzly_start.rx(),
+            grizzly_start.ry(),
+            grizzly_start.sub_x(),
+            grizzly_start.sub_y()
+        ),
+        (
+            grizzly_end.rx(),
+            grizzly_end.ry(),
+            grizzly_end.sub_x(),
+            grizzly_end.sub_y()
+        ),
         "Grizzly should have moved during ticks"
     );
     let rhino_end_hp = sim.substrate.entities.health(rhino).unwrap().current();
@@ -145,7 +190,12 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
     );
 
     // After movement and combat: ordinary ground units still hold attachments == None.
-    for (label, id) in [("GI", gi), ("Grizzly", grizzly), ("Conscript", conscript), ("Rhino", rhino)] {
+    for (label, id) in [
+        ("GI", gi),
+        ("Grizzly", grizzly),
+        ("Conscript", conscript),
+        ("Rhino", rhino),
+    ] {
         if let Some(entity) = sim.substrate.entities.get(id) {
             assert!(
                 !entity.has_attachments(),
@@ -153,7 +203,10 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
             );
             assert_moved_states_unstored(entity, label);
             let (_, loaded) = round_trip_bytes(entity);
-            assert!(!loaded.has_attachments(), "{label} stays None after wire round-trip");
+            assert!(
+                !loaded.has_attachments(),
+                "{label} stays None after wire round-trip"
+            );
         }
     }
     if let Some(entity) = sim.substrate.entities.get(ifv) {

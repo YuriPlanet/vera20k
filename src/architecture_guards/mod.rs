@@ -916,6 +916,137 @@ fn engine_per_client_reads_have_pinned_callers() {
     );
 }
 
+/// Capability tokens (`sim::authority_tokens`) and the spawn identity are
+/// minted with `issue()`, which sim-world makes public so the runtime owners
+/// across the crate line can reach it. Each pinned file is an owner its type
+/// names: a new issuer is a new writer of the state the token gates.
+#[test]
+fn authority_token_issuers_are_pinned() {
+    let pinned: &[(&str, &[(&str, usize)])] = &[
+        (
+            "AirMembershipAuthority",
+            &[("sim/entity_store/indexes.rs", 1)],
+        ),
+        ("AnimHolderAuthority", &[("sim/entity_store/indexes.rs", 1)]),
+        (
+            "LiveTypeStore",
+            &[("sim/game_entity/type_conversion.rs", 1)],
+        ),
+        (
+            "OwnerChangeAuthority",
+            &[("sim/entity_store/indexes.rs", 1)],
+        ),
+        // Fresh spawns, the diagnostics spawn and the generated init rows.
+        ("SpawnIdentity", &[("sim/world/world_spawn.rs", 3)]),
+        ("TrackingWrite", &[("sim/house_tracking.rs", 1)]),
+        (
+            "TypeProjectionWrite",
+            &[
+                ("sim/world/world_spawn/construction.rs", 1),
+                ("sim/world/world_spawn/construction_entity.rs", 1),
+            ],
+        ),
+        ("UnreadNamesAuthority", &[("sim/entity_store.rs", 2)]),
+    ];
+    let expected: BTreeSet<(&str, &str, usize)> = pinned
+        .iter()
+        .flat_map(|&(token, files)| files.iter().map(move |&(file, count)| (file, token, count)))
+        .collect();
+    let mut found = BTreeSet::new();
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        for &(token, _) in pinned {
+            let call = format!("{token}::issue(");
+            let bytes = production.as_bytes();
+            let count = production
+                .match_indices(&call)
+                .filter(|&(at, _)| {
+                    at == 0 || !(bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_')
+                })
+                .count();
+            if count > 0 {
+                found.insert((file.rel.as_str(), token, count));
+            }
+        }
+    }
+    assert_eq!(
+        found, expected,
+        "a capability token or spawn identity is issued outside its pinned \
+         owners, or a pin is stale. Route the write through the owner that \
+         issues it, or review the new issuer and pin it here."
+    );
+}
+
+/// `GameEntity::attachments_mut`, `GameEntity::foot_air_mut` and
+/// `Attachments::emp_mut` allocate the attachment box (and the slot behind
+/// it) on first use, so a caller that only needed a read would change save
+/// bytes and state hashes (upstream fix ccda54aa5a). sim-world makes them
+/// public for the runtime owners; each caller here writes state it owns.
+#[test]
+fn allocating_attachment_handouts_have_pinned_callers() {
+    let pinned: &[(&str, &[(&str, usize)])] = &[
+        (
+            "attachments_mut",
+            &[
+                // The attachment owner and the sim-world writers it serves.
+                ("sim/game_entity/attachments.rs", 19),
+                ("sim/game_entity/behind_indicator.rs", 3),
+                ("sim/game_entity/emp_entity.rs", 3),
+                ("sim/game_entity/fixtures.rs", 3),
+                ("sim/game_entity/foot_air_entity.rs", 1),
+                ("sim/game_entity/voxel_recoil.rs", 1),
+                ("sim/game_entity_state.rs", 7),
+                // Ares EMP (`game_entity::emp`): every use writes Techno+504
+                // or the held sparkle after deciding to change it.
+                ("sim/game_entity/emp.rs", 6),
+            ],
+        ),
+        (
+            "emp_mut",
+            &[
+                ("sim/game_entity/emp.rs", 6),
+                ("sim/game_entity_state.rs", 1),
+            ],
+        ),
+        (
+            "foot_air_mut",
+            &[
+                ("sim/game_entity/foot_air_entity.rs", 3),
+                // The air shadow's write (`game_entity::foot_air`).
+                ("sim/game_entity/foot_air.rs", 1),
+            ],
+        ),
+    ];
+    let expected: BTreeSet<(&str, &str, usize)> = pinned
+        .iter()
+        .flat_map(|&(handout, files)| {
+            files
+                .iter()
+                .map(move |&(file, count)| (file, handout, count))
+        })
+        .collect();
+    let mut found = BTreeSet::new();
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        for handout in ["attachments_mut", "foot_air_mut", "emp_mut"] {
+            let count = count_identifier(production, handout);
+            if count > 0 {
+                found.insert((file.rel.as_str(), handout, count));
+            }
+        }
+    }
+    assert_eq!(
+        found, expected,
+        "an allocating attachment handout has a caller outside its pinned \
+         owners, or a pin is stale. Read through the non-allocating getter \
+         unless the caller writes, then pin it here."
+    );
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

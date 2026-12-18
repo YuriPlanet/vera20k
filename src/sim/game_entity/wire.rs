@@ -539,7 +539,7 @@ _kratos_aircraft_attitude: Default::default(),
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::util::save_codec;

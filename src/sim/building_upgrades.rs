@@ -43,7 +43,6 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 pub use vera20k_sim_world::sim::building_upgrades_state::BuildingUpgrades;
 
-
 /// Mutable BuildingType normal animation names changed by Unlimbo44099B.
 /// RuleSet owns the immutable read result; this one runtime owner overlays
 /// those names for every building of the affected type, including later ones.

@@ -106,7 +106,7 @@ pub(super) fn clear_seeded() {
     WRITE.with(|write| write.borrow_mut().clear());
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use serde::{Deserialize, Serialize};
 

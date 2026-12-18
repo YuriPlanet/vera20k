@@ -218,6 +218,6 @@ impl GameEntity {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_world))]
 #[path = "gunner_tests.rs"]
 mod tests;

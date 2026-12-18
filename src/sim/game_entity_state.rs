@@ -661,7 +661,7 @@ pub struct BuildingPart {
     /// IronCurtain/ForceShield entry cancels it. A [`C4Detonation`] that
     /// `sim::c4_plant` owns.
     ///
-    /// [`C4Detonation`]: crate::sim::c4_plant::C4Detonation
+    /// [`C4Detonation`]: crate::sim::c4_plant_state::C4Detonation
     #[serde(default)]
     pub pending_c4_detonation: crate::sim::c4_plant_state::C4Detonation,
     /// A building's HasBeenCaptured byte (`BuildingClass+0x6E3`), a
@@ -715,7 +715,7 @@ pub struct Seldom {
     /// Bounded optional observations; absent from saves and normal builds.
     #[cfg(feature = "debug-tools")]
     #[serde(skip)]
-    pub debug_log: Option<crate::sim::debug_event_log::DebugEventLog>,
+    pub debug_log: Option<crate::sim::debug_event_log_state::DebugEventLog>,
     /// AbstractClass+10, assigned by the concrete constructor after the base
     /// Techno Scenario word (Unit735454 / Building43BA15). May wrap or duplicate;
     /// stable handles remain the reference and storage authority.
@@ -1145,32 +1145,32 @@ pub struct AresPart {
     ///
     /// [`CrateMultipliers`]: crate::sim::crates::CrateMultipliers
     #[serde(default)]
-    pub attached_firepower: Option<crate::util::native_x87::NativeF64Bits>,
+    attached_firepower: Option<crate::util::native_x87::NativeF64Bits>,
     #[serde(default)]
-    pub attached_armor: Option<crate::util::native_x87::NativeF64Bits>,
+    attached_armor: Option<crate::util::native_x87::NativeF64Bits>,
     /// Ares100460A0's derived Foot `+0x580`, likewise against the Ext+90
     /// baseline; set together with `FootSpeedState`'s `attached` byte.
     #[serde(default)]
-    pub attached_speed: Option<crate::util::native_x87::NativeF64Bits>,
+    attached_speed: Option<crate::util::native_x87::NativeF64Bits>,
     /// Ares RecalculateStats1004617D/1004613B ORs descriptor+38 into the
     /// raw cloak capability, leaving the permanent crate Ext+98 alone
     /// ([`StealthAbility`](crate::sim::cloak_disguise::StealthAbility)).
     #[serde(default)]
-    pub attached_cloak: bool,
+    attached_cloak: bool,
     /// Ares BuildingExt+0x50 `SecretLab_Placed` (constructor false): the
     /// lab's UpdateSecretLab (10013700) has rolled its boon
     /// (`sim::secret_lab`).
     #[serde(default)]
-    pub ares_secret_lab_placed: bool,
+    ares_secret_lab_placed: bool,
     /// Ares3.0 TechnoExt+40, initialized by1004A776..1004A791 and
     /// transferred by10045B54. Capture preserves this Country identity.
-    pub original_factory_country: Option<crate::rules::ruleset::CountryIdx>,
+    original_factory_country: Option<crate::rules::ruleset::CountryIdx>,
     /// Ares3.0 TechnoExt+8 `idxSlot_Wave`: the weapon index (a BYTE) of the
     /// last wave this object fired. CreateWave 10055160 writes it before the
     /// WaveClass constructor; WaveClass_Update_Beam 10057290 reads it for the
     /// owner's range test and GetFLH.
     #[serde(default)]
-    pub ares_wave_weapon_slot: u8,
+    ares_wave_weapon_slot: u8,
     /// A building's Ares Prism network (BuildingExt `+0x10`), an
     /// [`AresPrismForwarding`] that `techno_ai::building_missions` owns.
     ///
@@ -1180,17 +1180,17 @@ pub struct AresPart {
     /// BuildingExt `AboutToChronoshift`, from the Ares ChronoWarp's arm
     /// until its state machine returns the building (`superweapon::chronosphere`).
     #[serde(default)]
-    pub ares_chronoshifting: bool,
+    ares_chronoshifting: bool,
     /// The DropPod locomotor an Ares DropPod launch gives a Foot
     /// (TechnoExt::CreateWithDroppod `10044030`), piggybacking the Foot's
     /// own locomotor until it lands (`superweapon::drop_pod`).
     #[serde(default)]
-    pub ares_drop_pod: Option<crate::sim::superweapon::state::DropPodFlight>,
+    ares_drop_pod: Option<crate::sim::superweapon::state::DropPodFlight>,
     /// Ares 3.0 TechnoExt `AltOccupation` (`+0x99`, set at `+0x9A`): whether
     /// a Unit's last raw mark (vt+0xF0) chose the deck plane, which its next
     /// unmark also clears. Only `Simulation::track_raw_mark_at` writes it.
     #[serde(default)]
-    pub ares_alt_occupation: Option<bool>,
+    ares_alt_occupation: Option<bool>,
     /// Ares TechnoExt+1C PoweredUnitClass of a `PoweredBy=` type, owned by
     /// `sim::powered_by`.
     #[serde(default)]
@@ -1227,7 +1227,7 @@ pub struct AresPart {
     /// `DisableWeapons.Duration` (`vehicle_theft::driver_kill`); GetFireError
     /// answers Rearm while it runs (`combat::fire_error_world`).
     #[serde(default)]
-    pub ares_disable_weapons: crate::sim::timer::CdTimer,
+    ares_disable_weapons: crate::sim::timer::CdTimer,
     /// Ares TechnoExt+0x5C SelfHealingCombatTimer (StartTime -1, TimeLeft
     /// 0). The ReceiveDamage aftermath starts it with the type's
     /// `SelfHealing.CombatDelay` (`vehicle_theft::driver_kill`); while it
@@ -3036,6 +3036,10 @@ mod distributed_fire;
 mod fixtures;
 #[path = "game_entity/gunner.rs"]
 mod gunner;
+/// The bomb an old `0xE033_4F41` save wrote in each entity's cache reaches
+/// the converter through this map, not through a field on [`GameEntity`].
+/// Decoding sets the entity id from the preceding `stable_id`, so the
+/// zero-sized wire slot can hand the record to the snapshot's store owner.
 #[path = "game_entity/legacy_bomb_wire.rs"]
 mod legacy_bomb_wire;
 #[path = "game_entity/legacy_miner_wire.rs"]

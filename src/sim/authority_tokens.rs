@@ -84,8 +84,10 @@ impl UnreadNamesAuthority {
 }
 
 /// Grants the type projection its write to the actor's retained house-count
-/// inputs (`GameEntity::stamp_scoring_flags`). Only
-/// `sim::world::world_spawn::construction` issues one.
+/// inputs (`GameEntity::stamp_scoring_flags`), and with it the projection
+/// itself (`GameEntity::refresh_type_projection`). Only the type projection
+/// issues one: construction (`sim::world::world_spawn::construction`) and the
+/// live type store's refresh (`GameEntity::refresh_after_type_store`).
 #[derive(Clone, Copy)]
 pub struct TypeProjectionWrite(());
 

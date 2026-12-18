@@ -80,11 +80,8 @@ fn hiding_building_wakes_only_actors_centred_in_the_changed_cells() {
 
 #[test]
 fn checking_extreme_coordinates_leaves_the_shared_cell_untouched() {
-    let terrain = crate::map::resolved_terrain::test_grid(
-        8,
-        8,
-        crate::map::resolved_terrain::test_flat_cell,
-    );
+    let terrain =
+        crate::map::resolved_terrain::test_grid(8, 8, crate::map::resolved_terrain::test_flat_cell);
     terrain.stamp_dummy_cell_requested_coord(-9, -9);
     let mut offmap = GameEntity::test_default(20, "MTNK", "Americans", 0, 0);
     let mut offmap_hot = crate::sim::entity_store::HotRow::default();

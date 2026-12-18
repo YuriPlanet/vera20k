@@ -4,6 +4,7 @@ use super::GameEntity;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::authority_tokens::TypeProjectionWrite;
 use crate::sim::world::construction_state::CrushableFacts;
 
 impl GameEntity {
@@ -29,14 +30,19 @@ impl GameEntity {
         destination: &ObjectType,
         rules: &RuleSet,
     ) {
-        self.refresh_type_projection(destination, rules);
+        self.refresh_type_projection(TypeProjectionWrite::issue(), destination, rules);
     }
 
     /// Derived reads of the live Type pointer. Construction, native bare type
     /// stores and Ares conversion10043740 share these caches without replaying constructors,
     /// manager allocation, passenger setup or discovery-history writes.
-    pub fn refresh_type_projection(&mut self, object: &ObjectType, rules: &RuleSet) {
-        self.stamp_scoring_flags(crate::sim::authority_tokens::TypeProjectionWrite::issue(), object, rules);
+    pub fn refresh_type_projection(
+        &mut self,
+        token: TypeProjectionWrite,
+        object: &ObjectType,
+        rules: &RuleSet,
+    ) {
+        self.stamp_scoring_flags(token, object, rules);
         self.seldom.sight.stamp_type_sight(object.sight);
         self.seldom.crushable_facts = CrushableFacts::stamp(object);
         self.seldom.removal_facts.stamp_occupier(object.occupier);

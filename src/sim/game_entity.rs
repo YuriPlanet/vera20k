@@ -35,7 +35,7 @@ mod emp;
 mod foot_air;
 mod pip_fill;
 mod type_conversion;
-#[cfg(test)]
+#[cfg(all(test, tests_sim_c_g))]
 mod wire_world_tests;
 
 pub use pip_fill::rounded_pip_quantity;
