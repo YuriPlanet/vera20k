@@ -133,11 +133,6 @@ VERA20K는 기본적으로 유리의 복수 원작의 규칙을 사용합니다.
 
 ## 미디어
 
-<p dir="ltr">
-  <a href="https://space.bilibili.com/3747591147752186"><img src="https://img.shields.io/badge/Bilibili-VERA20K-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="Bilibili의 VERA20K" height="23" align="middle"></a>
-  <a href="https://space.bilibili.com/24957695"><img src="https://img.shields.io/badge/Bilibili-Rust%E7%BA%A2%E8%AD%A6-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="Bilibili의 Rust红警" height="23" align="middle"></a>
-</p>
-
 <p>
   <img src="../images/cnc-vietnam.webp" width="64" height="64" align="left" alt="Command &amp; Conquer Vietnam (YouTube)">
   VERA20K가 Command &amp; Conquer Vietnam에서 소개되었습니다.<br>
