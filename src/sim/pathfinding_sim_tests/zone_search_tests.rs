@@ -765,13 +765,12 @@ fn tube_hierarchy_dword_zone_query_matches_original_executable() {
     }
 }
 
-/// An amphibious mover crosses open water: the Amphibious row admits water
-/// and beach (matrix row 5: Ground/Beach/Water pass, Wall/Building block),
-/// so the strip keeps one zone and the cell A* finds the route.
-///
-/// This is the zone-layer half of the ALL01UMD swim: `TANY` carries
-/// `MovementZone=AmphibiousDestroyer`, and `find_path_search_zone` (table
-/// `0x007E8BF0`) hands the search the Amphibious row.
+/// Amphibious movers cross open water: both the `Amphibious` row (row 5:
+/// Ground/Beach/Water pass, Wall/Building block) and `AmphibiousDestroyer`
+/// (row 3, carried by `TANY`, which also admits Wall/Building) keep land and
+/// open water in one connected zone, so the cell A* finds the 4-cell route.
+/// The `Normal` row splits the shores at the water strip and is rejected at
+/// the zone entry precheck.
 #[test]
 fn amphibious_row_crosses_open_water() {
     let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
@@ -815,20 +814,22 @@ fn amphibious_row_crosses_open_water() {
         Ok(4),
         "the Amphibious row reaches the far shore"
     );
-    assert!(
-        search(MovementZone::Normal).is_err(),
-        "the Normal row has no route across the split water labels"
+    assert_eq!(
+        search(MovementZone::AmphibiousDestroyer),
+        Ok(4),
+        "the AmphibiousDestroyer row reaches the far shore"
+    );
+    assert_eq!(
+        search(MovementZone::Normal),
+        Err(PathSearchFailure::NativeEntryRejected),
+        "the Normal row rejects split water labels at the zone entry precheck"
     );
 }
 
-/// The same building goal, read through two rows: the Infantry row admits a
-/// Building cell (matrix row 7: Building column 1) while the Amphibious row
-/// blocks it (matrix row 5: Building column 2).
-///
-/// The foot mover's search row follows the mover's own `MovementZone=`, so an
-/// amphibious infantryman ordered onto a building gets a goal cell the row
-/// marks impassable. That is the ALL01UMD failure: Tanya's sabotage order on
-/// the Psychic Dominator loses its NavCom one tick after it is admitted.
+/// The same `zone_class::BUILDING` cell (partially-blocking terrain class),
+/// read across zone passability rows: `Infantry` (row 7) and
+/// `AmphibiousDestroyer` (row 3) admit the cell into the ground zone, whereas
+/// `Amphibious` (row 5) marks it blocked and rejects the search at entry.
 #[test]
 fn infantry_row_admits_a_building_goal_that_the_amphibious_row_blocks() {
     let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
@@ -865,12 +866,17 @@ fn infantry_row_admits_a_building_goal_that_the_amphibious_row_blocks() {
     assert_eq!(
         search(MovementZone::Infantry),
         Ok(2),
-        "an engineer walks onto the building cell"
+        "the Infantry row admits the building-class cell"
     );
-    assert!(
-        search(MovementZone::Amphibious).is_err(),
-        "the amphibious row has no route to the building cell: {:?}",
-        search(MovementZone::Amphibious)
+    assert_eq!(
+        search(MovementZone::AmphibiousDestroyer),
+        Ok(2),
+        "the AmphibiousDestroyer row admits the building-class cell"
+    );
+    assert_eq!(
+        search(MovementZone::Amphibious),
+        Err(PathSearchFailure::NativeEntryRejected),
+        "the Amphibious row rejects the building-class cell at the zone entry precheck"
     );
 }
 

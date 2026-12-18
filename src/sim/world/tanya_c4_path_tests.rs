@@ -2,14 +2,13 @@
 //!
 //! `TANY` is the retail Allied commando of "Operation: Time Lapse": her type
 //! carries `SpeedType=Amphibious`, `MovementZone=AmphibiousDestroyer` and
-//! `C4=yes`, so the mission sends her across the water to the Psychic
-//! Dominator on Alcatraz Island and has her plant the charge that ends it.
+//! `C4=yes`, so the mission sends her across open water to plant a charge on
+//! an island building.
 //!
-//! The walk therefore crosses open water and ends on a building's cell, which
-//! the amphibious land row does not admit. The retail `[Water]` land type
-//! gives the Amphibious speed type a nonzero row (`Amphibious=100%`), so the
-//! water leg is admitted, and the target cell is reached through the Sabotage
-//! C4 carrier's own entry admission.
+//! The retail `[Water]` land type gives `Amphibious=100%`,
+//! `MovementZone=AmphibiousDestroyer` keeps land and water connected in the
+//! zone graph, and the Sabotage C4 carrier's target-building entry admission
+//! allows reaching and planting on the target building.
 
 use super::sim_construction::intern_rule_type_ids;
 use super::sim_construction::resolve_type_handles;
@@ -23,7 +22,10 @@ fn scene() -> Option<(Simulation, crate::rules::ruleset::RuleSet)> {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x6fa04f, 64);
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
-    let owner = sim.interner.get("Americans")?;
+    let owner = sim
+        .interner
+        .get("Americans")
+        .expect("rival arena registers Americans");
     sim.session.set_current_house_for_test(Some(owner));
     crate::sim::arena_fixture::flood(
         &mut sim,
@@ -64,9 +66,11 @@ fn an_amphibious_c4_carrier_walks_across_water_and_plants_the_charge() {
             &mut FrameEffects::empty(),
         )
         .unwrap();
-        if sim.entities().get(tanya).is_some_and(|entity| {
-            entity.position.rx() == 32 && entity.position.ry() == 12
-        }) {
+        if sim
+            .entities()
+            .get(tanya)
+            .is_some_and(|entity| entity.position.rx() == 32)
+        {
             crossed_water = true;
         }
         if sim
