@@ -16,6 +16,10 @@ mod network_build;
 mod ready_policy;
 pub use ready_policy::{hand_ready_room, published_auto_ready};
 pub(crate) use ready_policy::room_policy;
+mod lan_steps;
+pub use lan_steps::{
+    LanGoStep, LanOptionsPublished, LanRecheckError, lan_go_step, publish_lan_options, recheck_lan,
+};
 mod service;
 pub use service::{
     GoFailure, HOST_LEFT_LABEL, HostOptions, NetworkSetupEvent, SetupServiceOutcome,
