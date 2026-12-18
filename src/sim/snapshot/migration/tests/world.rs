@@ -478,6 +478,111 @@ fn alternate_flh_and_radiation_saves_with_derelicts_and_commander_orders_convert
     });
 }
 
+/// These writers kept the manager records in the envelope and knew
+/// `WeaponSlot::BunkerAir`, and the threat-delay one stored the frame it is
+/// named for. Reading one of them as an older writer goes wrong only where the
+/// world holds an object, which none of their frozen skirmish saves does. A
+/// world with a manager owner, its victim and a building about to fire its
+/// bunker's air weapon converts from each whole, as from v0.4.8's and v0.5.0's
+/// layouts on either side.
+///
+/// This writes and reads each layout with the same history entry, so it does
+/// not prove that the entry says what the real writer stored.
+#[test]
+fn worlds_with_objects_convert_from_the_writers_that_kept_managers_in_the_envelope() {
+    use crate::sim::combat::combat_weapon::WeaponSlot;
+    use crate::sim::snapshot_restore::{
+        add_legacy_test_entity_for_test, seed_legacy_manager_entity_for_test,
+    };
+    use crate::sim::world::DelayedFire;
+
+    const V0_4_8: u32 = PHOBOS_ORE_SPAWNERS;
+    const V0_4_9: u32 = PHOBOS_TIMER_BLINK_COLOR;
+    crate::test_fixture::on_game_stack(|| {
+        let mut current = crate::sim::snapshot::storage::decode(crate::test_fixture::bytes(
+            "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
+        ))
+        .unwrap();
+        migrate(&mut current).unwrap();
+        let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+        let (factory, _) = snapshot.sim.entities().iter_sorted().next().unwrap();
+        let owner = seed_legacy_manager_entity_for_test(&mut snapshot.sim);
+        let victim = add_legacy_test_entity_for_test(&mut snapshot.sim, false);
+        snapshot
+            .sim
+            .entity_mut_for_test(factory)
+            .unwrap()
+            .building
+            .pending_building_fire
+            .arm(9, DelayedFire::Weapon(WeaponSlot::BunkerAir));
+        snapshot.manager_stores = ManagerStores::capture(&snapshot.sim);
+        assert!(
+            snapshot
+                .manager_stores
+                .capture_managers()
+                .contains_key(&owner)
+        );
+
+        for layout in [
+            V0_4_8,
+            PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES,
+            PHOBOS_SIDEBAR_COLLAPSE,
+            PHOBOS_SHIELDS,
+            PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE,
+            V0_4_9,
+            V0_5_0,
+            PHOBOS_MIND_CONTROL_THREAT_DELAY,
+        ] {
+            // Only the last of them stored the frame.
+            let threat_frame = if layout == PHOBOS_MIND_CONTROL_THREAT_DELAY {
+                4321
+            } else {
+                0
+            };
+            snapshot
+                .sim
+                .entity_mut_for_test(victim)
+                .unwrap()
+                .seldom
+                .mind_control
+                .capture(owner, threat_frame);
+            let expected = save_codec::serialize(&snapshot).unwrap();
+
+            let previous = previous_layout(layout).unwrap();
+            let mut converted = save_codec::serialize_previous(&snapshot, &previous)
+                .unwrap_or_else(|error| panic!("writing {layout:#010X}: {error}"));
+            let preamble = save_codec::serialize(&GameSnapshotPreamble {
+                product_magic: SNAPSHOT_PRODUCT_MAGIC,
+                envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+                layout,
+            })
+            .unwrap();
+            converted[..preamble.len()].copy_from_slice(&preamble);
+            migrate(&mut converted).unwrap_or_else(|error| panic!("{layout:#010X}: {error}"));
+            assert!(converted == expected, "{layout:#010X} changed the world");
+
+            let restored = GameSnapshot::load(&converted).unwrap().sim;
+            let object = |id| restored.entities().get(id).unwrap();
+            assert_eq!(
+                object(owner).capture_manager(),
+                snapshot.manager_stores.capture_managers().get(&owner),
+                "{layout:#010X}"
+            );
+            assert_eq!(object(victim).seldom.mind_control.controller(), Some(owner));
+            assert_eq!(
+                object(victim).seldom.mind_control.controlled_threat_frame(),
+                threat_frame
+            );
+            let fire = object(factory)
+                .building
+                .pending_building_fire
+                .pending()
+                .unwrap();
+            assert_eq!(fire.fire(), DelayedFire::Weapon(WeaponSlot::BunkerAir));
+        }
+    });
+}
+
 /// #5835 gave every anim an invoker and its House, which no older writer
 /// stored. A world holding an anim in flight, stored as the AlternateFLH,
 /// airstrike-marker and radiation writers stored it, converts with that
