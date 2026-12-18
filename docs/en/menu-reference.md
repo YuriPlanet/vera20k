@@ -54,7 +54,7 @@ Launch
     │   │   │     Longer Queues (Off, 50, 100, 250, 500, 1000)【[VERA] ProductionQueueLimit】, including the active order,
     │   │   │     Terrain Deformation【[VERA] TerrainDeformation】, Allow cheat codes【[VERA] SkirmishCheats】,
     │   │   │     Fix Original Gameplay Bugs【[VERA] FixOriginalBugs】, Unit Rebalance【[VERA] UnitRebalance】, VERA20K Pathfinding【[VERA] RetailPathfinding, inverted】,
-    │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】, Allow Automation【[VERA] AutomationAllowed】
+    │   │   │     Original AI【[VERA] OriginalAI】, Building Production Queue【[VERA] BuildingProductionQueue】, Auto Repair【[VERA] AutoRepair】
     │   │   │     Previous / Next page (or Left/Right/PageUp/PageDown/mouse wheel when multiple pages are active); click outside or press Esc/Enter to save and close
     │   │   └─ Choose Map
     │   │       ├─ Game type list (incl. Favorites and Online Maps on native builds), map list, search field, Add/Remove Favorite【MapFavorites.txt】

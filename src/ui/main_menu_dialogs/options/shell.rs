@@ -2332,17 +2332,15 @@ mod tests {
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, phobos, copilot, hd] =
-                [Ares, Kratos, Npatch, Phobos, Copilot, HdLook]
-                    .map(|id| layout.combo_rect(id).unwrap());
+            assert!(layout.combo_rect(Copilot).is_none());
+            let [ares, kratos, npatch, phobos, hd] =
+                [Ares, Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
             assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
-            assert_eq!((phobos.x, phobos.w), (copilot.x, copilot.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
             assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
             assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
             assert!(npatch.y + npatch.h < phobos.y);
-            assert!(phobos.y + phobos.h < copilot.y);
             let checks: Vec<_> = layout
                 .settings()
                 .filter_map(|(setting, rect)| match setting {
@@ -2352,13 +2350,18 @@ mod tests {
                 .collect();
             assert_eq!(
                 checks.len(),
-                6 + 4 * usize::from(cfg!(target_os = "android"))
+                5 + 4 * usize::from(cfg!(target_os = "android"))
+            );
+            assert!(
+                checks
+                    .iter()
+                    .all(|&(id, _)| id != LauncherCheckboxId::AutomationAllowed)
             );
             for (id, rect) in checks {
                 #[cfg(target_os = "android")]
                 if id == LauncherCheckboxId::ClassicTouch {
-                    assert_eq!(rect.x, copilot.x);
-                    assert!(rect.y >= copilot.y + copilot.h);
+                    assert_eq!(rect.x, phobos.x);
+                    assert!(rect.y >= phobos.y + phobos.h);
                     assert!(disjoint(
                         rect,
                         button(&layout, LauncherButton::ResetPlacementOffset)
@@ -2378,16 +2381,11 @@ mod tests {
                 (Kratos, kratos),
                 (Npatch, npatch),
                 (Phobos, phobos),
-                (Copilot, copilot),
                 (HdLook, hd),
             ] {
                 let mut dialog = state();
                 dialog.select_category(Category::Extensions);
                 dialog.values.hd_look_available = true;
-                dialog.set_copilots(
-                    vec!["autoplay_copilot.wasm".to_owned()],
-                    "autoplay_copilot.wasm".to_owned(),
-                );
                 dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
                 let popup = dialog.shell_popup(&layout).unwrap();
                 assert_eq!(popup.combo, id);
@@ -3840,53 +3838,41 @@ mod tests {
     }
 
     #[test]
-    fn copilot_dropdown_stays_clear_of_status_line_and_neighbors_for_long_lists() {
+    fn copilot_and_automation_controls_stay_hidden_in_options_and_in_game_menus() {
         for (w, h) in [(800, 600), (1920, 1080)] {
-            let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let face = layout.combo_rect(LauncherComboId::Copilot).unwrap();
-            for count in [1usize, 6] {
-                let names: Vec<String> = (1..=count)
-                    .map(|i| format!("copilot_{i}.wasm"))
-                    .collect();
-                let mut dialog = state();
-                dialog.select_category(Category::Extensions);
-                dialog.set_copilots(names.clone(), names[0].clone());
-                dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
-                let popup = dialog.shell_popup(&layout).unwrap();
-                assert_eq!(popup.combo, LauncherComboId::Copilot);
+            for category in [
+                Category::LauncherMain,
+                Category::Extensions,
+                Category::Enhancements,
+                Category::Experimental,
+                Category::General,
+            ] {
+                let layout = LauncherOptionsLayout::responsive(w, h, category);
                 assert!(
-                    popup.rect.y >= 0 && popup.rect.y + popup.rect.h <= layout.status_help.y,
-                    "{w}x{h} count={count}: popup {:?} exceeds status_help {:?}",
-                    popup.rect,
-                    layout.status_help
+                    layout.combo_rect(LauncherComboId::Copilot).is_none(),
+                    "{w}x{h} {category:?} unexpectedly exposes Copilot"
                 );
-                for (other, rect) in layout.settings() {
-                    if other != Setting::List(LauncherComboId::Copilot) {
-                        assert!(
-                            disjoint(popup.rect, rect),
-                            "{w}x{h} count={count}: Copilot popup {:?} overlaps {other:?} {rect:?}",
-                            popup.rect
-                        );
-                    }
-                }
+                assert!(
+                    layout.settings().all(|(setting, _)| {
+                        setting != Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)
+                            && setting != Setting::List(LauncherComboId::Copilot)
+                    }),
+                    "{w}x{h} {category:?} unexpectedly exposes AutomationAllowed or Copilot"
+                );
             }
         }
-
-        // Simulate Android's ClassicTouch checkbox directly beneath Copilot:
-        // even a 2-row list must flip upward instead of overlapping it.
-        let mut android_like = LauncherOptionsLayout::responsive(800, 600, Category::Extensions);
-        let copilot = android_like.combo_rect(LauncherComboId::Copilot).unwrap();
-        let obstacle = RectPx::new(copilot.x - 7, copilot.y + copilot.h + 30, copilot.w, 19);
-        android_like.controls.push((
-            Control::Setting(Setting::Checkbox(LauncherCheckboxId::AutoRepair)),
-            obstacle,
-        ));
-        let (visible_rows, flip_below) = copilot_popup_bounds(copilot, &android_like, 2);
-        assert_eq!(flip_below, Some(obstacle.y));
-        assert!(visible_rows.is_none());
-        let (capped_rows, capped_flip) = copilot_popup_bounds(copilot, &android_like, 7);
-        assert_eq!(capped_flip, Some(obstacle.y));
-        assert!(capped_rows.is_some_and(|rows| (1..=4).contains(&rows)));
+        for internet in [false, true] {
+            for category in [Category::Gameplay, Category::Extensions] {
+                let layout = in_game((800, 600), category, internet);
+                assert!(
+                    layout.settings().all(|(setting, _)| {
+                        setting != Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)
+                            && setting != Setting::List(LauncherComboId::Copilot)
+                    }),
+                    "in-game {category:?} (internet={internet}) unexpectedly exposes AutomationAllowed or Copilot"
+                );
+            }
+        }
     }
 
     #[cfg(target_os = "android")]

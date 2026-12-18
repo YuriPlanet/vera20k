@@ -344,18 +344,16 @@ pub(super) fn controls(
             check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 420);
         }
         Category::Extensions => {
-            let upper = 46;
-            let lower = 166;
-            // Each three-row dropdown ends below its own label; the next combo
-            // in the column starts under it with clear headroom.
-            let under_npatch = lower + 120;
-            let under_phobos = under_npatch + 120;
+            let upper = 50;
+            let lower = 204;
+            // NPatch's three-row dropdown ends below `lower`'s label; the next
+            // combo in the column starts under it.
+            let under_npatch = lower + 126;
             for (heading, id, column, y) in [
                 ("VERA:ExtensionsAresHeading", Combo::Ares, x, upper),
                 ("VERA:KratosSetting", Combo::Kratos, right, upper),
                 ("VERA:NPatchSetting", Combo::Npatch, x, lower),
                 ("VERA:PhobosSetting", Combo::Phobos, x, under_npatch),
-                ("VERA:Copilot", Combo::Copilot, x, under_phobos),
             ] {
                 row(
                     Control::Label(PageLabel::Localized(heading)),
@@ -376,7 +374,6 @@ pub(super) fn controls(
                 Check::CustomEndGameScore,
                 Check::CustomEndGameMovie,
                 Check::OriginalAi,
-                Check::AutomationAllowed,
                 #[cfg(target_os = "android")]
                 Check::TouchControls,
                 #[cfg(target_os = "android")]
@@ -400,9 +397,9 @@ pub(super) fn controls(
             #[cfg(target_os = "android")]
             {
                 // Leave the HD Art dropdown two full rows and keep the
-                // checkbox hit area clear of the reset button and Copilot list.
+                // checkbox hit area clear of the reset button.
                 let reset_x = right + 50;
-                let reset_y = hd_y + 104;
+                let reset_y = hd_y + 98;
                 check_with_width(
                     &mut row,
                     Check::ClassicTouch,
