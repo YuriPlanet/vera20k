@@ -456,7 +456,7 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
             placeholder: 'vera20k://join/Friday%20Night%204v4  or  vera20k://seed/VR1-8P-SNW-4242',
             confirmLabel: L('Open', '打开', 'Öffnen', 'เปิด', 'Mở'),
             cancelLabel: tr().modals.cancel,
-            maxLength: 512,
+            maxLength: 2048,
             openModal,
             closeModal,
             onSubmit: (val) => {

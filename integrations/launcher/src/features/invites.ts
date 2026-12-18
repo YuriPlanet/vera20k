@@ -44,6 +44,10 @@ function invitePasteHint(lang: UiLang): string {
   );
 }
 
+function withHeadingSpace(heading: string): string {
+  return heading.endsWith('：') ? heading : `${heading} `;
+}
+
 export function buildDiscordRoomInviteText(opts: {
   roomName: string;
   mapName: string;
@@ -58,14 +62,17 @@ export function buildDiscordRoomInviteText(opts: {
   const hint = invitePasteHint(opts.lang);
   const modPart = opts.modName ? ` · Mod: ${opts.modName}` : '';
   const fmtPart = opts.format ? ` [${opts.format}]` : '';
-  return pickLang(
-    opts.lang,
-    `⚔️ Join my VERA20k lobby: ${opts.roomName} (${opts.playersCount}/${opts.maxPlayers}) — ${opts.mapName}${fmtPart}${modPart}\n${hint}\n🔗 ${link}`,
-    `⚔️ 加入我的 VERA20k 房间：${opts.roomName} (${opts.playersCount}/${opts.maxPlayers}) — ${opts.mapName}${fmtPart}${modPart}\n${hint}\n🔗 ${link}`,
-    `⚔️ Tritt meiner VERA20k-Lobby bei: ${opts.roomName} (${opts.playersCount}/${opts.maxPlayers}) — ${opts.mapName}${fmtPart}${modPart}\n${hint}\n🔗 ${link}`,
-    `⚔️ เข้าร่วมห้อง VERA20k ของฉัน: ${opts.roomName} (${opts.playersCount}/${opts.maxPlayers}) — ${opts.mapName}${fmtPart}${modPart}\n${hint}\n🔗 ${link}`,
-    `⚔️ Vào phòng VERA20k của tôi: ${opts.roomName} (${opts.playersCount}/${opts.maxPlayers}) — ${opts.mapName}${fmtPart}${modPart}\n${hint}\n🔗 ${link}`
+  const heading = withHeadingSpace(
+    pickLang(
+      opts.lang,
+      '⚔️ Join my VERA20k lobby:',
+      '⚔️ 加入我的 VERA20k 房间：',
+      '⚔️ Tritt meiner VERA20k-Lobby bei:',
+      '⚔️ เข้าร่วมห้อง VERA20k ของฉัน:',
+      '⚔️ Vào phòng VERA20k của tôi:'
+    )
   );
+  return `${heading}${opts.roomName} (${opts.playersCount}/${opts.maxPlayers}) — ${opts.mapName}${fmtPart}${modPart}\n${hint}\n🔗 ${link}`;
 }
 
 export function buildDiscordWatchInviteText(opts: {
@@ -78,14 +85,17 @@ export function buildDiscordWatchInviteText(opts: {
   const link = buildWatchDeepLink(opts.matchId);
   const hint = invitePasteHint(opts.lang);
   const fmtPart = opts.format ? ` [${opts.format}]` : '';
-  return pickLang(
-    opts.lang,
-    `📺 Watch live VERA20k match: ${opts.matchName} — ${opts.mapName}${fmtPart}\n${hint}\n🔗 ${link}`,
-    `📺 来观战 VERA20k 直播对局：${opts.matchName} — ${opts.mapName}${fmtPart}\n${hint}\n🔗 ${link}`,
-    `📺 Schau live bei diesem VERA20k-Match zu: ${opts.matchName} — ${opts.mapName}${fmtPart}\n${hint}\n🔗 ${link}`,
-    `📺 ชมแมตช์สด VERA20k: ${opts.matchName} — ${opts.mapName}${fmtPart}\n${hint}\n🔗 ${link}`,
-    `📺 Xem trực tiếp trận VERA20k: ${opts.matchName} — ${opts.mapName}${fmtPart}\n${hint}\n🔗 ${link}`
+  const heading = withHeadingSpace(
+    pickLang(
+      opts.lang,
+      '📺 Watch live VERA20k match:',
+      '📺 来观战 VERA20k 直播对局：',
+      '📺 Schau live bei diesem VERA20k-Match zu:',
+      '📺 ชมแมตช์สด VERA20k:',
+      '📺 Xem trực tiếp trận VERA20k:'
+    )
   );
+  return `${heading}${opts.matchName} — ${opts.mapName}${fmtPart}\n${hint}\n🔗 ${link}`;
 }
 
 export function buildDiscordSeedInviteText(opts: {
@@ -98,14 +108,17 @@ export function buildDiscordSeedInviteText(opts: {
   const link = buildSeedDeepLink(code);
   const hint = invitePasteHint(opts.lang);
   const pPart = opts.players ? ` (${opts.players}P)` : '';
-  return pickLang(
-    opts.lang,
-    `🗺️ VERA20k Random Map Seed: ${opts.label}${pPart} — ${code}\n${hint}\n🔗 ${link}`,
-    `🗺️ VERA20k 随机地图种子：${opts.label}${pPart} — ${code}\n${hint}\n🔗 ${link}`,
-    `🗺️ VERA20k-Zufallskarten-Seed: ${opts.label}${pPart} — ${code}\n${hint}\n🔗 ${link}`,
-    `🗺️ รหัสแผนที่สุ่ม VERA20k: ${opts.label}${pPart} — ${code}\n${hint}\n🔗 ${link}`,
-    `🗺️ Hạt giống bản đồ ngẫu nhiên VERA20k: ${opts.label}${pPart} — ${code}\n${hint}\n🔗 ${link}`
+  const heading = withHeadingSpace(
+    pickLang(
+      opts.lang,
+      '🗺️ VERA20k Random Map Seed:',
+      '🗺️ VERA20k 随机地图种子：',
+      '🗺️ VERA20k-Zufallskarten-Seed:',
+      '🗺️ รหัสแผนที่สุ่ม VERA20k:',
+      '🗺️ Hạt giống bản đồ ngẫu nhiên VERA20k:'
+    )
   );
+  return `${heading}${opts.label}${pPart} — ${code}\n${hint}\n🔗 ${link}`;
 }
 
 /**
@@ -174,8 +187,11 @@ export function parseDeepLinkUrl(raw: string): DeepLinkAction | null {
  * copied from Discord. The last valid link wins, since invites end with theirs.
  */
 export function findDeepLinkInText(text: string): DeepLinkAction | null {
-  const direct = parseDeepLinkUrl(text);
-  if (direct) return direct;
+  const trimmed = text.trim();
+  if (trimmed && !/[\s<>`"]/.test(trimmed)) {
+    const direct = parseDeepLinkUrl(trimmed);
+    if (direct) return direct;
+  }
   const candidates = [...text.matchAll(/vera20k:\/\/[^\s<>`"]+/gi)].map((m) => m[0]);
   for (let i = candidates.length - 1; i >= 0; i--) {
     const parsed = parseDeepLinkUrl(candidates[i]);
