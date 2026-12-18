@@ -38,9 +38,14 @@ pub(crate) enum WolCall<'a> {
     Poll,
     Service(WolServiceEvent),
     /// The online service refused request `id` with `code`.
-    RequestFailed { id: u64, code: u32 },
+    RequestFailed {
+        id: u64,
+        code: u32,
+    },
     OpenWelcome(Option<WolProvider>),
-    OpenLobby { postmatch: bool },
+    OpenLobby {
+        postmatch: bool,
+    },
     ReenterAfterMatch,
     StartAborted,
     QuickMatchStartAborted,
@@ -82,7 +87,8 @@ pub(crate) fn route(state: &mut AppState, call: WolCall<'_>) -> WolReply {
         }
         call => call,
     };
-    let blocked = shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit);
+    let blocked =
+        shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit);
     #[cfg(not(target_os = "android"))]
     if blocked && matches!(call, WolCall::LobbyKey(..)) {
         return reply;
@@ -287,7 +293,9 @@ fn commit_slide(
             shell_wol::persona::commit_add_buddy(owners, rt, effects, yes, ask_again);
         }
         WolSlide::Locale(locale) => shell_wol::persona::commit_locale(owners, rt, effects, locale),
-        WolSlide::BuddyClose(control) => shell_wol::buddy::commit_close(owners, rt, effects, control),
+        WolSlide::BuddyClose(control) => {
+            shell_wol::buddy::commit_close(owners, rt, effects, control)
+        }
         WolSlide::LobbyBack => shell_wol::lobby::commit_back(owners, rt, effects),
         WolSlide::LobbyOptions => shell_wol::options::commit_open(
             owners.wol.as_mut(),
@@ -325,11 +333,6 @@ pub(crate) fn start_aborted(state: &mut AppState) {
 
 pub(crate) fn quick_match_start_aborted(state: &mut AppState) {
     route(state, WolCall::QuickMatchStartAborted);
-}
-
-#[cfg(not(target_os = "android"))]
-pub(crate) fn lobby_key_press(state: &mut AppState, code: Option<KeyCode>, text: Option<&str>) {
-    route(state, WolCall::LobbyKey(code, text));
 }
 
 pub(crate) fn online_request_failed(state: &mut AppState, id: u64, code: u32) {
@@ -371,31 +374,5 @@ impl App {
         state
             .dialogs
             .reset_to(crate::ui::shell::descriptor::DialogResourceId(0x00E2));
-    }
-
-    pub(crate) fn handle_wol_mouse_move(state: &mut AppState) {
-        route(state, WolCall::Pointer(Pointer::Move));
-    }
-
-    pub(crate) fn handle_wol_mouse_down(state: &mut AppState) {
-        route(state, WolCall::Pointer(Pointer::Down));
-    }
-
-    pub(crate) fn handle_wol_mouse_up(state: &mut AppState) {
-        route(state, WolCall::Pointer(Pointer::Up));
-    }
-
-    pub(crate) fn handle_wol_key(
-        state: &mut AppState,
-        code: Option<KeyCode>,
-        pressed: bool,
-        text: Option<&str>,
-    ) {
-        route(state, WolCall::Key { code, pressed, text });
-    }
-
-    #[cfg(target_os = "android")]
-    pub(crate) fn back_pressed(state: &mut AppState) -> bool {
-        route(state, WolCall::Back).taken
     }
 }

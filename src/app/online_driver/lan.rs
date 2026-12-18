@@ -14,8 +14,6 @@ use crate::app::{App, AppState};
 use crate::ui::lan_shell::LanChatLine;
 use crate::ui::multiplayer_setup::SetupFlavor;
 use crate::util::time::Instant;
-use winit::event::{KeyEvent, MouseButton};
-use winit::keyboard::KeyCode;
 
 /// Enter the LAN lobby page (`0xBB`).
 pub(crate) fn open_lan_lobby(state: &mut AppState) {
@@ -178,20 +176,4 @@ pub(crate) fn route(state: &mut AppState, input: LanInput<'_>) -> Option<Instant
 /// The clock's turn: the join timeout and the lists' scrollbar repeats.
 pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     route(state, LanInput::Poll)
-}
-
-pub(crate) fn key(state: &mut AppState, event: &KeyEvent) {
-    route(state, LanInput::Key(event));
-}
-
-pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Option<&str>) {
-    route(state, LanInput::Press(code, text));
-}
-
-pub(crate) fn cursor_moved(state: &mut AppState) {
-    route(state, LanInput::Move);
-}
-
-pub(crate) fn mouse(state: &mut AppState, button: MouseButton, pressed: bool) {
-    route(state, LanInput::Button(button, pressed));
 }
