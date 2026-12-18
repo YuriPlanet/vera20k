@@ -42,7 +42,10 @@ Si te pide la carpeta del juego, elige la que contiene tanto `ra2md.mix` como `r
 
 ## Estado
 
-Las escaramuzas y las partidas en red local y por internet funcionan, y VERA20K ya tiene funciones que el original nunca tuvo, como órdenes de formación, deformación del terreno y un modo RA2. Los mods y los mapas también pueden añadir su propio código con [módulos Wasm](../en/wasm-modules/guide.md). Las campañas aún no están terminadas. Ahora queremos terminarlas, hacer que las batallas grandes vayan bien en PC antiguos y añadir nuevos modos de juego y funciones. También queremos corregir errores, mejorar el generador de mapas aleatorios y renovar la interfaz, sobre todo para el multijugador.
+- **Escaramuza y multijugador:** Escaramuza sin conexión (hasta 120 jugadores) y partidas en red local y por internet (hasta 30 jugadores), con partida rápida, partidas clasificatorias, modo espectador, repeticiones y ejércitos compartidos.
+- **Campañas:** Jugables en solitario y en cooperativo, aunque algunas misiones todavía necesitan pruebas y correcciones.
+- **Plataformas:** Windows, macOS, Linux y Android, además de un lanzador opcional de escritorio y una [vista previa en el navegador](../en/wasm.md).
+- **Más allá del original:** VERA AI, búsqueda de rutas mejorada, órdenes de formación, [capas de hielo rompibles](../en/ts-ice.md), mapas aleatorios ampliados, un modo Red Alert 2 experimental y [módulos Wasm](../en/wasm-modules/guide.md).
 
 ## Contribuir
 
@@ -80,10 +83,10 @@ Las flechas muestran el flujo de datos:
 
 Este repositorio es el motor. Para cada plataforma solo contiene el punto de entrada en Rust y la mitad nativa del puente con la plataforma, no una aplicación de la plataforma. Un shell de plataforma construye la aplicación alrededor del motor: el proyecto de la plataforma, el código en el lenguaje de la plataforma al que llama el motor (Kotlin, Swift, ArkTS, etc.), los iconos y demás recursos de la aplicación, el empaquetado, la firma y las versiones publicadas de la aplicación.
 
-- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) contiene los shells oficiales: Android por ahora; iOS, HarmonyOS, Nintendo Switch y Linux en ARM están previstos.
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) contiene los shells oficiales: Android por ahora; iOS, HarmonyOS y Nintendo Switch están previstos.
 - Otras aplicaciones que integran el motor, como la app de Android del lanzador de VERA20K, son shells propios y se compilan directamente a partir de este repositorio.
 
-Los instaladores de escritorio para Windows, macOS y Linux se siguen compilando aquí.
+Los instaladores de escritorio para Windows, macOS y Linux (x64 y ARM64) se siguen compilando aquí.
 
 ## Compilar y ejecutar
 
@@ -224,7 +227,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 
 - [Atlas de documentación](https://yuriplanet.github.io/vera20k/atlas/): explora toda la documentación en el navegador por tema: jugabilidad, extensiones, compilación, reglas, interfaz y multijugador.
 - [Estadísticas del repositorio](https://yuriplanet.github.io/vera20k/stats/): líneas de Rust en 150 días, número de pruebas, uso de unsafe y objetivos de refactorización por subsistema.
-- [Vista previa en WebAssembly](../en/wasm.md): una compilación opcional para un jugador que se ejecuta en el navegador.
+- [Vista previa en WebAssembly](../en/wasm.md): una compilación opcional para navegador con modo de un jugador y juego en línea opcional (puede unirse a salas de escritorio con la misma compilación).
 - [Guía de modding](../en/modding.md): qué pueden hacer los mods y qué no, y en qué se diferencia VERA20K del juego original.
 - [Perfiles INI](../en/ini-roots.md): elegir los archivos de reglas, arte e IA.
 - [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) y [NPatch](../en/npatch.md): compatibilidad con las extensiones y sus limitaciones.

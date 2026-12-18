@@ -1761,6 +1761,25 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        if self.kratos()
+            && (self.kratos_damage_text_disabled
+                || self.kratos_damage_text_default
+                    != crate::rules::kratos_damage_text::DamageTextData::default()
+                || self.warhead_types.iter().any(|warhead| {
+                    *warhead.kratos_damage_text()
+                        != crate::rules::kratos_damage_text::DamageTextData::default()
+                }))
+        {
+            b"kratos-damage-text-v1".hash(&mut hasher);
+            self.kratos_damage_text_disabled.hash(&mut hasher);
+            self.kratos_damage_text_default.hash(&mut hasher);
+            let mut warheads: Vec<_> = self
+                .warhead_entries()
+                .map(|(id, warhead)| (id.as_str(), warhead.kratos_damage_text()))
+                .collect();
+            warheads.sort_by(|a, b| a.0.cmp(b.0));
+            warheads.hash(&mut hasher);
+        }
         // Kratos BuildingRange is display-only; customized building ranges join
         // the digest while Kratos plays so default rules keep their old identity.
         if self.kratos()
@@ -5010,6 +5029,54 @@ mod tests {
             yes.simulation_config_hash(),
             no.simulation_config_hash(),
             "ExtraShadow changes only presentation and stays out of the simulation digest"
+        );
+    }
+
+    #[test]
+    fn phobos_anim_appearance_keys_stay_out_of_the_simulation_config_hash() {
+        let hash = |art_extra: &str, audio: &str| {
+            let art_ini =
+                IniFile::from_str(&format!("[FIRE]\nStart=0\nRate=1\nEnd=10\n{art_extra}"));
+            let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+                &IniFile::from_str(&format!(
+                    "[General]\nPhobos=yes\n\
+                     [Colors]\nGold=40,200,255\nBlue=10,200,255\n\
+                     [AudioVisual]\n{audio}\
+                     [Animations]\n0=FIRE\n"
+                )),
+                &art_ini,
+                &[],
+            )
+            .unwrap();
+            let mut art = crate::rules::art_data::ArtRegistry::from_ini(&art_ini);
+            art.bind_anim_frame_count_for_test("FIRE", 11);
+            rules.install_art_fixture(art);
+            rules.simulation_config_hash()
+        };
+        let base = hash("", "");
+        assert_ne!(base, 0);
+        assert_eq!(
+            base,
+            hash(
+                "AltPalette.ApplyLighting=yes\nAltPalette.UseInvokerFallback=yes\n\
+                 TheaterPalette=yes\nTiled.Interval=24\nTiled.AlignToCenter=yes\n\
+                 Translucency.Cloaked=75\nTranslucency.Interpolation=linear\n\
+                 Translucency.Keyframe0.Percentage=0\nTranslucency.Keyframe0.Value=25\n\
+                 Translucency.Keyframe1.Percentage=1\nTranslucency.Keyframe1.Value=75\n",
+                "",
+            ),
+            "Phobos animation appearance ART keys are presentation-only"
+        );
+        // [AudioVisual] lives in rules INI text, which every existing rules-side
+        // key already folds through source_ini_hash; it therefore reaches the
+        // multiplayer digest without a dedicated rules part or tag.
+        assert_ne!(
+            base,
+            hash(
+                "",
+                "AnimRemapDefaultColorScheme=Blue\nAnimRemapUseInvokerFallback=yes\n",
+            ),
+            "rules-side appearance keys change the digest through source_ini_hash"
         );
     }
 

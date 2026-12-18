@@ -1784,7 +1784,45 @@ pub(super) fn dispatch_draw_passes<S>(
     }
     // Tournament surrender confirmation over the live battlefield.
     draw_surrender(&surrender_overlay, &mut pass, renderer, shell_art, screen);
-    pass.set_scissor_rect(0, 0, target_width, target_height);
+    let kratos = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .is_some_and(|rules| rules.kratos());
+    let clip_height = if kratos {
+        crate::app::presentation::kratos_damage_text::damage_text_scissor_height(
+            target_height,
+            renderer.frame_scale(screen),
+        )
+    } else {
+        target_height
+    };
+    if kratos && clip_height > 0 {
+        pass.set_scissor_rect(0, 0, target_width, clip_height);
+        let overlay = match_state.match_presentation.atlases().selection_overlay();
+        if let Some(overlay) = overlay {
+            for (name, buffer, count) in pool.named_buffers() {
+                if let Some(shape) = overlay.damage_text_shape(name) {
+                    renderer.batch_renderer.draw_with_buffer_ui_passthrough(
+                        &mut pass,
+                        shape.texture(),
+                        buffer,
+                        count,
+                    );
+                }
+            }
+        }
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "damage_text",
+        );
+    } else {
+        pass.set_scissor_rect(0, 0, target_width, target_height);
+    }
 
     // Active YR ScreenCaptureCommandClass::Execute (0x00537BC0) hides
     // WWMouse while copying the already-presented client. This frame keeps

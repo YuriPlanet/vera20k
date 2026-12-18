@@ -42,7 +42,10 @@ HarmonyOS PC를 사용 중이라면 IChuJianI가 만든 비공식 [HRA20K 포트
 
 ## 현재 상태
 
-스커미시, LAN, 온라인 대전이 모두 동작하며, VERA20K에는 원작에 없던 대형 명령, 지형 변형, 레드얼럿 2 모드 같은 기능이 이미 포함되어 있습니다. 모드와 맵은 [Wasm 모듈](../en/wasm-modules/guide.md)을 통해 자체 코드를 추가할 수도 있습니다. 캠페인은 아직 완성되지 않았습니다. 앞으로 캠페인을 완성하고, 오래된 PC에서도 대규모 전투가 원활하게 실행되도록 개선하며, 새로운 게임 모드와 기능을 추가할 계획입니다. 버그 수정, 랜덤 맵 생성기 개선, 특히 멀티플레이를 위한 UI 개선도 계획하고 있습니다.
+- **스커미시 및 멀티플레이:** 오프라인 스커미시(최대 120명), LAN 및 온라인 대전(최대 30명)을 지원하며 빠른 대전, 랭크 게임, 관전, 리플레이, 군대 공유 기능을 포함합니다.
+- **캠페인:** 싱글플레이와 협동(코옵) 플레이 모두 가능하지만, 개별 임무는 여전히 테스트와 수정이 필요합니다.
+- **플랫폼:** Windows, macOS, Linux, Android를 지원하며, 선택형 데스크톱 런처와 [브라우저 미리보기](../en/wasm.md)도 제공합니다.
+- **원작을 넘어선 기능:** VERA AI, 개선된 경로 탐색, 대형 명령, [깨지는 빙판](../en/ts-ice.md), 확장된 랜덤 맵, 실험적 레드얼럿 2 모드, [Wasm 모듈](../en/wasm-modules/guide.md).
 
 ## 기여하기
 
@@ -76,10 +79,10 @@ HarmonyOS PC를 사용 중이라면 IChuJianI가 만든 비공식 [HRA20K 포트
 
 이 저장소는 엔진입니다. 각 플랫폼에 대해서는 Rust 진입점과 플랫폼 브리지의 네이티브 쪽 절반만 담고 있으며, 플랫폼 앱은 포함하지 않습니다. 플랫폼 셸은 엔진을 감싸 앱을 만듭니다. 플랫폼 프로젝트, 엔진이 호출하는 플랫폼 언어 코드(Kotlin, Swift, ArkTS 등), 아이콘 같은 앱 리소스, 패키징, 서명, 앱 릴리스가 셸에 속합니다.
 
-- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell)에는 공식 셸이 있습니다. 지금은 Android이며 iOS, HarmonyOS, Nintendo Switch, ARM Linux가 계획되어 있습니다.
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell)에는 공식 셸이 있습니다. 지금은 Android이며 iOS, HarmonyOS, Nintendo Switch가 계획되어 있습니다.
 - VERA20K 런처의 Android 앱처럼 엔진을 포함하는 다른 앱은 각자 독립된 셸이며 이 저장소를 바탕으로 직접 빌드합니다.
 
-Windows, macOS, Linux용 데스크톱 설치 파일은 계속 이 저장소에서 빌드합니다.
+Windows, macOS, Linux(x64 및 ARM64)용 데스크톱 설치 파일은 계속 이 저장소에서 빌드합니다.
 
 ## 빌드 및 실행
 
@@ -191,7 +194,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 
 - [문서 아틀라스](https://yuriplanet.github.io/vera20k/atlas/): 브라우저에서 게임플레이, 확장, 빌드, 규칙, 인터페이스, 멀티플레이어 등 주제별로 모든 문서를 찾아보세요.
 - [저장소 통계](https://yuriplanet.github.io/vera20k/stats/): 최근 150일 Rust 코드 라인 수, 테스트 수, unsafe 사용량 및 하위 시스템별 리팩터링 대상.
-- [WebAssembly 미리보기](../en/wasm.md): 브라우저에서 실행되는 싱글플레이 빌드(선택 사항).
+- [WebAssembly 미리보기](../en/wasm.md): 브라우저에서 실행되는 선택형 빌드로, 싱글플레이와 선택적 온라인 대전(같은 빌드의 데스크톱 방에 참가 가능)을 지원합니다.
 - [모드 제작 가이드](../en/modding.md): 모드로 할 수 있는 일과 없는 일, 그리고 VERA20K가 원작과 어떻게 다른지.
 - [INI 프로필](../en/ini-roots.md): 규칙, 아트, AI 파일 선택.
 - [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md), [NPatch](../en/npatch.md): 확장 기능 지원 범위와 제한 사항.

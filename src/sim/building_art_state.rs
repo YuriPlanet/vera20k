@@ -442,6 +442,10 @@ impl BuildingArt {
         &mut self.anim_slots
     }
 
+    pub fn set_turret_anim_draw_frame_for_test(&mut self, frame: Option<i32>) {
+        self.turret_anim_draw_frame = frame;
+    }
+
     pub fn anim_effect_replay_mut_for_test(&mut self) -> &mut [bool; BUILDING_ANIM_SLOTS] {
         &mut self.anim_effect_replay
     }

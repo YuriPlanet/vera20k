@@ -83,9 +83,7 @@ fn body_image_for(
         .checked_sub(NO_SPAWN_ALT_SUFFIX.len())
         .and_then(|split| type_id.get(split..))
         .is_some_and(|suffix| suffix.eq_ignore_ascii_case(NO_SPAWN_ALT_SUFFIX));
-    if variant
-        && let Some(object) = object.filter(|object| object.no_spawn_alt())
-    {
+    if variant && let Some(object) = object.filter(|object| object.no_spawn_alt()) {
         let expected =
             crate::rules::voxel_frame_catalog::object_no_spawn_alt_variant_id(object, Some(rules));
         if type_id.eq_ignore_ascii_case(&expected) {
@@ -215,6 +213,7 @@ mod tests {
     #[test]
     fn a_picture_keeps_the_voxel_draws_light_and_depth() {
         let picture = ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.5, 0.25],
             uv_size: [0.25, 0.5],
             pixel_size: [50.0, 40.0],
@@ -255,6 +254,7 @@ mod tests {
             unit_composite,
         };
         let picture = ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.0; 2],
             uv_size: [1.0; 2],
             pixel_size: [60.0, 50.0],
@@ -361,6 +361,7 @@ Turret=no
     #[test]
     fn turret_pictures_allows_body_only_and_never_mixes_hd_with_voxels() {
         let sample = |page| ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.0; 2],
             uv_size: [1.0; 2],
             pixel_size: [16.0, 16.0],

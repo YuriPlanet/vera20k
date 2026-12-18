@@ -42,7 +42,10 @@ Chơi trên máy tính HarmonyOS? Hãy thử [bản HRA20K không chính thức]
 
 ## Tình trạng
 
-Chế độ Skirmish và các trận qua LAN hoặc Internet đã chơi được. VERA20K còn có những tính năng mà bản gốc chưa từng có, như lệnh đội hình, biến dạng địa hình và chế độ RA2. Mod và bản đồ cũng có thể thêm mã riêng bằng [mô-đun Wasm](../en/wasm-modules/guide.md). Các chiến dịch vẫn chưa xong. Tiếp theo, chúng tôi muốn làm xong chúng, giúp các trận lớn chạy tốt trên máy tính cũ và thêm chế độ chơi và tính năng mới. Chúng tôi cũng muốn sửa lỗi, cải thiện trình tạo bản đồ ngẫu nhiên và làm giao diện tốt hơn, nhất là cho phần chơi nhiều người.
+- **Skirmish và chơi nhiều người:** Chế độ Skirmish ngoại tuyến (tối đa 120 người chơi), các trận qua LAN và trực tuyến (tối đa 30 người chơi), có Ghép nhanh, đấu xếp hạng, chế độ khán giả, phát lại trận đấu và chia sẻ quân đội.
+- **Chiến dịch:** Có thể chơi đơn và phối hợp (co-op), dù từng nhiệm vụ vẫn cần thêm kiểm thử và sửa lỗi.
+- **Nền tảng:** Windows, macOS, Linux và Android, cùng trình khởi chạy máy tính tùy chọn và [bản xem trước trên trình duyệt](../en/wasm.md).
+- **Vượt xa bản gốc:** VERA AI, tìm đường cải tiến, lệnh đội hình, [mặt băng có thể vỡ](../en/ts-ice.md), bản đồ ngẫu nhiên mở rộng, chế độ Red Alert 2 thử nghiệm và [mô-đun Wasm](../en/wasm-modules/guide.md).
 
 ## Đóng góp
 
@@ -79,10 +82,10 @@ Mũi tên thể hiện luồng dữ liệu:
 
 Kho mã này là engine. Với mỗi nền tảng, nó chỉ chứa điểm khởi đầu viết bằng Rust và nửa native của cầu nối với nền tảng, không chứa ứng dụng nền tảng. Shell nền tảng dựng ứng dụng quanh engine: dự án nền tảng, mã bằng ngôn ngữ của nền tảng mà engine gọi tới (Kotlin, Swift, ArkTS, v.v.), biểu tượng và tài nguyên ứng dụng khác, đóng gói, ký và phát hành ứng dụng.
 
-- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) chứa các shell chính thức: hiện có Android; iOS, HarmonyOS, Nintendo Switch và Linux trên ARM đang được lên kế hoạch.
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) chứa các shell chính thức: hiện có Android; iOS, HarmonyOS và Nintendo Switch đang được lên kế hoạch.
 - Các ứng dụng khác nhúng engine, như ứng dụng Android của trình khởi chạy VERA20K, là shell riêng và được build trực tiếp từ kho mã này.
 
-Bộ cài đặt máy tính cho Windows, macOS và Linux vẫn được build tại đây.
+Bộ cài đặt máy tính cho Windows, macOS và Linux (x64 và ARM64) vẫn được build tại đây.
 
 ## Build và chạy
 
@@ -222,7 +225,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 
 - [Bản đồ tài liệu](https://yuriplanet.github.io/vera20k/atlas/): duyệt toàn bộ tài liệu trong trình duyệt theo chủ đề: lối chơi, phần mở rộng, xây dựng, quy tắc, giao diện và nhiều người chơi.
 - [Thống kê kho mã](https://yuriplanet.github.io/vera20k/stats/): số dòng mã Rust trong 150 ngày, số lượng bài kiểm thử, mức độ sử dụng unsafe và các mục tiêu tái cấu trúc theo phân hệ.
-- [Bản xem trước WebAssembly](../en/wasm.md): bản build một người chơi tùy chọn, chạy trong trình duyệt.
+- [Bản xem trước WebAssembly](../en/wasm.md): bản build trình duyệt tùy chọn hỗ trợ chơi đơn và chơi trực tuyến tùy chọn (có thể vào phòng trên máy tính dùng cùng bản build).
 - [Hướng dẫn modding](../en/modding.md): mod làm được và không làm được gì, và VERA20K khác trò chơi gốc ra sao.
 - [Hồ sơ INI](../en/ini-roots.md): chọn các tệp rules, art và AI.
 - [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) và [NPatch](../en/npatch.md): hỗ trợ phần mở rộng và các giới hạn.

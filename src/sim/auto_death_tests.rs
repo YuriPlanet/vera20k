@@ -627,7 +627,9 @@ fn vanish_plays_its_animation_and_erases_the_object() {
 /// owner house, while `AnimClass::SetOwnerObject @ 0x00424B50` is never called
 /// (`Ext/Anim/Body.cpp:420-421`). Giving it an owner object would be invented
 /// behavior: the animation would then follow, and die with, an object native
-/// leaves it detached from.
+/// leaves it detached from. The object's UnInit destructor then calls
+/// `AnimExt::InvalidateTechnoPointers` (`Ext/Techno/Body.cpp:45-46`), which
+/// clears the dangling `Invoker` pointer and keeps `InvokerHouse`.
 #[test]
 fn the_vanish_animation_gets_the_dying_object_as_invoker_and_no_owner_object() {
     let (mut sim, mut rules) = arena();
@@ -645,8 +647,8 @@ fn the_vanish_animation_gets_the_dying_object_as_invoker_and_no_owner_object() {
     assert_eq!(sim.interner.resolve(anim.type_id()), "VA");
     assert_eq!(
         anim.invoker(),
-        Some(tank),
-        "the dying object is the animation's invoker"
+        None,
+        "InvalidateTechnoPointers clears the removed dying object as invoker"
     );
     assert_eq!(
         anim.invoker_house(),

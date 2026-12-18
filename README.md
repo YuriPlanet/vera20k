@@ -43,7 +43,10 @@ On a HarmonyOS PC? Try the unofficial [HRA20K port](https://github.com/IChuJianI
 
 ## Status
 
-Skirmish, LAN and online matches work, and VERA20K already has features the original never had, such as formation orders, terrain deformation and a Red Alert 2 mode. Mods and maps can also add their own code with [Wasm modules](docs/en/wasm-modules/guide.md). The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We also want to fix bugs, improve the random map generator and make the UI better, especially for multiplayer.
+- **Skirmish and multiplayer:** Offline Skirmish (up to 120 players), LAN and online matches (up to 30 players), with Quick Match, ranked play, spectating, replays and shared armies.
+- **Campaigns:** Playable solo and in co-op, though individual missions still need testing and fixes.
+- **Platforms:** Windows, macOS, Linux and Android, plus an optional desktop launcher and a [browser preview](docs/en/wasm.md).
+- **Beyond the original:** VERA AI, improved pathfinding, formation orders, [breakable ice sheets](docs/en/ts-ice.md), expanded random maps, an experimental Red Alert 2 mode and [Wasm modules](docs/en/wasm-modules/guide.md).
 
 ## Contributing
 
@@ -79,10 +82,10 @@ Arrows show data flow:
 
 This repository is the engine. For each platform it holds only the Rust entry point and the native half of the bridge to the platform, not a platform app. A platform shell builds the app around the engine: the platform project, the platform-language code the engine calls (Kotlin, Swift, ArkTS and so on), icons and other app assets, packaging, signing and the app's releases.
 
-- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) holds the official shells: Android now, with iOS, HarmonyOS, Nintendo Switch and Linux on ARM planned.
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) holds the official shells: Android now, with iOS, HarmonyOS and Nintendo Switch planned.
 - Other apps that embed the engine, such as the VERA20K launcher's Android app, are shells of their own and build against this repository directly.
 
-The desktop installers for Windows, macOS and Linux are still built here.
+The desktop installers for Windows, macOS and Linux (x64 and ARM64) are still built here.
 
 ## Build and run
 
@@ -222,7 +225,7 @@ This product includes software developed by the [Kratos Authors](docs/en/kratos.
 
 - [Documentation Atlas](https://yuriplanet.github.io/vera20k/atlas/): browse all documentation in the browser by topic — gameplay, extensions, build, rules, interface and multiplayer.
 - [Repository Statistics](https://yuriplanet.github.io/vera20k/stats/): lines of Rust over 150 days, test counts, unsafe footprint and subsystem refactoring targets.
-- [WebAssembly preview](docs/en/wasm.md): an opt-in single-player build that runs in a browser.
+- [WebAssembly preview](docs/en/wasm.md): an opt-in browser build with single-player and optional online play (can join desktop rooms on the same build).
 - [Modding guide](docs/en/modding.md): what mods can and can't do, and how VERA20K differs from the original game.
 - [INI profiles](docs/en/ini-roots.md): choosing rules, art and AI files.
 - [Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md)

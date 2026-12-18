@@ -72,6 +72,8 @@ impl RuleSet {
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
         if !rules.phobos {
             rules.phobos_visuals = Default::default();
+            rules.anim_remap_default_color_scheme = crate::rules::house_colors::HouseColorIndex(0);
+            rules.anim_remap_use_invoker_fallback = false;
             for terrain in rules.terrain_object_types.values_mut() {
                 terrain.minimap_color = None;
             }
@@ -82,9 +84,9 @@ impl RuleSet {
                 .contains_key(crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID)
         {
             let id = crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID;
-            rules
-                .warhead_types
-                .push(WarheadType::from_ini_section(id, IniSection::empty()));
+            let mut warhead = WarheadType::from_ini_section(id, IniSection::empty());
+            warhead.kratos_damage_text = rules.kratos_damage_text_default.clone();
+            rules.warhead_types.push(warhead);
             rules.warheads.insert(
                 id.to_owned(),
                 WarheadHandle(rules.warhead_types.len() as u32 - 1),
@@ -1763,6 +1765,10 @@ impl RuleSet {
         };
         let kratos_health_text_globals =
             crate::rules::kratos_health_text::KratosHealthTextGlobals::from_ini(ini);
+        let kratos_damage_text_globals =
+            crate::rules::kratos_damage_text::KratosDamageTextGlobals::from_ini(ini);
+        let kratos_damage_text_disabled = kratos_damage_text_globals.disabled();
+        let kratos_damage_text_default = kratos_damage_text_globals.default_warhead().clone();
         let kratos_building_range_globals =
             crate::rules::kratos_building_range::KratosBuildingRangeGlobals::from_ini(ini);
         let kratos_aircraft_attitude_globals =
@@ -1862,6 +1868,21 @@ impl RuleSet {
         // and every other scheme consumer hold them.
         let skirmish_color_mode =
             crate::rules::skirmish_colors::SkirmishColorMode::from_ini(ini, &mut color_schemes);
+        let (anim_remap_default_color_scheme, anim_remap_use_invoker_fallback) =
+            crate::rules::phobos_switch::phobos_read(|| {
+                let audio_visual = ini.section_or_empty("AudioVisual");
+                let scheme = audio_visual
+                    .read_name("AnimRemapDefaultColorScheme", 2048)
+                    .and_then(|name| {
+                        crate::rules::color_scheme::scheme_entry_by_name(&color_schemes, name)
+                    })
+                    .filter(|&index| index < usize::from(crate::rules::house_colors::NO_REMAP.0))
+                    .map_or(crate::rules::house_colors::HouseColorIndex(0), |index| {
+                        crate::rules::house_colors::HouseColorIndex(index as u8)
+                    });
+                let fallback = audio_visual.read_phobos_bool("AnimRemapUseInvokerFallback", false);
+                (scheme, fallback)
+            });
         let house_color_ramps =
             crate::rules::house_colors::HouseColorRamps::from_schemes(&color_schemes);
         // VERA's team-colour view (Alt+T) draws enemies by team; the palette
@@ -2011,7 +2032,12 @@ impl RuleSet {
                 // (the original engine matches case-insensitively).
                 let canonical = section.name.clone();
                 warheads.entry(canonical.clone()).or_insert_with(|| {
-                    warhead_types.push(WarheadType::from_ini_section(&canonical, section));
+                    warhead_types.push(WarheadType::from_ini_section_with_kratos_damage_text(
+                        &canonical,
+                        section,
+                        &kratos_damage_text_globals,
+                        ini.section("AudioVisual"),
+                    ));
                     WarheadHandle(warhead_types.len() as u32 - 1)
                 });
             } else {
@@ -2332,6 +2358,8 @@ impl RuleSet {
             country_sides: country_side_registry.country_sides,
             ai_target_types,
             color_schemes,
+            anim_remap_default_color_scheme,
+            anim_remap_use_invoker_fallback,
             enemy_team_palette,
             house_color_ramps,
             color_add,
@@ -2383,6 +2411,8 @@ impl RuleSet {
             phobos: false,
             kratos: false,
             kratos_auto_from_art: false,
+            kratos_damage_text_disabled,
+            kratos_damage_text_default,
             npatch: false,
             npatch_fixes: false,
             ra2: false,
@@ -2750,6 +2780,94 @@ mod tests {
         .unwrap();
         assert!(!rules.phobos());
         assert_eq!(rules.phobos_visuals, Default::default());
+    }
+
+    #[test]
+    fn anim_remap_default_color_scheme_resolves_and_falls_back() {
+        let parse = |phobos: &str, audio: &str| {
+            let text = format!(
+                "[General]\nPhobos={phobos}\n\
+                 [Colors]\nGold=40,200,255\nDarkRed=0,230,255\n\
+                 [AudioVisual]\n{audio}"
+            );
+            RuleSet::from_ini(&IniFile::from_str(&text)).expect("the rules read")
+        };
+        let default = parse("yes", "");
+        assert_eq!(default.anim_remap_default_color_scheme.0, 0);
+        assert!(!default.anim_remap_use_invoker_fallback);
+
+        let named = parse(
+            "yes",
+            "AnimRemapDefaultColorScheme= darkred \nAnimRemapUseInvokerFallback=yes\n",
+        );
+        assert_eq!(named.anim_remap_default_color_scheme.0, 1);
+        assert!(named.anim_remap_use_invoker_fallback);
+
+        for bad in ["Missing", "", "none"] {
+            let rules = parse("yes", &format!("AnimRemapDefaultColorScheme={bad}\n"));
+            assert_eq!(
+                rules.anim_remap_default_color_scheme.0, 0,
+                "unknown/blank scheme {bad:?} falls back to the first [Colors] entry"
+            );
+        }
+
+        let off = parse(
+            "no",
+            "AnimRemapDefaultColorScheme=darkred\nAnimRemapUseInvokerFallback=yes\n",
+        );
+        assert!(!off.phobos());
+        assert_eq!(off.anim_remap_default_color_scheme.0, 0);
+        assert!(!off.anim_remap_use_invoker_fallback);
+    }
+
+    #[test]
+    fn phobos_theater_palette_defaults_and_art_only_switch_end_to_end() {
+        use crate::rules::art_data::ArtRegistry;
+        use crate::rules::ini_parser::IniFile;
+
+        let art = IniFile::from_str(
+            "[YATEST]\nTheaterPalette=yes\n[YANOT]\nTheaterPalette=no\n[YADEF]\nLoopEnd=2\n",
+        );
+        let registry = ArtRegistry::from_ini(&art);
+        let read = |name: &str| {
+            registry
+                .anim_runtime_config(name)
+                .expect("the ART animation reads")
+                .phobos_theater_palette
+        };
+        assert_eq!(read("YATEST"), Some(true));
+        assert_eq!(read("YANOT"), Some(false));
+        assert_eq!(
+            read("YADEF"),
+            None,
+            "unset leaves the runtime drawer choice"
+        );
+
+        let rules_with_art = |general: &str| {
+            RuleSet::from_ini_with_fixed_art_for_test(
+                &IniFile::from_str(&format!("{general}[Animations]\n0=YATEST\n")),
+                &art,
+            )
+            .expect("the rules and fixed ART read")
+        };
+        assert!(
+            rules_with_art("").phobos(),
+            "an ART-only TheaterPalette key turns Phobos on"
+        );
+        assert!(
+            !rules_with_art("[General]\nPhobos=no\n").phobos(),
+            "an explicit Phobos=no keeps the ART key dormant"
+        );
+        assert!(
+            RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n"))
+                .expect("the rules read")
+                .phobos()
+        );
+        assert!(
+            !RuleSet::from_ini(&IniFile::empty())
+                .expect("the empty rules read")
+                .phobos()
+        );
     }
 
     /// Phobos re-enables `[JumpjetControls]` as the TechnoType seed. With the

@@ -43,7 +43,10 @@ HarmonyOS PC kullanıyorsanız IChuJianI'nin resmî olmayan [HRA20K sürümünü
 
 ## Durum
 
-Çatışma modu ile yerel ağ ve internet maçları çalışıyor. VERA20K'de diziliş emirleri, arazi deformasyonu ve RA2 modu gibi orijinal oyunda hiç olmayan özellikler de var. Modlar ve haritalar [Wasm modülleriyle](../en/wasm-modules/guide.md) kendi kodlarını da ekleyebilir. Kampanyalar henüz bitmedi. Sırada onları bitirmek, büyük savaşları eski bilgisayarlarda da akıcı hale getirmek ve yeni oyun modları ve özellikler eklemek var. Ayrıca hataları düzeltmek, rastgele harita oluşturucuyu geliştirmek ve özellikle çok oyunculu oyun için arayüzü iyileştirmek istiyoruz.
+- **Çatışma ve çok oyunculu:** Çevrimdışı çatışma (120 oyuncuya kadar), yerel ağ ve çevrimiçi maçlar (30 oyuncuya kadar); Hızlı Maç, dereceli oyun, izleyici modu, tekrarlar ve paylaşımlı ordular dahil.
+- **Kampanyalar:** Tek başına ve eşli (co-op) oynanabilir, ancak bazı görevler hâlâ test ve düzeltme gerektiriyor.
+- **Platformlar:** Windows, macOS, Linux ve Android; ayrıca isteğe bağlı masaüstü başlatıcısı ve bir [tarayıcı önizlemesi](../en/wasm.md).
+- **Orijinalin ötesinde:** VERA AI, geliştirilmiş yol bulma, diziliş emirleri, [kırılabilir buz tabakaları](../en/ts-ice.md), genişletilmiş rastgele haritalar, deneysel bir Red Alert 2 modu ve [Wasm modülleri](../en/wasm-modules/guide.md).
 
 ## Katkıda bulunma
 
@@ -79,10 +82,10 @@ Oklar veri akışını gösterir:
 
 Bu depo motordur. Her platform için yalnızca Rust giriş noktasını ve platform köprüsünün yerel yarısını içerir; platform uygulaması içermez. Platform kabuğu, uygulamayı motorun etrafında oluşturur: platform projesi, motorun çağırdığı platform dilindeki kod (Kotlin, Swift, ArkTS vb.), simgeler ve diğer uygulama varlıkları, paketleme, imzalama ve uygulamanın sürümleri.
 
-- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) resmî kabukları barındırır: şimdilik Android; iOS, HarmonyOS, Nintendo Switch ve ARM üzerinde Linux planlanıyor.
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) resmî kabukları barındırır: şimdilik Android; iOS, HarmonyOS ve Nintendo Switch planlanıyor.
 - Motoru gömen diğer uygulamalar, örneğin VERA20K başlatıcısının Android uygulaması, kendi başına birer kabuktur ve doğrudan bu depoya göre derlenir.
 
-Windows, macOS ve Linux masaüstü yükleyicileri hâlâ burada derlenir.
+Windows, macOS ve Linux (x64 ve ARM64) masaüstü yükleyicileri hâlâ burada derlenir.
 
 ## Derleme ve çalıştırma
 
@@ -225,7 +228,7 @@ This product includes software developed by the [Kratos Authors](../en/kratos.md
 
 - [Belge Atlası](https://yuriplanet.github.io/vera20k/atlas/): tüm belgelere tarayıcıda oynanış, eklentiler, derleme, kurallar, arayüz ve çok oyunculu oyun gibi konulara göre göz atın.
 - [Depo İstatistikleri](https://yuriplanet.github.io/vera20k/stats/): 150 günlük Rust kod satırları, test sayısı, unsafe kullanımı ve alt sistemlere göre yeniden düzenleme hedefleri.
-- [WebAssembly önizlemesi](../en/wasm.md): tarayıcıda çalışan, isteğe bağlı tek oyunculu bir derleme.
+- [WebAssembly önizlemesi](../en/wasm.md): tek oyunculu ve seçmeli çevrimiçi oyun sunan, isteğe bağlı bir tarayıcı derlemesi (aynı derlemedeki masaüstü odalarına katılabilir).
 - [Mod yapım kılavuzu](../en/modding.md): modların neleri yapıp neleri yapamayacağı ve VERA20K ile orijinal oyun arasındaki farklar.
 - [INI profilleri](../en/ini-roots.md): kural, grafik ve yapay zekâ dosyalarını seçme.
 - [Ares](../en/ares.md), [Phobos](../en/phobos.md), [Kratos](../en/kratos.md) ve [NPatch](../en/npatch.md): eklenti desteği ve sınırlamaları.

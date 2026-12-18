@@ -309,11 +309,14 @@ pub fn find_nearby_passable_cell_with_options(
         .iter()
         .rev()
         .find_map(|candidate| candidate.last_miss)
-        && let Some(terrain) = nearby_terrain(q)
     {
-        terrain
-            .shared_cell_dummy()
-            .stamp_coord(last_miss.0, last_miss.1);
+        if let Some(cells) = q.native_cells {
+            cells.dummy().stamp_coord(last_miss.0, last_miss.1);
+        } else if let Some(terrain) = q.resolved_terrain {
+            terrain
+                .shared_cell_dummy()
+                .stamp_coord(last_miss.0, last_miss.1);
+        }
     }
     select_pool(
         &candidates,

@@ -607,6 +607,44 @@ fn the_phobos_switch_keeps_art_image_swap_from_leaking_through() {
     );
 }
 
+/// Phobos `AnimTypeExt::LoadFromINI` reads `CustomPalette=` unconditionally
+/// (`Ext/AnimType/Body.cpp:81`), but the key is a shared Ares name: reading the
+/// raw name must neither enable Phobos under Auto nor expose the Ares switch
+/// field when Ares is off.
+#[test]
+fn the_phobos_switch_keeps_tiled_custom_palette_from_leaking_through() {
+    fn rules(setting: PhobosSetting) -> RuleSet {
+        let art = IniFile::from_str("[TILED]\nTiled=yes\nCustomPalette=axes~~~.pal\n");
+        let processed = RulesLayerStack::new(IniFile::from_str("[General]\n"))
+            .with_phobos_setting(setting)
+            .process_with_fixed_art(&art)
+            .unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    }
+
+    for (setting, enabled) in [
+        (PhobosSetting::Auto, false),
+        (PhobosSetting::Off, false),
+        (PhobosSetting::On, true),
+    ] {
+        let rules = rules(setting);
+        assert_eq!(rules.phobos(), enabled);
+        assert!(!rules.ares(), "CustomPalette must not turn Ares on");
+        let config = rules
+            .art()
+            .anim_runtime_config("TILED")
+            .expect("TILED anim");
+        assert_eq!(config.phobos_custom_palette(), Some("axes~~~.pal"));
+        assert_eq!(
+            config.custom_palette(),
+            None,
+            "the raw Phobos read must not populate the Ares-only palette field"
+        );
+    }
+}
+
 /// `DamagedSpeed` is read during the rules pass, before the projection that
 /// decides `RuleSet::phobos`. An Off setting or `[General] Phobos=no` must keep
 /// its per-type and global values out of the movement chain.

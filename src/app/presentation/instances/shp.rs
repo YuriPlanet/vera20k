@@ -21,7 +21,6 @@ use crate::app::presentation::render::draw_plan_lowering::{
 use crate::app::presentation::world::PresentationMatch;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::ui::game_screen::GameScreen;
 use crate::map::entities::EntityCategory;
 use crate::render::batch::{DepthAxis, SpriteInstance};
 use crate::render::draw_state::DrawState;
@@ -33,6 +32,7 @@ use crate::render::tactical_draw_plan::{BlitPolicy, BuildingPieceKind, SpriteEnc
 use crate::render::unit_atlas::{UnitSpriteKey, VxlLayer, canonical_turret_facing};
 use crate::rules::house_colors::HouseColorIndex;
 use crate::sim::animation;
+use crate::ui::game_screen::GameScreen;
 use smol_str::StrExt;
 
 /// Frame offset between a turret heading bucket and the SHP turret frame an
@@ -127,7 +127,8 @@ pub(crate) fn shp_inputs<'a>(
     let unit_atlas = presentation.atlases().unit_atlas();
     Some(ShpInputs {
         motion: presentation
-            .effects().unit_motion()
+            .effects()
+            .unit_motion()
             .sampling()
             .then_some(presentation.effects().unit_motion()),
         diagnostics: match_state
@@ -155,7 +156,8 @@ pub(crate) fn shp_inputs<'a>(
         lighting: presentation.effects().lighting().grid(),
         house_colors: presentation.effective_house_color_map(),
         building_zshape: presentation
-            .atlases().building_zshape()
+            .atlases()
+            .building_zshape()
             .map(|zshape| zshape.frame_offset),
     })
 }
@@ -2133,14 +2135,12 @@ fn emit_building_turret_vxl(
         };
         let tx = building_sx + anim_x as f32 + entry.offset_x + ox;
         let ty = building_sy + anim_y as f32 + entry.offset_y + oy;
-        let zshape_origin = entry
-            .native_draw_bounds
-            .map_or([0.0, 0.0], |[_, y, _, h]| {
-                [
-                    ((building_sy + anim_y as f32 + oy + 0.5).floor() as i32 + y) as f32,
-                    h as f32,
-                ]
-            });
+        let zshape_origin = entry.native_draw_bounds.map_or([0.0, 0.0], |[_, y, _, h]| {
+            [
+                ((building_sy + anim_y as f32 + oy + 0.5).floor() as i32 + y) as f32,
+                h as f32,
+            ]
+        });
         let policy = BlitPolicy::z_read(SpriteEncoding::Voxel);
         pieces.push(PlannedBuildingPieceInstance {
             kind: BuildingPieceKind::PoweredOrActiveOverlay,
@@ -2493,7 +2493,8 @@ pub(crate) fn build_building_anim_instances(
         return;
     };
     let grid = match_state.match_presentation.effects().lighting().grid();
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
+    let local_owner =
+        crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner
         .as_deref()
         .and_then(|name| sim.interner().get(name));
@@ -2535,10 +2536,9 @@ pub(crate) fn build_building_anim_instances(
         if slot_anims.iter().all(Option::is_none) {
             continue;
         }
+        let house_colors = match_state.match_presentation.effective_house_color_map();
         let owner = sim.interner().resolve(building.owner());
-        let house_color = match_state
-            .match_presentation
-            .effective_house_color_map()
+        let house_color = house_colors
             .get(owner)
             .copied()
             .unwrap_or(crate::rules::house_colors::NO_REMAP);
@@ -2584,6 +2584,7 @@ pub(crate) fn build_building_anim_instances(
             Some(rules),
             sim.interner().resolve(building.type_ref()),
             house_color,
+            Some(house_colors),
             tint,
             selected_palette,
             grid,
@@ -2600,7 +2601,10 @@ pub(crate) fn build_building_anim_instances(
             viewport,
             draw_state,
             fade_ramp,
-            match_state.match_presentation.in_game_options().detail_level as i32,
+            match_state
+                .match_presentation
+                .in_game_options()
+                .detail_level as i32,
         );
     }
 }
@@ -2669,6 +2673,7 @@ fn emit_building_anims(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     building_type: &str,
     house_color: HouseColorIndex,
+    _house_colors: Option<&crate::map::houses::HouseColorMap>,
     tint: [f32; 3],
     attached_palette: crate::render::palette_light::PaletteLight,
     light_grid: &crate::map::lighting::CellLightGrid,
@@ -2725,6 +2730,19 @@ fn emit_building_anims(
         if !runtime_config.art_body_read && runtime_config.raw_shp_frame_count.is_none() {
             continue;
         }
+        let phobos = rules.is_some_and(|rules| rules.phobos());
+        // Phobos `TheaterPalette=` overrides the building slot's
+        // `ShouldUseCellDrawer` palette arm (default false for a non-tile
+        // slot); IsVeins keeps native priority. The shared context also
+        // matches the atlas pre-registration for Tiled and AltPalette slots.
+        let cell_drawer =
+            crate::render::sprite_atlas::building_anim_cell_drawer(Some(runtime_config), phobos);
+        let (context, key_house_color) = crate::render::sprite_atlas::building_anim_palette_key(
+            Some(runtime_config),
+            phobos,
+            rules,
+            house_color,
+        );
         // DrawIt's translucency selection (`0x00423061`): a building being
         // erased draws its slot anims at 50%, or 75% for `DoubleThick=`, and
         // a fading one by the `+0x178` it wrote them.
@@ -2743,10 +2761,14 @@ fn emit_building_anims(
         let Some(flags) = super::overlays::anim_instance_flags(
             Some(runtime_config),
             instance.draw_flags(),
-            anim_frame,
+            // Phobos reads `AnimClass::Animation.Value` (this anim's own frame),
+            // not the building's presentation turret draw frame.
+            instance.runtime().current_frame,
             i32::from(art.frame_count.unwrap_or(0)),
             detail_level,
             draw_runtime,
+            phobos,
+            super::overlays::anim_attached_cloaked(presented, instance),
         ) else {
             continue;
         };
@@ -2756,18 +2778,12 @@ fn emit_building_anims(
         let Ok(frame) = u16::try_from(anim_frame.wrapping_add(runtime_config.start)) else {
             continue;
         };
-        let context =
-            crate::render::sprite_atlas::attached_anim_palette_context(Some(runtime_config));
         let anim_key: ShpSpriteKey = ShpSpriteKey {
             palette_context: context,
             type_id: anim_name.into(),
             facing: 0,
             frame,
-            house_color: if context == crate::render::sprite_atlas::ShpPaletteContext::GlobalAnim {
-                HouseColorIndex(0)
-            } else {
-                house_color
-            },
+            house_color: key_house_color,
         };
         let anim_entry = atlas.get(&anim_key);
 
@@ -2798,8 +2814,8 @@ fn emit_building_anims(
         // Building mark 0043F9A6..0043FA68 supplies explicit selected Convert/top
         // only when ShouldUseCellDrawer, at the light UpdateAnimation keeps
         // armed (`lighting::building_anim_light`).
-        let (anim_tint, palette_light) = if config.is_none_or(|c| c.should_use_cell_drawer) {
-            if config.is_some_and(|c| c.use_normal_light) {
+        let (anim_tint, palette_light) = if cell_drawer {
+            if runtime_config.use_normal_light {
                 (tint, attached_palette.with_brightness(1000))
             } else {
                 crate::app::presentation::lighting::building_anim_light(
@@ -2821,6 +2837,7 @@ fn emit_building_anims(
                 false,
                 instance.remap().as_ref(),
                 1000,
+                phobos,
             );
             (
                 tint,
@@ -2882,6 +2899,7 @@ fn emit_building_anims(
                     ),
                     extra_shadow: rules.is_none_or(|rules| !rules.phobos())
                         || config.is_none_or(|config| config.phobos_extra_shadow),
+                    phobos,
                     body: SpriteInstance {
                         depth: anim_depth,
                         tint: anim_tint,
@@ -3584,10 +3602,8 @@ mod tests {
 
     #[test]
     fn drop_pod_air_image_key_uppercases_mixed_case_image_names() {
-        let key = super::drop_pod_air_image_key(
-            "PodArt",
-            crate::rules::house_colors::HouseColorIndex(0),
-        );
+        let key =
+            super::drop_pod_air_image_key("PodArt", crate::rules::house_colors::HouseColorIndex(0));
         assert_eq!(key.type_id.as_str(), "PODART");
         assert_eq!(key.facing, 0);
         assert_eq!(key.frame, 0);
