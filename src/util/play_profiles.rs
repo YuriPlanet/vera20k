@@ -3533,11 +3533,9 @@ pub fn backup_corrupt_baseline(settings_dir: &Path) {
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
         match crate::util::file_system::read(&src) {
-            Ok(bytes) => {
-                let end = bytes.len().min(MAX_CORRUPT_BASELINE_BACKUP_BYTES);
-                if let Err(error) =
-                    crate::util::file_system::write_regular_atomic(&dst, &bytes[..end])
-                {
+            Ok(mut bytes) => {
+                bytes.truncate(MAX_CORRUPT_BASELINE_BACKUP_BYTES);
+                if let Err(error) = crate::util::file_system::write_regular_atomic(&dst, &bytes) {
                     log::warn!(
                         "Could not write corrupt Play Profile baseline backup {}: {error}",
                         dst.display()
