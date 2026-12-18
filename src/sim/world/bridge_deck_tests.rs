@@ -441,10 +441,10 @@ fn a_bombed_bridge_hut_drops_its_bridge() {
 
 /// A DETONATE event (`EventClass::Execute` `0x004C7823`) sets off the bomb on
 /// a bridge-repair hut, and the hut's collapse (`0x00438982`, whose result
-/// Detonate never reads) still reaches the frame's end, which rebuilds the
-/// bridge projection for the frames after it.
+/// Detonate never reads) publishes the bridge change synchronously and reports
+/// it in the tick result.
 #[test]
-fn a_detonated_bridge_huts_collapse_reaches_the_frames_end() {
+fn a_detonated_bridge_huts_collapse_publishes_and_reports_bridge_change() {
     use crate::sim::command::{Command, CommandEnvelope};
     let (mut sim, rules, registry, hut) = bridge_hut_scene(true);
     let russians = sim.interner.get("Russians").unwrap();
@@ -462,6 +462,6 @@ fn a_detonated_bridge_huts_collapse_reaches_the_frames_end() {
     assert!(strip_cell_dropped(&sim, 15), "the hut's bridge dropped");
     assert!(
         tick.bridge_state_changed,
-        "the frame's end rebuilt the bridge"
+        "the bridge owner reported the collapse"
     );
 }

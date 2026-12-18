@@ -93,7 +93,6 @@ const DIG_ANIM_DRAW_FLAGS: u32 = 0x600;
 pub(crate) struct TunnelProcessOutcome {
     /// DiggingOut's arrival ran `PerCellProcess(2)` (`0x00729086`).
     pub(crate) per_cell_ran: bool,
-    pub(crate) bridge_state_changed: bool,
 }
 
 fn tunnel_runtime(entities: &EntityStore, id: u64) -> Option<&TunnelRuntime> {
@@ -818,7 +817,7 @@ impl Simulation {
                         registry,
                         effects,
                     ) {
-                        Ok(changed) => outcome.bridge_state_changed |= changed,
+                        Ok(()) => {}
                         Err(error) => log::debug!("Tunnel {id} arrival PerCellProcess: {error}"),
                     }
                     outcome.per_cell_ran = true;

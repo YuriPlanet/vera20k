@@ -335,13 +335,7 @@ pub(super) fn apply_queued_body(
 }
 
 /// `MissionClass::AI` (`0x005B3060`) for a building (module doc).
-pub(super) fn dispatch(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
-) {
+pub(super) fn dispatch(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut ObjectAiCtx<'_>) {
     let Some(mut slot) = sim.substrate.entities.slot_of(id) else {
         return;
     };
@@ -448,9 +442,7 @@ pub(super) fn dispatch(
             Some(delay) => delay,
             None => return,
         },
-        Some(MissionType::Missile) => {
-            super::building_missile::mission_missile(sim, id, rules, ctx, bridge_state_changed)
-        }
+        Some(MissionType::Missile) => super::building_missile::mission_missile(sim, id, rules, ctx),
         // Every other slot of the building's table, and no mission (above
         // `0x1F`, `0x005B30BB`), is a MissionClass stub; its Capture, Sabotage
         // and Harvest slots jump to them (`0x0044B760`, `0x0044B770`).
@@ -2625,7 +2617,6 @@ pub(super) fn process_delayed_fire(
     id: u64,
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
 ) {
     let Some(core) = sim.substrate.entities.core_of(id) else {
         return;
@@ -2635,7 +2626,7 @@ pub(super) fn process_delayed_fire(
         return;
     }
     if rules.ares() {
-        ares_prism_forwarding::update_prism(sim, id, rules, ctx, bridge_state_changed);
+        ares_prism_forwarding::update_prism(sim, id, rules, ctx);
     } else if let Some(shot) = stock_delayed_fire(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
@@ -2655,9 +2646,7 @@ pub(super) fn process_delayed_fire(
         id,
         rules,
     ) {
-        *bridge_state_changed |= sim
-            .commit_fire_visit(shot, rules, ctx.overlay_registry, &mut ctx.effects)
-            .bridge_state_changed;
+        let _ = sim.commit_fire_visit(shot, rules, ctx.overlay_registry, &mut ctx.effects);
     }
 }
 
@@ -3070,7 +3059,7 @@ impl Simulation {
         if self.substrate.entities.attack_target_of(id).is_some() {
             let _ = mission_attack(self, id, rules, &mut ctx);
         }
-        process_delayed_fire(self, id, rules, &mut ctx, &mut false);
+        process_delayed_fire(self, id, rules, &mut ctx);
     }
 }
 

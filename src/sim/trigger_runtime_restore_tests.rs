@@ -322,17 +322,10 @@ fn restore130_still_repairs_only_existing_buildings() {
     ));
     assert_eq!(active(&sim).len(), 2);
     assert_eq!(
-        sim.substrate
-            .entities
-            .health(building)
-            .unwrap()
-            .current(),
+        sim.substrate.entities.health(building).unwrap().current(),
         rules.object("CABHUT").unwrap().strength
     );
-    assert_eq!(
-        sim.substrate.entities.health(unit).unwrap().current(),
-        7
-    );
+    assert_eq!(sim.substrate.entities.health(unit).unwrap().current(), 7);
 }
 
 #[test]

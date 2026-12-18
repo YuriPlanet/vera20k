@@ -109,11 +109,13 @@ impl ObjectAiCtx<'_> {
 pub(super) struct ObjectAiOutcome {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) visited: bool,
-    pub(super) bridge_state_changed: bool,
     pub(super) destroyed_structure: bool,
     ownership_changed: bool,
     pub(super) landed: bool,
     pub(super) frame_error: Option<super::FrameAdvanceError>,
+    /// Structure-removal count when this visit began; a visit's own changes
+    /// compare against it instead of reading the frame-wide sticky flag.
+    structure_generation_at_entry: Option<u64>,
 }
 
 impl ObjectAiOutcome {
@@ -123,6 +125,19 @@ impl ObjectAiOutcome {
             visited: true,
             ..Default::default()
         }
+    }
+
+    fn visited_for(sim: &Simulation) -> Self {
+        Self {
+            structure_generation_at_entry: Some(sim.navigation_requests.structure_generation()),
+            ..Self::visited()
+        }
+    }
+
+    fn record_structure_changes(&mut self, sim: &Simulation) {
+        self.destroyed_structure |= self
+            .structure_generation_at_entry
+            .is_some_and(|entry| sim.navigation_requests.structure_generation() != entry);
     }
 
     pub(super) fn ownership_changed(&self) -> bool {
@@ -499,7 +514,7 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
-        let mut outcome = ObjectAiOutcome::visited();
+        let mut outcome = ObjectAiOutcome::visited_for(self);
         // BulletClass::AI opens with ObjectClass::AI, which Ares'
         // `ObjectClass_Update_AlphaLight` (`0x005F3E70`, `10047730`) heads.
         if rules.ares() {
@@ -805,12 +820,13 @@ impl Simulation {
         ctx: &mut ObjectAiCtx<'_>,
         outcome: &mut ObjectAiOutcome,
     ) {
-        outcome.bridge_state_changed |= self.commit_logic_projectile_detonations(
+        self.commit_logic_projectile_detonations(
             rules,
             ctx.overlay_registry,
             detonations,
             &mut ctx.effects,
         );
+        outcome.record_structure_changes(self);
         if terminal {
             let retired = self.retire_non_entity_object(
                 id,
@@ -833,7 +849,7 @@ impl Simulation {
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::BULLETS);
-        let mut outcome = ObjectAiOutcome::visited();
+        let mut outcome = ObjectAiOutcome::visited_for(self);
         let (updated, detonations) = prepared.into_commit();
         self.projectiles.commit_pure_flight(id, updated);
         // A prepared turn always detonated or expired.
@@ -969,7 +985,7 @@ impl Simulation {
         let _visit_guard = crate::sim::world::unit_ai_profile::Guard::new(
             crate::sim::world::unit_ai_profile::VISIT,
         );
-        let mut outcome = ObjectAiOutcome::visited();
+        let mut outcome = ObjectAiOutcome::visited_for(self);
         let kind = {
             #[cfg(feature = "unit-ai-split")]
             let _classify_guard = crate::sim::world::unit_ai_profile::Guard::new(
@@ -1002,7 +1018,7 @@ impl Simulation {
             Some(ObjectKind::Entity) => {}
             Some(ObjectKind::Anim) => {
                 match self.visit_anim(id, rules, ctx.overlay_registry, &mut ctx.effects) {
-                    Ok(changed) => outcome.bridge_state_changed = changed,
+                    Ok(()) => {}
                     Err(error) => {
                         outcome.frame_error = Some(super::FrameAdvanceError::new(
                             self.session.tick(),
@@ -1024,7 +1040,7 @@ impl Simulation {
             }
             Some(ObjectKind::VoxelAnim) => {
                 match self.visit_voxel_anim(id, rules, &mut ctx.effects) {
-                    Ok(changed) => outcome.bridge_state_changed = changed,
+                    Ok(()) => {}
                     Err(error) => {
                         outcome.frame_error = Some(super::FrameAdvanceError::new(
                             self.session.tick(),
@@ -1192,17 +1208,15 @@ impl Simulation {
         // `BuildingClass_AI_Radiation @ 0x43FB23` follows that edge sample and
         // runs for every live building each frame. The function keeps the
         // retail path inert while the game's Phobos switch is off.
-        if category == Some(EntityCategory::Structure)
-            && let Some(receipt) = crate::sim::combat::world_receiver::apply_building_radiation(
+        if category == Some(EntityCategory::Structure) {
+            let _ = crate::sim::combat::world_receiver::apply_building_radiation(
                 self,
                 rules,
                 id,
                 ctx.overlay_registry,
                 &mut ctx.effects,
-            )
-        {
-            outcome.bridge_state_changed |= receipt.bridge_state_changed;
-            outcome.destroyed_structure |= receipt.structure_destroyed;
+            );
+            outcome.record_structure_changes(self);
         }
         // `UnitClass::AI` opens with an offline Unit's sparks
         // (`0x007360C9..0x007361A4`), ahead of its tube and Temporal tests.
@@ -1479,8 +1493,7 @@ fn techno_ai_shell(
     // A quiet unit is neither warped nor warping (`world::quiet_units`).
     // `quiet` is the mark the caller read with the entity: only an Aircraft
     // or a Structure, neither ever quiet, is written between.
-    let temporal_frozen =
-        !quiet && sim.temporal_ai_prologue(id, rules, ctx, &mut outcome.bridge_state_changed);
+    let temporal_frozen = !quiet && sim.temporal_ai_prologue(id, rules, ctx);
     if temporal_frozen {
         return;
     }
@@ -1670,7 +1683,7 @@ fn techno_ai_shell(
                 return;
             }
             match dispatch_foot_mission(sim, id, rules, ctx) {
-                Ok(changed) => outcome.bridge_state_changed |= changed,
+                Ok(()) => outcome.record_structure_changes(sim),
                 Err(error) => {
                     outcome.frame_error = Some(super::FrameAdvanceError::new(
                         sim.session.tick(),
@@ -1849,7 +1862,8 @@ fn techno_ai_shell(
             if !mission_counter_step(sim, id, rules, ctx, outcome) {
                 return;
             }
-            building_missions::dispatch(sim, id, rules, ctx, &mut outcome.bridge_state_changed);
+            building_missions::dispatch(sim, id, rules, ctx);
+            outcome.record_structure_changes(sim);
             if sim
                 .substrate
                 .entities
@@ -1988,13 +2002,8 @@ fn techno_ai_shell(
             // BuildingClass::UpdateRepairAndPower (`0x004401B6`): the
             // computer's low-credit sale or auto-repair start, then the
             // repair step.
-            building_missions::process_delayed_fire(
-                sim,
-                id,
-                rules,
-                ctx,
-                &mut outcome.bridge_state_changed,
-            );
+            building_missions::process_delayed_fire(sim, id, rules, ctx);
+            outcome.record_structure_changes(sim);
             Simulation::update_tesla_charge(
                 &sim.interner,
                 &mut sim.substrate,
@@ -2208,10 +2217,8 @@ fn techno_ai_shell(
             }
             // MissionClass::AI, inside this slot and before Fly Process
             // (FootClass::AI4DA530). A Mission_Attack strike fires here.
-            if let Some(receipt) = crate::sim::aircraft::dispatch_mission(sim, id, rules, ctx) {
-                outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                outcome.destroyed_structure |= receipt.structure_destroyed;
-            }
+            let _ = crate::sim::aircraft::dispatch_mission(sim, id, rules, ctx);
+            outcome.record_structure_changes(sim);
             passive_acquire_step(sim, id, rules, ctx);
             if !techno_after_acquisition(sim, id, rules, ctx, outcome) {
                 kratos_aircraft_update_end(

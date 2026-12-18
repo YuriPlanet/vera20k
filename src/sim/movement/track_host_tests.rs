@@ -57,7 +57,9 @@ fn fixture(family: TrackFamily, budget: i32) -> (Simulation, TrackInvocation, i3
     sim.interner = crate::sim::intern::test_interner();
     sim.substrate.entities.insert(entity);
     let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     status
         .lifecycle_mut_for_test()
@@ -429,7 +431,9 @@ fn per_cell_partner_fixture(
         .status_mut_for_test(producer_id)
         .unwrap();
     status.set_on_bridge_for_test(producer_on_bridge);
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     status
         .lifecycle_mut_for_test()
@@ -1010,7 +1014,9 @@ fn idle_base_fixture(category: EntityCategory) -> Simulation {
     actor.locomotor = None;
     sim.substrate.entities.insert(actor);
     let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     status
         .lifecycle_mut_for_test()
@@ -1157,8 +1163,7 @@ fn drive_crush_fixture_with(
         .mover_facts_mut_for_test(1)
         .unwrap()
         .set_drive_accelerates_for_test(input["accelerates"].as_bool().unwrap());
-    *sim.substrate.entities.health_mut_for_test(1).unwrap() =
-        crate::sim::combat::Health::new(300);
+    *sim.substrate.entities.health_mut_for_test(1).unwrap() = crate::sim::combat::Health::new(300);
     let actor = sim.substrate.entities.get_mut(1).unwrap();
     actor.foot_speed.set_speed_fraction(SIM_ONE);
     actor
@@ -1295,7 +1300,11 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
         assert_crush_history_state(sim.substrate.entities.get(1).unwrap(), &row["pre_entry"]);
         let advance_speed = |sim: &mut Simulation| {
             let mover_facts = sim.substrate.entities.mover_facts(1).unwrap_or_default();
-            let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(1)
+                .unwrap();
             super::super::track_speed::advance(
                 entity,
                 status.on_bridge(),
@@ -1444,7 +1453,11 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
         1
     );
     let mover_facts = sim.substrate.entities.mover_facts(1).unwrap_or_default();
-    let (actor, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+    let (actor, status) = sim
+        .substrate
+        .entities
+        .get_mut_with_status_for_test(1)
+        .unwrap();
     assert!(actor.foot_speed.crush_slowdown());
     assert_eq!(
         actor.foot_speed.applied_fraction(),

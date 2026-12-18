@@ -107,9 +107,6 @@ pub enum TriggerEffect {
         duration: i32,
         frame: i32,
     },
-    /// A synchronous trigger receiver already published changed bridge state.
-    /// The frame owner includes this receipt in its existing terrain refresh.
-    BridgeStateChanged,
     /// Ordered native100/117 request. The app owns media, audio and clocks;
     /// 117 acquires a scenario hold only when its queued clip is drawn.
     RadarMovie {
@@ -707,7 +704,9 @@ impl TriggerRuntime {
         self.indexes.object_attachments.clear();
         self.indexes.team_attachments.clear();
         self.indexes.tag_attachments.clear();
-        self.indexes.tag_attachments.resize_with(self.tags.len(), Vec::new);
+        self.indexes
+            .tag_attachments
+            .resize_with(self.tags.len(), Vec::new);
         for (&attachment, &tag) in &self.attachments {
             match attachment {
                 TagAttachment::Object(id) => {
@@ -727,7 +726,9 @@ impl TriggerRuntime {
             self.indexes.tag_cells.entry(tag).or_default().push(cell);
         }
         self.indexes.trigger_parent_tag.clear();
-        self.indexes.trigger_parent_tag.resize(self.triggers.len(), None);
+        self.indexes
+            .trigger_parent_tag
+            .resize(self.triggers.len(), None);
         for (tag_index, tag) in self.tags.iter().enumerate() {
             if let Some(tag) = tag {
                 for &trigger in &tag.triggers {
@@ -750,12 +751,16 @@ impl TriggerRuntime {
             let tag = self.indexes.object_attachments.get(&subject).copied();
             debug_assert_eq!(
                 tag,
-                self.attachments.get(&TagAttachment::Object(subject)).copied(),
+                self.attachments
+                    .get(&TagAttachment::Object(subject))
+                    .copied(),
                 "object_attachments index diverged for object {subject}"
             );
             tag
         } else {
-            self.attachments.get(&TagAttachment::Object(subject)).copied()
+            self.attachments
+                .get(&TagAttachment::Object(subject))
+                .copied()
         }
     }
 

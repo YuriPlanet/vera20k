@@ -2086,7 +2086,6 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         ctx: &mut crate::sim::world::ObjectAiCtx<'_>,
-        bridge_state_changed: &mut bool,
     ) -> bool {
         let registry = ctx.overlay_registry;
         let Some((category, untouched)) = self
@@ -2176,9 +2175,8 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| entity.active_chrono_warp().is_some())
             {
-                match self.process_chrono_warp(id, rules, ctx) {
-                    Ok(changed) => *bridge_state_changed |= changed,
-                    Err(error) => log::warn!("chrono warp {id} prologue Process: {}", error.cause),
+                if let Err(error) = self.process_chrono_warp(id, rules, ctx) {
+                    log::warn!("chrono warp {id} prologue Process: {}", error.cause);
                 }
             } else {
                 // Infantry51BB81..51BBC0 runs the ordinary Teleport's extra

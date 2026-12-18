@@ -179,17 +179,16 @@ fn original_anim_ore_loop_keeps_direction_aliasing_density_and_constructor_refus
             position.z = BRIDGE_DECK_HEIGHT_LEPTONS;
         }
         assert_rng(&sim, expected, "before");
-        assert!(
-            !sim.anim_bounce_landing(
-                0,
-                &config,
-                &rules,
-                Some(&registry),
-                position,
-                &mut FrameEffects::empty()
-            )
-            .unwrap()
-        );
+        sim.anim_bounce_landing(
+            0,
+            &config,
+            &rules,
+            Some(&registry),
+            position,
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+        assert!(!sim.navigation_requests_bridges_for_test());
         assert_rng(&sim, expected, "after");
         for cell in expected["cells"].as_array().unwrap() {
             let x = cell["cell"][0].as_u64().unwrap() as u16;
@@ -230,17 +229,16 @@ fn meteor_landing_runs_children_without_expire_and_uses_last_water_splash() {
     assert!(count > 0);
     assert_eq!(config.spawns.as_deref(), Some("CHILD"));
     assert_eq!(config.spawn_count, 3);
-    assert!(
-        !sim.anim_bounce_landing(
-            0,
-            config,
-            &rules,
-            None,
-            glam::IVec3::new(10368, 10368, 0),
-            &mut FrameEffects::empty()
-        )
-        .unwrap()
-    );
+    sim.anim_bounce_landing(
+        0,
+        config,
+        &rules,
+        None,
+        glam::IVec3::new(10368, 10368, 0),
+        &mut FrameEffects::empty(),
+    )
+    .unwrap();
+    assert!(!sim.navigation_requests_bridges_for_test());
     assert_eq!(sim.anims().count(), count as usize);
     assert_eq!(
         sim.scenario_rng.native_state_hex(),
@@ -255,18 +253,17 @@ fn meteor_landing_runs_children_without_expire_and_uses_last_water_splash() {
         .cell_mut_for_test(40, 40)
         .unwrap()
         .land_type = 2;
-    assert!(
-        !water
-            .anim_bounce_landing(
-                0,
-                config,
-                &rules,
-                None,
-                glam::IVec3::new(10368, 10368, 0),
-                &mut FrameEffects::empty()
-            )
-            .unwrap()
-    );
+    water
+        .anim_bounce_landing(
+            0,
+            config,
+            &rules,
+            None,
+            glam::IVec3::new(10368, 10368, 0),
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+    assert!(!water.navigation_requests_bridges_for_test());
     let anims: Vec<_> = water.anims().map(|(_, a)| a).collect();
     assert_eq!(anims.len(), 1);
     assert_eq!(water.interner.resolve(anims[0].type_id), "SPLASH2");
@@ -324,18 +321,17 @@ fn kratos_water_landing_spawns_custom_owned_wake_and_splash_even_for_meteor() {
         .find(|id| !before_ids.contains(id))
         .expect("the landing chunk spawned");
     water.substrate.set_anim_owner_house(id, owner);
-    assert!(
-        !water
-            .anim_bounce_landing(
-                id,
-                config,
-                &rules,
-                None,
-                glam::IVec3::new(10368, 10368, 0),
-                &mut FrameEffects::empty()
-            )
-            .unwrap()
-    );
+    water
+        .anim_bounce_landing(
+            id,
+            config,
+            &rules,
+            None,
+            glam::IVec3::new(10368, 10368, 0),
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+    assert!(!water.navigation_requests_bridges_for_test());
     let anims: Vec<_> = water
         .anims()
         .filter(|&(anim_id, _)| *anim_id != id)
@@ -454,18 +450,17 @@ fn water_landing_damage(rules: &RuleSet) -> (i32, i32) {
         anim_id,
         config,
     );
-    assert!(
-        !water
-            .anim_bounce_landing(
-                anim_id,
-                config,
-                rules,
-                None,
-                glam::IVec3::new(10368, 10368, 0),
-                &mut FrameEffects::empty()
-            )
-            .unwrap()
-    );
+    water
+        .anim_bounce_landing(
+            anim_id,
+            config,
+            rules,
+            None,
+            glam::IVec3::new(10368, 10368, 0),
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+    assert!(!water.navigation_requests_bridges_for_test());
     let after = water
         .substrate
         .entities
@@ -607,18 +602,17 @@ fn kratos_anim_warhead_play_anim_spawns_the_selected_detonation_anim() {
         anim_id,
         config,
     );
-    assert!(
-        !world
-            .anim_bounce_landing(
-                anim_id,
-                config,
-                &rules,
-                None,
-                glam::IVec3::new(10368, 10368, 0),
-                &mut FrameEffects::empty(),
-            )
-            .unwrap()
-    );
+    world
+        .anim_bounce_landing(
+            anim_id,
+            config,
+            &rules,
+            None,
+            glam::IVec3::new(10368, 10368, 0),
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+    assert!(!world.navigation_requests_bridges_for_test());
     let anims: Vec<_> = world
         .anims()
         .map(|(_, anim)| {
@@ -736,18 +730,17 @@ fn kratos_only_warhead_anim_gets_owner_and_creator_through_detonation() {
         anim_id,
         config,
     );
-    assert!(
-        !world
-            .anim_bounce_landing(
-                anim_id,
-                config,
-                &rules,
-                None,
-                glam::IVec3::new(10368, 10368, 0),
-                &mut FrameEffects::empty(),
-            )
-            .unwrap()
-    );
+    world
+        .anim_bounce_landing(
+            anim_id,
+            config,
+            &rules,
+            None,
+            glam::IVec3::new(10368, 10368, 0),
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+    assert!(!world.navigation_requests_bridges_for_test());
     assert!(
         target_health(&world) < before_landing,
         "the detonation-created meteor keeps its owner and creator through the water landing damage"
@@ -900,18 +893,17 @@ fn kratos_anim_damage_takeover_switch_suppresses_damage_but_keeps_water_anims() 
         .find(|id| !before_ids.contains(id))
         .expect("the landing chunk spawned");
     water.substrate.set_anim_owner_house(anim_id, owner);
-    assert!(
-        !water
-            .anim_bounce_landing(
-                anim_id,
-                config,
-                &rules,
-                None,
-                glam::IVec3::new(10368, 10368, 0),
-                &mut FrameEffects::empty(),
-            )
-            .unwrap()
-    );
+    water
+        .anim_bounce_landing(
+            anim_id,
+            config,
+            &rules,
+            None,
+            glam::IVec3::new(10368, 10368, 0),
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+    assert!(!water.navigation_requests_bridges_for_test());
     let owners: Vec<_> = water
         .anims()
         .filter(|&(spawned_id, _)| *spawned_id != anim_id)

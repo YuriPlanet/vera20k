@@ -63,10 +63,7 @@ fn is_ship(case: &Value) -> bool {
     case["input"]["family"] == "ship"
 }
 
-fn mirrored_state(
-    entity: &GameEntity,
-    status: crate::sim::entity_store::HotStatus,
-) -> Value {
+fn mirrored_state(entity: &GameEntity, status: crate::sim::entity_store::HotStatus) -> Value {
     let locomotor = entity.locomotor.as_ref().unwrap();
     let (track, head, destination, valid, target) =
         match locomotor.selected_ship_runtime().and_then(|r| r.retained()) {
@@ -162,10 +159,8 @@ fn fixture(case: &Value) -> Simulation {
     ));
     // These are separate native bytes. In particular, dead-but-present owners
     // must not acquire a new success-path gate from health or LogicVector.
-    let mut hot = crate::sim::entity_store::HotRow::constructed(
-        entity.construction_frame_hint(),
-        100,
-    );
+    let mut hot =
+        crate::sim::entity_store::HotRow::constructed(entity.construction_frame_hint(), 100);
     hot.status_mut_for_test()
         .lifecycle_mut_for_test()
         .set_object_alive_for_test(integer(&before["owner_alive"]) != 0);

@@ -172,9 +172,9 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<Option<bool>, RuntimeOverlayError> {
+    ) -> Result<bool, RuntimeOverlayError> {
         let Some(mut body) = self.anim(id).and_then(|anim| anim.bounce) else {
-            return Ok(None);
+            return Ok(false);
         };
         let outcome = anim_bounce_update(
             &self.substrate.occupancy,
@@ -216,7 +216,7 @@ impl Simulation {
                 id,
                 rules,
             );
-            return Ok(Some(false));
+            return Ok(true);
         }
         let position = body.position_leptons();
         let location = AnimWorldCoord {
@@ -234,9 +234,8 @@ impl Simulation {
             }
         }
         if falling {
-            return Ok(None);
+            return Ok(false);
         }
-        let mut bridge_state_changed = false;
         let mut landing_snapshot = None;
         if outcome == BounceOutcome::Bounced {
             if let Some((damage, warhead_ref)) = anim_bounce_contact(
@@ -259,7 +258,7 @@ impl Simulation {
                 config,
                 rules,
             ) {
-                bridge_state_changed |= self.apply_bounce_contact_damage(
+                self.apply_bounce_contact_damage(
                     position,
                     config.damage_radius,
                     crate::sim::world::BounceContactDamage::Anim(damage),
@@ -305,7 +304,7 @@ impl Simulation {
         }
         // The Stopped arm above destroyed the anim; `landing_snapshot` keeps
         // its owner/creator and Kratos damage state for the landing arm.
-        bridge_state_changed |= self.anim_bounce_landing_with_snapshot(
+        self.anim_bounce_landing_with_snapshot(
             id,
             config,
             rules,
@@ -341,7 +340,7 @@ impl Simulation {
             id,
             rules,
         );
-        Ok(Some(bridge_state_changed))
+        Ok(true)
     }
 }
 
@@ -451,7 +450,7 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         position: glam::IVec3,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, RuntimeOverlayError> {
+    ) -> Result<(), RuntimeOverlayError> {
         self.anim_bounce_landing_with_snapshot(
             id,
             config,
@@ -473,7 +472,7 @@ impl Simulation {
         position: glam::IVec3,
         snapshot: Option<KratosAnimSnapshot>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, RuntimeOverlayError> {
+    ) -> Result<(), RuntimeOverlayError> {
         let location = AnimWorldCoord {
             x: position.x,
             y: position.y,
@@ -543,10 +542,9 @@ impl Simulation {
                 location,
                 owner_house,
             );
-            return Ok(false);
+            return Ok(());
         }
         if water && !rules.phobos() {
-            let mut bridge_state_changed = false;
             if rules.kratos() {
                 // Kratos `0x423CD5` hook (`src/Hooks/AnimExtHook.cpp`):
                 // Explosion_Damage(true, false) applies the anim's area
@@ -557,7 +555,7 @@ impl Simulation {
                 // stock, even for a meteor) and the custom Splash or stock
                 // SplashList pick, each owned by the landing anim.
                 if kratos_takeover && rules.combat_damage.allow_damage_if_debris_hit_water {
-                    bridge_state_changed = self.kratos_anim_damage_with_snapshot(
+                    self.kratos_anim_damage_with_snapshot(
                         id,
                         config,
                         rules,
@@ -642,7 +640,7 @@ impl Simulation {
                         NamedAnimOwner::Direct(owner_house),
                     );
                 }
-                return Ok(bridge_state_changed);
+                return Ok(());
             }
             //423CDB..423DE2: a meteor uses the LAST splash, without a Wake.
             if !config.is_meteor {
@@ -711,11 +709,10 @@ impl Simulation {
                     0,
                 );
             }
-            return Ok(bridge_state_changed);
+            return Ok(());
         }
         //423C4A..423EFD: only the explosion prefix requires ExpireAnim.
         //The Spawns/IsTiberium continuation still runs without it or a Warhead.
-        let mut bridge_state_changed = false;
         // Kratos' owner hooks 0x423E75 (ExpireAnim) and 0x423F8C (Spawns)
         // copy the landing anim's Owner to each spawned anim whenever Kratos
         // is on; stock leaves them houseless.
@@ -726,7 +723,6 @@ impl Simulation {
             // `WarheadTypeExt::DetonateAt` when `Warhead.Detonate=`, else area
             // damage plus flashbang — then the `ExpireAnim` with draw flags
             // `0x2600` and z-adjust 0.
-            let mut changed = false;
             if let Some(warhead_name) = config.warhead.as_deref()
                 && let Some(warhead) = rules.warhead(warhead_name)
                 && let Ok(damage) = X87Chop53::load_f64(config.damage).and_then(X87Chop53::ftol_i64)
@@ -748,14 +744,14 @@ impl Simulation {
                         ),
                         reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
                     };
-                    changed = self.commit_attach_effect_detonations(
+                    self.commit_attach_effect_detonations(
                         &[detonation],
                         rules,
                         overlay_registry,
                         frame_effects,
                     );
                 } else {
-                    changed = crate::sim::combat::world_receiver::apply_area_damage(
+                    crate::sim::combat::world_receiver::apply_area_damage(
                         self,
                         rules,
                         overlay_registry,
@@ -769,8 +765,7 @@ impl Simulation {
                             warhead_ref,
                         ),
                         frame_effects,
-                    )
-                    .bridge_state_changed;
+                    );
                     if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
                         rules.phobos(),
                         Some(warhead),
@@ -821,7 +816,6 @@ impl Simulation {
                     },
                 );
             }
-            bridge_state_changed = changed;
         } else {
             if let Some(expire) = config.expire_anim.as_deref() {
                 spawn_named_anim_with_owner(
@@ -855,7 +849,7 @@ impl Simulation {
                     // Kratos hook 0x423E7B: dry landing uses
                     // `Explosion_Damage(true, true)` and skips stock/Ares damage
                     // and flash, then continues after the ExpireAnim prefix.
-                    bridge_state_changed = self.kratos_anim_damage_with_snapshot(
+                    self.kratos_anim_damage_with_snapshot(
                         id,
                         config,
                         rules,
@@ -875,7 +869,7 @@ impl Simulation {
                     let impact = crate::sim::projectile::ProjectileCoord::new(
                         position.x, position.y, position.z,
                     );
-                    bridge_state_changed = crate::sim::combat::world_receiver::apply_area_damage(
+                    crate::sim::combat::world_receiver::apply_area_damage(
                         self,
                         rules,
                         overlay_registry,
@@ -885,8 +879,7 @@ impl Simulation {
                         true,
                         (crate::sim::combat::RAD_NO_ATTACKER, None, warhead_ref),
                         frame_effects,
-                    )
-                    .bridge_state_changed;
+                    );
                     if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
                         rules.phobos(),
                         Some(warhead),
@@ -907,7 +900,7 @@ impl Simulation {
             }
         }
         if water {
-            return Ok(bridge_state_changed);
+            return Ok(());
         }
         // Tiberian Sun's ExpireSound= on every dry landing, with or without an
         // ExpireAnim=: Firestorm 2.0 AnimClass::AI 0x004150D3..0x004150F6 plays
@@ -1014,7 +1007,7 @@ impl Simulation {
                 position,
             )?;
         }
-        Ok(bridge_state_changed)
+        Ok(())
     }
 }
 

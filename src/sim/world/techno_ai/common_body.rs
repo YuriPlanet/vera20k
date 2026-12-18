@@ -802,9 +802,8 @@ pub(super) fn mission_counter_step(
         return true;
     }
     match sim.object_ai_fall(id, rules, ctx.overlay_registry, &mut ctx.effects) {
-        Ok((landed, changed)) => {
+        Ok(landed) => {
             outcome.landed |= landed;
-            outcome.bridge_state_changed |= changed;
         }
         Err(error) => {
             outcome.frame_error = Some(error);
@@ -2931,7 +2930,7 @@ pub(super) fn unit_techno_bracket(
     // (start = current frame, delay = handler return). One committed-selector
     // match routes Harvest, Attack and the other represented Foot handlers.
     match dispatch_foot_mission(sim, id, rules, ctx) {
-        Ok(changed) => outcome.bridge_state_changed |= changed,
+        Ok(()) => outcome.record_structure_changes(sim),
         Err(error) => {
             outcome.frame_error = Some(super::FrameAdvanceError::new(
                 sim.session.tick(),

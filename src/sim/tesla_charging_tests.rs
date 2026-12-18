@@ -813,7 +813,7 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
     );
     assert!(
         f.sim
-            .temporal_ai_prologue(source, &f.rules, &mut ObjectAiCtx::default(), &mut false,)
+            .temporal_ai_prologue(source, &f.rules, &mut ObjectAiCtx::default())
     );
     let actor = f.sim.substrate.entities.get(source).unwrap();
     assert!(f.sim.substrate.entities.attack_target_of(source).is_none());

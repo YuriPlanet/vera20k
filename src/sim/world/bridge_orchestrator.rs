@@ -132,10 +132,9 @@ mod debris_tests;
 /// 5. All four blocks run against live post-callback state, even after a
 ///    prior block succeeds. Successful calls detach the targeted cell.
 ///
-/// Returns `true` if any driver collapsed a span. Callers use this to signal
-/// `TickResult.bridge_state_changed`, the frame's end rebuild of the
-/// projection. Each driver runs its own cascade (fallout, rim, zones)
-/// synchronously and publishes its navigation itself.
+/// Returns `true` if any driver collapsed a span, for tests. Each driver
+/// records its own `NavigationRequests::bridge_changed` and publishes its
+/// cascade (fallout, rim, zones) synchronously.
 #[cfg(any(test, feature = "test-support"))]
 pub fn apply_bridge_damage_events(
     sim: &mut Simulation,
@@ -160,7 +159,8 @@ pub fn apply_bridge_damage_events(
 /// each event's callbacks finish before another event can enter the live
 /// body driver: otherwise its immediate fallout would overtake an earlier
 /// event's still-pending direct/head fallout. A collapse ([`dispatch_event`]
-/// answers it) tells the frame's end.
+/// answers it) publishes synchronously and records the bridge change for the
+/// tick result.
 ///
 /// [`CallFollowUp::BridgeDamage`]: crate::sim::world::CallFollowUp::BridgeDamage
 pub(crate) fn apply_bridge_damage_events_with_overlay_registry(
@@ -194,17 +194,16 @@ pub(crate) fn damage_at_waypoint(
     waypoint: i32,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
-) -> Option<bool> {
+) -> Option<()> {
     use crate::sim::combat::{RAD_NO_ATTACKER, world_receiver::apply_area_damage};
     use crate::sim::projectile::ProjectileCoord;
 
     let warhead = rules.warhead(&rules.bridge_warheads.c4_name)?;
     let warhead_id = sim.interner.intern(&rules.bridge_warheads.c4_name);
-    let mut changed = false;
     for (dx, dy) in [(0, 0), (85, 85), (-85, 85), (85, -85), (-85, -85)] {
         let [x, y, z] =
             trigger_waypoint_location(&sim.session, sim.map.resolved_terrain.as_ref(), waypoint)?;
-        changed |= apply_area_damage(
+        let _ = apply_area_damage(
             sim,
             rules,
             overlay_registry,
@@ -214,8 +213,7 @@ pub(crate) fn damage_at_waypoint(
             true,
             (RAD_NO_ATTACKER, None, warhead_id),
             frame_effects,
-        )
-        .bridge_state_changed;
+        );
     }
     // IsWaypointValid68BD80 gates only the tail, after all five area visits.
     // The retained unset coordinate is zero; the shared session bounds the index.
@@ -228,11 +226,10 @@ pub(crate) fn damage_at_waypoint(
                 break;
             }
         }
-        changed |= drivers.collapsed;
         // 6E0705..6E077A invalidates a256px tactical rectangle. VERA redraws
         // the whole tactical scene each frame; no retained screen pixels exist.
     }
-    Some(changed)
+    Some(())
 }
 
 fn apply_one_bridge_damage_event(
@@ -259,12 +256,14 @@ pub(crate) fn dispatch_bridge_collapse_from_hut(
     rules: &RuleSet,
     hut_center: (u16, u16),
 ) -> bool {
+    let before = sim.navigation_requests.bridge_generation();
     dispatch_bridge_collapse_from_hut_with_overlay_registry(
         sim,
         rules,
         hut_center,
         &mut crate::sim::world::FrameEffects::default(),
-    )
+    );
+    sim.navigation_requests.bridge_generation() != before
 }
 
 /// Bridge-collapse dispatch from a `BridgeRepairHut`: a bomb's blast on it or
@@ -274,10 +273,9 @@ pub(crate) fn dispatch_bridge_collapse_from_hut(
 /// ApplyDamageToCell. Both ordinary overlay families publish Recalc and
 /// occupant callbacks synchronously.
 ///
-/// A bridge cell that collapsed, or a fallback that found an anchor (after
-/// which native always rebuilds zones), tells the frame's end to rebuild
-/// the bridge projection, as an area damage collapse ([`dispatch_event`])
-/// does: the native callers read no result. Returns whether it did.
+/// A bridge cell that collapsed, or a fallback that found an anchor, records
+/// `NavigationRequests::bridge_changed` for the tick result; the bridge
+/// drivers already published their zones and paths synchronously.
 ///
 /// Caller ensures the hut itself is not damaged — the hut survives the
 /// collapse, mirroring the original game's `BridgeRepairHut` death branch.
@@ -297,7 +295,7 @@ pub fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
     rules: &RuleSet,
     hut_center: (u16, u16),
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+) {
     let scan: Vec<(u16, u16)> = hut_destroy_5x5_scan(hut_center).collect();
     let family = choose_hut_bridge_family(
         sim.map.resolved_terrain.as_ref(),
@@ -305,7 +303,7 @@ pub fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
         &scan,
     );
     if sim.map.bridge_state.is_none() || sim.map.resolved_terrain.is_none() {
-        return false;
+        return;
     }
     let seed_axis = find_destroy_overlay_seed(
         &|x, y| {
@@ -331,7 +329,6 @@ pub fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
     if changed {
         sim.navigation_requests.bridge_changed();
     }
-    changed
 }
 
 /// Engineer WhatAction's complete Map587410 admission. Each ordinary input

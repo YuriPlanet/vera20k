@@ -1708,10 +1708,9 @@ mod tests {
         actor.seldom.warp_in_extra_delay.keep_until(2);
         sim.substrate.entities.insert(actor);
         let mut ctx = crate::sim::world::ObjectAiCtx::default();
-        let mut changed = false;
         // `LastWarpInDelay` freezes the frame whose AI runs before its tail
         // takes the count, so two frames hold and the third resumes.
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
         assert_eq!(
             sim.substrate
                 .entities
@@ -1731,10 +1730,10 @@ mod tests {
             .seldom
             .warp_in_extra_delay
             .keep_until(3);
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
-        assert!(!sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
+        assert!(!sim.temporal_ai_prologue(1, &rules, &mut ctx));
         assert_eq!(
             sim.substrate
                 .entities
@@ -1906,12 +1905,10 @@ mod tests {
                 .attack_target_mut_for_test(1)
                 .unwrap()
                 .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
-            let mut bridge_changed = false;
             assert!(!sim.temporal_ai_prologue(
                 1,
                 &rules,
                 &mut crate::sim::world::ObjectAiCtx::default(),
-                &mut bridge_changed,
             ));
             let (actor, actor_status) = sim.substrate.entities.get_with_status(1).unwrap();
             assert_eq!(
@@ -1928,7 +1925,6 @@ mod tests {
                 actor_status.in_limbo(),
                 input["in_limbo"].as_bool().unwrap()
             );
-            assert!(!bridge_changed);
         }
     }
 

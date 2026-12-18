@@ -1304,13 +1304,7 @@ fn a_guarding_war_factory_draws_its_rate_after_clearing_its_bib() {
             .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     }
     let (_, draws) = crate::sim::rng::trace_draws(|| {
-        super::dispatch(
-            &mut sim,
-            factory,
-            &rules,
-            &mut ObjectAiCtx::default(),
-            &mut false,
-        )
+        super::dispatch(&mut sim, factory, &rules, &mut ObjectAiCtx::default())
     });
     let from = |draw: &Value, caller: &str| draw["callers"].as_str().unwrap().contains(caller);
     let rate = draws

@@ -351,7 +351,9 @@ impl Simulation {
                             effects,
                         )
                     {
-                        if let Some((pilot, health)) = self.substrate.entities.get_mut_with_health(id) {
+                        if let Some((pilot, health)) =
+                            self.substrate.entities.get_mut_with_health(id)
+                        {
                             health.set(saved.health().max(10) / 2);
                             pilot.veterancy.inherit_raw(saved.experience());
                         }
@@ -460,7 +462,9 @@ impl Simulation {
                             .entities
                             .get(unit_id)
                             .map(|unit| unit.veterancy.raw());
-                        if let Some((pilot, health)) = self.substrate.entities.get_mut_with_health(id) {
+                        if let Some((pilot, health)) =
+                            self.substrate.entities.get_mut_with_health(id)
+                        {
                             health.set(health.current() / 2);
                             if let Some(raw) = experience {
                                 pilot.veterancy.inherit_raw(raw);

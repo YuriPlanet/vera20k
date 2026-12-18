@@ -1094,11 +1094,7 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn bomb_defuse_for_test(&mut self, carrier: u64) {
-        bomb_defuse_for_test(
-            &mut self.sound_events,
-            &mut self.bombs,
-            carrier,
-        )
+        bomb_defuse_for_test(&mut self.sound_events, &mut self.bombs, carrier)
     }
 }
 
@@ -1752,6 +1748,23 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn take_navigation_requests_land_for_test(&mut self) -> bool {
         self.navigation_requests.take().land
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn navigation_requests_bridges_for_test(&self) -> bool {
+        self.navigation_requests.bridges
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn navigation_requests_structures_for_test(&self) -> bool {
+        self.navigation_requests.structures
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_navigation_requests_for_test(&mut self) {
+        self.navigation_requests.land_changed();
+        self.navigation_requests.bridge_changed();
+        self.navigation_requests.structure_left();
     }
 
     #[cfg(any(test, feature = "test-support"))]

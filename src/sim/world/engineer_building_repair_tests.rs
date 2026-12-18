@@ -933,7 +933,8 @@ fn original_nine_routes_ten_walk_arrivals_repair_capture_and_deferred_cleanup() 
                     "the supplied capture prior has no pending body request"
                 );
             }
-            let (changed, draws) = trace_draws(|| {
+            let bridges_before = fixture.sim.navigation_requests_bridges_for_test();
+            let ((), draws) = trace_draws(|| {
                 fixture
                     .sim
                     .run_completed_walk_step(
@@ -945,8 +946,9 @@ fn original_nine_routes_ten_walk_arrivals_repair_capture_and_deferred_cleanup() 
                     )
                     .unwrap()
             });
-            assert!(
-                !changed,
+            assert_eq!(
+                fixture.sim.navigation_requests_bridges_for_test(),
+                bridges_before,
                 "{boundary}: ordinary building entry is not bridge publication"
             );
             fixture.assert_arrival(index, &arrival["after"], &boundary);
@@ -1107,6 +1109,7 @@ fn original_engineer_receiver_terminal_branches_return_before_foot_tail() {
                 .as_mut()
                 .unwrap()
                 .set_step_head(None);
+            let bridges_before = fixture.sim.navigation_requests_bridges_for_test();
             let result = fixture
                 .sim
                 .infantry_per_cell_building_entry(
@@ -1125,7 +1128,11 @@ fn original_engineer_receiver_terminal_branches_return_before_foot_tail() {
                 result.return_before_foot, !foot_tail,
                 "{name}/{index}: original branch before Foot4D85D0"
             );
-            assert!(!result.bridge_state_changed, "{name}/{index}");
+            assert_eq!(
+                fixture.sim.navigation_requests_bridges_for_test(),
+                bridges_before,
+                "{name}/{index}"
+            );
         }
     }
 }

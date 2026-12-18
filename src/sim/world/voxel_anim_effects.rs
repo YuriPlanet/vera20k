@@ -304,18 +304,17 @@ fn spawn_voxel_effect_anim(
 impl Simulation {
     /// One VoxelAnimClass::AI749F30 visit. Original gamemd: prefix749F67,
     /// expiry749FA2..74A6FC, flight74A7AB..949 and common UnInit74A700.
-    /// The caller publishes the returned bridge notification.
     pub fn visit_voxel_anim(
         &mut self,
         id: u64,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, RuntimeOverlayError> {
+    ) -> Result<(), RuntimeOverlayError> {
         let Some(debris) = self.substrate.voxel_anims.get_mut(id) else {
-            return Ok(false);
+            return Ok(());
         };
         if !debris.lifecycle().object_alive() {
-            return Ok(false);
+            return Ok(());
         }
         let step = debris.begin_ai_visit();
         let type_id = debris.type_id();
@@ -323,15 +322,15 @@ impl Simulation {
         match step {
             VoxelAnimAiStep::Delete => {
                 self.uninit_with_context(id, context);
-                return Ok(false);
+                return Ok(());
             }
             VoxelAnimAiStep::Expire => {
                 // Native expiry always reaches UnInit (`0x0074A700`). Ore
-                // VERA cannot place is the expiry's last step: log it, keep
-                // the area damage's bridge notice and retire the piece.
-                let changed = self.voxel_anim_expiry(id, rules, context.effects());
+                // VERA cannot place is the expiry's last step: log it and
+                // retire the piece.
+                self.voxel_anim_expiry(id, rules, context.effects());
                 self.uninit_with_context(id, context);
-                return Ok(changed);
+                return Ok(());
             }
             VoxelAnimAiStep::Flight => {}
         }
@@ -400,7 +399,7 @@ impl Simulation {
             Err(error) => {
                 log::warn!("voxel debris {id} left the supported bounce domain: {error}");
                 self.uninit_with_context(id, context);
-                return Ok(false);
+                return Ok(());
             }
         };
         self.substrate
@@ -409,7 +408,6 @@ impl Simulation {
             .unwrap()
             .replace_bounce(body);
 
-        let mut changed = false;
         match outcome {
             BounceOutcome::Falling => {}
             BounceOutcome::Stopped => {
@@ -493,7 +491,7 @@ impl Simulation {
                             .warhead
                             .as_deref()
                             .map(|name| self.interner.intern(name));
-                        changed |= self.apply_bounce_contact_damage(
+                        self.apply_bounce_contact_damage(
                             body.position_leptons(),
                             kind.damage_radius,
                             source,
@@ -510,18 +508,13 @@ impl Simulation {
         if let Some(debris) = self.substrate.voxel_anims.get_mut(id) {
             debris.finish_flight();
         }
-        Ok(changed)
+        Ok(())
     }
 
     /// Natural Voxel expiry749FA2..74A6FC. The land/deck query reads the
     /// retained Location; the dry Anim, area, light, children and ore read
     /// Bounce coords. A water landing below the deck ends at its splash.
-    fn voxel_anim_expiry(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    fn voxel_anim_expiry(&mut self, id: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
         let debris = self.substrate.voxel_anims.get(id).unwrap();
         let type_id = debris.type_id();
         let location = debris.world_coord();
@@ -605,17 +598,17 @@ impl Simulation {
                     owner_house,
                 );
             }
-            return false;
+            return;
         }
         // Expiry74A13E..225: the ExpireAnim, its area, then the area's light.
-        let changed = if rules.phobos() {
+        if rules.phobos() {
             // Phobos `AnimExt::HandleDebrisImpact` dry branch: the warhead
             // first — released whole through `Warhead.Detonate=`, which does
             // not require `Bright=yes`, or as plain area damage plus flash —
             // then the ExpireAnim, both at the retained `Location`. Plain area damage
             // is credited to the piece's owner house.
             let warhead = kind.warhead.as_deref().and_then(|name| rules.warhead(name));
-            let changed = match warhead {
+            match warhead {
                 Some(warhead) => {
                     let warhead_ref = self.interner.intern(&warhead.id);
                     let damage = voxel_type_damage(&self.voxel_type_damage, type_id, rules);
@@ -644,9 +637,9 @@ impl Simulation {
                             rules,
                             Some(rules.overlay_registry()),
                             effects,
-                        )
+                        );
                     } else {
-                        let changed = world_receiver::apply_area_damage(
+                        world_receiver::apply_area_damage(
                             self,
                             rules,
                             Some(rules.overlay_registry()),
@@ -656,8 +649,7 @@ impl Simulation {
                             area.warhead.tiberium,
                             (RAD_NO_ATTACKER, owner_house, area.warhead_ref),
                             effects,
-                        )
-                        .bridge_state_changed;
+                        );
                         if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
                             rules.phobos(),
                             Some(area.warhead),
@@ -671,10 +663,9 @@ impl Simulation {
                                 rules,
                             );
                         }
-                        changed
                     }
                 }
-                None => false,
+                None => {}
             };
             if let Some(expire) = kind.expire_anim.as_deref() {
                 let expire_id = self.interner.intern(expire);
@@ -703,7 +694,6 @@ impl Simulation {
                     owner_house,
                 );
             }
-            changed
         } else {
             match voxel_anim_expire_anim(
                 &mut self.substrate,
@@ -727,7 +717,7 @@ impl Simulation {
                 rules,
             ) {
                 Some(area) => {
-                    let changed = world_receiver::apply_area_damage(
+                    world_receiver::apply_area_damage(
                         self,
                         rules,
                         Some(rules.overlay_registry()),
@@ -737,8 +727,7 @@ impl Simulation {
                         true,
                         (RAD_NO_ATTACKER, None, area.warhead_ref),
                         effects,
-                    )
-                    .bridge_state_changed;
+                    );
                     if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
                         rules.phobos(),
                         Some(area.warhead),
@@ -752,11 +741,10 @@ impl Simulation {
                             rules,
                         );
                     }
-                    changed
                 }
-                None => false,
+                None => {}
             }
-        };
+        }
         // Tiberian Sun's ExpireSound= at the retained Location on every dry
         // expiry, with or without an ExpireAnim=: Firestorm 2.0 VoxelAnimClass
         // AI 0x0065E482..0x0065E4AF. gamemd has no such sound.
@@ -901,7 +889,6 @@ impl Simulation {
         if let Err(error) = ore {
             log::warn!("voxel debris {id} expired without placing its ore: {error}");
         }
-        changed
     }
 }
 
@@ -1140,10 +1127,10 @@ impl Simulation {
         warhead_ref: Option<InternedId>,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let Some(cell) = Self::map_coord_cell(&self.map.resolved_terrain, position.x, position.y)
         else {
-            return false;
+            return;
         };
         let mut current = cell_objects(
             &self.substrate.occupancy,
@@ -1152,7 +1139,6 @@ impl Simulation {
             MovementLayer::Ground,
         )
         .next();
-        let mut changed = false;
         while let Some(target) = current {
             // Only Ares' walk (`AresVoxel`) reads the successor first.
             let ares_next = matches!(source, BounceContactDamage::AresVoxel(_)).then(|| {
@@ -1196,7 +1182,7 @@ impl Simulation {
                         ),
                         BounceContactDamage::AresVoxel(value) => (value, None),
                     };
-                    let receipt = match target {
+                    match target {
                         CellObjectMember::Entity(id) => self.commit_direct_damage_receiver(
                             rules,
                             Some(rules.overlay_registry()),
@@ -1236,7 +1222,6 @@ impl Simulation {
                             )
                         }
                     };
-                    changed |= receipt.bridge_state_changed;
                 }
             }
             if let Some(next) = ares_next {
@@ -1253,7 +1238,6 @@ impl Simulation {
                 target,
             );
         }
-        changed
     }
 }
 

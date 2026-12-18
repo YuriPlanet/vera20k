@@ -271,16 +271,15 @@ fn forced_gates_and_draw_match_original_hut_caller() {
                 .set_for_test(Some(crate::sim::combat::TargetKind::Entity(9)));
         }
         sim.scenario_rng = crate::sim::rng::SimRng::new(31);
-        assert!(
-            !sim.infantry_scatter_null(
-                1,
-                ScatterFlags::new(true, true),
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::default()
-            )
-            .unwrap()
-        );
+        sim.infantry_scatter_null(
+            1,
+            ScatterFlags::new(true, true),
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+        assert!(!sim.navigation_requests_bridges_for_test());
         let state = sim.scenario_rng.logical_state();
         assert_eq!(
             serde_json::json!([state.index_a, state.index_b]),
@@ -416,7 +415,9 @@ fn scatter_order_whose_body_fails_is_refused() {
     man.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
     let mut sim = sim_with(man);
     let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     let rng = sim.scenario_rng.native_state_hex();
     let applied = sim.apply_command(

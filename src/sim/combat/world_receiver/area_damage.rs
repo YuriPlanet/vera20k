@@ -68,9 +68,8 @@ pub fn apply_area_damage(
         run.effects(),
     );
     let navigation = run.finish();
-    let receipt = world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
+    let _ = world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
     AreaDamageApply {
-        bridge_state_changed: receipt.bridge_state_changed,
         crit_active,
         area_result,
     }

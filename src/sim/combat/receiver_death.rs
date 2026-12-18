@@ -29,7 +29,6 @@ pub(crate) fn handle_death(
     let mut explosion_effects: Vec<ExplosionEffect> = Vec::new();
     let mut voxel_debris: Vec<crate::sim::voxel_anim::VoxelDebrisSpawn> = Vec::new();
     let mut under_attack_events: Vec<UnderAttackEvent> = Vec::new();
-    let mut structure_destroyed: bool = false;
     // What the death weapon and the bomb set off, after this arm's own effects.
     let mut blast_effects = DeathEffects::default();
     // Each death's plan, at the arm's entry (`super::death_plan`): the
@@ -61,9 +60,6 @@ pub(crate) fn handle_death(
             .entities
             .get_with_status(dead_id)
             .map(|(e, status)| {
-                if e.category() == EntityCategory::Structure {
-                    structure_destroyed = true;
-                }
                 let location = crate::sim::movement::ground_pose::object_location(
                     e,
                     status.on_bridge(),
@@ -71,6 +67,12 @@ pub(crate) fn handle_death(
                 );
                 (e.type_ref(), location, e.owner(), e.category())
             });
+        if dead_info
+            .as_ref()
+            .is_some_and(|(_, _, _, category)| *category == EntityCategory::Structure)
+        {
+            world.record_structure_left();
+        }
 
         if let Some((type_id, location, owner, _category)) = dead_info {
             // Phobos `TechnoClass_ReceiveDamage_AttachEffectExpireWeapon`
@@ -363,7 +365,6 @@ pub(crate) fn handle_death(
     }
 
     let mut effects = DeathEffects {
-        structure_destroyed,
         explosion_effects,
         voxel_debris,
         death_sounds,

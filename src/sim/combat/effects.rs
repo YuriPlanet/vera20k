@@ -168,16 +168,12 @@ pub struct DeathEffects {
     pub despawned_ids: Vec<u64>,
     /// Remaining world UnInit requests; distinct from all fatal receiver IDs.
     pub immediate_uninit_ids: Vec<u64>,
-    pub structure_destroyed: bool,
     pub explosion_effects: Vec<ExplosionEffect>,
     /// Already-constructed, identified `VoxelAnimClass` pieces retained only
     /// by callback-disabled damage fixtures. Live Bullet and Techno constructors
     /// register synchronously; delivering these packets never allocates IDs.
     pub voxel_debris: Vec<crate::sim::voxel_anim::VoxelDebrisSpawn>,
     pub combat_light_requests: Vec<CombatLightRequest>,
-    /// Receipt of synchronous Apply_area_damage bridge callbacks. Gameplay
-    /// already ran before the detonation's animation and cluster successor.
-    pub bridge_state_changed: bool,
     #[cfg(any(test, feature = "test-support"))]
     pub wall_mutations: Vec<WallMutation>,
     #[cfg(any(test, feature = "test-support"))]
@@ -226,12 +222,10 @@ impl DeathEffects {
         self.despawned_ids.append(&mut other.despawned_ids);
         self.immediate_uninit_ids
             .append(&mut other.immediate_uninit_ids);
-        self.structure_destroyed |= other.structure_destroyed;
         self.explosion_effects.append(&mut other.explosion_effects);
         self.voxel_debris.append(&mut other.voxel_debris);
         self.combat_light_requests
             .append(&mut other.combat_light_requests);
-        self.bridge_state_changed |= other.bridge_state_changed;
         #[cfg(any(test, feature = "test-support"))]
         self.wall_mutations.append(&mut other.wall_mutations);
 

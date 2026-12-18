@@ -524,7 +524,14 @@ fn held_factory_and_consumed_upgrade_stay_off_navigation_through_frame_and_resto
     restored
         .restore_map_authority_after_snapshot_load(&rules, &overlays, None)
         .unwrap();
-    assert!(restored.substrate.entities.status(held_id).unwrap().in_limbo());
+    assert!(
+        restored
+            .substrate
+            .entities
+            .status(held_id)
+            .unwrap()
+            .in_limbo()
+    );
     assert_only_marked_foundation(&restored);
     assert_retained_roles(&restored, parent_id, upgrade_id, held_id);
 
@@ -592,7 +599,7 @@ fn normal_zone_storage(sim: &Simulation) -> *const crate::sim::pathfinding::zone
 
 #[test]
 fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
-    let (rules, overlays) = rules_and_overlays();
+    let (rules, _) = rules_and_overlays();
     let mut sim = Simulation::with_seed(0x442048);
     install_resolved_terrain_for_new_map(
         &mut sim.terrain_objects,
@@ -632,26 +639,18 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
         .unwrap()
         .lifecycle_mut_for_test()
         .set_cell_marked_for_test(true);
-    assert!(
-        finalize_frame_overlays_and_navigation(
-            sim.playfield_bounds(),
-            &sim.substrate.entities,
-            &sim.interner,
-            &mut sim.frame_overlay_removals,
-            &mut sim.map.zone_grid,
-            &mut sim.map.path_grid,
-            &mut sim.map.structure_navigation_cells,
-            &mut sim.map.resolved_terrain,
-            sim.map.bridge_state.as_ref(),
-            &mut sim.map.overlay_grid,
-            &rules,
-            Some(&overlays),
-            false,
-            false,
-            true
-        )
-        .is_empty()
-    );
+    let footprint = [
+        (6, 6),
+        (6, 7),
+        (6, 8),
+        (7, 6),
+        (7, 7),
+        (7, 8),
+        (8, 6),
+        (8, 7),
+        (8, 8),
+    ];
+    sim.publish_recalculated_cells(&rules, &footprint);
     let placed = path_grid_snapshot(&sim.map.path_grid).unwrap();
     assert_only_marked_foundation(&sim);
     assert_eq!(
@@ -684,11 +683,83 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
         .lifecycle_mut_for_test()
         .set_cell_marked_for_test(false);
     let zones_before = normal_zone_storage(&sim);
-    finalize_frame_overlays_and_navigation(
+    sim.publish_recalculated_cells(&rules, &footprint);
+    assert_eq!(*path_grid_snapshot(&sim.map.path_grid).unwrap(), *open);
+    assert_eq!(normal_zone_storage(&sim), zones_before);
+}
+
+#[test]
+fn finalize_frame_without_land_change_does_not_rescan_structure_footprints() {
+    let (rules, _) = rules_and_overlays();
+    let mut sim = Simulation::with_seed(0x442049);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        gsi_04_10_clear_terrain(16, 16),
+    );
+    sim.map.overlay_grid = Some(OverlayGrid::new(16, 16));
+    assert!(rebuild_dynamic_navigation(
         sim.playfield_bounds(),
         &sim.substrate.entities,
         &sim.interner,
-        &mut sim.frame_overlay_removals,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &rules
+    ));
+    let mut structure =
+        crate::sim::game_entity::GameEntity::test_default(9, "YARD", "Americans", 6, 6);
+    structure.set_category_for_test(EntityCategory::Structure);
+    structure.set_type_ref_for_test(sim.interner.intern("YARD"));
+    sim.substrate.entities.insert(structure);
+    sim.substrate
+        .entities
+        .status_mut_for_test(9)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
+    let footprint = [
+        (6, 6),
+        (6, 7),
+        (6, 8),
+        (7, 6),
+        (7, 7),
+        (7, 8),
+        (8, 6),
+        (8, 7),
+        (8, 8),
+    ];
+    sim.publish_recalculated_cells(&rules, &footprint);
+    assert!(
+        !path_grid_snapshot(&sim.map.path_grid)
+            .unwrap()
+            .is_walkable(6, 6)
+    );
+    // The owner normally publishes on Mark(REMOVE). Unmark without that call so
+    // only a frame-end rescan could restore the path view.
+    sim.substrate
+        .entities
+        .status_mut_for_test(9)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(false);
+    let bounds = sim.playfield_bounds();
+    let zones_before = normal_zone_storage(&sim);
+    let mut removals = Vec::new();
+    let _ = finalize_frame_overlays_and_navigation(
+        bounds,
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut removals,
         &mut sim.map.zone_grid,
         &mut sim.map.path_grid,
         &mut sim.map.structure_navigation_cells,
@@ -696,12 +767,15 @@ fn structure_changes_publish_footprint_cells_without_rebuilding_zones() {
         sim.map.bridge_state.as_ref(),
         &mut sim.map.overlay_grid,
         &rules,
-        Some(&overlays),
+        None,
         false,
-        false,
-        true,
     );
-    assert_eq!(*path_grid_snapshot(&sim.map.path_grid).unwrap(), *open);
+    assert!(
+        !path_grid_snapshot(&sim.map.path_grid)
+            .unwrap()
+            .is_walkable(6, 6),
+        "frame-end must rely on the owner's publication instead of rescanning structures"
+    );
     assert_eq!(normal_zone_storage(&sim), zones_before);
 }
 
@@ -881,4 +955,36 @@ fn structure_mark_publishes_presence_and_preserves_other_marked_blockers() {
         .collect::<std::collections::BTreeSet<_>>(),
         "the published structure-cell cache follows the same Mark authority"
     );
+}
+
+#[test]
+fn navigation_requests_track_repeated_events_and_merge_suspended_frame_requests() {
+    let mut requests = crate::sim::world::NavigationRequests::default();
+    requests.bridge_changed();
+    assert_eq!(requests.bridge_generation(), 1);
+    requests.bridge_changed();
+    assert_eq!(
+        requests.bridge_generation(),
+        2,
+        "a second bridge change advances the generation even with the flag already set"
+    );
+    requests.structure_left();
+    requests.structure_left();
+    assert_eq!(
+        requests.structure_generation(),
+        2,
+        "repeated structure removals advance their own generation"
+    );
+
+    let mut suspended = crate::sim::world::NavigationRequests::default();
+    suspended.land_changed();
+    suspended.bridge_changed();
+    requests.merge(suspended);
+    assert!(requests.land && requests.bridges && requests.structures);
+    assert_eq!(requests.bridge_generation(), 3);
+    assert_eq!(requests.structure_generation(), 2);
+
+    let taken = requests.take();
+    assert!(taken.land && taken.bridges && taken.structures);
+    assert_eq!(requests, crate::sim::world::NavigationRequests::default());
 }

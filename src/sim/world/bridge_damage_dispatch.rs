@@ -219,12 +219,6 @@ impl<'a> BridgeDamageDrivers<'a> {
         returned
     }
 
-    /// Read-only receipt of the cascades already published by this owner.
-    /// The bridge state and mutation services remain private to the host.
-    pub(crate) fn collapsed(&self) -> bool {
-        self.collapsed
-    }
-
     /// One driver at `input`: DamageOrdinaryWoodBridge (`0x0057BAA0`) or
     /// DestroyBridge_High (`0x0057CCF0`) for a direct path, the family's
     /// state machine (`0x00576BA0`, `0x00571490`) otherwise. Each publishes
@@ -243,6 +237,9 @@ impl<'a> BridgeDamageDrivers<'a> {
                     panic!("ordinary {family:?} bridge publication at {input:?}: {error}")
                 })
         };
+        if result.collapsed {
+            self.sim.navigation_requests.bridge_changed();
+        }
         self.collapsed |= result.collapsed;
         result.returned
     }
@@ -326,9 +323,8 @@ impl DamageHost for LiveDamage<'_> {
 
 /// Apply_area_damage's bridge blocks for one event
 /// ([`CallFollowUp::BridgeDamage`] applies it). Returns whether a driver
-/// collapsed a span; the note's applier then tells the frame's end to
-/// rebuild the bridge projection (`NavigationRequests::bridge_changed`).
-#[must_use = "a collapse owes NavigationRequests::bridge_changed"]
+/// collapsed a span; the collapse itself is already published into
+/// `NavigationRequests`.
 pub(in crate::sim::world) fn dispatch_event(
     sim: &mut Simulation,
     event: &BridgeDamageEvent,

@@ -239,8 +239,7 @@ fn ares_tech_type_exists(
         let found = entities
             .values_of_category(category)
             .filter(|entity| {
-                entity.type_ref() == type_id
-                    && house.is_none_or(|house| entity.owner() == house)
+                entity.type_ref() == type_id && house.is_none_or(|house| entity.owner() == house)
             })
             .take(count as usize)
             .count();
@@ -428,11 +427,9 @@ pub(super) fn ares_execute_action(
             let Some(value) = value else {
                 return Some(false);
             };
-            if let Some((entity, _)) = context
-                .input
-                .actor
-                .and_then(|id| entities.get_mut_if_with_status(id, |_, status| status.is_object_alive()))
-            {
+            if let Some((entity, _)) = context.input.actor.and_then(|id| {
+                entities.get_mut_if_with_status(id, |_, status| status.is_object_alive())
+            }) {
                 entity.assign_object_group(value);
             }
             true

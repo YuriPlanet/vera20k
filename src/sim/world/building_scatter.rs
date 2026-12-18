@@ -29,9 +29,8 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         let mut index = 0;
-        let mut changed = false;
         // Ordinary +F8 Uninit5F65F0 retains the Infantry class entry until
         // deferred destruction (517EA2). A direct removal would compact the
         // indexed registry; incrementing the cursor still skips its successor.
@@ -81,24 +80,18 @@ impl Simulation {
             {
                 continue;
             }
-            changed |= self
-                .scatter(
-                    id,
-                    None,
-                    ScatterFlags::new(true, true),
-                    rules,
-                    registry,
-                    frame_effects,
-                )
-                .map_err(|cause| {
-                    building_scatter_error(
-                        self.session.binary_frame(),
-                        self.session.tick(),
-                        id,
-                        cause,
-                    )
-                })?;
+            self.scatter(
+                id,
+                None,
+                ScatterFlags::new(true, true),
+                rules,
+                registry,
+                frame_effects,
+            )
+            .map_err(|cause| {
+                building_scatter_error(self.session.binary_frame(), self.session.tick(), id, cause)
+            })?;
         }
-        Ok(changed)
+        Ok(())
     }
 }

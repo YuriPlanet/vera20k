@@ -1,6 +1,11 @@
 use super::*;
 use std::collections::HashMap;
 
+pub(super) use super::ingress_fixture::{
+    event_ingress_fixture, event_ingress_fixture_with_rules, install_event_ingress_map,
+    spawn_event_ingress_unit, trigger_fixture_map,
+};
+use super::ingress_fixture::{install_map_triggers, trigger_type_index};
 use crate::map::entities::EntityCategory;
 use crate::map::waypoints::Waypoint;
 use crate::sim::game_entity::GameEntity;
@@ -18,11 +23,6 @@ use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::rebuild_zone_grid;
 use crate::sim::world::rng_state;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
-pub(super) use super::ingress_fixture::{
-    event_ingress_fixture, event_ingress_fixture_with_rules, install_event_ingress_map,
-    spawn_event_ingress_unit, trigger_fixture_map,
-};
-use super::ingress_fixture::{install_map_triggers, trigger_type_index};
 
 #[test]
 fn local_reload_matches_original_reader_histories() {
@@ -669,10 +669,7 @@ fn object_damage_tags_spring_before_techno_and_reread_the_source_house_index() {
         1,
         &mut FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate.entities.health(victim).unwrap().current(),
-        79
-    );
+    assert_eq!(sim.substrate.entities.health(victim).unwrap().current(), 79);
     assert_eq!(
         sim.substrate.entities.get(victim).unwrap().owner(),
         houses[1]

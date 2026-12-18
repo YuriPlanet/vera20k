@@ -5,13 +5,12 @@
 //! runs death Anim constructors and Start in the same streams. No ordinary
 //! movement, outer area-strength admission or whole-world scheduling parity is claimed.
 use super::*;
+use crate::headless_scenario::HeadlessScenario;
+use crate::sim::bridge_state::Rect;
 use crate::sim::bridge_state::ordinary_damage::{
     self, CellCoord, OrdinaryBridgeHost, OrdinaryDamageHost,
 };
 use crate::sim::bridge_state::ramp_repair::Family;
-use crate::sim::bridge_state::Rect;
-use crate::sim::world::bridge_orchestrator::live_publication::*;
-use crate::headless_scenario::HeadlessScenario;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
 use crate::sim::mission::state::MissionTestFixture;
@@ -23,6 +22,7 @@ use crate::sim::scenario_tests::world::bridge_test_evidence::{
     load_shrapnel, repair_shrapnel_wood,
 };
 use crate::sim::timer::CdTimer;
+use crate::sim::world::bridge_orchestrator::live_publication::*;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::cell_content::next_cell_object;
 use crate::sim::world::lifecycle::LifecycleTestEvent;
@@ -98,7 +98,12 @@ impl OrdinaryDamageHost for Observed<'_, '_> {
 
 fn spawn(scene: &mut HeadlessScenario, point: (u16, u16)) -> u64 {
     let runtime = &mut scene.runtime;
-    let owner = runtime.simulation.test_parts().session.current_house().unwrap();
+    let owner = runtime
+        .simulation
+        .test_parts()
+        .session
+        .current_house()
+        .unwrap();
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     runtime
         .simulation
@@ -129,7 +134,12 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
         let sim = &mut scene.runtime.simulation;
         sim.remove_entity_occupancy(primary);
         sim.remove_entity_occupancy(second);
-        let entity = sim.test_parts_mut().substrate.entities.get_mut(second).unwrap();
+        let entity = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut(second)
+            .unwrap();
         entity.position.set_rx_for_test(current.0);
         entity.position.set_ry_for_test(current.1);
         sim.add_entity_occupancy(second);
@@ -224,7 +234,8 @@ fn prime(scene: &mut HeadlessScenario, input: &Value, initial: &Value, rng: &Val
     // their supplied boundary (0x00A8EB60); normalized Anim rates depend on it.
     sim.test_parts_mut().session.set_binary_frame_for_test(1000);
     assert!(
-        sim.test_parts_mut().session
+        sim.test_parts_mut()
+            .session
             .game_options_mut_for_test()
             .apply_in_game_speed(4)
     );
@@ -331,7 +342,8 @@ fn assert_state(
             // Native Drive+50 is a double; the existing Drive owner stores
             // SimFixed. Compare its fixed representation, not float text.
             assert_eq!(
-                sim.test_parts().substrate
+                sim.test_parts()
+                    .substrate
                     .entities
                     .get(actors[0])
                     .unwrap()
@@ -361,8 +373,19 @@ struct EffectBoundary {
 impl EffectBoundary {
     fn capture(sim: &Simulation) -> Self {
         Self {
-            existing_anims: sim.test_parts().substrate.anims.iter().map(|(id, _)| *id).collect(),
-            native_id_cursor: sim.test_parts().native_unique_ids.as_ref().unwrap().current_raw(),
+            existing_anims: sim
+                .test_parts()
+                .substrate
+                .anims
+                .iter()
+                .map(|(id, _)| *id)
+                .collect(),
+            native_id_cursor: sim
+                .test_parts()
+                .native_unique_ids
+                .as_ref()
+                .unwrap()
+                .current_raw(),
         }
     }
 
@@ -377,7 +400,8 @@ impl EffectBoundary {
         use crate::sim::world::display_layers::DisplayLayer;
 
         let anims: Vec<_> = sim
-            .test_parts().substrate
+            .test_parts()
+            .substrate
             .anims
             .iter()
             .filter(|(id, _)| !self.existing_anims.contains(id))
@@ -415,7 +439,8 @@ impl EffectBoundary {
             "{context}: ordered memberships {boundary}"
         );
         assert_eq!(
-            sim.test_parts().native_unique_ids
+            sim.test_parts()
+                .native_unique_ids
                 .as_ref()
                 .unwrap()
                 .current_raw()
@@ -500,7 +525,8 @@ fn assert_span(sim: &Simulation, native: &Value, context: &str) {
         let x = row[0].as_u64().unwrap() as u16;
         let y = row[1].as_u64().unwrap() as u16;
         let cell = sim
-            .test_parts().map
+            .test_parts()
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -510,7 +536,8 @@ fn assert_span(sim: &Simulation, native: &Value, context: &str) {
             json!([
                 x,
                 y,
-                sim.test_parts().map
+                sim.test_parts()
+                    .map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
@@ -550,8 +577,11 @@ fn retail_wood_occupants_match_native_list_lifetime_detach_and_rng() {
         let sim = scene.sim();
         let actor = sim.test_parts().substrate.entities.get(actors[0]).unwrap();
         let initial_losses = sim.test_parts().houses[&actor.owner()].stats().units_lost();
-        let other_active_units =
-            sim.test_parts().houses[&actor.owner()].tracking().active_for_test().0 - actors.len() as i32;
+        let other_active_units = sim.test_parts().houses[&actor.owner()]
+            .tracking()
+            .active_for_test()
+            .0
+            - actors.len() as i32;
         let effects = EffectBoundary::capture(sim);
         for stage in case["stages"].as_array().unwrap() {
             let context = format!("{name}/{}", stage["stage"].as_str().unwrap());
@@ -666,9 +696,19 @@ fn retail_wood_hut_collapse_matches_native_live_occupants_and_animation_order() 
             &corpus["rng_seed0"],
         );
         let sim = scene.sim();
-        let owner = sim.test_parts().substrate.entities.get(actors[0]).unwrap().owner();
+        let owner = sim
+            .test_parts()
+            .substrate
+            .entities
+            .get(actors[0])
+            .unwrap()
+            .owner();
         let initial_losses = sim.test_parts().houses[&owner].stats().units_lost();
-        let other_units = sim.test_parts().houses[&owner].tracking().active_for_test().0 - actors.len() as i32;
+        let other_units = sim.test_parts().houses[&owner]
+            .tracking()
+            .active_for_test()
+            .0
+            - actors.len() as i32;
         let effects = EffectBoundary::capture(sim);
         assert_state(
             sim,
@@ -687,12 +727,14 @@ fn retail_wood_hut_collapse_matches_native_live_occupants_and_animation_order() 
         );
         // Already-admitted Map574C20 boundary. Original Bomb/Building prefix
         // and later AnimAI are separate consumers, not supplied return values.
-        assert!(crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(
+        let bridges_before = runtime.simulation.navigation_requests_bridges_for_test();
+        crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(
             &mut runtime.simulation,
             &runtime.resources.rules,
             hut,
             &mut crate::sim::world::FrameEffects::default(),
-        ));
+        );
+        assert!(!bridges_before && runtime.simulation.navigation_requests_bridges_for_test());
         let sim = &runtime.simulation;
         assert_state(
             sim,

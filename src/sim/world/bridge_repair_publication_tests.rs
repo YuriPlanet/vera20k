@@ -479,15 +479,14 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         .set_object_alive_for_test(false);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
     e.locomotor.as_mut().unwrap().set_step_head(Some(head));
-    assert!(
-        !sim.scatter_building_infantry(
-            hut,
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    sim.scatter_building_infantry(
+        hut,
+        &rules,
+        Some(&registry),
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+    assert!(!sim.navigation_requests_bridges_for_test());
     let dummy = sim
         .map
         .resolved_terrain
@@ -1244,10 +1243,9 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
     let repair_eng = sim
         .spawn_object("ENGINEER", "Americans", 12, 14, 0, &rules)
         .expect("spawn repair engineer at west hut");
-    assert!(
-        repair_from_engineer(&mut sim, &rules, repair_eng, &mut effects)
-            .expect("engineer repairs collapsed ordinary bridge")
-    );
+    repair_from_engineer(&mut sim, &rules, repair_eng, &mut effects)
+        .expect("engineer repairs collapsed ordinary bridge");
+    assert!(sim.navigation_requests_bridges_for_test());
 
     // Every span cell (x=13..=19, y=15..=17) is restored to Road/GROUND, and
     // shore ramps return to healthy (92/94).

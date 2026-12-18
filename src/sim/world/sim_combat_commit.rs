@@ -344,11 +344,7 @@ impl Simulation {
                 rules,
             )
         {
-            return damage_consequences::DamageCommitReceipt {
-                area_result: None,
-                structure_destroyed: false,
-                bridge_state_changed: false,
-            };
+            return damage_consequences::DamageCommitReceipt { area_result: None };
         }
         #[cfg(any(test, feature = "test-support"))]
         let observed_direct = match &visit {
@@ -446,9 +442,9 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         detonations: &[crate::sim::projectile::ProjectileDetonation],
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         if detonations.is_empty() {
-            return false;
+            return;
         }
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);
@@ -463,20 +459,18 @@ impl Simulation {
 
         #[cfg(any(test, feature = "test-support"))]
         if let Some(fixture) = self.receiver_fixture.as_mut() {
-            let changed = commit.effects.bridge_state_changed;
             fixture
                 .tail_effects
                 .push((commit.effects, commit.under_attack_events));
-            return changed;
+            return;
         }
-        self.absorb_noncombat_damage_effects(
+        let _ = self.absorb_noncombat_damage_effects(
             rules,
             commit.effects,
             commit.under_attack_events,
             terrain_navigation_changed_cells,
             frame_effects,
-        )
-        .bridge_state_changed
+        );
     }
 }
 
@@ -775,31 +769,29 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let mut bridge_state_changed = false;
+        let bridges_before = self.navigation_requests.bridge_generation();
         let mut index = 0;
         let prev_deferred = self.substrate.logic.is_deferred_removals();
         self.substrate.logic.flush_deferred_removals();
         while index < self.substrate.logic.len() {
             let stable_id = self.substrate.logic.as_slice()[index];
             if stable_id >= first_tail_id && !self.substrate.entities.contains(stable_id) {
-                bridge_state_changed |= self
-                    .object_ai_visit_one_with_effects(
-                        stable_id,
-                        rules,
-                        &mut techno_ai::ObjectAiCtx {
-                            effects: frame_effects.reborrow(),
-                            overlay_registry,
-                            ..techno_ai::ObjectAiCtx::default()
-                        },
-                    )
-                    .bridge_state_changed;
+                self.object_ai_visit_one_with_effects(
+                    stable_id,
+                    rules,
+                    &mut techno_ai::ObjectAiCtx {
+                        effects: frame_effects.reborrow(),
+                        overlay_registry,
+                        ..techno_ai::ObjectAiCtx::default()
+                    },
+                );
             }
             index += 1;
         }
         if prev_deferred {
             self.substrate.logic.begin_deferred_removals();
         }
-        bridge_state_changed
+        self.navigation_requests.bridge_generation() != bridges_before
     }
 
     /// Walk one Wave damage request in recorded-cell and current Cell-list
@@ -1736,9 +1728,8 @@ impl Simulation {
     /// A Wasm module's `FireWeapon`: object `id` fires weapon slot
     /// `weapon_index` at `target` at once (the direct FireAt visit), when it
     /// is alive, out of limbo and GetFireError (`0x006FC0B0`) answers
-    /// FIRE_OK for that slot and target. A bridge the shot breaks publishes
-    /// `BridgeStateChanged`, as a trigger action's damage does. `false`,
-    /// and no shot, when it may not fire.
+    /// FIRE_OK for that slot and target. `false`, and no shot, when it may
+    /// not fire.
     pub fn fire_weapon_now(
         &mut self,
         id: u64,
@@ -1788,7 +1779,7 @@ impl Simulation {
         if !ready {
             return false;
         }
-        let receipt = self.commit_fire_visit(
+        let _ = self.commit_fire_visit(
             crate::sim::combat::world_fire::FireVisit::Direct {
                 id,
                 target,
@@ -1798,11 +1789,6 @@ impl Simulation {
             overlay_registry,
             frame_effects,
         );
-        if receipt.bridge_state_changed() {
-            self.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-            ]);
-        }
         true
     }
 }

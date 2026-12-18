@@ -380,7 +380,14 @@ fn a_sold_or_curtained_building_takes_no_charge() {
             0,
             "curtained {curtained}"
         );
-        assert_eq!(sim.substrate.entities.rearm_timer(tanya).unwrap().duration(), rof);
+        assert_eq!(
+            sim.substrate
+                .entities
+                .rearm_timer(tanya)
+                .unwrap()
+                .duration(),
+            rof
+        );
         assert_eq!(sim.scenario_rng.logical_state(), after);
     }
 }

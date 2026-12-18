@@ -139,12 +139,13 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
         let ground_damage = bullets
             .first()
             .map_or(0, |call| call["damage"].as_i64().unwrap() as i32);
-        assert!(!sim.jumpjet_crash_impact(
+        sim.jumpjet_crash_impact(
             falling,
             &rules,
             None,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert!(!sim.navigation_requests_bridges_for_test());
         assert_eq!(
             sim.substrate
                 .entities
