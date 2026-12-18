@@ -152,6 +152,7 @@ fn quantize(sample: f32) -> i16 {
 pub struct AudioTap {
     generation: u64,
     live_generation: Arc<AtomicU64>,
+    retired_generation: Arc<AtomicU64>,
     mixer: Mixer,
     ring: Arc<PcmRing>,
     sample_rate: u32,
@@ -189,12 +190,18 @@ impl AudioTap {
         })
     }
 
-    /// The active generation when another player has already installed a newer
-    /// live shared stream, or `None` when this handle is current or no tap
-    /// stream is running.
+    /// A newer shared-output generation token when another player has installed
+    /// a newer live shared stream or voluntarily retired this shared stream to
+    /// move onto a standalone target sink, or `None` when this handle is
+    /// current. Hardware loss clears `live_generation` without advancing
+    /// `retired_generation`, so failed streams keep normal retry backoff.
     pub fn newer_generation(&self) -> Option<u64> {
         let live = self.live_generation.load(Ordering::Acquire);
-        (live != 0 && live != self.generation).then_some(live)
+        if live != 0 && live != self.generation {
+            return Some(live);
+        }
+        let retired = self.retired_generation.load(Ordering::Acquire);
+        (retired > self.generation).then_some(retired)
     }
 
     pub(crate) fn opened_on(&self) -> Option<&cpal::DeviceId> {
@@ -236,6 +243,10 @@ struct Shared<S> {
     /// The device this stream opened on and whether its error callback
     /// reported it gone or invalidated.
     health: OutputHealth,
+    /// Armed only while this stream is the active slot occupant, so a late
+    /// async error callback from a failed or replaced attempt cannot clear a
+    /// newer stream's `live_generation`.
+    armed: Arc<AtomicBool>,
     /// Held while this stream is live. Dropped first in [`Drop`] so the audio
     /// callback stops and drops its [`MixerSource`] (triggering any music
     /// handback) before consumers observe the ring closed or stream lost.
@@ -244,6 +255,7 @@ struct Shared<S> {
 
 impl<S> Drop for Shared<S> {
     fn drop(&mut self) {
+        self.armed.store(false, Ordering::SeqCst);
         self.stream = None;
         self.ring.close();
         self.health.mark_lost();
@@ -255,6 +267,16 @@ struct SharedSlot<S> {
     /// `0` when no shared tap stream is running; otherwise the active stream's
     /// nonzero generation.
     live_generation: Arc<AtomicU64>,
+    /// Monotonic token from the same sequence as `next_generation`, updated
+    /// only when [`Self::retire_if_stale`] voluntarily retires a stale shared
+    /// stream (or notifies siblings after a lost stream was dropped and
+    /// replaced by a standalone sink) so sibling tap holders wake once
+    /// immediately.
+    retired_generation: Arc<AtomicU64>,
+    /// Highest generation dropped via [`Self::take_active`], so a standalone
+    /// fallback opened right after a lost shared stream was dropped can still
+    /// publish a retirement token once without spamming on later moves.
+    last_dropped_generation: u64,
     active: Option<Shared<S>>,
 }
 
@@ -263,8 +285,16 @@ impl<S> SharedSlot<S> {
         Self {
             next_generation: 1,
             live_generation: Arc::new(AtomicU64::new(0)),
+            retired_generation: Arc::new(AtomicU64::new(0)),
+            last_dropped_generation: 0,
             active: None,
         }
+    }
+
+    fn allocate_generation(&mut self) -> u64 {
+        let generation = self.next_generation;
+        self.next_generation = generation.checked_add(1).unwrap_or(1);
+        generation
     }
 
     fn is_live(&self) -> bool {
@@ -298,6 +328,7 @@ impl<S> SharedSlot<S> {
         AudioTap {
             generation: shared.generation,
             live_generation: Arc::clone(&self.live_generation),
+            retired_generation: Arc::clone(&self.retired_generation),
             mixer: shared.mixer.clone(),
             ring: Arc::clone(&shared.ring),
             sample_rate: shared.sample_rate,
@@ -307,8 +338,12 @@ impl<S> SharedSlot<S> {
     }
 
     fn take_active(&mut self) -> Option<Shared<S>> {
-        self.live_generation.store(0, Ordering::Release);
-        self.active.take()
+        self.live_generation.store(0, Ordering::SeqCst);
+        let taken = self.active.take();
+        if let Some(shared) = taken.as_ref() {
+            self.last_dropped_generation = self.last_dropped_generation.max(shared.generation);
+        }
+        taken
     }
 
     fn install_active(&mut self, shared: Shared<S>) -> AudioTap {
@@ -316,20 +351,19 @@ impl<S> SharedSlot<S> {
         let tap = self.handle(&shared);
         let old = self.active.replace(shared);
         self.live_generation.store(generation, Ordering::SeqCst);
-        // If the new stream's error callback already marked it lost before
-        // `live_generation` was published, clear `live_generation` so a
-        // sibling player does not wake to join a dead generation.
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.health.lost_flag().load(Ordering::SeqCst))
-        {
-            let _ = self.live_generation.compare_exchange(
-                generation,
-                0,
-                Ordering::SeqCst,
-                Ordering::Acquire,
-            );
+        // Arm `live_generation` clearing only once this stream is installed,
+        // then re-check `lost` (SeqCst) in case the error callback already
+        // fired before arming so a sibling does not wake for a dead generation.
+        if let Some(active) = self.active.as_ref() {
+            active.armed.store(true, Ordering::SeqCst);
+            if active.health.lost_flag().load(Ordering::SeqCst) {
+                let _ = self.live_generation.compare_exchange(
+                    generation,
+                    0,
+                    Ordering::SeqCst,
+                    Ordering::Acquire,
+                );
+            }
         }
         // Drop the replaced stream synchronously before returning so its
         // MixerSource drops any active music stream and hands the remainder
@@ -354,17 +388,15 @@ impl<S> SharedSlot<S> {
                 // Keep the live stream running if opening the new device fails;
                 // only replace it once the new stream is playing.
                 log::info!("Shared audio output moving to the current output device");
-                let generation = self.next_generation;
+                let generation = self.allocate_generation();
                 let started = start(choice, generation)?;
-                self.next_generation = generation.checked_add(1).unwrap_or(1);
                 return Ok(self.install_active(started));
             } else {
                 return Ok(self.handle(shared));
             }
         }
-        let generation = self.next_generation;
+        let generation = self.allocate_generation();
         let started = start(choice, generation)?;
-        self.next_generation = generation.checked_add(1).unwrap_or(1);
         Ok(self.install_active(started))
     }
 
@@ -383,9 +415,8 @@ impl<S> SharedSlot<S> {
                 return Ok(self.handle(shared));
             }
         }
-        let generation = self.next_generation;
+        let generation = self.allocate_generation();
         let started = start(generation)?;
-        self.next_generation = generation.checked_add(1).unwrap_or(1);
         Ok(self.install_active(started))
     }
 
@@ -400,7 +431,20 @@ impl<S> SharedSlot<S> {
             .as_ref()
             .is_some_and(|shared| shared.health.stale_with(|| resolve_target(choice)))
         {
+            // Publish a unique retirement token before dropping the old stream
+            // so sibling AudioTap holders wake once immediately instead of
+            // waiting out RETRY_MS backoff on the retired stream's lost flag.
+            let retired = self.allocate_generation();
+            self.retired_generation.store(retired, Ordering::SeqCst);
             drop(self.take_active());
+        } else if self.active.is_none()
+            && self.last_dropped_generation > self.retired_generation.load(Ordering::Acquire)
+        {
+            // A lost shared stream was dropped during the failed tap open above
+            // and this player recovered onto a standalone sink: wake any
+            // sibling still holding that dropped AudioTap once immediately.
+            let retired = self.allocate_generation();
+            self.retired_generation.store(retired, Ordering::SeqCst);
         }
     }
 }
@@ -449,7 +493,33 @@ struct StartedStream {
     ring: Arc<PcmRing>,
     sample_rate: u32,
     health: OutputHealth,
+    armed: Arc<AtomicBool>,
     stream: cpal::Stream,
+}
+
+fn shared_error_callback(
+    health: &OutputHealth,
+    ring: Arc<PcmRing>,
+    live_generation: Arc<AtomicU64>,
+    generation: u64,
+    armed: Arc<AtomicBool>,
+) -> impl FnMut(cpal::StreamError) + Send + 'static + use<> {
+    let mut on_error = health.callback("Shared");
+    let lost = health.lost_flag();
+    move |error| {
+        on_error(error);
+        if lost.load(Ordering::SeqCst) {
+            ring.close();
+            if armed.load(Ordering::SeqCst) {
+                let _ = live_generation.compare_exchange(
+                    generation,
+                    0,
+                    Ordering::SeqCst,
+                    Ordering::Acquire,
+                );
+            }
+        }
+    }
 }
 
 impl Shared<cpal::Stream> {
@@ -484,8 +554,9 @@ impl Shared<cpal::Stream> {
             .map_err(|error| format!("output config: {error}"))?;
         let open = |config: &cpal::SupportedStreamConfig| {
             // Give each open attempt (e.g. Linux 48 kHz -> 44.1 kHz retry) a
-            // fresh `OutputHealth` so a failed attempt cannot poison the next
-            // attempt's `lost` flag.
+            // fresh `OutputHealth` and disarmed `armed` flag so a failed
+            // attempt cannot poison the next attempt's `lost` flag or clear a
+            // newer live stream's `live_generation`.
             let health = OutputHealth::for_opened(resolved_choice.clone(), opened_on.clone());
             Self::start_stream(
                 device,
@@ -510,6 +581,7 @@ impl Shared<cpal::Stream> {
             ring: started.ring,
             sample_rate: started.sample_rate,
             health: started.health,
+            armed: started.armed,
             stream: Some(started.stream),
         })
     }
@@ -533,21 +605,14 @@ impl Shared<cpal::Stream> {
             sample_rate,
             buffer_size: cpal::BufferSize::Fixed(PERIOD_FRAMES),
         };
-        let mut on_error = health.callback("Shared");
-        let lost = health.lost_flag();
-        let ring_on_error = Arc::clone(&ring);
-        let error_callback = move |error| {
-            on_error(error);
-            if lost.load(Ordering::SeqCst) {
-                ring_on_error.close();
-                let _ = live_generation.compare_exchange(
-                    generation,
-                    0,
-                    Ordering::SeqCst,
-                    Ordering::Acquire,
-                );
-            }
-        };
+        let armed = Arc::new(AtomicBool::new(false));
+        let error_callback = shared_error_callback(
+            &health,
+            Arc::clone(&ring),
+            live_generation,
+            generation,
+            Arc::clone(&armed),
+        );
         let writer = Arc::clone(&ring);
         let stream = match format {
             cpal::SampleFormat::F32 => device.build_output_stream(
@@ -579,6 +644,7 @@ impl Shared<cpal::Stream> {
             ring,
             sample_rate,
             health,
+            armed,
             stream,
         })
     }
@@ -827,12 +893,14 @@ fn open_target_fallback_sink(
 /// not grab exclusive `hw:` access when PipeWire or PulseAudio is healthy.
 #[cfg(any(target_os = "linux", all(test, tests_audio)))]
 fn alsa_fallback_priority(pcm_id: &str) -> Option<u8> {
+    if pcm_id == "default" {
+        return Some(0);
+    }
     let base = pcm_id.split(':').next().unwrap_or(pcm_id);
     match base {
-        "default" => Some(0),
         "pipewire" => Some(1),
         "pulse" => Some(2),
-        "sysdefault" => Some(3),
+        "default" | "sysdefault" => Some(3),
         "dmix" => Some(4),
         "front" => Some(5),
         "hdmi" => Some(6),
@@ -898,6 +966,7 @@ fn open_other_fallback(
         if let Ok((sink, candidate_health)) =
             open_sink_on_device(candidate, choice.clone(), candidate_id, label)
         {
+            retire_tap_if_stale(choice.as_ref());
             return Some(ResolvedOutput::Device((sink, candidate_health)));
         }
     }
@@ -1160,6 +1229,7 @@ mod tests {
             ring: Arc::new(PcmRing::new()),
             sample_rate,
             health: OutputHealth::for_opened(choice, opened_on),
+            armed: Arc::new(AtomicBool::new(false)),
             stream: Some(FakeStream {
                 on_drop: Some(Box::new(on_drop)),
                 _source: source,
@@ -1425,7 +1495,9 @@ mod tests {
             )
             .unwrap();
         assert!(slot.is_live());
-        assert_eq!(tap2.newer_generation(), Some(2));
+        // Generation 2 was consumed by the failed attempt while no device existed,
+        // so recovery installs generation 3 without reusing the failed generation.
+        assert_eq!(tap2.newer_generation(), Some(3));
         assert_eq!(tap1_back.newer_generation(), None);
     }
 
@@ -1881,10 +1953,13 @@ mod tests {
 
     #[test]
     fn alsa_fallback_priority_accepts_safe_playback_pcms_and_rejects_hazardous_plugins() {
-        // Safe playback routes accepted, with sound servers preferred over direct hw.
+        // Safe playback routes accepted, with system default and sound servers
+        // preferred over card-level defaults and direct hardware.
         let default = alsa_fallback_priority("default").expect("default allowed");
         let pipewire = alsa_fallback_priority("pipewire").expect("pipewire allowed");
         let pulse = alsa_fallback_priority("pulse").expect("pulse allowed");
+        let card_default =
+            alsa_fallback_priority("default:CARD=PCH").expect("card default allowed");
         let sysdefault = alsa_fallback_priority("sysdefault:CARD=PCH").expect("sysdefault allowed");
         let dmix = alsa_fallback_priority("dmix:CARD=PCH,DEV=0").expect("dmix allowed");
         let front = alsa_fallback_priority("front:CARD=PCH,DEV=0").expect("front allowed");
@@ -1893,7 +1968,8 @@ mod tests {
         let hw = alsa_fallback_priority("hw:CARD=0,DEV=0").expect("hw allowed");
         assert!(default < pipewire);
         assert!(pipewire < pulse);
-        assert!(pulse < sysdefault);
+        assert!(pulse < card_default);
+        assert_eq!(card_default, sysdefault);
         assert!(sysdefault < dmix);
         assert!(dmix < front);
         assert!(front < hdmi);
@@ -1927,5 +2003,219 @@ mod tests {
                 "ALSA PCM `{rejected}` must be skipped during fallback scan"
             );
         }
+    }
+
+    /// Retiring a stale shared tap when a sibling moves onto a standalone
+    /// target sink must wake the sibling AudioTap holder once immediately even
+    /// while backoff is active, back off by `RETRY_MS` if the sibling's reopen
+    /// fails, and never wake standalone `Device` sinks.
+    #[test]
+    fn shared_slot_retire_if_stale_wakes_sibling_once_even_during_backoff() {
+        let mut slot = SharedSlot::<FakeStream>::new();
+        let speakers = device_id("speakers");
+        let usb_dac = device_id("usb-dac");
+        let counter = slot.live_generation();
+
+        let _tap1 = slot
+            .open_with(
+                None,
+                |_| Some(speakers.clone()),
+                |choice, generation| {
+                    Ok(fake_shared(
+                        generation,
+                        choice,
+                        Some(speakers.clone()),
+                        48_000,
+                        || {},
+                    ))
+                },
+            )
+            .unwrap();
+        let tap2 = slot
+            .open_with(
+                None,
+                |_| Some(speakers.clone()),
+                |_, _| panic!("second player joins gen 1"),
+            )
+            .unwrap();
+
+        // Give sibling `tap2` an active retry backoff from a recent reopen at t = 1_000.
+        let mut sibling_health = OutputHealth::for_opened(None, Some(speakers.clone()));
+        sibling_health.attach_shared(tap2.opened_on().cloned(), tap2.lost_flag());
+        let prior = OutputHealth::for_opened(None, Some(speakers.clone()));
+        sibling_health.carry_schedule_from(&prior, 1_000);
+        assert_eq!(tap2.newer_generation(), None);
+
+        // Player 1 moved to a standalone target sink on `usb_dac` and retired gen 1.
+        slot.retire_if_stale(None, |_| Some(usb_dac.clone()));
+        assert_eq!(
+            device_newer_generation(&counter),
+            None,
+            "standalone Device sinks must not wake when no live shared tap exists"
+        );
+        let token = tap2
+            .newer_generation()
+            .expect("retiring a stale tap must publish a wake token for sibling tap holders");
+        assert!(token > 1);
+
+        // Even well inside RETRY_MS backoff (t = 1_016), the sibling wakes once immediately.
+        assert!(
+            sibling_health
+                .reopen_due_with(1_016, tap2.newer_generation(), || { Some(usb_dac.clone()) })
+        );
+        // If reopening fails, do not thrash; wait RETRY_MS.
+        assert!(
+            !sibling_health
+                .reopen_due_with(1_032, tap2.newer_generation(), || { Some(usb_dac.clone()) })
+        );
+        assert!(
+            !sibling_health.reopen_due_with(1_016 + 1_999, tap2.newer_generation(), || {
+                Some(usb_dac.clone())
+            })
+        );
+        assert!(
+            sibling_health.reopen_due_with(1_016 + 2_000, tap2.newer_generation(), || {
+                Some(usb_dac.clone())
+            })
+        );
+
+        // A later shared tap allocates a strictly newer generation (> retirement
+        // token), so it reads as current rather than retired.
+        let tap3 = slot
+            .open_with(
+                None,
+                |_| Some(speakers.clone()),
+                |choice, generation| {
+                    Ok(fake_shared(
+                        generation,
+                        choice,
+                        Some(speakers.clone()),
+                        48_000,
+                        || {},
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(tap3.newer_generation(), None);
+        assert!(device_newer_generation(&counter).is_some());
+
+        // If gen 3 is lost, dropped during a failed `open_with`, and player 1
+        // recovers onto a standalone sink calling `retire_if_stale`, a sibling
+        // holding `tap3` still receives a one-shot retirement token.
+        slot.active.as_ref().unwrap().health.callback("Shared")(
+            cpal::StreamError::DeviceNotAvailable,
+        );
+        assert!(
+            slot.open_with(
+                None,
+                |_| Some(usb_dac.clone()),
+                |_, _| Err("buffer size unsupported".to_owned()),
+            )
+            .is_err()
+        );
+        assert_eq!(
+            tap3.newer_generation(),
+            None,
+            "failed open alone must not publish a retirement token"
+        );
+        slot.retire_if_stale(None, |_| Some(usb_dac.clone()));
+        let lost_to_standalone_token = tap3
+            .newer_generation()
+            .expect("standalone recovery after dropped lost tap must wake sibling once");
+        // Calling `retire_if_stale` again after both players are on standalone
+        // sinks must not advance the token further.
+        slot.retire_if_stale(None, |_| Some(usb_dac));
+        assert_eq!(tap3.newer_generation(), Some(lost_to_standalone_token));
+    }
+
+    /// A late async error callback from a failed `start_stream` attempt (either
+    /// from an earlier failed `open_with` or an earlier same-generation retry
+    /// like Linux 48 kHz -> 44.1 kHz) must not clear a newer installed stream's
+    /// `live_generation`.
+    #[test]
+    fn failed_attempt_late_error_callback_cannot_clear_newer_installed_live_generation() {
+        let mut slot = SharedSlot::<FakeStream>::new();
+        let speakers = device_id("speakers");
+        let live_generation = slot.live_generation();
+
+        // 1. Failed `open_with` attempt consumes generation 1 and leaves a late callback behind.
+        let mut late_failed_open_cb = None;
+        let err = slot.open_with(
+            None,
+            |_| Some(speakers.clone()),
+            |choice, generation| {
+                assert_eq!(generation, 1);
+                let health = OutputHealth::for_opened(choice, Some(speakers.clone()));
+                let ring = Arc::new(PcmRing::new());
+                let armed = Arc::new(AtomicBool::new(false));
+                late_failed_open_cb = Some(shared_error_callback(
+                    &health,
+                    ring,
+                    Arc::clone(&live_generation),
+                    generation,
+                    armed,
+                ));
+                Err("attempt 1 failed".to_owned())
+            },
+        );
+        assert!(err.is_err());
+
+        // 2. Next `open_with` allocates generation 2, fails an inner config retry
+        // (sharing generation 2, unarmed), then installs the winning retry.
+        let mut late_same_gen_retry_cb = None;
+        let mut winning_cb = None;
+        let tap = slot
+            .open_with(
+                None,
+                |_| Some(speakers.clone()),
+                |choice, generation| {
+                    assert_eq!(
+                        generation, 2,
+                        "failed open_with must advance next_generation rather than reuse 1"
+                    );
+                    let failed_retry_health =
+                        OutputHealth::for_opened(choice.clone(), Some(speakers.clone()));
+                    late_same_gen_retry_cb = Some(shared_error_callback(
+                        &failed_retry_health,
+                        Arc::new(PcmRing::new()),
+                        Arc::clone(&live_generation),
+                        generation,
+                        Arc::new(AtomicBool::new(false)),
+                    ));
+
+                    let shared =
+                        fake_shared(generation, choice, Some(speakers.clone()), 48_000, || {});
+                    winning_cb = Some(shared_error_callback(
+                        &shared.health,
+                        Arc::clone(&shared.ring),
+                        Arc::clone(&live_generation),
+                        generation,
+                        Arc::clone(&shared.armed),
+                    ));
+                    Ok(shared)
+                },
+            )
+            .unwrap();
+        assert_eq!(device_newer_generation(&live_generation), Some(2));
+        assert!(slot.is_live());
+
+        // Late async callbacks from BOTH failed attempts fire after gen 2 is live.
+        (late_failed_open_cb.unwrap())(cpal::StreamError::DeviceNotAvailable);
+        (late_same_gen_retry_cb.unwrap())(cpal::StreamError::StreamInvalidated);
+        assert_eq!(
+            device_newer_generation(&live_generation),
+            Some(2),
+            "late error callbacks from failed attempts must not clear the active live_generation"
+        );
+        assert!(slot.is_live());
+        assert!(slot.tap_if_open().is_some());
+        assert!(!tap.ring().is_closed());
+
+        // Firing an error on the installed, armed stream DOES clear live_generation and close its ring.
+        (winning_cb.unwrap())(cpal::StreamError::DeviceNotAvailable);
+        assert_eq!(device_newer_generation(&live_generation), None);
+        assert!(!slot.is_live());
+        assert!(slot.tap_if_open().is_none());
+        assert!(tap.ring().is_closed());
     }
 }

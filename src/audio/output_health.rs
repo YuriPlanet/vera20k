@@ -206,7 +206,7 @@ impl OutputHealth {
     pub fn callback(
         &self,
         output: &'static str,
-    ) -> impl FnMut(StreamError) + Send + Clone + 'static {
+    ) -> impl FnMut(StreamError) + Send + Clone + 'static + use<> {
         let lost = Arc::clone(&self.lost);
         move |error| {
             if !matches!(
@@ -247,27 +247,34 @@ impl OutputHealth {
         self.reopen_due_with(now_ms, newer_generation, || target_id(choice.as_ref()))
     }
 
-    fn reopen_due_with(
+    pub(crate) fn reopen_due_with(
         &mut self,
         now_ms: u64,
         newer_generation: Option<u64>,
         target: impl FnOnce() -> Option<DeviceId>,
     ) -> bool {
         if let Some(generation) = newer_generation
-            && generation != self.tried_generation
+            && generation > self.tried_generation
         {
             self.tried_generation = generation;
             self.next_try_ms = now_ms.saturating_add(RETRY_MS);
             self.next_target_check_ms = self
                 .next_target_check_ms
-                .max(now_ms.saturating_add(TARGET_CHECK_MS));
+                .max(now_ms.saturating_add(RETRY_MS));
             return true;
         }
-        if newer_generation.is_some() || self.lost.load(Ordering::Acquire) {
-            if now_ms < self.next_try_ms {
-                return false;
-            }
+        if (newer_generation.is_some() || self.lost.load(Ordering::Acquire))
+            && now_ms >= self.next_try_ms
+        {
             self.next_try_ms = now_ms.saturating_add(RETRY_MS);
+            let target_delay = if newer_generation.is_some() {
+                RETRY_MS
+            } else {
+                TARGET_CHECK_MS
+            };
+            self.next_target_check_ms = self
+                .next_target_check_ms
+                .max(now_ms.saturating_add(target_delay));
             return true;
         }
         if self.opened_on.is_none() || now_ms < self.next_target_check_ms {
@@ -502,6 +509,60 @@ mod tests {
         fallback.set_choice(Some(id("usb-dac")));
         assert!(
             fallback.reopen_due_with(1_000 + TARGET_CHECK_MS + 16, None, || Some(id("usb-dac")))
+        );
+    }
+
+    /// A lost stream waiting out `RETRY_MS` on its old broken device still
+    /// notices a system default change once `TARGET_CHECK_MS` elapses, rather
+    /// than staying silent on the old device's retry timer.
+    #[test]
+    fn lost_stream_still_notices_target_change_at_target_check_ms() {
+        let host = rodio::cpal::default_host().id();
+        let id = |name: &str| DeviceId(host, name.into());
+
+        let mut old = OutputHealth::for_opened(None, Some(id("bt-headset")));
+        old.callback("Music")(StreamError::DeviceNotAvailable);
+        assert!(old.reopen_due_with(1_000, None, || Some(id("bt-headset"))));
+
+        let mut reopened = OutputHealth::for_opened(None, Some(id("bt-headset")));
+        reopened.carry_schedule_from(&old, 1_000);
+        reopened.callback("Music")(StreamError::DeviceNotAvailable);
+        assert!(reopened.is_lost());
+
+        // Before TARGET_CHECK_MS, target polling does not run.
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS - 1, None, || Some(id("speakers")))
+        );
+        // At TARGET_CHECK_MS (well before RETRY_MS), switching default to a
+        // different device wakes immediately.
+        assert!(reopened.reopen_due_with(1_000 + TARGET_CHECK_MS, None, || Some(id("speakers"))));
+        // If opening the new target fails, do not thrash; back off RETRY_MS.
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS + TARGET_CHECK_MS, None, || Some(
+                id("speakers")
+            ))
+        );
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS + RETRY_MS - 1, None, || Some(id(
+                "speakers"
+            )))
+        );
+        assert!(
+            reopened.reopen_due_with(1_000 + TARGET_CHECK_MS + RETRY_MS, None, || Some(id(
+                "speakers"
+            )))
+        );
+        // After a failed lost-device retry at next_try_ms, do not fall through
+        // to target-check and retry a second time on the same tick or next frame.
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS + RETRY_MS, None, || Some(id(
+                "speakers"
+            )))
+        );
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS + RETRY_MS + 16, None, || Some(id(
+                "speakers"
+            )))
         );
     }
 }
