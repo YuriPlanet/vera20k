@@ -336,10 +336,29 @@ impl Gpu {
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 }
             });
-            if matches!(layer.shader, Shader::Terrain) {
+            let terrain_mip_placeholder = matches!(layer.shader, Shader::Terrain).then(|| {
+                (
+                    self.texture(wgpu::TextureFormat::Rgba8Unorm, &[0; 4], [1, 1]),
+                    self.device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Depth test zdepth mip uniform"),
+                            contents: bytemuck::cast_slice(&[0.0f32; 4]),
+                            usage: wgpu::BufferUsages::UNIFORM,
+                        }),
+                )
+            });
+            if let Some((mip_view, mip_uniform)) = &terrain_mip_placeholder {
                 texture_entries.push(wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&z_source),
+                });
+                texture_entries.push(wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(mip_view),
+                });
+                texture_entries.push(wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: mip_uniform.as_entire_binding(),
                 });
             }
             // The actual indexed shader takes non-remap byte 33 from the
