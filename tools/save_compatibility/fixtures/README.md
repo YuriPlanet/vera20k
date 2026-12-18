@@ -115,6 +115,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-anim-weapon-attach-and-crater-detached.sav` | `phobos-anim-weapon-attach` (converted) | `skirmish` |
 | `phobos-shield-transfer-state.sav` | `phobos-anim-weapon-attach-and-crater-detached` (converted) | `skirmish` |
 | `kratos-aircraft-pitch.sav` | `phobos-shield-transfer-state` (converted) | `skirmish` |
+| `kratos-attach-effect.sav` | `kratos-aircraft-pitch` (converted) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -494,7 +495,18 @@ converted through the Kratos aircraft-attitude writer's migration, layout
 `0xE752322A`. It adds the optional `GameEntity::kratos_aircraft_attitude`
 record storing a voxel Fly aircraft's pitch, target, location and type id.
 Every earlier world converts with the option absent; the record is also hashed
-into world state when active. It is the current writer's frozen player save.
+into world state when active. It was the current writer's frozen player save
+until the Kratos AttachEffect layout added fields.
+
+The `kratos-attach-effect` fixture is the `kratos-aircraft-pitch` world
+converted through the Kratos AttachEffect writer's migration, layout
+`0xC79E0D2A`. It adds `Seldom::kratos_attach_effects` (`KratosAeState`, hashed
+into world state when active), `AnimObject::kratos_visibility`,
+`AnimDrawRuntime::kratos_translucent`, and
+`NativeRulesRegistryState::kratos_attach_effect_types`. Every earlier world
+converts with empty identity AE state, clear anim visibility and translucency,
+and an empty `Some(KratosAeCatalog)`; the catalog field converts to its
+constructor value, not `None`. It is the current writer's frozen player save.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

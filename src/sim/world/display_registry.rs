@@ -212,14 +212,39 @@ fn stand_sort_key(
 /// one with `ZOffset >= 0` draws after it. VERA orders upper layers by
 /// submission instead of a shared vector, so the same relative placement is
 /// applied when the picture visits the Air members.
+///
+/// Most Air layers contain no Stand; the initial scan returns without
+/// allocating. When Stands exist, slots are permuted in place so every draw
+/// slot moves at most once.
 fn order_air_layer_stands(
-    ids: Vec<u64>,
+    slots: &mut [DrawSlot],
     entities: &crate::sim::entity_store::EntityStore,
-) -> Vec<u64> {
+) {
+    let len = slots.len();
+    if len < 2 {
+        return;
+    }
+    let has_air_stand = slots.iter().any(|slot| {
+        entities.get(slot.id).is_some_and(|entity| {
+            entity
+                .kratos_attach_effects()
+                .stand_link
+                .as_ref()
+                .is_some_and(|link| !link.data.is_train)
+        })
+    });
+    if !has_air_stand {
+        return;
+    }
+    let slot_by_id: std::collections::HashMap<u64, usize> = slots
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| (slot.id, index))
+        .collect();
     let mut below = Vec::new();
     let mut upper = Vec::new();
-    for &id in &ids {
-        let Some(entity) = entities.get(id) else {
+    for (index, slot) in slots.iter().enumerate() {
+        let Some(entity) = entities.get(slot.id) else {
             continue;
         };
         let Some(link) = entity.kratos_attach_effects().stand_link.as_ref() else {
@@ -228,18 +253,21 @@ fn order_air_layer_stands(
         if link.data.is_train {
             continue;
         }
-        if !ids.contains(&link.master) {
+        let Some(&master) = slot_by_id.get(&link.master) else {
             continue;
-        }
+        };
         if link.data.z_offset < 0 {
-            below.push((id, link.master));
+            below.push((index, master));
         } else {
-            upper.push((id, link.master));
+            upper.push((index, master));
         }
     }
-    let mut ordered = ids;
-    for (id, master) in below {
-        let Some(pos) = ordered.iter().position(|&member| member == id) else {
+    if below.is_empty() && upper.is_empty() {
+        return;
+    }
+    let mut ordered: Vec<usize> = (0..len).collect();
+    for (stand, master) in below {
+        let Some(pos) = ordered.iter().position(|&member| member == stand) else {
             continue;
         };
         let Some(master_pos) = ordered.iter().position(|&member| member == master) else {
@@ -251,11 +279,11 @@ fn order_air_layer_stands(
                 .iter()
                 .position(|&member| member == master)
                 .unwrap_or(ordered.len());
-            ordered.insert(insert_at, id);
+            ordered.insert(insert_at, stand);
         }
     }
-    for (id, master) in upper.into_iter().rev() {
-        let Some(pos) = ordered.iter().position(|&member| member == id) else {
+    for (stand, master) in upper.into_iter().rev() {
+        let Some(pos) = ordered.iter().position(|&member| member == stand) else {
             continue;
         };
         let Some(master_pos) = ordered.iter().position(|&member| member == master) else {
@@ -267,10 +295,27 @@ fn order_air_layer_stands(
                 .iter()
                 .position(|&member| member == master)
                 .map_or(ordered.len(), |index| index + 1);
-            ordered.insert(insert_at, id);
+            ordered.insert(insert_at, stand);
         }
     }
-    ordered
+    if ordered
+        .iter()
+        .enumerate()
+        .all(|(index, &member)| index == member)
+    {
+        return;
+    }
+    let mut destination = vec![0usize; len];
+    for (new_position, &old_position) in ordered.iter().enumerate() {
+        destination[old_position] = new_position;
+    }
+    for index in 0..len {
+        while destination[index] != index {
+            let next = destination[index];
+            slots.swap(index, next);
+            destination.swap(index, next);
+        }
+    }
 }
 
 /// Draw sorting has a read-only view of the registered and local objects.
@@ -434,17 +479,7 @@ impl DrawView<'_> {
             }
         });
         if layer == DisplayLayer::AIR {
-            let ids: Vec<u64> = order[start..].iter().map(|slot| slot.id).collect();
-            let ordered = order_air_layer_stands(ids, self.entities);
-            let mut slots: Vec<DrawSlot> = order[start..].to_vec();
-            let mut reordered = Vec::with_capacity(slots.len());
-            for id in ordered {
-                if let Some(pos) = slots.iter().position(|slot| slot.id == id) {
-                    reordered.push(slots.remove(pos));
-                }
-            }
-            order.truncate(start);
-            order.extend(reordered);
+            order_air_layer_stands(&mut order[start..], self.entities);
         }
     }
 }
