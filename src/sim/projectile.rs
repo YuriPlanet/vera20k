@@ -1674,7 +1674,7 @@ pub struct ModuleMotion {
     pub detonate: bool,
 }
 
-enum ProjectileAiPhase {
+pub enum ProjectileAiPhase {
     Waiting,
     AnimEnded,
     Flight(ProjectileCoord),

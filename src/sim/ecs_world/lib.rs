@@ -105,6 +105,8 @@ pub mod sim {
     pub mod projectile;
     pub mod projectile_state;
     pub mod radar_jammer_state;
+    pub mod radar_state;
+    pub mod render_view;
     pub mod scenario_session_state;
     pub mod sensor_lifecycle_state;
     pub mod shield_state;
@@ -141,6 +143,7 @@ pub mod sim {
         pub mod health_state;
         pub mod inviso_scatter;
         pub mod parasite_state;
+        pub mod radiation_beam_state;
         pub mod rof;
         pub mod state;
         pub mod tar_com;
@@ -214,6 +217,7 @@ pub mod sim {
     }
 
     pub mod movement {
+        pub mod air_movement_state;
         pub mod drive_state;
         pub mod facing_class;
         pub mod fly_height;
@@ -358,6 +362,7 @@ pub mod sim {
     }
 
     pub mod entity_store;
+    pub mod wave_state;
 
     pub mod world {
         pub mod ares_prism_forwarding_state;

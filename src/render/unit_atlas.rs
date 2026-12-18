@@ -289,7 +289,7 @@ enum VoxelModel<'a> {
 /// Buildings keep that identity too: their native loader resolves separate
 /// TurretAnim turret/barrel slots, and the draw consumes their own metadata.
 fn voxel_models<'a>(
-    objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity> + 'a,
+    objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     rules: Option<&'a RuleSet>,
     interner: Option<&'a crate::sim::intern::StringInterner>,
 ) -> impl Iterator<Item = VoxelModel<'a>> + 'a {
@@ -342,7 +342,7 @@ pub fn atlas_covers_world(
 /// atlas check asks this of the objects whose look changed.
 pub fn atlas_covers_objects<'a>(
     atlas: Option<&UnitAtlas>,
-    objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity> + 'a,
+    objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     rules: Option<&'a RuleSet>,
     interner: Option<&'a crate::sim::intern::StringInterner>,
 ) -> bool {
@@ -1075,7 +1075,9 @@ pub fn admit_world_and_image_models<'i>(
             let Some(object) = rules.object(image) else {
                 continue;
             };
-            if !crate::sim::game_entity::GameEntity::object_uses_voxel(&object.id, object, rules) {
+            if !crate::sim::game_entity_state::GameEntity::object_uses_voxel(
+                &object.id, object, rules,
+            ) {
                 continue;
             }
             let set = if object.category == crate::rules::object_type::ObjectCategory::Aircraft {

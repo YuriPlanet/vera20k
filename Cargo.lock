@@ -4528,6 +4528,7 @@ dependencies = [
  "vera20k-render-voxel",
  "vera20k-rules",
  "vera20k-sim",
+ "vera20k-sim-world",
  "vera20k-ui",
  "vera20k-util",
  "wasm-bindgen",

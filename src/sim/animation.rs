@@ -36,59 +36,16 @@ pub use crate::rules::animation_sequence::{
     FacingSlots, FootBodyCadence, LoopMode, SequenceDef, SequenceKind, SequenceSet,
     default_building_sequences, default_infantry_sequences,
 };
+pub use vera20k_sim_world::sim::animation_state::infantry_facing_slot;
+use vera20k_sim_world::sim::animation_state::resolve_shp_frame_parts;
+pub use vera20k_sim_world::sim::animation_state::{ShpFrameDefinition, resolve_shp_frame};
+use vera20k_sim_world::sim::animation_state::{VEHICLE_FACING_SLOTS, vehicle_facing_slot};
 
 pub(crate) use vera20k_sim_world::sim::animation_state::snap_completion_facing;
 pub use vera20k_sim_world::sim::animation_state::{
     Animation, BodyFrameCounter, UnitDeathCounter, UnitFiringCounter, advance_animation,
     tick_foot_body_frame_counter,
 };
-
-/// Facing-to-frame-slot table for infantry bodies, transcribed from the
-/// original engine's 32-dword table.
-///
-/// Indexed by [`infantry_facing_step32`]. The two trailing 7s are what make the
-/// north arc wrap early: slot boundaries land 4/256 of a turn *before* the
-/// octant centers rather than on them, so the arc for slot 7 is facing bytes
-/// 236..=255 plus 0..=11, not the symmetric 240..=15. That bias is native
-/// behavior, not an artifact of the transcription.
-const INFANTRY_FACING_SLOT_TABLE: [u8; 32] = [
-    7, 7, 6, 6, 6, 6, 5, 5, 5, 5, 4, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0, 7, 7,
-];
-
-/// Number of frame blocks an SHP vehicle body must declare for its facing
-/// slots to be used at all. Any other count draws slot 0 for every facing.
-const VEHICLE_FACING_SLOTS: u8 = 8;
-
-/// Quantize a facing byte to the 32-step index into [`INFANTRY_FACING_SLOT_TABLE`].
-///
-/// The original computes this from the 16-bit facing as
-/// `((facing16 >> 10) + 1) >> 1 & 0x1F`. Only bits 10..=15 of the 16-bit facing
-/// survive that shift, and those are exactly bits 2..=7 of the facing byte, so
-/// the byte carries every bit the native expression can see — matching it needs
-/// no 16-bit plumbing. The `+ 1` before the final shift is a round-half-up, which
-/// is why this is not the same as truncating the facing into eight buckets.
-fn infantry_facing_step32(facing: u8) -> usize {
-    usize::from(crate::util::direction_tables::step32_from_facing16(
-        u16::from(facing) << 8,
-    ))
-}
-
-/// Facing byte to SHP vehicle frame-block slot.
-///
-/// The original computes `(((facing16 >> 12) + 1) >> 1) + 1 & 7`. As above, the
-/// shift keeps only bits 12..=15 of the 16-bit facing, which are bits 4..=7 of
-/// the byte. The inner `+ 1` rounds to the nearest octant; the outer `+ 1` is
-/// what puts NW — not N — at frame 0 of every block.
-fn vehicle_facing_slot(facing: u8) -> u16 {
-    u16::from((crate::util::direction::direction_from_facing(facing) + 1) & 7)
-}
-
-/// Facing byte to infantry frame-block slot (0..=7), counter-clockwise from
-/// screen-north. Exposed for render-side fallbacks that have to pick a standing
-/// pose without a `SequenceDef` in hand.
-pub fn infantry_facing_slot(facing: u8) -> u16 {
-    INFANTRY_FACING_SLOT_TABLE[infantry_facing_step32(facing)] as u16
-}
 
 fn sequence_set_for_type<'a>(
     rules: &'a crate::rules::ruleset::RuleSet,
@@ -101,74 +58,6 @@ fn sequence_set_for_type<'a>(
     })
 }
 
-/// Borrowed frame data from the rules owner. Infantry keeps its signed native
-/// record and Doing identity; generic Unit/Building definitions retain their
-/// existing presentation vocabulary. This view owns no mutable state.
-pub enum ShpFrameDefinition<'a> {
-    Infantry(&'a crate::rules::infantry_sequence::InfantrySequenceEntry),
-    Generic(&'a SequenceDef),
-}
-
-impl<'a> From<&'a crate::rules::infantry_sequence::InfantrySequenceEntry>
-    for ShpFrameDefinition<'a>
-{
-    fn from(value: &'a crate::rules::infantry_sequence::InfantrySequenceEntry) -> Self {
-        Self::Infantry(value)
-    }
-}
-
-impl<'a> From<&'a SequenceDef> for ShpFrameDefinition<'a> {
-    fn from(value: &'a SequenceDef) -> Self {
-        Self::Generic(value)
-    }
-}
-
-/// Select a signed SHP frame. Native Infantry518D80, arithmetic518E08..1F
-/// and518F3B..88: clamp the signed count to1, divide full Stage, then add
-/// the positive facing stride and start with DWORD wrapping. Native keeps
-/// EAX signed through DrawIt5195DA; asset consumers check the frame boundary.
-///
-/// The caller owns selected type, Doing and body/Jumpjet target facing. Native
-/// evidence: tools/spatial_oracle/anytown_damage/foot_missions.json,
-/// draw_stage_modulo_receipt and infantry_frame_selection_receipt.
-pub fn resolve_shp_frame<'a>(
-    def: impl Into<ShpFrameDefinition<'a>>,
-    facing: u8,
-    frame_index: i32,
-) -> i32 {
-    match def.into() {
-        ShpFrameDefinition::Infantry(record) => resolve_shp_frame_parts(
-            record.start_frame,
-            record.frames_per_facing,
-            record.facings,
-            i32::from(infantry_facing_slot(facing)),
-            frame_index,
-        ),
-        ShpFrameDefinition::Generic(def) => resolve_generic_shp_frame(def, facing, frame_index),
-    }
-}
-
-fn resolve_generic_shp_frame(def: &SequenceDef, facing: u8, frame_index: i32) -> i32 {
-    let slot = match def.facing_slots {
-        FacingSlots::InfantryTable => infantry_facing_slot(facing),
-        FacingSlots::VehicleOctant if def.facings == VEHICLE_FACING_SLOTS => {
-            vehicle_facing_slot(facing)
-        }
-        FacingSlots::VehicleOctant => 0,
-    };
-    resolve_shp_frame_parts(
-        i32::from(def.start_frame),
-        i32::from(def.frame_count),
-        if def.facings <= 1 {
-            0
-        } else {
-            i32::from(def.facing_multiplier)
-        },
-        i32::from(slot),
-        frame_index,
-    )
-}
-
 /// One SHP Unit block's image: its start, the bucket times the block's
 /// frames, and the step within it (`0x0073C65B..0x0073C71D`).
 fn vehicle_block_frame(def: &SequenceDef, slot: i32, frame_index: i32) -> i32 {
@@ -179,22 +68,6 @@ fn vehicle_block_frame(def: &SequenceDef, slot: i32, frame_index: i32) -> i32 {
         slot,
         frame_index,
     )
-}
-
-fn resolve_shp_frame_parts(
-    start: i32,
-    count: i32,
-    stride: i32,
-    slot: i32,
-    frame_index: i32,
-) -> i32 {
-    let within = frame_index % count.max(1);
-    let direction = if stride > 0 {
-        slot.wrapping_mul(stride)
-    } else {
-        0
-    };
-    start.wrapping_add(direction).wrapping_add(within)
 }
 
 /// Admitted Unit7363C9..7363DE, before Hunt/Ready/Foot AI. Entry lifecycle,
