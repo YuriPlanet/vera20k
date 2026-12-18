@@ -675,14 +675,17 @@ fn shoot(
         )
         .map(|bullet| (bullet, rot));
     }
-    boundary.commit(
-        world,
-        run,
-        rules,
-        Some(rules.overlay_registry()),
-        out,
-        under_attack_events,
-    );
+    if let Some(shot) = boundary.split(out) {
+        commit_shot(
+            world,
+            run,
+            shot,
+            rules,
+            Some(rules.overlay_registry()),
+            out,
+            under_attack_events,
+        );
+    }
     for act in fire_at_acts(fired.map(|(_, rot)| rot)) {
         match act {
             FireAtAct::LevelCourse => {

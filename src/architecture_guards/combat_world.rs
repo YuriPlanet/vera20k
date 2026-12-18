@@ -104,7 +104,7 @@ const COMBAT_WORLD_TAKERS: &[(&str, usize)] = &[
     ("sim/combat/shrapnel.rs", 1),
     ("sim/combat/veterancy.rs", 2),
     ("sim/combat/web_burst.rs", 1),
-    ("sim/combat/world_fire.rs", 7),
+    ("sim/combat/world_fire.rs", 5),
     ("sim/combat/world_receiver.rs", 11),
     ("sim/combat/world_receiver/area_damage.rs", 1),
     ("sim/ext_modules/projectiles.rs", 1),

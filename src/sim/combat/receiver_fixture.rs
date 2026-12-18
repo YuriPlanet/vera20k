@@ -829,17 +829,28 @@ pub fn resolve_attacker_fire(
             if let Some(fog) = fog {
                 world.fog = fog.clone();
             }
-            world_fire::resolve_attacker_fire(
+            let mut effects = crate::sim::world::FrameEffects::default();
+            if let Some(shot) = world_fire::admit_attacker_fire(
                 world,
                 rules,
-                overlay_registry,
                 snap,
                 fog.is_some(),
                 binary_frame,
                 has_active_wave,
+                &mut world_fire::FireReach::default(),
                 out,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+                &mut effects,
+            ) {
+                world_fire::emit_admitted_fire(
+                    world,
+                    rules,
+                    shot,
+                    binary_frame,
+                    out,
+                    overlay_registry,
+                    &mut effects,
+                );
+            }
         },
     )
 }
