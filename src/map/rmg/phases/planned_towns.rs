@@ -244,11 +244,12 @@ fn wanted_blocks(open_cells: i64, fill: i32) -> i32 {
 /// so a rectangle answers at once.
 struct SiteMap {
     width: i32,
-    /// Summed count of free cells and of their levels: a rectangle whose
-    /// count is its area and whose levels sum to its area times one level
-    /// is free ground at that level (no free cell is below level 0).
+    /// Summed count of free cells, of their levels and of their squared
+    /// levels: a rectangle whose count is its area and whose levels have no
+    /// spread is free ground at one level.
     free: Vec<i64>,
     level: Vec<i64>,
+    level_sq: Vec<i64>,
     /// Summed count of the free cells that hold ore: a town paves over a
     /// stray cell of ore, never a field.
     ore: Vec<i64>,
@@ -262,6 +263,7 @@ impl SiteMap {
         let stride = (width + 1) as usize;
         let mut free = vec![0i64; stride * stride];
         let mut level = vec![0i64; stride * stride];
+        let mut level_sq = vec![0i64; stride * stride];
         let mut ore = vec![0i64; stride * stride];
         let mut open_cells = 0;
         let (mut sum_x, mut sum_y, mut count) = (0i64, 0i64, 0i64);
@@ -282,6 +284,7 @@ impl SiteMap {
                 let (up, left, diag) = (at(x + 1, y), at(x, y + 1), at(x, y));
                 free[here] = ok + free[up] + free[left] - free[diag];
                 level[here] = z + level[up] + level[left] - level[diag];
+                level_sq[here] = z * z + level_sq[up] + level_sq[left] - level_sq[diag];
                 ore[here] = stray + ore[up] + ore[left] - ore[diag];
             }
         }
@@ -294,6 +297,7 @@ impl SiteMap {
             width,
             free,
             level,
+            level_sq,
             ore,
             open_cells,
             centre,
@@ -321,15 +325,13 @@ impl SiteMap {
         {
             return None;
         }
-        // The first cell's level; every cell matches it when the sum does
-        // and none is lower (a lower one would need a higher one too, which
-        // the corner test below catches in all but the rarest shapes, and
-        // a whole-row recount settles).
-        let first = self.sum(&self.level, (x0, y0, x0 + 1, y0 + 1));
-        if self.sum(&self.level, rect) != first * area {
+        // No spread: area * sum(z^2) == sum(z)^2 only when every level is
+        // the same.
+        let sum = self.sum(&self.level, rect);
+        if sum * sum != self.sum(&self.level_sq, rect) * area {
             return None;
         }
-        Some(first)
+        Some(sum / area)
     }
 
     /// Whether one cell is free ground at `level`; with `ore`, a cell of
@@ -546,7 +548,9 @@ fn build_town(
         let (x0, y0, x1, y1) = grow_rect(town.lot(i, j), MARGIN);
         for y in y0..y1 {
             for x in x0..x1 {
-                ctx.scratch.get_mut(x, y).water_lock = true;
+                if ctx.grid.is_valid(x, y) {
+                    ctx.scratch.get_mut(x, y).water_lock = true;
+                }
             }
         }
         // The streets and the block's free cells at the town's level take
@@ -1234,6 +1238,15 @@ mod tests {
     }
 
     fn make(seed: u16, fill: i32, starts: &[(u8, u16, u16)]) -> Made {
+        make_on(seed, fill, starts, |_, _| 4)
+    }
+
+    fn make_on(
+        seed: u16,
+        fill: i32,
+        starts: &[(u8, u16, u16)],
+        level: impl Fn(i32, i32) -> u8,
+    ) -> Made {
         let (gen_w, gen_h) = (110, 110);
         let (map_w, map_h) = (gen_w + 4, gen_h + 12);
         let stride = map_w + map_h + 1;
@@ -1241,7 +1254,9 @@ mod tests {
         let mut grid = RmgGrid::new(stride as usize, dmin, dmax);
         let mut scratch = RmgScratch::new(stride as usize, dmin, dmax);
         for (x, y) in grid.native_cells().collect::<Vec<_>>() {
-            grid.get_mut(x, y).unwrap().tile = 0;
+            let cell = grid.get_mut(x, y).unwrap();
+            cell.tile = 0;
+            cell.level = level(x, y);
         }
         let playfield = PlayfieldBounds::from_normalized_local_size(map_w, 2, 5, gen_w, gen_h);
         let ids = ids();
@@ -1402,6 +1417,15 @@ mod tests {
                 object.cell
             );
         }
+    }
+
+    /// Ground whose levels average out over a street (4, 3, 5 again and
+    /// again) is no ground at one level: no street may cross a step.
+    #[test]
+    fn a_street_never_spans_two_levels() {
+        let made = make_on(9, 100, &[], |x, _| [4, 3, 5][x.rem_euclid(3) as usize]);
+        assert_eq!(made.towns, 0);
+        assert!(made.objects.is_empty());
     }
 
     #[test]
