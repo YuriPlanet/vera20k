@@ -45,6 +45,10 @@ pub use launcher_sign_in::{
     LauncherSignIn, Offer as LauncherOffer, VISIT_WAIT as LAUNCHER_VISIT_WAIT,
     failed_note as launcher_failed_note,
 };
+pub use operations::{
+    WATCH_CHAT_COOLDOWN, WATCH_CHAT_MAX_CHARS, WATCH_CHAT_MAX_NAME_CHARS, WatchChatSend,
+    sanitize_watch_chat_text,
+};
 pub use requests::{accepted_choices_match, canonical_options};
 pub use responses::{
     DecodedRelayGrant, decode, decode_external_relay_grant, relay_uuid, validate_online_identity,
@@ -185,7 +189,7 @@ impl OnlineCleanup {
         assert!(self.retired.is_none(), "one online exit owner at a time");
         self.logout_acknowledged = false;
         service.auth_attempt = service.auth_attempt.wrapping_add(1);
-        if service.spawned_watch.is_some() {
+        if service.spawned_watch.is_some() || service.was_spawned_watch {
             // A launcher's watcher has nothing to finish, leave or log out
             // (docs/en/spawn.md "Watching"): its worker just stops.
             service.stopping.store(true, Ordering::Release);
@@ -428,6 +432,9 @@ pub struct LiveService {
     /// watching in-game so `live_service::poll` exits back to the lobby after
     /// restoring `LiveService` into `WolVisit`.
     watch_kicked_notice: Option<(&'static str, String)>,
+    /// Timestamp of the last outgoing `watch_chat` command, enforcing a local
+    /// cooldown to avoid spamming the lobby chat budget.
+    last_watch_chat_at: Option<Instant>,
 }
 
 /// VERA: a match this game watches (docs/en/lobby-protocol.md "Watching"). It

@@ -298,7 +298,7 @@ pub(super) fn create_confirmed(
     }
     // The key goes to +0xD7 with spaces made '_'; the popup's observe byte
     // becomes the observer preference [0xAC10C8].
-    let key = password.replace(' ', "_");
+    let key = crate::app::shell_wol::live_service::requests::normalize_room_password(&password);
     owners.multiplayer_shell_runtime.set_lan_observer(observe);
     let Some(lobby) = lobby_mut(owners.wol.as_mut()) else {
         return;

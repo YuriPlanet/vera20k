@@ -156,8 +156,32 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
     if !effects.watcher_chats.is_empty()
         && let Some(visit) = state.frontend.wol.as_mut()
     {
+        let mut rate_limited = false;
         for line in effects.watcher_chats {
-            visit.send_watch_chat(&line);
+            if visit.send_watch_chat(&line)
+                == crate::app::shell_wol::live_service::WatchChatSend::RateLimited
+            {
+                rate_limited = true;
+            }
+        }
+        if rate_limited {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
+            );
+            let mut ctx = state.match_state.message_ctx(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+            );
+            crate::app::input::messages::post_silent_grey_notice(
+                &mut ctx,
+                &crate::i18n::tr("VERA:LobbyPleaseWait"),
+            );
         }
     }
 }
@@ -302,8 +326,28 @@ pub(crate) fn watcher_chat_key_edge(
     if !effects.watcher_chats.is_empty()
         && let Some(visit) = frontend.wol.as_mut()
     {
+        let mut rate_limited = false;
         for line in effects.watcher_chats {
-            visit.send_watch_chat(&line);
+            if visit.send_watch_chat(&line)
+                == crate::app::shell_wol::live_service::WatchChatSend::RateLimited
+            {
+                rate_limited = true;
+            }
+        }
+        if rate_limited {
+            let mut ctx = match_state.message_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_silent_grey_notice(
+                &mut ctx,
+                &crate::i18n::tr("VERA:LobbyPleaseWait"),
+            );
         }
     }
     if consumed {

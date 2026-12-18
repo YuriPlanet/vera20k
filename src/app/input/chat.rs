@@ -279,6 +279,8 @@ pub struct ChatState {
     /// Indexed by House array index. Dialog 0x73 writes it (`0x006582C3`);
     /// the local player's own byte is never written there.
     muted: std::collections::BTreeSet<usize>,
+    /// Local toggle suppressing incoming live spectator (`watcher_chat`) lines.
+    mute_watchers: bool,
     /// Locks the kind of the full line when the editor starts emitting chunks.
     overflow: Option<LineKind>,
 }
@@ -288,6 +290,7 @@ impl Default for ChatState {
         Self {
             target: ChatTarget::None,
             muted: Default::default(),
+            mute_watchers: false,
             overflow: None,
         }
     }
@@ -304,6 +307,12 @@ enum SkirmishPost {
     Message(String),
     Command(String),
     CommandTooLong,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WatcherPost {
+    Message(String),
+    SetMuted(bool),
 }
 
 impl ChatState {
@@ -341,18 +350,22 @@ impl ChatState {
     }
 
     /// Consume one edit event for drop-in live spectator open chat.
-    fn watcher_post(&mut self, result: EditInput) -> Option<String> {
+    fn watcher_post(&mut self, result: EditInput) -> Option<WatcherPost> {
         match result {
             EditInput::Sent(line) => {
+                let whole_line = self.overflow.is_none();
                 self.target = ChatTarget::None;
                 self.overflow = None;
+                if let Some(muted) = watcher_mute_command(&line).filter(|_| whole_line) {
+                    return Some(WatcherPost::SetMuted(muted));
+                }
                 let trimmed = line.trim();
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+                (!trimmed.is_empty()).then(|| WatcherPost::Message(trimmed.to_owned()))
             }
             EditInput::Overflowed(chunk) => {
                 self.overflow = Some(LineKind::Message);
                 let trimmed = chunk.trim();
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+                (!trimmed.is_empty()).then(|| WatcherPost::Message(trimmed.to_owned()))
             }
             EditInput::Ended => {
                 self.target = ChatTarget::None;
@@ -361,6 +374,14 @@ impl ChatState {
             }
             _ => None,
         }
+    }
+
+    pub fn watchers_muted(&self) -> bool {
+        self.mute_watchers
+    }
+
+    pub fn set_watchers_muted(&mut self, muted: bool) {
+        self.mute_watchers = muted;
     }
 
     pub fn listens(&self, house_index: usize) -> bool {
@@ -447,8 +468,10 @@ pub fn watcher_key_edge(
         let font = ctx.bit_font;
         let (list, chat) = ctx.messages.list_and_chat_mut();
         let result = list.input(key, &|text| font.text_width(text) as i32);
-        if let Some(line) = chat.watcher_post(result) {
-            effects.watcher_chats.push(line);
+        match chat.watcher_post(result) {
+            Some(WatcherPost::Message(line)) => effects.watcher_chats.push(line),
+            Some(WatcherPost::SetMuted(muted)) => apply_watcher_mute(ctx, muted),
+            None => {}
         }
     }
     true
@@ -1048,8 +1071,10 @@ fn apply_input(
     let (list, chat) = ctx.messages.list_and_chat_mut();
     let result = list.input(key, &|text| font.text_width(text) as i32);
     if chat.target == ChatTarget::Watcher {
-        if let Some(line) = chat.watcher_post(result) {
-            effects.watcher_chats.push(line);
+        match chat.watcher_post(result) {
+            Some(WatcherPost::Message(line)) => effects.watcher_chats.push(line),
+            Some(WatcherPost::SetMuted(muted)) => apply_watcher_mute(ctx, muted),
+            None => {}
         }
         return;
     }
@@ -1160,6 +1185,13 @@ fn apply_input(
         EditInput::Sent(text) => {
             let target = ctx.messages.chat().target;
             let whole_line = ctx.messages.chat().overflow.is_none();
+            if let Some(muted) = watcher_mute_command(&text).filter(|_| whole_line) {
+                apply_watcher_mute(ctx, muted);
+                let chat = ctx.messages.chat_mut();
+                chat.target = ChatTarget::None;
+                chat.overflow = None;
+                return;
+            }
             // The line goes to its recipients like any other, so a `/pause`
             // or `/resume` line tells them who asked before it asks.
             send(
@@ -1206,6 +1238,41 @@ fn pause_command(line: &str) -> Option<bool> {
     } else {
         None
     }
+}
+
+/// Local chat command to mute (`Some(true)`) or unmute (`Some(false)`) incoming
+/// live spectator chat lines without broadcasting anything to the match.
+fn watcher_mute_command(line: &str) -> Option<bool> {
+    let trimmed = line.trim();
+    if trimmed.eq_ignore_ascii_case("/mutewatchers") {
+        return Some(true);
+    }
+    if trimmed.eq_ignore_ascii_case("/unmutewatchers") {
+        return Some(false);
+    }
+    let mut words = trimmed.split_ascii_whitespace();
+    let cmd = words.next()?;
+    let arg = words.next()?;
+    if words.next().is_some() || !arg.eq_ignore_ascii_case("watchers") {
+        return None;
+    }
+    if cmd.eq_ignore_ascii_case("/mute") {
+        Some(true)
+    } else if cmd.eq_ignore_ascii_case("/unmute") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn apply_watcher_mute(ctx: &mut MessageCtx<'_>, muted: bool) {
+    ctx.messages.chat_mut().set_watchers_muted(muted);
+    let key = if muted {
+        "VERA:WatcherChatMuted"
+    } else {
+        "VERA:WatcherChatUnmuted"
+    };
+    crate::app::input::messages::post_silent_grey_notice(ctx, &crate::i18n::tr(key));
 }
 
 /// VERA: a line this game sends to everyone by itself, sent and echoed like
@@ -1826,7 +1893,7 @@ mod tests {
         }
         assert_eq!(
             chat.watcher_post(list.input(EditKey::Enter, &|s| s.len() as i32)),
-            Some("gg wp!".into())
+            Some(WatcherPost::Message("gg wp!".into()))
         );
         assert_eq!(chat.target, ChatTarget::None);
 
@@ -1841,6 +1908,45 @@ mod tests {
             None
         );
         assert_eq!(chat.target, ChatTarget::None);
+
+        // Local mute/unmute slash commands work on whole lines and never emit chat.
+        assert_eq!(watcher_mute_command("/mutewatchers"), Some(true));
+        assert_eq!(watcher_mute_command(" /Mute  Watchers "), Some(true));
+        assert_eq!(watcher_mute_command("/unmutewatchers"), Some(false));
+        assert_eq!(watcher_mute_command("/unmute watchers"), Some(false));
+        assert_eq!(watcher_mute_command("/mute watchers now"), None);
+        assert_eq!(watcher_mute_command("mutewatchers"), None);
+
+        chat.target = ChatTarget::Watcher;
+        assert_eq!(
+            chat.watcher_post(EditInput::Sent("/mutewatchers ".into())),
+            Some(WatcherPost::SetMuted(true))
+        );
+        assert_eq!(
+            chat.watcher_post(EditInput::Sent("/unmute watchers ".into())),
+            Some(WatcherPost::SetMuted(false))
+        );
+        // Overflowed tail never triggers a slash command.
+        chat.target = ChatTarget::Watcher;
+        assert_eq!(
+            chat.watcher_post(EditInput::Overflowed("long prefix".into())),
+            Some(WatcherPost::Message("long prefix".into()))
+        );
+        assert_eq!(
+            chat.watcher_post(EditInput::Sent("/mutewatchers".into())),
+            Some(WatcherPost::Message("/mutewatchers".into()))
+        );
+
+        // ChatState watcher mute state toggles independently of player defeat reset.
+        assert!(!chat.watchers_muted());
+        chat.set_watchers_muted(true);
+        assert!(chat.watchers_muted());
+        chat.set_listens(2, false);
+        chat.local_player_defeated();
+        assert!(chat.listens(2));
+        assert!(chat.watchers_muted());
+        chat.set_watchers_muted(false);
+        assert!(!chat.watchers_muted());
     }
 
     #[test]

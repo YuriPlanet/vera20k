@@ -661,7 +661,7 @@ fn open_spawned_service(
         token: relay.token,
         cursor: relay.cursor,
         resume: resume_cursor.map(|cursor| (relay.match_id.clone(), cursor)),
-        watch: relay.watch,
+        watch: relay.watch.then(|| relay.match_id.clone()),
     })?;
     let start = RelayStart {
         match_id: relay.match_id,

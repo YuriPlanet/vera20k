@@ -18,7 +18,10 @@ use crate::app::shell_wol::live_service::requests::{
 use crate::app::shell_wol::live_service::responses::{
     decode, decode_relay_grant, decode_watch_grant, relay_uuid,
 };
-use crate::app::shell_wol::live_service::{LiveService, lobby_names, wire};
+use crate::app::shell_wol::live_service::{
+    LiveService, WATCH_CHAT_MAX_CHARS, WATCH_CHAT_MAX_NAME_CHARS, lobby_names,
+    sanitize_watch_chat_text, wire,
+};
 use crate::app::shell_wol::{WolServiceEvent, lobby, quick_match};
 use crate::app::state::PlatformWindow;
 use crate::i18n::tr;
@@ -318,7 +321,7 @@ pub(super) fn decide(
 ) -> Result<Vec<Effect>> {
     let mut effects = Vec::new();
     // A launcher's watcher hears only its renewals, host removals, and live spectator chat (docs/en/spawn.md "Watching").
-    if service.spawned_watch().is_some()
+    if (service.spawned_watch().is_some() || service.was_spawned_watch())
         && !matches!(kind, "watch_renewed" | "watch_kicked" | "watcher_chat")
     {
         return Ok(effects);
@@ -395,11 +398,10 @@ pub(super) fn decide(
             if service.match_id() != Some(joined.match_id.as_str()) {
                 return Ok(effects);
             }
-            let text = crate::i18n::tr_fill("VERA:WatcherJoinedLine", &[("name", &joined.name)]);
-            effects.push(Effect::Events(Step::WatcherLine {
-                from: None,
-                text: Some(text),
-            }));
+            let name = sanitize_watch_chat_text(&joined.name, WATCH_CHAT_MAX_NAME_CHARS);
+            let text = (!name.is_empty())
+                .then(|| crate::i18n::tr_fill("VERA:WatcherJoinedLine", &[("name", &name)]));
+            effects.push(Effect::Events(Step::WatcherLine { from: None, text }));
         }
         "watcher_left" => {
             #[derive(Deserialize)]
@@ -413,8 +415,9 @@ pub(super) fn decide(
             if service.match_id() != Some(left.match_id.as_str()) {
                 return Ok(effects);
             }
-            let text = (!left.kicked)
-                .then(|| crate::i18n::tr_fill("VERA:WatcherLeftLine", &[("name", &left.name)]));
+            let name = sanitize_watch_chat_text(&left.name, WATCH_CHAT_MAX_NAME_CHARS);
+            let text = (!left.kicked && !name.is_empty())
+                .then(|| crate::i18n::tr_fill("VERA:WatcherLeftLine", &[("name", &name)]));
             effects.push(Effect::Events(Step::WatcherLine { from: None, text }));
         }
         "watcher_chat" => {
@@ -436,10 +439,12 @@ pub(super) fn decide(
             if active_match != Some(chat.match_id.as_str()) {
                 return Ok(effects);
             }
-            effects.push(Effect::Events(Step::WatcherLine {
-                from: Some(chat.from),
-                text: Some(chat.text),
-            }));
+            if let Some((from, text)) = sanitize_incoming_watcher_chat(&chat.from, &chat.text) {
+                effects.push(Effect::Events(Step::WatcherLine {
+                    from: Some(from),
+                    text: Some(text),
+                }));
+            }
         }
         "watch_kicked" => {
             #[derive(Deserialize)]
@@ -463,12 +468,13 @@ pub(super) fn decide(
             } else {
                 "VERA:WatchKickedRefused"
             };
-            let line = if kicked.by.is_empty() {
+            let host = sanitize_watch_chat_text(&kicked.by, WATCH_CHAT_MAX_NAME_CHARS);
+            let line = if host.is_empty() {
                 tr(key)
             } else if kicked.banned {
-                crate::i18n::tr_fill("VERA:WatchBannedNotice", &[("host", &kicked.by)])
+                crate::i18n::tr_fill("VERA:WatchBannedNotice", &[("host", &host)])
             } else {
-                crate::i18n::tr_fill("VERA:WatchKickedNotice", &[("host", &kicked.by)])
+                crate::i18n::tr_fill("VERA:WatchKickedNotice", &[("host", &host)])
             };
             service.clear_watching();
             if lobby::awaits_watch(frontend.wol.as_ref(), &kicked.match_id) {
@@ -1068,6 +1074,12 @@ fn chat_message(
     }
 }
 
+fn sanitize_incoming_watcher_chat(from: &str, text: &str) -> Option<(String, String)> {
+    let from = sanitize_watch_chat_text(from, WATCH_CHAT_MAX_NAME_CHARS);
+    let text = sanitize_watch_chat_text(text, WATCH_CHAT_MAX_CHARS);
+    (!from.is_empty() && !text.is_empty()).then_some((from, text))
+}
+
 fn post_in_game_watcher_message(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
@@ -1082,6 +1094,9 @@ fn post_in_game_watcher_message(
     text: &str,
 ) {
     if *frontend.chrome.screen() != crate::ui::game_screen::GameScreen::InGame {
+        return;
+    }
+    if from.is_some() && match_state.messages.chat().watchers_muted() {
         return;
     }
     let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -1116,4 +1131,32 @@ fn post_in_game_watcher_message(
         &mut audio.sfx_player,
         sounds,
     );
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incoming_watcher_chat_sanitizes_control_bidi_and_caps_fields() {
+        let (from, text) = sanitize_incoming_watcher_chat(
+            " \u{202E}Spec\x07Name_12345678901234567890 ",
+            "hello\r\n\u{202E}world\u{2066}!\x00",
+        )
+        .expect("non-empty sanitized watcher chat");
+        assert_eq!(from, "SpecName_123456789012345");
+        assert_eq!(from.len(), WATCH_CHAT_MAX_NAME_CHARS);
+        assert_eq!(text, "helloworld!");
+
+        let long_text = "z".repeat(WATCH_CHAT_MAX_CHARS + 40);
+        let (_, capped) = sanitize_incoming_watcher_chat("Watcher", &long_text).unwrap();
+        assert_eq!(capped.len(), WATCH_CHAT_MAX_CHARS);
+
+        // Empty sender or empty body after sanitization is dropped cleanly.
+        assert_eq!(sanitize_incoming_watcher_chat("\u{202E}\x07 ", "hi"), None);
+        assert_eq!(
+            sanitize_incoming_watcher_chat("Watcher", "\x00\n\u{200F} "),
+            None
+        );
+    }
 }
