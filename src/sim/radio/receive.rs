@@ -2821,8 +2821,47 @@ fn foot_object_arms(
         RadioMessage::IsOccupied => {
             foot_is_occupied(&substrate.occupancy, &substrate.entities, foot, sender)
         }
-        // 0x11 has no represented sender.
-        RadioMessage::IsUnitLinked => RadioResponse::None,
+        RadioMessage::IsUnitLinked => {
+            let enter = MissionId::from_known(MissionType::Enter);
+            let loading = substrate
+                .entities
+                .mission(foot)
+                .is_some_and(|mission| mission.current() == enter || mission.queued() == enter);
+            if loading {
+                let _ = techno_object_arms(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
+                    foot,
+                    sender,
+                    msg,
+                    rules,
+                );
+                RadioResponse::Roger
+            } else {
+                techno_object_arms(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
+                    foot,
+                    sender,
+                    msg,
+                    rules,
+                )
+            }
+        }
         _ => techno_object_arms(
             substrate,
             interner,

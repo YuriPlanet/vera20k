@@ -816,3 +816,280 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
     );
     sim.object_stores_for_test().debug_assert_membership();
 }
+
+#[test]
+fn drain_links_clear_on_detach_all() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [VehicleTypes]\n0=DRAINER\n\
+         [BuildingTypes]\n0=POWERPLANT\n\
+         [DRAINER]\nStrength=200\nArmor=light\n\
+         [POWERPLANT]\nStrength=500\nArmor=wood\nPower=200\n",
+    ))
+    .expect("drain rules");
+    let mut sim = Simulation::with_seed(7);
+    let drainer_owner = sim.interner.intern("YuriCountry");
+    let target_owner = sim.interner.intern("Americans");
+
+    let mut drainer = GameEntity::test_default(10, "DRAINER", "YuriCountry", 4, 4);
+    drainer.set_owner_for_test(drainer_owner);
+    drainer.set_type_ref_for_test(sim.interner.intern("DRAINER"));
+    drainer.drain.set_target_for_test(Some(20));
+    sim.substrate.entities.insert(drainer);
+    let _ = sim.reveal(10);
+
+    let mut plant = GameEntity::test_default_of_category(
+        20,
+        "POWERPLANT",
+        "Americans",
+        6,
+        4,
+        EntityCategory::Structure,
+    );
+    plant.set_owner_for_test(target_owner);
+    plant.set_type_ref_for_test(sim.interner.intern("POWERPLANT"));
+    plant.drain.set_draining_me_for_test(Some(10));
+    sim.substrate.entities.insert(plant);
+    let _ = sim.reveal(20);
+
+    sim.detach_all_pointer_expired(10, &rules, &mut crate::sim::world::FrameEffects::default());
+
+    assert_eq!(
+        sim.substrate.entities.get(10).unwrap().drain.target(),
+        None,
+        "cloaking/limbo detach clears the drainer's drain target"
+    );
+    assert_eq!(
+        sim.substrate.entities.get(20).unwrap().drain.draining_me(),
+        None,
+        "cloaking/limbo detach clears the building's drainer link"
+    );
+}
+
+#[test]
+fn dead_unit_skips_post_foot_repair_seek_and_visceroid_rng() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [VehicleTypes]\n0=VISC\n1=DRON\n\
+         [BuildingTypes]\n0=DEPOT\n\
+         [Warheads]\n0=DroneWH\n\
+         [VISC]\nStrength=100\nArmor=light\nSmallVisceroid=yes\nAmmo=4\nInitialAmmo=0\nReload=1\n\
+         [DRON]\nStrength=100\nArmor=light\nPrimary=DroneJump\n\
+         [DroneJump]\nDamage=50\nROF=10\nRange=4\nWarhead=DroneWH\n\
+         [DroneWH]\nParasite=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [DEPOT]\nStrength=500\nArmor=wood\nUnitRepair=yes\nNumberOfDocks=1\n",
+    ))
+    .expect("dead unit tail rules");
+    let mut sim = Simulation::with_seed(11);
+    let owner = sim.interner.intern("Russians");
+    let enemy = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, false, 1000, 10,
+    ));
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        enemy, 1, None, false, 1000, 10,
+    ));
+
+    let mut depot = GameEntity::test_default_of_category(
+        20,
+        "DEPOT",
+        "Russians",
+        6,
+        5,
+        EntityCategory::Structure,
+    );
+    depot.set_owner_for_test(owner);
+    depot.set_type_ref_for_test(sim.interner.intern("DEPOT"));
+    depot.seldom.radio_contacts.set_capacity(1);
+    sim.substrate.entities.insert(depot);
+    let _ = sim.reveal_entity_with_rules(20, &rules);
+
+    let mut unit = GameEntity::test_default(10, "VISC", "Russians", 4, 5);
+    unit.set_owner_for_test(owner);
+    unit.set_type_ref_for_test(sim.interner.intern("VISC"));
+    unit.initialize_ammo_from_type(rules.object("VISC").expect("VISC type"));
+    unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    sim.substrate.entities.insert(unit);
+    sim.substrate
+        .entities
+        .health_mut_for_test(10)
+        .unwrap()
+        .set_for_test(1);
+    let _ = sim.reveal_entity_with_rules(10, &rules);
+
+    let mut drone = GameEntity::test_default(30, "DRON", "Americans", 4, 5);
+    drone.set_owner_for_test(enemy);
+    drone.set_type_ref_for_test(sim.interner.intern("DRON"));
+    drone.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    drone.parasite_mut().allocate_class(0);
+    sim.substrate.entities.insert(drone);
+    let _ = sim.reveal_entity_with_rules(30, &rules);
+
+    let mut effects = crate::sim::world::FrameEffects::default();
+    sim.parasite_attach(30, Some(10), &rules, &mut effects);
+    // Advance the binary frame past the parasite's initial bite delay so the
+    // lethal parasite tick kills the 1-HP vehicle inside Foot AI.
+    sim.session.set_binary_frame_for_test(16);
+
+    let mut ctx = crate::sim::world::techno_ai::ObjectAiCtx::default();
+    let _ = sim.advance_live_object_turn(10, &rules, &mut ctx);
+
+    assert!(
+        !sim.substrate.entities.is_object_alive(10),
+        "parasite tick must kill the 1-HP vehicle during Foot AI"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(10)
+            .unwrap()
+            .ammo()
+            .map(|ammo| ammo.current()),
+        Some(0),
+        "dead unit must not reload ammo after lethal Foot tick"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(20)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .slot(0),
+        None,
+        "dead AI unit must not acquire a Service Depot radio slot"
+    );
+}
+
+#[test]
+fn stationary_transport_closes_door_unless_loading_passenger_answers_roger() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [InfantryTypes]\n0=GI\n\
+         [VehicleTypes]\n0=APC\n\
+         [GI]\nStrength=100\nArmor=none\nSpeed=4\n\
+         [APC]\nStrength=200\nArmor=heavy\nPassengers=5\nSizeLimit=5\nDeployTime=0\n",
+    ))
+    .expect("apc door rules");
+    let mut sim = Simulation::with_seed(13);
+    let owner = sim.interner.intern("Americans");
+
+    let mut apc = GameEntity::test_default(10, "APC", "Americans", 5, 5);
+    apc.set_owner_for_test(owner);
+    apc.set_type_ref_for_test(sim.interner.intern("APC"));
+    apc.open_door(0, 0);
+    apc.advance_door(0);
+    assert_eq!(apc.door_phase(), crate::sim::door::DoorPhase::OpenStable);
+    apc.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    sim.substrate.entities.insert(apc);
+    let _ = sim.reveal(10);
+
+    let mut gi = GameEntity::test_default_of_category(
+        11,
+        "GI",
+        "Americans",
+        4,
+        5,
+        EntityCategory::Infantry,
+    );
+    gi.set_owner_for_test(owner);
+    gi.set_type_ref_for_test(sim.interner.intern("GI"));
+    sim.substrate.entities.insert(gi);
+    let _ = sim.reveal(11);
+
+    // Link GI on Mission::Enter as contact 0: door must stay open.
+    sim.substrate
+        .entities
+        .get_mut(10)
+        .unwrap()
+        .seldom
+        .radio_contacts
+        .set_slot(0, 11);
+    sim.substrate
+        .entities
+        .mission_mut_for_test(11)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Enter),
+            0,
+        );
+    let mut ctx = crate::sim::world::techno_ai::ObjectAiCtx::default();
+    let _ = sim.advance_live_object_turn(10, &rules, &mut ctx);
+    assert_eq!(
+        sim.substrate.entities.get(10).unwrap().door_phase(),
+        crate::sim::door::DoorPhase::OpenStable,
+        "door stays open while linked passenger is entering"
+    );
+
+    // Once the passenger switches to Guard, the stationary transport closes its door.
+    sim.substrate
+        .entities
+        .mission_mut_for_test(11)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+            0,
+        );
+    let mut ctx = crate::sim::world::techno_ai::ObjectAiCtx::default();
+    let _ = sim.advance_live_object_turn(10, &rules, &mut ctx);
+    assert_eq!(
+        sim.substrate.entities.get(10).unwrap().door_phase(),
+        crate::sim::door::DoorPhase::Closing,
+        "stationary transport closes open door when no passenger is loading"
+    );
+}
+
+#[test]
+fn imbue_locomotor_rejects_tunnel_and_mech_and_ship_piggyback_can_end() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [VehicleTypes]\n0=VICTIM\n1=FIRER\n\
+         [VICTIM]\nStrength=200\nArmor=heavy\n\
+         [FIRER]\nStrength=200\nArmor=heavy\n",
+    ))
+    .expect("locomotor imbue rules");
+    let mut sim = Simulation::with_seed(17);
+    let owner = sim.interner.intern("YuriCountry");
+    let enemy = sim.interner.intern("Americans");
+
+    let mut firer = GameEntity::test_default(1, "FIRER", "YuriCountry", 4, 4);
+    firer.set_owner_for_test(owner);
+    firer.set_type_ref_for_test(sim.interner.intern("FIRER"));
+    sim.substrate.entities.insert(firer);
+    let _ = sim.reveal(1);
+
+    let mut victim = GameEntity::test_default(2, "VICTIM", "Americans", 5, 4);
+    victim.set_owner_for_test(enemy);
+    victim.set_type_ref_for_test(sim.interner.intern("VICTIM"));
+    victim.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    sim.substrate.entities.insert(victim);
+    let _ = sim.reveal(2);
+
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let jumpjet_override = crate::rules::jumpjet_params::JumpjetOverride::default();
+    for kind in [LocomotorKind::Tunnel, LocomotorKind::Mech] {
+        sim.imbue_locomotor(1, 2, kind, &jumpjet_override, &rules, None, &mut effects);
+        let loco = sim
+            .substrate
+            .entities
+            .get(2)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            loco.active_kind(),
+            LocomotorKind::Drive,
+            "{kind:?} does not support piggyback and must not be imbued"
+        );
+    }
+
+    let mut ship_carrier = GameEntity::test_default(3, "VICTIM", "Americans", 6, 4);
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+    assert!(loco.begin_piggyback(LocomotorKind::Ship, 0));
+    ship_carrier.locomotor = Some(loco);
+    assert!(
+        crate::sim::movement::locomotor_owner::piggyback_end_admitted(&ship_carrier),
+        "idle piggybacked Ship locomotor must be allowed to end"
+    );
+}

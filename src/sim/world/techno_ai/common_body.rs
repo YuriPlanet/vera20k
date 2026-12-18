@@ -915,6 +915,9 @@ pub(super) fn techno_common_steps(
     // Phobos `TechnoExt::UpdateAttachEffects` (Body.Update.cpp:895): one AI
     // phase and the animation check for every AttachEffect on this object.
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
+    if !ai_alive(&sim.substrate, id) {
+        return false;
+    }
     if rules.ares() {
         update_ares_operator_operability(
             &sim.substrate.occupancy,
