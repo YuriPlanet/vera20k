@@ -7,6 +7,9 @@ use super::*;
 use crate::sim::ares_rubble::ares_destroy_into_rubble;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
 use crate::sim::ares_tiberium::ares_tiberium_remains;
+use crate::sim::attach_effect::{
+    attach_effect_death_detonations, attach_effect_revenge_detonations,
+};
 use crate::sim::combat::unit_damage_response::drop_unit_cargo_crate;
 use crate::sim::world::begin_ship_sinking;
 
@@ -78,8 +81,15 @@ pub(crate) fn handle_death(
             // before the native death arm frees slaves and before the death
             // weapon.
             if callbacks_enabled(&world.receiver_fixture) {
-                world.apply_attach_effect_death_weapons(
+                let detonations = attach_effect_death_detonations(
+                    &world.substrate.entities,
+                    &mut world.interner,
+                    world.map.resolved_terrain.as_ref(),
                     dead_id,
+                    rules,
+                );
+                world.commit_attach_effect_detonations(
+                    &detonations,
                     rules,
                     overlay_registry,
                     run.effects(),
@@ -340,9 +350,18 @@ pub(crate) fn handle_death(
                 && let Some(attacker_id) =
                     killing_attacker(&world.substrate.entities, damage_events, dead_id)
             {
-                world.apply_attach_effect_revenge_weapons(
+                let detonations = attach_effect_revenge_detonations(
+                    &world.substrate.entities,
+                    &mut world.interner,
+                    &world.houses,
+                    &world.house_alliances,
+                    world.map.resolved_terrain.as_ref(),
                     dead_id,
                     attacker_id,
+                    rules,
+                );
+                world.commit_attach_effect_detonations(
+                    &detonations,
                     rules,
                     overlay_registry,
                     run.effects(),

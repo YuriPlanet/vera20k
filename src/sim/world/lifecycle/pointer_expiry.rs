@@ -7,6 +7,7 @@ use std::ops::ControlFlow;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::parasite::{ParasiteRelease, clear_parasite_eater, foot_parasite_expiry};
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -1889,13 +1890,26 @@ impl Simulation {
                 }
                 // FootClass::PointerExpired 0x004D998C..0x004D99CD follows the
                 // Techno body: the parasite link and its forward.
-                self.foot_parasite_pointer_expired(
+                if let Some(expiry) = foot_parasite_expiry(
+                    &mut self.substrate.entities,
+                    self.session.binary_frame(),
                     listener_id,
                     expired_id,
                     control == PointerExpiryControl::Uninit,
                     context.rules(),
-                    context.effects(),
-                );
+                ) {
+                    if let Some(eater) = expiry.eater {
+                        self.parasite_release(
+                            eater,
+                            ParasiteRelease::VictimExpired(expired_id),
+                            context.rules(),
+                            context.effects(),
+                        );
+                    }
+                    if expiry.unlinks {
+                        clear_parasite_eater(&mut self.substrate.entities, listener_id);
+                    }
+                }
                 // UnitClass::PointerExpired7446E0 runs the full Foot forward
                 // first, then clears matching +6C8 at7446FF for either control
                 // value. It leaves the independent +6D0 byte alone (gamemd).

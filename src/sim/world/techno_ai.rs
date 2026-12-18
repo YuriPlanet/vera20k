@@ -1193,10 +1193,20 @@ impl Simulation {
         // runs for every live building each frame. The function keeps the
         // retail path inert while the game's Phobos switch is off.
         if category == Some(EntityCategory::Structure)
-            && let Some(receipt) = crate::sim::combat::world_receiver::apply_building_radiation(
+            && let Some(dose) = building_radiation_dose(
+                &self.receiver_fixture,
+                &self.substrate.entities,
+                &self.interner,
+                &self.radiation,
+                self.session.binary_frame(),
+                rules,
+                id,
+            )
+            && let Some(receipt) = apply_radiation(
                 self,
                 rules,
                 id,
+                dose,
                 ctx.overlay_registry,
                 &mut ctx.effects,
             )
@@ -2285,6 +2295,7 @@ use crate::sim::ares_firestorm::ares_burn_flying_bullet;
 use crate::sim::building_art::update_building_absorb_anim;
 use crate::sim::building_art::update_building_storage_anims;
 use crate::sim::building_art::update_depot_raise_anim;
+use crate::sim::combat::world_receiver::{apply_radiation, building_radiation_dose};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::projectiles::module_flight_active;
 use crate::sim::house_diplomacy::HouseAlliances;
