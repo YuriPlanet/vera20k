@@ -47,7 +47,8 @@ struct VertexOutput {
     @location(2) alpha: f32,
     @location(3) @interpolate(flat) fx_flags: u32,
     @location(4) fx_params: vec4f,
-    // The quad's UV rectangle, which only `fs_shell_smooth` reads.
+    // The quad's UV rectangle, used by `fs_shell_smooth` and per-slot zoom-out
+    // filtering (`sampled_source_color_rect`).
     @location(5) @interpolate(flat) source_rect: vec4f,
     @location(11) @interpolate(flat) palette_light: vec4u,
     @location(13) @interpolate(flat) source_palette: u32,
@@ -158,7 +159,12 @@ fn fs_surface_store(input: VertexOutput) -> @location(0) vec4f {
 
 fn shade(input: VertexOutput, a: u32) -> vec4f {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    return shade_color(input, sampled_source_color(input.uv, index, input.source_palette), index, a);
+    return shade_color(
+        input,
+        sampled_source_color_rect(input.uv, input.source_rect, index, input.source_palette),
+        index,
+        a,
+    );
 }
 
 // What an encoded source colour stores: the shared end of every colour path here.
@@ -403,7 +409,7 @@ fn fs_shell_smooth(input: VertexOutput) -> @location(0) vec4f {
 @fragment
 fn fs_ui_encoded(input: VertexOutput) -> @location(0) vec4f {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let color = sampled_source_color(input.uv, index, input.source_palette);
+    let color = sampled_source_color_rect(input.uv, input.source_rect, index, input.source_palette);
     if (color.a < 0.01) {
         discard;
     }

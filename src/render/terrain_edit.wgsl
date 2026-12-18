@@ -57,7 +57,7 @@ fn admitted_pixel(input: VertexOutput) -> AdmittedPixel {
 }
 
 fn body_color(input: VertexOutput, index: u32) -> vec3f {
-    let color = source_color(source_texel(input.uv), index, input.source_palette);
+    let color = source_color_rect(input.uv, input.source_rect, index, input.source_palette);
     return resolve_palette(color.rgb, input.tint, input.palette_light, index, tactical_a_at(input.position.xy));
 }
 
