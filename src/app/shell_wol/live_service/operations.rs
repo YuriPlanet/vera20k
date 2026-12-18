@@ -18,7 +18,7 @@ use crate::ui::chat_translation::{ChatLanguage, ChatReply};
 use crate::util::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, ensure};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -29,8 +29,10 @@ pub const WATCH_CHAT_MAX_CHARS: usize = crate::ui::messages::MESSAGE_LINE_FIT_CH
 /// Maximum UTF-16 unit length for a sanitized watcher sender handle, matching
 /// the lobby protocol's 24-byte name rule.
 pub const WATCH_CHAT_MAX_NAME_CHARS: usize = 24;
-/// Minimum interval between consecutive outgoing watcher chat messages.
-pub const WATCH_CHAT_COOLDOWN: Duration = Duration::from_millis(1_500);
+/// Maximum outgoing watcher chat messages allowed within [`WATCH_CHAT_BURST_WINDOW`].
+pub const WATCH_CHAT_BURST_MAX: usize = 3;
+/// Sliding window over which [`WATCH_CHAT_BURST_MAX`] watcher chat messages are permitted.
+pub const WATCH_CHAT_BURST_WINDOW: Duration = Duration::from_secs(4);
 
 /// Outcome of a local [`LiveService::send_watch_chat`] attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,7 +199,7 @@ impl LiveService {
             spawned_watch: None,
             was_spawned_watch: false,
             watch_kicked_notice: None,
-            last_watch_chat_at: None,
+            watch_chat_times: VecDeque::new(),
         }
     }
 
@@ -1011,7 +1013,7 @@ impl LiveService {
         self.watching = None;
         self.next_renewal_attempt = None;
         self.relay_renewal_due = None;
-        self.last_watch_chat_at = None;
+        self.watch_chat_times.clear();
     }
 
     /// The one writer of the match this player is in. The worker holds the
@@ -1101,7 +1103,7 @@ impl LiveService {
         self.next_renewal_attempt = None;
         self.relay_renewal_due = None;
         self.relay_lapses_at = None;
-        self.last_watch_chat_at = None;
+        self.watch_chat_times.clear();
         self.command("unwatch", json!({"match_id":watching.match_id}));
         true
     }
@@ -1116,7 +1118,7 @@ impl LiveService {
         self.next_renewal_attempt = None;
         self.relay_renewal_due = None;
         self.relay_lapses_at = None;
-        self.last_watch_chat_at = None;
+        self.watch_chat_times.clear();
         if was_spawned {
             let _ = self.requests.send(http::Request::StopWatch);
         }
@@ -1128,7 +1130,8 @@ impl LiveService {
     }
 
     /// Send an open chat line at an explicit timestamp, enforcing client-side
-    /// sanitization, max message length, and a local send cooldown.
+    /// sanitization, max message length, and a sliding burst rate limit
+    /// ([`WATCH_CHAT_BURST_MAX`] messages per [`WATCH_CHAT_BURST_WINDOW`]).
     pub fn send_watch_chat_at(&mut self, text: &str, now: Instant) -> WatchChatSend {
         let Some(match_id) = self
             .watching
@@ -1142,13 +1145,17 @@ impl LiveService {
         if sanitized.is_empty() {
             return WatchChatSend::Empty;
         }
-        if self
-            .last_watch_chat_at
-            .is_some_and(|prev| now.saturating_duration_since(prev) < WATCH_CHAT_COOLDOWN)
+        while self
+            .watch_chat_times
+            .front()
+            .is_some_and(|&ts| now.saturating_duration_since(ts) >= WATCH_CHAT_BURST_WINDOW)
         {
+            self.watch_chat_times.pop_front();
+        }
+        if self.watch_chat_times.len() >= WATCH_CHAT_BURST_MAX {
             return WatchChatSend::RateLimited;
         }
-        self.last_watch_chat_at = Some(now);
+        self.watch_chat_times.push_back(now);
         self.command(
             "watch_chat",
             json!({ "match_id": match_id, "text": sanitized }),
@@ -1350,7 +1357,7 @@ mod tests {
     }
 
     #[test]
-    fn send_watch_chat_enforces_length_sanitization_and_cooldown() {
+    fn send_watch_chat_enforces_length_sanitization_and_sliding_burst_limit() {
         let (mut service, input, _output) = control_service(None);
         let now = Instant::now();
         // Not watching -> rejected.
@@ -1363,14 +1370,14 @@ mod tests {
         service.spawned_watch = Some("match-1".into());
         service.was_spawned_watch = true;
 
-        // Control/bidi-only input is treated as empty and does not consume cooldown.
+        // Control/bidi-only input is treated as empty and does not consume burst quota.
         assert_eq!(
             service.send_watch_chat_at(" \u{202E}\x1B\n ", now),
             WatchChatSend::Empty
         );
         assert!(input.try_recv().is_err());
 
-        // Overlong line is sanitized and truncated to WATCH_CHAT_MAX_CHARS.
+        // 1st message: overlong line is sanitized and truncated to WATCH_CHAT_MAX_CHARS.
         let overlong = format!("  \u{202E}{}\x07  ", "x".repeat(WATCH_CHAT_MAX_CHARS + 30));
         assert_eq!(service.send_watch_chat_at(&overlong, now), WatchChatSend::Sent);
         match input.try_recv() {
@@ -1388,16 +1395,56 @@ mod tests {
             _ => panic!("expected watch_chat command"),
         }
 
-        // Immediate follow-up within cooldown is locally rate-limited.
+        // 2nd and 3rd quick messages in the burst succeed smoothly (e.g., "gg" + "wp").
+        let t2 = now + Duration::from_millis(200);
+        let t3 = now + Duration::from_millis(500);
+        assert_eq!(service.send_watch_chat_at("gg", t2), WatchChatSend::Sent);
+        assert!(matches!(
+            input.try_recv(),
+            Ok(http::Request::Command {
+                operation: "watch_chat",
+                ..
+            })
+        ));
+        assert_eq!(service.send_watch_chat_at("wp", t3), WatchChatSend::Sent);
+        assert!(matches!(
+            input.try_recv(),
+            Ok(http::Request::Command {
+                operation: "watch_chat",
+                ..
+            })
+        ));
+
+        // 4th message within the 4s window is locally rate-limited.
         assert_eq!(
-            service.send_watch_chat_at("second", now + Duration::from_millis(500)),
+            service.send_watch_chat_at("fourth", now + Duration::from_millis(3_999)),
             WatchChatSend::RateLimited
         );
         assert!(input.try_recv().is_err());
 
-        // Once the cooldown elapses, sending succeeds again.
+        // Once the oldest timestamp expires at 4s, the next message succeeds.
         assert_eq!(
-            service.send_watch_chat_at("second", now + WATCH_CHAT_COOLDOWN),
+            service.send_watch_chat_at("fourth", now + WATCH_CHAT_BURST_WINDOW),
+            WatchChatSend::Sent
+        );
+        assert!(matches!(
+            input.try_recv(),
+            Ok(http::Request::Command {
+                operation: "watch_chat",
+                ..
+            })
+        ));
+
+        // Immediately sending a 5th message before t2 expires is still rate-limited.
+        assert_eq!(
+            service.send_watch_chat_at("fifth", now + Duration::from_millis(4_100)),
+            WatchChatSend::RateLimited
+        );
+        assert!(input.try_recv().is_err());
+
+        // Once t2 expires, sending succeeds again.
+        assert_eq!(
+            service.send_watch_chat_at("fifth", t2 + WATCH_CHAT_BURST_WINDOW),
             WatchChatSend::Sent
         );
         assert!(matches!(
