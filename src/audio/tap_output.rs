@@ -42,16 +42,17 @@ const PERIOD_FRAMES: u32 = 512;
 /// the stereo mix into whatever the device takes.
 const MIX_CHANNELS: u16 = 2;
 
+fn lock_output<S>(cell: &Mutex<SharedSlot<S>>) -> std::sync::MutexGuard<'_, SharedSlot<S>> {
+    cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Whether the process output is this module's tapped stream. When it is, the
 /// players keep their volume and
 /// [`set_window_active`](super::speaker_gate::set_window_active) owns the silence;
 /// otherwise the players' own focus gate is the only thing that can silence
 /// them, so the caller must keep using it.
 pub fn device_output_live() -> bool {
-    OUTPUT
-        .get()
-        .and_then(|cell| cell.lock().ok())
-        .is_some_and(|slot| slot.is_live())
+    OUTPUT.get().is_some_and(|cell| lock_output(cell).is_live())
 }
 
 /// Lock-free stereo frame ring: the real-time callback writes, the dashboard
@@ -164,8 +165,28 @@ impl AudioTap {
     /// live one already running on that target.
     pub fn open(choice: Option<cpal::DeviceId>) -> Result<Self, String> {
         let cell = OUTPUT.get_or_init(|| Mutex::new(SharedSlot::new()));
-        let mut slot = cell.lock().map_err(|_| "audio output lock poisoned")?;
-        slot.open_with(choice, target_id, Shared::start)
+        let mut slot = lock_output(cell);
+        let live_generation = slot.live_generation();
+        slot.open_with(choice, target_id, |choice, generation| {
+            Shared::start(choice, generation, live_generation)
+        })
+    }
+
+    /// Try installing the shared output on a fallback candidate device when
+    /// the target/default device failed, or join a live shared stream if
+    /// another player installed one first.
+    #[cfg(not(test))]
+    fn open_fallback_on_device(
+        choice: Option<cpal::DeviceId>,
+        device: &cpal::Device,
+        opened_on: Option<cpal::DeviceId>,
+    ) -> Result<Self, String> {
+        let cell = OUTPUT.get_or_init(|| Mutex::new(SharedSlot::new()));
+        let mut slot = lock_output(cell);
+        let live_generation = slot.live_generation();
+        slot.open_fallback_with(|generation| {
+            Shared::start_on_device(device, choice, opened_on, generation, live_generation)
+        })
     }
 
     /// The active generation when another player has already installed a newer
@@ -203,8 +224,7 @@ impl AudioTap {
     /// opened the output or while no live tap stream is running.
     pub fn tap_if_open() -> Option<(Arc<PcmRing>, u32)> {
         let cell = OUTPUT.get()?;
-        let slot = cell.lock().ok()?;
-        slot.tap_if_open()
+        lock_output(cell).tap_if_open()
     }
 }
 
@@ -253,7 +273,6 @@ impl<S> SharedSlot<S> {
             .is_some_and(|shared| !shared.health.is_lost())
     }
 
-    #[cfg(any(not(test), tests_audio))]
     fn live_generation(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.live_generation)
     }
@@ -268,7 +287,10 @@ impl<S> SharedSlot<S> {
     }
 
     fn tap_if_open(&self) -> Option<(Arc<PcmRing>, u32)> {
-        let shared = self.active.as_ref()?;
+        let shared = self
+            .active
+            .as_ref()
+            .filter(|shared| !shared.health.is_lost())?;
         Some((Arc::clone(&shared.ring), shared.sample_rate))
     }
 
@@ -293,7 +315,22 @@ impl<S> SharedSlot<S> {
         let generation = shared.generation;
         let tap = self.handle(&shared);
         let old = self.active.replace(shared);
-        self.live_generation.store(generation, Ordering::Release);
+        self.live_generation.store(generation, Ordering::SeqCst);
+        // If the new stream's error callback already marked it lost before
+        // `live_generation` was published, clear `live_generation` so a
+        // sibling player does not wake to join a dead generation.
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.health.lost_flag().load(Ordering::SeqCst))
+        {
+            let _ = self.live_generation.compare_exchange(
+                generation,
+                0,
+                Ordering::SeqCst,
+                Ordering::Acquire,
+            );
+        }
         // Drop the replaced stream synchronously before returning so its
         // MixerSource drops any active music stream and hands the remainder
         // back before the caller moves to the new mixer.
@@ -327,6 +364,27 @@ impl<S> SharedSlot<S> {
         }
         let generation = self.next_generation;
         let started = start(choice, generation)?;
+        self.next_generation = generation.checked_add(1).unwrap_or(1);
+        Ok(self.install_active(started))
+    }
+
+    #[cfg(any(not(test), tests_audio))]
+    fn open_fallback_with(
+        &mut self,
+        start: impl FnOnce(u64) -> Result<Shared<S>, String>,
+    ) -> Result<AudioTap, String> {
+        if let Some(shared) = self.active.as_ref() {
+            if shared.health.is_lost() {
+                log::info!("Shared audio output reopening on fallback device after lost device");
+                drop(self.take_active());
+            } else {
+                // Another player already installed a live shared stream; join
+                // it instead of replacing it with an unrelated fallback device.
+                return Ok(self.handle(shared));
+            }
+        }
+        let generation = self.next_generation;
+        let started = start(generation)?;
         self.next_generation = generation.checked_add(1).unwrap_or(1);
         Ok(self.install_active(started))
     }
@@ -395,23 +453,47 @@ struct StartedStream {
 }
 
 impl Shared<cpal::Stream> {
-    fn start(choice: Option<cpal::DeviceId>, generation: u64) -> Result<Self, String> {
+    fn start(
+        choice: Option<cpal::DeviceId>,
+        generation: u64,
+        live_generation: Arc<AtomicU64>,
+    ) -> Result<Self, String> {
         // The Options pick or the system default (`[VERA] AudioOutput=`,
         // `audio::output_health`), so the tap lands on the device the players
         // would have opened.
         let (template, device) = OutputHealth::for_choice(choice);
         let device = device.ok_or_else(|| "no default output device".to_owned())?;
+        Self::start_on_device(
+            &device,
+            template.choice(),
+            template.opened_on().cloned(),
+            generation,
+            live_generation,
+        )
+    }
+
+    fn start_on_device(
+        device: &cpal::Device,
+        resolved_choice: Option<cpal::DeviceId>,
+        opened_on: Option<cpal::DeviceId>,
+        generation: u64,
+        live_generation: Arc<AtomicU64>,
+    ) -> Result<Self, String> {
         let supported = device
             .default_output_config()
             .map_err(|error| format!("output config: {error}"))?;
-        let resolved_choice = template.choice();
-        let opened_on = template.opened_on().cloned();
         let open = |config: &cpal::SupportedStreamConfig| {
             // Give each open attempt (e.g. Linux 48 kHz -> 44.1 kHz retry) a
             // fresh `OutputHealth` so a failed attempt cannot poison the next
             // attempt's `lost` flag.
             let health = OutputHealth::for_opened(resolved_choice.clone(), opened_on.clone());
-            Self::start_stream(&device, health, config)
+            Self::start_stream(
+                device,
+                health,
+                config,
+                generation,
+                Arc::clone(&live_generation),
+            )
         };
         let started = if cfg!(target_os = "linux") {
             open_linux_output(
@@ -436,6 +518,8 @@ impl Shared<cpal::Stream> {
         device: &cpal::Device,
         health: OutputHealth,
         supported: &cpal::SupportedStreamConfig,
+        generation: u64,
+        live_generation: Arc<AtomicU64>,
     ) -> Result<StartedStream, String> {
         let sample_rate = supported.sample_rate();
         let channels = supported.channels();
@@ -449,7 +533,21 @@ impl Shared<cpal::Stream> {
             sample_rate,
             buffer_size: cpal::BufferSize::Fixed(PERIOD_FRAMES),
         };
-        let error_callback = health.callback("Shared");
+        let mut on_error = health.callback("Shared");
+        let lost = health.lost_flag();
+        let ring_on_error = Arc::clone(&ring);
+        let error_callback = move |error| {
+            on_error(error);
+            if lost.load(Ordering::SeqCst) {
+                ring_on_error.close();
+                let _ = live_generation.compare_exchange(
+                    generation,
+                    0,
+                    Ordering::SeqCst,
+                    Ordering::Acquire,
+                );
+            }
+        };
         let writer = Arc::clone(&ring);
         let stream = match format {
             cpal::SampleFormat::F32 => device.build_output_stream(
@@ -567,7 +665,7 @@ fn resolve_shared_output<T, D>(
     open_tap: impl FnOnce() -> Option<T>,
     open_target_fallback: impl FnOnce() -> Option<D>,
     join_live_tap: impl FnOnce() -> Option<T>,
-    open_other_fallback: impl FnOnce() -> Option<D>,
+    open_other_fallback: impl FnOnce() -> Option<ResolvedOutput<T, D>>,
     retire_stale_tap: impl FnOnce(),
 ) -> Option<ResolvedOutput<T, D>> {
     if let Some(tap) = open_tap() {
@@ -580,12 +678,12 @@ fn resolve_shared_output<T, D>(
     if allow_other_device_fallback {
         // Prefer joining a preserved live shared tap (e.g. a sibling left
         // behind on a retired generation when the default raced to a broken
-        // endpoint) over scanning an unrelated standalone fallback device.
+        // endpoint) over scanning an unrelated fallback device.
         if let Some(tap) = join_live_tap() {
             return Some(ResolvedOutput::Tap(tap));
         }
-        if let Some(device) = open_other_fallback() {
-            return Some(ResolvedOutput::Device(device));
+        if let Some(fallback) = open_other_fallback() {
+            return Some(fallback);
         }
     }
     None
@@ -608,26 +706,24 @@ impl SharedOutput {
         allow_other_device_fallback: bool,
     ) -> Option<Self> {
         let choice = health.choice();
-        let target_health: &OutputHealth = health;
+        let target_opened_on = health.opened_on().cloned();
         match resolve_shared_output(
             allow_other_device_fallback,
             || open_tap(choice.clone()),
-            || open_target_fallback_sink(target_health, device, label).map(|sink| (sink, None)),
+            || open_target_fallback_sink(choice.clone(), target_opened_on.clone(), device, label),
             join_live_tap,
-            || {
-                open_other_fallback_sink(choice.clone(), label)
-                    .map(|(sink, candidate_health)| (sink, Some(candidate_health)))
-            },
+            || open_other_fallback(choice.clone(), target_opened_on.as_ref(), label),
             || retire_tap_if_stale(choice.as_ref()),
         )? {
             ResolvedOutput::Tap(tap) => {
                 health.attach_shared(tap.opened_on().cloned(), tap.lost_flag());
                 Some(Self::Tap(tap))
             }
-            ResolvedOutput::Device((sink, replacement_health)) => {
-                if let Some(replacement) = replacement_health {
-                    *health = replacement;
-                }
+            ResolvedOutput::Device((sink, opened_health)) => {
+                health.attach_shared(
+                    opened_health.opened_on().cloned(),
+                    opened_health.lost_flag(),
+                );
                 Some(Self::Device(sink, live_generation_counter()))
             }
         }
@@ -655,54 +751,154 @@ impl SharedOutput {
     }
 }
 
-fn open_sink_on_device(
+/// Try opening a device sink with its default config and, on failure, every
+/// supported fallback config — giving each attempt a fresh [`OutputHealth`] so
+/// an error callback fired by a failing config cannot taint a later attempt.
+fn open_with_fresh_health<T, E, C, I>(
+    choice: Option<cpal::DeviceId>,
+    opened_on: Option<cpal::DeviceId>,
+    mut open_default: impl FnMut(&OutputHealth) -> Result<T, E>,
+    fallback_configs: impl FnOnce() -> Result<I, E>,
+    mut open_fallback: impl FnMut(&C, &OutputHealth) -> Result<T, E>,
+) -> Result<(T, OutputHealth), E>
+where
+    I: IntoIterator<Item = C>,
+{
+    let default_health = OutputHealth::for_opened(choice.clone(), opened_on.clone());
+    let first_err = match open_default(&default_health) {
+        Ok(output) => return Ok((output, default_health)),
+        Err(err) => err,
+    };
+    for config in fallback_configs()? {
+        let attempt_health = OutputHealth::for_opened(choice.clone(), opened_on.clone());
+        if let Ok(output) = open_fallback(&config, &attempt_health) {
+            return Ok((output, attempt_health));
+        }
+    }
+    Err(first_err)
+}
+
+pub(crate) fn open_sink_on_device(
     device: cpal::Device,
-    health: &OutputHealth,
+    choice: Option<cpal::DeviceId>,
+    opened_on: Option<cpal::DeviceId>,
     label: &'static str,
-) -> Result<rodio::MixerDeviceSink, rodio::DeviceSinkError> {
-    let mut sink = rodio::DeviceSinkBuilder::from_device(device)?
-        .with_error_callback(health.callback(label))
-        .open_sink_or_fallback()?;
+) -> Result<(rodio::MixerDeviceSink, OutputHealth), rodio::DeviceSinkError> {
+    let (mut sink, health) = open_with_fresh_health(
+        choice,
+        opened_on,
+        |health| {
+            rodio::DeviceSinkBuilder::from_device(device.clone())?
+                .with_error_callback(health.callback(label))
+                .open_stream()
+        },
+        || rodio::stream::supported_output_configs(&device),
+        |config, health| {
+            rodio::DeviceSinkBuilder::default()
+                .with_device(device.clone())
+                .with_supported_config(config)
+                .with_error_callback(health.callback(label))
+                .open_stream()
+        },
+    )?;
     // Rodio's drop message can panic when stderr is a closed pipe.
     sink.log_on_drop(false);
-    Ok(sink)
+    Ok((sink, health))
 }
 
 fn open_target_fallback_sink(
-    health: &OutputHealth,
+    choice: Option<cpal::DeviceId>,
+    opened_on: Option<cpal::DeviceId>,
     device: Option<cpal::Device>,
     label: &'static str,
-) -> Option<rodio::MixerDeviceSink> {
+) -> Option<(rodio::MixerDeviceSink, OutputHealth)> {
     let device = device?;
-    open_sink_on_device(device, health, label)
+    open_sink_on_device(device, choice, opened_on, label)
         .map_err(|error| log::warn!("Target audio sink unavailable: {error}"))
         .ok()
 }
 
-/// Startup or lost-device recovery: scan non-null output devices ourselves so
-/// every candidate carries `health`'s error callback and reports the device
-/// that actually opened.
-fn open_other_fallback_sink(
+/// Classify an ALSA PCM identifier for blind fallback scanning.
+///
+/// ALSA's hint list includes virtual plugins (`null`, `lavrate`, `jack`, `oss`,
+/// `alsaequal`, `dsnoop`, etc.) whose `snd_pcm_open` can hang, leak file
+/// descriptors, or discard audio. Only probe known-safe playback targets,
+/// preferring sound-server/default routes over direct hardware so fallback does
+/// not grab exclusive `hw:` access when PipeWire or PulseAudio is healthy.
+#[cfg(any(target_os = "linux", all(test, tests_audio)))]
+fn alsa_fallback_priority(pcm_id: &str) -> Option<u8> {
+    let base = pcm_id.split(':').next().unwrap_or(pcm_id);
+    match base {
+        "default" => Some(0),
+        "pipewire" => Some(1),
+        "pulse" => Some(2),
+        "sysdefault" => Some(3),
+        "dmix" => Some(4),
+        "front" => Some(5),
+        "hdmi" => Some(6),
+        "plughw" => Some(7),
+        "hw" => Some(8),
+        _ => None,
+    }
+}
+
+/// Startup or lost-device recovery: scan safe non-null output devices and try
+/// installing the shared tapped stream on each candidate first (keeping Music,
+/// SFX, and the dashboard tap unified) before falling back to a standalone
+/// `MixerDeviceSink`.
+fn open_other_fallback(
     choice: Option<cpal::DeviceId>,
+    failed_target: Option<&cpal::DeviceId>,
     label: &'static str,
-) -> Option<(rodio::MixerDeviceSink, OutputHealth)> {
-    let devices = cpal::default_host()
+) -> Option<ResolvedOutput<AudioTap, (rodio::MixerDeviceSink, OutputHealth)>> {
+    let host = cpal::default_host();
+    #[cfg(target_os = "linux")]
+    let is_alsa_host = host.id() == cpal::HostId::Alsa;
+    let devices = host
         .output_devices()
         .map_err(|error| log::warn!("Could not enumerate fallback audio devices: {error}"))
         .ok()?;
+    let mut candidates = Vec::new();
     for candidate in devices {
-        let is_null = candidate
+        let driver = candidate
             .description()
             .ok()
-            .and_then(|desc| desc.driver().map(|driver| driver == "null"))
-            .unwrap_or(false);
-        if is_null {
+            .and_then(|desc| desc.driver().map(str::to_owned));
+        if driver.as_deref() == Some("null") {
             continue;
         }
         let candidate_id = candidate.id().ok();
-        let candidate_health = OutputHealth::for_opened(choice.clone(), candidate_id);
-        if let Ok(sink) = open_sink_on_device(candidate, &candidate_health, label) {
-            return Some((sink, candidate_health));
+        if failed_target.is_some() && candidate_id.as_ref() == failed_target {
+            continue;
+        }
+        candidates.push((candidate, candidate_id, driver));
+    }
+    #[cfg(target_os = "linux")]
+    if is_alsa_host {
+        candidates.retain(|(_, candidate_id, driver)| {
+            let pcm_id = driver
+                .as_deref()
+                .or_else(|| candidate_id.as_ref().map(|id| id.1.as_str()))
+                .unwrap_or("");
+            alsa_fallback_priority(pcm_id).is_some()
+        });
+        candidates.sort_by_key(|(_, candidate_id, driver)| {
+            let pcm_id = driver
+                .as_deref()
+                .or_else(|| candidate_id.as_ref().map(|id| id.1.as_str()))
+                .unwrap_or("");
+            alsa_fallback_priority(pcm_id).unwrap_or(u8::MAX)
+        });
+    }
+
+    for (candidate, candidate_id, _) in candidates {
+        if let Some(tap) = open_tap_on_device(choice.clone(), &candidate, candidate_id.clone()) {
+            return Some(ResolvedOutput::Tap(tap));
+        }
+        if let Ok((sink, candidate_health)) =
+            open_sink_on_device(candidate, choice.clone(), candidate_id, label)
+        {
+            return Some(ResolvedOutput::Device((sink, candidate_health)));
         }
     }
     log::warn!("Default audio sink unavailable: no usable output device");
@@ -724,25 +920,39 @@ fn open_tap(choice: Option<cpal::DeviceId>) -> Option<AudioTap> {
 }
 
 #[cfg(not(test))]
+fn open_tap_on_device(
+    choice: Option<cpal::DeviceId>,
+    device: &cpal::Device,
+    opened_on: Option<cpal::DeviceId>,
+) -> Option<AudioTap> {
+    match AudioTap::open_fallback_on_device(choice, device, opened_on) {
+        Ok(tap) => {
+            log::info!("Fallback audio output is shared and tapped for the dashboard");
+            Some(tap)
+        }
+        Err(error) => {
+            log::debug!("Shared fallback tap unavailable on candidate ({error})");
+            None
+        }
+    }
+}
+
+#[cfg(not(test))]
 fn join_live_tap() -> Option<AudioTap> {
     let cell = OUTPUT.get()?;
-    let slot = cell.lock().ok()?;
-    slot.join_live()
+    lock_output(cell).join_live()
 }
 
 #[cfg(not(test))]
 fn live_generation_counter() -> Arc<AtomicU64> {
     let cell = OUTPUT.get_or_init(|| Mutex::new(SharedSlot::new()));
-    let slot = cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    slot.live_generation()
+    lock_output(cell).live_generation()
 }
 
 #[cfg(not(test))]
 fn retire_tap_if_stale(choice: Option<&cpal::DeviceId>) {
-    if let Some(cell) = OUTPUT.get()
-        && let Ok(mut slot) = cell.lock()
-    {
-        slot.retire_if_stale(choice, target_id);
+    if let Some(cell) = OUTPUT.get() {
+        lock_output(cell).retire_if_stale(choice, target_id);
     }
 }
 
@@ -750,6 +960,15 @@ fn retire_tap_if_stale(choice: Option<&cpal::DeviceId>) {
 /// COM apartment can outlive them; they keep the plain sink.
 #[cfg(test)]
 fn open_tap(_choice: Option<cpal::DeviceId>) -> Option<AudioTap> {
+    None
+}
+
+#[cfg(test)]
+fn open_tap_on_device(
+    _choice: Option<cpal::DeviceId>,
+    _device: &cpal::Device,
+    _opened_on: Option<cpal::DeviceId>,
+) -> Option<AudioTap> {
     None
 }
 
@@ -1357,7 +1576,7 @@ mod tests {
             || Some("tap"),
             || -> Option<&'static str> { panic!("target fallback must not run") },
             || panic!("join_live_tap must not run"),
-            || -> Option<&'static str> { panic!("other fallback must not run") },
+            || panic!("other fallback must not run"),
             || retired = true,
         );
         assert_eq!(out, Some(ResolvedOutput::Tap("tap")));
@@ -1407,14 +1626,27 @@ mod tests {
         assert!(!retired);
 
         // 5. Startup / lost-stream recovery with no live tap scans other devices
-        // without retiring anything.
+        // without retiring anything, accepting either a shared fallback tap or a
+        // standalone fallback sink.
         let mut retired = false;
         let out = resolve_shared_output(
             true,
             || None::<&'static str>,
             || None::<&'static str>,
             || None::<&'static str>,
-            || Some("speakers"),
+            || Some(ResolvedOutput::Tap("fallback-tap")),
+            || retired = true,
+        );
+        assert_eq!(out, Some(ResolvedOutput::Tap("fallback-tap")));
+        assert!(!retired);
+
+        let mut retired = false;
+        let out = resolve_shared_output(
+            true,
+            || None::<&'static str>,
+            || None::<&'static str>,
+            || None::<&'static str>,
+            || Some(ResolvedOutput::Device("speakers")),
             || retired = true,
         );
         assert_eq!(out, Some(ResolvedOutput::Device("speakers")));
@@ -1451,11 +1683,249 @@ mod tests {
         assert!(Arc::ptr_eq(&tap.ring(), &joined.ring()));
         assert_eq!(joined.opened_on(), Some(&speakers));
 
-        // Once the active stream is marked lost, join_live refuses to hand it out.
+        // Once the active stream is marked lost, both join_live and tap_if_open
+        // refuse to hand out the dead stream/ring.
         slot.active.as_ref().unwrap().health.callback("Shared")(
             cpal::StreamError::DeviceNotAvailable,
         );
         assert!(!slot.is_live());
         assert!(slot.join_live().is_none());
+        assert!(slot.tap_if_open().is_none());
+    }
+
+    #[test]
+    fn open_with_fresh_health_isolates_failed_attempt_lost_flag_from_winning_retry() {
+        use std::cell::RefCell;
+
+        let speakers = device_id("speakers");
+        let seen_flags = RefCell::new(Vec::new());
+        let (opened, health) = open_with_fresh_health(
+            None,
+            Some(speakers.clone()),
+            |health| {
+                seen_flags.borrow_mut().push(health.lost_flag());
+                // Simulate attempt 1 firing DeviceNotAvailable before failing.
+                health.callback("SFX")(cpal::StreamError::DeviceNotAvailable);
+                assert!(health.is_lost());
+                Err("default config failed")
+            },
+            || Ok(["cfg-1", "cfg-2"]),
+            |config, health| {
+                seen_flags.borrow_mut().push(health.lost_flag());
+                if *config == "cfg-1" {
+                    health.callback("SFX")(cpal::StreamError::StreamInvalidated);
+                    assert!(health.is_lost());
+                    Err("cfg-1 failed")
+                } else {
+                    Ok(*config)
+                }
+            },
+        )
+        .expect("second fallback config succeeds");
+
+        let seen_flags = seen_flags.into_inner();
+        assert_eq!(opened, "cfg-2");
+        assert_eq!(seen_flags.len(), 3);
+        assert!(seen_flags[0].load(Ordering::Acquire));
+        assert!(seen_flags[1].load(Ordering::Acquire));
+        assert!(
+            !health.is_lost(),
+            "winning retry must not inherit a lost flag tainted by earlier failed configs"
+        );
+        assert!(Arc::ptr_eq(&seen_flags[2], &health.lost_flag()));
+        assert_eq!(health.opened_on(), Some(&speakers));
+    }
+
+    #[test]
+    fn lock_output_recovers_shared_slot_after_mutex_poison() {
+        let cell = Arc::new(Mutex::new(SharedSlot::<FakeStream>::new()));
+        let speakers = device_id("speakers");
+
+        // Install a live stream, then poison the mutex from another thread.
+        let tap1 = lock_output(&cell)
+            .open_with(
+                None,
+                |_| Some(speakers.clone()),
+                |choice, generation| {
+                    Ok(fake_shared(
+                        generation,
+                        choice,
+                        Some(speakers.clone()),
+                        48_000,
+                        || {},
+                    ))
+                },
+            )
+            .unwrap();
+        let poison_cell = Arc::clone(&cell);
+        let _ = std::thread::spawn(move || {
+            let _guard = poison_cell.lock().unwrap();
+            panic!("simulated panic while holding audio output lock");
+        })
+        .join();
+        assert!(cell.lock().is_err(), "mutex must be poisoned for this test");
+
+        // Every SharedSlot operation through `lock_output` continues working.
+        let mut slot = lock_output(&cell);
+        assert!(slot.is_live());
+        let (ring, rate) = slot.tap_if_open().expect("tap remains readable");
+        assert!(Arc::ptr_eq(&ring, &tap1.ring()));
+        assert_eq!(rate, 48_000);
+        let joined = slot.join_live().expect("join_live recovers from poison");
+        assert!(Arc::ptr_eq(&joined.ring(), &tap1.ring()));
+        let headset = device_id("headset");
+        slot.retire_if_stale(None, |_| Some(headset));
+        assert!(!slot.is_live());
+        assert!(slot.tap_if_open().is_none());
+    }
+
+    #[test]
+    fn shared_slot_open_fallback_opens_shared_tap_and_preserves_existing_live_tap() {
+        let mut slot = SharedSlot::<FakeStream>::new();
+        let broken = device_id("broken-default");
+        let speakers = device_id("speakers");
+        let hdmi = device_id("hdmi");
+
+        // Starting from an empty or lost slot installs a shared fallback tap.
+        let tap1 = slot
+            .open_with(
+                None,
+                |_| Some(broken.clone()),
+                |choice, generation| {
+                    Ok(fake_shared(
+                        generation,
+                        choice,
+                        Some(broken.clone()),
+                        48_000,
+                        || {},
+                    ))
+                },
+            )
+            .unwrap();
+        slot.active.as_ref().unwrap().health.callback("Shared")(
+            cpal::StreamError::DeviceNotAvailable,
+        );
+        assert!(slot.tap_if_open().is_none());
+
+        let fallback_tap = slot
+            .open_fallback_with(|generation| {
+                Ok(fake_shared(
+                    generation,
+                    None,
+                    Some(speakers.clone()),
+                    48_000,
+                    || {},
+                ))
+            })
+            .unwrap();
+        assert!(tap1.ring().is_closed());
+        assert!(slot.is_live());
+        assert_eq!(fallback_tap.opened_on(), Some(&speakers));
+        assert_eq!(tap1.newer_generation(), Some(2));
+        let (tap_ring, tap_rate) = slot.tap_if_open().expect("fallback tap is live");
+        assert!(Arc::ptr_eq(&tap_ring, &fallback_tap.ring()));
+        assert_eq!(tap_rate, 48_000);
+
+        // If another player already installed a live stream, open_fallback_with
+        // joins it instead of clobbering it with another device.
+        let joined = slot
+            .open_fallback_with(|_| panic!("must join existing live stream instead of replacing"))
+            .unwrap();
+        assert!(Arc::ptr_eq(&joined.ring(), &fallback_tap.ring()));
+        assert_ne!(joined.opened_on(), Some(&hdmi));
+    }
+
+    #[test]
+    fn install_active_clears_live_generation_when_new_stream_is_already_lost() {
+        let mut slot = SharedSlot::<FakeStream>::new();
+        let flaky = device_id("flaky-bt");
+        let tap1 = slot
+            .open_with(
+                None,
+                |_| Some(flaky.clone()),
+                |choice, generation| {
+                    Ok(fake_shared(
+                        generation,
+                        choice,
+                        Some(flaky.clone()),
+                        48_000,
+                        || {},
+                    ))
+                },
+            )
+            .unwrap();
+        slot.active.as_ref().unwrap().health.callback("Shared")(
+            cpal::StreamError::DeviceNotAvailable,
+        );
+
+        let _tap2 = slot
+            .open_with(
+                None,
+                |_| Some(flaky.clone()),
+                |choice, generation| {
+                    let shared =
+                        fake_shared(generation, choice, Some(flaky.clone()), 48_000, || {});
+                    // Stream failed immediately during start before install_active ran.
+                    shared.health.callback("Shared")(cpal::StreamError::StreamInvalidated);
+                    Ok(shared)
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            tap1.newer_generation(),
+            None,
+            "a dead replacement stream must not publish a live generation that wakes siblings"
+        );
+        assert!(slot.tap_if_open().is_none());
+    }
+
+    #[test]
+    fn alsa_fallback_priority_accepts_safe_playback_pcms_and_rejects_hazardous_plugins() {
+        // Safe playback routes accepted, with sound servers preferred over direct hw.
+        let default = alsa_fallback_priority("default").expect("default allowed");
+        let pipewire = alsa_fallback_priority("pipewire").expect("pipewire allowed");
+        let pulse = alsa_fallback_priority("pulse").expect("pulse allowed");
+        let sysdefault = alsa_fallback_priority("sysdefault:CARD=PCH").expect("sysdefault allowed");
+        let dmix = alsa_fallback_priority("dmix:CARD=PCH,DEV=0").expect("dmix allowed");
+        let front = alsa_fallback_priority("front:CARD=PCH,DEV=0").expect("front allowed");
+        let hdmi = alsa_fallback_priority("hdmi:CARD=NVidia,DEV=0").expect("hdmi allowed");
+        let plughw = alsa_fallback_priority("plughw:CARD=0,DEV=0").expect("plughw allowed");
+        let hw = alsa_fallback_priority("hw:CARD=0,DEV=0").expect("hw allowed");
+        assert!(default < pipewire);
+        assert!(pipewire < pulse);
+        assert!(pulse < sysdefault);
+        assert!(sysdefault < dmix);
+        assert!(dmix < front);
+        assert!(front < hdmi);
+        assert!(hdmi < plughw);
+        assert!(plughw < hw);
+
+        // Hazardous/virtual/non-playback ALSA plugins must never be blind-probed.
+        for rejected in [
+            "",
+            "null",
+            "alsaequal",
+            "lavrate",
+            "samplerate",
+            "speexrate",
+            "speex",
+            "jack",
+            "oss",
+            "upmix",
+            "vdownmix",
+            "dsnoop",
+            "dsnoop:CARD=PCH,DEV=0",
+            "usbstream:CARD=PCH",
+            "surround51:CARD=PCH,DEV=0",
+            "iec958:CARD=PCH,DEV=0",
+            "file:out.wav",
+            "plug:alsaequal",
+        ] {
+            assert_eq!(
+                alsa_fallback_priority(rejected),
+                None,
+                "ALSA PCM `{rejected}` must be skipped during fallback scan"
+            );
+        }
     }
 }
