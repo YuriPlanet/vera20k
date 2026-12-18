@@ -24,11 +24,12 @@ use crate::app::loading::pump::{
     network_loading_presentation, next_native_loading_frame,
 };
 use crate::app::match_runtime::state::MatchState;
-use crate::app::online_driver::setup::{WolRoomEvent, wol_room_event};
+use crate::app::online_driver::setup::wol_room_event;
 use crate::app::online_driver::wol::WolCall;
 use crate::app::online_driver::{lan, setup, wol};
 use crate::app::shell_driver::{CampaignPageInput, MovieReturn, ShellExitThen};
 use crate::app::shell_lan::LanInput;
+use crate::app::shell_network_setup::RoomMemberEvent;
 use crate::app::shell_rules::active_rules;
 use crate::app::shell_wol::leaf::Pointer;
 use crate::app::{App, AppState};
@@ -788,21 +789,21 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
             )),
             ShellCaptureCommand::SetupWolMapStatus { name, status } => {
                 let name = &name;
-                wol_room_event(state, WolRoomEvent::MapStatus { name, status })?;
+                wol_room_event(state, RoomMemberEvent::MapStatus { name, status })?;
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupWolPlayerReady { name, value } => {
                 let name = &name;
-                wol_room_event(state, WolRoomEvent::Ready { name, value })?;
+                wol_room_event(state, RoomMemberEvent::Ready { name, value })?;
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupWolUserJoined(name) => {
-                wol_room_event(state, WolRoomEvent::Joined(name))?;
+                wol_room_event(state, RoomMemberEvent::Joined(name))?;
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupWolUserLeft { name, operator } => {
                 let name = &name;
-                wol_room_event(state, WolRoomEvent::Left { name, operator })?;
+                wol_room_event(state, RoomMemberEvent::Left { name, operator })?;
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::WolServiceEvent(event) => {

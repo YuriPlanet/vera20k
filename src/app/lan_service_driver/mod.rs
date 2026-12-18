@@ -58,7 +58,10 @@ pub(super) fn reject_setup_compatibility(state: &mut AppState, message: &str) {
             color: u32::MAX,
         },
     );
-    crate::app::online_driver::setup::fail_go_handoff(state);
+    crate::app::online_driver::setup::fail_go(
+        state,
+        crate::app::shell_network_setup::GoFailure::Handoff,
+    );
 }
 
 /// Recheck after a received map/seed closure is installed, before status1,
@@ -485,7 +488,10 @@ fn advance_go(state: &mut AppState, now: u32, service_ok: bool) {
     {
         // A retired failed send is not proof that its final fragment or GO
         // arrived. Fail through the existing setup owner instead of loading.
-        crate::app::online_driver::setup::fail_go_delivery(state);
+        crate::app::online_driver::setup::fail_go(
+            state,
+            crate::app::shell_network_setup::GoFailure::Delivery,
+        );
         return;
     }
     let queued = observation.queued;

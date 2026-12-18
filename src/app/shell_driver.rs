@@ -1793,8 +1793,11 @@ impl App {
                         crate::app::online_driver::lan::open_lan_lobby(state);
                     }
                     _ => {
-                        let capture_provider = state.frontend.wol_test.capture_provider();
-                        Self::open_wol_welcome_page(state, capture_provider);
+                        let provider = state.frontend.wol_test.capture_provider();
+                        crate::app::online_driver::wol::route(
+                            state,
+                            crate::app::online_driver::wol::WolCall::OpenWelcome(provider),
+                        );
                     }
                 }
             }

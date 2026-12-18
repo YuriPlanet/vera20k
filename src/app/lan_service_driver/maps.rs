@@ -21,7 +21,7 @@ fn fail_transfer(maps: &mut Transfers, state: &mut AppState) {
         &state.match_state.session,
         None,
     );
-    crate::app::online_driver::setup::fail_go_handoff(state);
+    crate::app::online_driver::setup::fail_go(state, setup::GoFailure::Handoff);
 }
 
 pub(super) fn received_options(

@@ -1,19 +1,22 @@
 //! BC/BD/C2/C9 window input adapter. The dialog produces intents;
 //! MatchSession and the setup lifecycle adapter decide admission and effects.
 
+use crate::app::PlatformState;
 use crate::app::frontend::frontend_owners::SkirmishAuxOwner;
-use crate::app::frontend::online_owners::MultiplayerSetupOwner;
+use crate::app::frontend::online_owners::{MultiplayerSetupOwner, WolAccountOwner};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::{self, ShellLayout};
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::input::state::MatchInputState;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::session::{MatchSession, SessionMode};
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::{NetworkSetupProtocol, SetupViewContext};
 use crate::app::shell_wol::WolVisit;
 use crate::app::shell_wol::lobby::WolLobbyGlobals;
+use crate::app::shell_wol::page;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::render::gpu::GpuContext;
@@ -901,6 +904,116 @@ impl<'a> SetupInput<'a> {
             input => Some(input),
         }
     }
+}
+
+/// What the boxes over the room made of an input that does not reach it.
+#[derive(Default)]
+#[must_use = "the boxes' effects happen only when the host applies them"]
+pub struct OverRoomOutput {
+    /// Cues to play.
+    pub sounds: UiSounds,
+    /// The verify box was cancelled: the WOL start is aborted.
+    pub abort_start: bool,
+    /// The clock: the verify box's next scroll repeat.
+    pub deadline: Option<Instant>,
+}
+
+/// Offer an input first to what lies over the room: the WOL verify box
+/// `0x130`, the page dialog `0xCF` (which runs its own modal loop over
+/// C2/C9), the notice and the room's own boxes. `None` when none of them
+/// holds it and the room takes it; otherwise what the host does instead.
+pub fn over_room_input(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    shell_layout: &ShellLayout,
+    session: &MatchSession,
+    session_mode: SessionMode,
+    sim_runtime: &SimHost,
+    strings: &Strings,
+    wol: &mut Option<WolVisit>,
+    wol_account: &WolAccountOwner,
+    wol_lobby_globals: &mut WolLobbyGlobals,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    multiplayer_setup: Option<&MultiplayerSetupState>,
+    dialogs: &mut DialogController,
+    cursor: (i32, i32),
+    input: &SetupInput<'_>,
+) -> Option<OverRoomOutput> {
+    let verify = crate::app::shell_network_setup::verify(protocol.as_ref()).is_some();
+    let page_open = page::open(wol.as_ref());
+    let notice = notice_active(multiplayer_setup);
+    let mut out = OverRoomOutput::default();
+    match *input {
+        SetupInput::Wheel(lines) if lines == 0.0 || notice || verify || page_open => {}
+        // Original scrollbar timers: one callback, no catch-up burst; no wheel
+        // or arrow-key path exists in the native ComboDropWin/list subclasses.
+        SetupInput::Poll if verify => {
+            out.deadline = crate::app::shell_network_setup::verify_poll_scroll(protocol);
+        }
+        // WOL Start Game Now's 0x130 has no key handling; the locked C2/C9
+        // under it takes none either.
+        SetupInput::Press(..) if verify => {}
+        SetupInput::Move | SetupInput::Button(..) if verify => {
+            let down = match *input {
+                SetupInput::Button(_, pressed) => Some(pressed),
+                _ => None,
+            };
+            out.abort_start = crate::app::shell_network_setup::verify_pointer(
+                &renderer.gpu,
+                wol.as_ref(),
+                protocol,
+                shell_layout,
+                session,
+                session_mode,
+                cursor,
+                &mut out.sounds,
+                down,
+            );
+        }
+        SetupInput::Press(code, text) if page_open => page::key_press(
+            wol.as_mut(),
+            wol_account,
+            wol_lobby_globals,
+            dialogs,
+            platform,
+            session,
+            sim_runtime,
+            strings,
+            renderer,
+            code,
+            text,
+        ),
+        SetupInput::Move if page_open => page::cursor_moved(
+            wol.as_mut(),
+            dialogs,
+            &platform.window,
+            cursor,
+            renderer,
+            &mut out.sounds,
+        ),
+        SetupInput::Button(_, pressed) if page_open => page::mouse(
+            wol.as_mut(),
+            wol_account,
+            wol_lobby_globals,
+            dialogs,
+            &platform.window,
+            cursor,
+            session,
+            sim_runtime,
+            strings,
+            renderer,
+            &mut out.sounds,
+            pressed,
+        ),
+        SetupInput::Poll if notice => {}
+        SetupInput::Press(code, _)
+            if boxed_active(multiplayer_setup)
+                && code
+                    .and_then(|code| crate::ui::shell::controller::gui_key(code, false))
+                    .is_none() => {}
+        _ => return None,
+    }
+    Some(out)
 }
 
 /// What the host does after the room takes an input, in order.

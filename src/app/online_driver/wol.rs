@@ -339,13 +339,6 @@ pub(crate) fn online_request_failed(state: &mut AppState, id: u64, code: u32) {
 }
 
 impl App {
-    pub(crate) fn open_wol_welcome_page(
-        state: &mut AppState,
-        capture_provider: Option<WolProvider>,
-    ) {
-        route(state, WolCall::OpenWelcome(capture_provider));
-    }
-
     pub(crate) fn return_from_wol(state: &mut AppState) {
         crate::util::android_credentials::cancel();
         crate::util::android_credentials::clear_loaded();

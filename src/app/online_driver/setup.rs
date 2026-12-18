@@ -501,20 +501,9 @@ pub(crate) fn prepare_lan_guest_handoff(state: &mut AppState) -> anyhow::Result<
     }
 }
 
-pub(crate) fn fail_go_handoff(state: &mut AppState) {
-    fail_go_handoff_with_notice(state, "TXT_UNABLE_PLAY_WAAUGH", "TXT_UNABLE_PLAY_WAAUGH");
-}
-
-/// GO's delivery failed: fail the handoff with the not-responding notice.
-pub(crate) fn fail_go_delivery(state: &mut AppState) {
-    fail_go_handoff_with_notice(
-        state,
-        "TXT_SYSTEM_NOT_RESPONDING",
-        "The other system is not responding.",
-    );
-}
-
-pub(crate) fn fail_go_handoff_with_notice(state: &mut AppState, label: &str, fallback: &str) {
+/// GO's handoff failed: open its notice, or end an external launch.
+pub(crate) fn fail_go(state: &mut AppState, failure: shell_network_setup::GoFailure) {
+    let (label, fallback) = failure.notice();
     let external = shell_network_setup::fail_go_handoff_with_notice(
         &mut state.frontend.multiplayer_setup,
         &mut state.frontend.network_setup_protocol,
@@ -528,17 +517,11 @@ pub(crate) fn fail_go_handoff_with_notice(state: &mut AppState, label: &str, fal
     }
 }
 
-/// One event of a WOL room's members, from the diagnostic captures.
-pub(crate) enum WolRoomEvent<'a> {
-    Joined(String),
-    Left { name: &'a str, operator: bool },
-    Ready { name: &'a str, value: i32 },
-    MapStatus { name: &'a str, status: u8 },
-}
-
 /// Apply one WOL room member event, then play its cues.
-pub(crate) fn wol_room_event(state: &mut AppState, event: WolRoomEvent<'_>) -> anyhow::Result<()> {
-    let route = state.frontend.chrome.shell_route();
+pub(crate) fn wol_room_event(
+    state: &mut AppState,
+    event: shell_network_setup::RoomMemberEvent<'_>,
+) -> anyhow::Result<()> {
     let session_mode = state.match_state.session_mode();
     let rules = crate::app::shell_rules::active_rules(
         state.frontend.chrome.rules_source(),
@@ -546,111 +529,31 @@ pub(crate) fn wol_room_event(state: &mut AppState, event: WolRoomEvent<'_>) -> a
         state.match_state.sim_runtime.rules(),
     );
     let mut sounds = UiSounds::default();
-    let result = match event {
-        WolRoomEvent::Joined(name) => shell_network_setup::user_joined(
-            &mut state.platform,
-            state.config.game_config(),
-            &state.renderer,
-            &mut state.shell_art,
-            route,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.frontend.skirmish_aux,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.frontend.multiplayer_setup,
-            &mut state.frontend.network_setup_protocol,
-            &mut state.frontend.wol,
-            &mut state.frontend.wol_art,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            state.match_state.lan_service.as_ref(),
-            &mut state.match_state.session,
-            session_mode,
-            rules,
-            &state.process_assets,
-            &state.strings,
-            &mut sounds,
-            name,
-        ),
-        WolRoomEvent::Left { name, operator } => shell_network_setup::user_left(
-            &mut state.platform,
-            state.config.game_config(),
-            &state.renderer,
-            &mut state.shell_art,
-            route,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.frontend.skirmish_aux,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.frontend.multiplayer_setup,
-            &mut state.frontend.network_setup_protocol,
-            &mut state.frontend.wol,
-            &mut state.frontend.wol_art,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            state.match_state.lan_service.as_ref(),
-            &mut state.match_state.session,
-            session_mode,
-            rules,
-            &state.process_assets,
-            &state.strings,
-            &mut sounds,
-            name,
-            operator,
-        ),
-        WolRoomEvent::Ready { name, value } => shell_network_setup::player_ready(
-            &mut state.platform,
-            state.config.game_config(),
-            &state.renderer,
-            &mut state.shell_art,
-            route,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.frontend.skirmish_aux,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.frontend.multiplayer_setup,
-            &mut state.frontend.network_setup_protocol,
-            &mut state.frontend.wol,
-            &mut state.frontend.wol_art,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            state.match_state.lan_service.as_ref(),
-            &mut state.match_state.session,
-            session_mode,
-            rules,
-            &state.process_assets,
-            &state.strings,
-            &mut sounds,
-            name,
-            value,
-        ),
-        WolRoomEvent::MapStatus { name, status } => shell_network_setup::map_status(
-            &mut state.platform,
-            state.config.game_config(),
-            &state.renderer,
-            &mut state.shell_art,
-            route,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.frontend.skirmish_aux,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.frontend.multiplayer_setup,
-            &mut state.frontend.network_setup_protocol,
-            &mut state.frontend.wol,
-            &mut state.frontend.wol_art,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.maps,
-            state.match_state.lan_service.as_ref(),
-            &mut state.match_state.session,
-            session_mode,
-            rules,
-            &state.process_assets,
-            &state.strings,
-            &mut sounds,
-            name,
-            status,
-        ),
-    };
+    let result = shell_network_setup::room_member_event(
+        &mut state.platform,
+        state.config.game_config(),
+        &state.renderer,
+        &mut state.shell_art,
+        state.frontend.chrome.shell_route(),
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.skirmish_aux,
+        &mut state.frontend.multiplayer_shell_runtime,
+        &mut state.frontend.multiplayer_setup,
+        &mut state.frontend.network_setup_protocol,
+        &mut state.frontend.wol,
+        &mut state.frontend.wol_art,
+        &mut state.dialogs,
+        &state.shell_layout,
+        &state.maps,
+        state.match_state.lan_service.as_ref(),
+        &mut state.match_state.session,
+        session_mode,
+        rules,
+        &state.process_assets,
+        &state.strings,
+        &mut sounds,
+        event,
+    );
     flush_sounds(state, sounds);
     result
 }
@@ -674,104 +577,32 @@ pub(crate) fn route(state: &mut AppState, input: SetupInput<'_>) -> SetupReply {
         return reply;
     };
     let frontend = &mut state.frontend;
-    let verify = shell_network_setup::verify(frontend.network_setup_protocol.as_ref()).is_some();
-    let page_open = crate::app::shell_wol::page::open(frontend.wol.as_ref());
-    let notice = multiplayer_setup::notice_active(frontend.multiplayer_setup.as_ref());
-    let cursor = state.match_state.input.cursor_px();
-    let mut sounds = UiSounds::default();
-    match input {
-        SetupInput::Wheel(lines) if lines == 0.0 || notice || verify || page_open => {
-            return reply;
+    let over = multiplayer_setup::over_room_input(
+        &state.platform,
+        &state.renderer,
+        &state.shell_layout,
+        &state.match_state.session,
+        state.match_state.session_mode(),
+        &state.match_state.sim_runtime,
+        &state.strings,
+        &mut frontend.wol,
+        &frontend.wol_account,
+        &mut frontend.wol_lobby_globals,
+        &mut frontend.network_setup_protocol,
+        frontend.multiplayer_setup.as_ref(),
+        &mut state.dialogs,
+        state.match_state.input.cursor_px(),
+        &input,
+    );
+    if let Some(over) = over {
+        flush_sounds(state, over.sounds);
+        if over.abort_start {
+            super::wol::route(state, WolCall::StartAborted);
         }
-        // Original scrollbar timers: one callback, no catch-up burst; no wheel
-        // or arrow-key path exists in the native ComboDropWin/list subclasses.
-        SetupInput::Poll if verify => {
-            reply.deadline =
-                shell_network_setup::verify_poll_scroll(&mut frontend.network_setup_protocol);
-            return reply;
-        }
-        // WOL Start Game Now's 0x130 has no key handling; the locked C2/C9
-        // under it takes none either.
-        SetupInput::Press(..) if verify => return reply,
-        SetupInput::Move | SetupInput::Button(..) if verify => {
-            let abort = shell_network_setup::verify_pointer(
-                &state.renderer.gpu,
-                frontend.wol.as_ref(),
-                &mut frontend.network_setup_protocol,
-                &state.shell_layout,
-                &state.match_state.session,
-                state.match_state.session_mode(),
-                cursor,
-                &mut sounds,
-                match input {
-                    SetupInput::Button(_, pressed) => Some(pressed),
-                    _ => None,
-                },
-            );
-            flush_sounds(state, sounds);
-            if abort {
-                super::wol::route(state, WolCall::StartAborted);
-            }
-            return reply;
-        }
-        // The page dialog 0xCF runs its own modal loop over C2/C9.
-        SetupInput::Press(code, text) if page_open => {
-            crate::app::shell_wol::page::key_press(
-                frontend.wol.as_mut(),
-                &frontend.wol_account,
-                &mut frontend.wol_lobby_globals,
-                &mut state.dialogs,
-                &state.platform,
-                &state.match_state.session,
-                &state.match_state.sim_runtime,
-                &state.strings,
-                &state.renderer,
-                code,
-                text,
-            );
-            return reply;
-        }
-        SetupInput::Move if page_open => {
-            crate::app::shell_wol::page::cursor_moved(
-                frontend.wol.as_mut(),
-                &mut state.dialogs,
-                &state.platform.window,
-                cursor,
-                &state.renderer,
-                &mut sounds,
-            );
-            flush_sounds(state, sounds);
-            return reply;
-        }
-        SetupInput::Button(_, pressed) if page_open => {
-            crate::app::shell_wol::page::mouse(
-                frontend.wol.as_mut(),
-                &frontend.wol_account,
-                &mut frontend.wol_lobby_globals,
-                &mut state.dialogs,
-                &state.platform.window,
-                cursor,
-                &state.match_state.session,
-                &state.match_state.sim_runtime,
-                &state.strings,
-                &state.renderer,
-                &mut sounds,
-                pressed,
-            );
-            flush_sounds(state, sounds);
-            return reply;
-        }
-        SetupInput::Poll if notice => return reply,
-        SetupInput::Press(code, _)
-            if multiplayer_setup::boxed_active(frontend.multiplayer_setup.as_ref())
-                && code
-                    .and_then(|code| crate::ui::shell::controller::gui_key(code, false))
-                    .is_none() =>
-        {
-            return reply;
-        }
-        _ => {}
+        reply.deadline = over.deadline;
+        return reply;
     }
+    let frontend = &mut state.frontend;
     let session_mode = state.match_state.session_mode();
     let rules = crate::app::shell_rules::active_rules(
         frontend.chrome.rules_source(),
