@@ -206,6 +206,84 @@ fn a_second_player_controlled_campaign_house_can_empty_its_garrison() {
 }
 
 #[test]
+fn a_second_player_controlled_campaign_house_can_deploy_its_own_units() {
+    use crate::app::input::context_order::{OrderModifier, self_click_command};
+    use crate::app::input::cursor::capability_cursor_for_hover;
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::{CursorFeedbackKind, HoverTargetKind};
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+
+    let Some(mut runtime) = retail_occupant_runtime(5608) else {
+        return;
+    };
+    let sim = &mut runtime.simulation;
+    let rules = &runtime.resources.rules;
+    let player = sim.session().current_house().unwrap();
+    let second = sim.interner().get("Russians").unwrap();
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    let mcv = sim
+        .spawn_object("AMCV", "Russians", 12, 12, 0, rules)
+        .unwrap();
+    let ggi = sim
+        .spawn_object("GGI", "Russians", 18, 12, 0, rules)
+        .unwrap();
+    let check = |sim: &crate::sim::world::Simulation,
+                 id: u64,
+                 expected: Command,
+                 allowed: bool|
+     -> HoverTargetKind {
+        let hover = hover_object_by_id(sim, id, sim.interner().resolve(player))
+            .and_then(|object| object.techno())
+            .unwrap();
+        let clicked = self_click_command(sim, rules, None, player, &[id], Some(&hover), false);
+        let cursor = capability_cursor_for_hover(
+            sim,
+            &[id],
+            Some(id),
+            &hover,
+            Some(rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        );
+        assert_eq!(cursor == CursorFeedbackKind::Deploy, allowed);
+        assert_eq!(clicked, allowed.then(|| expected.clone()));
+        let key = deploy_key_commands(sim, Some(rules), &[id], Some(player));
+        if allowed {
+            assert_eq!(key, [expected]);
+        } else {
+            assert!(key.is_empty());
+        }
+        hover.kind
+    };
+    let mcv_deploy = Command::DeployMcv { entity_id: mcv };
+    let ggi_deploy = Command::ToggleInfantryDeploy { entity_id: ggi };
+    check(sim, mcv, mcv_deploy.clone(), false);
+    check(sim, ggi, ggi_deploy.clone(), false);
+    sim.house_alliances_mut_for_test()
+        .entry("AMERICANS".into())
+        .or_default()
+        .insert("RUSSIANS".into());
+    check(sim, mcv, mcv_deploy.clone(), false);
+    check(sim, ggi, ggi_deploy.clone(), false);
+    sim.houses_mut_for_test()
+        .get_mut(&second)
+        .unwrap()
+        .set_player_control_for_test(true);
+    sim.session_mut_for_test().set_game_mode(Skirmish);
+    check(sim, mcv, mcv_deploy.clone(), false);
+    check(sim, ggi, ggi_deploy.clone(), false);
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    assert_eq!(
+        check(sim, mcv, mcv_deploy, true),
+        HoverTargetKind::FriendlyUnit
+    );
+    check(sim, ggi, ggi_deploy, true);
+}
+
+#[test]
 fn a_second_player_controlled_campaign_house_can_empty_its_loaded_transport() {
     use crate::app::input::context_order::{OrderModifier, self_click_command};
     use crate::app::input::cursor::capability_cursor_for_hover;
