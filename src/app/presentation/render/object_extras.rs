@@ -4,7 +4,7 @@ use super::draw_plan_lowering::{
     ExtrasDrawOp, FrameHealthBar, FrameHealthBatch, ObjectExtrasRun, ObjectLayerPass, StatusBatch,
 };
 use crate::app::presentation::sidebar_render::begin_main_load_pass;
-use crate::app::presentation::ui_overlays::StatusTextRun;
+use crate::app::presentation::ui_overlays::{OVERLAY_EXACT_ZOOM_MIN, StatusTextRun};
 use crate::render::batch::{BatchRenderer, BatchTexture, CameraUniform, SpriteInstance};
 use crate::render::selection_overlay::SelectionOverlay;
 use crate::render::tactical_draw_plan::RenderZPolicy;
@@ -30,6 +30,8 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2
     }
     for run in &mut layer.extras_runs {
         let ObjectExtrasRun::Status {
+            solid_backgrounds,
+            solid_fills,
             background,
             shield_background,
             fills,
@@ -38,31 +40,46 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2
         else {
             continue;
         };
-        if background.is_none() && shield_background.is_none() && fills.start == fills.end {
+        if solid_backgrounds.start == solid_backgrounds.end
+            && solid_fills.start == solid_fills.end
+            && background.is_none()
+            && shield_background.is_none()
+            && fills.start == fills.end
+        {
             continue;
         }
         let health = FrameHealthBar {
+            solid_backgrounds: std::mem::replace(
+                solid_backgrounds,
+                solid_backgrounds.start..solid_backgrounds.start,
+            ),
+            solid_fills: std::mem::replace(solid_fills, solid_fills.start..solid_fills.start),
             background: background.take(),
             shield_background: shield_background.take(),
             fills: std::mem::replace(fills, fills.start..fills.start),
         };
-        let first = health
-            .background
+        let first = (!health.solid_backgrounds.is_empty())
+            .then_some(health.solid_backgrounds.start)
+            .or_else(|| (!health.solid_fills.is_empty()).then_some(health.solid_fills.start))
+            .or(health.background)
             .or(health.shield_background)
             .unwrap_or(health.fills.start);
         let origin = layer.extras_instances[first as usize].position;
         let frame_origin: [f32; 2] =
             std::array::from_fn(|axis| ((origin[axis] - camera[axis]) * zoom + 0.5).floor());
+        let clamp_min_px = zoom < OVERLAY_EXACT_ZOOM_MIN;
         for index in health
-            .background
-            .into_iter()
+            .solid_backgrounds
+            .clone()
+            .chain(health.solid_fills.clone())
+            .chain(health.background)
             .chain(health.shield_background)
             .chain(health.fills.clone())
         {
             let instance = &mut layer.extras_instances[index as usize];
             // The producer keeps mobile pips at their pixels times a whole
-            // step and zoomed-out building health at its pixels; other
-            // building rows retain world dimensions.
+            // step above 100% and emits proportional solid bars below 100%;
+            // other building rows retain world dimensions.
             // Snap on the FINAL lattice, never on the native world target.
             // Quantize one common origin and the integer local offsets:
             // independently rounding large world coordinates at a half-pixel
@@ -70,7 +87,9 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2
             for axis in 0..2 {
                 let offset = ((instance.position[axis] - origin[axis]) * zoom).round();
                 instance.position[axis] = camera[axis] + (frame_origin[axis] + offset) / zoom;
-                instance.size[axis] = (instance.size[axis] * zoom).round() / zoom;
+                let px = (instance.size[axis] * zoom).round();
+                let px = if clamp_min_px { px.max(1.0) } else { px };
+                instance.size[axis] = px / zoom;
             }
         }
         layer.frame_health.push(health);
@@ -242,6 +261,33 @@ pub(super) fn prepare_status_batches(
         }
         tile_grid.clear_dirty();
         for members in waves {
+            let solid_bg_start = compacted.len() as u32;
+            for &idx in &members {
+                let health = &mut layer.frame_health[idx];
+                if !health.solid_backgrounds.is_empty() {
+                    let new_start = compacted.len() as u32;
+                    compacted.extend_from_slice(
+                        &old[health.solid_backgrounds.start as usize
+                            ..health.solid_backgrounds.end as usize],
+                    );
+                    let new_end = compacted.len() as u32;
+                    health.solid_backgrounds = new_start..new_end;
+                }
+            }
+            let solid_bg_end = compacted.len() as u32;
+            let solid_fill_start = compacted.len() as u32;
+            for &idx in &members {
+                let health = &mut layer.frame_health[idx];
+                if !health.solid_fills.is_empty() {
+                    let new_start = compacted.len() as u32;
+                    compacted.extend_from_slice(
+                        &old[health.solid_fills.start as usize..health.solid_fills.end as usize],
+                    );
+                    let new_end = compacted.len() as u32;
+                    health.solid_fills = new_start..new_end;
+                }
+            }
+            let solid_fill_end = compacted.len() as u32;
             let bg_start = compacted.len() as u32;
             for &idx in &members {
                 let health = &mut layer.frame_health[idx];
@@ -270,8 +316,14 @@ pub(super) fn prepare_status_batches(
                 }
             }
             let fills_end = compacted.len() as u32;
-            if bg_start != bg_end || fills_start != fills_end {
+            if solid_bg_start != solid_bg_end
+                || solid_fill_start != solid_fill_end
+                || bg_start != bg_end
+                || fills_start != fills_end
+            {
                 layer.frame_health_batches.push(FrameHealthBatch {
+                    solid_backgrounds: solid_bg_start..solid_bg_end,
+                    solid_fills: solid_fill_start..solid_fill_end,
                     backgrounds: bg_start..bg_end,
                     fills: fills_start..fills_end,
                 });
@@ -303,6 +355,8 @@ fn is_plain_batchable_status(run: &ObjectExtrasRun, instances: &[SpriteInstance]
         power_off: None,
         rank_insignia: None,
         self_heal,
+        solid_backgrounds,
+        solid_fills,
         group_rectangles,
         group_text,
         health_text_rectangles,
@@ -319,7 +373,9 @@ fn is_plain_batchable_status(run: &ObjectExtrasRun, instances: &[SpriteInstance]
     if self_heal.is_some_and(|idx| instances[idx as usize].draw_state.native_selector_bits() != 0) {
         return false;
     }
-    group_rectangles.is_empty()
+    solid_backgrounds.is_empty()
+        && solid_fills.is_empty()
+        && group_rectangles.is_empty()
         && group_text.is_empty()
         && health_text_rectangles.is_empty()
         && health_text_text.is_empty()
@@ -361,6 +417,8 @@ fn remap_status_run(
         rank,
         background,
         shield_background,
+        solid_backgrounds,
+        solid_fills,
         fills,
         scale,
         self_heal,
@@ -383,6 +441,8 @@ fn remap_status_run(
     remap_opt(rank, old, out);
     remap_opt(background, old, out);
     remap_opt(shield_background, old, out);
+    remap_range(solid_backgrounds, old, out);
+    remap_range(solid_fills, old, out);
     remap_range(fills, old, out);
     remap_range(scale, old, out);
     remap_opt(self_heal, old, out);
@@ -487,6 +547,8 @@ fn frame_health_screen_rect(
     [health.background, health.shield_background]
         .into_iter()
         .flatten()
+        .chain(health.solid_backgrounds.clone())
+        .chain(health.solid_fills.clone())
         .chain(health.fills.clone())
         .filter_map(|idx| sprite_padded_screen_rect(&instances[idx as usize], camera, screen, 1.0))
         .reduce(union_rect)
@@ -548,6 +610,24 @@ pub(super) fn draw_frame_health<'a>(
     };
     if !layer.frame_health_batches.is_empty() {
         for wave in &layer.frame_health_batches {
+            if !wave.solid_backgrounds.is_empty() {
+                batch.draw_frame_passthrough_range(
+                    pass,
+                    overlay.white_texture(),
+                    buffer,
+                    cameras[0],
+                    wave.solid_backgrounds.clone(),
+                );
+            }
+            if !wave.solid_fills.is_empty() {
+                batch.draw_frame_passthrough_range(
+                    pass,
+                    overlay.white_texture(),
+                    buffer,
+                    cameras[1],
+                    wave.solid_fills.clone(),
+                );
+            }
             if !wave.backgrounds.is_empty()
                 && let Some(shape) = overlay.pipbrd()
             {
@@ -579,6 +659,8 @@ pub(super) fn draw_frame_health<'a>(
             batch,
             overlay,
             buffer,
+            health.solid_backgrounds.clone(),
+            health.solid_fills.clone(),
             [health.background, health.shield_background],
             health.fills.clone(),
             cameras,
@@ -924,6 +1006,8 @@ pub(super) fn status_footprint(
         rank,
         background,
         shield_background,
+        solid_backgrounds,
+        solid_fills,
         fills,
         scale,
         self_heal,
@@ -981,6 +1065,8 @@ pub(super) fn status_footprint(
         }
     }
     for range in [
+        solid_backgrounds,
+        solid_fills,
         fills,
         scale,
         group_rectangles,
@@ -1023,6 +1109,8 @@ fn status_instances<'a>(
         rank,
         background,
         shield_background,
+        solid_backgrounds,
+        solid_fills,
         fills,
         scale,
         self_heal,
@@ -1078,6 +1166,8 @@ fn status_instances<'a>(
         }
     }
     for range in [
+        solid_backgrounds,
+        solid_fills,
         fills,
         scale,
         group_rectangles,
@@ -1111,6 +1201,8 @@ fn draw_status_prefix<'a>(
         rank_insignia,
         background,
         shield_background,
+        solid_backgrounds,
+        solid_fills,
         fills,
         scale,
         health_text_rectangles,
@@ -1176,6 +1268,8 @@ fn draw_status_prefix<'a>(
         batch,
         overlay,
         buffer,
+        solid_backgrounds.clone(),
+        solid_fills.clone(),
         [*background, *shield_background],
         fills.clone(),
         [batch.camera_bind_group(), batch.surface_camera_bind_group()],
@@ -1202,6 +1296,8 @@ fn draw_health_bar<'a>(
     batch: &'a BatchRenderer,
     overlay: &'a SelectionOverlay,
     buffer: &'a wgpu::Buffer,
+    solid_backgrounds: std::ops::Range<u32>,
+    solid_fills: std::ops::Range<u32>,
     backgrounds: [Option<u32>; 2],
     fills: std::ops::Range<u32>,
     cameras: [&'a wgpu::BindGroup; 2],
@@ -1224,6 +1320,12 @@ fn draw_health_bar<'a>(
             );
         }
     };
+    if !solid_backgrounds.is_empty() {
+        draw(&mut *pass, overlay.white_texture(), cameras[0], solid_backgrounds);
+    }
+    if !solid_fills.is_empty() {
+        draw(&mut *pass, overlay.white_texture(), cameras[1], solid_fills);
+    }
     if let Some(shape) = overlay.pipbrd() {
         // Both health and Phobos shield borders are PIPBRD/E00. Their UVs
         // belong to this texture, independently of the following PIPS fills.
@@ -1392,6 +1494,8 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         rank_insignia: first_insignia,
         background: None,
         shield_background: None,
+        solid_backgrounds,
+        solid_fills,
         fills,
         scale,
         self_heal: None,
@@ -1407,7 +1511,9 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
     else {
         return start + 1;
     };
-    if !fills.is_empty()
+    if solid_backgrounds.start != solid_backgrounds.end
+        || solid_fills.start != solid_fills.end
+        || !fills.is_empty()
         || !scale.is_empty()
         || !group_rectangles.is_empty()
         || !group_text.is_empty()
@@ -1431,6 +1537,8 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         rank_insignia,
         background: None,
         shield_background: None,
+        solid_backgrounds,
+        solid_fills,
         fills,
         scale,
         self_heal: None,
@@ -1444,7 +1552,9 @@ fn rank_run_end(runs: &[ObjectExtrasRun], start: usize) -> usize {
         digital_shapes,
     }) = runs.get(end)
     {
-        if !fills.is_empty()
+        if solid_backgrounds.start != solid_backgrounds.end
+            || solid_fills.start != solid_fills.end
+            || !fills.is_empty()
             || !scale.is_empty()
             || !group_rectangles.is_empty()
             || !group_text.is_empty()

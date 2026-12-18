@@ -1026,9 +1026,21 @@ pub(crate) fn status_text_instances(
     font: &BitFont,
     text: &str,
     origin: [f32; 2],
+    rect: [i32; 4],
+    camera: [f32; 2],
+    tint: [f32; 3],
+) -> StatusTextOverlayInstances {
+    status_text_instances_scaled(font, text, origin, rect, camera, tint, 1.0)
+}
+
+fn status_text_instances_scaled(
+    font: &BitFont,
+    text: &str,
+    origin: [f32; 2],
     [rect_x, rect_y, rect_width, rect_height]: [i32; 4],
     camera: [f32; 2],
     tint: [f32; 3],
+    text_scale: f32,
 ) -> StatusTextOverlayInstances {
     let mut label = StatusTextOverlayInstances::default();
     if rect_width > 0 && rect_height > 0 {
@@ -1071,8 +1083,42 @@ pub(crate) fn status_text_instances(
                 }),
         );
     }
-    label.text = font.build_text(text, origin[0], origin[1], 1.0, 0.0, tint, [0.0, 0.0]);
+    label.text = font.build_text(
+        text,
+        origin[0],
+        origin[1],
+        text_scale,
+        0.0,
+        tint,
+        [0.0, 0.0],
+    );
     label
+}
+
+/// Measure a centered building status label rect and its text pad for `zoom`.
+/// At or above [`OVERLAY_EXACT_ZOOM_MIN`] this matches `BitFont::compute_text_rect`.
+fn building_label_rect(
+    font: &BitFont,
+    text: &str,
+    anchor: [i32; 2],
+    text_scale: f32,
+) -> ([i32; 4], [i32; 2]) {
+    if text_scale >= OVERLAY_EXACT_ZOOM_MIN {
+        return (font.compute_text_rect(text, anchor, 0x149, [4, 2]), [4, 2]);
+    }
+    let pad_x = (4.0 * text_scale).round().max(1.0) as i32;
+    let pad_y = (2.0 * text_scale).round().max(1.0) as i32;
+    let width = (font.text_width(text) as f32 * text_scale).round().max(1.0) as i32;
+    let height = (font.cell_height() as f32 * text_scale).round().max(1.0) as i32;
+    (
+        [
+            anchor[0].wrapping_sub(width / 2).wrapping_sub(pad_x),
+            anchor[1].wrapping_sub(pad_y),
+            width.wrapping_add(pad_x.wrapping_mul(2)),
+            height.wrapping_add(pad_y.wrapping_mul(2)),
+        ],
+        [pad_x, pad_y],
+    )
 }
 
 /// Emit the selected/hovered unit's control-group digit with the shared GAME.FNT
@@ -1375,10 +1421,18 @@ pub(crate) fn build_building_status_render_instances(
             continue;
         }
         let tint = status_text_tint(sim, entity, house_color_map, house_color_ramps);
+        let text_scale = zoomed_out_text_scale(zoom);
         // The lines sit under DrawExtraInfo's place, so a selected building
         // shows both, and a building providing several Supers stacks one line
-        // per Super, in its type's own order.
-        let line_height = (font.cell_height() as f32 * zoom).round() as i32;
+        // per Super, in its type's own order. Below 100%, step by at least the
+        // scaled box height plus 1 px so stacked lines never overlap vertically.
+        let line_height = if text_scale >= OVERLAY_EXACT_ZOOM_MIN {
+            (font.cell_height() as f32 * zoom).round() as i32
+        } else {
+            let scaled_box_h = (font.cell_height() as f32 * text_scale).round().max(1.0) as i32
+                + (2.0 * text_scale).round().max(1.0) as i32 * 2;
+            (scaled_box_h + 1).max((font.cell_height() as f32 * zoom).round() as i32)
+        };
         if let Some(shift) = super_shift {
             for (row, line) in lines.iter().enumerate() {
                 let name = super_line_name(sim, rules, csf, line.super_id);
@@ -1399,7 +1453,7 @@ pub(crate) fn build_building_status_render_instances(
                     ],
                     shift,
                 );
-                let measure = font.compute_text_rect(&text, anchor, 0x149, [4, 2]);
+                let (measure, [pad_x, pad_y]) = building_label_rect(font, &text, anchor, text_scale);
                 // The backing keeps its whole measured rect: the pass's scissor
                 // already bounds it, so nothing is drawn outside the view, and a
                 // clip that shrank to nothing is exactly what would drop a label
@@ -1408,11 +1462,11 @@ pub(crate) fn build_building_status_render_instances(
                     continue;
                 }
                 let origin = [
-                    measure[0].wrapping_add(4) as f32 + camera[0],
-                    measure[1].wrapping_add(2) as f32 + camera[1],
+                    measure[0].wrapping_add(pad_x) as f32 + camera[0],
+                    measure[1].wrapping_add(pad_y) as f32 + camera[1],
                 ];
-                labels.push(status_text_instances(
-                    font, &text, origin, measure, camera, tint,
+                labels.push(status_text_instances_scaled(
+                    font, &text, origin, measure, camera, tint, text_scale,
                 ));
             }
         }
@@ -1428,16 +1482,16 @@ pub(crate) fn build_building_status_render_instances(
                     ],
                     shift,
                 );
-                let measure = font.compute_text_rect(text, anchor, 0x149, [4, 2]);
+                let (measure, [pad_x, pad_y]) = building_label_rect(font, text, anchor, text_scale);
                 if !rect_overlaps(measure, tactical_clip) {
                     continue;
                 }
                 let origin = [
-                    measure[0].wrapping_add(4) as f32 + camera[0],
-                    measure[1].wrapping_add(2) as f32 + camera[1],
+                    measure[0].wrapping_add(pad_x) as f32 + camera[0],
+                    measure[1].wrapping_add(pad_y) as f32 + camera[1],
                 ];
-                labels.push(status_text_instances(
-                    font, text, origin, measure, camera, tint,
+                labels.push(status_text_instances_scaled(
+                    font, text, origin, measure, camera, tint, text_scale,
                 ));
             }
         }
@@ -1483,21 +1537,21 @@ pub(crate) fn build_building_status_render_instances(
                 ))],
             )),
         };
-        let measure = font.compute_text_rect(
+        let (measure, [pad_x, pad_y]) = building_label_rect(
+            font,
             &text,
             health_templates::shifted_px(anchor, shift),
-            0x149,
-            [4, 2],
+            text_scale,
         );
         let clipped = crate::util::rect::clip_rect(measure, tactical_clip);
         //70AB0A/70AC60 and4A5EF9 share the whole-string center. Unlike
         //group, these labels do not expand the clipped backing one pixel left.
         let origin = [
-            measure[0].wrapping_add(4) as f32 + camera[0],
-            measure[1].wrapping_add(2) as f32 + camera[1],
+            measure[0].wrapping_add(pad_x) as f32 + camera[0],
+            measure[1].wrapping_add(pad_y) as f32 + camera[1],
         ];
-        labels.push(status_text_instances(
-            font, &text, origin, clipped, camera, tint,
+        labels.push(status_text_instances_scaled(
+            font, &text, origin, clipped, camera, tint, text_scale,
         ));
     }
     labels
@@ -1862,6 +1916,12 @@ pub(crate) struct TechnoExtras {
     pub background: Option<SpriteInstance>,
     /// Phobos mobile shield PIPBRD/E00, before the shield and health fills.
     pub shield_background: Option<SpriteInstance>,
+    /// Compact proportional solid-bar backing quads emitted below 100% zoom,
+    /// drawn with the white texture through the A-gated camera.
+    pub solid_backgrounds: Vec<SpriteInstance>,
+    /// Compact proportional solid-bar fill/track quads emitted below 100% zoom,
+    /// drawn with the white texture through the neutral-A camera.
+    pub solid_fills: Vec<SpriteInstance>,
     /// Plain600 PIPS commands: shield, health, then any garrison occupants.
     pub fills: Vec<SpriteInstance>,
     /// Plain600 PIPS2 scale commands, after this parent's health.
@@ -1902,6 +1962,8 @@ impl TechnoExtras {
             .chain(&mut self.rank)
             .chain(&mut self.background)
             .chain(&mut self.shield_background)
+            .chain(&mut self.solid_backgrounds)
+            .chain(&mut self.solid_fills)
             .chain(&mut self.fills)
             .chain(&mut self.scale)
             .chain(&mut self.self_heal)
@@ -1935,6 +1997,8 @@ impl TechnoExtras {
         if hidden & hide::HEALTH_BARS != 0 {
             self.background = None;
             self.shield_background = None;
+            self.solid_backgrounds.clear();
+            self.solid_fills.clear();
             self.fills.clear();
             self.health_text = StatusTextOverlayInstances::default();
             self.health_text_shapes = None;
@@ -1964,6 +2028,9 @@ impl TechnoExtras {
             .shield_background
             .take()
             .filter(|pip| viewport.contains(pip));
+        self.solid_backgrounds
+            .retain(|pip| viewport.contains(pip));
+        self.solid_fills.retain(|pip| viewport.contains(pip));
         self.fills.retain(|pip| viewport.contains(pip));
         self.scale.retain(|pip| viewport.contains(pip));
         self.self_heal = self.self_heal.take().filter(|pip| viewport.contains(pip));
@@ -2002,6 +2069,337 @@ fn keep_health_strip_screen_size(strip: &mut TechnoExtras, anchor: (f32, f32), z
         anchor,
         zoom,
     );
+}
+
+/// Below this wheel zoom, battlefield overlays switch to compact proportional
+/// layouts; at or above it they stay pixel-exact with 100%+.
+pub(crate) const OVERLAY_EXACT_ZOOM_MIN: f32 = 1.0 - 1e-4;
+
+fn is_zoomed_out(zoom: f32) -> bool {
+    zoom.is_finite() && zoom > 0.0 && zoom < OVERLAY_EXACT_ZOOM_MIN
+}
+
+fn sanitize_zoom_out(zoom: f32) -> f32 {
+    if zoom.is_finite() && zoom > 0.0 {
+        zoom.min(1.0)
+    } else {
+        1.0
+    }
+}
+
+/// Scale factor for zoomed-out floating text overlays. Returns `1.0` at or
+/// above [`OVERLAY_EXACT_ZOOM_MIN`]; below it shrinks proportionally with zoom
+/// down to a legible floor.
+pub(crate) fn zoomed_out_text_scale(zoom: f32) -> f32 {
+    if !zoom.is_finite() || zoom >= OVERLAY_EXACT_ZOOM_MIN {
+        1.0
+    } else {
+        zoom.clamp(0.5, 1.0)
+    }
+}
+
+const SOLID_BAR_DARK: [f32; 3] = [0.04, 0.04, 0.04];
+const SOLID_BAR_EMPTY: [f32; 3] = [0.22, 0.22, 0.22];
+const SOLID_GREEN_FALLBACK: [f32; 3] = [0.0, 0.85, 0.0];
+const SOLID_YELLOW_FALLBACK: [f32; 3] = [0.95, 0.85, 0.0];
+const SOLID_RED_FALLBACK: [f32; 3] = [0.95, 0.15, 0.0];
+const SOLID_SHIELD_FALLBACK: [f32; 3] = [0.25, 0.65, 1.0];
+
+fn solid_quad(position: [f32; 2], size: [f32; 2], tint: [f32; 3]) -> SpriteInstance {
+    SpriteInstance {
+        position,
+        size,
+        uv_origin: [0.0, 0.0],
+        uv_size: [1.0, 1.0],
+        tint,
+        alpha: 1.0,
+        ..Default::default()
+    }
+}
+
+fn zoomed_out_band_color(
+    overlay: &crate::render::selection_overlay::SelectionOverlay,
+    building: bool,
+    band: HealthBand,
+) -> [f32; 3] {
+    let (frame, fallback) = match (building, band) {
+        (true, HealthBand::Green) => (1, SOLID_GREEN_FALLBACK),
+        (true, HealthBand::Yellow) => (2, SOLID_YELLOW_FALLBACK),
+        (true, HealthBand::Red) => (4, SOLID_RED_FALLBACK),
+        (false, band) => {
+            let base = if crate::util::ra2_launch::enabled() {
+                15
+            } else {
+                16
+            };
+            match band {
+                HealthBand::Green => (base, SOLID_GREEN_FALLBACK),
+                HealthBand::Yellow => (base + 1, SOLID_YELLOW_FALLBACK),
+                HealthBand::Red => (base + 2, SOLID_RED_FALLBACK),
+            }
+        }
+    };
+    overlay.pip_color(frame, fallback)
+}
+
+/// Outer `(width, height)` in frame pixels for a zoomed-out solid unit bar.
+pub(crate) fn zoomed_out_unit_bar_size(infantry: bool, zoom: f32) -> (f32, f32) {
+    let z = sanitize_zoom_out(zoom);
+    let (base_w, min_w) = if infantry { (18.0, 4.0) } else { (36.0, 6.0) };
+    let width = (base_w * z).round().max(min_w);
+    let height = (4.0 * z).round().max(2.0);
+    (width, height)
+}
+
+fn zoomed_out_unit_bar_fill(
+    strip: &mut TechnoExtras,
+    left: f32,
+    top: f32,
+    outer_w: f32,
+    outer_h: f32,
+    inv: f32,
+    draw_backing: bool,
+    ratio: f64,
+    force_min_one: bool,
+    fill_color: [f32; 3],
+    empty_color: [f32; 3],
+) {
+    let (pad_x, pad_top, inner_h) = if draw_backing && outer_h >= 3.0 {
+        (1.0, 1.0, outer_h - 2.0)
+    } else {
+        (0.0, 0.0, (outer_h - 1.0).max(1.0))
+    };
+    let inner_w = (outer_w - 2.0 * pad_x).max(1.0);
+    if draw_backing {
+        strip
+            .solid_backgrounds
+            .push(solid_quad([left, top], [outer_w * inv, outer_h * inv], SOLID_BAR_DARK));
+    } else {
+        strip.solid_backgrounds.push(solid_quad(
+            [left, top + inner_h * inv],
+            [outer_w * inv, inv],
+            SOLID_BAR_DARK,
+        ));
+    }
+    let filled_w = if force_min_one || ratio > 0.0 {
+        ((ratio * f64::from(inner_w)).round() as f32).clamp(1.0, inner_w)
+    } else {
+        0.0
+    };
+    let inner_left = left + pad_x * inv;
+    let inner_top = top + pad_top * inv;
+    if filled_w > 0.0 {
+        strip.solid_fills.push(solid_quad(
+            [inner_left, inner_top],
+            [filled_w * inv, inner_h * inv],
+            fill_color,
+        ));
+    }
+    let empty_w = inner_w - filled_w;
+    if empty_w > 0.0 {
+        strip.solid_fills.push(solid_quad(
+            [inner_left + filled_w * inv, inner_top],
+            [empty_w * inv, inner_h * inv],
+            empty_color,
+        ));
+    }
+}
+
+fn emit_zoomed_out_unit_bars(
+    entity: &ObjectRecord,
+    rules: &RuleSet,
+    object: &crate::rules::object_type::ObjectType,
+    overlay: &crate::render::selection_overlay::SelectionOverlay,
+    class: HealthClass,
+    infantry: bool,
+    num_pips: u32,
+    anchor: (f32, f32),
+    draw_background: bool,
+    hide_pips: bool,
+    band: HealthBand,
+    zoom: f32,
+    strip: &mut TechnoExtras,
+) {
+    let z = sanitize_zoom_out(zoom);
+    let inv = 1.0 / z;
+    let (outer_w, outer_h) = zoomed_out_unit_bar_size(infantry, z);
+    let mut center = None;
+    health_templates::bar(class, false, Some((band, 1, num_pips as i32)), anchor, |pip| {
+        center = Some((
+            pip.point.0 + health_templates::unit_row_half_width(num_pips),
+            pip.point.1,
+        ));
+    });
+    let fallback_center = if infantry {
+        (anchor.0 + 2.0, anchor.1 - 24.0)
+    } else {
+        (anchor.0 + 1.0, anchor.1 - 25.0)
+    };
+    let (mx, my) = center.unwrap_or(fallback_center);
+    let left = mx - (outer_w / 2.0).floor() * inv;
+    let top = my - (outer_h / 2.0).floor() * inv;
+    // Stack the shield bar directly above the health bar with zero overlap.
+    // Match classic visibility: unselected inactive/empty shields draw nothing.
+    if let Some((shield, ty)) = entity.shield(rules)
+        && shield.shows_bar
+        && !(shield.hp <= 0 && ty.pips_hide_if_no_strength())
+    {
+        let globals = rules.shield_globals();
+        let strength = ty.strength();
+        let has_shield = shield.active && strength != 0 && shield.hp > 0;
+        if entity.selected || has_shield {
+            let ratio = if has_shield {
+                (f64::from(shield.hp) / f64::from(strength)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let frame = shield_pip_frame(false, shield.hp, ty, globals);
+            let shield_color = overlay.pip_color(frame, SOLID_SHIELD_FALLBACK);
+            zoomed_out_unit_bar_fill(
+                strip,
+                left,
+                top - outer_h * inv,
+                outer_w,
+                outer_h,
+                inv,
+                entity.selected,
+                ratio,
+                has_shield,
+                shield_color,
+                SOLID_BAR_EMPTY,
+            );
+        }
+    }
+    if hide_pips {
+        if draw_background {
+            strip
+                .solid_backgrounds
+                .push(solid_quad([left, top], [outer_w * inv, outer_h * inv], SOLID_BAR_DARK));
+        }
+    } else {
+        let ratio = if object.strength != 0 {
+            (f64::from(entity.health.current()) / f64::from(object.strength)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let fill_color = zoomed_out_band_color(overlay, false, band);
+        zoomed_out_unit_bar_fill(
+            strip,
+            left,
+            top,
+            outer_w,
+            outer_h,
+            inv,
+            draw_background,
+            ratio,
+            true,
+            fill_color,
+            SOLID_BAR_EMPTY,
+        );
+    }
+}
+
+fn emit_zoomed_out_diagonal_bar(
+    strip: &mut TechnoExtras,
+    start: (f32, f32),
+    steps: i32,
+    filled: i32,
+    fill_h: f32,
+    inv: f32,
+    fill_color: [f32; 3],
+    empty_color: [f32; 3],
+) {
+    let seg_w = 2.0 * inv;
+    let rail_h = (fill_h + 1.0) * inv;
+    let fill_h_w = fill_h * inv;
+    for i in 0..steps {
+        let x = start.0 - 2.0 * i as f32 * inv;
+        let y = start.1 + i as f32 * inv;
+        strip
+            .solid_backgrounds
+            .push(solid_quad([x, y], [seg_w, rail_h], SOLID_BAR_DARK));
+        let color = if i < filled { fill_color } else { empty_color };
+        strip
+            .solid_fills
+            .push(solid_quad([x, y], [seg_w, fill_h_w], color));
+    }
+}
+
+fn emit_zoomed_out_building_bars(
+    entity: &ObjectRecord,
+    rules: &RuleSet,
+    object: &crate::rules::object_type::ObjectType,
+    overlay: &crate::render::selection_overlay::SelectionOverlay,
+    start: (f32, f32),
+    num_pips: i32,
+    band: HealthBand,
+    zoom: f32,
+    strip: &mut TechnoExtras,
+) {
+    let z = sanitize_zoom_out(zoom);
+    let inv = 1.0 / z;
+    let steps = ((num_pips as f32 * z * 2.0).round() as i32).max(3);
+    let fill_h = if z >= 0.4 { 2.0 } else { 1.0 };
+    let empty_default = SOLID_BAR_EMPTY;
+    // Shield bar sits cleanly parallel above the health bar along the roof edge.
+    if let Some((shield, ty)) = entity.shield(rules)
+        && shield.shows_bar
+        && !(shield.hp <= 0 && ty.pips_hide_if_no_strength())
+    {
+        let globals = rules.shield_globals();
+        let strength = ty.strength();
+        let filled = if shield.active && strength != 0 {
+            ((f64::from(shield.hp) / f64::from(strength) * f64::from(steps)).round() as i32)
+                .clamp(1, steps)
+        } else {
+            0
+        };
+        let frame = shield_pip_frame(true, shield.hp, ty, globals);
+        let shield_color = overlay.pip_color(frame, SOLID_SHIELD_FALLBACK);
+        let empty_frame = ty
+            .pips_building_empty()
+            .or_else(|| globals.pips_building_empty())
+            .unwrap_or(0);
+        let empty_color = if empty_frame == 0 {
+            empty_default
+        } else {
+            overlay.pip_color(
+                usize::try_from(empty_frame.max(0)).unwrap_or(0),
+                empty_default,
+            )
+        };
+        emit_zoomed_out_diagonal_bar(
+            strip,
+            (start.0, start.1 - (fill_h + 1.0) * inv),
+            steps,
+            filled,
+            fill_h,
+            inv,
+            shield_color,
+            empty_color,
+        );
+    }
+    if !object.health_bar_hide_pips() {
+        let filled = {
+            use crate::util::native_x87::MaskedX87Chop53 as X87;
+            X87::ftol_i32_low_masked(X87::mul(
+                entity.health.ratio(object.strength),
+                X87::load_i32(steps),
+            ))
+            .clamp(1, steps)
+        };
+        let fill_color = zoomed_out_band_color(overlay, true, band);
+        emit_zoomed_out_diagonal_bar(
+            strip,
+            start,
+            steps,
+            filled,
+            fill_h,
+            inv,
+            fill_color,
+            empty_default,
+        );
+    }
 }
 
 /// The part of the wheel zoom a unit's health strip keeps its pixels
@@ -2854,30 +3252,9 @@ pub(crate) fn techno_extras_for_parent(
             return strip;
         }
         // Wheel zoom is a presentation extension, not native6F64A0 behavior.
-        // Below 1:1, shorten the row instead of downsampling the PIPS artwork:
-        // its one-pixel outline would otherwise disappear or join its neighbors.
-        // The first pip still follows the roof's world anchor. Each displayed
-        // pip represents an equal share of HP, through the existing ratio owner.
-        let pip_zoom = viewport.zoom.clamp(f32::MIN_POSITIVE, 1.0);
-        let num_pips = if pip_zoom < 1.0 {
-            (((num_pips - 1) as f32 * pip_zoom).floor() as i32) + 1
-        } else {
-            num_pips
-        };
-        // Phobos `TechnoClass_DrawHealthBar_Buildings 0x6F65D1` ->
-        // `DrawShieldBar_Building(length, bound)`, before the native health
-        // fill. The building bracket is the Top anchor minus (6,3).
-        {
-            let top = geometry.first_pip(sx, sy);
-            let bracket = (top.0 - 6.0, top.1 - 3.0);
-            shield_bar_instances(
-                entity, rules, shape, overlay, num_pips, bracket, 0.0, &mut strip,
-            );
-        }
-        let filled = filled_count(object.strength, num_pips);
-        //6F660A/661F use the existing health-category predicates; zero HP
-        // does not satisfy IsRed. Raw frame selection is green1/yellow2/red4,
-        // the built-in building templates' (`health_templates`).
+        // At or above 100%, retain exact PIPS artwork. Below 100%, emit crisp
+        // proportional solid diagonal bars so zoomed-out buildings stay legible
+        // instead of swelling into overlapping full-thickness diamond pips.
         let band = match crate::sim::combat::health_category(
             entity.health.current(),
             object.strength,
@@ -2889,25 +3266,47 @@ pub(crate) fn techno_extras_for_parent(
             _ => HealthBand::Green,
         };
         let start = geometry.first_pip(sx, sy);
-        strip.fills.reserve(num_pips as usize);
-        //6F6658..6774: filled first, then empty frame0, walking [-4,+2].
-        // Building PIPS600 bypasses A and Z; the replay owner preserves both
-        // original first-Extras and late-Extras positions around the body.
-        if !object.health_bar_hide_pips() {
-            health_templates::bar(
-                HealthClass::Building,
-                false,
-                Some((band, filled, num_pips)),
+        if is_zoomed_out(viewport.zoom) {
+            emit_zoomed_out_building_bars(
+                entity,
+                rules,
+                object,
+                overlay,
                 start,
-                |pip| {
-                    strip
-                        .fills
-                        .extend(instance(shape, pip.frame, pip.point, 0.0006))
-                },
+                num_pips,
+                band,
+                viewport.zoom,
+                &mut strip,
             );
-        }
-        if pip_zoom < 1.0 {
-            keep_health_strip_screen_size(&mut strip, start, pip_zoom);
+        } else {
+            // Phobos `TechnoClass_DrawHealthBar_Buildings 0x6F65D1` ->
+            // `DrawShieldBar_Building(length, bound)`, before the native health
+            // fill. The building bracket is the Top anchor minus (6,3).
+            let bracket = (start.0 - 6.0, start.1 - 3.0);
+            shield_bar_instances(
+                entity, rules, shape, overlay, num_pips, bracket, 0.0, &mut strip,
+            );
+            let filled = filled_count(object.strength, num_pips);
+            //6F660A/661F use the existing health-category predicates; zero HP
+            // does not satisfy IsRed. Raw frame selection is green1/yellow2/red4,
+            // the built-in building templates' (`health_templates`).
+            strip.fills.reserve(num_pips as usize);
+            //6F6658..6774: filled first, then empty frame0, walking [-4,+2].
+            // Building PIPS600 bypasses A and Z; the replay owner preserves both
+            // original first-Extras and late-Extras positions around the body.
+            if !object.health_bar_hide_pips() {
+                health_templates::bar(
+                    HealthClass::Building,
+                    false,
+                    Some((band, filled, num_pips)),
+                    start,
+                    |pip| {
+                        strip
+                            .fills
+                            .extend(instance(shape, pip.frame, pip.point, 0.0006))
+                    },
+                );
+            }
         }
         // Zooming in retains world dimensions; zooming out uses fewer native
         // pixel pips. Cargo/garrison rows retain their existing world geometry.
@@ -2952,36 +3351,41 @@ pub(crate) fn techno_extras_for_parent(
     // The built-in unit templates (`health_templates`) give the background's
     // frame and offset and the pip row's start from the lowered draw point.
     let anchor = (sx, sy + delta);
-    if draw_background && let Some(shape) = overlay.pipbrd() {
+    let zoomed_out = is_zoomed_out(viewport.zoom);
+    if !zoomed_out
+        && draw_background
+        && let Some(shape) = overlay.pipbrd()
+    {
         health_templates::bar(class, true, None, anchor, |border| {
             strip.background = instance(shape, border.frame, border.point, 0.0006);
         });
     }
     let (Some(rules), Some(object), Some(shape)) = (rules, object, overlay.pips()) else {
-        let middle = unit_strip_middle(&strip, strip.fills.len(), num_pips).unwrap_or((sx, sy));
-        keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
+        if zoomed_out {
+            if draw_background {
+                let z = sanitize_zoom_out(viewport.zoom);
+                let inv = 1.0 / z;
+                let (outer_w, outer_h) = zoomed_out_unit_bar_size(infantry, z);
+                let (cx, cy) = if infantry {
+                    (anchor.0 + 2.0, anchor.1 - 24.0)
+                } else {
+                    (anchor.0 + 1.0, anchor.1 - 25.0)
+                };
+                let left = cx - (outer_w / 2.0).floor() * inv;
+                let top = cy - (outer_h / 2.0).floor() * inv;
+                strip.solid_backgrounds.push(solid_quad(
+                    [left, top],
+                    [outer_w * inv, outer_h * inv],
+                    SOLID_BAR_DARK,
+                ));
+            }
+        } else {
+            let middle = unit_strip_middle(&strip, strip.fills.len(), num_pips).unwrap_or((sx, sy));
+            keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
+        }
         strip.cull_health_to_viewport(viewport);
         return strip;
     };
-    // Phobos `TechnoClass_DrawHealthBar_Units 0x6F683C` ->
-    // `DrawShieldBar_Other`, before the native health fill. The foot bracket
-    // is the (Left, Top) anchor minus (1,0); the shield's own `BracketDelta`
-    // adds the object bracket delta and the type's offset -3.
-    {
-        let [left, top, _, _] = foot_select_bracket(sx, sy, infantry);
-        let bracket = (left - 1.0, top);
-        shield_bar_instances(
-            entity,
-            rules,
-            shape,
-            overlay,
-            num_pips as i32,
-            bracket,
-            delta,
-            &mut strip,
-        );
-    }
-    let filled = filled_count(object.strength, num_pips as i32) as u32;
     //6F69B1..69F3 compares independently: <=red overrides <=yellow. These
     // are direct ratio comparisons, unlike Building's positive-HP red gate.
     use crate::util::native_x87::MaskedX87Ordering::Greater;
@@ -3004,20 +3408,55 @@ pub(crate) fn techno_extras_for_parent(
     // mobile health pips after the shield bar and DigitalDisplay have drawn.
     let hide_pips = object.health_bar_hide_pips();
     let first_pip = strip.fills.len();
-    if !hide_pips {
-        strip.fills.reserve(filled as usize);
-        // After any Phobos shield pips.
-        health_templates::bar(
+    if zoomed_out {
+        emit_zoomed_out_unit_bars(
+            entity,
+            rules,
+            object,
+            overlay,
             class,
-            false,
-            Some((band, filled as i32, num_pips as i32)),
+            infantry,
+            num_pips,
             anchor,
-            |pip| {
-                strip
-                    .fills
-                    .extend(instance(shape, pip.frame, pip.point, 0.0005))
-            },
+            draw_background,
+            hide_pips,
+            band,
+            viewport.zoom,
+            &mut strip,
         );
+    } else {
+        // Phobos `TechnoClass_DrawHealthBar_Units 0x6F683C` ->
+        // `DrawShieldBar_Other`, before the native health fill. The foot bracket
+        // is the (Left, Top) anchor minus (1,0); the shield's own `BracketDelta`
+        // adds the object bracket delta and the type's offset -3.
+        let [left, top, _, _] = foot_select_bracket(sx, sy, infantry);
+        let bracket = (left - 1.0, top);
+        shield_bar_instances(
+            entity,
+            rules,
+            shape,
+            overlay,
+            num_pips as i32,
+            bracket,
+            delta,
+            &mut strip,
+        );
+        let filled = filled_count(object.strength, num_pips as i32) as u32;
+        if !hide_pips {
+            strip.fills.reserve(filled as usize);
+            // After any Phobos shield pips.
+            health_templates::bar(
+                class,
+                false,
+                Some((band, filled as i32, num_pips as i32)),
+                anchor,
+                |pip| {
+                    strip
+                        .fills
+                        .extend(instance(shape, pip.frame, pip.point, 0.0005))
+                },
+            );
+        }
     }
     //709B0F/6F6A8E: nonbuilding scale starts at health anchor(-15,+10),
     //with the Infantry-only+11 X. The shared draw owner retains each arm's
@@ -3090,8 +3529,10 @@ pub(crate) fn techno_extras_for_parent(
     // Only health is deferred to the final frame. PIPS2 scale and both
     // self-heal materials (including destination-halving601) rasterize on
     // the native world lattice and scale once with the completed scene.
-    let middle = unit_strip_middle(&strip, first_pip, num_pips).unwrap_or((sx, sy));
-    keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
+    if !zoomed_out {
+        let middle = unit_strip_middle(&strip, first_pip, num_pips).unwrap_or((sx, sy));
+        keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
+    }
     strip.cull_health_to_viewport(viewport);
     strip
 }
@@ -4899,5 +5340,158 @@ mod tests {
             Some(&rules),
             Some("Observer"),
         ));
+    }
+
+    #[test]
+    fn zoomed_out_overlay_helpers_preserve_exact_parity_at_and_above_100() {
+        // Exact 100%, slack tolerance, and zoomed-in levels stay untouched at 1.0.
+        for zoom in [1.0 - 1e-6, 1.0, 1.5, 2.0, f32::NAN] {
+            assert_eq!(super::zoomed_out_text_scale(zoom), 1.0);
+        }
+        // Zoomed-out levels shrink proportionally down to the legible floor.
+        assert_eq!(super::zoomed_out_text_scale(0.75), 0.75);
+        assert_eq!(super::zoomed_out_text_scale(0.5), 0.5);
+        assert_eq!(super::zoomed_out_text_scale(0.25), 0.5);
+
+        // Unit bar widths shrink proportionally with zoom while keeping legible bounds.
+        assert_eq!(super::zoomed_out_unit_bar_size(false, 0.75), (27.0, 3.0));
+        assert_eq!(super::zoomed_out_unit_bar_size(false, 0.5), (18.0, 2.0));
+        assert_eq!(super::zoomed_out_unit_bar_size(false, 0.25), (9.0, 2.0));
+        assert_eq!(super::zoomed_out_unit_bar_size(false, 0.1), (6.0, 2.0));
+        assert_eq!(super::zoomed_out_unit_bar_size(true, 0.75), (14.0, 3.0));
+        assert_eq!(super::zoomed_out_unit_bar_size(true, 0.5), (9.0, 2.0));
+        assert_eq!(super::zoomed_out_unit_bar_size(true, 0.25), (5.0, 2.0));
+        assert_eq!(super::zoomed_out_unit_bar_size(true, 0.1), (4.0, 2.0));
+        // Non-finite and non-positive zoom sanitize cleanly to 1.0 instead of overflowing.
+        for bad in [0.0, -0.5, f32::NAN, f32::INFINITY] {
+            assert!(!super::is_zoomed_out(bad));
+            assert_eq!(super::sanitize_zoom_out(bad), 1.0);
+        }
+        assert!(!super::is_zoomed_out(1.0 - 1e-6));
+        assert!(super::is_zoomed_out(1.0 - 2e-4));
+    }
+
+    #[test]
+    fn zoomed_out_unit_and_building_bars_stack_without_overlap() {
+        for zoom in [0.75f32, 0.5, 0.25] {
+            let inv = 1.0 / zoom;
+            let (outer_w, outer_h) = super::zoomed_out_unit_bar_size(false, zoom);
+            let mut strip = super::TechnoExtras::default();
+            // Shield directly above health bar.
+            let health_top = 100.0;
+            let shield_top = health_top - outer_h * inv;
+            super::zoomed_out_unit_bar_fill(
+                &mut strip,
+                50.0,
+                shield_top,
+                outer_w,
+                outer_h,
+                inv,
+                true,
+                0.7,
+                true,
+                [0.2, 0.6, 1.0],
+                [0.3, 0.3, 0.3],
+            );
+            super::zoomed_out_unit_bar_fill(
+                &mut strip,
+                50.0,
+                health_top,
+                outer_w,
+                outer_h,
+                inv,
+                true,
+                0.5,
+                true,
+                [0.0, 0.9, 0.0],
+                [0.3, 0.3, 0.3],
+            );
+            assert_eq!(strip.solid_backgrounds.len(), 2);
+            assert_eq!(strip.solid_fills.len(), 4);
+            let shield_bottom =
+                strip.solid_backgrounds[0].position[1] + strip.solid_backgrounds[0].size[1];
+            assert!(
+                (shield_bottom - strip.solid_backgrounds[1].position[1]).abs() < 1e-3,
+                "shield bar must end cleanly where health bar begins at zoom {zoom}"
+            );
+            // Unselected bar at every zoom (including 0.75 outer_h == 3.0) keeps a 1px bottom rail
+            // and full-width fill with zero floating gap.
+            let mut unselected = super::TechnoExtras::default();
+            super::zoomed_out_unit_bar_fill(
+                &mut unselected,
+                50.0,
+                health_top,
+                outer_w,
+                outer_h,
+                inv,
+                false,
+                0.0,
+                true,
+                [0.95, 0.15, 0.0],
+                [0.22, 0.22, 0.22],
+            );
+            assert_eq!(unselected.solid_backgrounds.len(), 1);
+            assert_eq!(unselected.solid_fills.len(), 2);
+            assert!((unselected.solid_fills[0].size[0] - inv).abs() < 1e-3);
+            assert!((unselected.solid_backgrounds[0].size[1] - inv).abs() < 1e-3);
+            let mut empty_shield = super::TechnoExtras::default();
+            super::zoomed_out_unit_bar_fill(
+                &mut empty_shield,
+                50.0,
+                health_top,
+                outer_w,
+                outer_h,
+                inv,
+                true,
+                0.0,
+                false,
+                [0.2, 0.6, 1.0],
+                [0.22, 0.22, 0.22],
+            );
+            assert_eq!(
+                empty_shield.solid_fills.len(),
+                1,
+                "inactive shield draws only empty track"
+            );
+            // Diagonal building bar emits exact proportional segments with zero gap.
+            let mut bldg = super::TechnoExtras::default();
+            let steps = ((16.0 * zoom * 2.0).round() as i32).max(3);
+            let fill_h = if zoom >= 0.4 { 2.0 } else { 1.0 };
+            super::emit_zoomed_out_diagonal_bar(
+                &mut bldg,
+                (100.0, 100.0 - (fill_h + 1.0) * inv),
+                steps,
+                steps / 2,
+                fill_h,
+                inv,
+                [0.2, 0.6, 1.0],
+                [0.3, 0.3, 0.3],
+            );
+            super::emit_zoomed_out_diagonal_bar(
+                &mut bldg,
+                (100.0, 100.0),
+                steps,
+                steps / 2,
+                fill_h,
+                inv,
+                [0.0, 0.9, 0.0],
+                [0.3, 0.3, 0.3],
+            );
+            assert_eq!(bldg.solid_backgrounds.len(), (steps * 2) as usize);
+            assert_eq!(bldg.solid_fills.len(), (steps * 2) as usize);
+            // Every shield fill segment ends at or above the corresponding health segment's top.
+            for i in 0..steps as usize {
+                let s_fill = &bldg.solid_fills[i];
+                let h_fill = &bldg.solid_fills[steps as usize + i];
+                assert!(
+                    s_fill.position[1] + s_fill.size[1] <= h_fill.position[1] - inv * 0.99,
+                    "building shield segment {i} must leave a 1px rail above health at zoom {zoom}"
+                );
+            }
+            // Hide-families clears zoomed-out solid bars alongside classic health bars.
+            bldg.hide_families(crate::app::ui_modules::status::hide::HEALTH_BARS);
+            assert!(bldg.solid_backgrounds.is_empty());
+            assert!(bldg.solid_fills.is_empty());
+        }
     }
 }

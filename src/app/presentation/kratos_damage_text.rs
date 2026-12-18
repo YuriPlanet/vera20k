@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::app::presentation::kratos_health_text::{
     font_size, shp_frame_offset, text_step_x, text_tint,
 };
+use crate::app::presentation::ui_overlays::{OVERLAY_EXACT_ZOOM_MIN, zoomed_out_text_scale};
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::BitFont;
 use crate::render::selection_overlay::SelectionOverlay;
@@ -272,6 +273,19 @@ impl KratosDamageText {
     ) -> DamageTextInstances {
         let mut out = DamageTextInstances::default();
         let corpus_font = font_size(font);
+        let scaled = zoom < OVERLAY_EXACT_ZOOM_MIN;
+        let text_scale = zoomed_out_text_scale(zoom);
+        let offset_scale = if scaled { zoom } else { 1.0 };
+        let scale_shape = |mut instance: SpriteInstance, anchor: [f32; 2]| {
+            if scaled {
+                for axis in 0..2 {
+                    let dx = instance.position[axis] - anchor[axis];
+                    instance.position[axis] = anchor[axis] + dx * text_scale;
+                    instance.size[axis] = (instance.size[axis] * text_scale).round().max(1.0);
+                }
+            }
+            instance
+        };
         for label in &self.labels {
             let (x, y) = crate::util::lepton::absolute_leptons_to_screen(
                 label.coord.x,
@@ -292,13 +306,13 @@ impl KratosDamageText {
                 // DamageText::OrderDamageText subtracts ImageSize.X * length;
                 // the even-width rounding applies only to the per-character
                 // advance in PrintTextManager::Print.
-                print.image_size[0] as f32 * label.half_length as f32
+                print.image_size[0] as f32 * label.half_length as f32 * text_scale
             } else {
-                corpus_font[0] as f32 * label.half_length as f32
+                corpus_font[0] as f32 * label.half_length as f32 * text_scale
             };
             let mut pos = [
-                sx + (label.offset[0] as f32) - centering,
-                sy + label.offset[1] as f32,
+                sx + label.offset[0] as f32 * offset_scale - centering,
+                sy + label.offset[1] as f32 * offset_scale,
             ];
             if print.use_shp {
                 if no_numbers {
@@ -314,10 +328,11 @@ impl KratosDamageText {
                             0.0,
                         )
                     {
+                        let anchor = [pos[0] + upload_camera[0], pos[1] + upload_camera[1]];
                         out.shapes
                             .entry(file.to_owned())
                             .or_default()
-                            .push(instance);
+                            .push(scale_shape(instance, anchor));
                     }
                     continue;
                 }
@@ -330,7 +345,8 @@ impl KratosDamageText {
                 } else {
                     print.image_size[0] + 1
                 };
-                let step_y = 0;
+                let step_x = image_x as f32 * text_scale;
+                let step_y = 0.0;
                 for ch in label.text.chars() {
                     let frame = print.zero_frame_index.wrapping_add(shp_frame_offset(ch));
                     if let Ok(frame) = usize::try_from(frame)
@@ -340,13 +356,14 @@ impl KratosDamageText {
                             0.0,
                         )
                     {
+                        let anchor = [pos[0] + upload_camera[0], pos[1] + upload_camera[1]];
                         out.shapes
                             .entry(print.shp.clone())
                             .or_default()
-                            .push(instance);
+                            .push(scale_shape(instance, anchor));
                     }
-                    pos[0] += image_x as f32;
-                    pos[1] -= step_y as f32;
+                    pos[0] += step_x;
+                    pos[1] -= step_y;
                 }
             } else {
                 if no_numbers && long_text.is_none() {
@@ -355,15 +372,17 @@ impl KratosDamageText {
                 let main = text_tint(print.color);
                 let shadow = text_tint(print.shadow_color);
                 let mut cursor = pos;
+                let shadow_dx = print.shadow_offset[0] as f32 * text_scale;
+                let shadow_dy = print.shadow_offset[1] as f32 * text_scale;
                 for ch in label.text.chars() {
                     let mut encoded = [0u8; 4];
                     let ch_text = ch.encode_utf8(&mut encoded);
                     if print.shadow_offset != [0, 0] {
                         out.text.extend(font.build_text(
                             ch_text,
-                            cursor[0] + print.shadow_offset[0] as f32,
-                            cursor[1] + print.shadow_offset[1] as f32,
-                            1.0,
+                            cursor[0] + shadow_dx,
+                            cursor[1] + shadow_dy,
+                            text_scale,
                             0.0,
                             shadow,
                             upload_camera,
@@ -373,12 +392,12 @@ impl KratosDamageText {
                         ch_text,
                         cursor[0],
                         cursor[1],
-                        1.0,
+                        text_scale,
                         0.0,
                         main,
                         upload_camera,
                     ));
-                    cursor[0] += text_step_x(font, ch) as f32;
+                    cursor[0] += text_step_x(font, ch) as f32 * text_scale;
                 }
             }
         }

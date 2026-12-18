@@ -3,6 +3,7 @@
 //! or retains live simulation pointers. Glyphs use the existing GAME.FNT atlas.
 
 use crate::{
+    app::presentation::ui_overlays::{OVERLAY_EXACT_ZOOM_MIN, zoomed_out_text_scale},
     render::{batch::SpriteInstance, bit_font::BitFont},
     rules::ruleset::RuleSet,
     sim::{
@@ -159,16 +160,30 @@ impl FlyingCredits {
             );
             // The world attachment is already composited through wheel zoom
             // before Tactical's text pass. Keep glyph size/rise in frame pixels
-            // while placing the anchor on the same zoomed map point.
+            // at or above 100% zoom, and scale them cleanly below 100%.
+            let text_scale = zoomed_out_text_scale(zoom);
+            let scaled = zoom < OVERLAY_EXACT_ZOOM_MIN;
             let (x, y) = shifted(((x - camera[0]) * zoom, (y - camera[1]) * zoom), offset);
-            let (x, y) = (
-                x + record.pixel_offset[0] as f32,
-                y + record.pixel_offset[1] as f32,
-            );
+            let (x, y) = if scaled {
+                (
+                    x + record.pixel_offset[0] as f32 * zoom,
+                    y + record.pixel_offset[1] as f32 * zoom,
+                )
+            } else {
+                (
+                    x + record.pixel_offset[0] as f32,
+                    y + record.pixel_offset[1] as f32,
+                )
+            };
             let [left, top, width, height] = viewport.map(|side| side as f32);
             if x >= left && y >= top && x < left + width && y < top + height {
-                let rise = (record.life - 70).min(0);
-                let left = x - (font.text_width(&record.text) / 2) as f32;
+                let rise = (record.life - 70).min(0) as f32 * if scaled { zoom } else { 1.0 };
+                let half_width = if scaled {
+                    font.text_width(&record.text) as f32 * text_scale / 2.0
+                } else {
+                    (font.text_width(&record.text) / 2) as f32
+                };
+                let left = x - half_width;
                 let rgb = crate::render::native_surface_format::RGB565;
                 let tint = rgb
                     .unpack_rgb8(rgb.pack_rgb8(record.rgb))
@@ -176,8 +191,8 @@ impl FlyingCredits {
                 out.extend(font.build_text(
                     &record.text,
                     left,
-                    y + rise as f32,
-                    1.0,
+                    y + rise,
+                    text_scale,
                     0.0,
                     tint,
                     camera,

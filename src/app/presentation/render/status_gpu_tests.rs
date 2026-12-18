@@ -1985,6 +1985,8 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             rank_insignia: None,
                             background: *background,
                             shield_background: None,
+                            solid_backgrounds: 0..0,
+                            solid_fills: 0..0,
                             fills: fills.clone(),
                             scale: scale.clone(),
                             group_rectangles: 0..0,

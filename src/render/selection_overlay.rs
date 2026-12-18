@@ -129,6 +129,9 @@ pub struct CenteredShapeStrip {
     /// `SHPStruct::Height`.
     shape_h: u32,
     frames: Vec<CenteredShapeFrame>,
+    /// Representative non-black opaque fill color per frame for zoomed-out
+    /// solid-bar rendering that matches retail or mod-recolored pip sheets.
+    frame_colors: Vec<Option<[u8; 3]>>,
 }
 
 struct CenteredShapeFrame {
@@ -149,6 +152,12 @@ impl CenteredShapeStrip {
     /// Number of frames the source SHP carries.
     pub fn frame_count(&self) -> usize {
         self.frames.len()
+    }
+
+    /// Representative vivid fill colour sampled from `frame`'s most saturated
+    /// lit non-black pixels, or `None` if absent or empty.
+    pub fn frame_color(&self, frame: usize) -> Option<[u8; 3]> {
+        self.frame_colors.get(frame).copied().flatten()
     }
 
     /// `frame` drawn centered on `point`; `None` for a frame the file lacks
@@ -313,11 +322,13 @@ impl CenteredShapeStrip {
         // placement supplies its native plain Convert instead.
         let mut indices = vec![0u8; (atlas_w * atlas_h) as usize];
         let mut frames = Vec::with_capacity(shp.frames.len());
+        let mut frame_colors = Vec::with_capacity(shp.frames.len());
         let mut x = 0;
         for (frame_index, frame) in shp.frames.iter().enumerate() {
             let (w, h) = (u32::from(frame.frame_width), u32::from(frame.frame_height));
             let frame_rgba = shp.frame_to_rgba(frame_index, palette).ok()?;
             let row = w as usize;
+            frame_colors.push(sample_frame_color(&frame_rgba));
             for py in 0..h {
                 let src = (py * w) as usize;
                 let dst = (py * atlas_w + x) as usize;
@@ -351,6 +362,7 @@ impl CenteredShapeStrip {
             shape_w: u32::from(shp.width),
             shape_h: u32::from(shp.height),
             frames,
+            frame_colors,
         })
     }
 
@@ -429,6 +441,7 @@ impl CenteredShapeStrip {
             shape_w: canvas_w,
             shape_h: canvas_h,
             frames,
+            frame_colors: Vec::new(),
         })
     }
 
@@ -1022,6 +1035,15 @@ impl SelectionOverlay {
         self.pipbrd.as_ref()
     }
 
+    /// Representative sRGB colour for a `PIPS.SHP` frame (normalised to
+    /// `0.0..=1.0`), falling back to `fallback` when unavailable.
+    pub fn pip_color(&self, frame: usize, fallback: [f32; 3]) -> [f32; 3] {
+        self.pips
+            .as_ref()
+            .and_then(|pips| pips.frame_color(frame))
+            .map_or(fallback, |rgb| rgb.map(|c| f32::from(c) / 255.0))
+    }
+
     /// Load the custom shield-board SHPs named by `[ShieldTypes]` entries and
     /// `[AudioVisual] Pips.Shield.Background`, once per match. A type without
     /// `Pips.Background` falls back to the global name. The names are Phobos
@@ -1369,4 +1391,56 @@ mod tests {
             .expect("the dot's core");
         assert_eq!(core.position, [98.0, 49.0]);
     }
+
+    #[test]
+    fn frame_color_picks_saturated_body_and_skips_transparent_and_bevel() {
+        let pixels = [
+            // Transparent pixel (ignored)
+            255, 255, 255, 0,
+            // Dark outline (ignored)
+            10, 10, 10, 255,
+            // Pale near-white bevel highlight (skipped when saturated pixels exist)
+            245, 250, 255, 255,
+            // Washed-out sky highlight
+            180, 216, 252, 255,
+            // Vivid saturated blue body pixels
+            40, 120, 224, 255,
+            50, 130, 232, 255,
+            40, 120, 224, 255,
+            30, 110, 210, 255,
+        ];
+        assert_eq!(sample_frame_color(&pixels), Some([40, 120, 224]));
+        assert_eq!(sample_frame_color(&[0, 0, 0, 0, 5, 5, 5, 255]), None);
+    }
+}
+
+fn sample_frame_color(frame_rgba: &[u8]) -> Option<[u8; 3]> {
+    let lit: Vec<[u8; 3]> = frame_rgba
+        .chunks_exact(4)
+        .filter_map(|pixel| {
+            let rgb = [pixel[0], pixel[1], pixel[2]];
+            (pixel[3] > 0 && rgb[0].max(rgb[1]).max(rgb[2]) >= 24).then_some(rgb)
+        })
+        .collect();
+    let preferred: Vec<[u8; 3]> = lit
+        .iter()
+        .copied()
+        .filter(|rgb| rgb[0].min(rgb[1]).min(rgb[2]) < 240)
+        .collect();
+    // Prefer the most saturated non-black fill pixels (breaking ties by
+    // brightness) so extruded diamonds pick their rich body hue instead of
+    // pale bevel highlights or shadowed sides.
+    let mut pool = if preferred.is_empty() {
+        lit
+    } else {
+        preferred
+    };
+    pool.sort_by_key(|rgb| {
+        let hi = rgb[0].max(rgb[1]).max(rgb[2]);
+        let lo = rgb[0].min(rgb[1]).min(rgb[2]);
+        let chroma = hi - lo;
+        let sum = u16::from(rgb[0]) + u16::from(rgb[1]) + u16::from(rgb[2]);
+        std::cmp::Reverse((chroma, sum))
+    });
+    pool.get(pool.len() / 4).copied()
 }

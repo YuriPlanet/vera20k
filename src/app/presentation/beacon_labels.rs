@@ -20,6 +20,7 @@
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::ui_overlays::{OVERLAY_EXACT_ZOOM_MIN, zoomed_out_text_scale};
 use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
 use crate::render::batch::SpriteInstance;
@@ -156,7 +157,7 @@ pub(crate) fn instances(
         ));
         let layout = font.wrap_layout(&text, WRAP_PX);
         // MeasureText starts one line high, so an empty label is one line.
-        let measured = if text.is_empty() {
+        let raw_measured = if text.is_empty() {
             [0, font.cell_height() as i32]
         } else {
             [layout.width as i32, layout.height as i32]
@@ -167,7 +168,31 @@ pub(crate) fn instances(
             (((wx - camera[0]) * zoom) as i32).saturating_add(offset[0]),
             (((wy - camera[1]) * zoom) as i32).saturating_add(offset[1]),
         ];
-        let rect = label_box(point, measured);
+        let text_scale = zoomed_out_text_scale(zoom);
+        let (rect, pad_px, line_height) = if !zoom.is_finite() || zoom >= OVERLAY_EXACT_ZOOM_MIN {
+            (
+                label_box(point, raw_measured),
+                PAD_PX,
+                font.cell_height() as f32,
+            )
+        } else {
+            let drop_px = (DROP_PX as f32 * zoom).round().max(4.0) as i32;
+            let pad_px = (PAD_PX as f32 * text_scale).round().max(1.0) as i32;
+            let measured = [
+                (raw_measured[0] as f32 * text_scale).round() as i32,
+                (raw_measured[1] as f32 * text_scale).round().max(1.0) as i32,
+            ];
+            (
+                [
+                    point[0] - measured[0] / 2 - pad_px,
+                    point[1] + drop_px,
+                    measured[0] + 2 * pad_px,
+                    measured[1] + 2 * pad_px,
+                ],
+                pad_px,
+                (font.cell_height() as f32 * text_scale).round().max(1.0),
+            )
+        };
         let Some(clipped) = intersect(rect, bounds) else {
             continue;
         };
@@ -194,13 +219,12 @@ pub(crate) fn instances(
             ]
             .map(|edge| quad(edge, tint, camera)),
         );
-        let line_height = font.cell_height() as f32;
         for (index, span) in layout.lines.iter().enumerate() {
             texts.extend(font.build_text(
                 &text[span.start_byte..span.end_byte],
-                (rect[0] + PAD_PX) as f32,
-                (rect[1] + PAD_PX) as f32 + index as f32 * line_height,
-                1.0,
+                (rect[0] + pad_px) as f32,
+                (rect[1] + pad_px) as f32 + index as f32 * line_height,
+                text_scale,
                 0.0,
                 tint,
                 camera,

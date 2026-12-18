@@ -411,6 +411,8 @@ pub(crate) enum ObjectExtrasRun {
         rank_insignia: Option<String>,
         background: Option<u32>,
         shield_background: Option<u32>,
+        solid_backgrounds: std::ops::Range<u32>,
+        solid_fills: std::ops::Range<u32>,
         fills: std::ops::Range<u32>,
         scale: std::ops::Range<u32>,
         self_heal: Option<u32>,
@@ -433,6 +435,8 @@ pub(crate) enum ObjectExtrasRun {
 
 /// One parent's fixed-pixel health draw after wheel resampling.
 pub(crate) struct FrameHealthBar {
+    pub solid_backgrounds: std::ops::Range<u32>,
+    pub solid_fills: std::ops::Range<u32>,
     pub background: Option<u32>,
     pub shield_background: Option<u32>,
     pub fills: std::ops::Range<u32>,
@@ -459,6 +463,8 @@ pub(crate) enum ExtrasDrawOp {
 
 /// One pairwise-disjoint wave of deferred zoomed frame health bars.
 pub(crate) struct FrameHealthBatch {
+    pub solid_backgrounds: std::ops::Range<u32>,
+    pub solid_fills: std::ops::Range<u32>,
     pub backgrounds: std::ops::Range<u32>,
     pub fills: std::ops::Range<u32>,
 }
@@ -710,6 +716,12 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                     lowered.extras_instances.push(instance);
                     index
                 });
+                let solid_bg_start = lowered.extras_instances.len() as u32;
+                lowered.extras_instances.extend(strip.solid_backgrounds);
+                let solid_bg_end = lowered.extras_instances.len() as u32;
+                let solid_fill_start = lowered.extras_instances.len() as u32;
+                lowered.extras_instances.extend(strip.solid_fills);
+                let solid_fill_end = lowered.extras_instances.len() as u32;
                 let start = lowered.extras_instances.len() as u32;
                 lowered.extras_instances.extend(strip.fills);
                 let end = lowered.extras_instances.len() as u32;
@@ -791,6 +803,8 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                     rank_insignia: strip.rank_insignia,
                     background,
                     shield_background,
+                    solid_backgrounds: solid_bg_start..solid_bg_end,
+                    solid_fills: solid_fill_start..solid_fill_end,
                     fills: start..end,
                     scale: end..scale_end,
                     self_heal,
@@ -836,6 +850,8 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                         rank_insignia: rank_insignia.clone(),
                         background: None,
                         shield_background: None,
+                        solid_backgrounds: fills.start..fills.start,
+                        solid_fills: fills.start..fills.start,
                         fills: fills.start..fills.start,
                         scale: fills.start..fills.start,
                         self_heal: None,
@@ -899,6 +915,8 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                 rank_insignia,
                 background,
                 shield_background,
+                solid_backgrounds,
+                solid_fills,
                 fills,
                 scale,
                 self_heal,
@@ -924,6 +942,8 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                     || rank.is_some()
                     || background.is_some()
                     || shield_background.is_some()
+                    || !solid_backgrounds.is_empty()
+                    || !solid_fills.is_empty()
                     || !fills.is_empty()
                     || !scale.is_empty()
                     || self_heal.is_some()
@@ -953,6 +973,8 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                         rank_insignia,
                         background,
                         shield_background,
+                        solid_backgrounds,
+                        solid_fills,
                         fills,
                         scale,
                         self_heal,

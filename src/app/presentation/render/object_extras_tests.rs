@@ -11,6 +11,8 @@ fn rank_only(parent: u64, index: u32, insignia: Option<&str>) -> ObjectExtrasRun
         rank_insignia: insignia.map(str::to_owned),
         background: None,
         shield_background: None,
+        solid_backgrounds: 0..0,
+        solid_fills: 0..0,
         fills: 0..0,
         scale: 0..0,
         self_heal: None,
@@ -93,6 +95,8 @@ fn status_batches_group_disjoint_bars_and_split_overlaps_and_fences() {
             rank_insignia: None,
             background: Some(bg),
             shield_background: None,
+            solid_backgrounds: 0..0,
+            solid_fills: 0..0,
             fills: fill_start..fill_end,
             scale: 0..0,
             self_heal: None,
@@ -135,16 +139,22 @@ fn status_batches_group_disjoint_bars_and_split_overlaps_and_fences() {
     layer.extras_instances.push(sprite(43.0, 142.0, 12.0, 2.0, 12.1));
     layer.frame_health = vec![
         FrameHealthBar {
+            solid_backgrounds: 0..0,
+            solid_fills: 0..0,
             background: Some(f0_bg),
             shield_background: None,
             fills: f0_fill..f0_fill + 1,
         },
         FrameHealthBar {
+            solid_backgrounds: 0..0,
+            solid_fills: 0..0,
             background: Some(f1_bg),
             shield_background: None,
             fills: f1_fill..f1_fill + 1,
         },
         FrameHealthBar {
+            solid_backgrounds: 0..0,
+            solid_fills: 0..0,
             background: Some(f2_bg),
             shield_background: None,
             fills: f2_fill..f2_fill + 1,
@@ -244,6 +254,8 @@ fn status_instances_handles_empty_digital_text_ranges_after_compaction() {
             rank_insignia: None,
             background: Some(bg),
             shield_background: None,
+            solid_backgrounds: 0..0,
+            solid_fills: 0..0,
             fills: 0..0,
             scale: 0..0,
             self_heal: None,
@@ -273,6 +285,8 @@ fn status_instances_handles_empty_digital_text_ranges_after_compaction() {
         rank_insignia: None,
         background: None,
         shield_background: None,
+        solid_backgrounds: 0..0,
+        solid_fills: 0..0,
         fills: 0..0,
         scale: 0..0,
         self_heal: Some(heal_a),
@@ -301,6 +315,8 @@ fn status_instances_handles_empty_digital_text_ranges_after_compaction() {
         rank_insignia: None,
         background: None,
         shield_background: None,
+        solid_backgrounds: 0..0,
+        solid_fills: 0..0,
         fills: 0..0,
         scale: 0..0,
         self_heal: Some(heal_b),
@@ -365,4 +381,156 @@ fn sprite_padded_screen_rect_tracks_subpixel_offset() {
     camera.subpixel_offset = [2.0, -3.0];
     let shifted = sprite_padded_screen_rect(&instance, camera, [320, 240], 0.0).unwrap();
     assert_eq!(shifted, [base[0] + 2, base[1] - 3, base[2], base[3]]);
+}
+
+#[test]
+fn defer_health_to_frame_handles_solid_bars_and_clamps_small_pips() {
+    use super::super::draw_plan_lowering::ObjectLayerPass;
+    use crate::render::batch::{CameraUniform, SpriteInstance};
+    use crate::render::terrain_draw::StageTileGrid;
+
+    let zoom = 0.25f32;
+    let inv = 1.0 / zoom;
+    let quad = |x: f32, y: f32, w: f32, h: f32, tag: f32| SpriteInstance {
+        position: [x, y],
+        size: [w, h],
+        depth: tag,
+        ..Default::default()
+    };
+    let mut layer = ObjectLayerPass::default();
+    let push_solid = |layer: &mut ObjectLayerPass, parent: u64, sx: f32, sy: f32, tag: f32| {
+        let sbg_start = layer.extras_instances.len() as u32;
+        layer
+            .extras_instances
+            .push(quad(sx * inv, sy * inv, 9.0 * inv, 2.0 * inv, tag));
+        let sbg_end = layer.extras_instances.len() as u32;
+        let sf_start = layer.extras_instances.len() as u32;
+        layer
+            .extras_instances
+            .push(quad(sx * inv, sy * inv, 5.0 * inv, 1.0 * inv, tag + 0.1));
+        let sf_end = layer.extras_instances.len() as u32;
+        // Include a 1x1 world pip that would round to 0px at 0.25 zoom without clamping.
+        let fill_start = layer.extras_instances.len() as u32;
+        layer
+            .extras_instances
+            .push(quad(sx * inv, (sy + 4.0) * inv, 1.0, 1.0, tag + 0.2));
+        let fill_end = layer.extras_instances.len() as u32;
+        layer.extras_runs.push(ObjectExtrasRun::Status {
+            parent,
+            bomb_clock: None,
+            bomb_image: None,
+            wrench: None,
+            power_off: None,
+            rank: None,
+            rank_insignia: None,
+            background: None,
+            shield_background: None,
+            solid_backgrounds: sbg_start..sbg_end,
+            solid_fills: sf_start..sf_end,
+            fills: fill_start..fill_end,
+            scale: 0..0,
+            self_heal: None,
+            group_rectangles: 0..0,
+            group_text: 0..0,
+            health_text_rectangles: 0..0,
+            health_text_text: 0..0,
+            health_text_shapes: None,
+            digital_text: Vec::new(),
+            digital_shapes: Vec::new(),
+            talk_bubble: None,
+        });
+    };
+
+    // Two disjoint solid bars share wave 0; an overlapping third starts wave 1.
+    push_solid(&mut layer, 1, 20.0, 20.0, 1.0);
+    push_solid(&mut layer, 2, 160.0, 20.0, 2.0);
+    push_solid(&mut layer, 3, 22.0, 20.0, 3.0);
+
+    defer_health_to_frame(&mut layer, [0.0, 0.0], zoom);
+    assert_eq!(layer.frame_health.len(), 3);
+    assert!(layer.extras_runs.iter().all(|run| match run {
+        ObjectExtrasRun::Status {
+            solid_backgrounds,
+            solid_fills,
+            fills,
+            ..
+        } => solid_backgrounds.is_empty() && solid_fills.is_empty() && fills.is_empty(),
+        _ => true,
+    }));
+    // Small 1x1 world pip at 0.25 zoom must clamp to >= 1 screen pixel (1 / 0.25 = 4 world px).
+    let clamped_pip = &layer.extras_instances[layer.frame_health[0].fills.start as usize];
+    assert_eq!((clamped_pip.size[0] * zoom).round(), 1.0);
+    assert_eq!((clamped_pip.size[1] * zoom).round(), 1.0);
+
+    let camera = CameraUniform {
+        screen_size: [320.0, 240.0],
+        camera_pos: [0.0, 0.0],
+        zoom,
+        world_origin_y: 0.0,
+        world_height: 240.0,
+        _pad: 0.0,
+        native_z_origin_y: 0.0,
+        native_z_pan: 0.0,
+        subpixel_offset: [0.0; 2],
+    };
+    let mut grid = StageTileGrid::default();
+    prepare_status_batches(&mut layer, camera, &mut grid);
+    assert_eq!(layer.frame_health_batches.len(), 2);
+    assert_eq!(layer.frame_health_batches[0].solid_backgrounds.len(), 2);
+    assert_eq!(layer.frame_health_batches[0].solid_fills.len(), 2);
+    assert_eq!(layer.frame_health_batches[0].fills.len(), 2);
+    assert_eq!(layer.frame_health_batches[1].solid_backgrounds.len(), 1);
+    assert_eq!(layer.frame_health_batches[1].solid_fills.len(), 1);
+    assert_eq!(layer.frame_health_batches[1].fills.len(), 1);
+}
+
+#[test]
+fn solid_bars_fence_rank_and_plain_batches_and_defer_without_backgrounds() {
+    use super::super::draw_plan_lowering::ObjectLayerPass;
+    use crate::render::batch::SpriteInstance;
+
+    let mut layer = ObjectLayerPass::default();
+    layer.extras_instances.push(SpriteInstance {
+        position: [10.0, 10.0],
+        size: [8.0, 2.0],
+        ..Default::default()
+    });
+    layer.extras_runs.push(ObjectExtrasRun::Status {
+        parent: 1,
+        bomb_clock: None,
+        bomb_image: None,
+        wrench: None,
+        power_off: None,
+        rank: Some(0),
+        rank_insignia: None,
+        background: None,
+        shield_background: None,
+        solid_backgrounds: 0..0,
+        solid_fills: 0..1,
+        fills: 0..0,
+        scale: 0..0,
+        self_heal: None,
+        group_rectangles: 0..0,
+        group_text: 0..0,
+        health_text_rectangles: 0..0,
+        health_text_text: 0..0,
+        health_text_shapes: None,
+        digital_text: Vec::new(),
+        digital_shapes: Vec::new(),
+        talk_bubble: None,
+    });
+    let mut second = rank_only(2, 1, None);
+    if let ObjectExtrasRun::Status { solid_fills, .. } = &mut second {
+        *solid_fills = 0..1;
+    }
+    let runs = [rank_only(1, 0, None), second, rank_only(3, 2, None)];
+    assert!(!is_plain_batchable_status(&layer.extras_runs[0], &layer.extras_instances));
+    assert_eq!(rank_run_end(&runs, 0), 1);
+    // Zoom 1.0 leaves runs untouched.
+    defer_health_to_frame(&mut layer, [0.0, 0.0], 1.0);
+    assert!(layer.frame_health.is_empty());
+    // Fill-only solid bar still defers at zoomed-out scale.
+    defer_health_to_frame(&mut layer, [0.0, 0.0], 0.5);
+    assert_eq!(layer.frame_health.len(), 1);
+    assert_eq!(layer.frame_health[0].solid_fills, 0..1);
 }
