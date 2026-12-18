@@ -36,10 +36,11 @@ use crate::util::play_profiles::{
     ADVANCED_PROFILE_ID, ActiveModProfile, CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID,
     MOD_PROFILE_ID, MenuPlan, OptionsControlKey, PlayProfile, ProfileBaseline, SETTING_SPECS,
     SKIRMISH_SANDBOX_PROFILE_ID, SettingSpec, SettingValue, SkirmishControlKey, UiElement,
-    is_built_in_preset_id, is_modified_from_default, list_profiles_with_mod, load_exact_profile,
-    load_exact_profile_with_mod, load_profile, load_profile_with_mod, profile_exists_on_disk,
-    resolve_deletable_profile_path, save_baseline, save_profile, setting_spec, try_load_baseline,
-    unique_copy_name, unique_custom_id,
+    is_built_in_preset_id, is_modified_from_default, is_regular_baseline_file,
+    list_profiles_with_mod, load_exact_profile, load_exact_profile_with_mod, load_profile,
+    load_profile_with_mod, profile_exists_on_disk, resolve_deletable_profile_path, save_baseline,
+    save_profile, setting_spec, try_load_baseline, unique_copy_name, unique_custom_id,
+    backup_corrupt_baseline, baseline_file_path,
 };
 
 const SKIRMISH_SECTION: &str = "Skirmish";
@@ -1237,7 +1238,20 @@ pub fn reset_default_profile(
         return Ok(false);
     }
 
-    let original_baseline = try_load_baseline(settings_dir)?;
+    let (original_baseline, corrupt_baseline_recovery) = match try_load_baseline(settings_dir) {
+        Ok(baseline) => (baseline, false),
+        Err(error)
+            if error.kind() == io::ErrorKind::InvalidData
+                && is_regular_baseline_file(settings_dir) =>
+        {
+            log::warn!(
+                "Corrupt Play Profile baseline {} detected during Reset Default; backing up and resetting baseline: {error}",
+                baseline_file_path(settings_dir).display()
+            );
+            (ProfileBaseline::default(), true)
+        }
+        Err(error) => return Err(error),
+    };
     let mut baseline = original_baseline.clone();
     let mut next_options = options.clone();
     let mut next_skirmish = *skirmish;
@@ -1281,13 +1295,32 @@ pub fn reset_default_profile(
 
     // Commit baseline and VERA.INI before wiping `default.veraprofile.json` so
     // a failed VERA.INI or baseline write never destroys the saved Default file.
-    commit_profile_state(
-        settings_dir,
-        &original_baseline,
-        &baseline,
-        &next_options,
-        Some((&next_skirmish, short_game_override)),
-    )?;
+    if corrupt_baseline_recovery {
+        commit_options_and_skirmish_with_short_game(
+            settings_dir,
+            &next_options,
+            &next_skirmish,
+            short_game_override,
+        )?;
+        backup_corrupt_baseline(settings_dir);
+        if let Err(error) = save_baseline(settings_dir, &baseline) {
+            if let Err(rollback_error) = commit_options_and_skirmish(settings_dir, options, skirmish)
+            {
+                log::warn!(
+                    "Could not restore VERA.INI after Play Profile baseline recovery error: {rollback_error}"
+                );
+            }
+            return Err(error);
+        }
+    } else {
+        commit_profile_state(
+            settings_dir,
+            &original_baseline,
+            &baseline,
+            &next_options,
+            Some((&next_skirmish, short_game_override)),
+        )?;
+    }
     if let Err(error) = save_profile(settings_dir, &fresh) {
         if let Err(rollback_error) = commit_options_and_skirmish(settings_dir, options, skirmish) {
             log::warn!(
@@ -3875,22 +3908,6 @@ mod tests {
         assert_eq!(available_profiles(Some(&dir), None, &options).len(), 2);
         assert_eq!(std::fs::read(baseline_file_path(&dir)).unwrap(), corrupt);
 
-        // Resetting active Default fails without wiping default.veraprofile.json or baseline.
-        assert_eq!(
-            reset_default_profile(&dir, None, &mut options, &mut skirmish)
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::InvalidData
-        );
-        assert_eq!(
-            load_exact_profile(&dir, DEFAULT_PROFILE_ID)
-                .unwrap()
-                .settings
-                .get("AutoRepair"),
-            Some(&SettingValue::Bool(true))
-        );
-        assert_eq!(std::fs::read(baseline_file_path(&dir)).unwrap(), corrupt);
-
         // Background sync helpers also refuse to overwrite a corrupt baseline.
         let mut classic_opts = options.clone();
         classic_opts.set_active_profile_id(CLASSIC_YR_PROFILE_ID);
@@ -3926,6 +3943,156 @@ mod tests {
         assert_eq!(std::fs::read(baseline_file_path(&dir)).unwrap(), corrupt);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_default_recovers_corrupt_baseline_and_rejects_symlinks() {
+        use crate::util::play_profiles::{
+            MAX_PROFILE_BYTES, baseline_corrupt_backup_path, profiles_dir,
+        };
+
+        // Case 1: Corrupt regular `_baseline.json` in vanilla -> backs up to
+        // `_baseline.json.corrupt`, removes corrupt `_baseline.json`, resets
+        // Default cleanly, and unbricks subsequent profile switches.
+        let dir = temp_dir("reset-default-corrupt-recovery");
+        std::fs::create_dir_all(profiles_dir(&dir)).unwrap();
+        let corrupt = b"{corrupt baseline json";
+        std::fs::write(baseline_file_path(&dir), corrupt).unwrap();
+
+        let mut writable_default = PlayProfile {
+            built_in_preset: false,
+            ..PlayProfile::default_profile()
+        };
+        writable_default.set_setting("AutoRepair", SettingValue::Bool(true));
+        save_profile(&dir, &writable_default).unwrap();
+
+        let mut options = RetailOptionsProfile::default();
+        options.choose_color_vision(ColorVisionMode::Deuteranopia);
+        options.tick_box(C::AutoRepair, true);
+        options.commit_settings(&dir).unwrap();
+        let mut skirmish = SessionOptions {
+            fog_of_war: true,
+            ..SessionOptions::default()
+        };
+
+        assert!(reset_default_profile(&dir, None, &mut options, &mut skirmish).unwrap());
+        assert_eq!(
+            std::fs::read(baseline_corrupt_backup_path(&dir)).unwrap(),
+            corrupt
+        );
+        assert!(!baseline_file_path(&dir).exists());
+        assert_eq!(try_load_baseline(&dir).unwrap(), ProfileBaseline::default());
+        assert!(!options.auto_repair());
+        assert!(!skirmish.fog_of_war);
+        assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
+        assert_eq!(
+            load_profile(&dir, DEFAULT_PROFILE_ID),
+            PlayProfile::default_profile()
+        );
+        // Play Profiles is unbricked: switching to Classic YR now succeeds.
+        let classic = PlayProfile::classic_yr_preset();
+        switch_active_profile(&dir, None, &classic, &mut options, &mut skirmish).unwrap();
+        assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+
+        // Case 2: Oversized regular `_baseline.json` also recovers cleanly in a mod context.
+        let mod_dir = temp_dir("reset-default-oversized-mod-recovery");
+        std::fs::create_dir_all(profiles_dir(&mod_dir)).unwrap();
+        let oversized = vec![b'x'; MAX_PROFILE_BYTES + 128];
+        std::fs::write(baseline_file_path(&mod_dir), &oversized).unwrap();
+        let mut mod_opts = RetailOptionsProfile::default();
+        let mut mod_sk = SessionOptions::default();
+        let mod_ctx = ActiveModProfile::new("RecoveryMod", None);
+        assert!(reset_default_profile(&mod_dir, Some(&mod_ctx), &mut mod_opts, &mut mod_sk).unwrap());
+        assert_eq!(
+            std::fs::read(baseline_corrupt_backup_path(&mod_dir)).unwrap(),
+            oversized
+        );
+        let recovered = try_load_baseline(&mod_dir).unwrap();
+        assert_eq!(recovered.last_mod.as_deref(), Some("recoverymod"));
+        assert_eq!(
+            recovered.mod_profiles.get("recoverymod").map(String::as_str),
+            Some(DEFAULT_PROFILE_ID)
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            // Case 3: Corrupt regular `_baseline.json` with a symlinked `_baseline.json.corrupt`
+            // recovers `_baseline.json` WITHOUT touching or overwriting the backup symlink target.
+            let backup_link_dir = temp_dir("reset-default-corrupt-backup-symlink");
+            std::fs::create_dir_all(profiles_dir(&backup_link_dir)).unwrap();
+            std::fs::write(baseline_file_path(&backup_link_dir), corrupt).unwrap();
+            let outside_backup = backup_link_dir.join("outside-backup.txt");
+            std::fs::write(&outside_backup, b"DO_NOT_OVERWRITE").unwrap();
+            symlink(&outside_backup, baseline_corrupt_backup_path(&backup_link_dir)).unwrap();
+
+            let mut bl_opts = RetailOptionsProfile::default();
+            let mut bl_sk = SessionOptions::default();
+            assert!(
+                reset_default_profile(&backup_link_dir, None, &mut bl_opts, &mut bl_sk).unwrap()
+            );
+            assert!(!baseline_file_path(&backup_link_dir).exists());
+            assert_eq!(std::fs::read(&outside_backup).unwrap(), b"DO_NOT_OVERWRITE");
+            let _ = std::fs::remove_dir_all(&backup_link_dir);
+
+            // Case 4: Symlinked `_baseline.json` (pointing to corrupt external JSON) MUST still
+            // be rejected with InvalidData without touching the symlink target or Default profile.
+            let link_dir = temp_dir("reset-default-symlink-baseline-reject");
+            std::fs::create_dir_all(profiles_dir(&link_dir)).unwrap();
+            save_profile(&link_dir, &writable_default).unwrap();
+            let outside_corrupt = link_dir.join("outside-corrupt.json");
+            std::fs::write(&outside_corrupt, corrupt).unwrap();
+            symlink(&outside_corrupt, baseline_file_path(&link_dir)).unwrap();
+
+            let mut link_opts = RetailOptionsProfile::default();
+            link_opts.tick_box(C::AutoRepair, true);
+            let mut link_sk = SessionOptions::default();
+            let before_link_opts = link_opts.clone();
+            assert_eq!(
+                reset_default_profile(&link_dir, None, &mut link_opts, &mut link_sk)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
+            assert_eq!(link_opts, before_link_opts);
+            assert_eq!(std::fs::read(&outside_corrupt).unwrap(), corrupt);
+            assert!(!baseline_corrupt_backup_path(&link_dir).exists());
+            assert_eq!(
+                load_exact_profile(&link_dir, DEFAULT_PROFILE_ID)
+                    .unwrap()
+                    .settings
+                    .get("AutoRepair"),
+                Some(&SettingValue::Bool(true))
+            );
+            let _ = std::fs::remove_dir_all(&link_dir);
+
+            // Case 5: Symlinked `PlayProfiles/` directory holding a regular corrupt `_baseline.json`
+            // MUST still be rejected with InvalidData without touching outside files.
+            let dir_link_root = temp_dir("reset-default-symlink-dir-reject");
+            let outside_profiles = dir_link_root.join("outside-profiles");
+            std::fs::create_dir_all(&outside_profiles).unwrap();
+            std::fs::write(outside_profiles.join("_baseline.json"), corrupt).unwrap();
+            symlink(&outside_profiles, profiles_dir(&dir_link_root)).unwrap();
+
+            let mut dir_link_opts = RetailOptionsProfile::default();
+            let mut dir_link_sk = SessionOptions::default();
+            assert_eq!(
+                reset_default_profile(&dir_link_root, None, &mut dir_link_opts, &mut dir_link_sk)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
+            assert_eq!(
+                std::fs::read(outside_profiles.join("_baseline.json")).unwrap(),
+                corrupt
+            );
+            assert!(!outside_profiles.join("_baseline.json.corrupt").exists());
+            let _ = std::fs::remove_dir_all(&dir_link_root);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&mod_dir);
     }
 
     #[test]

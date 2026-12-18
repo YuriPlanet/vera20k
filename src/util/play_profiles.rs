@@ -3359,6 +3359,8 @@ pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
 }
 
 const BASELINE_FILE_NAME: &str = "_baseline.json";
+const CORRUPT_BASELINE_BACKUP_NAME: &str = "_baseline.json.corrupt";
+const MAX_CORRUPT_BASELINE_BACKUP_BYTES: usize = 4 * 1024 * 1024;
 
 /// Local pre-override personal setting values and active-context bookkeeping
 /// stored in `<settings_dir>/PlayProfiles/_baseline.json`.
@@ -3452,6 +3454,104 @@ fn sanitize_remembered_profile_id(raw: &str, allow_mod_id: bool) -> Option<Strin
 /// Path to the local pre-override baseline store under `settings_dir/PlayProfiles/`.
 pub fn baseline_file_path(settings_dir: &Path) -> PathBuf {
     profiles_dir(settings_dir).join(BASELINE_FILE_NAME)
+}
+
+/// Path where `reset_default_profile` backs up a corrupt regular `_baseline.json`
+/// before clearing or replacing it.
+pub fn baseline_corrupt_backup_path(settings_dir: &Path) -> PathBuf {
+    profiles_dir(settings_dir).join(CORRUPT_BASELINE_BACKUP_NAME)
+}
+
+/// Whether `<settings_dir>/PlayProfiles/` is a real directory (not a symlink)
+/// and `_baseline.json` inside it is a regular file (not a symlink or directory).
+pub fn is_regular_baseline_file(settings_dir: &Path) -> bool {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        let dir = profiles_dir(settings_dir);
+        let dir_ok = std::fs::symlink_metadata(&dir)
+            .is_ok_and(|meta| !crate::util::file_system::is_link(&meta) && meta.is_dir());
+        if !dir_ok {
+            return false;
+        }
+        let path = baseline_file_path(settings_dir);
+        std::fs::symlink_metadata(&path)
+            .is_ok_and(|meta| !crate::util::file_system::is_link(&meta) && meta.is_file())
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        crate::util::file_system::is_file(&baseline_file_path(settings_dir))
+    }
+}
+
+/// Best-effort backup of a corrupt regular `_baseline.json` to
+/// `_baseline.json.corrupt`, refusing symlinks and non-regular destinations.
+pub fn backup_corrupt_baseline(settings_dir: &Path) {
+    if !is_regular_baseline_file(settings_dir) {
+        return;
+    }
+    let src = baseline_file_path(settings_dir);
+    let dst = baseline_corrupt_backup_path(settings_dir);
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        if let Ok(meta) = std::fs::symlink_metadata(&dst)
+            && (crate::util::file_system::is_link(&meta) || !meta.is_file())
+        {
+            log::warn!(
+                "Skipping corrupt Play Profile baseline backup because {} is not a regular file",
+                dst.display()
+            );
+            return;
+        }
+        let file = match crate::util::file_system::regular_file(&src) {
+            Ok(file) => file,
+            Err(error) => {
+                log::warn!(
+                    "Could not open corrupt Play Profile baseline {} for backup: {error}",
+                    src.display()
+                );
+                return;
+            }
+        };
+        let mut bytes = Vec::new();
+        if let Err(error) = file
+            .take(MAX_CORRUPT_BASELINE_BACKUP_BYTES as u64)
+            .read_to_end(&mut bytes)
+        {
+            log::warn!(
+                "Could not read corrupt Play Profile baseline {} for backup: {error}",
+                src.display()
+            );
+            return;
+        }
+        if let Err(error) = crate::util::file_system::write_regular_atomic(&dst, &bytes) {
+            log::warn!(
+                "Could not write corrupt Play Profile baseline backup {}: {error}",
+                dst.display()
+            );
+        }
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        match crate::util::file_system::read(&src) {
+            Ok(bytes) => {
+                let end = bytes.len().min(MAX_CORRUPT_BASELINE_BACKUP_BYTES);
+                if let Err(error) =
+                    crate::util::file_system::write_regular_atomic(&dst, &bytes[..end])
+                {
+                    log::warn!(
+                        "Could not write corrupt Play Profile baseline backup {}: {error}",
+                        dst.display()
+                    );
+                }
+            }
+            Err(error) => {
+                log::warn!(
+                    "Could not read corrupt Play Profile baseline {} for backup: {error}",
+                    src.display()
+                );
+            }
+        }
+    }
 }
 
 /// Load the local pre-override baseline, distinguishing a missing file (`Ok(default)`)

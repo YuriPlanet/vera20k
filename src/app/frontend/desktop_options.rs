@@ -165,7 +165,8 @@ fn read_regular_profile(path: &Path) -> std::io::Result<Vec<u8>> {
 
 #[cfg(all(test, tests_app_frontend))]
 fn write_profile(config: &GameConfig, original: &[u8], output: &[u8]) -> Result<()> {
-    write_profile_with_sync(config, original, output, None)
+    write_profile_with_sync(config, original, output, None)?;
+    Ok(())
 }
 
 fn write_profile_with_sync(
@@ -173,22 +174,44 @@ fn write_profile_with_sync(
     original: &[u8],
     output: &[u8],
     profile_sync: Option<crate::app::persistence::play_profiles::ExternalOptionsProfileSync>,
-) -> Result<()> {
+) -> Result<Vec<u8>> {
     let dir = config.paths.settings_dir();
     let path = profile_file::path(dir);
     // Import all first-run files only after successful validation, then check
-    // `PROFILE_CHANGED` and stage the replacement BEFORE mutating any Play
+    // `PROFILE_CHANGED` and create the staging file BEFORE mutating any Play
     // Profile or `_baseline.json` so a rejected write leaves them untouched.
     profile_file::import_legacy(&config.paths)?;
     ensure!(read_regular_profile(&path)? == original, "PROFILE_CHANGED");
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    temp.write_all(output)?;
-    crate::util::file_system::sync_file(temp.as_file())?;
+
+    // Optional Play Profile sync: if committing fails (e.g., read-only or
+    // unavailable `PlayProfiles/`), log a warning and still persist the user's
+    // normal `VERA.INI` edits without writing a dangling forked `ActiveProfile`.
     let committed_sync = match profile_sync {
-        Some(plan) => Some(plan.commit(dir)?),
+        Some(plan) => match plan.commit(dir) {
+            Ok(committed) => Some(committed),
+            Err(error) => {
+                log::warn!(
+                    "Could not sync Desktop Options edits into Play Profiles; saving VERA.INI without profile sync: {error}"
+                );
+                None
+            }
+        },
         None => None,
     };
+
+    let final_output = if let Some(forked_id) = committed_sync
+        .as_ref()
+        .and_then(|committed| committed.forked_active_profile_id())
+    {
+        set_ini_values(output, "VERA", &[("ActiveProfile", forked_id)])
+    } else {
+        output.to_vec()
+    };
+
     let publish = (|| -> Result<()> {
+        temp.write_all(&final_output)?;
+        crate::util::file_system::sync_file(temp.as_file())?;
         ensure!(read_regular_profile(&path)? == original, "PROFILE_CHANGED");
         temp.persist(&path)?;
         Ok(())
@@ -200,7 +223,7 @@ fn write_profile_with_sync(
         return Err(error);
     }
     crate::util::file_system::commit_storage()?;
-    Ok(())
+    Ok(final_output)
 }
 
 pub(super) fn run(
@@ -267,7 +290,7 @@ pub(super) fn run(
         window.height as u32,
         &copilots_dirs,
     );
-    let (mut after, rows) = controls::edit(&before, &request.changes, &devices)?;
+    let (after, rows) = controls::edit(&before, &request.changes, &devices)?;
     // Snapshot optional mod profile context read-only before `keyboard::edit`
     // consumes `active` (a packaged mod's prepared directory drops with it).
     let mod_ctx = (request.writing() && !request.changes.is_empty())
@@ -297,22 +320,17 @@ pub(super) fn run(
     } else {
         None
     };
-    if let Some(forked_id) = profile_sync
-        .as_ref()
-        .and_then(|plan| plan.forked_active_profile_id())
-    {
-        after.set_active_profile_id(forked_id);
-        output = set_ini_values(&output, "VERA", &[("ActiveProfile", forked_id)]);
-    }
+    let saved_output = if save {
+        write_profile_with_sync(&config, &bytes, &output, profile_sync)?
+    } else {
+        output
+    };
     let rules_changed = save && changes_rules(existing.then_some(&before), &after);
     let result = serde_json::to_string(&json!({
-        "version": 1, "revision":revision(&config,&output), "rows":rows, "keyboard":keyboard,
+        "version": 1, "revision":revision(&config,&saved_output), "rows":rows, "keyboard":keyboard,
         "matchDefaults":controls::match_defaults(&after),
         "rulesChanged": rules_changed, "installed":installed, "screens":devices.screens,
     }))?;
-    if save {
-        write_profile_with_sync(&config, &bytes, &output, profile_sync)?;
-    }
     Ok(result)
 }
 
