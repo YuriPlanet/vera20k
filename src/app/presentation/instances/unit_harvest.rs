@@ -344,6 +344,7 @@ mod tests {
     #[test]
     fn harvest_overlay_uses_opaque_default_draw_state_and_flat_z() {
         let entry = ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.0; 2],
             uv_size: [1.0; 2],
             pixel_size: [20.0, 16.0],

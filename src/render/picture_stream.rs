@@ -642,6 +642,7 @@ impl PictureStream {
         let extent = (pool_page.side / pool_page.scale) as f32;
         let size = self.slots[slot as usize].size;
         ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: at.map(|side| (side + PAGE_GAP) as f32 / extent),
             uv_size: size.map(|side| side as f32 / extent),
             page: u8::try_from(pool_page.atlas_page).unwrap_or(u8::MAX),
@@ -1143,6 +1144,7 @@ mod tests {
         };
         stream.add_frame(&id, [1, 2], [3, 4]);
         let entry = ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.5, 0.5],
             uv_size: [0.1, 0.1],
             pixel_size: [3.0, 4.0],

@@ -111,7 +111,9 @@ pub fn pack_subdir(name: &str) -> Option<PathBuf> {
 }
 
 fn load_reference_palette(dir: &Path) -> Option<Vec<u8>> {
-    let bytes = crate::util::content_crypt::decode(std::fs::read(dir.join("reference.pal")).ok()?, None).ok()?;
+    let bytes =
+        crate::util::content_crypt::decode(std::fs::read(dir.join("reference.pal")).ok()?, None)
+            .ok()?;
     if bytes.len() < 768 {
         return None;
     }
@@ -650,6 +652,7 @@ impl ShpHd {
                 self.entries.insert(
                     key.clone(),
                     ShpSpriteEntry {
+                        custom_palette: false,
                         uv_origin: origin.map(|v| v as f32 / side),
                         uv_size: size.map(|v| v as f32 / side),
                         page: page_byte,

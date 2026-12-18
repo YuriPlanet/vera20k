@@ -184,6 +184,10 @@ pub struct AnimTranslucencyInput {
     pub end_frame: i32,
     pub explicit_translucency: i32,
     pub instance_ramp: i32,
+    /// Phobos `AnimClass_DrawIt_Translucency` (`0x00423183` hook): the
+    /// effective `Animatable<TranslucencyLevel>` value (0/25/50/75) when the
+    /// Phobos switch is active. `None` keeps stock DrawIt selection.
+    pub phobos_translucency: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,6 +240,26 @@ pub fn anim_translucency_selection(input: AnimTranslucencyInput) -> AnimTransluc
         } else {
             0
         };
+        return AnimTranslucencyResult { draw: true, flags };
+    }
+    if let Some(level) = input.phobos_translucency {
+        // Phobos' hook replaces the stock `Translucency=` arm and fallback
+        // with `Animatable<TranslucencyLevel>::Get`: a mapped level (25/50/75)
+        // ORs its flag and stops when the building fade passed 15; a `None`
+        // level (0 or no usable value) falls back to the instance ramp mapping.
+        if level == 0 {
+            match input.instance_ramp {
+                16.. => return AnimTranslucencyResult { draw: false, flags },
+                6..=15 => flags |= 4,
+                1..=5 => flags |= 2,
+                _ => {}
+            }
+            return AnimTranslucencyResult { draw: true, flags };
+        }
+        if input.instance_ramp >= 15 {
+            return AnimTranslucencyResult { draw: false, flags };
+        }
+        flags |= translucency_flag(level);
         return AnimTranslucencyResult { draw: true, flags };
     }
     if input.explicit_translucency > 0 {

@@ -22,6 +22,7 @@ fn shadow_atlas() -> SpriteAtlas {
             house_color: HouseColorIndex(0),
         },
         ShpSpriteEntry {
+            custom_palette: false,
             uv_origin: [0.0; 2],
             uv_size: [1.0; 2],
             pixel_size: [12.0, 6.0],

@@ -41,6 +41,7 @@ fn draw_parts_lit(
     )?
     .0;
     let entry = ShpSpriteEntry {
+        custom_palette: false,
         uv_origin: [f32::from(current) / 4096.0, 0.0],
         uv_size: [0.02; 2],
         pixel_size: [10.0, 16.0],
@@ -84,6 +85,7 @@ fn draw_parts_lit(
             (
                 shadow_key,
                 ShpSpriteEntry {
+                    custom_palette: false,
                     page: 1,
                     offset_x: -2.0,
                     offset_y: -2.0,
