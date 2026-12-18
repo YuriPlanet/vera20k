@@ -338,11 +338,14 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Bool(accepted))
             }
             ShellCaptureCommand::ApplyChooseMapLeave(leave) => {
-                App::apply_choose_map_leave(state, leave);
+                App::choose_map(
+                    state,
+                    crate::app::shell_driver::ChooseMapInput::Leave(leave),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ApplyRandomMapLeave(leave) => {
-                App::apply_random_map_leave(state, leave);
+                App::random_map(state, crate::app::shell_driver::RandomMapStep::Leave(leave));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ApplySavedGameInput(results) => {
@@ -357,7 +360,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::CloseReplays => {
-                App::close_replays(state);
+                App::replays(state, crate::app::shell_driver::ReplaysStep::Close);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::EnterInGameMenuState(next) => {
@@ -390,12 +393,18 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 App::handle_campaign_score_mouse(state, down);
                 Ok(ShellCaptureReply::Done)
             }
-            ShellCaptureCommand::HandleChooseMapPromptMouseDown => Ok(ShellCaptureReply::Bool(
-                App::choose_map_prompt_pointer(state, Some(true)),
-            )),
-            ShellCaptureCommand::HandleChooseMapPromptMouseUp => Ok(ShellCaptureReply::Bool(
-                App::choose_map_prompt_pointer(state, Some(false)),
-            )),
+            ShellCaptureCommand::HandleChooseMapPromptMouseDown => {
+                Ok(ShellCaptureReply::Bool(App::choose_map(
+                    state,
+                    crate::app::shell_driver::ChooseMapInput::Pointer(Some(true)),
+                )))
+            }
+            ShellCaptureCommand::HandleChooseMapPromptMouseUp => {
+                Ok(ShellCaptureReply::Bool(App::choose_map(
+                    state,
+                    crate::app::shell_driver::ChooseMapInput::Pointer(Some(false)),
+                )))
+            }
             ShellCaptureCommand::HandleLauncherOptionsMouse(down) => {
                 App::handle_launcher_options_mouse(state, down);
                 Ok(ShellCaptureReply::Done)
@@ -424,7 +433,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleReplaysMouse(down) => {
-                App::handle_replays_mouse(state, down);
+                App::replays(state, crate::app::shell_driver::ReplaysStep::Pointer(down));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleScoreShellMouse(down) => {
@@ -499,15 +508,24 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ReturnToReplays => {
-                App::return_to_replays(state);
+                App::replays(state, crate::app::shell_driver::ReplaysStep::Return);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::StartCreditsRoll(return_to) => {
-                App::start_credits_roll(state, return_to);
+                App::credits_roll(
+                    state,
+                    crate::app::shell_driver::CreditsStep::Start(return_to),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::StartFullscreenMovie { name } => {
-                App::start_fullscreen_movie(state, &name, MovieReturn::MoviesAndCredits);
+                App::fullscreen_movie(
+                    state,
+                    crate::app::shell_driver::MovieStep::Start(
+                        &name,
+                        MovieReturn::MoviesAndCredits,
+                    ),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::StartSpawnSession(request) => {
@@ -807,7 +825,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::WolServiceEvent(event) => {
-                wol::service_event(state, *event);
+                wol::route(state, WolCall::Service(*event));
                 Ok(ShellCaptureReply::Done)
             }
         }

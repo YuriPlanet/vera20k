@@ -520,11 +520,14 @@ impl TacticalCaptureHost for EntryTacticalCaptureHost<'_> {
                 Ok(TacticalCaptureReply::Done)
             }
             TacticalCaptureCommand::PollRandomMapGeneration => {
-                let _ = crate::app::App::poll_random_map_generation(state);
+                let _ = crate::app::App::random_map(
+                    state,
+                    crate::app::shell_driver::RandomMapStep::Poll,
+                );
                 Ok(TacticalCaptureReply::Done)
             }
             TacticalCaptureCommand::AcceptRandomMapSetup => {
-                crate::app::App::accept_random_map_setup(state);
+                crate::app::App::random_map(state, crate::app::shell_driver::RandomMapStep::Accept);
                 Ok(TacticalCaptureReply::Done)
             }
             TacticalCaptureCommand::AdvanceExactStep => {

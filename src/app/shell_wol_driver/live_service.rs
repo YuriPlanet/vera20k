@@ -16,7 +16,7 @@ use crate::app::maps::Maps;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::online_driver::setup;
-use crate::app::online_driver::wol::service_event;
+use crate::app::online_driver::wol::{self, WolCall};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::{NetworkSetupEvent, NetworkSetupRequest};
@@ -150,7 +150,7 @@ fn run(
     while let Some(effect) = effects.pop_front() {
         let next = match effect {
             Effect::Wol(event) => {
-                service_event(state, event);
+                wol::route(state, WolCall::Service(event));
                 Vec::new()
             }
             Effect::Setup(event) => {
@@ -200,15 +200,15 @@ fn run(
                 Vec::new()
             }
             Effect::StartAborted => {
-                crate::app::online_driver::wol::start_aborted(state);
+                wol::route(state, WolCall::StartAborted);
                 Vec::new()
             }
             Effect::QuickMatchAborted => {
-                crate::app::online_driver::wol::quick_match_start_aborted(state);
+                wol::route(state, WolCall::QuickMatchStartAborted);
                 Vec::new()
             }
             Effect::RequestFailed { id, code } => {
-                crate::app::online_driver::wol::online_request_failed(state, id, code);
+                wol::route(state, WolCall::RequestFailed { id, code });
                 Vec::new()
             }
             Effect::FailWatch(key) => {
@@ -320,9 +320,9 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
         let mut kept = Vec::new();
         for request in requests {
             match local_answer(&request) {
-                Some(events) => events
-                    .into_iter()
-                    .for_each(|event| service_event(state, event)),
+                Some(events) => events.into_iter().for_each(|event| {
+                    wol::route(state, WolCall::Service(event));
+                }),
                 None => kept.push(request),
             }
         }
@@ -363,7 +363,10 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                     .any(|request| matches!(request, WolServiceRequest::EnsureApi))
                 {
                     log::warn!("Online play could not start its lobby service: {error:#}");
-                    service_event(state, WolServiceEvent::Api(WolApiStatus::Missing));
+                    wol::route(
+                        state,
+                        WolCall::Service(WolServiceEvent::Api(WolApiStatus::Missing)),
+                    );
                 }
                 return Some(Instant::now() + Duration::from_secs(1));
             }

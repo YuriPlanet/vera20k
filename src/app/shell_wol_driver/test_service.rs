@@ -26,7 +26,7 @@
 
 use crate::app::shell_wol::lobby::WolJoined;
 use crate::app::shell_wol::service::{WolHighScoreRecord, WolLadderRecord};
-use crate::app::online_driver::wol::service_event;
+use crate::app::online_driver::wol::{self, WolCall};
 use crate::app::shell_wol::{
     SERVER_STATUS_READY, WolApiStatus, WolLoginAccepted, WolServer, WolServerList, WolServiceEvent,
     WolProvider, WolServiceRequest, lobby, quick_match,
@@ -139,7 +139,7 @@ fn apply(state: &mut AppState, replies: Vec<Reply>) {
     while let Some(reply) = replies.pop_front() {
         let next = match reply {
             Reply::Event(event) => {
-                service_event(state, event);
+                wol::route(state, WolCall::Service(event));
                 Vec::new()
             }
             Reply::Setup { event, refused } => {

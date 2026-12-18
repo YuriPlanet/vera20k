@@ -1039,7 +1039,10 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         }
         GuiScreen::ChooseMap => match code {
             Some(winit::keyboard::KeyCode::Backspace) => {
-                crate::app::App::choose_map_search_backspace(state);
+                crate::app::App::choose_map(
+                    state,
+                    crate::app::shell_driver::ChooseMapInput::Backspace,
+                );
             }
             _ => {
                 if let Some(text) = text {
@@ -1398,7 +1401,10 @@ fn commit(state: &mut AppState, text: &str) {
                     .choose_map_modal()
                     .map_or(0, |modal| modal.search.chars().count());
                 for _ in 0..clear_len {
-                    crate::app::App::choose_map_search_backspace(state);
+                    crate::app::App::choose_map(
+                        state,
+                        crate::app::shell_driver::ChooseMapInput::Backspace,
+                    );
                 }
             }
             crate::app::shell_skirmish::choose_map_search_text(

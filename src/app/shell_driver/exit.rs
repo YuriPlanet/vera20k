@@ -196,14 +196,21 @@ impl ShellExitThen {
                     &state.settings,
                     action,
                 ) {
-                    Some(MoviesCreditsEffect::SneakPeeks) => App::start_fullscreen_movie(
-                        state,
-                        SNEAK_PEEK_MOVIE,
-                        MovieReturn::MoviesAndCredits,
-                    ),
-                    Some(MoviesCreditsEffect::ViewCredits) => {
-                        App::start_credits_roll(state, CreditsReturn::MoviesAndCredits)
+                    Some(MoviesCreditsEffect::SneakPeeks) => {
+                        App::fullscreen_movie(
+                            state,
+                            crate::app::shell_driver::MovieStep::Start(
+                                SNEAK_PEEK_MOVIE,
+                                MovieReturn::MoviesAndCredits,
+                            ),
+                        );
                     }
+                    Some(MoviesCreditsEffect::ViewCredits) => App::credits_roll(
+                        state,
+                        crate::app::shell_driver::CreditsStep::Start(
+                            CreditsReturn::MoviesAndCredits,
+                        ),
+                    ),
                     None => {}
                 }
             }
@@ -218,7 +225,10 @@ impl ShellExitThen {
                     &state.dialogs,
                     &mut state.movies,
                 ) {
-                    App::start_fullscreen_movie(state, file, MovieReturn::MovieList);
+                    App::fullscreen_movie(
+                        state,
+                        crate::app::shell_driver::MovieStep::Start(file, MovieReturn::MovieList),
+                    );
                 }
             }
             Self::OpenLauncherOptions => crate::app::shell_main_menu::open_launcher_options_dialog(
@@ -339,7 +349,9 @@ impl ShellExitThen {
                     App::screen_pointer(state, ScreenPage::LoadSavedGame, None);
                 }
             }
-            Self::WatchReplay(launch) => App::commit_watch_replay(state, *launch),
+            Self::WatchReplay(launch) => {
+                App::replays(state, crate::app::shell_driver::ReplaysStep::Load(*launch))
+            }
             Self::CampaignBack => crate::app::shell_campaign::commit_campaign_back(
                 &mut state.frontend.chrome,
                 &mut state.frontend.main_menu,
@@ -354,7 +366,9 @@ impl ShellExitThen {
                 &mut state.frontend.skirmish_aux,
                 &mut state.frontend.multiplayer_shell_runtime,
             ),
-            Self::AcceptRandomMap => App::accept_random_map_setup(state),
+            Self::AcceptRandomMap => {
+                App::random_map(state, crate::app::shell_driver::RandomMapStep::Accept);
+            }
             Self::ChooseMapSavedSeed(file) => {
                 Self::ChooseMapRandomMap.run(state);
                 crate::app::shell_saved_seeds::load_random_map_seed(
@@ -380,7 +394,10 @@ impl ShellExitThen {
                     .choose_map_modal_mut()
                     .and_then(|modal| modal.use_selection.take())
                 {
-                    App::commit_choose_map_use(state, selection);
+                    App::choose_map(
+                        state,
+                        crate::app::shell_driver::ChooseMapInput::Use(selection),
+                    );
                 }
             }
             Self::CloseChooseMap => crate::app::shell_skirmish::close_choose_map_modal(

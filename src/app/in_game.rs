@@ -1480,12 +1480,12 @@ impl App {
             // Keep the stopped world and its campaign identity until the movie
             // returns. The shared movie presenter runs on the shell screen.
             state.frontend.chrome.set_screen(GameScreen::MainMenu);
-            Self::start_fullscreen_movie(
+            Self::fullscreen_movie(
                 state,
-                &movie,
-                crate::app::shell_driver::MovieReturn::CampaignResult(Box::new(
-                    destination,
-                )),
+                crate::app::shell_driver::MovieStep::Start(
+                    &movie,
+                    crate::app::shell_driver::MovieReturn::CampaignResult(Box::new(destination)),
+                ),
             );
         } else {
             Self::complete_scenario_exit(state, destination);

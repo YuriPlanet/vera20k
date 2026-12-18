@@ -3515,7 +3515,7 @@ fn fail_loading_with(
     );
     reset_loading_presentation(&mut state.renderer, &mut state.loading);
     if state.frontend.replays.playing() {
-        crate::app::App::return_to_replays(state);
+        crate::app::App::replays(state, crate::app::shell_driver::ReplaysStep::Return);
         if notify {
             crate::app::shell_movies_credits::replay_error(
                 &state.platform,

@@ -827,7 +827,7 @@ impl App {
                 match request {
                     crate::app::mobile_hud::LeaveRequest::Replay => {
                         if state.frontend.replays.playing() {
-                            Self::return_to_replays(state);
+                            Self::replays(state, crate::app::shell_driver::ReplaysStep::Return);
                         } else {
                             run.exit();
                             return RuntimeServiceResult {
@@ -1008,7 +1008,7 @@ impl App {
             match request {
                 crate::app::mobile_hud::LeaveRequest::Replay => {
                     if state.frontend.replays.playing() {
-                        Self::return_to_replays(state);
+                        Self::replays(state, crate::app::shell_driver::ReplaysStep::Return);
                     } else {
                         run.exit();
                         return RuntimeServiceResult {
@@ -1670,7 +1670,7 @@ impl App {
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
     ) -> Result<()> {
-        let changed = Self::poll_random_map_generation(state);
+        let changed = Self::random_map(state, crate::app::shell_driver::RandomMapStep::Poll);
         if changed || state.frontend.skirmish_aux.random_map_generation().is_some() {
             state.platform.window.request_redraw();
         }
@@ -2169,10 +2169,12 @@ impl App {
             // `0x0052CB50` (from `0x0052CA65`) plays the first-run intro after
             // the splash and before the shell's first paint.
             if state.startup.take_intro() {
-                Self::start_fullscreen_movie(
+                Self::fullscreen_movie(
                     state,
-                    crate::app::frontend::fullscreen_movie::STARTUP_INTRO_MOVIE,
-                    crate::app::shell_driver::MovieReturn::StartupIntro,
+                    crate::app::shell_driver::MovieStep::Start(
+                        crate::app::frontend::fullscreen_movie::STARTUP_INTRO_MOVIE,
+                        crate::app::shell_driver::MovieReturn::StartupIntro,
+                    ),
                 );
             }
         }
@@ -2908,7 +2910,7 @@ impl App {
                 painted?;
             }
             _ if screen_page == ScreenPage::FullscreenMovie => {
-                if Self::advance_fullscreen_movie(state) {
+                if Self::fullscreen_movie(state, crate::app::shell_driver::MovieStep::Advance) {
                     let _ = sim_tick_driver::resume_interrupted_frame(
                         state,
                         sim_tick::InterruptedFrame::TriggerMovie,
@@ -2933,7 +2935,7 @@ impl App {
                 }
             }
             _ if screen_page == ScreenPage::CreditsRoll => {
-                Self::advance_credits_roll(state);
+                Self::credits_roll(state, crate::app::shell_driver::CreditsStep::Advance);
                 if state.movies.credits_rolling() {
                     crate::app::frontend::movies_credits_render::render_credits_roll(
                         state.platform.focus.window_active(),
