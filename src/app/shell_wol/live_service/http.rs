@@ -2660,4 +2660,64 @@ mod tests {
             .count();
         assert_eq!(event_polls, 1, "expected polling to stop after watch_kicked");
     }
+
+    #[test]
+    fn stop_watch_request_halts_poll_events_without_watch_kicked_event() {
+        let (address, lobby) = local_lobby(|head, _| {
+            if request_path(head).starts_with("/v1/events") {
+                return (200, json!({"cursor": 10, "events": []}));
+            }
+            (200, json!({"cursor": 10, "events": []}))
+        });
+        let (requests, input) = std::sync::mpsc::channel();
+        let (output, responses) = std::sync::mpsc::channel();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let stopping = Arc::clone(&stopping);
+            let base = format!("http://{address}");
+            std::thread::spawn(move || run(base, "test-build".into(), input, output, stopping))
+        };
+        requests
+            .send(Request::AdoptSession {
+                token: "synthetic-test-session".into(),
+                cursor: 10,
+                resume: None,
+                watch: Some("m-watch".into()),
+            })
+            .unwrap();
+        // First PollEvents hits `/v1/events` (returns empty events, no watch_kicked).
+        requests.send(Request::PollEvents).unwrap();
+        // Explicit StopWatch must halt all subsequent PollEvents even without watch_kicked.
+        requests.send(Request::StopWatch).unwrap();
+        requests.send(Request::PollEvents).unwrap();
+        requests.send(Request::PollEvents).unwrap();
+        // Flush the worker queue via a command completed locally under watch_refused.
+        requests
+            .send(Request::Command {
+                id: 1,
+                operation: "watch_chat",
+                payload: json!({"match_id": "m-watch", "text": "after-stop"}),
+            })
+            .unwrap();
+        assert!(matches!(
+            responses.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Response::CommandCompleted {
+                id: 1,
+                operation: "watch_chat"
+            }
+        ));
+
+        stopping.store(true, Ordering::Release);
+        drop(requests);
+        worker.join().unwrap();
+        let seen = close_lobby(address, lobby);
+        let event_polls = seen
+            .iter()
+            .filter(|(head, _)| request_path(head).starts_with("/v1/events"))
+            .count();
+        assert_eq!(
+            event_polls, 1,
+            "expected Request::StopWatch to stop further /v1/events polls independently"
+        );
+    }
 }

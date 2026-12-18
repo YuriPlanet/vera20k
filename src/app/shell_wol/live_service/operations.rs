@@ -201,6 +201,25 @@ impl LiveService {
         }
     }
 
+    /// Detached test service backed by in-memory channels without spawning a
+    /// background HTTP thread.
+    #[cfg(all(
+        any(test, feature = "test-support"),
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub fn test_detached() -> (Self, Receiver<http::Request>, Sender<http::Response>) {
+        let (requests, input) = mpsc::channel();
+        let (output, responses) = mpsc::channel();
+        let service = Self::with_worker(
+            "https://lobby.test".into(),
+            "test-build".into(),
+            Arc::new(AtomicBool::new(false)),
+            requests,
+            responses,
+        );
+        (service, input, output)
+    }
+
     pub fn build_version(&self) -> &str {
         &self.build_version
     }

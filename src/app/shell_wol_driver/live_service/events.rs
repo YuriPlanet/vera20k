@@ -1080,6 +1080,23 @@ fn sanitize_incoming_watcher_chat(from: &str, text: &str) -> Option<(String, Str
     (!from.is_empty() && !text.is_empty()).then_some((from, text))
 }
 
+fn post_watcher_line_to_ctx(
+    ctx: &mut crate::app::input::messages::MessageCtx<'_>,
+    sounds: &mut crate::app::ui_sound::UiSounds,
+    from: Option<&str>,
+    text: &str,
+) {
+    if let Some(sender) = from {
+        if ctx.messages.chat().watchers_muted() {
+            return;
+        }
+        let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
+        crate::app::input::messages::post_chat_line(ctx, sounds, sender, text, rgb);
+    } else {
+        crate::app::input::messages::post_relay_notice(ctx, sounds, text);
+    }
+}
+
 fn post_in_game_watcher_message(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
@@ -1094,9 +1111,6 @@ fn post_in_game_watcher_message(
     text: &str,
 ) {
     if *frontend.chrome.screen() != crate::ui::game_screen::GameScreen::InGame {
-        return;
-    }
-    if from.is_some() && match_state.messages.chat().watchers_muted() {
         return;
     }
     let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -1114,12 +1128,7 @@ fn post_in_game_watcher_message(
             shell_rules,
             settings,
         );
-        if let Some(sender) = from {
-            let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
-            crate::app::input::messages::post_chat_line(&mut ctx, &mut sounds, sender, text, rgb);
-        } else {
-            crate::app::input::messages::post_relay_notice(&mut ctx, &mut sounds, text);
-        }
+        post_watcher_line_to_ctx(&mut ctx, &mut sounds, from, text);
     }
     crate::app::ui_sound::play_ui_sounds(
         crate::app::shell_rules::active_rules(
@@ -1158,5 +1167,57 @@ mod tests {
             sanitize_incoming_watcher_chat("Watcher", "\x00\n\u{200F} "),
             None
         );
+    }
+
+    #[test]
+    fn watcher_message_mute_blocks_watcher_chat_but_allows_system_notices() {
+        let glyphs: Vec<(u16, u32)> = (0x20u16..=0x7Eu16).map(|cp| (cp, 5)).collect();
+        let font = crate::render::bit_font::tests::make_test_font(&glyphs, 5);
+        let sim_runtime = crate::app::match_runtime::sim_host::SimHost::without_drivers_for_test();
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str("[AudioVisual]\nMessageDelay=1\n"),
+        )
+        .unwrap();
+        let house_colors = crate::map::houses::HouseColorMap::default();
+        let mut messages = crate::app::input::messages::MatchMessagesState::default();
+        let mut ctx = crate::app::input::messages::MessageCtx {
+            messages: &mut messages,
+            bit_font: &font,
+            sim_runtime: &sim_runtime,
+            rules: Some(&rules),
+            house_colors: &house_colors,
+            now_ms: 0,
+            replay_playback: false,
+            lane: crate::app::presentation::sidebar_surface::MessageLaneView {
+                x: 0,
+                y: 0,
+                width: 800,
+                typing: false,
+            },
+            detailed_eva_text: false,
+            campaign_faction_colors: false,
+        };
+        ctx.sync_view();
+
+        // Unmuted: watcher chat posts line and plays sound.
+        let mut sounds = crate::app::ui_sound::UiSounds::default();
+        post_watcher_line_to_ctx(&mut ctx, &mut sounds, Some("Spec"), "hello");
+        assert_eq!(ctx.messages.messages().len(), 1);
+        assert!(ctx.messages.messages()[0].text.contains("Spec"));
+        assert!(ctx.messages.messages()[0].text.contains("hello"));
+        assert!(!sounds.as_slice().is_empty());
+
+        // Muted: watcher chat (`from: Some`) is suppressed with no sound.
+        ctx.messages.chat_mut().set_watchers_muted(true);
+        let mut muted_sounds = crate::app::ui_sound::UiSounds::default();
+        post_watcher_line_to_ctx(&mut ctx, &mut muted_sounds, Some("Spec"), "muted line");
+        assert_eq!(ctx.messages.messages().len(), 1);
+        assert!(muted_sounds.as_slice().is_empty());
+
+        // Muted: system notices (`from: None`) still display normally.
+        let mut notice_sounds = crate::app::ui_sound::UiSounds::default();
+        post_watcher_line_to_ctx(&mut ctx, &mut notice_sounds, None, "Please wait.");
+        assert_eq!(ctx.messages.messages().len(), 2);
+        assert_eq!(ctx.messages.messages()[1].text, "Please wait.");
     }
 }

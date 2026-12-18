@@ -755,7 +755,9 @@ pub fn right_button(
 }
 
 /// Open the in-game chat edit in watcher mode (observer prefix and color,
-/// routing submission into `ChatEffects::watcher_chats`).
+/// routing submission into `ChatEffects::watcher_chats`). Overflow is disabled
+/// so each watcher chat submission stays within one editable line (`<= 97`
+/// UTF-16 units) and maps 1:1 to a single `watch_chat` cooldown window.
 fn open_watcher_edit(
     ctx: &mut MessageCtx<'_>,
     strings: &Strings,
@@ -773,7 +775,7 @@ fn open_watcher_edit(
     );
     let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
     let (list, chat) = ctx.messages.list_and_chat_mut();
-    if list.add_edit(&prefix, rgb, true) {
+    if list.add_edit(&prefix, rgb, false) {
         chat.target = ChatTarget::Watcher;
         chat.overflow = None;
         true
@@ -1884,7 +1886,7 @@ mod tests {
         let mut list = crate::ui::messages::MessageList::scenario();
         list.set_width(640);
         chat.target = ChatTarget::Watcher;
-        assert!(list.add_edit("Watcher: ", [0.8; 3], true));
+        assert!(list.add_edit("Watcher: ", [0.8; 3], false));
         for unit in "gg wp!".encode_utf16() {
             assert_eq!(
                 chat.watcher_post(list.input(EditKey::Unit(unit), &|s| s.len() as i32)),
@@ -1899,7 +1901,7 @@ mod tests {
 
         // Escape cancels without emitting chat.
         chat.target = ChatTarget::Watcher;
-        assert!(list.add_edit("Watcher: ", [0.8; 3], true));
+        assert!(list.add_edit("Watcher: ", [0.8; 3], false));
         for unit in "draft".encode_utf16() {
             let _ = chat.watcher_post(list.input(EditKey::Unit(unit), &|s| s.len() as i32));
         }
@@ -1958,5 +1960,176 @@ mod tests {
         assert_eq!(touch_chat_target(true, false, true), Some(ChatTarget::Watcher));
         assert_eq!(touch_chat_target(false, false, true), Some(ChatTarget::Skirmish));
         assert_eq!(touch_chat_target(false, false, false), Some(ChatTarget::Listeners));
+    }
+
+    fn test_message_ctx<'a>(
+        messages: &'a mut MatchMessagesState,
+        bit_font: &'a crate::render::bit_font::BitFont,
+        sim_runtime: &'a SimHost,
+        rules: &'a crate::rules::ruleset::RuleSet,
+        house_colors: &'a crate::map::houses::HouseColorMap,
+        width: i32,
+    ) -> MessageCtx<'a> {
+        let mut ctx = MessageCtx {
+            messages,
+            bit_font,
+            sim_runtime,
+            rules: Some(rules),
+            house_colors,
+            now_ms: 0,
+            replay_playback: false,
+            lane: crate::app::presentation::sidebar_surface::MessageLaneView {
+                x: 0,
+                y: 0,
+                width,
+                typing: false,
+            },
+            detailed_eva_text: false,
+            campaign_faction_colors: false,
+        };
+        ctx.sync_view();
+        ctx
+    }
+
+    #[test]
+    fn watcher_chat_edit_disables_overflow_and_emits_single_message_on_send_line() {
+        let glyphs: Vec<(u16, u32)> = (0x20u16..=0x7Eu16).map(|cp| (cp, 5)).collect();
+        let font = crate::render::bit_font::tests::make_test_font(&glyphs, 5);
+        let sim_runtime = SimHost::without_drivers_for_test();
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str("[AudioVisual]\nMessageDelay=1\n"),
+        )
+        .unwrap();
+        let house_colors = crate::map::houses::HouseColorMap::default();
+        let strings = Strings::new(None);
+        let long = "a".repeat(140);
+
+        // Wide lane (hits 97-unit edit cap) and narrow lane (hits pixel width cap):
+        // neither may emit split overflow chunks that would trip the watcher cooldown.
+        for width in [1200, 260] {
+            let mut messages = MatchMessagesState::default();
+            let mut session = MatchSession::default();
+            let mut beacons = BeaconManager::default();
+            let ime = ImeState::default();
+            let mut effects = ChatEffects::default();
+            let mut ctx = test_message_ctx(
+                &mut messages,
+                &font,
+                &sim_runtime,
+                &rules,
+                &house_colors,
+                width,
+            );
+
+            send_line(
+                &mut ctx,
+                &mut session,
+                &mut beacons,
+                &ime,
+                &strings,
+                SessionMode::Wol,
+                true,
+                Some("Spec"),
+                false,
+                &long,
+                &mut effects,
+            );
+            assert_eq!(
+                effects.watcher_chats.len(),
+                1,
+                "width={width} must emit one bounded watcher message without overflow splits"
+            );
+            assert!(effects.watcher_chats[0].encode_utf16().count() <= 97);
+            assert!(!ctx.messages.editing());
+            assert_eq!(ctx.messages.chat().target, ChatTarget::None);
+        }
+    }
+
+    #[test]
+    fn player_chat_apply_input_intercepts_watcher_mute_commands_locally() {
+        let glyphs: Vec<(u16, u32)> = (0x20u16..=0x7Eu16).map(|cp| (cp, 5)).collect();
+        let font = crate::render::bit_font::tests::make_test_font(&glyphs, 5);
+        let sim_runtime = SimHost::without_drivers_for_test();
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str("[AudioVisual]\nMessageDelay=1\n"),
+        )
+        .unwrap();
+        let house_colors = crate::map::houses::HouseColorMap::default();
+        let strings = Strings::new(None);
+        let mut messages = MatchMessagesState::default();
+        let mut session = MatchSession::default();
+        let mut beacons = BeaconManager::default();
+        let ime = ImeState::default();
+        let mut ctx = test_message_ctx(
+            &mut messages,
+            &font,
+            &sim_runtime,
+            &rules,
+            &house_colors,
+            800,
+        );
+
+        let submit_player_line = |ctx: &mut MessageCtx<'_>,
+                                  session: &mut MatchSession,
+                                  beacons: &mut BeaconManager,
+                                  line: &str,
+                                  overflowed: bool| {
+            let mut effects = ChatEffects::default();
+            let (list, chat) = ctx.messages.list_and_chat_mut();
+            assert!(list.add_edit("Host: ", [1.0; 3], true));
+            chat.target = ChatTarget::All;
+            chat.overflow = overflowed.then_some(LineKind::Message);
+            for unit in line.encode_utf16() {
+                apply_input(
+                    ctx,
+                    session,
+                    beacons,
+                    &ime,
+                    &strings,
+                    SessionMode::Wol,
+                    EditKey::Unit(unit),
+                    &mut effects,
+                );
+            }
+            apply_input(
+                ctx,
+                session,
+                beacons,
+                &ime,
+                &strings,
+                SessionMode::Wol,
+                EditKey::Enter,
+                &mut effects,
+            );
+            effects
+        };
+
+        // Whole-line `/mutewatchers` toggles local mute, posts notice, and sends nothing.
+        let effects = submit_player_line(&mut ctx, &mut session, &mut beacons, "/mutewatchers", false);
+        assert!(ctx.messages.chat().watchers_muted());
+        assert_eq!(ctx.messages.chat().target, ChatTarget::None);
+        assert!(effects.watcher_chats.is_empty());
+        assert!(session.take_network_send_requests().is_empty());
+        assert!(
+            ctx.messages
+                .messages()
+                .iter()
+                .any(|m| m.text == crate::i18n::tr("VERA:WatcherChatMuted"))
+        );
+
+        // Overflowed tail must NOT trigger `/unmutewatchers`.
+        let _ = submit_player_line(&mut ctx, &mut session, &mut beacons, "/unmutewatchers", true);
+        assert!(ctx.messages.chat().watchers_muted());
+
+        // Whole-line `/unmute watchers` restores watcher chat locally without broadcasting.
+        let _ = submit_player_line(&mut ctx, &mut session, &mut beacons, "/unmute watchers", false);
+        assert!(!ctx.messages.chat().watchers_muted());
+        assert!(session.take_network_send_requests().is_empty());
+        assert!(
+            ctx.messages
+                .messages()
+                .iter()
+                .any(|m| m.text == crate::i18n::tr("VERA:WatcherChatUnmuted"))
+        );
     }
 }
