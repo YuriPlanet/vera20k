@@ -40,12 +40,16 @@ carry `CONVERTED_RULES_HASH` and skip the comparison.
 Every writer has one row in the `WRITERS` table of
 [`migration.rs`](../../src/sim/snapshot/migration.rs): the writers it was
 built on, the fields and enum variants it added, the bytes an added field
-reads as in an older save when zero bytes are not its default, and any field
-it stopped storing. What an older save lacks is derived from the rows its
-writer was not built on. For a new layout, add its ID and one row at the end,
-built on the row that was last; a writer that joins two branches is built on
-both. Leave the older rows as they are: changing one changes how every save
-from before that writer converts, and a test pins them.
+reads as in an older save (zero bytes unless the row says otherwise), and any
+field it stopped storing. What an older save lacks is derived from the rows
+its writer was not built on. For a new layout, add its ID and one row at the
+end, built on the row that was last; a writer that joins two branches is built
+on both. The build fails if the newest row is not built, directly or through
+other rows, on every row above it. Leave the older rows as they are: changing
+one changes how every save from before that writer converts. A test holds the
+rows up to `KRATOS_AIRCRAFT_ATTITUDE` to a digest. Update the digest only
+where one of those rows has to follow a renamed struct or field or a default
+value that grew with its type, and say so in the change.
 
 Keep the published writers' inputs in the
 [release fixtures](../../tools/save_compatibility/fixtures/README.md). Add a

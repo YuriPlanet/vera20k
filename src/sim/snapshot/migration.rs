@@ -611,9 +611,9 @@ struct Writer {
     built_on: &'static [u32],
     /// The fields it was the first to store.
     adds: &'static [Fields],
-    /// What an added field reads as in a save without it, where the codec's
-    /// zero bytes would not be the value an older world needs: struct, field,
-    /// encoding.
+    /// What an added field reads as in a save without it: struct, field,
+    /// encoding. A field with no entry reads as zero bytes, which most fields
+    /// rely on and some rows spell out.
     reads_as: &'static [(&'static str, &'static str, &'static [u8])],
     /// The enum variants it appended, in declaration order. Older tags kept
     /// their places.
@@ -635,12 +635,13 @@ impl Writer {
     };
 }
 
-/// Every writer whose saves this build reads, oldest first, ending with the
-/// layout this build writes.
+/// Every writer whose saves this build converts, oldest first, ending with
+/// the layout this build writes. The three local writers `early_columns`
+/// reads take what they lack from these rows too.
 ///
 /// To change the save format, add the new layout id above and one row here,
-/// built on the row that was last. Nothing else in this file names what the
-/// older writers lack.
+/// built on the row that was last. What each older writer lacks follows from
+/// the rows, and [`MISREAD`] holds the only exceptions.
 const WRITERS: &[Writer] = &[
     // The oldest saves this build converts.
     Writer {
@@ -1731,8 +1732,9 @@ const WRITERS: &[Writer] = &[
 const TARGET: u32 = WRITERS[WRITERS.len() - 1].layout;
 
 // Refuse a table the derivation cannot trust while the crate compiles: every
-// row has its own id, only the first is built on nothing, and a row is built
-// on rows above it.
+// row has its own id, only the first is built on nothing, a row is built on
+// rows above it, and the newest row is built, directly or through others, on
+// every other row.
 const _: () = {
     let mut row = 0;
     while row < WRITERS.len() {
@@ -1763,12 +1765,35 @@ const _: () = {
         }
         row += 1;
     }
+    // A newest row that skips one would have its own saves, and those of every
+    // writer after it, read as lacking what the skipped row added. One pass
+    // upward from the newest row marks all it is built on.
+    let mut known = [false; WRITERS.len()];
+    known[WRITERS.len() - 1] = true;
+    let mut row = WRITERS.len();
+    while row > 0 {
+        row -= 1;
+        assert!(
+            known[row],
+            "the newest writer is built, directly or through others, on every other"
+        );
+        let writer = &WRITERS[row];
+        let mut above = 0;
+        while above < row {
+            let mut parent = 0;
+            while parent < writer.built_on.len() {
+                known[above] |= WRITERS[above].layout == writer.built_on[parent];
+                parent += 1;
+            }
+            above += 1;
+        }
+    }
 };
 
 /// Where conversion reads a writer's saves differently from what [`WRITERS`]
-/// says. Each entry was a slip in the hand-written lists the table replaced
-/// and is kept so this build converts every save exactly as the last one did.
-/// Removing an entry applies the table's own answer.
+/// says. Each entry is a known mistake in how those saves are read, kept
+/// because correcting one changes what this build makes of that writer's
+/// saves. Removing an entry applies the table's own answer.
 struct Misread {
     layout: u32,
     /// Fields read as absent although the writer stored them.
@@ -1780,12 +1805,12 @@ struct Misread {
 }
 
 impl Misread {
-    /// Five writers after the manager tables moved were left out of the list
-    /// of writers that had moved them, and out of the list of writers that
-    /// had `WeaponSlot::BunkerAir`. Their saves are read with the tables still
-    /// on every object and no envelope block, which a save holding any object
-    /// cannot survive.
-    const fn before_manager_stores(layout: u32) -> Self {
+    /// A writer built on the manager-store move, read as if it were not: with
+    /// the six tables still on every object, no envelope block and no
+    /// `WeaponSlot::BunkerAir`. The read takes six optional tables per object
+    /// that the save does not hold, so a save holding any object is misread
+    /// from the first one on.
+    const fn as_before_manager_stores(layout: u32) -> Self {
         Self {
             layout,
             lacks: &[],
@@ -1796,14 +1821,15 @@ impl Misread {
 }
 
 const MISREAD: &[Misread] = &[
-    Misread::before_manager_stores(PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES),
-    Misread::before_manager_stores(PHOBOS_SIDEBAR_COLLAPSE),
-    Misread::before_manager_stores(PHOBOS_SHIELDS),
-    Misread::before_manager_stores(PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE),
+    Misread::as_before_manager_stores(PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES),
+    Misread::as_before_manager_stores(PHOBOS_SIDEBAR_COLLAPSE),
+    Misread::as_before_manager_stores(PHOBOS_SHIELDS),
+    Misread::as_before_manager_stores(PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE),
     // The layout v0.4.9 shipped.
-    Misread::before_manager_stores(PHOBOS_TIMER_BLINK_COLOR),
-    // The threat-delay writer was listed as lacking the field it added, so a
-    // save of its own holding a mind-control link is read four bytes short.
+    Misread::as_before_manager_stores(PHOBOS_TIMER_BLINK_COLOR),
+    // The threat-delay writer, read as lacking the field it added. Every
+    // object stores a mind-control link, controlled or not, so each object in
+    // a save of that writer is read four bytes short.
     Misread {
         layout: PHOBOS_MIND_CONTROL_THREAT_DELAY,
         lacks: &[("MindControlLink", &["controlled_threat_frame"])],
@@ -2208,6 +2234,26 @@ mod tests {
             assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, TARGET);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
+    }
+
+    #[test]
+    fn a_shield_from_before_the_transfer_state_converts_as_attached() {
+        use crate::sim::shield::ShieldState;
+
+        let previous = previous_layout(PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED)
+            .expect("the combined anim writer");
+        let shield = ShieldState::new("Shield".to_string(), 100, 100);
+        assert!(!shield.is_attached());
+        let old = save_codec::serialize_previous(&shield, &previous).unwrap();
+        let current = save_codec::serialize(&shield).unwrap();
+        assert_eq!(current.len(), old.len() + 1);
+        let mut missing = Vec::new();
+        let (restored, rest): (ShieldState, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].1, &[1]);
+        assert!(restored.is_attached());
     }
 
     #[test]
@@ -4182,7 +4228,7 @@ mod tests {
     }
 
     #[test]
-    fn only_saves_from_before_the_manager_stores_hold_the_tables_on_each_object() {
+    fn a_writer_built_on_the_manager_store_move_keeps_no_tables_on_each_object() {
         let on_objects = |layout| {
             previous_layout(layout)
                 .expect("an older writer")
@@ -4199,48 +4245,105 @@ mod tests {
         assert!(!on_objects(RA2_BASE_DEFENSE_AND_MANAGER_STORES));
         assert!(!on_objects(PHOBOS_ALTERNATE_FLH));
         assert!(!on_objects(PHOBOS_SHIELD_TRANSFER_STATE));
+        // Five writers built on the move are read otherwise: the next test.
     }
 
-    /// Every row and kept misread folded into one number.
+    #[test]
+    fn each_kept_misread_still_applies() {
+        let moved = WRITERS
+            .iter()
+            .position(|writer| writer.layout == NPATCH_MANAGER_STORES)
+            .expect("the writer that moved the tables");
+        let (_, older) = WRITERS.split_last().unwrap();
+        // Built on the move, yet read with the tables on each object and
+        // without a weapon slot they had.
+        let as_before: Vec<u32> = older
+            .iter()
+            .enumerate()
+            .filter(|&(index, writer)| {
+                built_on(index)[moved]
+                    && previous_layout(writer.layout)
+                        .unwrap()
+                        .uses_legacy_entity_manager_caches()
+            })
+            .map(|(_, writer)| writer.layout)
+            .collect();
+        assert_eq!(
+            as_before,
+            [
+                PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES,
+                PHOBOS_SIDEBAR_COLLAPSE,
+                PHOBOS_SHIELDS,
+                PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE,
+                PHOBOS_TIMER_BLINK_COLOR,
+            ]
+        );
+        for layout in as_before {
+            assert!(
+                previous_layout(layout)
+                    .unwrap()
+                    .absent_variants
+                    .contains(&("WeaponSlot", "BunkerAir"))
+            );
+        }
+        // Read as lacking the field it added.
+        assert!(
+            lacks(PHOBOS_MIND_CONTROL_THREAT_DELAY)
+                .contains(&("MindControlLink", "controlled_threat_frame"))
+        );
+    }
+
+    /// Every row and kept misread folded into one number. Each list and text
+    /// goes in behind its length, which says where it ends.
     fn history(writers: &[Writer]) -> u64 {
         use crate::util::fnv::{FNV1A64_OFFSET_BASIS, fnv1a64_fold_bytes as fold};
 
-        fn text(hash: u64, text: &str) -> u64 {
-            fold(fold(hash, text.as_bytes()), &[0])
+        fn length(hash: u64, length: usize) -> u64 {
+            fold(hash, &(length as u64).to_le_bytes())
         }
-        fn end(hash: u64) -> u64 {
-            fold(hash, &[0xFF])
+        fn sized(hash: u64, bytes: &[u8]) -> u64 {
+            fold(length(hash, bytes.len()), bytes)
+        }
+        fn text(hash: u64, text: &str) -> u64 {
+            sized(hash, text.as_bytes())
         }
         fn groups(hash: u64, groups: &[Fields]) -> u64 {
-            end(groups.iter().fold(hash, |hash, &(owner, fields)| {
-                end(fields
-                    .iter()
-                    .fold(text(hash, owner), |hash, field| text(hash, field)))
-            }))
+            groups
+                .iter()
+                .fold(length(hash, groups.len()), |hash, &(owner, fields)| {
+                    fields
+                        .iter()
+                        .fold(length(text(hash, owner), fields.len()), |hash, field| {
+                            text(hash, field)
+                        })
+                })
         }
         fn variants(hash: u64, variants: &[(&str, &str)]) -> u64 {
-            end(variants
+            variants
                 .iter()
-                .fold(hash, |hash, &(of, variant)| text(text(hash, of), variant)))
+                .fold(length(hash, variants.len()), |hash, &(of, variant)| {
+                    text(text(hash, of), variant)
+                })
         }
 
-        let mut hash = FNV1A64_OFFSET_BASIS;
+        let mut hash = length(FNV1A64_OFFSET_BASIS, writers.len());
         for writer in writers {
             hash = fold(hash, &writer.layout.to_le_bytes());
-            hash = end(writer
+            hash = writer
                 .built_on
                 .iter()
-                .fold(hash, |hash, on| fold(hash, &on.to_le_bytes())));
+                .fold(length(hash, writer.built_on.len()), |hash, on| {
+                    fold(hash, &on.to_le_bytes())
+                });
             hash = groups(hash, writer.adds);
-            hash = end(writer
-                .reads_as
-                .iter()
-                .fold(hash, |hash, &(owner, field, bytes)| {
-                    end(fold(text(text(hash, owner), field), bytes))
-                }));
+            hash = writer.reads_as.iter().fold(
+                length(hash, writer.reads_as.len()),
+                |hash, &(owner, field, fill)| sized(text(text(hash, owner), field), fill),
+            );
             hash = variants(hash, writer.adds_variants);
             hash = groups(hash, writer.drops);
         }
+        hash = length(hash, MISREAD.len());
         for misread in MISREAD {
             hash = fold(hash, &misread.layout.to_le_bytes());
             hash = groups(hash, misread.lacks);
@@ -4250,18 +4353,22 @@ mod tests {
         hash
     }
 
-    /// The rows checked, field by field and against every frozen save, to say
-    /// what the hand-written lists they replaced said. A row added after them
-    /// leaves this number alone.
-    const CHECKED_WRITERS: usize = 108;
+    /// The rows up to the aircraft-attitude writer, which the test below
+    /// holds to one digest: a frozen save shows only what its own world
+    /// holds, so much of what these rows say shows in no other test. A row
+    /// added after them leaves the digest alone.
+    const PINNED_WRITERS: usize = 108;
 
     #[test]
-    fn the_checked_writers_stay_as_they_were_checked() {
+    fn the_pinned_writers_stay_as_they_are() {
+        assert_eq!(WRITERS[PINNED_WRITERS - 1].layout, KRATOS_AIRCRAFT_ATTITUDE);
         assert_eq!(
-            history(&WRITERS[..CHECKED_WRITERS]),
-            0x768F_20FC_CD36_2809,
-            "the row of an older writer changed, and with it how every save from before \
-             that writer converts: add a writer at the end of the table instead"
+            history(&WRITERS[..PINNED_WRITERS]),
+            0x9F5E_6378_F2F3_50DC,
+            "a pinned row or a kept misread changed, and with it how older saves convert. \
+             For a new writer, add a row at the end of the table instead. Where a row has \
+             to follow a renamed struct or field, or a default that grew with its type, \
+             pin the new digest and say so in the change"
         );
     }
 }

@@ -60,12 +60,11 @@ const COLUMN_ONLY: &[Fields] = &[
     ("Seldom", &["rearm_timer"]),
 ];
 
-/// Values that later released writers added and no column writer stored, but
-/// that the hand-written lists once kept here never named. They stay unnamed
-/// so this build reads column saves exactly as the last one did: one holding a
-/// terrain type, a terrain object or an animation is read as if it stored
-/// these values, and misread from there on. Removing an entry reads its
-/// values as absent.
+/// Values that later released writers added and no column writer stored, yet
+/// which column saves are read as holding: a known mistake, kept because
+/// correcting it changes what this build makes of those saves. A column save
+/// holding a terrain type, a terrain object or an animation is misread from
+/// there on. Removing an entry reads its values as absent.
 const UNLISTED: &[Fields] = &[
     ("TerrainTypeReadState", &["phobos_terrain_ext"]),
     (
@@ -92,9 +91,10 @@ const UNLISTED: &[Fields] = &[
     ),
 ];
 
-/// What a column writer's saves lack, or `None` for any other layout: all
-/// that the released writer of the same day lacked, and [`COLUMN_ONLY`].
-/// A value a later writer adds needs no entry here.
+/// What a column writer's saves lack, or `None` for any other layout: what
+/// the released writer of the same day lacked, less [`UNLISTED`], and
+/// [`COLUMN_ONLY`]. A field a later writer adds needs no entry here. A variant
+/// one appends to `AiProfile` does: name it below, after `Adaptive`.
 fn layout(source: u32) -> Option<save_codec::PreviousLayout> {
     static LACKS: [OnceLock<Vec<Fields>>; 3] = [const { OnceLock::new() }; 3];
     let (writer, same_day) = match source {
@@ -159,6 +159,32 @@ mod tests {
             assert!(writer.contains(&("GameEntity", "kratos_aircraft_attitude")));
         }
         assert!(layout(migration::MOVE_TOGETHER).is_none());
+    }
+
+    #[test]
+    fn the_column_exceptions_stay_as_they_are() {
+        let count =
+            |groups: &[Fields]| -> usize { groups.iter().map(|&(_, fields)| fields.len()).sum() };
+        assert_eq!((COLUMN_ONLY.len(), count(COLUMN_ONLY)), (3, 4));
+        assert_eq!((UNLISTED.len(), count(UNLISTED)), (6, 14));
+        for (source, same_day) in [
+            (INITIAL_EPOCH_3, migration::PHOBOS_TEAM_CONSIDERED_AS),
+            (BEFORE_PACING, migration::ASTAR_CORRIDOR),
+            (BEFORE_ADAPTIVE, migration::MOVE_TOGETHER),
+        ] {
+            let released = migration::previous_layout(same_day).unwrap();
+            let column = layout(source).unwrap();
+            // All the released writer lacked but the unlisted groups.
+            assert_eq!(
+                column.absent_fields.len() + UNLISTED.len(),
+                released.absent_fields.len()
+            );
+            assert_eq!(column.common_absent_fields, COLUMN_ONLY);
+            assert!(column.always_absent_fields.is_empty());
+            assert_eq!(column.absent_fills, released.absent_fills);
+            assert!(column.removed_fields.is_empty());
+            assert_eq!(column.absent_variants, [("AiProfile", "Adaptive")]);
+        }
     }
 
     #[test]
