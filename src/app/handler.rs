@@ -1231,7 +1231,12 @@ impl App {
             .random_map_setup_modal()
             .is_some()
         {
-            Self::apply_random_map_leave(state, super::shell_random_map::RandomMapLeave::Cancel);
+            Self::random_map(
+                state,
+                crate::app::shell_driver::RandomMapStep::Leave(
+                    super::shell_random_map::RandomMapLeave::Cancel,
+                ),
+            );
             return true;
         }
         if state

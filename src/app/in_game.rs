@@ -420,9 +420,7 @@ impl App {
         // dashboard's subscription, which no activation edge reports. This edge
         // still applies it now so the regain is audible on the spot.
         audio.apply_score_output_gate();
-        if let Some(player) = audio.sfx_player.as_mut() {
-            player.set_focus_output_active(audible);
-        }
+        audio.apply_sfx_output_gate();
         if platform.focus.pauses_on_focus_loss()
             && active
             && match_state.session_mode().is_single_player()

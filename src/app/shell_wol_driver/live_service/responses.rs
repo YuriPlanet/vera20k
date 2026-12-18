@@ -49,7 +49,7 @@ pub(super) enum Step {
     RoomRefused,
     /// The lobby was lost: a box says so, or the chat.
     LostBox(String),
-    /// The bearer session is gone ([`offline`]).
+    /// The sign-in session is gone ([`offline`]).
     Offline,
 }
 
@@ -384,7 +384,7 @@ fn sign_in(
     }
 }
 
-/// The bearer session is definitively gone: a launcher's admission ends,
+/// The sign-in session is definitively gone: a launcher's admission ends,
 /// and the WOL pages hear the lobby is lost.
 fn offline(
     frontend: &mut FrontendState,
@@ -393,11 +393,11 @@ fn offline(
     service: &mut LiveService,
 ) -> Vec<Effect> {
     end_room(frontend, window, match_state, service);
-    // The bearer session is definitively gone; a new login has no
+    // The sign-in session is definitively gone; a new login has no
     // authority to retry cleanup for the old server session.
     service.clear_cleanup();
     if let Some(spawned) = frontend.wol.as_mut().and_then(|visit| visit.spawned_mut()) {
-        // Nothing is left to finish or leave with this bearer. A
+        // Nothing is left to finish or leave with this session. A
         // running match continues on its relay; an admission ends.
         spawned.mark_cleanup_begun();
         if !in_match(frontend.wol.as_ref()) {
@@ -725,7 +725,7 @@ fn room(
             {
                 return Vec::new();
             }
-            // The worker keeps the bearer and logs it out at the next
+            // The worker keeps the session and logs it out at the next
             // sign-in, so the name is free again.
             let _ = service.send_request(http::Request::Abandon);
             if !frontend.wol.as_ref().is_some_and(|visit| visit.connected()) {

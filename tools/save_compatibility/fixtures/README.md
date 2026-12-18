@@ -80,6 +80,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-veinhole-weeds.sav` | `abb143b0ea` (Phobos veinhole monsters, weeder harvesting and weeds) | `skirmish` |
 | `phobos-team-considered-as.sav` | `68abc655db` (Phobos considered-as team members, PR #6115) | `skirmish` |
 | `phobos-timer-blink-color.sav` | `88e5cda1c8` (Phobos `TimerBlinkColorScheme` runtime switch) | `skirmish` |
+| `v0.4.9-units.sav` | `f46268e28` | `units` |
 | `phobos-keep-target-on-move.sav` | `a169875fd6` (Phobos `[VehicleType] KeepTargetOnMove`) | `skirmish` |
 | `phobos-prone-speed-land-only.sav` | `cf04c93238` (Phobos prone speed and land-only secondary-fire sequences, PR #6157) | `skirmish` |
 | `phobos-destroy-anim.sav` | `8f313e2d82` (main after PR #6171; Phobos `DestroyAnim.Random` from PR #6167) | `skirmish` |
@@ -543,6 +544,13 @@ serialize their type families from a HashMap. Two independent writes put
 Animation first in one file and Vehicle first in the other. Their headers,
 rules hashes and restored results matched. `SHA256SUMS` identifies the
 specific bytes frozen for the tests.
+
+The `units` case holds four objects written by the v0.4.9 release commit: a
+mind controller with the enemy APC it captured, and a cloakable tank ordered
+to attack an enemy vehicle. The ordinary worlds hold no object, so this save
+is the one that shows how that release stored its objects: manager records in
+the envelope, not on each object. The writer and the desktop loading test
+check the capture, the cloak and the order before and after the next tick.
 
 The `commander` case uses the game's compressed save format for a partially paid
 APC in Brutal VERA's vehicle queue.

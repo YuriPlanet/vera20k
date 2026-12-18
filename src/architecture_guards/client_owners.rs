@@ -19,8 +19,8 @@
 //! - [`app_state_closures_are_pinned_per_file`]: the closures and callback
 //!   types that hand the whole client to code that runs later only fall: a
 //!   handler or a handler table takes the owners its handlers use, and what
-//!   stays is the deferred continuations (`ShellExitThen`) that rebuild
-//!   several owners at once, which the frame loop runs.
+//!   must happen later is data its caller carries out, as `ShellExitThen`
+//!   names the step after a page's slide-out.
 //! - [`client_cells_are_pinned_per_file_with_a_reason`]: a `RefCell`,
 //!   `Cell`, `OnceCell`, `LazyCell`, `UnsafeCell` or `thread_local!` stays
 //!   only for a stated reason, and [`CELLS_TO_REMOVE`], the cells that only
@@ -229,9 +229,7 @@ fn app_state_closures_are_pinned_per_file() {
          {callbacks:?}, by file (pinned -> found [kind:line]):\n{}\n\
          More: new code hands the whole client to code that runs later. Give the handler \
          a callback over the owners or parts it uses, or return what must happen as data \
-         for its caller to apply. Only a deferred continuation that rebuilds several owners \
-         at once, as the module doc of src/architecture_guards/client_owners.rs names them, \
-         may hold it.\n\
+         for its caller to apply, as `ShellExitThen` does for a page's slide-out.\n\
          Fewer: lower the pin, so the ratchet keeps them out.\n\
          Lines for APP_STATE_CLOSURES in src/architecture_guards/client_owners/pins.rs \
          (sorted by file):\n{}",

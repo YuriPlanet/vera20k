@@ -109,6 +109,7 @@ released_saves! {
     phobos_veinhole_weeds: "phobos-veinhole-weeds", 0xEF6A_D7E4, Skirmish;
     phobos_team_considered_as: "phobos-team-considered-as", 0xE803_4946, Skirmish;
     phobos_timer_blink_color: "phobos-timer-blink-color", 0xC63F_75CC, Skirmish;
+    v0_4_9_units: "v0.4.9-units", 0xC63F_75CC, Skirmish;
     phobos_keep_target_on_move: "phobos-keep-target-on-move", 0xEE93_CC71, Skirmish;
     phobos_prone_speed_land_only: "phobos-prone-speed-land-only", 0xEF9A_0D92, Skirmish;
     phobos_destroy_anim: "phobos-destroy-anim", 0xA024_1FB6, Skirmish;
@@ -534,6 +535,29 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
                 } else {
                     992
                 })
+            );
+        }
+        if release == "v0.4.9-units" {
+            let find = |name| {
+                sim.entities()
+                    .iter_sorted()
+                    .find(|(_, entity)| sim.interner().resolve(entity.type_ref()) == name)
+                    .unwrap_or_else(|| panic!("the saved {name}"))
+            };
+            let owner = |name| sim.interner().resolve(find(name).1.owner());
+            // The controller still holds the vehicle it took.
+            let (controller, mind) = find("MIND");
+            let (victim, held) = find("APC");
+            let manager = mind.capture_manager().expect("the saved capture manager");
+            assert!(manager.victims_for_test().eq([victim]));
+            assert_eq!(held.seldom.mind_control.controller(), Some(controller));
+            assert_eq!((owner("APC"), owner("RIG")), ("Americans", "Russians"));
+            // The tank keeps its cloak and its Attack order.
+            let (tank_id, tank) = find("TANK");
+            assert!(tank.cloak().is_some());
+            assert_eq!(
+                sim.entities().attack_target_of(tank_id),
+                Some(crate::sim::combat::TargetKind::Entity(find("RIG").0))
             );
         }
     };
