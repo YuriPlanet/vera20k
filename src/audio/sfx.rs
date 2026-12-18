@@ -67,6 +67,14 @@ enum SfxOutput {
     any(test, feature = "test-support", feature = "video")
 ))]
 impl SfxOutput {
+    fn newer_generation(&self) -> Option<u64> {
+        None
+    }
+
+    fn uses_tapped_output(&self) -> bool {
+        false
+    }
+
     fn mixer(&self) -> &rodio::mixer::Mixer {
         match self {
             Self::Device(device) => device.mixer(),
@@ -1339,11 +1347,18 @@ fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferS
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 )))]
 fn open_sfx_sink(
-    health: &crate::audio::output_health::OutputHealth,
-    _device: Option<rodio::cpal::Device>,
-) -> Result<SfxOutput, String> {
-    crate::audio::tap_output::SharedOutput::open(health.choice())
-        .ok_or_else(|| "no audio output device".to_owned())
+    mut health: crate::audio::output_health::OutputHealth,
+    device: Option<rodio::cpal::Device>,
+    allow_other_device_fallback: bool,
+) -> Result<(SfxOutput, crate::audio::output_health::OutputHealth), String> {
+    let output = crate::audio::tap_output::SharedOutput::open(
+        &mut health,
+        device,
+        "SFX",
+        allow_other_device_fallback,
+    )
+    .ok_or_else(|| "no audio output device".to_owned())?;
+    Ok((output, health))
 }
 
 /// Open `device` (the output's target, `OutputHealth::for_choice`) with
@@ -1354,9 +1369,10 @@ fn open_sfx_sink(
     any(test, feature = "test-support", feature = "video")
 ))]
 fn open_sfx_sink(
-    health: &crate::audio::output_health::OutputHealth,
+    health: crate::audio::output_health::OutputHealth,
     device: Option<rodio::cpal::Device>,
-) -> Result<MixerDeviceSink, rodio::DeviceSinkError> {
+    _allow_other_device_fallback: bool,
+) -> Result<(SfxOutput, crate::audio::output_health::OutputHealth), rodio::DeviceSinkError> {
     use rodio::cpal::traits::DeviceTrait;
 
     let low_latency = device.clone().and_then(|device| {
@@ -1391,7 +1407,7 @@ fn open_sfx_sink(
     }?;
     // Rodio's drop message can panic when stderr is a closed pipe.
     sink.log_on_drop(false);
-    Ok(sink)
+    Ok((SfxOutput::Device(sink), health))
 }
 
 /// The browser keeps short blocks with a deeper queue; see
@@ -1418,17 +1434,13 @@ impl SfxPlayer {
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let _ = saved;
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let opened = open_sfx_sink(&health, target);
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let opened = open_sfx_sink();
-        let device = opened
+        let (device, health) = open_sfx_sink(health, target, true)
             .map_err(|e| log::error!("Failed to initialize SFX audio: {}", e))
             .ok()?;
-        #[cfg(all(
-            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
-            any(test, feature = "test-support", feature = "video")
-        ))]
-        let device = SfxOutput::Device(device);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        let device = open_sfx_sink()
+            .map_err(|e| log::error!("Failed to initialize SFX audio: {}", e))
+            .ok()?;
 
         Some(Self {
             _device: device,
@@ -2498,12 +2510,16 @@ impl SfxPlayer {
         if matches!(self._device, SfxOutput::Offline(_)) {
             return;
         }
-        if !self.health.reopen_due(now_ms) {
+        if !self
+            .health
+            .reopen_due(now_ms, self._device.newer_generation())
+        {
             return;
         }
+        let allow_other = self.health.is_lost();
         let (health, target) =
             crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
-        let Ok(device) = open_sfx_sink(&health, target) else {
+        let Ok((device, health)) = open_sfx_sink(health, target, allow_other) else {
             return;
         };
         log::info!("SFX output reopened");
@@ -2513,8 +2529,6 @@ impl SfxPlayer {
         if let Some(output) = self.taunt_player.take() {
             output.player.stop();
         }
-        #[cfg(any(test, feature = "test-support", feature = "video"))]
-        let device = SfxOutput::Device(device);
         self._device = device;
         self.health = health;
     }
@@ -2897,6 +2911,19 @@ impl SfxPlayer {
         self.apply_live_output_scales();
     }
 
+    /// Whether this player currently rides the shared tapped output rather
+    /// than a standalone fallback sink, offline mixer, or browser output.
+    pub fn uses_tapped_output(&self) -> bool {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        {
+            self._device.uses_tapped_output()
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        {
+            false
+        }
+    }
+
     /// Gate global SFX/voice output on the application-activation edge.
     ///
     /// gamemd-derived: the active `WM_ACTIVATEAPP` changed edge at `0x007778AC`
@@ -2905,7 +2932,11 @@ impl SfxPlayer {
     /// looping Play through `FUN_00407040 @ 0x00407040` -> `FUN_0040A950 @
     /// 0x0040A950`. It does not pause the secondary buffers modelled here.
     pub fn set_focus_output_active(&mut self, active: bool) {
-        self.focus_output_scale = if active { 1.0 } else { 0.0 };
+        let scale = if active { 1.0 } else { 0.0 };
+        if self.focus_output_scale == scale {
+            return;
+        }
+        self.focus_output_scale = scale;
         self.apply_live_output_scales();
     }
 

@@ -46,7 +46,7 @@ fn target_device(choice: Option<&DeviceId>) -> Option<Device> {
         .or_else(|| host.default_output_device())
 }
 
-fn target_id(choice: Option<&DeviceId>) -> Option<DeviceId> {
+pub(crate) fn target_id(choice: Option<&DeviceId>) -> Option<DeviceId> {
     target_device(choice).and_then(|device| device.id().ok())
 }
 
@@ -113,6 +113,10 @@ pub struct OutputHealth {
     /// never asks to move.
     opened_on: Option<DeviceId>,
     next_target_check_ms: u64,
+    /// Last newer shared-output generation we already attempted to join. A
+    /// brand-new generation wakes the sibling immediately once; a failed retry
+    /// on the same generation waits for [`RETRY_MS`].
+    tried_generation: u64,
 }
 
 impl OutputHealth {
@@ -130,9 +134,50 @@ impl OutputHealth {
         (health, device)
     }
 
+    /// Fresh health for one stream-open attempt on a known `opened_on` device
+    /// so retries (for example Linux 48 kHz -> 44.1 kHz or fallback scans) do
+    /// not share a `lost` flag across failed attempts.
+    pub(crate) fn for_opened(choice: Option<DeviceId>, opened_on: Option<DeviceId>) -> Self {
+        Self {
+            choice,
+            opened_on,
+            ..Self::default()
+        }
+    }
+
     /// The player's pick, for the next [`Self::for_choice`].
     pub fn choice(&self) -> Option<DeviceId> {
         self.choice.clone()
+    }
+
+    /// Whether the stream's error callback reported the device gone or
+    /// invalidated.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
+    /// Mark this stream lost (for example, when a shared stream is retired
+    /// without a live replacement so other players on it reopen).
+    pub(crate) fn mark_lost(&self) {
+        self.lost.store(true, Ordering::Release);
+    }
+
+    /// Shared handle to this stream's lost flag.
+    pub(crate) fn lost_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.lost)
+    }
+
+    /// The device this health's stream was opened on, if known.
+    pub(crate) fn opened_on(&self) -> Option<&DeviceId> {
+        self.opened_on.as_ref()
+    }
+
+    /// Bind this player's health to the shared tapped stream's actual device
+    /// and error flag so stream errors from the shared callback wake both
+    /// players.
+    pub(crate) fn attach_shared(&mut self, opened_on: Option<DeviceId>, lost: Arc<AtomicBool>) {
+        self.opened_on = opened_on;
+        self.lost = lost;
     }
 
     /// The player picked another device (or the default): compare at once.
@@ -159,24 +204,55 @@ impl OutputHealth {
             ) {
                 return;
             }
-            if !lost.swap(true, Ordering::Relaxed) {
+            if !lost.swap(true, Ordering::AcqRel) {
                 log::error!("{output} output lost: {error}");
             }
         }
     }
 
-    /// True when another try to open the target device is due: the output
-    /// is lost, or the device it should be on is another one now.
-    pub fn reopen_due(&mut self, now_ms: u64) -> bool {
-        let choice = self.choice.clone();
-        self.reopen_due_with(now_ms, || target_id(choice.as_ref()))
+    /// True when the stream this health watches should be replaced for an
+    /// output on `choice`: its device reported itself gone, or `choice` now
+    /// resolves to another device (the system default moved, or the picked
+    /// device came back).
+    pub fn stale_for(&self, choice: Option<&DeviceId>) -> bool {
+        self.stale_with(|| target_id(choice))
     }
 
-    fn reopen_due_with(&mut self, now_ms: u64, target: impl FnOnce() -> Option<DeviceId>) -> bool {
+    pub(crate) fn stale_with(&self, target: impl FnOnce() -> Option<DeviceId>) -> bool {
+        if self.lost.load(Ordering::Acquire) {
+            return true;
+        }
+        let Some(opened_on) = self.opened_on.as_ref() else {
+            return false;
+        };
+        target().is_some_and(|target| &target != opened_on)
+    }
+
+    /// True when another try to open the target device is due: another player
+    /// installed a newer shared stream (`newer_generation`), the output is
+    /// lost, or the device it should be on is another one now.
+    pub fn reopen_due(&mut self, now_ms: u64, newer_generation: Option<u64>) -> bool {
+        let choice = self.choice.clone();
+        self.reopen_due_with(now_ms, newer_generation, || target_id(choice.as_ref()))
+    }
+
+    fn reopen_due_with(
+        &mut self,
+        now_ms: u64,
+        newer_generation: Option<u64>,
+        target: impl FnOnce() -> Option<DeviceId>,
+    ) -> bool {
+        if let Some(generation) = newer_generation
+            && generation != self.tried_generation
+        {
+            self.tried_generation = generation;
+            self.next_try_ms = now_ms.saturating_add(RETRY_MS);
+            return true;
+        }
         if now_ms < self.next_try_ms {
             return false;
         }
-        if self.lost.load(Ordering::Relaxed) {
+        if newer_generation.is_some() || self.lost.load(Ordering::Acquire) {
             self.next_try_ms = now_ms.saturating_add(RETRY_MS);
             return true;
         }
@@ -203,11 +279,94 @@ mod tests {
         let mut health = OutputHealth::default();
         let mut report = health.callback("Test");
         report(StreamError::BufferUnderrun);
-        assert!(!health.reopen_due(10), "an underrun is not a lost device");
+        assert!(
+            !health.reopen_due(10, None),
+            "an underrun is not a lost device"
+        );
         report(StreamError::DeviceNotAvailable);
-        assert!(health.reopen_due(10));
-        assert!(!health.reopen_due(10 + RETRY_MS - 1));
-        assert!(health.reopen_due(10 + RETRY_MS));
+        assert!(health.reopen_due(10, None));
+        assert!(!health.reopen_due(10 + RETRY_MS - 1, None));
+        assert!(health.reopen_due(10 + RETRY_MS, None));
+    }
+
+    #[test]
+    fn a_shared_stream_is_stale_once_its_device_is_lost_or_no_longer_the_target() {
+        let host = rodio::cpal::default_host().id();
+        let id = |name: &str| DeviceId(host, name.into());
+        let health = OutputHealth::for_opened(None, Some(id("speakers")));
+        assert!(
+            !health.stale_with(|| Some(id("speakers"))),
+            "still the target"
+        );
+        assert!(
+            health.stale_with(|| Some(id("headset"))),
+            "the default moved"
+        );
+        assert!(!health.stale_with(|| None), "no target to move to");
+        let mut report = health.callback("Shared");
+        report(StreamError::DeviceNotAvailable);
+        assert!(
+            health.stale_with(|| Some(id("speakers"))),
+            "its device went away"
+        );
+        assert!(
+            health.stale_with(|| None),
+            "a lost stream is stale even when no target is available"
+        );
+
+        let unnamed = OutputHealth::default();
+        assert!(
+            !unnamed.stale_with(|| Some(id("headset"))),
+            "an unnamed live stream never moves on id mismatch"
+        );
+        let mut unnamed_report = unnamed.callback("Shared");
+        unnamed_report(StreamError::StreamInvalidated);
+        assert!(
+            unnamed.stale_with(|| None),
+            "an unnamed stream still reopens when invalidated"
+        );
+    }
+
+    #[test]
+    fn attaching_shared_health_propagates_stream_errors_even_on_the_same_device() {
+        let host = rodio::cpal::default_host().id();
+        let id = |name: &str| DeviceId(host, name.into());
+        let shared = OutputHealth::for_opened(None, Some(id("speakers")));
+        let mut player = OutputHealth::for_opened(None, Some(id("stale-query")));
+        player.attach_shared(shared.opened_on().cloned(), shared.lost_flag());
+        assert_eq!(player.opened_on(), Some(&id("speakers")));
+        assert!(!player.reopen_due_with(0, None, || Some(id("speakers"))));
+
+        // Stream invalidation on the same device id must wake the player
+        // immediately even though the target device id did not change.
+        let mut report = shared.callback("Shared");
+        report(StreamError::StreamInvalidated);
+        assert!(player.reopen_due_with(10, None, || Some(id("speakers"))));
+        assert!(!player.reopen_due_with(10 + RETRY_MS - 1, None, || Some(id("speakers"))));
+        assert!(player.reopen_due_with(10 + RETRY_MS, None, || Some(id("speakers"))));
+    }
+
+    /// A newer shared generation wakes the sibling player immediately even
+    /// while backoff is active, but backs off by `RETRY_MS` if that join fails.
+    #[test]
+    fn a_newer_shared_generation_wakes_immediately_once_then_backs_off_on_failure() {
+        let host = rodio::cpal::default_host().id();
+        let id = |name: &str| DeviceId(host, name.into());
+        let mut health = OutputHealth::for_opened(None, Some(id("speakers")));
+        // Start with an active retry backoff (e.g. from a failed previous move).
+        assert!(health.reopen_due_with(100, None, || Some(id("headset"))));
+        assert!(!health.reopen_due_with(200, None, || Some(id("headset"))));
+
+        // Sibling opened generation 2: wake immediately on the first try.
+        assert!(health.reopen_due_with(200, Some(2), || Some(id("headset"))));
+        // If joining generation 2 failed (e.g. racing default switch to a
+        // broken device), do not spin every frame; wait for RETRY_MS.
+        assert!(!health.reopen_due_with(216, Some(2), || Some(id("headset"))));
+        assert!(!health.reopen_due_with(200 + RETRY_MS - 1, Some(2), || Some(id("headset"))));
+        assert!(health.reopen_due_with(200 + RETRY_MS, Some(2), || Some(id("headset"))));
+
+        // A brand-new generation 3 wakes immediately again.
+        assert!(health.reopen_due_with(200 + RETRY_MS + 16, Some(3), || Some(id("headset"))));
     }
 
     /// Picking other speakers as the Windows default leaves the stream where
@@ -220,12 +379,12 @@ mod tests {
             opened_on: Some(id("speakers")),
             ..OutputHealth::default()
         };
-        assert!(!health.reopen_due_with(0, || Some(id("speakers"))));
+        assert!(!health.reopen_due_with(0, None, || Some(id("speakers"))));
         // Checked once per period, not every frame.
-        assert!(!health.reopen_due_with(TARGET_CHECK_MS - 1, || Some(id("headset"))));
-        assert!(health.reopen_due_with(TARGET_CHECK_MS, || Some(id("headset"))));
+        assert!(!health.reopen_due_with(TARGET_CHECK_MS - 1, None, || Some(id("headset"))));
+        assert!(health.reopen_due_with(TARGET_CHECK_MS, None, || Some(id("headset"))));
         // No default at all is nothing to move to.
-        assert!(!health.reopen_due_with(TARGET_CHECK_MS + RETRY_MS, || None));
+        assert!(!health.reopen_due_with(TARGET_CHECK_MS + RETRY_MS, None, || None));
     }
 
     /// A device picked in Options moves the output at the next service pass,
@@ -238,9 +397,9 @@ mod tests {
             opened_on: Some(id("speakers")),
             ..OutputHealth::default()
         };
-        assert!(!health.reopen_due_with(0, || Some(id("speakers"))));
+        assert!(!health.reopen_due_with(0, None, || Some(id("speakers"))));
         health.set_choice(Some(id("headset")));
-        assert!(health.reopen_due_with(1, || Some(id("headset"))));
+        assert!(health.reopen_due_with(1, None, || Some(id("headset"))));
         assert_eq!(parse_choice("  "), None);
         assert_eq!(parse_choice("not a device id"), None);
     }
