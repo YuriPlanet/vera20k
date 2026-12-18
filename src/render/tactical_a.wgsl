@@ -16,17 +16,26 @@
 const ZOOM_BLOCK_SHIFT: f32 = 0.015625;
 
 // A world blitter's corner at `world_rel` world pixels from the camera:
-// snapped to whole world pixels, then a zoom-sized block (shifted at zoom
+// snapped to whole world pixels, then a zoom-sized block (shifted by
+// ZOOM_BLOCK_SHIFT plus the integer target-pixel subpixel_offset at zoom
 // != 1); at zoom 1 the plain rounding to target pixels.
 fn world_block_corner(world_rel: vec2f) -> vec2f {
     let snapped = floor(world_rel + vec2f(0.5, 0.5)) * camera.zoom;
-    return select(snapped + vec2f(ZOOM_BLOCK_SHIFT), snapped, camera.zoom == 1.0);
+    return select(
+        snapped + vec2f(ZOOM_BLOCK_SHIFT) + camera.subpixel_offset,
+        snapped,
+        camera.zoom == 1.0,
+    );
 }
 
 // The world pixels from the target's top left to target point `position`,
 // the inverse of `world_block_corner`.
 fn block_world(position: vec2f) -> vec2f {
-    return select((position - vec2f(ZOOM_BLOCK_SHIFT)) / camera.zoom, position, camera.zoom == 1.0);
+    return select(
+        (position - camera.subpixel_offset - vec2f(ZOOM_BLOCK_SHIFT)) / camera.zoom,
+        position,
+        camera.zoom == 1.0,
+    );
 }
 @group(0) @binding(2) var<uniform> tactical_a_source: TacticalASource;
 fn tactical_a_at(position: vec2f) -> u32 {

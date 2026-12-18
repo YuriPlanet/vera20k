@@ -160,6 +160,7 @@ fn status_batches_group_disjoint_bars_and_split_overlaps_and_fences() {
         _pad: 0.0,
         native_z_origin_y: 0.0,
         native_z_pan: 0.0,
+        subpixel_offset: [0.0; 2],
     };
     let mut grid = StageTileGrid::default();
     prepare_status_batches(&mut layer, camera, &mut grid);
@@ -322,6 +323,7 @@ fn status_instances_handles_empty_digital_text_ranges_after_compaction() {
         _pad: 0.0,
         native_z_origin_y: 0.0,
         native_z_pan: 0.0,
+        subpixel_offset: [0.0; 2],
     };
     let mut grid = StageTileGrid::default();
     prepare_status_batches(&mut layer, camera, &mut grid);
@@ -339,4 +341,28 @@ fn status_instances_handles_empty_digital_text_ranges_after_compaction() {
     );
     assert_eq!(slice_b[0].depth, 20.0);
     assert_eq!(slice_b[1].depth, 20.5);
+}
+
+#[test]
+fn sprite_padded_screen_rect_tracks_subpixel_offset() {
+    let instance = SpriteInstance {
+        position: [10.0, 20.0],
+        size: [8.0, 4.0],
+        ..Default::default()
+    };
+    let mut camera = CameraUniform {
+        screen_size: [320.0, 240.0],
+        camera_pos: [0.0, 0.0],
+        zoom: 2.0,
+        world_origin_y: 0.0,
+        world_height: 240.0,
+        _pad: 0.0,
+        native_z_origin_y: 0.0,
+        native_z_pan: 0.0,
+        subpixel_offset: [0.0, 0.0],
+    };
+    let base = sprite_padded_screen_rect(&instance, camera, [320, 240], 0.0).unwrap();
+    camera.subpixel_offset = [2.0, -3.0];
+    let shifted = sprite_padded_screen_rect(&instance, camera, [320, 240], 0.0).unwrap();
+    assert_eq!(shifted, [base[0] + 2, base[1] - 3, base[2], base[3]]);
 }

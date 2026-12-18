@@ -417,12 +417,20 @@ fn sprite_padded_screen_rect(
         } else {
             0.0
         };
-    let left = ((instance.position[0] - camera.camera_pos[0]) * camera.zoom - pad).floor() as i32;
-    let top = ((instance.position[1] - camera.camera_pos[1]) * camera.zoom - pad).floor() as i32;
+    let left = ((instance.position[0] - camera.camera_pos[0]) * camera.zoom
+        + camera.subpixel_offset[0]
+        - pad)
+        .floor() as i32;
+    let top = ((instance.position[1] - camera.camera_pos[1]) * camera.zoom
+        + camera.subpixel_offset[1]
+        - pad)
+        .floor() as i32;
     let right = ((instance.position[0] + instance.size[0] - camera.camera_pos[0]) * camera.zoom
+        + camera.subpixel_offset[0]
         + pad)
         .ceil() as i32;
     let bottom = ((instance.position[1] + instance.size[1] - camera.camera_pos[1]) * camera.zoom
+        + camera.subpixel_offset[1]
         + pad)
         .ceil() as i32;
     let x = left.max(0);

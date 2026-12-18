@@ -858,7 +858,10 @@ impl SkirmishCapture {
                 owners.strings,
                 owners.audio,
                 owners.settings,
-                chrome_input::SidebarScroll::ObserverWheel(lines),
+                chrome_input::SidebarScroll::ObserverWheel {
+                    ui_lines: lines,
+                    zoom_lines: lines,
+                },
             );
             let view = current_sidebar_view(owners.match_state.match_presentation)
                 .context("replay sidebar after using the wheel")?;

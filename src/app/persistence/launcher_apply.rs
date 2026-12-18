@@ -155,6 +155,10 @@ pub(crate) fn dispatch_launcher_preview_event(
         // Baked into a battle's colour tables when it loads, like the sprite
         // atlas that reads them.
         E::HouseColorStrengthChanged(strength) => settings.choose_house_color_strength(strength),
+        E::WheelZoomStepChanged(step) => settings.choose_wheel_zoom_step(step),
+        E::WheelZoomSmoothnessChanged(smoothness) => {
+            settings.choose_wheel_zoom_smoothness(smoothness)
+        }
         #[cfg(target_os = "android")]
         E::PlacementOffsetChanged(offset) => settings.choose_placement_offset(offset),
         E::ScorePreview(volume) => {

@@ -284,6 +284,10 @@ fn unexpected_keys_bad_ranges_and_runtime_actions_are_rejected() {
         ("Score", json!(43)),
         ("VSync", json!(1)),
         ("Zoom", json!("175")),
+        ("WheelZoomStep", json!(0)),
+        ("WheelZoomStep", json!(21)),
+        ("WheelZoomSmoothness", json!(-1)),
+        ("WheelZoomSmoothness", json!(11)),
         ("PerformanceStats", json!(true)),
         ("Display", json!("a\nb")),
     ] {

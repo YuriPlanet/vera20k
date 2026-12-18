@@ -62,6 +62,8 @@ struct Params {
     /// The camera's zoom: a warp's offsets and parities are in world pixels,
     /// `zoom`-sized blocks of the target (`docs/en/zoom-one-pass.md`).
     zoom: f32,
+    /// The camera's vertical integer target-pixel offset (`CameraUniform::subpixel_offset[1]`).
+    subpixel_offset_y: f32,
 }
 
 #[repr(C)]
@@ -72,14 +74,16 @@ struct PackedResolveInstance {
     warp: u32,
     reads_depth: u32,
     zoom: f32,
+    subpixel_offset_y: f32,
 }
 
-const PACKED_RESOLVE_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+const PACKED_RESOLVE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
     0 => Float32x4,
     1 => Uint32,
     2 => Uint32,
     3 => Uint32,
     4 => Float32,
+    5 => Float32,
 ];
 
 pub(super) struct Stencil {
@@ -160,9 +164,7 @@ impl PackedSpriteGpu {
             let source = raster_source(body, fragment);
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Packed source stencil"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(device, source).into(),
-                ),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
             });
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Packed source layout"),
@@ -766,6 +768,7 @@ impl TerrainDrawRenderer {
                 ),
                 reads_depth: u32::from(member.render_z != RenderZPolicy::None),
                 zoom: camera.zoom,
+                subpixel_offset_y: camera.subpixel_offset[1],
             };
             // Selector0 is the original opaque copy (494B60), also used when
             // a signed candidate cannot be compared as a wrapped hardware depth.
@@ -811,6 +814,7 @@ impl TerrainDrawRenderer {
                 warp: params.warp,
                 reads_depth: params.reads_depth,
                 zoom: params.zoom,
+                subpixel_offset_y: params.subpixel_offset_y,
             };
             if writes {
                 self.packed.write_scratch.push(instance);
@@ -1099,9 +1103,11 @@ fn warp_param(
     if camera.zoom == 1.0 {
         return 4 | ((tactical[1] & 1) << 1) | ((rect[0] ^ tactical[0]) & 1);
     }
-    let world = |target: u32| ((target as f32 + 0.5) / camera.zoom).floor() as i64;
-    let tactical_left = world(tactical[0]);
-    let top = world(tactical[1]);
+    let world = |target: u32, axis: usize| {
+        ((target as f32 + 0.5 - camera.subpixel_offset[axis]) / camera.zoom).floor() as i64
+    };
+    let tactical_left = world(tactical[0], 0);
+    let top = world(tactical[1], 1);
     let left = pieces
         .iter()
         .filter(|piece| piece_scissor(piece.instance, camera, tactical).is_some())

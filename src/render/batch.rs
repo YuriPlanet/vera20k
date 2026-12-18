@@ -190,6 +190,41 @@ pub struct CameraUniform {
     ///
     /// [`native_z::ZSeed`]: super::native_z::ZSeed
     pub native_z_pan: f32,
+    /// Whole-target-pixel shift applied after world-block scaling when zooming
+    /// in (`zoom > 1.0`), so sub-world-pixel camera motion advances 1 target
+    /// pixel at a time while keeping `camera_pos` on whole world pixels.
+    /// Zero at `zoom <= 1.0` and on UI cameras.
+    pub subpixel_offset: [f32; 2],
+}
+
+// 48 bytes: exact 16-byte WebGL2 uniform block alignment across all shaders.
+const _: () = assert!(std::mem::size_of::<CameraUniform>() == 48);
+
+/// Whole-target-pixel residual between `rounded` (`camera.round()`) and the
+/// exact world `camera` when zooming in (`zoom > 1.0`), or `[0.0, 0.0]` at
+/// `zoom <= 1.0`.
+///
+/// Adding this integer shift after `world_block_corner`'s scale keeps every
+/// world pixel a crisp `zoom`-sized block with `ZOOM_BLOCK_SHIFT` intact while
+/// advancing the view by one target pixel at a time instead of jumping by
+/// `zoom` pixels whenever the rounded world camera steps.
+///
+/// Clamping to `[lo, hi]` with `hi - lo == floor(zoom)` ensures that crossing a
+/// `.5` world-pixel rounding boundary shifts the projected scene by
+/// `-zoom.fract() ∈ (-1, 0]` — strictly monotonic with zero backward ping-pong
+/// wobble at odd-integer-plus-fraction zooms such as `1.03` or `3.03`.
+pub fn camera_subpixel_offset(camera: [f32; 2], rounded: [f32; 2], zoom: f32) -> [f32; 2] {
+    if zoom > 1.0 {
+        let span = zoom.floor();
+        let lo = -((span + 1.0) * 0.5).floor();
+        let hi = span + lo;
+        [
+            ((rounded[0] - camera[0]) * zoom).round().clamp(lo, hi) + 0.0,
+            ((rounded[1] - camera[1]) * zoom).round().clamp(lo, hi) + 0.0,
+        ]
+    } else {
+        [0.0, 0.0]
+    }
 }
 
 impl CameraUniform {
@@ -969,11 +1004,7 @@ impl BatchRenderer {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Batch Shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(
-                        device,
-                        crate::render::tactical_shader::sprite_source(BATCH_SHADER),
-                    )
-                    .into(),
+                    crate::render::tactical_shader::sprite_source(BATCH_SHADER).into(),
                 ),
             });
 
@@ -1126,6 +1157,7 @@ impl BatchRenderer {
 
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
+            subpixel_offset: [0.0, 0.0],
         };
         let camera_buffer: wgpu::Buffer =
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1460,11 +1492,7 @@ impl BatchRenderer {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("ZDepth Shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(
-                        device,
-                        crate::render::tactical_shader::world_source(ZDEPTH_SHADER),
-                    )
-                    .into(),
+                    crate::render::tactical_shader::world_source(ZDEPTH_SHADER).into(),
                 ),
             });
         let zdepth_pipeline_layout: wgpu::PipelineLayout =
@@ -1590,11 +1618,7 @@ impl BatchRenderer {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("ZSprite Shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(
-                        device,
-                        crate::render::tactical_shader::sprite_source(ZSPRITE_SHADER),
-                    )
-                    .into(),
+                    crate::render::tactical_shader::sprite_source(ZSPRITE_SHADER).into(),
                 ),
             });
         let zsprite_pipeline_layout: wgpu::PipelineLayout =
@@ -1747,11 +1771,7 @@ impl BatchRenderer {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Voxel Sprite Shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(
-                        device,
-                        crate::render::tactical_shader::world_source(VOXEL_SPRITE_SHADER),
-                    )
-                    .into(),
+                    crate::render::tactical_shader::world_source(VOXEL_SPRITE_SHADER).into(),
                 ),
             });
         let voxel_sprite_pipeline_layout: wgpu::PipelineLayout =
@@ -2464,9 +2484,13 @@ impl BatchRenderer {
         ui_zoom: f32,
         depth_axis: DepthAxis,
     ) {
-        // Round camera to integer pixels — sub-pixel camera offsets cause
-        // visible seams between adjacent terrain tiles.
-        let cam = [camera_x.round(), camera_y.round()];
+        // Round camera to integer world pixels so adjacent terrain tiles,
+        // native Z rows and the A plane stay on one exact world lattice. When
+        // zoomed in (`zoom > 1.0`), carry the residual as an exact integer
+        // target-pixel shift so zooming and panning move one target pixel at a
+        // time without stepping by whole `zoom`-sized blocks.
+        let cam = [camera_x.round() + 0.0, camera_y.round() + 0.0];
+        let subpixel_offset = camera_subpixel_offset([camera_x, camera_y], cam, zoom);
         // `RA2_DEBUG_DEPTH_VIEW=1`: the Z-tested shaders paint their fragment
         // depth as grey (wrapping every 128 world rows) instead of colour.
         static DEBUG_DEPTH_VIEW: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
@@ -2487,6 +2511,7 @@ impl BatchRenderer {
 
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
+            subpixel_offset,
         };
         self.write_cameras(queue, uniform, ui_zoom);
     }
@@ -2559,6 +2584,7 @@ impl BatchRenderer {
     ) -> [wgpu::BindGroup; 2] {
         let uniform = CameraUniform {
             zoom,
+            subpixel_offset: self.camera_uniform().subpixel_offset,
             ..self.ui_camera_uniform()
         };
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -3398,6 +3424,7 @@ fn ui_camera(world: CameraUniform, zoom: f32) -> CameraUniform {
     CameraUniform {
         zoom,
         _pad: 0.0,
+        subpixel_offset: [0.0, 0.0],
         ..world
     }
 }
@@ -3414,11 +3441,7 @@ fn stroke_pipeline(
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Surface strokes"),
         source: wgpu::ShaderSource::Wgsl(
-            crate::render::webgl::camera_source(
-                device,
-                crate::render::tactical_shader::world_source(SURFACE_STROKE_SHADER),
-            )
-            .into(),
+            crate::render::tactical_shader::world_source(SURFACE_STROKE_SHADER).into(),
         ),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -3521,5 +3544,64 @@ mod tests {
         assert!(!followed(&[quad(110.0, 20.0, 1.0)]));
         assert!(!followed(&[quad(135.0, 17.0, 0.5)]));
         assert!(!followed(&[]));
+    }
+
+    #[test]
+    fn camera_subpixel_offset_glides_one_pixel_across_half_world_crossings() {
+        for zoom in [0.25_f32, 0.5, 0.99, 1.0] {
+            let off = camera_subpixel_offset([300.49, 200.51], [300.0, 201.0], zoom);
+            assert_eq!(off, [0.0, 0.0]);
+            assert_eq!(off[0].to_bits(), 0);
+            assert_eq!(off[1].to_bits(), 0);
+        }
+        // Negative tiny residuals normalize -0.0 to +0.0 so byte equality stays stable.
+        let near_zero = camera_subpixel_offset([300.001, 200.001], [300.0, 200.0], 2.0);
+        assert_eq!(near_zero[0].to_bits(), 0);
+        assert_eq!(near_zero[1].to_bits(), 0);
+
+        let world = 350.0_f32;
+        for zoom in [
+            1.03_f32, 1.15, 1.25, 1.5, 1.99, 2.0, 2.01, 2.37, 2.99, 3.0, 3.03, 3.5, 3.99, 4.0,
+        ] {
+            for start in [300.0_f32, -302.0] {
+                let mut prev_projected: Option<f32> = None;
+                for step in 0..=2000 {
+                    let cam = start + step as f32 * 0.001;
+                    let rounded = cam.round() + 0.0;
+                    let [sub, _] = camera_subpixel_offset([cam, 0.0], [rounded, 0.0], zoom);
+                    assert_eq!(sub.fract(), 0.0, "offset must stay an exact target integer");
+                    let projected = (world - rounded) * zoom + sub;
+                    let exact = (world - cam) * zoom;
+                    assert!(
+                        (projected - exact).abs() <= 1.001,
+                        "zoom={zoom} cam={cam}: projected={projected} drifted from exact={exact}"
+                    );
+                    if let Some(prev) = prev_projected {
+                        let drop = prev - projected;
+                        assert!(
+                            (-1e-4..=1.005).contains(&drop),
+                            "zoom={zoom} cam={cam}: non-monotonic or oversized step drop={drop} (prev={prev}, now={projected})"
+                        );
+                    }
+                    prev_projected = Some(projected);
+                }
+            }
+        }
+
+        let world_cam = CameraUniform {
+            screen_size: [1280.0, 720.0],
+            camera_pos: [301.0, 200.0],
+            zoom: 3.0,
+            world_origin_y: 0.0,
+            world_height: 100.0,
+            _pad: 1.0,
+            native_z_origin_y: 0.0,
+            native_z_pan: 0.0,
+            subpixel_offset: [2.0, -1.0],
+        };
+        let ui = ui_camera(world_cam, 1.5);
+        assert_eq!(ui.zoom, 1.5);
+        assert_eq!(ui._pad, 0.0);
+        assert_eq!(ui.subpixel_offset, [0.0, 0.0]);
     }
 }

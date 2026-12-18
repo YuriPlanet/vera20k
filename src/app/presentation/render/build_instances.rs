@@ -1588,10 +1588,29 @@ pub(super) fn build_ui_instances(
     );
 
     let input = &*match_state.input;
-    // The drained action stores go onto the whole logical surface, whose
-    // pixels start at the frame's corner: the view's camera less the
-    // battlefield's corner, which is the stored camera rounded as the view's.
-    let camera = [input.camera_x(), input.camera_y()].map(|v| v.round() as i32);
+    // The drained action stores go onto the same logical surface as the
+    // interleaved designation beams (`prepare_surface_lines`). At zoom <= 1
+    // the surface uses zero subpixel shift and drained action stores keep the
+    // world camera's rounded origin; when zoomed in (`zoom > 1`), surface lines
+    // carry `aligned_subpixel_offset` for `viewport.camera - viewport.clip`, so
+    // draining relative to that same origin keeps opaque action/psychic stores
+    // locked to the world camera, designation beams, and A plane.
+    let world_camera = renderer.batch_renderer.camera_uniform();
+    let camera = if world_camera.zoom > 1.0 {
+        let surface_view = super::tactical_surface_line_viewport(
+            platform,
+            renderer,
+            screen,
+            match_state.as_view(),
+            settings,
+        );
+        [
+            surface_view.camera[0] - surface_view.clip[0],
+            surface_view.camera[1] - surface_view.clip[1],
+        ]
+    } else {
+        [input.camera_x(), input.camera_y()].map(|v| v.round() as i32)
+    };
     // All path, planning and rally pixels go onto the world surface in world
     // pixels. Its camera owns the scale (each world pixel a block of the
     // camera's zoom, `docs/en/zoom-one-pass.md`). Pre-scaling individual spans
@@ -1741,10 +1760,33 @@ pub(crate) fn tactical_world_view(
     // The world camera carries the wheel zoom (`docs/en/zoom-one-pass.md`), so
     // the view is in world pixels: the frame's battlefield divided by the
     // zoom. At zoom 1 it is the frame's.
-    tactical_world_viewport(
+    let view = tactical_world_viewport(
         [input.camera_x(), input.camera_y()],
         world_pixels([x, y, width, height], input.zoom_level()),
-    )
+    );
+    expand_tactical_view_for_subpixel(view, renderer.batch_renderer.camera_uniform().subpixel_offset)
+}
+
+/// Expand `view` by one world pixel on each side shifted inward by
+/// `subpixel_offset` so `map_border` and world-space lines cover the target
+/// scissor's outer pixels without leaving unmasked slivers.
+pub(super) fn expand_tactical_view_for_subpixel(
+    mut view: crate::app::presentation::target_lines::TacticalViewport,
+    subpixel_offset: [f32; 2],
+) -> crate::app::presentation::target_lines::TacticalViewport {
+    if subpixel_offset[0] > 0.0 {
+        view.camera[0] -= 1;
+        view.clip[2] += 1;
+    } else if subpixel_offset[0] < 0.0 {
+        view.clip[2] += 1;
+    }
+    if subpixel_offset[1] > 0.0 {
+        view.camera[1] -= 1;
+        view.clip[3] += 1;
+    } else if subpixel_offset[1] < 0.0 {
+        view.clip[3] += 1;
+    }
+    view
 }
 
 /// The frame rect `[x, y, width, height]` in the world pixels a world camera

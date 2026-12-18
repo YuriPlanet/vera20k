@@ -55,14 +55,22 @@ straight into the frame-sized composition target:
    frame health bars, band box, timers, ...) draws into the composition
    instead, as at zoom 1, with cameras that map world pixels by `z`.
 2. **Snap in world pixels, then scale.** Every world blitter's vertex
-   position is `floor(pos - camera_pos + 0.5) * zoom`, so a world pixel is
-   exactly a `zoom`-sized block whatever the zoom; at zoom 1 this is the
-   current rounding. (Today the shaders skip the snap when zoom != 1.)
-3. **World pixel of a fragment** is `floor(frag.xy / zoom)` from the
-   target's top-left; per-row native Z already comes from the interpolated
-   `world_pos`, and the A plane from `tactical_a_at` (already `/ zoom`).
-   Anything that uses `position.xy` as a world pixel (texel fetches,
-   parity, offsets, masks) divides first.
+   position is `floor(pos - camera_pos + 0.5) * zoom + ZOOM_BLOCK_SHIFT + subpixel_offset`,
+   so a world pixel is always an exact `zoom`-sized block whatever the zoom; at
+   zoom 1 (`subpixel_offset = 0`) this is the current rounding. While zoomed in
+   (`zoom > 1`), `camera_pos` stays rounded to whole world pixels for seams,
+   native Z rows and the A plane, while `subpixel_offset` carries the
+   sub-world-pixel residual as an exact integer number of target pixels clamped
+   to a `floor(zoom)` span (`[lo, hi]` with `hi - lo == floor(zoom)`), so
+   zooming in and panning glide monotonically one target pixel at a time
+   instead of stepping by `zoom`-pixel jumps.
+3. **World pixel of a fragment** is
+   `floor((frag.xy - subpixel_offset - ZOOM_BLOCK_SHIFT) / zoom)` from the
+   target's top-left (plain `floor(frag.xy)` at zoom 1); per-row native Z
+   already comes from the interpolated `world_pos`, and the A plane from
+   `tactical_a_at` (`block_world`). Anything that uses `position.xy` as a world
+   pixel (texel fetches, parity, offsets, masks) subtracts `subpixel_offset`
+   and divides first.
 4. **Pixel art stays blocky.** Palette-index pages are sampled nearest, so
    each world pixel's block shows one texel, as the magnified 1x image did.
 5. **Pictures are sharp.** An entry on a picture page with an HD twin
@@ -200,31 +208,37 @@ Left:
 - **One zoom model.** `ViewDistanceTier`, `cycle_view_distance` and replay's
   `apply_zoom` are gone; `camera::wheel_zoom` serves the live
   wheel (with `MouseWheelZoom=` on, cursor over the battlefield) and replay
-  alike. Each notch multiplies `zoom_target` by 2^(1/4) (four notches double
-  it); trackpad pixel deltas already arrive as fractional lines (`/ 30`,
-  clamped to ±3), so they zoom by the same factor per line.
-- **Motion** A critically damped spring moves in log scale. From rest it
-  covers 90% of the distance in about 140 ms. Further clicks carry the
-  current velocity. Each event advances the previous target to its own
+  alike. Each notch multiplies `zoom_target` by `1 + WheelZoomStep / 100`
+  (default 4% per notch, configurable `1..=20%` via `[VERA] WheelZoomStep=`),
+  capped at ±3 notches per OS event; trackpad and browser pixel deltas are
+  normalized by the window scale factor and converted to fractional notches
+  (`/ 100` logical px, clamped to ±3), so they zoom by the same factor per
+  notch.
+- **Motion** A critically damped spring moves in log scale, tuned via
+  `[VERA] WheelZoomSmoothness=` (`0` = instant, `1..=10` smooth glide, default
+  `6` covering 90% of the distance from rest in about 229 ms). Further clicks
+  carry the current velocity. Each event advances the previous target to its own
   timestamp, even when several arrive between draws. A reverse click that
   would still leave the camera moving
   the wrong way starts from the displayed scale. Live play, replay and
   spectator catch-up use elapsed time. Exact capture polls use 16 ms steps.
   Loading a view or pinching sets the distance directly and clears momentum.
-- **Anchor** The world point under the cursor stays there as the camera moves
-  unless it reaches a map limit. The cursor and the stored camera share the
-  frame's corner, so `cursor / zoom + camera` is that point in any layout.
+- **Anchor** Zooming in keeps the world point under the cursor fixed as the
+  camera moves unless it reaches a map limit; zooming out anchors on the
+  tactical viewport centre so the view opens symmetrically. The anchor and
+  the stored camera share the frame's corner, so `anchor / zoom + camera` is
+  that point in any layout.
   The resets (middle button, wheel zoom turned off, a capture's `wheel_zoom`,
   HD art's start) ease around the battlefield's centre
   (`ease_zoom_around`), the middle button and turning it off back to 1.
-- **Range** The wheel and touch pinch stop one notch past the point where
-  the playable map fits the tactical viewport. On the limiting axis the map
-  fills about 84% of the view. A small map never forces a zoom above 1.
-  The absolute range is 1/128 to 4. The camera checks the current playable
-  rectangle, including after loading a save, resizing the viewport or a
-  mission expanding the map. A fully visible axis stays centred. At other
-  distances below 1 a pan can expose a narrow border. The game masks the
-  space beyond the map in black after the world layers and before the HUD.
+- **Range** The wheel and touch pinch stop as soon as either axis reaches the
+  full playable map extent (`max(view_w / map_w, view_h / map_h)`), so zooming
+  out and panning never expose space outside the map edges. A small map that
+  already fits inside the viewport at stock distance never forces a zoom above
+  1, and any oversized axis stays centred with the area outside the map masked
+  in black. The absolute range is 1/128 to 4. The camera checks the current
+  playable rectangle, including after loading a save, resizing the viewport or a
+  mission expanding the map.
 - **Input stays in frame pixels / wheel zoom.** Every CPU screen-world
   conversion (`screen_point_to_world`, band box, spawn pointer, planning
   points, touch pan) is `frame_px / zoom_level + camera`, correct at any

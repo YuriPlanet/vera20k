@@ -31,6 +31,7 @@ struct Camera {
     pad1: f32,
     native_z_origin_y: f32,
     native_z_pan: f32,
+    subpixel_offset: vec2f,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;

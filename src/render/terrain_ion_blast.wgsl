@@ -16,12 +16,13 @@ struct Output {
     @location(0) @interpolate(flat) origin: vec2i,
     @location(1) @interpolate(flat) frame_seed: vec2u,
     @location(2) @interpolate(flat) zoom: f32,
+    @location(3) @interpolate(flat) subpixel_offset: vec2f,
 };
 
 @vertex
 fn vs_main(@builtin(vertex_index) vertex: u32, @location(0) quad: vec4f,
            @location(1) origin: vec2i, @location(2) frame_seed: vec2u,
-           @location(3) zoom: f32) -> Output {
+           @location(3) zoom: f32, @location(4) subpixel_offset: vec2f) -> Output {
     let corners = array<vec2f, 6>(vec2f(0, 0), vec2f(1, 0), vec2f(0, 1),
         vec2f(0, 1), vec2f(1, 0), vec2f(1, 1));
     var out: Output;
@@ -29,13 +30,14 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @location(0) quad: vec4f,
     out.origin = origin;
     out.frame_seed = frame_seed;
     out.zoom = zoom;
+    out.subpixel_offset = subpixel_offset;
     return out;
 }
 
 @fragment
 fn fs_main(input: Output) -> @location(0) vec4f {
     let p = vec2i(input.position.xy);
-    let logical = vec2i(floor(input.position.xy / input.zoom));
+    let logical = vec2i(floor((input.position.xy - input.subpixel_offset) / input.zoom));
     let byte = textureLoad(frames, logical - input.origin, input.frame_seed.x, 0).r;
     // 53D722..53D72D: a signed byte above zero; -1 and 0 leave the pixel.
     if byte == 0u || byte > 127u { discard; }

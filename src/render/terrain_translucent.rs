@@ -124,6 +124,10 @@ fn camera_supports_replay(camera: &CameraUniform) -> bool {
             .camera_pos
             .into_iter()
             .all(|v| v.is_finite() && v.abs() <= 65_536.0)
+        && camera
+            .subpixel_offset
+            .into_iter()
+            .all(|v| v.is_finite() && v.fract() == 0.0 && v.abs() <= 65_536.0)
 }
 
 fn instance_replayable(
@@ -523,9 +527,7 @@ impl TranslucentShpGpu {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("Translucent SHP replay"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(device, shader_source()).into(),
-                ),
+                source: wgpu::ShaderSource::Wgsl(shader_source().into()),
             },
         );
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1166,6 +1168,7 @@ mod tests {
             _pad: 0.0,
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
+            subpixel_offset: [0.0; 2],
         };
         assert!(camera_supports_replay(&cam));
         cam.zoom = 1.5;

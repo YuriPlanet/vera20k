@@ -25,6 +25,8 @@ struct ResolveIn {
     // world pixel, a `zoom`-sized block of target pixels: the warp's rows and
     // offsets are world pixels (see `snapshot_word`).
     @location(4) zoom: f32,
+    // Vertical integer target-pixel offset from `CameraUniform::subpixel_offset.y`.
+    @location(5) subpixel_offset_y: f32,
 };
 
 struct ResolveVert {
@@ -33,6 +35,7 @@ struct ResolveVert {
     @location(1) @interpolate(flat) warp: u32,
     @location(2) @interpolate(flat) reads_depth: u32,
     @location(3) @interpolate(flat) zoom: f32,
+    @location(4) @interpolate(flat) subpixel_offset_y: f32,
 };
 
 fn rect_corner(vertex: u32, rect: vec4f) -> vec4f {
@@ -77,13 +80,19 @@ fn warp_words(y: u32, warp: u32) -> u32 {
 // RESIDUAL: within three words of the surface's right edge the native read
 // runs on into the next row; this one stops at the row's last word. Only the
 // ripple of a cloaking voxel at the right screen edge can differ, by 1-3 px.
-fn snapshot_word(p: vec2u, selector: u32, warp: u32, zoom: f32) -> u32 {
+fn snapshot_word(
+    p: vec2u,
+    selector: u32,
+    warp: u32,
+    zoom: f32,
+    subpixel_offset_y: f32,
+) -> u32 {
     var x = p.x + warp_words(p.y, warp);
     if warp != 0u && zoom != 1.0 {
         // The target pixel at the same place in the block of the world pixel
         // `warp` to the right, with the row parity of its world row.
         let centre = vec2f(p) + vec2f(0.5);
-        let row = u32(floor(centre.y / zoom));
+        let row = bitcast<u32>(i32(floor((centre.y - subpixel_offset_y) / zoom)));
         x = u32(floor(centre.x + f32(warp_words(row, warp)) * zoom));
     }
     x = min(x, textureDimensions(old_words).x - 1u);
@@ -102,6 +111,7 @@ fn vs_resolve(@builtin(vertex_index) vertex: u32, input: ResolveIn) -> ResolveVe
     out.warp = input.warp;
     out.reads_depth = input.reads_depth;
     out.zoom = input.zoom;
+    out.subpixel_offset_y = input.subpixel_offset_y;
     return out;
 }
 struct Resolve { @location(0) color: vec4f, @builtin(frag_depth) depth: f32 };
@@ -110,7 +120,16 @@ fn fs_resolve(input: ResolveVert) -> Resolve {
     let p = vec2u(input.position.xy);
     if !admitted(p, input.reads_depth) { discard; }
     return Resolve(
-        vec4f(retail_linear(snapshot_word(p, input.selector, input.warp, input.zoom)), 1.0),
+        vec4f(
+            retail_linear(snapshot_word(
+                p,
+                input.selector,
+                input.warp,
+                input.zoom,
+                input.subpixel_offset_y,
+            )),
+            1.0,
+        ),
         stored_native_depth(i32(bitcast<f32>(textureLoad(candidates, vec2i(p), 0).r))),
     );
 }

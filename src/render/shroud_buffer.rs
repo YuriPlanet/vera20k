@@ -335,6 +335,16 @@ struct PlaneLayout {
 impl PlaneLayout {
     fn for_view(screen: [u32; 2], zoom: f32, limit: u32) -> Self {
         let size = virtual_dimensions(screen, zoom);
+        // When zoomed in (`zoom > 1.0`) on a target already within `limit`,
+        // keep the 1:1 world-pixel plane (`scale == 1.0`) by capping the +1
+        // subpixel margin at `limit` instead of falling back to an unshifted
+        // `scale > 1.0` plane.
+        if zoom > 1.0 && screen.iter().all(|&v| v <= limit) {
+            return Self {
+                size: size.map(|v| v.min(limit)),
+                scale: 1.0,
+            };
+        }
         if zoom < 0.5 || size.iter().any(|&v| v > limit) {
             Self {
                 size: screen.map(|v| v.max(1)),
@@ -1119,9 +1129,16 @@ pub struct ShroudBuffer {
 }
 
 /// Complete visible world extent, independent of the GPU storage size.
+///
+/// When zoomed in (`zoom > 1.0`), the world camera's rounded origin and integer
+/// target-pixel `subpixel_offset` can expose one partial world pixel beyond
+/// `ceil(screen / zoom)` relative to the floored A-plane origin, so reserve
+/// one extra world pixel on each axis to keep right/bottom edge samples inside
+/// the plane.
 fn virtual_dimensions(screen: [u32; 2], zoom: f32) -> [u32; 2] {
     assert!(zoom.is_finite() && zoom > 0.0);
-    screen.map(|value| ((value as f32 / zoom).ceil() as u32).max(1))
+    let extra = u32::from(zoom > 1.0);
+    screen.map(|value| ((value as f32 / zoom).ceil() as u32 + extra).max(1))
 }
 
 /// [`iso_to_screen`] at Z 0 for any cell, on the map or past its edge.
@@ -1901,6 +1918,38 @@ mod tests {
         assert_eq!(virtual_dimensions([3840, 2160], 0.5), [7680, 4320]);
         assert_eq!(virtual_dimensions([1920, 1080], 0.840_896_4), [2284, 1285]);
         assert_eq!(virtual_dimensions([19, 11], 0.75), [26, 15]);
+
+        // Zoomed-in views reserve one extra world pixel so `tactical_a_at`
+        // (`floor(block_world(p + 0.5) + cam_round - cam_floor)`) stays strictly
+        // inside the A plane across every fractional camera position and edge pixel.
+        const ZOOM_BLOCK_SHIFT: f32 = 1.0 / 64.0;
+        let screen = [800, 600];
+        for zoom in [1.03_f32, 1.25, 1.5, 2.0, 2.37, 3.0, 4.0] {
+            let dims = virtual_dimensions(screen, zoom);
+            for step in 0..=100 {
+                let cam = 300.0 + step as f32 * 0.01;
+                let cam_floor = cam.floor();
+                let cam_round = cam.round() + 0.0;
+                let [sub, _] =
+                    crate::render::batch::camera_subpixel_offset([cam, 0.0], [cam_round, 0.0], zoom);
+                for axis in 0..2 {
+                    for p in [0, screen[axis] - 1] {
+                        let world_rel = (p as f32 + 0.5 - sub - ZOOM_BLOCK_SHIFT) / zoom;
+                        let texel = (world_rel + cam_round - cam_floor).floor() as i32;
+                        assert!(
+                            texel >= 0 && texel < dims[axis] as i32,
+                            "zoom={zoom} cam={cam} axis={axis} p={p}: texel={texel} outside 0..{}",
+                            dims[axis]
+                        );
+                    }
+                }
+            }
+        }
+        // A render target at the GPU's exact texture limit slightly above zoom
+        // 1.0 stays on the 1:1 world plane instead of switching to scale > 1.0.
+        let at_limit = PlaneLayout::for_view([2048, 1080], 1.0001, 2048);
+        assert_eq!(at_limit.scale, 1.0);
+        assert_eq!(at_limit.size, [2048, 1081]);
     }
 
     /// Translucent fog only lifts the A selector; the same integer expression
