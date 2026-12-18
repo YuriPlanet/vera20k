@@ -19,7 +19,8 @@ pub(crate) use ready_policy::room_policy;
 pub mod lan_join;
 mod lan_steps;
 pub use lan_steps::{
-    LanGoStep, LanOptionsPublished, LanRecheckError, lan_go_step, publish_lan_options, recheck_lan,
+    AgreedRequest, LanGoStep, LanOptionsPublished, LanRecheckError, SetupRequestStep, lan_go_step,
+    lan_setup_request, publish_lan_options, recheck_lan, send_agreed_request,
 };
 mod service;
 pub use service::{
