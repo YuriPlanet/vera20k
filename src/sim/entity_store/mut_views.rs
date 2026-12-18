@@ -33,6 +33,32 @@ impl EntityStore {
         Some(self.cols.hot.status_mut(slot))
     }
 
+    /// Logical-death transition: clear `object_alive` and mark the retained row
+    /// dying until the pending-delete drain physically removes it. The entity
+    /// stays resolvable by stable id for destructor callbacks, but system
+    /// passes must use the alive/presence gates rather than treating it as a
+    /// live update subject.
+    #[inline]
+    pub(crate) fn begin_uninit(&mut self, stable_id: u64) -> bool {
+        let Some(status) = self.status_mut(stable_id) else {
+            return false;
+        };
+        status.lifecycle_mut().clear_alive();
+        status.death_mut().begin();
+        true
+    }
+
+    /// Clear only the shared `object_alive` byte (Infantry destructor tail and
+    /// other class-owned UnInit bodies that do not begin the terminal mark).
+    #[inline]
+    pub(crate) fn clear_object_alive(&mut self, stable_id: u64) -> bool {
+        let Some(status) = self.status_mut(stable_id) else {
+            return false;
+        };
+        status.lifecycle_mut().clear_alive();
+        true
+    }
+
     /// Mutate `stable_id`'s dense [`Health`] column directly without loading
     /// the cold `GameEntity` record.
     #[inline]

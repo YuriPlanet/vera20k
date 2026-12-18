@@ -640,6 +640,13 @@ impl EntityStore {
     }
 
     /// Look up an entity by stable_id (immutable).
+    ///
+    /// This is the raw store resolver: it intentionally keeps returning a
+    /// logically dead row from `begin_uninit` until the frame-tail
+    /// pending-delete drain physically removes it, so destructor callbacks and
+    /// retained-coordinate readers still resolve the object. System passes
+    /// that update, target, damage or schedule work must first gate on the
+    /// hot status (`is_object_alive`, `is_active`, `is_dying`, `in_limbo`).
     #[inline]
     pub fn get(&self, stable_id: u64) -> Option<&GameEntity> {
         let slot = self.slot(stable_id)?;
@@ -746,6 +753,10 @@ impl EntityStore {
 
     /// Mutate ordinary entity payload. Indexed identity is read through accessors;
     /// live ownership changes use the world lifecycle and `change_owner` below.
+    /// Like [`Self::get`], this raw resolver keeps a logically dead row mutable
+    /// for teardown callbacks until pending delete removes it; live-system
+    /// mutation must gate on the hot status first.
+    ///
     /// Replacing a stored entity wholesale is unsupported: remove/insert through
     /// the owning lifecycle instead so its indexes and registrations are updated.
     pub fn get_mut(&mut self, stable_id: u64) -> Option<&mut GameEntity> {

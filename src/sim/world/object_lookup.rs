@@ -141,6 +141,13 @@ impl<'a> ObjectStores<'a> {
 
     /// The common kinds have direct lookups. A turn hint must be confirmed
     /// with its store. Unregistered objects still resolve during teardown.
+    ///
+    /// This is deliberately not a liveness predicate: a row whose logical
+    /// UnInit cleared `object_alive` stays here until the pending-delete drain
+    /// removes it, so destructor cleanup and retained-coordinate reads can
+    /// resolve their source. Callers that schedule updates, targeting or
+    /// damage gate on the object's live flags first; [`Self::ready_to_delete`]
+    /// is the drain's admission check for the same retained rows.
     #[inline]
     pub(crate) fn get(&self, id: u64) -> Option<StoredObject<'a>> {
         const COMMON: [ObjectKind; 3] =
