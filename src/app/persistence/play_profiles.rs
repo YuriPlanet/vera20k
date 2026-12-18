@@ -1234,6 +1234,21 @@ pub fn reset_default_profile(
     let was_active = resolved_active_profile_id(Some(settings_dir), mod_ctx, options)
         .eq_ignore_ascii_case(DEFAULT_PROFILE_ID);
     if !was_active {
+        match try_load_baseline(settings_dir) {
+            Ok(_) => {}
+            Err(error)
+                if error.kind() == io::ErrorKind::InvalidData
+                    && is_regular_baseline_file(settings_dir) =>
+            {
+                log::warn!(
+                    "Corrupt Play Profile baseline {} detected during Reset Default; backing up and clearing baseline: {error}",
+                    baseline_file_path(settings_dir).display()
+                );
+                backup_corrupt_baseline(settings_dir);
+                save_baseline(settings_dir, &ProfileBaseline::default())?;
+            }
+            Err(error) => return Err(error),
+        }
         save_profile(settings_dir, &fresh)?;
         return Ok(false);
     }
@@ -3994,6 +4009,54 @@ mod tests {
         switch_active_profile(&dir, None, &classic, &mut options, &mut skirmish).unwrap();
         assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
 
+        // Case 1b: While a non-Default profile (`classic-yr`) is active:
+        // - With a valid `_baseline.json`, `reset_default_profile` returns Ok(false)
+        //   and leaves the active profile's valid baseline untouched.
+        // - With a corrupt regular `_baseline.json`, `reset_default_profile` quarantines
+        //   and clears it so a subsequent `switch_active_profile` to Default succeeds.
+        let valid_classic_baseline = try_load_baseline(&dir).unwrap();
+        assert!(!valid_classic_baseline.is_empty());
+        save_profile(&dir, &writable_default).unwrap();
+        assert!(!reset_default_profile(&dir, None, &mut options, &mut skirmish).unwrap());
+        assert_eq!(try_load_baseline(&dir).unwrap(), valid_classic_baseline);
+        assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+
+        let corrupt_non_default = b"{corrupt while classic-yr active";
+        std::fs::write(baseline_file_path(&dir), corrupt_non_default).unwrap();
+        save_profile(&dir, &writable_default).unwrap();
+        assert_eq!(
+            switch_active_profile(
+                &dir,
+                None,
+                &PlayProfile::default_profile(),
+                &mut options,
+                &mut skirmish,
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(!reset_default_profile(&dir, None, &mut options, &mut skirmish).unwrap());
+        assert_eq!(
+            std::fs::read(baseline_corrupt_backup_path(&dir)).unwrap(),
+            corrupt_non_default
+        );
+        assert!(!baseline_file_path(&dir).exists());
+        assert_eq!(
+            load_profile(&dir, DEFAULT_PROFILE_ID),
+            PlayProfile::default_profile()
+        );
+        assert_eq!(options.active_profile_id(), CLASSIC_YR_PROFILE_ID);
+        switch_active_profile(
+            &dir,
+            None,
+            &PlayProfile::default_profile(),
+            &mut options,
+            &mut skirmish,
+        )
+        .unwrap();
+        assert_eq!(options.active_profile_id(), DEFAULT_PROFILE_ID);
+
         // Case 2: Oversized regular `_baseline.json` also recovers cleanly in a mod context.
         let mod_dir = temp_dir("reset-default-oversized-mod-recovery");
         std::fs::create_dir_all(profiles_dir(&mod_dir)).unwrap();
@@ -4056,6 +4119,23 @@ mod tests {
                 io::ErrorKind::InvalidData
             );
             assert_eq!(link_opts, before_link_opts);
+            assert_eq!(std::fs::read(&outside_corrupt).unwrap(), corrupt);
+            assert!(!baseline_corrupt_backup_path(&link_dir).exists());
+            assert_eq!(
+                load_exact_profile(&link_dir, DEFAULT_PROFILE_ID)
+                    .unwrap()
+                    .settings
+                    .get("AutoRepair"),
+                Some(&SettingValue::Bool(true))
+            );
+            // Same symlink rejection holds when a non-Default profile is active.
+            link_opts.set_active_profile_id(CLASSIC_YR_PROFILE_ID);
+            assert_eq!(
+                reset_default_profile(&link_dir, None, &mut link_opts, &mut link_sk)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
             assert_eq!(std::fs::read(&outside_corrupt).unwrap(), corrupt);
             assert!(!baseline_corrupt_backup_path(&link_dir).exists());
             assert_eq!(
