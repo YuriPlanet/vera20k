@@ -604,6 +604,122 @@ fn unit_hover(carrier: u64) -> HoverTargetKindWithId {
     }
 }
 
+/// The player's Americans, a `PlayerControl=` Russians House and the
+/// Confederation, allied with the Russians alone, in a campaign; a `kind`
+/// carrier of the Confederation, a Russian conscript and an American GI.
+fn ally_carrier_scene(rules: &RuleSet, kind: &str) -> (Simulation, u64, u64, u64) {
+    let mut sim = arena(rules);
+    sim.session_mut_for_test()
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
+    let ally = sim.intern("Confederation");
+    sim.houses_mut_for_test()
+        .register(HouseState::new(ally, 1, None, false, 0, 10));
+    let russians = sim.intern("Russians");
+    sim.houses_mut_for_test()
+        .get_mut(&russians)
+        .unwrap()
+        .set_player_control_for_test(true);
+    for (from, to) in [("RUSSIANS", "CONFEDERATION"), ("CONFEDERATION", "RUSSIANS")] {
+        sim.house_alliances_mut_for_test()
+            .entry(from.into())
+            .or_default()
+            .insert(to.into());
+    }
+    let carrier = sim
+        .spawn_object(kind, "Confederation", 20, 16, 0, rules)
+        .unwrap_or_else(|| panic!("{kind}"));
+    let conscript = sim
+        .spawn_object("E2", "Russians", 13, 19, 0, rules)
+        .expect("conscript");
+    let gi = sim
+        .spawn_object("E1", "Americans", 13, 13, 0, rules)
+        .expect("gi");
+    (sim, carrier, conscript, gi)
+}
+
+/// Over `hover`, the cursor of `actor` and the orders a click by `actor`
+/// alone sends.
+fn lone_entry(
+    sim: &Simulation,
+    rules: &RuleSet,
+    registry: &crate::rules::overlay_types::OverlayTypeRegistry,
+    actor: u64,
+    hover: &HoverTargetKindWithId,
+) -> (Option<CursorId>, Option<Vec<Command>>) {
+    let cursor = cursor_id_for_feedback(capability_cursor_for_hover(
+        sim,
+        &[actor],
+        Some(actor),
+        hover,
+        Some(rules),
+        Some(registry),
+        OrderModifier::Normal,
+        false,
+        false,
+        &mut Default::default(),
+    ));
+    let mut selected = vec![actor];
+    let orders = entry_orders(
+        sim,
+        rules,
+        &[actor],
+        &mut selected,
+        hover,
+        OrderModifier::Normal,
+        false,
+        Some(registry),
+    );
+    (cursor, orders)
+}
+
+/// A campaign can give the player a `PlayerControl=` House allied with a
+/// House the player is not (Operation Kutuzov's Soviet 03 sends its Psychic
+/// Agent into a lab that way). The pick calls the ally's Bio Reactor an
+/// enemy structure, but the Infantry passenger row asks the actor's own
+/// House (`0x004F9A90` in `0x0051ED10..0x0051EE36`) and CAN_LOAD the
+/// reactor's (`0x0043C2D0` case 0xF): its conscript enters, the player's
+/// own GI does not.
+#[test]
+fn a_player_control_houses_conscript_enters_its_allys_bio_reactor() {
+    let Some((retail, registry)) = retail() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let (sim, reactor, conscript, gi) = ally_carrier_scene(rules, "YAPOWR");
+    let hover = HoverTargetKindWithId {
+        stable_id: reactor,
+        kind: HoverTargetKind::EnemyStructure,
+    };
+    assert_eq!(
+        lone_entry(&sim, rules, &registry, conscript, &hover),
+        (Some(CursorId::Enter), Some(vec![enter(conscript, reactor)]))
+    );
+    let (cursor, orders) = lone_entry(&sim, rules, &registry, gi, &hover);
+    assert_ne!(cursor, Some(CursorId::Enter));
+    assert_eq!(orders, None);
+}
+
+/// The same over the ally's IFV, which the pick calls an enemy unit.
+#[test]
+fn a_player_control_houses_conscript_boards_its_allys_ifv() {
+    let Some((retail, registry)) = retail() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let (sim, ifv, conscript, gi) = ally_carrier_scene(rules, "FV");
+    let hover = HoverTargetKindWithId {
+        stable_id: ifv,
+        kind: HoverTargetKind::EnemyUnit,
+    };
+    assert_eq!(
+        lone_entry(&sim, rules, &registry, conscript, &hover),
+        (Some(CursorId::Enter), Some(vec![enter(conscript, ifv)]))
+    );
+    let (cursor, orders) = lone_entry(&sim, rules, &registry, gi, &hover);
+    assert_ne!(cursor, Some(CursorId::Enter));
+    assert_eq!(orders, None);
+}
+
 /// A GI selected with the player's IFV, clicking the IFV. The IFV owns the
 /// cursor (distance 0); its rung skips itself (`0x00740312`) and its 0 over
 /// the selected IFV becomes NoMove (`0x007403EB`), an order, so the release
