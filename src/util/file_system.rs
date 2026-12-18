@@ -733,6 +733,12 @@ pub mod memory {
         }
         Err(missing())
     }
+    pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
+        metadata(path)
+    }
+    pub fn is_link(_metadata: &Metadata) -> bool {
+        false
+    }
     pub struct DirEntry {
         path: PathBuf,
     }

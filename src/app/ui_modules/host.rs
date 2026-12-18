@@ -174,9 +174,13 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         match ref_route(reference) {
-            RefRoute::Tree => self
-                .tree
-                .get_with(self.gui, reference, prop, Some(self.pictures)),
+            RefRoute::Tree => self.tree.get_with(
+                self.gui,
+                self.source,
+                reference,
+                prop,
+                Some(self.pictures),
+            ),
             RefRoute::LocalGlobal => {
                 self.local
                     .global_get(self.inputs, self.view.viewer, reference, prop)
