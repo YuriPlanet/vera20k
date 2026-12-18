@@ -22,7 +22,7 @@ use crate::app::loading::pump::{
     network_loading_presentation, next_native_loading_frame,
 };
 use crate::app::match_runtime::state::MatchState;
-use crate::app::shell_driver::MovieReturn;
+use crate::app::shell_driver::{MovieReturn, ShellExitThen};
 use crate::app::shell_rules::{RulesSource, active_rules};
 use crate::app::{App, AppState};
 
@@ -392,10 +392,10 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleChooseMapPromptMouseDown => Ok(ShellCaptureReply::Bool(
-                App::handle_choose_map_prompt_mouse_down(state),
+                App::choose_map_prompt_pointer(state, Some(true)),
             )),
             ShellCaptureCommand::HandleChooseMapPromptMouseUp => Ok(ShellCaptureReply::Bool(
-                App::handle_choose_map_prompt_mouse_up(state),
+                App::choose_map_prompt_pointer(state, Some(false)),
             )),
             ShellCaptureCommand::HandleLauncherOptionsMouse(down) => {
                 App::handle_launcher_options_mouse(state, down);
@@ -477,28 +477,14 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::LeaveShellDialog { kind, then } => {
-                match then {
-                    LeaveShellThen::MainMenuAction(action) => {
-                        App::leave_shell_dialog(state, kind, move |state| {
-                            App::handle_main_menu_shell_action(state, action);
-                        });
-                    }
+                let then = match then {
+                    LeaveShellThen::MainMenuAction(action) => ShellExitThen::MainMenuAction(action),
                     LeaveShellThen::SinglePlayerAction(action) => {
-                        App::leave_shell_dialog(state, kind, move |state| {
-                            App::handle_single_player_shell_action(state, action);
-                        });
+                        ShellExitThen::SinglePlayerAction(action)
                     }
-                    LeaveShellThen::OpenMoviesCreditsPage => {
-                        App::leave_shell_dialog(state, kind, |state| {
-                            crate::app::shell_movies_credits::open_movies_credits_page(
-                                &mut state.frontend.chrome,
-                                &mut state.frontend.main_menu,
-                                &mut state.movies,
-                                &mut state.dialogs,
-                            );
-                        });
-                    }
-                }
+                    LeaveShellThen::OpenMoviesCreditsPage => ShellExitThen::OpenMoviesCredits,
+                };
+                App::leave_shell_dialog_then(state, kind, then);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ReturnToMainMenu => {
