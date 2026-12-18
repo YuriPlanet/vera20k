@@ -1,26 +1,6 @@
 use super::super::{IniFile, RuleSet};
 
 #[test]
-fn a_save_from_the_previous_pathfinder_still_loads() {
-    let ini = IniFile::from_str("[General]\n");
-    let rules = RuleSet::from_ini(&ini).unwrap();
-    assert!(rules.general.astar_corridor);
-    for tag in [b"astar-corridor-v20", b"astar-corridor-v19"] {
-        let saved = rules.config_hash_with_pathfinder(Some(tag));
-        assert_ne!(saved, rules.simulation_config_hash());
-        assert!(rules.matches_previous_pathfinder_save(&ini, saved));
-        assert!(rules.matches_previous_simulation_save(&ini, saved));
-        assert!(!rules.matches_previous_pathfinder_save(&ini, saved ^ 1));
-    }
-    // With the corridor off no version is hashed, so there is no
-    // previous digest to upgrade from.
-    let off = IniFile::from_str("[General]\nAStarCorridor=no\n");
-    let original = RuleSet::from_ini(&off).unwrap();
-    let unused = original.config_hash_with_pathfinder(Some(b"astar-corridor-v19"));
-    assert!(!original.matches_previous_pathfinder_save(&off, unused));
-}
-
-#[test]
 fn phobos_off_ares_scatter_digest_keeps_old_bullet_type_ext_source() {
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 
@@ -107,348 +87,198 @@ fn phobos_off_ares_scatter_digest_keeps_old_bullet_type_ext_source() {
 }
 
 #[test]
-fn kratos_anim_damage_fields_join_the_current_digest_with_a_save_fallback() {
+fn kratos_anim_damage_fields_join_the_current_digest() {
     use crate::rules::art_data::ArtRegistry;
 
-    let build = |general: &str, props: &str| {
-        let rules_ini =
-            IniFile::from_str(&format!("[General]\n{general}[Animations]\n0=KRAT\n"));
+    let build = |props: &str| {
+        let rules_ini = IniFile::from_str("[General]\nKratos=yes\n[Animations]\n0=KRAT\n");
         let art_ini = IniFile::from_str(&format!("[KRAT]\nRate=450\nLoopCount=-1\n{props}"));
-        let mut rules =
-            RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
         let mut art = ArtRegistry::from_ini(&art_ini);
         art.bind_anim_frame_count_for_test("KRAT", 8);
         rules.install_art_fixture(art);
         rules
     };
-    let two = build("Kratos=yes\n", "Damage=10\nDamage.Delay=2\n");
-    let three = build("Kratos=yes\n", "Damage=10\nDamage.Delay=3\n");
+    let two = build("Damage=10\nDamage.Delay=2\n");
+    let three = build("Damage=10\nDamage.Delay=3\n");
     assert!(two.kratos());
     assert_ne!(
-        two.config_hash_with_pathfinder(None),
-        three.config_hash_with_pathfinder(None),
+        two.simulation_config_hash(),
+        three.simulation_config_hash(),
         "Damage.Delay changes the current simulation digest"
     );
-    let phobos = build("Kratos=yes\nPhobos=yes\n", "Damage=10\nDamage.Delay=2\n");
-    assert!(phobos.phobos());
-    for (general, rules) in [
-        ("Kratos=yes\n", &two),
-        ("Kratos=yes\nPhobos=yes\n", &phobos),
-    ] {
-        let path: Option<&[u8]> = rules
-            .general
-            .astar_corridor
-            .then_some(b"astar-corridor-v20");
-        // The digest written before the Kratos fields joined it:
-        // voxel-debris and Phobos flak-scatter fields already present,
-        // the warhead-debris and Kratos AnimType/global fields absent.
-        let old = rules
-            .config_hash_for_save(path, true, true, false, false, false, false, false, false);
-        assert_ne!(old, rules.simulation_config_hash());
+}
+
+/// The digest of the rules `ini` holds with the text's own hash left out, so
+/// only what the digest's parts fold tells two rule sets apart.
+fn folded_digest(ini: &str) -> u64 {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(ini)).unwrap();
+    rules.source_ini_hash = 0;
+    rules.simulation_config_hash()
+}
+
+const VERSES: &str = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+
+#[test]
+fn a_phobos_game_folds_its_parts_even_with_stock_values() {
+    for corridor in [true, false] {
+        let general =
+            |phobos: bool| format!("[General]\nPhobos={phobos}\nAStarCorridor={corridor}\n");
         assert!(
-            rules.matches_previous_simulation_save(
-                &IniFile::from_str(&format!("[General]\n{general}")),
-                old
-            ),
-            "{general}"
+            RuleSet::from_ini(&IniFile::from_str(&general(true)))
+                .unwrap()
+                .phobos()
         );
-        // The upstream digest with the warhead-debris fields present
-        // before the Kratos fields joined it.
-        let before_kratos = rules
-            .config_hash_for_save(path, true, true, true, false, false, false, false, false);
-        assert!(
-            rules.matches_previous_simulation_save(
-                &IniFile::from_str(&format!("[General]\n{general}")),
-                before_kratos
-            ),
-            "{general}"
+        assert_ne!(
+            folded_digest(&general(true)),
+            folded_digest(&general(false))
         );
     }
 }
 
 #[test]
-fn pre_debris_phobos_saves_match_only_the_full_previous_digest() {
-    for corridor in [true, false] {
-        let ini = IniFile::from_str(&format!(
-            "[General]\nPhobos=yes\nAStarCorridor={corridor}\n"
-        ));
-        let rules = RuleSet::from_ini(&ini).unwrap();
-        assert!(rules.phobos());
-        assert_eq!(rules.general.astar_corridor, corridor);
-        let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-        let old = rules
-            .config_hash_for_save(path, false, false, false, false, false, false, false, false);
-        assert_ne!(old, rules.simulation_config_hash());
-        assert!(rules.matches_previous_simulation_save(&ini, old));
-        assert!(!rules.matches_previous_simulation_save(&ini, old ^ 1));
-        let before_flak = rules
-            .config_hash_for_save(path, true, false, false, false, false, false, false, false);
-        assert_ne!(before_flak, rules.simulation_config_hash());
-        assert!(rules.matches_previous_simulation_save(&ini, before_flak));
-        let previous = rules.config_hash_for_save(
-            Some(b"astar-corridor-v19"),
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-        );
-        assert_eq!(
-            rules.matches_previous_simulation_save(&ini, previous),
-            corridor
-        );
-    }
-}
-
-#[test]
-fn pre_warhead_debris_saves_match_before_the_warhead_debris_digest() {
-    for corridor in [true, false] {
-        let ini = IniFile::from_str(&format!(
-            "[General]\nPhobos=yes\nAStarCorridor={corridor}\nDebris.Conventional=yes\n\
-             [Warheads]\n0=W\n[W]\nDebrisAnims=A\nDebris.Conventional=yes\n\
-             DebrisTypes.Limit=no\nDebrisMinimums=1,2\n\
-             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+fn phobos_warhead_debris_settings_join_the_digest() {
+    let ini = |general: &str, keys: &str| {
+        format!(
+            "[General]\nPhobos=yes\n{general}[Warheads]\n0=W\n[W]\n{keys}{VERSES}\
              [Animations]\n0=A\n"
-        ));
-        let rules = RuleSet::from_ini(&ini).unwrap();
-        assert!(rules.phobos());
-        assert_eq!(
-            rules.warhead("W").unwrap().debris_anims(),
-            Some(["A".to_owned()].as_slice())
-        );
-        let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-        let before = rules
-            .config_hash_for_save(path, true, true, false, false, false, false, false, false);
-        assert_ne!(before, rules.simulation_config_hash());
-        assert!(rules.matches_previous_simulation_save(&ini, before));
-        assert!(!rules.matches_previous_simulation_save(&ini, before ^ 1));
-        let before_old_path = rules.config_hash_for_save(
-            Some(b"astar-corridor-v19"),
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-        );
-        assert_eq!(
-            rules.matches_previous_simulation_save(&ini, before_old_path),
-            corridor
-        );
-    }
+        )
+    };
+    let with = ini(
+        "Debris.Conventional=yes\n",
+        "DebrisAnims=A\nDebris.Conventional=yes\nDebrisTypes.Limit=no\nDebrisMinimums=1,2\n",
+    );
+    let rules = RuleSet::from_ini(&IniFile::from_str(&with)).unwrap();
+    assert!(rules.phobos());
+    assert_eq!(
+        rules.warhead("W").unwrap().debris_anims(),
+        Some(["A".to_owned()].as_slice())
+    );
+    assert_ne!(folded_digest(&with), folded_digest(&ini("", "")));
 }
 
 #[test]
-fn pre_rocker_amplitude_saves_match_before_the_rocker_amplitude_digest() {
-    for corridor in [true, false] {
-        let ini = IniFile::from_str(&format!(
-            "[General]\nPhobos=yes\nAStarCorridor={corridor}\n\
-             [Warheads]\n0=W\n[W]\nRocker=yes\n\
-             Rocker.AmplitudeMultiplier=1.5\nRocker.AmplitudeOverride=200\n\
-             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
-        ));
-        let rules = RuleSet::from_ini(&ini).unwrap();
-        assert!(rules.phobos());
-        let warhead = rules.warhead("W").unwrap();
-        assert_eq!(warhead.rocker_amplitude_multiplier(), 1.5);
-        assert_eq!(warhead.rocker_amplitude_override(), Some(200));
-        let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-        let before = rules
-            .config_hash_for_save(path, true, true, true, false, false, false, false, false);
-        assert_ne!(before, rules.simulation_config_hash());
-        assert!(rules.matches_previous_simulation_save(&ini, before));
-        assert!(!rules.matches_previous_simulation_save(&ini, before ^ 1));
-        let before_old_path = rules.config_hash_for_save(
-            Some(b"astar-corridor-v19"),
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-        );
-        assert_eq!(
-            rules.matches_previous_simulation_save(&ini, before_old_path),
-            corridor
-        );
-    }
+fn phobos_rocker_amplitude_joins_the_digest() {
+    let ini = |keys: &str| {
+        format!("[General]\nPhobos=yes\n[Warheads]\n0=W\n[W]\nRocker=yes\n{keys}{VERSES}")
+    };
+    let with = ini("Rocker.AmplitudeMultiplier=1.5\nRocker.AmplitudeOverride=200\n");
+    let rules = RuleSet::from_ini(&IniFile::from_str(&with)).unwrap();
+    assert!(rules.phobos());
+    let warhead = rules.warhead("W").unwrap();
+    assert_eq!(warhead.rocker_amplitude_multiplier(), 1.5);
+    assert_eq!(warhead.rocker_amplitude_override(), Some(200));
+    assert_ne!(folded_digest(&with), folded_digest(&ini("")));
 }
 
 #[test]
-fn pre_warhead_jumpjet_override_saves_match_before_the_jumpjet_digest() {
-    for corridor in [true, false] {
-        let ini = IniFile::from_str(&format!(
-            "[General]\nPhobos=yes\nAStarCorridor={corridor}\n\
-             [CombatDamage]\nParasite.DisableParticleSystem=yes\n\
-             [Warheads]\n0=LIFT\n[LIFT]\nIsLocomotor=yes\nLocomotor=Jumpjet\n\
-             JumpjetTurnRate=9\nJumpjetSpeed=33\nJumpjetClimb=7.5\n\
-             JumpjetCrash=11\nJumpjetHeight=900\nJumpjetAccel=3.5\n\
-             JumpjetWobbles=.5\nJumpjetNoWobbles=yes\nJumpjetDeviation=77\n"
-        ));
-        let rules = RuleSet::from_ini(&ini).unwrap();
-        assert!(rules.phobos());
-        assert!(rules.combat_damage.parasite_disable_particle_system);
-        let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-        let before_parent =
-            rules.config_hash_for_save(path, true, true, true, true, true, true, false, false);
-        let before_parasite =
-            rules.config_hash_for_save(path, true, true, true, true, true, false, false, false);
-        assert_ne!(before_parent, rules.simulation_config_hash());
-        assert_ne!(before_parasite, rules.simulation_config_hash());
-        assert!(rules.matches_previous_simulation_save(&ini, before_parent));
-        assert!(rules.matches_previous_simulation_save(&ini, before_parasite));
-        assert!(!rules.matches_previous_simulation_save(&ini, before_parent ^ 1));
-        assert!(!rules.matches_previous_simulation_save(&ini, before_parasite ^ 1));
-    }
+fn phobos_warhead_jumpjet_overrides_join_the_digest() {
+    let ini = |keys: &str| {
+        format!(
+            "[General]\nPhobos=yes\n[CombatDamage]\nParasite.DisableParticleSystem=yes\n\
+             [Warheads]\n0=LIFT\n[LIFT]\nIsLocomotor=yes\nLocomotor=Jumpjet\n{keys}"
+        )
+    };
+    let with = ini("JumpjetTurnRate=9\nJumpjetSpeed=33\nJumpjetClimb=7.5\n\
+         JumpjetCrash=11\nJumpjetHeight=900\nJumpjetAccel=3.5\n\
+         JumpjetWobbles=.5\nJumpjetNoWobbles=yes\nJumpjetDeviation=77\n");
+    let rules = RuleSet::from_ini(&IniFile::from_str(&with)).unwrap();
+    assert!(rules.phobos());
+    assert!(rules.combat_damage.parasite_disable_particle_system);
+    assert_ne!(folded_digest(&with), folded_digest(&ini("")));
 }
 
 #[test]
-fn pre_temporal_psychedelic_saves_match_before_the_temporal_digest() {
-    for corridor in [true, false] {
-        let ini = IniFile::from_str(&format!(
-            "[General]\nPhobos=yes\nAStarCorridor={corridor}\n\
-             [CombatDamage]\nTemporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\n\
-             Psychedelic.StackingMode=add\n\
-             [Warheads]\n0=W\n[W]\nPsychedelic=yes\nTemporal.ApplyVersus=no\n\
-             Temporal.ApplyMultiplier=yes\nPsychedelic.StackingMode=max\n\
-             Damage.Deployed=2.5\n\
-             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
-        ));
-        let rules = RuleSet::from_ini(&ini).unwrap();
-        assert!(rules.phobos());
-        let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-        let before =
-            rules.config_hash_for_save(path, true, true, true, true, true, true, true, false);
-        assert_ne!(before, rules.simulation_config_hash());
-        assert!(rules.matches_previous_simulation_save(&ini, before));
-        assert!(!rules.matches_previous_simulation_save(&ini, before ^ 1));
-    }
+fn phobos_temporal_and_psychedelic_settings_join_the_digest() {
+    let ini = |globals: &str, keys: &str| {
+        format!(
+            "[General]\nPhobos=yes\n[CombatDamage]\n{globals}\
+             [Warheads]\n0=W\n[W]\nPsychedelic=yes\n{keys}Damage.Deployed=2.5\n{VERSES}"
+        )
+    };
+    let with = ini(
+        "Temporal.ApplyVersus=yes\nTemporal.ApplyMultiplier=yes\nPsychedelic.StackingMode=add\n",
+        "Temporal.ApplyVersus=no\nTemporal.ApplyMultiplier=yes\nPsychedelic.StackingMode=max\n",
+    );
+    assert!(
+        RuleSet::from_ini(&IniFile::from_str(&with))
+            .unwrap()
+            .phobos()
+    );
+    assert_ne!(folded_digest(&with), folded_digest(&ini("", "")));
 }
 
 #[test]
-fn pre_parasite_settings_saves_match_before_the_parasite_digest() {
-    for corridor in [true, false] {
-        for kratos in ["", "Kratos=yes\n"] {
-            let ini = IniFile::from_str(&format!(
-                "[General]\nPhobos=yes\n{kratos}AStarCorridor={corridor}\n\
-                 [CombatDamage]\nDefaultSparkSystem=SPARKS\n\
-                 Parasite.DisableParticleSystem=yes\n\
-                 [AudioVisual]\nParasite.GrappleAnim=GLOBAL_G\n\
+fn phobos_parasite_settings_join_the_digest() {
+    for kratos in ["", "Kratos=yes\n"] {
+        let ini = |globals: &str, keys: &str| {
+            format!(
+                "[General]\nPhobos=yes\n{kratos}\
+                 [CombatDamage]\nDefaultSparkSystem=SPARKS\n{globals}\
                  [ParticleSystems]\n0=SPARKS\n1=CUSTOM\n[SPARKS]\n[CUSTOM]\n\
                  [Animations]\n0=SQDG\n1=GLOBAL_G\n2=WH_G\n\
-                 [Warheads]\n0=W\n[W]\nParasite=yes\nParasite.ParticleSystem=CUSTOM\n\
-                 Parasite.DisableParticleSystem=no\nParasite.CullingTarget=units\n\
-                 Parasite.GrappleAnim=WH_G\n\
-                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
-            ));
-            let rules = RuleSet::from_ini(&ini).unwrap();
-            assert!(rules.phobos());
-            assert_eq!(rules.kratos(), !kratos.is_empty());
-            let warhead = rules.warhead("W").unwrap();
-            assert_eq!(warhead.parasite_particle_system(), Some("CUSTOM"));
-            assert_eq!(warhead.parasite_disable_particle_system(), Some(false));
-            assert_eq!(
-                warhead.parasite_culling_target().bits(),
-                crate::rules::phobos_crit::AffectedTarget::UNIT.bits()
-            );
-            assert_eq!(warhead.parasite_grapple_anim(), Some(Some("WH_G")));
-            let path: Option<&[u8]> = corridor.then_some(b"astar-corridor-v20");
-            let before = rules
-                .config_hash_for_save(path, true, true, true, true, true, false, false, false);
-            assert_ne!(before, rules.simulation_config_hash());
-            assert!(rules.matches_previous_simulation_save(&ini, before));
-            assert!(!rules.matches_previous_simulation_save(&ini, before ^ 1));
-            let before_old_path = rules.config_hash_for_save(
-                Some(b"astar-corridor-v19"),
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-            );
-            assert_eq!(
-                rules.matches_previous_simulation_save(&ini, before_old_path),
-                corridor
-            );
-        }
+                 [Warheads]\n0=W\n[W]\nParasite=yes\n{keys}{VERSES}"
+            )
+        };
+        let with = ini(
+            "Parasite.DisableParticleSystem=yes\n[AudioVisual]\nParasite.GrappleAnim=GLOBAL_G\n",
+            "Parasite.ParticleSystem=CUSTOM\nParasite.DisableParticleSystem=no\n\
+             Parasite.CullingTarget=units\nParasite.GrappleAnim=WH_G\n",
+        );
+        let rules = RuleSet::from_ini(&IniFile::from_str(&with)).unwrap();
+        assert!(rules.phobos());
+        assert_eq!(rules.kratos(), !kratos.is_empty());
+        let warhead = rules.warhead("W").unwrap();
+        assert_eq!(warhead.parasite_particle_system(), Some("CUSTOM"));
+        assert_eq!(warhead.parasite_disable_particle_system(), Some(false));
+        assert_eq!(
+            warhead.parasite_culling_target().bits(),
+            crate::rules::phobos_crit::AffectedTarget::UNIT.bits()
+        );
+        assert_eq!(warhead.parasite_grapple_anim(), Some(Some("WH_G")));
+        assert_ne!(
+            folded_digest(&with),
+            folded_digest(&ini("", "")),
+            "{kratos}"
+        );
     }
 }
 
-/// `AffectsNeutral=no` enters its own digest block; a save written before
-/// that block still matches, and the new digest separates the value.
+/// `AffectsNeutral=no` enters its own digest block, which separates the value.
 #[test]
-fn affects_neutral_digest_keeps_previous_saves_matching() {
-    let ini = IniFile::from_str(
-        "[General]\nPhobos=yes\nAStarCorridor=no\n[Warheads]\n0=W\n[W]\nAffectsNeutral=no\n\
-         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    );
-    let mut rules = RuleSet::from_ini(&ini).unwrap();
-    rules.source_ini_hash = 0;
-    let without = IniFile::from_str(
-        "[General]\nPhobos=yes\nAStarCorridor=no\n[Warheads]\n0=W\n[W]\nAffectsNeutral=yes\n\
-         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    );
-    let mut default_rules = RuleSet::from_ini(&without).unwrap();
-    default_rules.source_ini_hash = 0;
-    assert_ne!(
-        rules.simulation_config_hash(),
-        default_rules.simulation_config_hash()
-    );
-
-    let previous = rules.config_hash_for_save_with_affects_neutral(
-        None, true, true, true, true, true, false, false, false, false,
-    );
-    assert_ne!(previous, rules.simulation_config_hash());
-    assert!(rules.matches_previous_simulation_save(&ini, previous));
-    assert!(!rules.matches_previous_simulation_save(&ini, previous ^ 1));
+fn affects_neutral_joins_the_digest() {
+    let ini = |affects: &str| {
+        format!(
+            "[General]\nPhobos=yes\nAStarCorridor=no\n[Warheads]\n0=W\n[W]\n\
+             AffectsNeutral={affects}\n{VERSES}"
+        )
+    };
+    assert_ne!(folded_digest(&ini("no")), folded_digest(&ini("yes")));
 }
 
 #[test]
-fn kratos_mobile_base_normal_joins_digest_and_keeps_old_save_valid() {
+fn kratos_mobile_base_normal_joins_the_digest() {
     let build = |extra: &str| {
         let ini = IniFile::from_str(&format!(
             "[General]\nKratos=yes\n[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\n{extra}"
         ));
-        (RuleSet::from_ini(&ini).unwrap(), ini)
+        RuleSet::from_ini(&ini).unwrap()
     };
-    let (plain, _) = build("");
+    let mut plain = build("");
     assert!(plain.kratos());
-    let path: Option<&[u8]> = plain
-        .general
-        .astar_corridor
-        .then_some(b"astar-corridor-v20");
-    assert_eq!(
-        plain.config_hash_with_pathfinder(path),
-        plain.config_hash_for_save_with_kratos_base_normal(
-            path, true, true, true, true, true, false,
-        ),
-        "a Kratos game without mobile base nodes keeps its previous digest"
+    let unit = build("BaseNormal=yes\n");
+    plain.source_ini_hash = unit.source_ini_hash;
+    assert_ne!(
+        unit.simulation_config_hash(),
+        plain.simulation_config_hash(),
+        "a type's BaseNormal reaches the digest"
     );
 
-    let (unit, unit_ini) = build("BaseNormal=yes\n");
-    let old = unit.config_hash_for_save_with_kratos_base_normal(
-        path, true, true, true, true, true, false,
-    );
-    assert_ne!(unit.config_hash_with_pathfinder(path), old);
-    assert_ne!(unit.simulation_config_hash(), old);
-    assert!(unit.matches_previous_simulation_save(&unit_ini, old));
-
-    let with_global = RuleSet::from_ini(&IniFile::from_str(
+    let mut with_global = RuleSet::from_ini(&IniFile::from_str(
         "[General]\nKratos=yes\n[CombatDamage]\nAllowUnitAsBaseNormal=yes\n\
          [VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nBaseNormal=yes\n",
     ))
     .unwrap();
-    let mut with_global = with_global;
     with_global.source_ini_hash = unit.source_ini_hash;
     assert_ne!(
         with_global.simulation_config_hash(),
@@ -456,47 +286,17 @@ fn kratos_mobile_base_normal_joins_digest_and_keeps_old_save_valid() {
         "AllowUnitAsBaseNormal changes the digest of the same game"
     );
 
-    let (mut disabled, _) = build("BaseNormal=no\n");
+    let mut disabled = build("BaseNormal=no\n");
     disabled.source_ini_hash = unit.source_ini_hash;
     assert_ne!(
         disabled.simulation_config_hash(),
         unit.simulation_config_hash(),
         "a type's BaseNormal reaches the digest"
     );
-
-    let phobos_ini = IniFile::from_str(
-        "[General]\nKratos=yes\nPhobos=yes\n[VehicleTypes]\n0=TANK\n\
-         [TANK]\nStrength=300\nBaseNormal=yes\n",
-    );
-    let phobos_kratos = RuleSet::from_ini(&phobos_ini).unwrap();
-    let old_all_on = phobos_kratos.config_hash_for_save_with_kratos_base_normal(
-        path, true, true, true, true, true, false,
-    );
-    assert_ne!(phobos_kratos.config_hash_with_pathfinder(path), old_all_on);
-    assert_ne!(phobos_kratos.simulation_config_hash(), old_all_on);
-    assert!(
-        phobos_kratos.matches_previous_simulation_save(&phobos_ini, old_all_on),
-        "a Phobos+Kratos save from before mobile base nodes stays loadable"
-    );
-
-    let corridor_ini = IniFile::from_str(
-        "[General]\nKratos=yes\nAStarCorridor=yes\n[VehicleTypes]\n0=TANK\n\
-         [TANK]\nStrength=300\nBaseNormal=yes\n",
-    );
-    let corridor = RuleSet::from_ini(&corridor_ini).unwrap();
-    assert!(corridor.general.astar_corridor);
-    let old_pathfinder = corridor.config_hash_for_save_with_kratos_base_normal(
-        Some(b"astar-corridor-v19"),
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-    );
-    assert!(
-        corridor.matches_previous_simulation_save(&corridor_ini, old_pathfinder),
-        "the pre-base-normal pathfinder fallback still matches"
+    assert_eq!(
+        disabled.simulation_config_hash(),
+        plain.simulation_config_hash(),
+        "a Kratos game without mobile base nodes folds no base-normal part"
     );
 }
 

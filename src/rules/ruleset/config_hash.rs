@@ -19,252 +19,11 @@ impl RuleSet {
     /// it across platforms, so it folds with the portable
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
     pub fn simulation_config_hash(&self) -> u64 {
-        self.config_hash_with_pathfinder(
-            self.general.astar_corridor.then_some(b"astar-corridor-v21"),
-        )
+        self.config_hash_parts().finish()
     }
 
-    /// Older saves used earlier corridor rules. The oldest of these
-    /// used the original routes unless the saved rules
-    /// explicitly enabled the corridor. Validate the entire old digest
-    /// before upgrading a player save. Live matches and replays use the current one.
-    pub fn matches_previous_pathfinder_save(&self, ini: &super::IniFile, saved: u64) -> bool {
-        let enabled = ini
-            .section_or_empty("General")
-            .read_bool("AStarCorridor", false);
-        if !self.general.astar_corridor {
-            return false;
-        }
-        if self.config_hash_with_pathfinder(Some(b"astar-corridor-v20")) == saved {
-            return true;
-        }
-        [false, true].into_iter().any(|include_affects_neutral| {
-            [false, true].into_iter().any(|include_kratos_base_normal| {
-                self.config_hash_for_save_with_compat(
-                    Some(b"astar-corridor-v19"),
-                    false,
-                    false,
-                    false,
-                    false,
-                    false,
-                    false,
-                    false,
-                    false,
-                    include_affects_neutral,
-                    include_kratos_base_normal,
-                ) == saved
-                    || self.config_hash_for_save_with_compat(
-                        enabled.then_some(b"astar-corridor-v18"),
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        include_affects_neutral,
-                        include_kratos_base_normal,
-                    ) == saved
-                    || self.config_hash_for_save_with_compat(
-                        Some(b"astar-corridor-v19"),
-                        false,
-                        false,
-                        false,
-                        false,
-                        true,
-                        false,
-                        false,
-                        false,
-                        include_affects_neutral,
-                        include_kratos_base_normal,
-                    ) == saved
-                    || self.config_hash_for_save_with_compat(
-                        enabled.then_some(b"astar-corridor-v18"),
-                        false,
-                        false,
-                        false,
-                        false,
-                        true,
-                        false,
-                        false,
-                        false,
-                        include_affects_neutral,
-                        include_kratos_base_normal,
-                    ) == saved
-            })
-        })
-    }
-
-    /// Only player saves may use the digests from before the Phobos warhead
-    /// debris hook, the Phobos debris settings, the Inviso flak-scatter fix,
-    /// the Phobos rocker-amplitude hook, the Phobos parasite settings, the
-    /// Phobos warhead Jumpjet overrides, the Temporal/Psychedelic settings, or
-    /// the Kratos anim-damage fields were included. All other rules and bound
-    /// assets must match.
-    pub fn matches_previous_simulation_save(&self, ini: &super::IniFile, saved: u64) -> bool {
-        let pathfinder: Option<&[u8]> =
-            self.general.astar_corridor.then_some(b"astar-corridor-v20");
-        const PHOBOS_DEBRIS: [(bool, bool, bool, bool, bool); 8] = [
-            (false, false, false, false, false),
-            (true, false, false, false, false),
-            (true, true, false, false, false),
-            (true, true, true, false, false),
-            (false, false, false, true, false),
-            (true, false, false, true, false),
-            (true, true, false, true, false),
-            (true, true, true, true, false),
-        ];
-        const KRATOS: [(bool, bool, bool, bool, bool); 8] = [
-            (true, true, true, true, true),
-            (true, true, false, false, false),
-            (true, true, false, false, true),
-            (true, true, true, false, false),
-            (false, false, false, false, true),
-            (true, false, false, false, true),
-            (false, false, false, false, false),
-            (true, false, false, false, false),
-        ];
-        let matches_flag_sets = |sets: &[(bool, bool, bool, bool, bool)],
-                                 include_affects_neutral: bool,
-                                 include_kratos_base_normal: bool| {
-            [false, true].into_iter().any(|include_phobos_parasite| {
-                sets.iter().any(|&(voxel, flak, warhead, rocker, kratos)| {
-                    self.config_hash_for_save_with_compat(
-                        pathfinder,
-                        voxel,
-                        flak,
-                        warhead,
-                        rocker,
-                        kratos,
-                        include_phobos_parasite,
-                        false,
-                        false,
-                        include_affects_neutral,
-                        include_kratos_base_normal,
-                    ) == saved
-                })
-            })
-        };
-        [false, true].into_iter().any(|include_affects_neutral| {
-            [false, true].into_iter().any(|include_kratos_base_normal| {
-                (self.phobos()
-                    && matches_flag_sets(
-                        &PHOBOS_DEBRIS,
-                        include_affects_neutral,
-                        include_kratos_base_normal,
-                    ))
-                    || (self.kratos()
-                        && matches_flag_sets(
-                            &KRATOS,
-                            include_affects_neutral,
-                            include_kratos_base_normal,
-                        ))
-            })
-        }) || self.matches_previous_pathfinder_save(ini, saved)
-    }
-
-    fn config_hash_with_pathfinder(&self, pathfinder: Option<&[u8]>) -> u64 {
-        self.config_hash_for_save(pathfinder, true, true, true, true, true, true, true, true)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn config_hash_for_save(
-        &self,
-        pathfinder: Option<&[u8]>,
-        include_voxel_debris: bool,
-        include_phobos_flak_scatter: bool,
-        include_warhead_debris: bool,
-        include_rocker_amplitude: bool,
-        include_kratos_anim_damage: bool,
-        include_phobos_parasite: bool,
-        include_warhead_jumpjet_override: bool,
-        include_temporal_psychedelic: bool,
-    ) -> u64 {
-        self.config_hash_for_save_with_affects_neutral(
-            pathfinder,
-            include_voxel_debris,
-            include_phobos_flak_scatter,
-            include_warhead_debris,
-            include_rocker_amplitude,
-            include_kratos_anim_damage,
-            include_phobos_parasite,
-            include_warhead_jumpjet_override,
-            include_temporal_psychedelic,
-            true,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn config_hash_for_save_with_affects_neutral(
-        &self,
-        pathfinder: Option<&[u8]>,
-        include_voxel_debris: bool,
-        include_phobos_flak_scatter: bool,
-        include_warhead_debris: bool,
-        include_rocker_amplitude: bool,
-        include_kratos_anim_damage: bool,
-        include_phobos_parasite: bool,
-        include_warhead_jumpjet_override: bool,
-        include_temporal_psychedelic: bool,
-        include_affects_neutral: bool,
-    ) -> u64 {
-        self.config_hash_for_save_with_compat(
-            pathfinder,
-            include_voxel_debris,
-            include_phobos_flak_scatter,
-            include_warhead_debris,
-            include_rocker_amplitude,
-            include_kratos_anim_damage,
-            include_phobos_parasite,
-            include_warhead_jumpjet_override,
-            include_temporal_psychedelic,
-            include_affects_neutral,
-            true,
-        )
-    }
-
-    #[cfg(all(test, tests_rules_o_z))]
-    fn config_hash_for_save_with_kratos_base_normal(
-        &self,
-        pathfinder: Option<&[u8]>,
-        include_voxel_debris: bool,
-        include_phobos_flak_scatter: bool,
-        include_warhead_debris: bool,
-        include_rocker_amplitude: bool,
-        include_kratos_anim_damage: bool,
-        include_kratos_base_normal: bool,
-    ) -> u64 {
-        self.config_hash_for_save_with_compat(
-            pathfinder,
-            include_voxel_debris,
-            include_phobos_flak_scatter,
-            include_warhead_debris,
-            include_rocker_amplitude,
-            include_kratos_anim_damage,
-            true,
-            true,
-            false,
-            true,
-            include_kratos_base_normal,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn config_hash_for_save_with_compat(
-        &self,
-        pathfinder: Option<&[u8]>,
-        include_voxel_debris: bool,
-        include_phobos_flak_scatter: bool,
-        include_warhead_debris: bool,
-        include_rocker_amplitude: bool,
-        include_kratos_anim_damage: bool,
-        include_phobos_parasite: bool,
-        include_warhead_jumpjet_override: bool,
-        include_temporal_psychedelic: bool,
-        include_affects_neutral: bool,
-        include_kratos_base_normal: bool,
-    ) -> u64 {
+    /// The digest's parts, in the order they fold.
+    fn config_hash_parts(&self) -> crate::util::state_hasher::StateHasher {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
@@ -608,15 +367,13 @@ impl RuleSet {
             self.phobos_super_weapon_metadata.hash(&mut hasher);
         }
         if self.kratos {
-            if include_kratos_anim_damage {
-                b"kratos-anim-damage-globals-v1".hash(&mut hasher);
-                self.combat_damage
-                    .allow_anim_damage_take_over_by_kratos
-                    .hash(&mut hasher);
-                self.combat_damage
-                    .allow_damage_if_debris_hit_water
-                    .hash(&mut hasher);
-            }
+            b"kratos-anim-damage-globals-v1".hash(&mut hasher);
+            self.combat_damage
+                .allow_anim_damage_take_over_by_kratos
+                .hash(&mut hasher);
+            self.combat_damage
+                .allow_damage_if_debris_hit_water
+                .hash(&mut hasher);
             b"kratos-infantry-flh-v1".hash(&mut hasher);
             Self::by_upper_id(
                 self.object_list
@@ -630,30 +387,28 @@ impl RuleSet {
             // Mobile BaseNormal providers change build-area admission. Tag the
             // domain only when Kratos data actually enables one so Kratos games
             // without these keys keep their previous digest.
-            if include_kratos_base_normal {
-                let mobile_base_normal = self.object_list.iter().any(|object| {
-                    object.category != ObjectCategory::Building
-                        && (object.base_normal || object.eligibile_for_ally_building)
-                });
-                if self.kratos_base_normal.any_enabled() || mobile_base_normal {
-                    b"kratos-base-normal-v1".hash(&mut hasher);
-                    self.kratos_base_normal.hash(&mut hasher);
-                    Self::by_upper_id(
-                        self.object_list
-                            .iter()
-                            .filter(|object| {
-                                object.category != ObjectCategory::Building
-                                    && (object.base_normal || object.eligibile_for_ally_building)
-                            })
-                            .map(|object| {
-                                (
-                                    &object.id,
-                                    (object.base_normal, object.eligibile_for_ally_building),
-                                )
-                            }),
-                    )
-                    .hash(&mut hasher);
-                }
+            let mobile_base_normal = self.object_list.iter().any(|object| {
+                object.category != ObjectCategory::Building
+                    && (object.base_normal || object.eligibile_for_ally_building)
+            });
+            if self.kratos_base_normal.any_enabled() || mobile_base_normal {
+                b"kratos-base-normal-v1".hash(&mut hasher);
+                self.kratos_base_normal.hash(&mut hasher);
+                Self::by_upper_id(
+                    self.object_list
+                        .iter()
+                        .filter(|object| {
+                            object.category != ObjectCategory::Building
+                                && (object.base_normal || object.eligibile_for_ally_building)
+                        })
+                        .map(|object| {
+                            (
+                                &object.id,
+                                (object.base_normal, object.eligibile_for_ally_building),
+                            )
+                        }),
+                )
+                .hash(&mut hasher);
             }
         }
         if self.phobos {
@@ -2603,7 +2358,7 @@ impl RuleSet {
         // Phobos airburst/splits inputs. Defaults leave the stock hash
         // unchanged; any authored value must invalidate a save.
         {
-            if include_phobos_flak_scatter && self.phobos() {
+            if self.phobos() {
                 // The 0x4687F8 hook changes the Inviso flak placement's draws
                 // even with default scatter bounds, so every Phobos game
                 // needs a distinct digest from builds before this fix.
@@ -2803,7 +2558,7 @@ impl RuleSet {
                 b"phobos-warhead-triggers-v1".hash(&mut hasher);
                 trigger_warheads.hash(&mut hasher);
             }
-            if include_affects_neutral && self.phobos() {
+            if self.phobos() {
                 let neutral_warheads = Self::by_upper_id(
                     self.warhead_entries()
                         .filter(|(_, warhead)| !warhead.affects_neutral)
@@ -3044,7 +2799,7 @@ impl RuleSet {
         // Phobos warhead `Jumpjet*` overrides change a lifted target's flight
         // only while Phobos is on; absent or default values keep the earlier
         // digest.
-        if include_warhead_jumpjet_override && self.phobos() {
+        if self.phobos() {
             let jumpjet_overrides = Self::by_upper_id(
                 self.warhead_entries()
                     .filter(|(_, warhead)| !warhead.jumpjet_override.is_empty())
@@ -3062,7 +2817,7 @@ impl RuleSet {
         // Phobos Temporal and Psychedelic keys change the Temporal chain
         // helper damage kernel and Psychedelic timer combination only while
         // Phobos is on; absent or default values keep the earlier digest.
-        if include_temporal_psychedelic && self.phobos() {
+        if self.phobos() {
             let global_versus = self.combat_damage.temporal_apply_versus;
             let globals = (
                 global_versus,
@@ -3130,7 +2885,7 @@ impl RuleSet {
         }
         // Phobos warhead debris keys only alter the Phobos debris hook;
         // absent or default values leave the earlier digest unchanged.
-        if include_warhead_debris && self.phobos() {
+        if self.phobos() {
             let warheads = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
                 let anims = warhead.debris_anims();
                 let conventional = warhead.debris_conventional();
@@ -3150,7 +2905,7 @@ impl RuleSet {
         }
         // Phobos warhead rocker amplitude keys only alter the Phobos rocker
         // hook; absent or default values leave the earlier digest unchanged.
-        if include_rocker_amplitude && self.phobos() {
+        if self.phobos() {
             let warheads = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
                 let multiplier = warhead.rocker_amplitude_multiplier().to_bits();
                 let override_value = warhead.rocker_amplitude_override();
@@ -3166,7 +2921,7 @@ impl RuleSet {
         // `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` and
         // `Parasite.GrappleAnim`) change the bite and grapple outcomes only
         // while Phobos is on; absent or default values keep the earlier digest.
-        if include_phobos_parasite && self.phobos() {
+        if self.phobos() {
             let warheads = Self::by_upper_id(self.warhead_entries().filter_map(|(id, warhead)| {
                 let particle_system = warhead.parasite_particle_system();
                 let disable_particle_system = warhead.parasite_disable_particle_system();
@@ -3211,7 +2966,7 @@ impl RuleSet {
         // wake/splash lists and the two expiry switches change what a match
         // plays, so a Phobos game hashes them. Their defaults never depend on
         // a key, and games without Phobos stay off the digest.
-        if include_voxel_debris && self.phobos() {
+        if self.phobos() {
             b"phobos-voxel-anim-behaviour-v1".hash(&mut hasher);
             Self::by_upper_id(self.object_list.iter().map(|object| {
                 (
@@ -3478,7 +3233,8 @@ impl RuleSet {
             b"per-factory-queues".hash(&mut hasher);
         }
         // Routes and the number of re-paths answered in a frame can change.
-        if let Some(tag) = pathfinder {
+        if self.general.astar_corridor {
+            let tag: &[u8] = b"astar-corridor-v21";
             tag.hash(&mut hasher);
         }
         // VERA improvement: on by default; hash only when switched off so stock
@@ -4011,8 +3767,8 @@ impl RuleSet {
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
         self.hash_building_body_config(&mut hasher);
-        self.hash_building_slot_config(&mut hasher, include_kratos_anim_damage);
-        hasher.finish()
+        self.hash_building_slot_config(&mut hasher);
+        hasher
     }
 
     /// VERA: what the simulation takes from the contents of picture and
@@ -4151,11 +3907,7 @@ impl RuleSet {
 
     /// Slot constructors consume selected names, offsets and the common runtime
     /// metadata. Canonical ordering makes ART section insertion order irrelevant.
-    fn hash_building_slot_config(
-        &self,
-        hasher: &mut impl Hasher,
-        include_kratos_anim_damage: bool,
-    ) {
+    fn hash_building_slot_config(&self, hasher: &mut impl Hasher) {
         b"building-slot-config-v1".hash(hasher);
         self.anim_type_names.hash(hasher);
         self.anim_type_art_read_states.hash(hasher);
@@ -4174,7 +3926,6 @@ impl RuleSet {
             let config = self.art_registry.anim_runtime_config(&name);
             config.hash(hasher);
             if self.kratos()
-                && include_kratos_anim_damage
                 && let Some(config) = config
             {
                 if config.kratos_damage_delay != 0
@@ -4290,7 +4041,7 @@ impl RuleSet {
             self.general.anim_crater_destroy_tiberium.hash(hasher);
             phobos_crater_destroy.hash(hasher);
         }
-        if self.kratos() && include_kratos_anim_damage {
+        if self.kratos() {
             b"kratos-anim-damage-types-v1".hash(hasher);
             kratos_anim_damage_types.hash(hasher);
         }
