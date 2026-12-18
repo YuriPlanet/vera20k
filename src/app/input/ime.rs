@@ -821,9 +821,9 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
         InputLayer::Screen(ScreenPage::Mods) if state.frontend.mods.name_dialog().is_some() => {
             Some((GuiScreen::ModName, shell.gui()))
         }
-        InputLayer::Screen(ScreenPage::PlayProfiles)
-            if state.frontend.play_profiles.shows_edit_box() =>
-        {
+        // The page's one edit box (search, or the rename draft) is always
+        // there while it is open.
+        InputLayer::Screen(ScreenPage::PlayProfiles) if state.frontend.play_profiles.is_open() => {
             Some((GuiScreen::PlayProfiles, shell.gui()))
         }
         InputLayer::Screen(ScreenPage::LoadSavedGame) => Some((
