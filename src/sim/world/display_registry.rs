@@ -133,6 +133,295 @@ fn entity_sort_key(
     coord.x.wrapping_add(coord.y).wrapping_add(adjust)
 }
 
+/// Whether a Stand's display layer follows its master's current layer
+/// (`StandLayer::GetLayer` hooks on the Drive/Walk/Mech/Hover/Ship
+/// locomotors). Buildings, `IsTrain` and other locomotors keep their own layer.
+pub(crate) fn stand_follows_master_layer(entity: &GameEntity) -> Option<u64> {
+    if entity.category() == EntityCategory::Structure {
+        return None;
+    }
+    let link = entity.kratos_attach_effects().stand_link.as_ref()?;
+    if link.data.is_train {
+        return None;
+    }
+    let kind = entity
+        .locomotor
+        .as_ref()
+        .map(|locomotor| locomotor.active_kind());
+    matches!(
+        kind,
+        Some(
+            LocomotorKind::Drive
+                | LocomotorKind::Hover
+                | LocomotorKind::Walk
+                | LocomotorKind::Ship
+                | LocomotorKind::Mech
+        )
+    )
+    .then_some(link.master)
+}
+
+/// Kratos `ObjectClass_GetYSort` hook (`0x5F6BF7`): a non-train Stand's
+/// sort key is its master's render coords plus `Stand.ZOffset` on both axes
+/// (`+2 * ZOffset`), plus the master building's max `BuildingAnim[0..0x15].YSort
+/// + 16` when the offset is non-negative. The hook replaces the normal key
+/// rather than adding to it.
+fn stand_sort_key(
+    entity: &GameEntity,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    rules: Option<&RuleSet>,
+) -> Option<i32> {
+    let link = entity.kratos_attach_effects().stand_link.as_ref()?;
+    if link.data.is_train {
+        return None;
+    }
+    let master = entities.get(link.master)?;
+    let mut coord = position_world_coord(&master.position);
+    let master_is_structure = master.category() == EntityCategory::Structure;
+    if master_is_structure {
+        (coord, _) = building_render_order_parts(coord, false, false);
+    }
+    let mut offset = link.data.z_offset;
+    if offset >= 0 && master_is_structure {
+        let mut max_y_sort = 0i32;
+        if let Some(rules) = rules
+            && let Some(object) =
+                interner.object_type_in_category(master.type_ref(), master.category().into(), rules)
+        {
+            let type_name = interner.resolve(master.type_ref());
+            (max_y_sort, _) = crate::rules::art_data::building_anim_sort_and_z_extremes(
+                rules.art(),
+                type_name,
+                object,
+            );
+        }
+        offset = offset.wrapping_add(max_y_sort).wrapping_add(16);
+    }
+    Some(
+        coord
+            .x
+            .wrapping_add(coord.y)
+            .wrapping_add(offset)
+            .wrapping_add(offset),
+    )
+}
+
+/// Kratos `DisplayClass_Submit_KeepStandAboveMaster` (`0x4A9768`) for the
+/// Air layer: a non-train Stand with `ZOffset < 0` draws before its master and
+/// one with `ZOffset >= 0` draws after it. VERA orders upper layers by
+/// submission instead of a shared vector, so the same relative placement is
+/// applied when the picture visits the Air members.
+///
+/// Most Air layers contain no Stand; a single scan returns without allocating.
+/// With Stands present, one descriptor per Stand is matched to its master by
+/// sorting on the master id, then a linked list of order labels moves each
+/// Stand relative to its master without rescanning slots. The slice is
+/// permuted in place once.
+fn order_air_layer_stands(
+    slots: &mut [DrawSlot],
+    entities: &crate::sim::entity_store::EntityStore,
+) {
+    const NONE: usize = usize::MAX;
+    const LABEL_STEP: u128 = 1u128 << 64;
+
+    #[derive(Clone, Copy)]
+    struct StandMove {
+        slot: usize,
+        master_id: u64,
+        master_slot: usize,
+        below: bool,
+    }
+
+    struct OrderNode {
+        prev: usize,
+        next: usize,
+        label: u128,
+    }
+
+    fn relabel(head: usize, nodes: &mut [OrderNode]) {
+        let step = u128::MAX / (nodes.len() as u128 + 1);
+        let mut cursor = head;
+        let mut rank = 0u128;
+        while cursor != NONE {
+            let next = nodes[cursor].next;
+            rank += step;
+            nodes[cursor].label = rank;
+            cursor = next;
+        }
+    }
+
+    fn unlink(slot: usize, nodes: &mut [OrderNode], head: &mut usize) {
+        let before = nodes[slot].prev;
+        let after = nodes[slot].next;
+        if before == NONE {
+            *head = after;
+        } else {
+            nodes[before].next = after;
+        }
+        if after != NONE {
+            nodes[after].prev = before;
+        }
+    }
+
+    let len = slots.len();
+    if len < 2 {
+        return;
+    }
+    let mut stands: Vec<StandMove> = Vec::new();
+    for (index, slot) in slots.iter().enumerate() {
+        let Some(entity) = entities.get(slot.id) else {
+            continue;
+        };
+        let Some(link) = entity.kratos_attach_effects().stand_link.as_ref() else {
+            continue;
+        };
+        if !link.data.is_train {
+            stands.push(StandMove {
+                slot: index,
+                master_id: link.master,
+                master_slot: NONE,
+                below: link.data.z_offset < 0,
+            });
+        }
+    }
+    if stands.is_empty() {
+        return;
+    }
+
+    // Match every Stand's master to its drawn slot without a hash map: sort
+    // the Stand descriptors by master id, then scan the slots once and assign
+    // each matching group. Descriptors return to slot order for the moves.
+    stands.sort_unstable_by_key(|stand| stand.master_id);
+    let mut found_master = false;
+    for (position, slot) in slots.iter().enumerate() {
+        let start = stands.partition_point(|stand| stand.master_id < slot.id);
+        let mut end = start;
+        while end < stands.len() && stands[end].master_id == slot.id {
+            stands[end].master_slot = position;
+            end += 1;
+        }
+        found_master |= start != end;
+    }
+    if !found_master {
+        return;
+    }
+    stands.sort_unstable_by_key(|stand| stand.slot);
+
+    let mut nodes: Vec<OrderNode> = (0..len)
+        .map(|index| OrderNode {
+            prev: if index == 0 { NONE } else { index - 1 },
+            next: if index + 1 == len { NONE } else { index + 1 },
+            label: (index as u128 + 1) * LABEL_STEP,
+        })
+        .collect();
+    let mut head = 0usize;
+    let mut moved = false;
+
+    for stand in &stands {
+        if !stand.below
+            || stand.master_slot == NONE
+            || nodes[stand.slot].label <= nodes[stand.master_slot].label
+        {
+            continue;
+        }
+        let master = stand.master_slot;
+        unlink(stand.slot, &mut nodes, &mut head);
+        let before = nodes[master].prev;
+        let mut low = if before == NONE {
+            0
+        } else {
+            nodes[before].label
+        };
+        let mut high = nodes[master].label;
+        if high - low <= 1 {
+            relabel(head, &mut nodes);
+            low = if before == NONE {
+                0
+            } else {
+                nodes[before].label
+            };
+            high = nodes[master].label;
+        }
+        nodes[stand.slot].label = low + (high - low) / 2;
+        nodes[stand.slot].prev = before;
+        nodes[stand.slot].next = master;
+        if before == NONE {
+            head = stand.slot;
+        } else {
+            nodes[before].next = stand.slot;
+        }
+        nodes[master].prev = stand.slot;
+        moved = true;
+    }
+    for stand in stands.iter().rev() {
+        if stand.below
+            || stand.master_slot == NONE
+            || nodes[stand.slot].label >= nodes[stand.master_slot].label
+        {
+            continue;
+        }
+        let master = stand.master_slot;
+        unlink(stand.slot, &mut nodes, &mut head);
+        let after = nodes[master].next;
+        let mut low = nodes[master].label;
+        let mut high = if after == NONE {
+            u128::MAX
+        } else {
+            nodes[after].label
+        };
+        if high - low <= 1 {
+            relabel(head, &mut nodes);
+            low = nodes[master].label;
+            high = if after == NONE {
+                u128::MAX
+            } else {
+                nodes[after].label
+            };
+        }
+        nodes[stand.slot].label = low + (high - low) / 2;
+        nodes[stand.slot].prev = master;
+        nodes[stand.slot].next = after;
+        nodes[master].next = stand.slot;
+        if after != NONE {
+            nodes[after].prev = stand.slot;
+        }
+        moved = true;
+    }
+    if !moved {
+        return;
+    }
+
+    // Reuse `prev` for the final order and `next` for the inverse permutation.
+    let mut ordered_len = 0usize;
+    let mut cursor = head;
+    while cursor != NONE {
+        let next = nodes[cursor].next;
+        nodes[ordered_len].prev = cursor;
+        ordered_len += 1;
+        cursor = next;
+    }
+    debug_assert_eq!(ordered_len, len);
+    if nodes
+        .iter()
+        .enumerate()
+        .all(|(index, node)| index == node.prev)
+    {
+        return;
+    }
+    for new_position in 0..len {
+        let old_position = nodes[new_position].prev;
+        nodes[old_position].next = new_position;
+    }
+    for index in 0..len {
+        while nodes[index].next != index {
+            let target = nodes[index].next;
+            slots.swap(index, target);
+            nodes.swap(index, target);
+        }
+    }
+}
+
 /// Draw sorting has a read-only view of the registered and local objects.
 struct DrawView<'a> {
     display: &'a DisplayLayers,
@@ -148,6 +437,9 @@ impl DrawView<'_> {
     /// GetYSort of Ground member `id`.
     fn key(&self, id: u64) -> Option<i32> {
         if let Some(entity) = self.entities.get(id) {
+            if let Some(key) = stand_sort_key(entity, self.entities, self.interner, self.rules) {
+                return Some(key);
+            }
             // Only BuildingClass GetYSort reads type terms.
             let object = (entity.category() == EntityCategory::Structure)
                 .then_some(self.rules)
@@ -270,6 +562,7 @@ impl DrawView<'_> {
         unshared: &[(u64, u64)],
     ) {
         let (registered, submission) = self.display.submissions(layer);
+        let start = order.len();
         crate::sim::parallel::extend_sorted(order, registered + unshared.len(), |i| {
             let (place, id) = if i < registered {
                 submission(i)
@@ -289,11 +582,14 @@ impl DrawView<'_> {
                 registered: i < registered,
             }
         });
+        if layer == DisplayLayer::AIR {
+            order_air_layer_stands(&mut order[start..], self.entities);
+        }
     }
 }
 
 impl Simulation {
-    pub(super) fn submit_entity_display(
+    pub(crate) fn submit_entity_display(
         interner: &StringInterner,
         substrate: &mut ObjectSubstrate,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
@@ -301,16 +597,58 @@ impl Simulation {
         rules: &RuleSet,
         terrain: Option<&ResolvedTerrainGrid>,
     ) {
-        let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+        let follow_layer = substrate
+            .entities
+            .get(id)
+            .and_then(stand_follows_master_layer)
+            .and_then(|master| substrate.display.layer_of(master));
+        let layer = match follow_layer {
+            Some(layer) => layer,
+            None => {
+                let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+                    return;
+                };
+                entity_layer(
+                    entity,
+                    status,
+                    terrain.or(resolved_terrain.as_ref()),
+                    Some((rules, interner)),
+                )
+            }
+        };
+        Self::submit_entity_display_layer(substrate, id, layer);
+    }
+
+    /// Keep a non-train Stand on the master's current layer when the master
+    /// changes layers (`StandLayer::GetLayer`).
+    pub(crate) fn sync_kratos_stand_display_layer(
+        &mut self,
+        stand_id: u64,
+        master: u64,
+        rules: &RuleSet,
+    ) {
+        if !self
+            .substrate
+            .entities
+            .get(stand_id)
+            .is_some_and(|entity| stand_follows_master_layer(entity).is_some())
+        {
+            return;
+        }
+        let Some(master_layer) = self.substrate.display.layer_of(master) else {
             return;
         };
-        let layer = entity_layer(
-            entity,
-            status,
-            terrain.or(resolved_terrain.as_ref()),
-            Some((rules, interner)),
+        if self.substrate.display.layer_of(stand_id) == Some(master_layer) {
+            return;
+        }
+        Self::submit_entity_display(
+            &self.interner,
+            &mut self.substrate,
+            &self.map.resolved_terrain,
+            stand_id,
+            rules,
+            None,
         );
-        Self::submit_entity_display_layer(substrate, id, layer);
     }
 
     /// Submit an entity's already-resolved display layer.
@@ -382,6 +720,18 @@ impl Simulation {
             &self.map.resolved_terrain,
             id,
         )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resubmit_entity_display_with_rules_for_test(&mut self, id: u64, rules: &RuleSet) {
+        Self::submit_entity_display(
+            &self.interner,
+            &mut self.substrate,
+            &self.map.resolved_terrain,
+            id,
+            rules,
+            None,
+        );
     }
 }
 

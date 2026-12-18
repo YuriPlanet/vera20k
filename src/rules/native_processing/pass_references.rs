@@ -770,6 +770,17 @@ impl RulesPassProcessor {
         self.phobos_attach_effect_types = Some(catalog);
     }
 
+    /// Kratos `AttachEffectData` is read lazily by section name, so there is
+    /// no list section to register: every pass discovers the sections that
+    /// carry AE keys or are named by an attach list and merges their reads.
+    pub(super) fn allocate_kratos_attach_effect_types(&mut self, pass: &IniFile) {
+        let Some(mut catalog) = self.kratos_attach_effect_types.take() else {
+            return;
+        };
+        catalog.apply_pass(pass);
+        self.kratos_attach_effect_types = Some(catalog);
+    }
+
     pub(super) fn allocate_audio_visual_references(
         &mut self,
         pass: &IniFile,

@@ -987,7 +987,9 @@ mod tests {
             sim.resolve_type_handles(&rules);
             let local = sim.interner().get(local_house_name).unwrap();
             sim.session.install_current_house(Some(local));
-            let spy = sim.spawn_object("SPY", "Americans", 5, 5, 0, &rules).unwrap();
+            let spy = sim
+                .spawn_object("SPY", "Americans", 5, 5, 0, &rules)
+                .unwrap();
             let target = sim.spawn_object("E1", "Russians", 6, 5, 0, &rules).unwrap();
             // Disguised infantryman with no explicit disguise house (e.g. bare raise).
             sim.entity_mut_for_test(target)

@@ -94,7 +94,7 @@ pub(crate) use lifecycle::submit_anim_display;
 #[cfg(test)]
 pub(crate) use object::anim_own_sort_term;
 pub(crate) use object::{AnimDisplayState, anim_display_sort_key, anim_world_coords};
-pub use object::{AnimDrawRuntime, AnimObject, AnimRemap, AnimRuntime};
+pub use object::{AnimDrawRuntime, AnimObject, AnimRemap, AnimRuntime, anim_kratos_visible_to};
 pub use spawn::AnimConstructorDraws;
 pub(crate) use spawn::anim_stage_and_frames;
 pub(crate) use spawn::assign_combat_explosion_owner_house;

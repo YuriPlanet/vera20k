@@ -2857,6 +2857,9 @@ pub struct ObjectType {
     weapon_offsets: crate::rules::weapon_offsets::WeaponOffsets,
     /// Kratos' frozen status inputs (`kratos_freeze`): `Wreck` today.
     kratos_freeze: crate::rules::kratos_freeze::FreezeRules,
+    /// Kratos AE assignment keys on this TechnoType: `AttachEffectTypes=`,
+    /// `GetEffectTypes=`, `AEMode=` and `AttachEffectTypesN` groups.
+    kratos_attach_effect: crate::rules::kratos_attach_effect::KratosAeAssign,
 
     /// `WeaponCount=` (`TechnoTypeClass+0x80C`, ReadINI `0x00712873`). Bounds
     /// the `Weapon%d`/`EliteWeapon%d` loop; slots at or past it keep their

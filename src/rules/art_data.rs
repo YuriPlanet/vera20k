@@ -489,6 +489,9 @@ pub struct ArtEntry {
     /// height `[AudioVisual] HeightShadowScaling` divides by, in place of the
     /// type's own `JumpjetHeight=`/`FlightLevel=`.
     pub phobos_shadow_size_characteristic_height: Option<i32>,
+    /// Kratos `ExtraFireFLHData` (TechnoType ART, `ExtraFireEffect.cpp:72`):
+    /// the fallback launch FLH when the attachment's rules FLH is disabled.
+    pub kratos_extra_fire_flh: crate::rules::kratos_attach_effect::KratosExtraFireFlhArt,
 }
 
 impl ArtEntry {
@@ -2854,6 +2857,8 @@ impl ArtRegistry {
                         .unwrap_or_default(),
                     phobos_shadow_size_characteristic_height: section
                         .read_phobos_nullable_int("ShadowSizeCharacteristicHeight", None),
+                    kratos_extra_fire_flh:
+                        crate::rules::kratos_attach_effect::read_kratos_art_extra_fire_flh(section),
                 },
             );
         }
@@ -4834,6 +4839,30 @@ pub fn building_turret_anim_config(
         start_frame: normal.start_frame,
         ping_pong: normal.ping_pong,
     }
+}
+
+/// Extremes Kratos reads from a building's 21 `BuildingAnim[0..0x15]` rows:
+/// `max(YSort)` (starting at 0) and `min(ZAdjust)` (starting at 0, including
+/// slot 9's `TurretAnimZAdjust`). The art entry and slot-9 rules record share
+/// one read so the Stand YSort and ZAdjustment hooks use the same rows.
+pub fn building_anim_sort_and_z_extremes(
+    art: &ArtRegistry,
+    type_id: &str,
+    object: &crate::rules::object_type::ObjectType,
+) -> (i32, i32) {
+    let image_id = art.resolve_effective_image_id(type_id, &object.image);
+    let mut max_y_sort = 0;
+    let mut min_z_adjust = 0;
+    if let Some(entry) = art.get(&image_id.to_ascii_uppercase()) {
+        for anim in &entry.building_anims {
+            max_y_sort = max_y_sort.max(anim.y_sort);
+            min_z_adjust = min_z_adjust.min(anim.z_adjust);
+        }
+    }
+    let turret = building_turret_anim_config(object);
+    max_y_sort = max_y_sort.max(turret.y_sort);
+    min_z_adjust = min_z_adjust.min(turret.z_adjust);
+    (max_y_sort, min_z_adjust)
 }
 
 /// The slot-9 row of a building whose turret Grand_Opening can build by name

@@ -44,6 +44,7 @@ Ein Mod kann auch `[Extensions] Kratos=yes` in seinem `mod.ini` deklarieren. Das
 - [Waffengeldtor](kratos-weapon-money-gate.md) (`NoMoneyNoTalk`, `DontNeedMoney`)
 - [KI darf Freunde angreifen](kratos-ai-attack-friendlies.md) (`AllowAIAttackFriendlies`)
 - [Trümmerverhalten auf Wasser, Animationsschaden und VXL-Trümmer](kratos-debris-water-and-vxl.md) (`AllowDamageIfDebrisHitWater`, `WakeAnimOnWater`, `ExpireAnimOnWater`, `AllowMakeVoxelDebrisByKratos`)
+- [AttachEffectTypes](kratos-attach-effect.md) (`AttachEffectTypes`, Effektschlüssel)
 
 ## Originalprojekt und Autoren
 
@@ -67,12 +68,17 @@ Die hier portierten Funktionen stammen aus:
   `src/Ext/AnimType/AnimStatus.cpp`, `src/Ext/AnimType/AnimDamageData.h`,
   `src/Hooks/TechnoExtHook.cpp`, `src/Hooks/BulletExtHook.cpp` und
   `src/Ext/Common/ExpandAnimsManager.cpp`.
+- AttachEffectTypes-Kern und die implementierten Effektmodule –
+  **双杀步枪 (ChrisLv_CN)**, `src/Ext/EffectType/AttachEffectData.h`,
+  `src/Ext/ObjectType/AttachEffect.cpp`, `src/Ext/Helper/Finder.cpp`,
+  `src/Ext/Helper/Weapon.cpp`, `src/Ext/EffectType/Effect/ImmuneEffect.cpp`,
+  `DamageSelfEffect.cpp` und `src/Ext/StateType/State/DestroySelfState.cpp`.
 
 ## VERA20K-Portierungsguthaben
 
 Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
 
-- **1372704087** – der Kratos-Schalter, der Liegendschuss-Offset (`CrawlingFLH`), das Nur-Luft-Projektil (`AAOnly`), das Waffengeldtor (`NoMoneyNoTalk`), der Schalter für KI-Angriffe auf Verbündete (`AllowAIAttackFriendlies`) sowie Trümmerverhalten auf Wasser, Animationsschaden und VXL-Trümmer (`AllowDamageIfDebrisHitWater`, `AllowAnimDamageTakeOverByKratos`, `WakeAnimOnWater`, `ExpireAnimOnWater`, `Weapon.AllowDamage`, `Warhead.PlayAnim`, `AllowMakeVoxelDebrisByKratos`).
+- **1372704087** – der Kratos-Schalter, der Liegendschuss-Offset (`CrawlingFLH`), das Nur-Luft-Projektil (`AAOnly`), das Waffengeldtor (`NoMoneyNoTalk`), der Schalter für KI-Angriffe auf Verbündete (`AllowAIAttackFriendlies`) sowie Trümmerverhalten auf Wasser, Animationsschaden und VXL-Trümmer (`AllowDamageIfDebrisHitWater`, `AllowAnimDamageTakeOverByKratos`, `WakeAnimOnWater`, `ExpireAnimOnWater`, `Weapon.AllowDamage`, `Warhead.PlayAnim`, `AllowMakeVoxelDebrisByKratos`) sowie der AttachEffectTypes-Kern.
 
 简体中文:[Kratos-Erweiterungsunterstützung](../zh-CN/kratos.md) · [Erweiterungsunterstützung und ursprüngliche Autoren](../zh-CN/credits.md).
 

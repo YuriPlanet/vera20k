@@ -746,10 +746,7 @@ fn turn_completed_cell_occupant_defers_only_when_crushable() {
         "a non-crushable occupant must not defer the completed turn"
     );
     assert!(
-        !matches!(
-            plans_with_occupant("E1", 0xA9),
-            MovePlan::Pure { .. }
-        ),
+        !matches!(plans_with_occupant("E1", 0xA9), MovePlan::Pure { .. }),
         "a crushable occupant must keep the completed turn on the serial path"
     );
 }

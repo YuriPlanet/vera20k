@@ -931,6 +931,7 @@ fn gsi_13_04_draw_and_terrain_attachment_state_roundtrip_and_hash() {
         special_hidden: true,
         translucency_ramp: 6,
         forced_translucent: true,
+        kratos_translucent: false,
     };
     descriptor.use_cell_drawer = true;
     descriptor.terrain_attached = true;

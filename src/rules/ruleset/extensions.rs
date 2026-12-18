@@ -313,6 +313,12 @@ impl RuleSet {
         &self.attach_effect_globals
     }
 
+    pub fn kratos_attach_effect_types(
+        &self,
+    ) -> &crate::rules::kratos_attach_effect::KratosAeCatalog {
+        &self.kratos_attach_effect_types
+    }
+
     /// Phobos `AttachEffect.AttachTypes` authored on a country/house type.
     pub fn country_attach_effect_types(&self, id: &str) -> &[String] {
         self.country_rules(id)

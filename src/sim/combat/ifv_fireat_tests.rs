@@ -184,6 +184,7 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
         .unwrap();
         let shot = world_fire::AdmittedFire {
             prepared: None,
+            attacker_override: None,
             target_type_ref: snapshot.type_id,
             snap: snapshot,
             obj: fv_type,
@@ -204,6 +205,7 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             &mut emitted,
             None,
             &mut crate::sim::world::FrameEffects::default(),
+            true,
         );
         let new_bullets: Vec<_> = world
             .projectiles

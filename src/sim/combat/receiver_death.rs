@@ -318,14 +318,22 @@ pub(crate) fn handle_death(
                 // carries it, and a module's weapon in place of the type's.
                 if explodes
                     && plan.death_weapon
-                    && let Some(detonation) = super::super::death_weapon_detonation(
-                        &mut world.interner,
-                        &world.substrate,
-                        &world.map.resolved_terrain,
-                        dead_id,
-                        rules,
-                        plan.weapon(rules),
-                    )
+                    && let Some(detonation) = {
+                        // Kratos `TechnoClass_Fire_DeathWeapon_OverrideWeapon`
+                        // (`0x70D6B4`) replaces the death weapon before the
+                        // native payload selector runs.
+                        let weapon_override = world
+                            .kratos_override_weapon(dead_id, -1, true, rules)
+                            .or_else(|| plan.weapon(rules));
+                        super::super::death_weapon_detonation(
+                            &mut world.interner,
+                            &world.substrate,
+                            &world.map.resolved_terrain,
+                            dead_id,
+                            rules,
+                            weapon_override,
+                        )
+                    }
                 {
                     let commit =
                         commit_projectiles(world, run, &[detonation], rules, overlay_registry);

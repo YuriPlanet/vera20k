@@ -129,6 +129,7 @@ pub mod insignia_type;
 pub mod invulnerability_rules;
 pub mod kratos_ai_attack_friendlies;
 pub mod kratos_aircraft_attitude;
+pub mod kratos_attach_effect;
 pub mod kratos_base_normal;
 pub mod kratos_building_range;
 pub mod kratos_crawling_flh;

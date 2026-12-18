@@ -56,6 +56,10 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::ANIM_DETACHED_REPORT_FIELD,
                 super::migration::SHIELD_ATTACHED_FIELD,
                 super::migration::SELDOM_SAVED_SHIELD_FIELD,
+                super::migration::KRATOS_AE_SELDOM_FIELD,
+                super::migration::KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                super::migration::KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                super::migration::KRATOS_AE_CATALOG_FIELD,
             ],
             absent_fills: &[
                 (
@@ -92,6 +96,18 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                     super::migration::SHIELD_ATTACHED_LEGACY,
                 ),
                 ("Seldom", "saved_shield", super::migration::NONE_OPTION),
+                (
+                    "Seldom",
+                    "kratos_attach_effects",
+                    super::migration::KRATOS_AE_STATE_DEFAULT,
+                ),
+                ("AnimObject", "kratos_visibility", &[0]),
+                ("AnimDrawRuntime", "kratos_translucent", &[0]),
+                (
+                    "NativeRulesRegistryState",
+                    "kratos_attach_effect_types",
+                    super::migration::KRATOS_AE_CATALOG_DEFAULT,
+                ),
             ],
             removed_fields: &[],
             absent_variants: &[],
@@ -130,6 +146,10 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                 super::migration::ANIM_DETACHED_REPORT_FIELD,
                 super::migration::SHIELD_ATTACHED_FIELD,
                 super::migration::SELDOM_SAVED_SHIELD_FIELD,
+                super::migration::KRATOS_AE_SELDOM_FIELD,
+                super::migration::KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                super::migration::KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                super::migration::KRATOS_AE_CATALOG_FIELD,
             ],
             absent_fills: &[
                 ("PathBatch", "paced", &[0; 8]),
@@ -167,6 +187,18 @@ pub(super) fn decode(bytes: &[u8], source: u32) -> Result<GameSnapshot, Snapshot
                     super::migration::SHIELD_ATTACHED_LEGACY,
                 ),
                 ("Seldom", "saved_shield", super::migration::NONE_OPTION),
+                (
+                    "Seldom",
+                    "kratos_attach_effects",
+                    super::migration::KRATOS_AE_STATE_DEFAULT,
+                ),
+                ("AnimObject", "kratos_visibility", &[0]),
+                ("AnimDrawRuntime", "kratos_translucent", &[0]),
+                (
+                    "NativeRulesRegistryState",
+                    "kratos_attach_effect_types",
+                    super::migration::KRATOS_AE_CATALOG_DEFAULT,
+                ),
             ],
             removed_fields: &[],
             absent_variants: &[],
@@ -264,6 +296,10 @@ fn initial_layout() -> save_codec::PreviousLayout {
             super::migration::ANIM_DETACHED_REPORT_FIELD,
             super::migration::SHIELD_ATTACHED_FIELD,
             super::migration::SELDOM_SAVED_SHIELD_FIELD,
+            super::migration::KRATOS_AE_SELDOM_FIELD,
+            super::migration::KRATOS_AE_ANIM_VISIBILITY_FIELD,
+            super::migration::KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+            super::migration::KRATOS_AE_CATALOG_FIELD,
         ],
         absent_fills: &[
             (
@@ -308,6 +344,18 @@ fn initial_layout() -> save_codec::PreviousLayout {
                 super::migration::SHIELD_ATTACHED_LEGACY,
             ),
             ("Seldom", "saved_shield", super::migration::NONE_OPTION),
+            (
+                "Seldom",
+                "kratos_attach_effects",
+                super::migration::KRATOS_AE_STATE_DEFAULT,
+            ),
+            ("AnimObject", "kratos_visibility", &[0]),
+            ("AnimDrawRuntime", "kratos_translucent", &[0]),
+            (
+                "NativeRulesRegistryState",
+                "kratos_attach_effect_types",
+                super::migration::KRATOS_AE_CATALOG_DEFAULT,
+            ),
             (
                 "TechnoTypeReferences",
                 "deploying_anim_reverse_for_undeploy",

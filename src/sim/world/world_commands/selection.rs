@@ -309,6 +309,14 @@ pub fn can_select_object(
     let Some((entity, status)) = entities.get_with_status(stable_id) else {
         return false;
     };
+    if entity
+        .kratos_attach_effects()
+        .stand_link
+        .as_ref()
+        .is_some_and(|link| link.data.virtual_unit)
+    {
+        return false;
+    }
     !status.in_limbo()
         && object_is_selectable(
             entities, interner, session, fog, alliances, stable_id, rules,
@@ -506,8 +514,45 @@ fn object_select(
     houses: &Houses,
     stable_id: u64,
     logic: bool,
-    context: super::super::UninitContext<'_>,
+    mut context: super::super::UninitContext<'_>,
 ) -> bool {
+    if let Some((master, enabled, select_to_master, virtual_unit)) =
+        entities.get(stable_id).and_then(|entity| {
+            entity
+                .kratos_attach_effects()
+                .stand_link
+                .as_ref()
+                .map(|link| {
+                    (
+                        link.master,
+                        link.data.enabled,
+                        link.data.select_to_master,
+                        link.data.virtual_unit,
+                    )
+                })
+        })
+    {
+        if enabled && select_to_master && techno_select_admits(&*entities, session, houses, master)
+        {
+            let _ = object_select(
+                entities,
+                spawn_managers,
+                call_follow_ups,
+                interner,
+                session,
+                fog,
+                alliances,
+                lifecycle_outputs,
+                houses,
+                master,
+                logic,
+                context.reborrow(),
+            );
+        }
+        if virtual_unit {
+            return false;
+        }
+    }
     if !can_select_object(
         &*entities,
         &*spawn_managers,

@@ -292,6 +292,21 @@ impl GameEntity {
     /// Whether this object is immune per `bit` of `ImmunityFlags`: `native`,
     /// the gate's own answer, unless a module override sets the mask.
     pub(crate) fn module_immune(&self, bit: Immunity, native: bool) -> bool {
+        // Kratos `Immune` effects (ImmuneEffect.cpp / TechnoExt immunity hooks)
+        // extend the object's own immunity with the folded flags.
+        if let Some(immune) = self.kratos_ae_stats().immune.as_ref() {
+            let kratos = match bit {
+                Immunity::MindControl | Immunity::Berserk => immune.psionics,
+                Immunity::Radiation => immune.radiation,
+                Immunity::Poison => immune.poison,
+                Immunity::Psychic => immune.psionic_weapons,
+                Immunity::Chrono => immune.temporal,
+                Immunity::Emp => immune.emp,
+            };
+            if kratos {
+                return true;
+            }
+        }
         match self
             .module_terms()
             .and_then(|terms| terms.stat(Stat::Immunity).replace())
@@ -1033,7 +1048,9 @@ impl ModuleEvent {
 fn stat_phobos(stat: Stat, entity: &GameEntity) -> f64 {
     let flag = |on: bool| if on { 1.0 } else { 0.0 };
     match stat {
-        Stat::Firepower => entity.phobos_stat_multipliers().firepower,
+        Stat::Firepower => {
+            entity.phobos_stat_multipliers().firepower * entity.kratos_ae_stats().firepower
+        }
         Stat::Armor => entity.phobos_armor_multiplier(),
         Stat::Speed => entity.phobos_speed_multiplier(),
         Stat::Rof => entity.phobos_rof_multiplier(),

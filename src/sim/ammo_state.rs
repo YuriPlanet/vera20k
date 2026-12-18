@@ -134,6 +134,13 @@ impl TechnoAmmo {
         true
     }
 
+    /// Kratos AE `Ammo`/`AmmoTrigger` writes: clamp to `0..=maximum`.
+    pub fn set_clamped_kratos(&mut self, count: i32, maximum: i32) {
+        if maximum > 0 {
+            self.current = count.clamp(0, maximum);
+        }
+    }
+
     /// RELOAD, radio `0x1F` (`0x006F4C9C`): one round more. The receiver has
     /// already refused a full aircraft.
     pub fn reload_round(&mut self) {

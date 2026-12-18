@@ -421,6 +421,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), CommandRefusal> {
         let command_owner = command_owner.into();
+        let forwarded_sender = sender;
         let (sender, house_order) = match sender {
             CommandSender::Player(source) => (source, false),
             CommandSender::HouseOrder => (None, true),
@@ -893,6 +894,24 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Other);
                 }
+                // Kratos `StandEffect::RaiseStopCommand` (`StandEffect.cpp:987`):
+                // the master's Stop hotkey also sends IDLE to its living,
+                // unselected, same-owner Stands. The engine's Stop task itself
+                // keeps the native checks below; the forward happens first as
+                // the UI hook raises it independently of this actor's IDLE path.
+                for stand_id in self.kratos_stand_order_targets(*entity_id, rules) {
+                    let stand_command = Command::Stop {
+                        entity_id: stand_id,
+                    };
+                    let _ = self.apply_command_with_overlays(
+                        forwarded_sender,
+                        command_owner,
+                        &stand_command,
+                        rules,
+                        overlay_registry,
+                        frame_effects,
+                    );
+                }
                 // The IDLE arm returns at `0x004C7504..0x004C750C` when the
                 // object's tether byte (`+0x418`) is set: a miner that has
                 // entered its dock ignores Stop and finishes unloading, and so
@@ -1126,17 +1145,46 @@ impl Simulation {
                     frame_effects,
                 )
                 .result(),
-            Command::Guard { entity_id, target } => self
-                .apply_megamission_command(
-                    *entity_id,
-                    MissionType::AreaGuard,
-                    *target,
-                    None,
-                    auxiliary,
-                    rules,
-                    frame_effects,
-                )
-                .result(),
+            Command::Guard { entity_id, target } => {
+                let result = self
+                    .apply_megamission_command(
+                        *entity_id,
+                        MissionType::AreaGuard,
+                        *target,
+                        None,
+                        auxiliary,
+                        rules,
+                        frame_effects,
+                    )
+                    .result();
+                // Kratos `StandEffect::RaiseGuardCommand` (`StandEffect.cpp:972`):
+                // the master's Guard hotkey also reaches its living, unselected,
+                // same-owner Stands. `OnGuardCommand_Stand` (`Stand.cpp:191`)
+                // clicks Area Guard on each Stand's own `GetCellAgain()` cell.
+                for stand_id in self.kratos_stand_order_targets(*entity_id, rules) {
+                    let Some((rx, ry)) = self
+                        .substrate
+                        .entities
+                        .get(stand_id)
+                        .map(|stand| (stand.position.rx(), stand.position.ry()))
+                    else {
+                        continue;
+                    };
+                    let stand_command = Command::Guard {
+                        entity_id: stand_id,
+                        target: Some(combat::TargetKind::Cell(rx, ry)),
+                    };
+                    let _ = self.apply_command_with_overlays(
+                        forwarded_sender,
+                        command_owner,
+                        &stand_command,
+                        rules,
+                        overlay_registry,
+                        frame_effects,
+                    );
+                }
+                result
+            }
             Command::DeployMcv { entity_id } => {
                 // Phobos `DeployCommandClass_Execute` (hook 0x730B09): a
                 // BuildingType with DeployFire enters the Unload mission.
@@ -2921,6 +2969,54 @@ impl Simulation {
                 7,
             );
         }
+    }
+
+    /// Kratos `StandEffect::RaiseGuardCommand`/`RaiseStopCommand`
+    /// (`StandEffect.cpp:972..998`): living, unselected Stands of `master_id`
+    /// owned by the same house receive the master's Guard or Stop order.
+    /// Stands no longer linked to this master are skipped. Results keep the
+    /// master's instance order.
+    fn kratos_stand_order_targets(&self, master_id: u64, rules: &RuleSet) -> Vec<u64> {
+        if !rules.kratos() {
+            return Vec::new();
+        }
+        let Some(master) = self.substrate.entities.get(master_id) else {
+            return Vec::new();
+        };
+        let owner = master.owner();
+        let mut targets = Vec::new();
+        for instance in &master.kratos_attach_effects().instances {
+            let Some(stand_id) = instance.stand_id else {
+                continue;
+            };
+            if stand_id == master_id || targets.contains(&stand_id) {
+                continue;
+            }
+            let Some(stand) = self.substrate.entities.get(stand_id) else {
+                continue;
+            };
+            if stand.owner() != owner || self.substrate.entities.is_selected(stand_id) {
+                continue;
+            }
+            if !stand
+                .kratos_attach_effects()
+                .stand_link
+                .as_ref()
+                .is_some_and(|link| link.master == master_id)
+            {
+                continue;
+            }
+            if !crate::sim::kratos_attach_effect::kratos_stand_hook_techno_alive(
+                &self.substrate.entities,
+                &self.interner,
+                rules,
+                stand_id,
+            ) {
+                continue;
+            }
+            targets.push(stand_id);
+        }
+        targets
     }
 
     /// The MEGAMISSION event's arm (`EventClass::Execute`,

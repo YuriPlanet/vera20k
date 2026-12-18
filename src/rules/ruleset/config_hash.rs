@@ -608,6 +608,47 @@ impl RuleSet {
             self.phobos_super_weapon_metadata.hash(&mut hasher);
         }
         if self.kratos {
+            if !self.kratos_attach_effect_types.types().is_empty()
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.kratos_attach_effect().has_non_default_config())
+                || self
+                    .weapon_types
+                    .iter()
+                    .any(|weapon| weapon.kratos_attach_effect.has_non_default_config())
+                || self
+                    .warhead_types
+                    .iter()
+                    .any(|warhead| warhead.kratos_attach_effect.has_non_default_config())
+            {
+                b"kratos-attach-effect-v1".hash(&mut hasher);
+                let state = (
+                    &self.kratos_attach_effect_types,
+                    Self::by_upper_id(
+                        self.object_list
+                            .iter()
+                            .map(|object| (&object.id, object.kratos_attach_effect())),
+                    ),
+                    Self::by_upper_id(
+                        self.weapon_types
+                            .iter()
+                            .map(|weapon| (&weapon.id, &weapon.kratos_attach_effect)),
+                    ),
+                    Self::by_upper_id(
+                        self.warhead_types
+                            .iter()
+                            .map(|warhead| (&warhead.id, &warhead.kratos_attach_effect)),
+                    ),
+                );
+                match serde_json::to_vec(&state) {
+                    Ok(bytes) => bytes.hash(&mut hasher),
+                    Err(error) => {
+                        log::warn!("Kratos AttachEffect rules do not serialize: {error}");
+                        b"unserializable".hash(&mut hasher);
+                    }
+                }
+            }
             if include_kratos_anim_damage {
                 b"kratos-anim-damage-globals-v1".hash(&mut hasher);
                 self.combat_damage
@@ -1800,11 +1841,13 @@ impl RuleSet {
         // Kratos AircraftAttitude changes simulation pitch and spawn child
         // facings; customized aircraft settings join the digest while Kratos
         // plays so default rules keep their old identity.
-        if self.kratos() && self.object_list.iter().any(|object| {
-            object.category == ObjectCategory::Aircraft
+        if self.kratos()
+            && self.object_list.iter().any(|object| {
+                object.category == ObjectCategory::Aircraft
                 && *object.kratos_aircraft_attitude()
                     != crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData::default()
-        }) {
+            })
+        {
             b"kratos-aircraft-attitude-v1".hash(&mut hasher);
             self.object_list
                 .iter()
@@ -4029,6 +4072,25 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        if self.kratos() {
+            let extra_fire_art_flh = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let art = self
+                        .art_registry
+                        .get(&object.image)
+                        .or_else(|| self.art_registry.get(&object.id))?;
+                    let pair = &art.kratos_extra_fire_flh;
+                    (pair.base.enabled || pair.elite.enabled)
+                        .then(|| (object.id.to_ascii_uppercase(), pair.clone()))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !extra_fire_art_flh.is_empty() {
+                b"kratos-art-extra-fire-flh-v1".hash(&mut hasher);
+                extra_fire_art_flh.hash(&mut hasher);
+            }
+        }
         self.hash_building_body_config(&mut hasher);
         self.hash_building_slot_config(&mut hasher, include_kratos_anim_damage);
         hasher.finish()
@@ -5077,6 +5139,40 @@ mod tests {
                 "AnimRemapDefaultColorScheme=Blue\nAnimRemapUseInvokerFallback=yes\n",
             ),
             "rules-side appearance keys change the digest through source_ini_hash"
+        );
+    }
+
+    #[test]
+    fn kratos_attach_effect_standalone_fields_enter_the_config_hash() {
+        let hash = |warhead_extra: &str, object_extra: &str, weapon_extra: &str| {
+            let ini = IniFile::from_str(&format!(
+                "[General]\nKratos=yes\n\
+                 [VehicleTypes]\n0=TANK\n\
+                 [TANK]\nStrength=300\nPrimary=GUN\n{object_extra}\
+                 [WeaponTypes]\n0=GUN\n\
+                 [GUN]\nDamage=10\nRange=5\nROF=20\nWarhead=HE\n{weapon_extra}\
+                 [Warheads]\n0=HE\n\
+                 [HE]\nVerses=100%\n{warhead_extra}"
+            ));
+            let mut rules = RuleSet::from_ini(&ini).unwrap();
+            rules.source_ini_hash = 0;
+            rules.simulation_config_hash()
+        };
+        let base = hash("", "", "");
+        assert_ne!(
+            base,
+            hash("IgnoreStandShareDamage=yes\n", "", ""),
+            "a warhead key that affects Stand damage sharing enters the digest"
+        );
+        assert_ne!(
+            base,
+            hash("", "StandTrainCabinLength=1024\n", ""),
+            "a type key that affects train Stand spacing enters the digest"
+        );
+        assert_ne!(
+            base,
+            hash("", "", "AttachFire.CheckRange=yes\n"),
+            "a weapon AttachFire key enters the digest"
         );
     }
 

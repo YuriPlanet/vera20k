@@ -942,8 +942,8 @@ pub(super) fn clear_building_base_reservation_and_repair(
 impl Simulation {
     /// Mark(REMOVE) through the object's vt+0x124: `FootClass::Mark`
     /// ([`crate::sim::movement::foot_mark::foot_mark_remove`]) for Infantry, Unit and Aircraft, the
-    /// building transaction below for a Structure.
-    #[cfg(test)]
+    /// building transaction below for a Structure. Kratos StandSync uses the
+    /// Structure arm to drop a building Stand's multi-cell foundation.
     pub(crate) fn unmark_entity_remove(
         &mut self,
         stable_id: u64,

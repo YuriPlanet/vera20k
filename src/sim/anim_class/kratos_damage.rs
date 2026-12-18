@@ -385,6 +385,41 @@ impl Simulation {
         }
         bridge_state_changed
     }
+
+    /// Kratos `PlayWarheadAnim` for a script-driven damage event such as
+    /// `DamageSelf.WarheadAnim`, at an explicit impact coordinate.
+    pub(crate) fn play_kratos_warhead_anim_at(
+        &mut self,
+        rules: &RuleSet,
+        warhead: &WarheadType,
+        damage: i32,
+        location: ProjectileCoord,
+    ) {
+        let object_placement_scope_depth = self.object_placement_scope_depth();
+        kratos_play_warhead_anim(
+            &mut self.interner,
+            &self.session,
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.scenario_rng,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.map,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &mut self.native_unique_ids,
+            &mut self.projectiles,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            object_placement_scope_depth,
+            &self.lightning_storm,
+            rules,
+            warhead,
+            damage,
+            location,
+            Some(&self.houses),
+        );
+    }
 }
 
 /// Kratos `PlayWarheadAnim` (`Ext/Helper/Status.cpp`): pick the damage

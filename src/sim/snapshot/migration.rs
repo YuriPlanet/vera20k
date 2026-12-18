@@ -601,6 +601,50 @@ const KRATOS_AIRCRAFT_ATTITUDE: u32 = 0xE752_322A;
 pub(super) const KRATOS_AIRCRAFT_ATTITUDE_FIELD: (&str, &[&str]) =
     ("GameEntity", &["kratos_aircraft_attitude"]);
 
+// The Kratos AttachEffect writer stores per-object AE state, anim visibility
+// and translucency, and the processed Kratos AE type catalog. Every earlier
+// writer lacked these fields; their absent fills restore empty identity state.
+const KRATOS_ATTACH_EFFECT: u32 = 0xC79E_0D2A;
+pub(super) const KRATOS_AE_SELDOM_FIELD: (&str, &[&str]) = ("Seldom", &["kratos_attach_effects"]);
+pub(super) const KRATOS_AE_ANIM_VISIBILITY_FIELD: (&str, &[&str]) =
+    ("AnimObject", &["kratos_visibility"]);
+pub(super) const KRATOS_AE_ANIM_TRANSLUCENT_FIELD: (&str, &[&str]) =
+    ("AnimDrawRuntime", &["kratos_translucent"]);
+pub(super) const KRATOS_AE_CATALOG_FIELD: (&str, &[&str]) =
+    ("NativeRulesRegistryState", &["kratos_attach_effect_types"]);
+/// `KratosAeState::default()` as the codec writes it: empty lists and options,
+/// zero clocks and flags, and identity stat multipliers (1.0 for firepower,
+/// armor, speed, rate of fire and range multiplier).
+pub(super) const KRATOS_AE_STATE_DEFAULT: &[u8] = &[
+    0, 0, 0, 0, 0, 0, 0, 0, // instances: empty Vec
+    0, // stand_link: None
+    0, 0, 0, 0, 0, 0, 0, 0, // delay_timers: empty Vec
+    0, // initial_attach_done
+    0, 0, 0, 0, 0, 0, 0, 0, // passenger_ids: empty Vec
+    0, 0, 0, 0, // body_spin_time
+    0, // body_spin_flip
+    0, 0, 0, 0, // turret_spin_time
+    0, // turret_spin_flip
+    0, // attack_beacon_recruited
+    0, 0, 0, 0, 0, 0, 0, 0, // simulate_bursts: empty Vec
+    0, 0, 0, 0, 0, 0, 0, 0, // stand_train_marks: empty Vec
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // stand_train_last_location
+    0, 0, 0, 0, 0, 0, 0, 0, // stand_train_total_mileage
+    0, 0, 0, 0, 0, 0, 0xF0, 0x3F, // firepower: 1.0
+    0, 0, 0, 0, 0, 0, 0xF0, 0x3F, // armor: 1.0
+    0, 0, 0, 0, 0, 0, 0xF0, 0x3F, // speed: 1.0
+    0, 0, 0, 0, 0, 0, 0xF0, 0x3F, // rof: 1.0
+    0, 0, 0, 0, 0, 0, 0xF0, 0x3F, // range_multiplier: 1.0
+    0, 0, 0, 0, 0, 0, 0, 0, // range_cell: 0.0
+    0, 0, 0, 0, 0, // cloakable, force_decloak, disable_weapon, deselect, freeze
+    0, 0, 0, 0, // no_money_no_talk
+    0, // paintball: None
+    0, // immune: None
+];
+/// `Some(KratosAeCatalog::default())` as the codec writes it: the `Some` tag
+/// followed by an empty type list.
+pub(super) const KRATOS_AE_CATALOG_DEFAULT: &[u8] = &[1, 0, 0, 0, 0, 0, 0, 0, 0];
+
 // The Phobos mind-control threat-delay writer stores the absolute frame
 // through which a victim's original side ignores it as an automatic target
 // (`MindControlLink::controlled_threat_frame`). Every earlier writer lacked the
@@ -762,7 +806,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == KRATOS_AIRCRAFT_ATTITUDE
+        && snapshot_layout() == KRATOS_ATTACH_EFFECT
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2808,7 +2852,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_ANIM_WEAPON_ATTACH
         | PHOBOS_ANIM_CRATER_DETACHED_REPORT
         | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-        | PHOBOS_SHIELD_TRANSFER_STATE => &[],
+        | PHOBOS_SHIELD_TRANSFER_STATE
+        | KRATOS_AIRCRAFT_ATTITUDE => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -3020,6 +3065,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ANIM_CRATER_DETACHED_REPORT
             | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
             | PHOBOS_SHIELD_TRANSFER_STATE
+            | KRATOS_AIRCRAFT_ATTITUDE
             | PLAN_ORDERS
     ) {
         &[]
@@ -3037,13 +3083,30 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ]
     };
     let always_absent_fields: &'static [(&'static str, &'static [&'static str])] =
-        if source == PHOBOS_SHIELD_TRANSFER_STATE {
-            &[KRATOS_AIRCRAFT_ATTITUDE_FIELD]
+        if source == KRATOS_AIRCRAFT_ATTITUDE {
+            &[
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
+            ]
+        } else if source == PHOBOS_SHIELD_TRANSFER_STATE {
+            &[
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
+            ]
         } else if source == PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED {
             &[
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_ANIM_CRATER_DETACHED_REPORT {
             &[
@@ -3051,6 +3114,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_ANIM_WEAPON_ATTACH {
             &[
@@ -3058,6 +3125,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_MIND_CONTROL_THREAT_DELAY {
             &[
@@ -3067,6 +3138,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_JUMPJET_OVERRIDES {
             &[
@@ -3076,6 +3151,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_PARASITE {
             &[
@@ -3086,6 +3165,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == KRATOS_ANIM_DAMAGE {
             &[
@@ -3098,6 +3181,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_WARHEAD_ANIM {
             &[
@@ -3111,6 +3198,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_FIRING_ANIM {
             &[
@@ -3126,6 +3217,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_WEAPON_FIRING {
             &[
@@ -3142,6 +3237,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_DROP_POD {
             &[
@@ -3160,6 +3259,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == VERA_TEAM_COMMAND {
             &[
@@ -3180,6 +3283,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_RADAR_COLOR {
             &[
@@ -3201,6 +3308,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == MODULE_ATTACH_ROUTINES {
             &[
@@ -3226,6 +3337,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == OVERLAY_IDS_ABOVE_A_BYTE {
             &[
@@ -3252,6 +3367,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_FACTORY_RESTRICTIONS {
             &[
@@ -3279,6 +3398,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_OBJECTS {
             &[
@@ -3310,6 +3433,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if matches!(source, PLAN_ORDERS | PHOBOS_CHRONO_TELEPORT) {
             &[
@@ -3344,6 +3471,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_TERRAIN_ANIMATION {
             &[
@@ -3379,6 +3510,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if source == PHOBOS_GRINDING_EXTRAS {
             &[
@@ -3416,6 +3551,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else if matches!(source, AI_BUILDING_QUEUE | CLASSIFIED_CAMEOS) {
             &[
@@ -3454,6 +3593,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         } else {
             &[
@@ -3493,6 +3636,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         };
     Some(save_codec::PreviousLayout {
@@ -3523,6 +3670,14 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ("AnimTypeReferences", "detached_report", NONE_OPTION),
             ("ShieldState", "attached", SHIELD_ATTACHED_LEGACY),
             ("Seldom", "saved_shield", NONE_OPTION),
+            ("Seldom", "kratos_attach_effects", KRATOS_AE_STATE_DEFAULT),
+            ("AnimObject", "kratos_visibility", &[0]),
+            ("AnimDrawRuntime", "kratos_translucent", &[0]),
+            (
+                "NativeRulesRegistryState",
+                "kratos_attach_effect_types",
+                KRATOS_AE_CATALOG_DEFAULT,
+            ),
             ("ProcessedType", "warhead_parasite", PARASITE_DEFAULT_READ),
             ("ProcessedType", "warhead_jumpjet", JUMPJET_DEFAULT_READ),
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
@@ -3649,7 +3804,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ANIM_WEAPON_ATTACH
             | PHOBOS_ANIM_CRATER_DETACHED_REPORT
             | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-            | PHOBOS_SHIELD_TRANSFER_STATE => &[],
+            | PHOBOS_SHIELD_TRANSFER_STATE
+            | KRATOS_AIRCRAFT_ATTITUDE => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -3741,7 +3897,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ANIM_WEAPON_ATTACH
             | PHOBOS_ANIM_CRATER_DETACHED_REPORT
             | PHOBOS_ANIM_WEAPON_ATTACH_AND_CRATER_DETACHED
-            | PHOBOS_SHIELD_TRANSFER_STATE => &[],
+            | PHOBOS_SHIELD_TRANSFER_STATE
+            | KRATOS_AIRCRAFT_ATTITUDE => &[],
             _ => &[
                 ("WeaponSlot", "BunkerAir"),
                 ADAPTIVE_PROFILE,
@@ -3776,8 +3933,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     crate::sim::game_entity::clear_legacy_spawn_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != KRATOS_AIRCRAFT_ATTITUDE
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != KRATOS_ATTACH_EFFECT {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -3914,7 +4070,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != KRATOS_AIRCRAFT_ATTITUDE
+            || snapshot_layout() != KRATOS_ATTACH_EFFECT
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -4006,6 +4162,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ])
             .collect()
     }
@@ -4135,7 +4295,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4166,7 +4326,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4174,14 +4334,20 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), KRATOS_AIRCRAFT_ATTITUDE);
+        assert_eq!(snapshot_layout(), KRATOS_ATTACH_EFFECT);
         let shield_transfer = previous_layout(PHOBOS_SHIELD_TRANSFER_STATE)
             .expect("the shield transfer-state writer");
         assert!(shield_transfer.absent_fields.is_empty());
         assert!(shield_transfer.common_absent_fields.is_empty());
         assert_eq!(
             shield_transfer.always_absent_fields,
-            [KRATOS_AIRCRAFT_ATTITUDE_FIELD]
+            [
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
+            ]
         );
         assert!(shield_transfer.removed_fields.is_empty());
         assert!(shield_transfer.absent_variants.is_empty());
@@ -4194,7 +4360,11 @@ mod tests {
             [
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(combined.removed_fields.is_empty());
@@ -4215,7 +4385,11 @@ mod tests {
                 ANIM_PHOBOS_ATTACH_FIELDS,
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(crater_detached.removed_fields.is_empty());
@@ -4230,7 +4404,11 @@ mod tests {
                 ANIM_DETACHED_REPORT_FIELD,
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(weapon_attach.removed_fields.is_empty());
@@ -4247,7 +4425,11 @@ mod tests {
                 ANIM_DETACHED_REPORT_FIELD,
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(mind_control.removed_fields.is_empty());
@@ -4298,7 +4480,11 @@ mod tests {
                 ANIM_DETACHED_REPORT_FIELD,
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
-                KRATOS_AIRCRAFT_ATTITUDE_FIELD
+                KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(jumpjet.removed_fields.is_empty());
@@ -4316,6 +4502,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(parasite.removed_fields.is_empty());
@@ -4338,6 +4528,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(kratos.removed_fields.is_empty());
@@ -4358,6 +4552,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(warhead_anim.removed_fields.is_empty());
@@ -4380,6 +4578,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(firing_anim.removed_fields.is_empty());
@@ -4404,6 +4606,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(weapon_firing.removed_fields.is_empty());
@@ -4429,6 +4635,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(drop_pod.removed_fields.is_empty());
@@ -4456,6 +4666,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(team_command.removed_fields.is_empty());
@@ -4485,6 +4699,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(radar_color.removed_fields.is_empty());
@@ -4518,6 +4736,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(attach_routines.removed_fields.is_empty());
@@ -4574,6 +4796,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(terrain_objects.removed_fields.is_empty());
@@ -4614,6 +4840,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(restrictions.removed_fields.is_empty());
@@ -4648,10 +4878,81 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(wide_overlays.removed_fields.is_empty());
         assert!(wide_overlays.absent_variants.is_empty());
+    }
+
+    #[test]
+    fn kratos_attach_effect_converts_empty_state_from_aircraft_attitude_writer() {
+        use crate::rules::kratos_attach_effect::KratosAeCatalog;
+        use crate::sim::kratos_attach_effect::KratosAeState;
+
+        assert_eq!(
+            save_codec::serialize(&KratosAeState::default()).unwrap(),
+            KRATOS_AE_STATE_DEFAULT
+        );
+        assert_eq!(
+            save_codec::serialize(&Some(KratosAeCatalog::default())).unwrap(),
+            KRATOS_AE_CATALOG_DEFAULT
+        );
+        let previous =
+            previous_layout(KRATOS_AIRCRAFT_ATTITUDE).expect("the aircraft-attitude writer");
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.common_absent_fields.is_empty());
+        assert_eq!(
+            previous.always_absent_fields,
+            [
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
+            ]
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        for expected in [
+            ("Seldom", "kratos_attach_effects", KRATOS_AE_STATE_DEFAULT),
+            ("AnimObject", "kratos_visibility", &[0][..]),
+            ("AnimDrawRuntime", "kratos_translucent", &[0][..]),
+            (
+                "NativeRulesRegistryState",
+                "kratos_attach_effect_types",
+                KRATOS_AE_CATALOG_DEFAULT,
+            ),
+        ] {
+            assert!(
+                previous
+                    .absent_fills
+                    .iter()
+                    .any(|&(owner, field, fill)| (owner, field, fill) == expected),
+                "the aircraft-attitude conversion fills {expected:?}"
+            );
+        }
+        crate::test_fixture::on_game_stack(|| {
+            let mut bytes = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
+            )
+            .to_vec();
+            migrate(&mut bytes).unwrap();
+            assert_eq!(
+                GameSnapshot::read_header(&bytes).unwrap().layout,
+                KRATOS_ATTACH_EFFECT
+            );
+            let snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
+            assert!(
+                snapshot
+                    .sim
+                    .entities()
+                    .iter_sorted()
+                    .all(|(_, entity)| { entity.kratos_attach_effects().is_empty() })
+            );
+        });
     }
 
     #[test]
@@ -4676,6 +4977,10 @@ mod tests {
                 SHIELD_ATTACHED_FIELD,
                 SELDOM_SAVED_SHIELD_FIELD,
                 KRATOS_AIRCRAFT_ATTITUDE_FIELD,
+                KRATOS_AE_SELDOM_FIELD,
+                KRATOS_AE_ANIM_VISIBILITY_FIELD,
+                KRATOS_AE_ANIM_TRANSLUCENT_FIELD,
+                KRATOS_AE_CATALOG_FIELD,
             ]
         );
         assert!(previous.absent_fills.iter().any(|&(owner, field, fill)| {
@@ -4797,7 +5102,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4828,7 +5133,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -4921,7 +5226,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             // This writer's overlay high byte and terrain radar defaults sit
             // inside the converted world, so the body grows by their bytes;
@@ -4992,7 +5297,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             // Eight bytes of empty attached-routine map, eight bytes of empty
             // warhead-animation runtime map, plus the radar color's four
@@ -5012,6 +5317,7 @@ mod tests {
                     + JUMPJET_DEFAULT_READ.len()
                     + 2
                     + NONE_OPTION.len()
+                    + KRATOS_AE_CATALOG_DEFAULT.len()
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -5040,7 +5346,7 @@ mod tests {
         let converted = migrate_named(source, "converted").unwrap();
         assert_eq!(
             GameSnapshot::read_header(&converted).unwrap().layout,
-            KRATOS_AIRCRAFT_ATTITUDE
+            KRATOS_ATTACH_EFFECT
         );
     }
 
@@ -5117,7 +5423,7 @@ mod tests {
             .to_vec();
             migrate(&mut bytes).unwrap();
             let header = GameSnapshot::read_header(&bytes).unwrap();
-            assert_eq!(header.layout, KRATOS_AIRCRAFT_ATTITUDE);
+            assert_eq!(header.layout, KRATOS_ATTACH_EFFECT);
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
     }
@@ -5220,7 +5526,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&current).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
             GameSnapshot::load_with_resources(&current).unwrap();
@@ -5371,13 +5677,17 @@ mod tests {
                     || bytes == [0; 12]
                     || bytes == PARASITE_DEFAULT_READ
                     || bytes == JUMPJET_DEFAULT_READ
+                    || bytes == KRATOS_AE_STATE_DEFAULT
+                    || bytes == KRATOS_AE_CATALOG_DEFAULT
             }),
             "the image answer and the keep-target latch convert as all-zero bytes; \
              the deployment list converts empty, the two deployment answers that \
              default to yes convert as one, the absent DropPod overrides convert \
              as twelve unset Option tags, the parasite state converts with \
-             its infantry culling default, and the jumpjet override state \
-             converts with all nine overrides unset"
+             its infantry culling default, the jumpjet override state \
+             converts with all nine overrides unset, the absent Kratos AE \
+             state converts with identity multipliers, the absent Kratos AE \
+             catalog converts empty, and the other new fields convert as zero bytes"
         );
         let rules = RuleSet::from_processed_rules(&decoded).unwrap();
         let ty = rules.object("E1").unwrap();
@@ -6604,7 +6914,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, KRATOS_AIRCRAFT_ATTITUDE);
+            assert_eq!(migrated.layout, KRATOS_ATTACH_EFFECT);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -6696,7 +7006,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != KRATOS_AIRCRAFT_ATTITUDE
+            || snapshot_layout() != KRATOS_ATTACH_EFFECT
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -6986,7 +7296,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -7015,8 +7325,8 @@ mod tests {
         let current = save_codec::serialize(&entity).unwrap();
         assert_eq!(
             current.len(),
-            old.len() + 8 + 1 + 4 + 4 + 1 + 1,
-            "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, and the absent kratos_aircraft_attitude option add their wire bytes"
+            old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1,
+            "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, and the absent kratos_aircraft_attitude option add their wire bytes"
         );
 
         let mut missing = Vec::new();
@@ -7042,6 +7352,12 @@ mod tests {
             missing.iter().any(|&(_, fill)| fill == &[0][..]),
             "the FireOnce latch conversion emits a zero fill"
         );
+        assert!(
+            missing
+                .iter()
+                .any(|&(_, fill)| fill == KRATOS_AE_STATE_DEFAULT),
+            "the empty Kratos AE state conversion emits its identity fill"
+        );
         let fill = missing
             .iter()
             .find_map(|&(offset, fill)| (offset == old.len()).then_some(fill))
@@ -7062,7 +7378,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -7078,7 +7394,7 @@ mod tests {
             migrate(&mut bytes).unwrap();
             assert_eq!(
                 GameSnapshot::read_header(&bytes).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             GameSnapshot::load_with_resources(&bytes).unwrap();
         });
@@ -7132,10 +7448,11 @@ mod tests {
     #[test]
     fn firing_anim_tracking_survives_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
-            let bytes = crate::test_fixture::bytes(
+            let mut bytes = crate::test_fixture::bytes(
                 "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
             )
             .to_vec();
+            migrate(&mut bytes).unwrap();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
             let type_id = snapshot.sim.interner_mut_for_test().intern("G1");
             let weapon = snapshot.sim.interner_mut_for_test().intern("GUNP");
@@ -7204,7 +7521,7 @@ mod tests {
             migrate(&mut converted).unwrap();
             assert_eq!(
                 GameSnapshot::read_preamble(&converted).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             let snapshot: GameSnapshot = save_codec::deserialize(&converted).unwrap();
             let mut objects = 0;
@@ -7230,10 +7547,11 @@ mod tests {
     #[test]
     fn warhead_anim_counters_survive_a_current_writer_save_round_trip() {
         crate::test_fixture::on_game_stack(|| {
-            let bytes = crate::test_fixture::bytes(
+            let mut bytes = crate::test_fixture::bytes(
                 "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
             )
             .to_vec();
+            migrate(&mut bytes).unwrap();
             let mut snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
             let entity_id = 9002;
             snapshot.sim.entities_mut_for_test().insert(
@@ -7317,7 +7635,7 @@ mod tests {
             migrate(&mut current).unwrap();
             assert_eq!(
                 GameSnapshot::read_metadata(&current).unwrap().layout,
-                KRATOS_AIRCRAFT_ATTITUDE
+                KRATOS_ATTACH_EFFECT
             );
             GameSnapshot::load_with_resources(&current).unwrap();
         });

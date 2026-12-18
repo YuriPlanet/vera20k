@@ -1805,4 +1805,282 @@ impl Simulation {
         }
         true
     }
+
+    /// Kratos `AttachFire::FireCustomWeapon(weaponId)` (`AttachFire.cpp:122`):
+    /// fire an arbitrary weapon section without FireError/ROF/ammo changes.
+    /// Range and target validity fail this call rather than consuming the
+    /// caller's one-shot trigger.
+    pub fn fire_custom_weapon_now(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_name: &str,
+        weapon_index: i32,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        self.fire_custom_weapon_now_with_range(
+            id,
+            target,
+            weapon_name,
+            weapon_index,
+            true,
+            None,
+            None,
+            None,
+            None,
+            rules,
+            overlay_registry,
+            frame_effects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fire_custom_weapon_now_with_range(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_name: &str,
+        weapon_index: i32,
+        check_range: bool,
+        attacker_override: Option<u64>,
+        owner_override: Option<crate::sim::intern::InternedId>,
+        launch: Option<crate::sim::combat::fire_coord::CustomFireLaunch>,
+        target_point: Option<[i32; 3]>,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let ready = self
+            .substrate
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(_, status)| status.is_object_alive() && !status.in_limbo());
+        let target_present = match target {
+            TargetKind::Entity(target_id) => {
+                self.substrate.entities.get(target_id).is_some()
+                    || self.terrain_objects.objects().contains_key(&target_id)
+            }
+            TargetKind::Cell(..) => true,
+        };
+        let Some(weapon) = rules.weapon(weapon_name) else {
+            return false;
+        };
+        if !ready || !target_present || rules.weapon_warhead(weapon).is_none() {
+            return false;
+        }
+        let target_in_air = rules.kratos()
+            && crate::sim::kratos_attach_effect::kratos_attach_fire_target_in_air(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                &target,
+            );
+        if rules.kratos()
+            && !crate::sim::kratos_attach_effect::kratos_attach_fire_allows_target(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                &self.house_alliances,
+                &self.terrain_objects,
+                rules,
+                id,
+                attacker_override,
+                owner_override,
+                &target,
+                target_in_air,
+                weapon,
+                &weapon.kratos_attach_effect.attach_fire,
+            )
+        {
+            return false;
+        }
+        if check_range {
+            let air_range_bonus = if target_in_air {
+                self.substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|object| object.air_range_bonus)
+                    .map_or(0, |cells| (i64::from(cells.to_bits()) * 256) >> 16)
+            } else {
+                0
+            };
+            let max_range = i64::from(weapon.range_leptons) + air_range_bonus;
+            let distance = match target_point {
+                Some(point) => crate::sim::combat::object_distance_to_point(
+                    id,
+                    point,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    self.map.resolved_terrain.as_ref(),
+                ),
+                None => crate::sim::combat::object_distance_to(
+                    id,
+                    &target,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    self.map.resolved_terrain.as_ref(),
+                ),
+            };
+            let in_range = distance.is_some_and(|distance| {
+                i64::from(distance) <= max_range
+                    && i64::from(distance) >= i64::from(weapon.minimum_range_leptons)
+            });
+            if !in_range {
+                return false;
+            }
+        }
+        let attach_fire = &weapon.kratos_attach_effect.attach_fire;
+        let burst = weapon.burst.max(1);
+        if rules.kratos() && burst > 1 && attach_fire.simulate_burst {
+            let mode = attach_fire.simulate_burst_mode;
+            let delay = attach_fire.simulate_burst_delay.max(0);
+            if mode == 3 {
+                self.commit_custom_weapon_shot(
+                    id,
+                    target,
+                    weapon_name,
+                    weapon_index,
+                    check_range,
+                    attacker_override,
+                    owner_override,
+                    launch,
+                    target_point,
+                    Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                        index: 0,
+                        flip_y: -1,
+                    }),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
+                self.commit_custom_weapon_shot(
+                    id,
+                    target,
+                    weapon_name,
+                    weapon_index,
+                    check_range,
+                    attacker_override,
+                    owner_override,
+                    launch,
+                    target_point,
+                    Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                        index: 0,
+                        flip_y: 1,
+                    }),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
+            } else {
+                self.commit_custom_weapon_shot(
+                    id,
+                    target,
+                    weapon_name,
+                    weapon_index,
+                    check_range,
+                    attacker_override,
+                    owner_override,
+                    launch,
+                    target_point,
+                    Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                        index: 0,
+                        flip_y: 1,
+                    }),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
+            }
+            let mut entry = crate::sim::kratos_attach_effect::KratosAeSimulateBurst {
+                target,
+                target_point,
+                attacker_override,
+                owner_override,
+                weapon: weapon_name.to_owned(),
+                weapon_index,
+                check_range,
+                launch,
+                burst,
+                index: 0,
+                flip_y: 1,
+                delay,
+                remaining: delay,
+                mode,
+            };
+            entry.advance();
+            if entry.index < burst
+                && let Some(entity) = self.substrate.entities.get_mut(id)
+            {
+                let mut state = entity.take_kratos_attach_effects();
+                state.simulate_bursts.push(entry);
+                entity.set_kratos_attach_effects(state);
+            }
+            return true;
+        }
+        self.commit_custom_weapon_shot(
+            id,
+            target,
+            weapon_name,
+            weapon_index,
+            check_range,
+            attacker_override,
+            owner_override,
+            launch,
+            target_point,
+            None,
+            rules,
+            overlay_registry,
+            frame_effects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn commit_custom_weapon_shot(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_name: &str,
+        weapon_index: i32,
+        check_range: bool,
+        attacker_override: Option<u64>,
+        owner_override: Option<crate::sim::intern::InternedId>,
+        launch: Option<crate::sim::combat::fire_coord::CustomFireLaunch>,
+        target_point: Option<[i32; 3]>,
+        kratos_shot: Option<crate::sim::combat::world_fire::KratosCustomBurstShot>,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let weapon_id = self
+            .interner
+            .get(weapon_name)
+            .unwrap_or_else(|| self.intern(weapon_name));
+        let receipt = self.commit_fire_visit(
+            crate::sim::combat::world_fire::FireVisit::CustomWeapon {
+                id,
+                target,
+                target_point,
+                weapon: weapon_id,
+                weapon_index,
+                check_range,
+                attacker_override,
+                owner_override,
+                launch,
+                kratos_shot,
+            },
+            rules,
+            overlay_registry,
+            frame_effects,
+        );
+        if receipt.bridge_state_changed() {
+            self.publish_trigger_effects([
+                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
+            ]);
+        }
+        true
+    }
 }

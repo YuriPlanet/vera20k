@@ -91,6 +91,7 @@ impl GameEntity {
                 ares: Sparse::default(),
                 saved_shield: None,
                 phobos_attach_effects: Sparse::default(),
+                kratos_attach_effects: Sparse::default(),
                 techno_ctor_random_word,
                 object_group: -1,
                 local_control_group: None,

@@ -313,7 +313,7 @@ pub fn range_with_attach_effects(
         range
     };
     let module = entity.module_range_terms();
-    if rules.phobos() && entity.phobos_stat_multipliers().has_range_modifier {
+    let mut range = if rules.phobos() && entity.phobos_stat_multipliers().has_range_modifier {
         let effects = rules.attach_effect_types().types();
         let mut range = range;
         let mut extra_range = 0.0;
@@ -344,15 +344,29 @@ pub fn range_with_attach_effects(
             None => (range, 0),
         };
         // `Math::max(range, 0)` (`WeaponType/Body.cpp:467`).
-        return range
+        range
             .wrapping_add(cpp_i32(extra_range * 256.0))
             .wrapping_add(module_extra)
-            .max(0);
+            .max(0)
+    } else {
+        match module {
+            None => range,
+            Some((multiplier, extra)) => {
+                safe_multiply(range, multiplier).wrapping_add(extra).max(0)
+            }
+        }
+    };
+    // Kratos `TechnoClass::In_WeaponRange` / `In_Range` (`0x7012DF`,
+    // `0x6F72E3`): `range += (int)(RangeCell * 256); range = (int)(range *
+    // RangeMultiplier)` after the stock value, independent of Phobos.
+    if rules.kratos() && !entity.kratos_attach_effects().is_empty() {
+        let stats = entity.kratos_ae_stats();
+        if stats.range_multiplier != 1.0 || stats.range_cell != 0.0 {
+            let cell = (stats.range_cell * 256.0) as i32;
+            range = (f64::from(range.wrapping_add(cell)) * stats.range_multiplier) as i32;
+        }
     }
-    match module {
-        None => range,
-        Some((multiplier, extra)) => safe_multiply(range, multiplier).wrapping_add(extra).max(0),
-    }
+    range.max(0)
 }
 
 /// Phobos `EnumFunctions::CanTargetHouse` with a nullable source: the

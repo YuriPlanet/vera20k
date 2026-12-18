@@ -272,6 +272,10 @@ pub trait RocketHost {
     /// `Apply_area_damage @ 0x00489280(&coord, damage, owner, warhead, 1,
     /// null house)`.
     fn area_damage(&mut self, coord: [i32; 3], damage: i32, warhead: &str);
+    /// Kratos hook `0x66304F` in `RocketLocomotionClass::663030`: the rocket
+    /// is about to detonate, so its attached components receive
+    /// `OnRocketExplosion`. Defaults to nothing for hosts without extensions.
+    fn rocket_explosion(&mut self) {}
     /// Ares `RocketLocomotionClass_Explode_CustomMissile2` (Ares.dll
     /// 10060FF0, hook 0x663218): a bullet of the weapon's projectile with its
     /// damage, warhead and Bright, owner and target the rocket itself, is
@@ -669,6 +673,7 @@ fn detonate(
     ext: &RocketTypeExt<'_>,
     host: &mut impl RocketHost,
 ) {
+    host.rocket_explosion();
     host.tracker_remove();
     let impact = along_nose(rocket, &*host, M::load_i32(block.body_length));
     let elite = rocket.spawner_is_elite;

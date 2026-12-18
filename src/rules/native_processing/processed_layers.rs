@@ -10,6 +10,7 @@ use crate::rules::aircraft_trailer::AircraftTrailer;
 use crate::rules::ares_armor::ArmorCatalog;
 use crate::rules::ares_prerequisites::GenericPrerequisites;
 use crate::rules::attach_effect::AttachEffectTypeCatalog;
+use crate::rules::kratos_attach_effect::KratosAeCatalog;
 use crate::rules::compatibility::RulesCompatibility;
 use crate::rules::digital_display::DigitalDisplayTypeCatalog;
 use crate::rules::error::RulesError;
@@ -171,6 +172,14 @@ impl ProcessedRulesLayers {
         self.native_type_construction_trace
             .registry_state
             .phobos_attach_effect_types
+            .as_ref()
+    }
+
+    /// Kratos AE definitions, retained across passes.
+    pub fn kratos_attach_effect_types(&self) -> Option<&KratosAeCatalog> {
+        self.native_type_construction_trace
+            .registry_state
+            .kratos_attach_effect_types
             .as_ref()
     }
 

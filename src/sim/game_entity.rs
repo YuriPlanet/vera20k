@@ -645,6 +645,9 @@ pub struct Seldom {
     /// an object carries an effect. Saves serialize only the instance list.
     #[serde(default)]
     phobos_attach_effects: Sparse<PhobosAttachEffectState>,
+    /// Kratos `AttachEffectTypes` instances, delay timers and status cache.
+    #[serde(default)]
+    kratos_attach_effects: Sparse<crate::sim::kratos_attach_effect::KratosAeState>,
     /// Phobos ShieldClass state: shield points and their recovery timers.
     /// Boxed: few objects have a shield, and a box saves as its contents.
     #[serde(default)]
@@ -3038,6 +3041,14 @@ struct PhobosAttachEffectState {
     stats: crate::sim::attach_effect::PhobosStatMultipliers,
 }
 
+impl crate::util::sparse::SparseDefault for crate::sim::kratos_attach_effect::KratosAeState {
+    fn sparse_default() -> &'static Self {
+        static DEFAULT: std::sync::OnceLock<crate::sim::kratos_attach_effect::KratosAeState> =
+            std::sync::OnceLock::new();
+        DEFAULT.get_or_init(Default::default)
+    }
+}
+
 impl crate::util::sparse::SparseDefault for PhobosAttachEffectState {
     fn sparse_default() -> &'static Self {
         static DEFAULT: PhobosAttachEffectState = PhobosAttachEffectState {
@@ -3135,6 +3146,83 @@ impl GameEntity {
         self.seldom.phobos_attach_effects.is_stored()
     }
 
+    /// Kratos AttachEffect instances, delay timers and folded status cache.
+    pub fn kratos_attach_effects(&self) -> &crate::sim::kratos_attach_effect::KratosAeState {
+        &self.seldom.kratos_attach_effects
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_kratos_stand_link_for_test(
+        &mut self,
+        link: Option<crate::sim::kratos_attach_effect::KratosAeStandLink>,
+    ) {
+        let mut state = self.take_kratos_attach_effects();
+        state.stand_link = link;
+        self.set_kratos_attach_effects(state);
+    }
+
+    pub(crate) fn take_kratos_attach_effects(
+        &mut self,
+    ) -> crate::sim::kratos_attach_effect::KratosAeState {
+        if !self.seldom.kratos_attach_effects.is_stored() {
+            return crate::sim::kratos_attach_effect::KratosAeState::default();
+        }
+        std::mem::take(&mut *self.seldom.kratos_attach_effects)
+    }
+
+    pub(crate) fn set_kratos_attach_effects(
+        &mut self,
+        state: crate::sim::kratos_attach_effect::KratosAeState,
+    ) {
+        if state.is_empty() {
+            self.clear_kratos_attach_effects();
+        } else {
+            self.seldom.kratos_attach_effects = Sparse::from_value(state);
+        }
+    }
+
+    /// `TechnoStatus::AttackBeaconRecruited = true`.
+    pub(crate) fn set_kratos_attack_beacon_recruited(&mut self, recruited: bool) {
+        if !recruited && !self.seldom.kratos_attach_effects.is_stored() {
+            return;
+        }
+        let mut state = self.take_kratos_attach_effects();
+        state.attack_beacon_recruited = recruited;
+        self.set_kratos_attach_effects(state);
+    }
+
+    /// `TechnoStatus::OnFire_AttackBeaconRecruit`: reads and clears the flag.
+    pub(crate) fn take_kratos_attack_beacon_recruited(&mut self) -> bool {
+        if !self.seldom.kratos_attach_effects.is_stored() {
+            return false;
+        }
+        let mut state = self.take_kratos_attach_effects();
+        let recruited = state.attack_beacon_recruited;
+        state.attack_beacon_recruited = false;
+        self.set_kratos_attach_effects(state);
+        recruited
+    }
+
+    pub(crate) fn clear_kratos_attach_effects(&mut self) {
+        self.seldom.kratos_attach_effects = Sparse::default();
+    }
+
+    pub fn kratos_ae_stats(&self) -> &crate::sim::kratos_attach_effect::KratosAeStats {
+        &self.seldom.kratos_attach_effects.stats
+    }
+
+    /// A live Kratos effect drives future frames, so it joins the state hash;
+    /// an entity with none contributes nothing.
+    pub(crate) fn hash_kratos_attach_effects<H: std::hash::Hasher>(&self, hasher: &mut H) {
+        use std::hash::Hash;
+        if self.seldom.kratos_attach_effects.is_stored() {
+            b"kratos-attach-effects-v1".hash(hasher);
+            if let Ok(bytes) = serde_json::to_vec(&*self.seldom.kratos_attach_effects) {
+                bytes.hash(hasher);
+            }
+        }
+    }
+
     /// A live effect drives future frames, so it joins the state hash; an
     /// entity with none contributes nothing.
     pub(crate) fn hash_phobos_attach_effects<H: std::hash::Hasher>(&self, hasher: &mut H) {
@@ -3151,27 +3239,28 @@ impl GameEntity {
 impl GameEntity {
     /// The cached AttachEffect speed factor; identity with the switch off.
     pub(crate) fn phobos_speed_multiplier(&self) -> f64 {
-        self.seldom.phobos_attach_effects.stats.speed
+        self.seldom.phobos_attach_effects.stats.speed * self.kratos_ae_stats().speed
     }
 
     /// The cached AttachEffect armor factor for the unrestricted effects.
     pub(crate) fn phobos_armor_multiplier(&self) -> f64 {
-        self.seldom.phobos_attach_effects.stats.armor
+        self.seldom.phobos_attach_effects.stats.armor * self.kratos_ae_stats().armor
     }
 
     /// The cached AttachEffect ROF factor; identity with the switch off.
     pub(crate) fn phobos_rof_multiplier(&self) -> f64 {
-        self.seldom.phobos_attach_effects.stats.rof
+        self.seldom.phobos_attach_effects.stats.rof * self.kratos_ae_stats().rof
     }
 
     /// `Cloakable` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_cloakable(&self) -> bool {
-        self.seldom.phobos_attach_effects.stats.cloakable
+        self.seldom.phobos_attach_effects.stats.cloakable || self.kratos_ae_stats().cloakable
     }
 
     /// `ForceDecloak` from the active AttachEffects; false with the switch off.
     pub(crate) fn phobos_force_decloak(&self) -> bool {
         self.seldom.phobos_attach_effects.stats.force_decloak
+            || self.kratos_ae_stats().force_decloak
     }
 
     /// `Unkillable` from the active AttachEffects; false with the switch off.
@@ -3185,5 +3274,12 @@ impl GameEntity {
     #[inline]
     pub(crate) fn phobos_disable_weapons(&self) -> bool {
         self.seldom.phobos_attach_effects.stats.disable_weapons
+            || self.kratos_ae_stats().disable_weapon
+    }
+
+    /// A Kratos AttachEffect freezes this object's movement/actions.
+    #[inline]
+    pub(crate) fn kratos_ae_frozen(&self) -> bool {
+        self.seldom.kratos_attach_effects.is_stored() && self.kratos_ae_stats().freeze
     }
 }

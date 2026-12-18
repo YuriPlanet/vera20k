@@ -492,6 +492,7 @@ pub(super) fn hash_entity(
     }
     entity.hash_attach_effects(hasher);
     entity.hash_phobos_attach_effects(hasher);
+    entity.hash_kratos_attach_effects(hasher);
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
     if entity.category() != crate::map::entities::EntityCategory::Infantry

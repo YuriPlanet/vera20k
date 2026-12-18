@@ -79,6 +79,7 @@ impl Scene {
         let target = self.world.substrate.entities.get(self.target).unwrap();
         let shot = world_fire::AdmittedFire {
             prepared: None,
+            attacker_override: None,
             snap: build_attacker_snapshot(
                 actor,
                 self.world
@@ -104,6 +105,7 @@ impl Scene {
             &mut CombatEmit::default(),
             None,
             &mut FrameEffects::default(),
+            true,
         )
         .unwrap();
         let bullet = self.world.projectiles.get(id).unwrap();

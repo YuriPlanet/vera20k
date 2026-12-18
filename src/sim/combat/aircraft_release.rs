@@ -134,6 +134,7 @@ fn live_shot<'r>(
             target.unwrap(),
             None,
         ),
+        attacker_override: None,
         obj,
         selected,
         target_coords,
@@ -410,6 +411,7 @@ impl FireAtHost for AircraftFireAt<'_, '_, '_, '_> {
                 strike.out,
                 Some(strike.rules.overlay_registry()),
                 strike.run.effects(),
+                true,
             )
             .map(|bullet| (bullet, rot));
         }

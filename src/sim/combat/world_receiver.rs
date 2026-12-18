@@ -657,6 +657,14 @@ fn collect_area_at<'r>(
     {
         credit_income::transact_money(&mut world.houses, house, warhead.show_me_the_money);
     }
+    // Kratos `MapClass_DamageArea` (hook `0x489280`): `FindAndAttachEffect`
+    // runs at the same entry, after `ShowMeTheMoney` and before the area
+    // damage early-out.
+    if rules.kratos() && !warhead.kratos_attach_effect.is_empty() {
+        crate::sim::kratos_attach_effect::trigger_warhead_attach(
+            world, rules, origin.2, impact, damage, origin.0, origin.1,
+        );
+    }
     // Observe the shared entry, including Bullet and nested receiver calls;
     // an external-only wrapper misses those paths and must not double-count.
     #[cfg(any(test, feature = "test-support"))]
@@ -1330,8 +1338,11 @@ fn commit_entity(
     world.substrate.entities.focus(event.target_id);
     let mut caller_damage =
         super::receiver_call::ReceiverDamage::new(event.damage, event.damage_writeback);
+    let mut kratos_immune_zero = false;
+    let mut kratos_stand_zero = false;
+    let mut kratos_reaction_zero = false;
     'receiver: {
-        let debug_event = if debug_damage_active {
+        let mut debug_event = if debug_damage_active {
             let Some(adjusted) = debug_damage_event(
                 &world.substrate.entities,
                 &world.session,
@@ -1345,6 +1356,76 @@ fn commit_entity(
         } else {
             *event
         };
+        // Kratos `Stand.cpp:71..124`: `Stand::OnReceiveDamage_Stand` splits
+        // damage between a stand and its master before other receive hooks.
+        if rules.kratos() && !debug_event.receiver_flags.ignore_defenses && debug_event.damage != 0
+        {
+            let warhead_ignores_share = world
+                .interner
+                .warhead_type(debug_event.warhead_ref, rules)
+                .is_some_and(|warhead| warhead.kratos_attach_effect.ignore_stand_share_damage);
+            if !warhead_ignores_share {
+                let before = debug_event.damage;
+                let (remaining, shares) =
+                    crate::sim::kratos_attach_effect::kratos_stand_damage_shares(
+                        &world.substrate.entities,
+                        rules,
+                        debug_event.target_id,
+                        debug_event.damage,
+                    );
+                if remaining != before {
+                    debug_event.damage = remaining;
+                    caller_damage.write(&mut world.voxel_type_damage, rules, remaining);
+                    if remaining == 0 && before != 0 {
+                        kratos_stand_zero = true;
+                    }
+                }
+                for (share_target, share_damage) in shares {
+                    let nested = EntityDamageEvent::direct_receiver(
+                        share_target,
+                        share_damage,
+                        debug_event.distance_leptons,
+                        debug_event.attacker_id,
+                        debug_event.source_house,
+                        debug_event.warhead_ref,
+                        debug_event.receiver_flags,
+                    );
+                    let _ = commit_entity(
+                        world,
+                        run,
+                        &nested,
+                        frame,
+                        rules,
+                        overlay_registry,
+                        death,
+                        under_attack_events,
+                    );
+                }
+            }
+        }
+        // Kratos `ImmuneEffect::OnReceiveDamage` zeroes positive damage for
+        // warheads on the target's `Immune.AntiWarheads=` list (or off an
+        // `Immune.AcceptWarheads=` list) and for the radiation / psychic /
+        // poison warhead flags.
+        if debug_event.damage > 0
+            && let Some(warhead) = world.interner.warhead_type(debug_event.warhead_ref, rules)
+            && let Some(immune) = world
+                .substrate
+                .entities
+                .get(debug_event.target_id)
+                .and_then(|target| target.kratos_attach_effects().stats.immune.as_ref())
+            && (immune.ceases_fire(&warhead.id)
+                || (warhead.radiation && immune.radiation)
+                || (warhead.psychic_damage && immune.psionic_weapons)
+                || (warhead.poison && immune.poison))
+        {
+            debug_event.damage = 0;
+            caller_damage.write(&mut world.voxel_type_damage, rules, 0);
+            // Kratos `TechnoExtHook.cpp:236..249`: damage zeroed at the
+            // `0x701900` entry skips the native At_Least1 floor.
+            kratos_immune_zero = true;
+        }
+
         let event = &debug_event;
         let target_id = event.target_id;
         let attacker_id = event.attacker_id;
@@ -1596,6 +1677,45 @@ fn commit_entity(
         if receive_trigger_refused {
             receiver_event.damage = 0;
         }
+        // Kratos `DamageReaction` / `DamageControl` (`OnReceiveDamage`):
+        // rewrite `args->Damage` before armor/verses and the shield stage.
+        if rules.kratos() && receiver_event.damage != 0 {
+            let before = receiver_event.damage;
+            let warhead_id = receiver_warhead
+                .map(|warhead| warhead.id.as_str())
+                .unwrap_or("");
+            let (after, reaction_anims) =
+                crate::sim::kratos_attach_effect::apply_incoming_damage_reaction(
+                    &mut world.substrate.entities,
+                    &world.interner,
+                    &mut world.main_rng,
+                    rules,
+                    target_id,
+                    before,
+                    warhead_id,
+                    receiver_warhead,
+                    receiver_event.distance_leptons,
+                    world.session.no_damage(),
+                    attacker_id,
+                    receiver_event.source_house,
+                    receiver_event.receiver_flags.ignore_defenses,
+                    current_tick,
+                    crate::sim::kratos_attach_effect::KratosAeGate {
+                        houses: Some(&world.houses),
+                        frame: current_tick.min(i32::MAX as u64) as i32,
+                    },
+                );
+            if !reaction_anims.is_empty() {
+                world.play_kratos_damage_reaction_anims(target_id, &reaction_anims, rules);
+            }
+            if after != before {
+                receiver_event.damage = after;
+                caller_damage.write(&mut world.voxel_type_damage, rules, after);
+                if after == 0 && before != 0 {
+                    kratos_reaction_zero = true;
+                }
+            }
+        }
         // Firestorm 2.0 `TechnoClass::Take_Damage @ 0x006325A0` opens with a
         // heal taking every Tiberian Sun limpet off (`sim::limpet`).
         if receiver_event.damage < 0 {
@@ -1831,11 +1951,14 @@ fn commit_entity(
         };
         // A module's 0 suppresses the minimum as the shield's does.
         let skip_low_damage_check = unkillable_clamp
+            || kratos_immune_zero
+            || kratos_stand_zero
+            || kratos_reaction_zero
             || decided_incoming == Some(0)
             || shield_receipt
                 .as_ref()
                 .is_some_and(|receipt| receipt.remaining == 0);
-        let receiver_outcome = resolve_receive_damage_with_input(
+        let mut receiver_outcome = resolve_receive_damage_with_input(
             event,
             &world.substrate.entities,
             rules,
@@ -1848,7 +1971,139 @@ fn commit_entity(
             receiver_input,
             skip_low_damage_check,
             receiver_ae_armor,
-        ); // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
+        );
+        // Kratos `CounterEffect` / `AmmoEffect` `OnReceiveDamageReal` hook
+        // (`TechnoExtHook.cpp` 0x701DFF, resumes 0x5F546A): the real damage
+        // packet is rewritten on `Shield` after consuming the pool.
+        if rules.kratos()
+            && let Some(warhead) = receiver_warhead
+            && let Some(resolved) = receiver_outcome.as_mut()
+            && resolved.outcome.apply_object_damage
+            && resolved.outcome.hp_delta != 0
+        {
+            let before = resolved.outcome.hp_delta;
+            let after = crate::sim::kratos_attach_effect::apply_damage_reaction(
+                &mut world.substrate.entities,
+                &world.interner,
+                rules,
+                target_id,
+                before,
+                &warhead.id,
+            );
+            if after != before {
+                resolved.outcome.hp_delta = after;
+                resolved.outcome.post_object_damage = Some(after);
+            }
+        }
+        // Kratos `Revenge`: real-damage allocation/reflection and triggered AE
+        // attachments, queued reflection hits go through the direct damage
+        // follow-up path without a source attacker.
+        let mut revenge_followups: Vec<crate::sim::kratos_attach_effect::RevengeReflection> =
+            Vec::new();
+        let mut revenge_shots: Vec<crate::sim::kratos_attach_effect::RevengeShot> = Vec::new();
+        if rules.kratos()
+            && let Some(warhead) = receiver_warhead
+            && let Some(resolved) = receiver_outcome.as_mut()
+            && resolved.outcome.apply_object_damage
+            && resolved.outcome.hp_delta > 0
+        {
+            let before = resolved.outcome.hp_delta;
+            let health_now = world
+                .substrate
+                .entities
+                .health(target_id)
+                .map(|health| health.current())
+                .unwrap_or(0);
+            let lethal = before >= health_now;
+            let (after, reflections, shots) =
+                crate::sim::kratos_attach_effect::apply_revenge_on_damage(
+                    &mut world.substrate.entities,
+                    &world.interner,
+                    &mut world.main_rng,
+                    rules,
+                    target_id,
+                    before,
+                    &warhead.id,
+                    event.attacker_id,
+                    event.receiver_flags.ignore_defenses,
+                    lethal,
+                    current_tick,
+                    &world.houses,
+                    &world.house_alliances,
+                    world.map.resolved_terrain.as_ref(),
+                    crate::sim::kratos_attach_effect::KratosAeGate {
+                        houses: Some(&world.houses),
+                        frame: current_tick.min(i32::MAX as u64) as i32,
+                    },
+                );
+            if after != before {
+                resolved.outcome.hp_delta = after;
+                resolved.outcome.post_object_damage = Some(after);
+            }
+            revenge_followups = reflections;
+            revenge_shots = shots;
+        }
+        for reflection in revenge_followups {
+            if reflection.damage <= 0 {
+                continue;
+            }
+            let crewed = world
+                .substrate
+                .entities
+                .get(reflection.target_id)
+                .and_then(|entity| world.interner.object_type(entity.type_ref(), rules))
+                .is_some_and(|object| object.crewed);
+            let warhead_ref = world.interner.intern(&rules.bridge_warheads.c4_name);
+            let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+                reflection.target_id,
+                reflection.damage,
+                0,
+                crate::sim::combat::RAD_NO_ATTACKER,
+                reflection.source_house,
+                warhead_ref,
+                crate::sim::combat::ReceiverCallFlags {
+                    ignore_defenses: true,
+                    arg6: crewed,
+                },
+            );
+            world
+                .substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::Damage(
+                    crate::sim::world::DamageNote::Object(event),
+                ));
+        }
+        for shot in revenge_shots {
+            world.substrate.call_follow_ups.push(
+                crate::sim::world::CallFollowUp::KratosRevengeFire {
+                    shooter: shot.shooter_id,
+                    target: shot.target_id,
+                    weapon_index: shot.weapon_index,
+                    custom_weapon: shot.custom_weapon.clone(),
+                },
+            );
+        }
+        // Kratos `Vampire` (`OnReceiveDamageEnd`): heals the attacker from the
+        // real damage packet after the receiver's damage reaction rewrites it.
+        if rules.kratos()
+            && let Some(real_damage) = receiver_outcome.as_ref().and_then(|resolved| {
+                (resolved.outcome.apply_object_damage && resolved.outcome.hp_delta > 0)
+                    .then_some(resolved.outcome.hp_delta)
+            })
+        {
+            crate::sim::kratos_attach_effect::apply_vampire_on_damage(
+                &mut world.substrate.entities,
+                &world.interner,
+                rules,
+                event.attacker_id,
+                target_id,
+                real_damage,
+                &mut world.main_rng,
+                &world.houses,
+                &world.house_alliances,
+                world.map.resolved_terrain.as_ref(),
+            );
+        } // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
         // when those gates suppress the HP write. It also runs for healing
         // and IgnoreDefenses; only the earlier receiver exits skip it.
         if let Some(damage) =
@@ -2019,6 +2274,14 @@ fn commit_entity(
             death
                 .receiver_stage_trace
                 .push(ReceiverStageTrace::HouseThreat { target_id, delta });
+        }
+        // Object Tags, Kill and Destroy have already returned, followed by
+        // the immediate live-owner House anger update at Techno701E68.
+        if rules.kratos() {
+            world.apply_kratos_ae_hit(target_id, rules);
+            if entered_techno_death && postmortem_candidate.is_none() {
+                world.apply_kratos_ae_death(target_id, rules, run.effects());
+            }
         }
         if let Some(duration_frames) = postmortem_candidate {
             let current_frame = current_tick as u32 as i32;

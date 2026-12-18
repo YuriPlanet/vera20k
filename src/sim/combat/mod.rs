@@ -64,7 +64,7 @@ mod object_health;
 pub(crate) mod parallel_bullets;
 pub mod parallel_fire;
 pub(crate) mod parasite;
-mod phobos_airburst;
+pub(crate) mod phobos_airburst;
 mod projectile_delivery;
 pub mod radiation_beam;
 pub(crate) mod railgun;
@@ -162,6 +162,7 @@ mod unit_damage_response_tests;
 mod walk_attack_tests;
 
 pub use attack_target::object_distance_to;
+pub use attack_target::object_distance_to_point;
 pub use attack_target::{TarCom, TargetKind};
 pub(crate) use attack_target::{
     resolve_target_coords, resolved_target_coords, target_cell_target_coord, target_present,

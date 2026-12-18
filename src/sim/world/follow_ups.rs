@@ -242,7 +242,7 @@ impl Simulation {
 ///   write, head clear and second Walk stop, which also precede its
 ///   setter's null tail. Neither the deploy nor the self-destruct reads
 ///   them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CallFollowUp {
     /// `ReceiveDamage` of the owner's own Health with `C4Warhead=`, ignoring
     /// defenses ([`Simulation::receive_own_health_c4`]), then the stop's
@@ -938,6 +938,15 @@ pub(crate) enum CallFollowUp {
         target: Option<crate::sim::combat::TargetKind>,
         registry: bool,
     },
+    /// Kratos `RevengeEffect::OnReceiveDamageEnd` (`RevengeEffect.cpp:162`):
+    /// the revenger `shooter` fires its own weapon slot `weapon_index` at the
+    /// revenge target through the direct FireAt visit.
+    KratosRevengeFire {
+        shooter: u64,
+        target: u64,
+        weapon_index: i32,
+        custom_weapon: Option<String>,
+    },
 }
 
 /// A call that ends an object's life, which a callee leaves for its world
@@ -1171,6 +1180,9 @@ impl CallFollowUp {
             | Self::KillDriver { target: id, .. } => Some((id, None)),
             Self::Teardown(note) => note.acted_on(),
             Self::BuildingHitTail { id, source } => Some((id, Some(source))),
+            Self::KratosRevengeFire {
+                shooter, target, ..
+            } => Some((shooter, Some(target))),
             Self::AircraftDestination { id, target } | Self::Destination { id, target, .. } => {
                 Some((id, target.and_then(NavTargetRef::object_id)))
             }
@@ -2411,6 +2423,33 @@ impl Simulation {
                             },
                             rules,
                             registry,
+                            frame_effects,
+                        );
+                    }
+                }
+                CallFollowUp::KratosRevengeFire {
+                    shooter,
+                    target,
+                    weapon_index,
+                    custom_weapon,
+                } => {
+                    if let Some(weapon_name) = custom_weapon {
+                        let _ = self.fire_custom_weapon_now(
+                            shooter,
+                            crate::sim::combat::TargetKind::Entity(target),
+                            weapon_name.as_str(),
+                            0,
+                            rules,
+                            Some(rules.overlay_registry()),
+                            frame_effects,
+                        );
+                    } else {
+                        let _ = self.fire_weapon_now(
+                            shooter,
+                            crate::sim::combat::TargetKind::Entity(target),
+                            weapon_index,
+                            rules,
+                            Some(rules.overlay_registry()),
                             frame_effects,
                         );
                     }

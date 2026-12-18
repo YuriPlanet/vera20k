@@ -1196,6 +1196,8 @@ pub struct RuleSet {
     pub attach_effect_types: crate::rules::attach_effect::AttachEffectTypeCatalog,
     /// Phobos AttachEffect globals (`[General]`).
     pub attach_effect_globals: crate::rules::attach_effect::AttachEffectGlobals,
+    /// Kratos `AttachEffectTypes` definitions, retained across Rules passes.
+    pub kratos_attach_effect_types: crate::rules::kratos_attach_effect::KratosAeCatalog,
     /// Phobos placement preview globals (`[AudioVisual] PlacementPreview*`).
     /// Read in every build as Phobos keys; they act only while
     /// [`Self::phobos`] is on.

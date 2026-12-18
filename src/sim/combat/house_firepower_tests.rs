@@ -539,6 +539,7 @@ fn world_fire_stamps_phobos_firepower_multiplier_only_when_phobos_is_enabled() {
             &rules,
             super::AdmittedFire {
                 prepared,
+                attacker_override: None,
                 snap,
                 obj,
                 selected,
@@ -550,6 +551,7 @@ fn world_fire_stamps_phobos_firepower_multiplier_only_when_phobos_is_enabled() {
             &mut out,
             None,
             &mut effects,
+            true,
         )
         .expect("emit_admitted_fire must launch a bullet");
         sim.projectiles()

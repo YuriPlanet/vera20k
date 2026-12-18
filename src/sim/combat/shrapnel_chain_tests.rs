@@ -143,6 +143,7 @@ impl PrismScene {
         .unwrap();
         let shot = world_fire::AdmittedFire {
             prepared: None,
+            attacker_override: None,
             snap: build_attacker_snapshot(
                 actor,
                 actor_hot.body_facing(),
@@ -164,6 +165,7 @@ impl PrismScene {
             &mut CombatEmit::default(),
             None,
             &mut FrameEffects::default(),
+            true,
         )
         .expect("retail Comet launch")
     }
@@ -1025,7 +1027,12 @@ fn building_bounce_places_child_at_get_coords_and_beam_at_target_offset() {
         .spawn_object("GAYARD", "Russians", 18, 15, 0, &scene.rules)
         .unwrap();
     scene.world.map.resolved_terrain = terrain;
-    let (target, target_status) = scene.world.substrate.entities.get_with_status(yard).unwrap();
+    let (target, target_status) = scene
+        .world
+        .substrate
+        .entities
+        .get_with_status(yard)
+        .unwrap();
     let center = crate::sim::movement::ground_pose::object_get_coords(
         target,
         target_status.on_bridge(),

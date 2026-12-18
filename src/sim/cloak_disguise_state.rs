@@ -541,6 +541,13 @@ impl CloakRuntime {
         self.state
     }
 
+    /// Kratos `AnimationEffect::OnUpdate` (`AnimationEffect.cpp:194..228`)
+    /// treats any non-`Uncloaked` state, including cloaking and uncloaking
+    /// transitions, as cloaked.
+    pub fn is_cloaked_or_changing(&self) -> bool {
+        self.state != 0
+    }
+
     /// `CloakProgress +0x224`.
     pub fn depth(&self) -> u32 {
         self.depth

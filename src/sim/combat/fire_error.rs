@@ -688,6 +688,14 @@ pub(crate) trait FireQuery {
     fn attach_effect_gate(&mut self, _weapon_index: i32) -> bool {
         true
     }
+    /// Kratos `TechnoClass_CanFire` (`0x6FC339`): the target's folded
+    /// `Immune` block refuses the weapon (`TechnoStatus::OnCanFire` for
+    /// `AntiWarheads`/`AcceptWarheads`, `AttachEffect::OnCanFire` for
+    /// Temporal/IsLocomotor). Defaults to allowing for query owners without
+    /// Kratos AttachEffect state.
+    fn kratos_target_refuses_fire(&mut self, _weapon_index: i32) -> bool {
+        false
+    }
     /// Building vt+0x408, the occupant count (B1).
     fn occupants(&mut self) -> i32;
     /// Building vt+0x350 Is_Operational_For_Output (B5).
@@ -1207,8 +1215,8 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // Kratos `TechnoClass_CanFire` (`0x6FC339`) `CanFire_CheckWeapon`: the
     // shot waits until the firer's house can pay `NoMoneyNoTalk`; a negative
     // value refuses while the house holds more than its magnitude, and
-    // `DontNeedMoney` skips the test. The AE that can supply the value is not
-    // ported, so only the weapon's own key counts.
+    // `DontNeedMoney` skips the test. The world builder fills in a zero weapon
+    // value from the firer's Kratos `NoMoneyNoTalk` AttachEffect.
     if facts.kratos && !weapon.dont_need_money && weapon.no_money_no_talk != 0 {
         let need = i64::from(weapon.no_money_no_talk);
         let money = i64::from(query.available_money());
@@ -1219,6 +1227,14 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         } {
             return Illegal;
         }
+    }
+    // Kratos `TechnoClass_CanFire` (`0x6FC339`, its refusal returns
+    // `0x6FCB7E` = ILLEGAL): the target's `Immune` block refuses a warhead
+    // listed in `AntiWarheads` / absent from `AcceptWarheads`
+    // (`TechnoStatus::OnCanFire`) and a Temporal / IsLocomotor warhead when
+    // the matching immunity is folded (`AttachEffect::OnCanFire`).
+    if facts.kratos && query.kratos_target_refuses_fire(facts.weapon_index) {
+        return Illegal;
     }
     // T22 (IonSensitive) asks `0x0053A130`, which is `XOR AL,AL; RET`.
     let warhead = weapon.warhead.unwrap_or_default();

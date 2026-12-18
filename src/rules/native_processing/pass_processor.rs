@@ -12,6 +12,7 @@ use crate::rules::ares_armor::ArmorCatalog;
 use crate::rules::ares_prerequisites::GenericPrerequisites;
 use crate::rules::armor::armor_index;
 use crate::rules::attach_effect::AttachEffectTypeCatalog;
+use crate::rules::kratos_attach_effect::KratosAeCatalog;
 use crate::rules::color_add::ColorAddSelectors;
 use crate::rules::color_add::ColorAddTable;
 use crate::rules::compatibility::RulesCompatibility;
@@ -75,6 +76,8 @@ pub struct RulesPassProcessor {
     pub(super) phobos_digital_display_types: Option<DigitalDisplayTypeCatalog>,
     /// Phobos `[AttachEffectTypes]` catalog; Process retains it per pass.
     pub(super) phobos_attach_effect_types: Option<AttachEffectTypeCatalog>,
+    /// Kratos AE definitions; any Rules section can define an AE type.
+    pub(super) kratos_attach_effect_types: Option<KratosAeCatalog>,
     pub(super) ares_global_controls: AresGlobalControls,
     /// Ares `[MouseCursors]` list (`rules::ares_mouse_cursor`); Process
     /// retains it, destructive reset rebuilds its defaults.
@@ -215,6 +218,7 @@ impl RulesPassProcessor {
             phobos_insignia_types: registry_state.phobos_insignia_types,
             phobos_digital_display_types: registry_state.phobos_digital_display_types,
             phobos_attach_effect_types: registry_state.phobos_attach_effect_types,
+            kratos_attach_effect_types: registry_state.kratos_attach_effect_types,
             ares_global_controls: registry_state.ares_global_controls,
             model_plan: registry_state.model_plan,
             ares_mouse_cursors: registry_state.ares_mouse_cursors,
@@ -540,6 +544,7 @@ impl RulesPassProcessor {
         self.allocate_shield_types(pass);
         self.allocate_digital_display_types(pass);
         self.allocate_attach_effect_types(pass);
+        self.allocate_kratos_attach_effect_types(pass);
         // Elevation and Wall contain no Type factories.
         self.allocate_audio_visual_references(pass, fixed_sounds);
         self.process_special_weapons(pass);
@@ -1359,6 +1364,7 @@ impl RulesPassProcessor {
                     phobos_insignia_types: self.phobos_insignia_types,
                     phobos_digital_display_types: self.phobos_digital_display_types,
                     phobos_attach_effect_types: self.phobos_attach_effect_types,
+                    kratos_attach_effect_types: self.kratos_attach_effect_types,
                     ares_global_controls: self.ares_global_controls,
                     model_plan: self.model_plan,
                     ares_mouse_cursors: self.ares_mouse_cursors,

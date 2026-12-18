@@ -711,13 +711,13 @@ pub(crate) fn apply_post_move_batch(
 // Per-entity pure movement classification
 // ---------------------------------------------------------------------------
 
-fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_file: bool) -> Decision {
+fn compute_one_mover(
+    view: &ParallelMoveView<'_>,
+    candidate: MoveCandidate,
+    in_file: bool,
+) -> Decision {
     let non_pure = |plan| {
-        if in_file {
-            MovePlan::Deferred
-        } else {
-            plan
-        }
+        if in_file { MovePlan::Deferred } else { plan }
     };
     let id = candidate.id;
     let Some((slot, entity)) = view.entry.entities.get_at_slot(candidate.slot, id) else {
@@ -758,7 +758,8 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
     // Both extensions freeze the same movement budget, including hull turns.
     if (view.entry.rules.kratos() || view.entry.rules.phobos())
         && entity_object_type(view.entry.interner, entity, view.entry.rules).is_some_and(|object| {
-            (view.entry.rules.kratos() && object.kratos_freeze().frozen())
+            (view.entry.rules.kratos()
+                && (object.kratos_freeze().frozen() || entity.kratos_ae_frozen()))
                 || view.entry.rules.fixed_vehicle_for(object)
         })
     {
@@ -902,17 +903,13 @@ fn unit_turn_complete_per_cell_is_noop(
     let Some(list) = view.entry.occupancy.get(at.0, at.1) else {
         return true;
     };
-    let mut others = list
-        .iter_layer(layer)
-        .filter(|occ| occ.entity_id != id);
+    let mut others = list.iter_layer(layer).filter(|occ| occ.entity_id != id);
     let Some(first) = others.next() else {
         return true;
     };
     let facts = view.entry.entities.mover_facts_at(slot);
-    let capability = super::bump_crush::CrushCapability::new(
-        facts.regular_crusher(),
-        facts.omni_crusher(),
-    );
+    let capability =
+        super::bump_crush::CrushCapability::new(facts.regular_crusher(), facts.omni_crusher());
     if !capability.can_crush_units() {
         return true;
     }
@@ -1460,7 +1457,10 @@ fn compute_track(
                     let Some(terrain) = view.entry.terrain else {
                         return MovePlan::Deferred;
                     };
-                    if terrain.native_fixed_cell_index(rx as i16, ry as i16).is_none() {
+                    if terrain
+                        .native_fixed_cell_index(rx as i16, ry as i16)
+                        .is_none()
+                    {
                         return MovePlan::Deferred;
                     }
                     let cells = NativeCellQuery::canonical(terrain);
@@ -2449,7 +2449,10 @@ fn compute_track_fresh_accept(
                     // Second-stage code 2 retries the exact same first cell with
                     // `force_single = true`, taking the 1-cell straight track.
                     if install_batched_path
-                        && matches!(entity.navigation.nav_com(), Some(NavTargetRef::Object { .. }))
+                        && matches!(
+                            entity.navigation.nav_com(),
+                            Some(NavTargetRef::Object { .. })
+                        )
                     {
                         return MovePlan::Deferred;
                     }
