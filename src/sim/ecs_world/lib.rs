@@ -71,6 +71,7 @@ pub mod sim {
     pub mod capture_manager_state;
     pub mod cell_kernel_math;
     pub mod cell_neighbors_state;
+    pub mod cell_rect_state;
     pub mod cloak_disguise_state;
     pub mod command;
     pub mod command_queue;
@@ -223,6 +224,7 @@ pub mod sim {
         pub mod locomotor;
         pub mod movement_bridge;
         pub mod nav_state;
+        pub mod navcom_state;
         pub mod position;
         pub mod rocket_movement;
         pub mod slope_state;
@@ -308,11 +310,7 @@ pub mod sim {
         pub mod phobos_state;
     }
 
-    pub mod vision {
-        pub mod fog_objects_state;
-        pub mod shroud_knowledge_state;
-        pub mod vision_state;
-    }
+    pub mod vision;
 
     pub mod aircraft {
         pub mod aircraft_state;

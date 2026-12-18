@@ -154,7 +154,18 @@ pub mod aircraft;
 pub mod house_eva; // HouseClass::Update EVA advice timers (funds nag, low power)
 pub mod power_system;
 pub mod superweapon;
-pub mod vision;
+pub use vera20k_sim_world::sim::vision;
+#[cfg(all(test, tests_sim_t_z))]
+#[path = "vision/cell_reveal_world_tests.rs"]
+mod vision_cell_reveal_world_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod vision_fixtures;
+#[cfg(all(test, tests_sim_t_z))]
+#[path = "vision/tracked_cells_tests.rs"]
+mod vision_tracked_cells_tests;
+#[cfg(all(test, tests_sim_t_z))]
+#[path = "vision/vision_world_tests.rs"]
+mod vision_world_tests;
 
 // --- Animation, building overlays, bridge state ---
 pub mod animation;

@@ -1438,6 +1438,7 @@ pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputSt
 #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
+    use crate::sim::vision_fixtures::FogStateFixtures;
     #[test]
     fn map_layout_sections_are_veraui_and_its_parts() {
         assert!(is_map_layout_section("VeraUI"));

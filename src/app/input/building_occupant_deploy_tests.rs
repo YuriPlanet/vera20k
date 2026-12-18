@@ -6,6 +6,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::command::CommandEnvelope;
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::{FrameEffects, TickLane};
 
 fn retail_occupant_runtime(seed: u64) -> Option<SimRuntime> {

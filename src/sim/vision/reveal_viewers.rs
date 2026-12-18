@@ -42,7 +42,7 @@ pub struct RevealViewers {
 
 impl RevealViewers {
     /// Start remembering the pass's `clients`, and answers from none.
-    pub(crate) fn begin(&mut self, clients: Arc<[InternedId]>) {
+    pub fn begin(&mut self, clients: Arc<[InternedId]>) {
         debug_assert!(self.pass_clients.is_none(), "one pass remembers at a time");
         self.forget();
         self.pass_clients = Some(clients);
@@ -51,7 +51,7 @@ impl RevealViewers {
 
     /// [`Self::begin`], also remembering the pass's [`VisionConfig`] for
     /// `houses_len` houses so cell arrivals skip scanning houses every time.
-    pub(crate) fn begin_with_config(
+    pub fn begin_with_config(
         &mut self,
         clients: Arc<[InternedId]>,
         houses_len: usize,
@@ -62,31 +62,31 @@ impl RevealViewers {
     }
 
     /// Stop remembering, and drop the client maps and the answers.
-    pub(crate) fn end(&mut self) {
+    pub fn end(&mut self) {
         self.forget();
         self.pass_clients = None;
         self.pass_config = None;
     }
 
     /// The client maps [`Self::begin`] remembered, while the pass runs.
-    pub(crate) fn pass_clients(&self) -> Option<Arc<[InternedId]>> {
+    pub fn pass_clients(&self) -> Option<Arc<[InternedId]>> {
         self.pass_clients.clone()
     }
 
     /// Borrow the client maps remembered for this pass without bumping the `Arc`.
     #[inline]
-    pub(crate) fn pass_clients_slice(&self) -> Option<&[InternedId]> {
+    pub fn pass_clients_slice(&self) -> Option<&[InternedId]> {
         self.pass_clients.as_deref()
     }
 
     /// Whether the object pass runs ([`Self::begin`] to [`Self::end`]).
-    pub(crate) fn in_pass(&self) -> bool {
+    pub fn in_pass(&self) -> bool {
         self.pass_clients.is_some()
     }
 
     /// The [`VisionConfig`] remembered for this pass, if `houses_len` matches.
     #[inline]
-    pub(crate) fn pass_config(&self, houses_len: usize) -> Option<&VisionConfig> {
+    pub fn pass_config(&self, houses_len: usize) -> Option<&VisionConfig> {
         self.pass_config
             .as_ref()
             .filter(|(len, _)| *len == houses_len)
@@ -94,13 +94,13 @@ impl RevealViewers {
     }
 
     /// Drop the answers: the ally graph changed.
-    pub(crate) fn forget(&mut self) {
+    pub fn forget(&mut self) {
         self.direct.clear();
         self.allied.clear();
     }
 
     /// [`super::direct_reveal_viewers`] of `owner` among `clients`.
-    pub(crate) fn direct(
+    pub fn direct(
         &mut self,
         alliances: &HouseAllianceMap,
         owner: InternedId,
@@ -127,7 +127,7 @@ impl RevealViewers {
     }
 
     /// [`super::allied_viewers`] of `owner` among `clients`.
-    pub(crate) fn allied(
+    pub fn allied(
         &mut self,
         alliances: &HouseAllianceMap,
         owner: InternedId,

@@ -484,6 +484,7 @@ mod tests {
     use crate::sim::arena_fixture::rival_arena;
     use crate::sim::components::DriveCoord;
     use crate::sim::vision::FogState;
+    use crate::sim::vision_fixtures::FogStateFixtures;
 
     fn setup(av: &str, wh: &str) -> (RuleSet, crate::sim::world::Simulation, u64, InternedId) {
         let ini = IniFile::from_str(&format!(

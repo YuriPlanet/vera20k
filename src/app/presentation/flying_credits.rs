@@ -192,6 +192,7 @@ impl FlyingCredits {
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
+    use crate::sim::vision_fixtures::FogStateFixtures;
 
     #[test]
     fn bounty_text_obeys_shroud_and_ages_once_per_composite() {

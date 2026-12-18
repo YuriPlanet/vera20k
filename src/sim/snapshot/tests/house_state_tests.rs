@@ -3,6 +3,7 @@
 //! difficulty and extra registered Houses.
 
 use super::*;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::flag_house_to_die;
 
 #[test]

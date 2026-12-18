@@ -2,6 +2,7 @@
 //! departure use the existing production commands and ordinary frame owner.
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
 use std::collections::BTreeMap;
 

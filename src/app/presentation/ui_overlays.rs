@@ -4265,6 +4265,7 @@ mod tests {
 
     use super::*;
     use crate::app::presentation::frame::PresentationFrame;
+    use crate::sim::vision_fixtures::FogStateFixtures;
 
     /// The drawn snapshot of `sim`, whose local player is its current house.
     fn frame_of(sim: &crate::sim::world::Simulation) -> PresentationFrame {
