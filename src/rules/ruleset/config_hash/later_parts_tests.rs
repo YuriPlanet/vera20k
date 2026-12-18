@@ -1,9 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::hash::Hash;
 
+use self::keys::ASKED_BEFORE_LATER_PARTS;
 use super::{DigestPart, LATER_PARTS, PartHasher};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
+
+#[path = "later_parts_keys.rs"]
+mod keys;
 
 fn fold_one(_: &RuleSet, hasher: &mut PartHasher<'_>) {
     1_u8.hash(hasher);
@@ -85,4 +90,146 @@ fn later_part_tags_are_unique_and_versioned() {
         );
         assert!(tags.insert(part.tag), "{}: two parts share a tag", part.tag);
     }
+}
+
+/// Keys an extension reader asks for that change only what the game shows or
+/// plays as sound, so no digest part folds them. Name a new such key here.
+const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[];
+
+/// One type of each family and the global sections the readers read, each
+/// with a placeholder entry (a section without entries is dropped), so each
+/// reader that does not wait on another key's value runs once.
+const PROBE_RULES: &str = "\
+[General]\nProbe=1\n[CombatDamage]\nProbe=1\n[AudioVisual]\nProbe=1\n[AI]\nProbe=1\n\
+[JumpjetControls]\nProbe=1\n[Sidebar]\nProbe=1\n[GlobalControls]\nProbe=1\n\
+[Colors]\nProbe=1\n[SpecialWeapons]\nProbe=1\n[Radiation]\nProbe=1\n[CrateRules]\nProbe=1\n\
+[ColorAdd]\nProbe=1\n[MultiplayerDialogSettings]\nProbe=1\n[WallModel]\nProbe=1\n\
+[ElevationModel]\nProbe=1\n[UISettings]\nProbe=1\n[Powerups]\nProbe=1\n\
+[SpecialFlags]\nProbe=1\n[MouseCursors]\nProbe=1\n[GenericPrerequisites]\nProbe=1\n\
+[Countries]\n0=ProbeCountry\n\
+[InfantryTypes]\n0=ProbeInfantry\n[VehicleTypes]\n0=ProbeVehicle\n\
+[AircraftTypes]\n0=ProbeAircraft\n[BuildingTypes]\n0=ProbeBuilding\n\
+[Warheads]\n0=ProbeWarhead\n[SuperWeaponTypes]\n0=ProbeSuperWeapon\n\
+[Animations]\n0=ProbeAnim\n[VoxelAnims]\n0=ProbeVoxelAnim\n[Particles]\n0=ProbeParticle\n\
+[ParticleSystems]\n0=ProbeParticleSystem\n[OverlayTypes]\n0=ProbeOverlay\n\
+[SmudgeTypes]\n0=ProbeSmudge\n[TerrainTypes]\n0=ProbeTerrain\n[Tiberiums]\n0=ProbeTiberium\n\
+[AttachEffectTypes]\n0=ProbeAttachEffect\n[ShieldTypes]\n0=ProbeShield\n\
+[DigitalDisplayTypes]\n0=ProbeDigitalDisplay\n[InsigniaTypes]\n0=ProbeInsignia\n\
+[RadiationTypes]\n0=ProbeRadiation\n\
+[ProbeCountry]\nProbe=1\n[ProbeInfantry]\nPrimary=ProbeWeapon\n\
+[ProbeVehicle]\nPrimary=ProbeWeapon\n[ProbeAircraft]\nPrimary=ProbeWeapon\n\
+[ProbeBuilding]\nPrimary=ProbeWeapon\n\
+[ProbeWeapon]\nProjectile=ProbeProjectile\nWarhead=ProbeWarhead\n\
+[ProbeProjectile]\nProbe=1\n[ProbeWarhead]\nProbe=1\n[ProbeSuperWeapon]\nProbe=1\n\
+[ProbeAnim]\nProbe=1\n[ProbeVoxelAnim]\nProbe=1\n[ProbeParticle]\nProbe=1\n\
+[ProbeParticleSystem]\nProbe=1\n\
+[ProbeOverlay]\nProbe=1\n[ProbeSmudge]\nProbe=1\n[ProbeTerrain]\nProbe=1\n\
+[ProbeTiberium]\nProbe=1\n[ProbeAttachEffect]\nProbe=1\n[ProbeShield]\nProbe=1\n\
+[ProbeDigitalDisplay]\nProbe=1\n[ProbeInsignia]\nProbe=1\n[ProbeRadiation]\nProbe=1\n";
+
+/// The ART sections of the probe's types.
+const PROBE_ART: &str = "\
+[ProbeInfantry]\nProbe=1\n[ProbeVehicle]\nProbe=1\n[ProbeAircraft]\nProbe=1\n\
+[ProbeBuilding]\nProbe=1\n[ProbeAnim]\nProbe=1\n[ProbeVoxelAnim]\nProbe=1\n\
+[ProbeTerrain]\nProbe=1\n[ProbeOverlay]\nProbe=1\n[ProbeSmudge]\nProbe=1\n";
+
+/// FNV-1a over each key and a line feed, in order: a digest a script can
+/// recompute.
+fn key_digest<'a>(keys: impl IntoIterator<Item = &'a str>) -> u64 {
+    keys.into_iter()
+        .flat_map(|key| key.bytes().chain([b'\n']))
+        .fold(0xcbf2_9ce4_8422_2325, |digest, byte| {
+            (digest ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+}
+
+/// A key an extension reader reads must reach the digest, or a build that
+/// reads it and one that does not could play the same rules apart. The keys
+/// the extension readers ask for while reading [`PROBE_RULES`] with every
+/// extension on, less those a later digest part or [`KEYS_OUTSIDE_THE_DIGEST`]
+/// names, are in each reader and section the keys of
+/// [`ASKED_BEFORE_LATER_PARTS`]: a new key read there fails until an entry
+/// names it.
+///
+/// It does not see a key whose reader runs only for a value of another key,
+/// for a type family or section the probe lacks, or outside an extension's
+/// reader scope; nor whether a part's fold really folds the keys it names.
+#[test]
+fn every_new_extension_key_is_named_by_a_digest_part() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::util::extension_setting::ExtensionSetting::On;
+
+    let art = IniFile::from_str(PROBE_ART);
+    let (_, asked) = crate::rules::ares_switch::record_asked(|| {
+        let processed = RulesLayerStack::new(IniFile::from_str(PROBE_RULES))
+            .with_ares_mix(true)
+            .with_phobos_setting(On)
+            .with_kratos_setting(On)
+            .with_npatch_setting(On)
+            .process_with_fixed_art(&art)
+            .unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        rules.install_art_data(ArtRegistry::from_ini(&art));
+    });
+    assert!(
+        asked
+            .iter()
+            .any(|(reader, _, key)| *reader == "phobos" && key == "AffectsNeutral"),
+        "the probe ran the Phobos warhead reader"
+    );
+    let named: BTreeSet<&str> = LATER_PARTS
+        .iter()
+        .flat_map(|part| part.keys.iter().copied())
+        .chain(KEYS_OUTSIDE_THE_DIGEST.iter().copied())
+        .collect();
+    let mut sections: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
+    for (reader, section, key) in &asked {
+        if !named.contains(key.as_str()) {
+            sections
+                .entry((*reader, section.as_str()))
+                .or_default()
+                .push(key.as_str());
+        }
+    }
+    let pinned: BTreeMap<(&str, &str), (usize, u64)> = ASKED_BEFORE_LATER_PARTS
+        .iter()
+        .map(|&(reader, section, count, digest)| ((reader, section), (count, digest)))
+        .collect();
+    let mut changed = String::new();
+    let mut table = String::new();
+    for (&(reader, section), keys) in &sections {
+        let now = (keys.len(), key_digest(keys.iter().copied()));
+        writeln!(
+            table,
+            "    (\"{reader}\", \"{section}\", {}, {:#018X}),",
+            now.0, now.1
+        )
+        .unwrap();
+        if pinned.get(&(reader, section)) != Some(&now) {
+            let before = pinned.get(&(reader, section)).map_or(0, |pin| pin.0);
+            writeln!(
+                changed,
+                "{reader} [{section}]: {} keys, {before} before; it asks for {}",
+                now.0,
+                keys.join(", ")
+            )
+            .unwrap();
+        }
+    }
+    for &(reader, section) in pinned.keys() {
+        if !sections.contains_key(&(reader, section)) {
+            writeln!(changed, "{reader} [{section}]: no keys now").unwrap();
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "an extension reader asks for keys no digest part names. If a new key changes \
+         what a match plays, append a DigestPart that folds it to LATER_PARTS in \
+         src/rules/ruleset/config_hash/later_parts.rs and name the key in its `keys`; \
+         if it only changes what the game shows or sounds like, name it in \
+         KEYS_OUTSIDE_THE_DIGEST in later_parts_tests.rs. If the probe or a reader \
+         changed what it asks for, replace ASKED_BEFORE_LATER_PARTS with the table \
+         below.\n{changed}\n{table}"
+    );
 }
