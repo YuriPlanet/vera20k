@@ -222,7 +222,12 @@ pub(crate) fn damage_at_waypoint(
     if sim.session.waypoint_is_valid(waypoint)
         && let Some(cell) = sim.session.waypoint_cell(waypoint)
     {
-        let mut drivers = BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow());
+        let mut drivers = BridgeDamageDrivers {
+            sim,
+            rules,
+            collapsed: false,
+            frame_effects: frame_effects.reborrow(),
+        };
         for _ in 0..4 {
             if drivers.apply_damage_to_cell(cell) {
                 break;
@@ -319,7 +324,12 @@ pub fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
         &scan,
         family,
     );
-    let mut host = BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow());
+    let mut host = BridgeDamageDrivers {
+        sim,
+        rules,
+        collapsed: false,
+        frame_effects: frame_effects.reborrow(),
+    };
     let fallback = if let Some((rx, ry, axis)) = seed_axis {
         run_hut_collapse_bounded(&mut host, family, axis, rx, ry);
         HutFallbackExecution::default()

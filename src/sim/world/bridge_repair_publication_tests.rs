@@ -1095,18 +1095,28 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
     // Hit 1 & 2: destroy west bridge end at (13, 16).
     let mut effects = FrameEffects::default();
     assert!(
-        !BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
-            .publication()
-            .damage_ordinary((13, 16), Family::Low)
-            .unwrap()
-            .returned
+        !BridgeDamageDrivers {
+            sim: &mut sim,
+            rules: &rules,
+            collapsed: false,
+            frame_effects: effects.reborrow(),
+        }
+        .publication()
+        .damage_ordinary((13, 16), Family::Low)
+        .unwrap()
+        .returned
     );
     assert!(
-        BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
-            .publication()
-            .damage_ordinary((13, 16), Family::Low)
-            .unwrap()
-            .returned
+        BridgeDamageDrivers {
+            sim: &mut sim,
+            rules: &rules,
+            collapsed: false,
+            frame_effects: effects.reborrow(),
+        }
+        .publication()
+        .damage_ordinary((13, 16), Family::Low)
+        .unwrap()
+        .returned
     );
     // Middle section (14..=19) is still attached to east bank: units survive, channel still blocked.
     assert!(sim.substrate.entities.is_alive(infantry));
@@ -1124,18 +1134,28 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
 
     // Hit 3 & 4: destroy east bridge end at (19, 16), detaching x=14..=18 from both banks.
     assert!(
-        !BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
-            .publication()
-            .damage_ordinary((19, 16), Family::Low)
-            .unwrap()
-            .returned
+        !BridgeDamageDrivers {
+            sim: &mut sim,
+            rules: &rules,
+            collapsed: false,
+            frame_effects: effects.reborrow(),
+        }
+        .publication()
+        .damage_ordinary((19, 16), Family::Low)
+        .unwrap()
+        .returned
     );
     assert!(
-        BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
-            .publication()
-            .damage_ordinary((19, 16), Family::Low)
-            .unwrap()
-            .returned
+        BridgeDamageDrivers {
+            sim: &mut sim,
+            rules: &rules,
+            collapsed: false,
+            frame_effects: effects.reborrow(),
+        }
+        .publication()
+        .damage_ordinary((19, 16), Family::Low)
+        .unwrap()
+        .returned
     );
 
     // The entire middle span (x=13..=19, y=15..=17) collapsed into open water.
@@ -1407,18 +1427,28 @@ fn collapse_detached_bridges_no_keeps_retail_floating_middle_and_alters_config_h
     let mut effects = FrameEffects::default();
     for x in [13, 19] {
         assert!(
-            !BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
-                .publication()
-                .damage_ordinary((x, 16), Family::Low)
-                .unwrap()
-                .returned
+            !BridgeDamageDrivers {
+                sim: &mut sim,
+                rules: &rules,
+                collapsed: false,
+                frame_effects: effects.reborrow(),
+            }
+            .publication()
+            .damage_ordinary((x, 16), Family::Low)
+            .unwrap()
+            .returned
         );
         assert!(
-            BridgeDamageDrivers::new(&mut sim, &rules, effects.reborrow())
-                .publication()
-                .damage_ordinary((x, 16), Family::Low)
-                .unwrap()
-                .returned
+            BridgeDamageDrivers {
+                sim: &mut sim,
+                rules: &rules,
+                collapsed: false,
+                frame_effects: effects.reborrow(),
+            }
+            .publication()
+            .damage_ordinary((x, 16), Family::Low)
+            .unwrap()
+            .returned
         );
     }
 

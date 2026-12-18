@@ -736,7 +736,13 @@ pub mod fixtures {
         lethal_warhead: i32,
         context: UninitContext<'_>,
     ) {
-        sim.record_the_kill_by_warhead(victim, source, callback, lethal_warhead, context);
+        let callback = match callback {
+            KillCallback::Terminal => KillCallback::Settled {
+                warhead: lethal_warhead,
+            },
+            other => other,
+        };
+        sim.record_the_kill(victim, source, callback, context);
     }
 
     /// Gives `owner` superweapon `instance` of type `id`.
@@ -1044,11 +1050,10 @@ mod tests {
                     .install_cloak(Some(Box::new(cloak)));
             }
             sim.session.set_binary_frame_for_test(frame);
-            sim.record_the_kill_by_warhead(
+            sim.record_the_kill(
                 tank,
                 KillSource::Techno(None),
-                KillCallback::Terminal,
-                -1,
+                KillCallback::Settled { warhead: -1 },
                 UninitContext::new(&rules),
             );
             sim.substrate.entities.remove(tank);

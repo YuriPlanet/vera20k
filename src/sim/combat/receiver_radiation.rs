@@ -268,8 +268,10 @@ fn apply_radiation_site_damage(
             &mut pings,
         );
         let navigation = run.finish();
-        let absorbed =
-            world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
+        let absorbed = crate::sim::world::damage_consequences::DamageConsequences::immediate(
+            death, pings, navigation,
+        )
+        .commit(world, rules, effects);
         let receipt = AreaDamageApply {
             bridge_state_changed: absorbed.bridge_state_changed,
             crit_active,

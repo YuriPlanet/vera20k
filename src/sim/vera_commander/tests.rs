@@ -4275,7 +4275,7 @@ fn map_wide_loss_reports_respect_sales_morphs_and_mind_control() {
             .memory = memory;
     };
 
-    // 1. Visible terminal kill via record_the_kill_by_warhead credits destroyed & destroyed_units,
+    // 1. Visible terminal kill via record_the_kill credits destroyed & destroyed_units,
     //    removes from memory.objects, updates advance progress_frame, and ignores duplicate calls.
     let tank1 = sim
         .spawn_object("MTNK", "Americans", 24, 20, 0, &rules)

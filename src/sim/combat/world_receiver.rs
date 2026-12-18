@@ -75,6 +75,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::particles::spawn::maintain_damage_smoke_after_receive;
 use crate::sim::particles::spawn::spawn_particle_in_system;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::passenger::remove_gunner;
@@ -806,7 +807,7 @@ impl<'a> ReceiverRun<'a> {
     }
 }
 
-/// For tests: [`commit_area_with_dispatch`]'s death effects.
+/// For tests: [`commit_area_with_dispatch_into`]'s death effects.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn commit_area(
     world: &mut Simulation,
@@ -831,9 +832,8 @@ pub(crate) enum AreaDamageResult {
     IronCurtain = 2,
 }
 
-/// Dispatch an area's receivers in order. Their pings go onto the caller's
-/// `pings` as each receiver raises them, the order the House dispatcher
-/// later reads; their other effects come back.
+/// For tests: [`commit_area_with_dispatch_into`] with its effects apart.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn commit_area_with_dispatch(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -855,8 +855,9 @@ pub(crate) fn commit_area_with_dispatch(
     (effects, result)
 }
 
-/// Dispatch area receivers directly into an existing `effects` accumulator,
-/// avoiding intermediate per-receiver and per-detonation effect buffers.
+/// Dispatch an area's receivers in order. Their pings go onto the caller's
+/// `pings` as each receiver raises them, the order the House dispatcher
+/// later reads; their other effects go straight into the caller's `effects`.
 pub(crate) fn commit_area_with_dispatch_into(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -912,8 +913,7 @@ pub(crate) fn commit_area_with_dispatch_into(
                     continue;
                 }
                 dispatched = true;
-                let (nested, _) =
-                    commit_terrain(world, run, event, false, rules, overlay_registry, pings);
+                let (nested, _) = commit_terrain(world, run, event, rules, overlay_registry, pings);
                 effects.append(nested);
             }
         }
@@ -1002,19 +1002,19 @@ pub(crate) fn commit_receiver(
             (death, damage)
         }
         combat_aoe::AreaDamageReceiver::Terrain(event) => {
-            commit_terrain(world, run, event, false, rules, overlay_registry, pings)
+            commit_terrain(world, run, event, rules, overlay_registry, pings)
         }
     }
 }
 
 /// Complete one TerrainClass receiver, including its nested C4 and removal.
-/// Direct bridge calls use ignore_defenses=true; ordinary area calls retain
-/// their damage kernel and perform the area-wide IC gate before entering here.
+/// Direct bridge calls set the event's `ignore_defenses`; ordinary area calls
+/// retain their damage kernel and perform the area-wide IC gate before entering
+/// here.
 pub(crate) fn commit_terrain(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     event: TerrainDamageEvent,
-    ignore_defenses: bool,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     pings: &mut Vec<UnderAttackEvent>,
@@ -1036,7 +1036,7 @@ pub(crate) fn commit_terrain(
         rules,
         &world.interner,
         world.session.no_damage(),
-        ignore_defenses,
+        event.ignore_defenses,
     );
     caller_damage.write(&mut world.voxel_type_damage, rules, packet);
     // Ares 3.0 TerrainClass_ReceiveDamage_ForestFire (1004F4E0, hook
@@ -2208,7 +2208,7 @@ fn commit_entity(
             target.seldom.ai_sell_repair.hit_by_enemy();
         }
 
-        if let Some((category, state)) = smoke_maintenance
+        if let Some(state) = smoke_maintenance
             && callbacks_enabled(&world.receiver_fixture)
             && (matches!(
                 state,
@@ -2226,12 +2226,23 @@ fn commit_entity(
                             .is_some()
                 }))
         {
-            world.apply_fatal_lifecycle_stage(
-                rules,
-                FatalLifecycleStage::MaintainDamageSmoke { state },
+            // Surviving Techno ReceiveDamage postlude, before Infantry scatter and
+            // synchronous retaliation.
+            maintain_damage_smoke_after_receive(
+                &mut world.substrate,
+                &world.interner,
+                &mut world.terrain_objects,
+                &mut world.scenario_rng,
+                &mut world.native_unique_ids,
+                &mut world.lifecycle_test_events,
+                &mut world.projectiles,
+                &world.effect_anims,
+                &world.map.resolved_terrain,
+                &world.map.shared_cell_dummy,
+                &mut world.alpha_shapes,
                 target_id,
-                category,
-                crate::sim::world::UninitContext::new(rules).with_effects(run.effects()),
+                state,
+                rules,
             );
         };
         if healing_only {

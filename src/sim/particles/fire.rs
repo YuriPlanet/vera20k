@@ -227,7 +227,7 @@ impl FireWorld for LiveFire<'_> {
                 );
             }
             CellObjectMember::Terrain(id) => {
-                sim.commit_direct_terrain_damage_receiver(
+                sim.commit_direct_damage_receiver(
                     rules,
                     self.0.registry(),
                     TerrainDamageEvent {
@@ -239,8 +239,8 @@ impl FireWorld for LiveFire<'_> {
                         distance_leptons: hit.distance,
                         warhead_ref: hit.warhead,
                         near_center_ic_isolation_eligible: false,
+                        ignore_defenses: false,
                     },
-                    false,
                     self.0.effects(),
                 );
             }

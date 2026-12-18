@@ -1923,7 +1923,7 @@ impl Simulation {
                     // The callee named a weapon the rules hold.
                     if let Some(weapon) = self.interner.weapon_type(weapon, rules) {
                         crate::sim::combat::admit_fired_bullet(
-                            self, rules, weapon, bullet_id, bullet,
+                            self, rules, weapon, bullet_id, bullet, false,
                         );
                     }
                 }

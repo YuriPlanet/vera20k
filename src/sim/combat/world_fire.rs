@@ -3,7 +3,7 @@
 //! `world_receiver`.
 
 use super::world_receiver::{
-    ReceiverRun, callbacks_enabled, commit_area_with_dispatch, commit_smudges, fog_enabled_in,
+    ReceiverRun, callbacks_enabled, commit_area_with_dispatch_into, commit_smudges, fog_enabled_in,
     sound_enabled_in,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -3610,7 +3610,7 @@ pub(super) fn emit_admitted_fire(
             )
             .and_then(|ask| super::fire_plan::fire_plan(world.decide(rules, ask)));
             match plan {
-                None => super::admit_techno_fired_bullet(world, rules, weapon, bullet_id, bullet)
+                None => super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet, true)
                     .then_some(weapon_id),
                 Some(plan) => {
                     planned = Some(super::fire_plan::launch_fire_plan(
@@ -4787,15 +4787,15 @@ impl FireCommitBoundary {
         } = self;
         let outer_explosion_effects = emit.effects.explosion_effects.split_off(explosion_start);
         let outer_anim_requests = emit.effects.smudge_spawn_requests.split_off(smudge_start);
-        let (inline_death, _) = commit_area_with_dispatch(
+        commit_area_with_dispatch_into(
             world,
             run,
             &emit.damage_events[damage_start..],
             rules,
             overlay_registry,
+            &mut emit.effects,
             under_attack_events,
         );
-        emit.effects.append(inline_death);
         emit.effects
             .explosion_effects
             .extend(outer_explosion_effects);

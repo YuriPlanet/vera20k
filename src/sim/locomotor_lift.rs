@@ -996,6 +996,7 @@ fn dropped_crush_damage(
                 distance_leptons: 0,
                 warhead_ref: warhead,
                 near_center_ic_isolation_eligible: false,
+                ignore_defenses: false,
             })
         }
     };

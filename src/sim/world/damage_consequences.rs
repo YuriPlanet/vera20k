@@ -52,7 +52,6 @@ pub(crate) struct DamageConsequences {
 
 #[derive(Default)]
 pub struct DamageCommitReceipt {
-    pub(crate) area_result: Option<crate::sim::combat::world_receiver::AreaDamageResult>,
     pub(super) structure_destroyed: bool,
     pub(crate) bridge_state_changed: bool,
 }
@@ -110,7 +109,11 @@ impl DamageConsequences {
         }
     }
 
-    pub(super) fn immediate(
+    /// A damage transaction outside a shot's own visit. The physical death
+    /// consequences already happened recursively in combat; the commit delivers
+    /// the same lifecycle, presentation and terrain outputs without leaving an
+    /// alternate zero-HP object registered for the next LogicClass visit.
+    pub(crate) fn immediate(
         mut effects: DeathEffects,
         under_attack_events: Vec<UnderAttackEvent>,
         terrain_navigation_changed_cells: Vec<(u16, u16)>,
@@ -162,6 +165,13 @@ impl DamageConsequences {
         }
     }
 
+    /// A visit that fires nothing: no consequences, but its commit still
+    /// delivers the overlay grid's pending navigation receipts and the smudge
+    /// grid's dirty cells, as [`Simulation::commit_fire_visit`]'s does.
+    pub(super) fn no_fire() -> Self {
+        Self::live_fire(DeathEffects::default(), Vec::new(), Vec::new(), Vec::new())
+    }
+
     /// Whether every step of [`Self::commit`] would find its input empty. The
     /// effects are listed whole, so a new one needs a decision here; those
     /// bound to `_` are records no delivery reads.
@@ -210,7 +220,7 @@ impl DamageConsequences {
             }
     }
 
-    pub(super) fn commit(
+    pub(crate) fn commit(
         self,
         world: &mut Simulation,
         rules: &RuleSet,
@@ -374,7 +384,6 @@ impl DamageConsequences {
             world.navigation_requests.bridge_changed();
         }
         DamageCommitReceipt {
-            area_result: None,
             structure_destroyed: effects.structure_destroyed,
             bridge_state_changed,
         }

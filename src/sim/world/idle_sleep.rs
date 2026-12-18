@@ -419,7 +419,8 @@ impl Simulation {
         // the sound prefix (`FootClass::AI`'s edge sounds) and the commit
         // that publishes pending overlay Recalcs and smudge dirt.
         effects.flush_sound(|| self.client_world(), rules);
-        let _ = self.commit_no_fire(rules, effects);
+        let _ = super::damage_consequences::DamageConsequences::no_fire()
+            .commit(self, rules, effects);
         SleepVisit::Counted
     }
 

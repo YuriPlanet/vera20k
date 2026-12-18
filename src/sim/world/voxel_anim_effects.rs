@@ -1226,12 +1226,12 @@ impl Simulation {
                                 warhead_ref,
                                 near_center_ic_isolation_eligible: false,
                                 damage_writeback: writeback,
+                                ignore_defenses: false,
                             };
-                            self.commit_direct_terrain_damage_receiver(
+                            self.commit_direct_damage_receiver(
                                 rules,
                                 Some(rules.overlay_registry()),
                                 event,
-                                false,
                                 effects,
                             )
                         }

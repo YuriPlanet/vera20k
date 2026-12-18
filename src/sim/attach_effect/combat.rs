@@ -614,13 +614,12 @@ impl Simulation {
             overlay_registry,
         );
         let navigation = run.finish();
-        self.absorb_noncombat_damage_effects(
-            rules,
+        crate::sim::world::damage_consequences::DamageConsequences::immediate(
             commit.effects,
             commit.under_attack_events,
             navigation,
-            effects,
         )
+        .commit(self, rules, effects)
         .bridge_state_changed
     }
 
