@@ -75,7 +75,7 @@ use super::{
 use crate::map::entities::EntityCategory;
 use crate::map::ext_module_pack::{RULES_PACK, UI_PACK};
 use crate::rules::ini_parser::{IniFile, IniSection};
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::{GameEntity, GameEntityRuntime};
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::Projectile;
 use crate::sim::runtime::SimRuntime;

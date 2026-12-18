@@ -50,13 +50,6 @@ pub use vera20k_sim_world::sim::tesla_charging_state::TeslaCharger;
 #[path = "tesla_charging_tests.rs"]
 mod tests;
 
-impl crate::sim::game_entity::GameEntity {
-    /// Whether this object is charging a coil ([`TeslaCharger::is_active`]).
-    pub fn tesla_charger_active(&self) -> bool {
-        self.seldom.tesla_charger.is_active()
-    }
-}
-
 /// The total charge layers `charge`'s retained chargers contribute for
 /// Phobos' AI latch: only a charger whose current secondary weapon has
 /// `ElectricAssault=yes` remains in the list, and its

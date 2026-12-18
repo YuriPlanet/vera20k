@@ -76,7 +76,6 @@ mod store;
 #[cfg(test)]
 pub(crate) use ai::ANIM_MIDDLE_MAX_HEIGHT;
 pub(crate) use bounce::bounce_landing_deck_z;
-pub(crate) use damage_fire::DamageFires;
 pub(crate) use damage_fire::update_building_damage_fire;
 pub(crate) use follow_ups::AnimFollowUp;
 pub(crate) use lifecycle::anim_absolute_coord;

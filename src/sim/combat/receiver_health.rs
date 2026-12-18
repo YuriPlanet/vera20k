@@ -732,4 +732,5 @@ pub(super) fn commit_receiver_health(
 /// Psychedelic arm starts it ([`Self::start`]) and `TechnoClass::AI_Update`
 /// counts it down ([`Self::count_down`]).
 ///
+#[cfg(test)]
 pub use vera20k_sim_world::sim::combat::BerserkState;

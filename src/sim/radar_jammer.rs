@@ -28,8 +28,6 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::world::Simulation;
 use crate::sim::world::entity_object_type;
 
-pub(crate) use vera20k_sim_world::sim::radar_jammer_state::RadarJamState;
-
 /// JammerClass::ScanInterval: Update scans when more than 29 frames passed.
 const SCAN_INTERVAL: i32 = 30;
 

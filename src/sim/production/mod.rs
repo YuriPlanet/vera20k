@@ -34,7 +34,6 @@ mod production_placement;
 mod production_queue;
 mod production_refinery;
 mod production_repair;
-pub(crate) use production_repair::{AiSellRepair, RepairByte};
 mod production_sell;
 pub(crate) mod production_spawn;
 mod production_tech;
@@ -145,7 +144,7 @@ pub(crate) use self::can_build::{RequirementStatus, requirements_met};
 pub use self::can_build::{buildable_by_player, owns_prerequisites, prerequisite_on_map};
 pub(crate) use self::can_build::{initialize_factory_primary, toggle_factory_primary};
 pub(crate) use self::factory_ai::{
-    AiPlacementTimer, detach_all as detach_building_factory, factory_ai, npatch_ai_limit_reached,
+    detach_all as detach_building_factory, factory_ai, npatch_ai_limit_reached,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use self::factory_lifecycle::complete_held_building_for_test;

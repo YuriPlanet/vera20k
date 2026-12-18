@@ -77,8 +77,6 @@ use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::sim_map_services::{map_cell_in_bounds, map_size_diamond};
 use crate::sim::world::sim_object_admission::construct_projectile;
 
-pub use vera20k_sim_world::sim::world::crash_state::CrashLatch;
-
 /// `0x007E9280`, the spread of the sideways spin rate.
 const SIDEWAYS_SPREAD: NativeF64Bits = NativeF64Bits::from_bits(0x3fc3_3333_3333_3333);
 /// `0x007E3860`, 0.1: the sideways rate's floor and the forwards rate's spread.

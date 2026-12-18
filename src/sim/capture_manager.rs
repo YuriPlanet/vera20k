@@ -143,21 +143,6 @@ const RING_ANIM_DRAW_FLAGS: u32 = 0x600;
 /// A building victim's ring ZAdjust (`anim+0x100 = -1024`, `0x00471F66`).
 pub(crate) const BUILDING_RING_Z_ADJUST: i32 = -1024;
 
-impl EntityStore {
-    pub(crate) fn capture_manager(&self, controller: u64) -> Option<&CaptureManagerState> {
-        self.get(controller)?.capture_manager()
-    }
-
-    pub(crate) fn update_capture_manager<T>(
-        &mut self,
-        controller: u64,
-        update: impl FnOnce(&mut CaptureManagerState) -> T,
-    ) -> Option<T> {
-        let actor = self.get_mut_if(controller, |actor| actor.capture_manager().is_some())?;
-        actor.capture_manager_mut().map(update)
-    }
-}
-
 /// One DrawLinks472160 node's live coordinates; presentation consumes these
 /// without a second FLH, selection or timer owner. Colors use `owner`'s House.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

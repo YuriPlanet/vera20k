@@ -905,7 +905,11 @@ impl Simulation {
         //   `0x0065DCE9`).
         if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(stable_id) {
             let type_id = self.interner.resolve(entity.type_ref());
-            entity.retain_aircraft_unlimbo_control(context.rules(), type_id);
+            crate::sim::game_entity::retain_aircraft_unlimbo_control(
+                entity,
+                context.rules(),
+                type_id,
+            );
             if entity.category() == EntityCategory::Aircraft
                 && let Some(object) = context.rules().object_in_category(
                     crate::rules::object_type::ObjectCategory::Aircraft,

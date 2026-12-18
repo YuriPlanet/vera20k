@@ -10,7 +10,7 @@ use super::{
     EntityCategory, EntitySlot, EntityStore, GameEntity, HotCore, HotMut, HotRow, HotStatus,
     InternedId,
 };
-use crate::sim::animation::Animation;
+use crate::sim::animation_state::Animation;
 use crate::sim::combat::Health;
 use crate::sim::combat::TarCom;
 use crate::sim::combat::rof::RearmTimer;
@@ -106,7 +106,7 @@ impl EntityStore {
     /// [`EntryMut::into_mut`], which is a hand-out as [`Self::get_mut`] makes
     /// one; an entity only read stays out of the touch logs. For walks that
     /// write only the visited entity's own fields.
-    pub(in crate::sim) fn for_each_entry_mut(
+    pub fn for_each_entry_mut(
         &mut self,
         keep: impl Fn(EntityCategory) -> bool,
         mut visit: impl FnMut(EntryMut<'_>),
@@ -136,14 +136,14 @@ impl EntityStore {
     /// highest down, that holds no borrow of the store between steps
     /// ([`DescendingIds::next`]): for sweeps whose visits mutate the world,
     /// without a copy of every id.
-    pub(crate) fn descending_ids(keep: fn(EntityCategory) -> bool) -> DescendingIds {
+    pub fn descending_ids(keep: fn(EntityCategory) -> bool) -> DescendingIds {
         DescendingIds { below: None, keep }
     }
 
     /// The ids of the stored entities `keep` selects, in ascending stable_id
     /// order. `keep` runs on worker threads ([`crate::sim::parallel`]), so it
     /// only reads.
-    pub(crate) fn par_select(&self, keep: impl Fn(u64, &GameEntity) -> bool + Sync) -> Vec<u64> {
+    pub fn par_select(&self, keep: impl Fn(u64, &GameEntity) -> bool + Sync) -> Vec<u64> {
         self.par_filter_map(|id, entity| keep(id, entity).then_some(id))
     }
 
@@ -231,7 +231,7 @@ impl EntityStore {
 
     /// The entities whose category matches `keep`, in stable_id order, chosen
     /// from the dense category column without loading other records.
-    pub(crate) fn values_filtered(
+    pub fn values_filtered(
         &self,
         mut keep: impl FnMut(EntityCategory) -> bool,
     ) -> impl DoubleEndedIterator<Item = &GameEntity> {
@@ -249,7 +249,7 @@ impl EntityStore {
     /// chosen from the id and owner columns without loading the others.
     /// Debug builds check each owner against its entity (the live-read
     /// check).
-    pub(crate) fn values_of_owners(
+    pub fn values_of_owners(
         &self,
         mut keep: impl FnMut(u64, InternedId) -> bool,
     ) -> impl Iterator<Item = &GameEntity> {
@@ -272,7 +272,7 @@ impl EntityStore {
     }
 
     /// Iterate all entities mutably in stable_id order.
-    pub(in crate::sim) fn values_mut(&mut self) -> impl Iterator<Item = &mut GameEntity> {
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut GameEntity> {
         self.touched.note_all();
         self.blocker_changes.invalidate_all();
         self.looks.note_all();
@@ -336,31 +336,31 @@ impl EntityStore {
 /// One stored entity of an [`EntityStore::for_each_entry_mut`] walk. It holds
 /// the store, so the visit can neither add nor remove an entity: the slot
 /// stays filled for as long as the entry lives.
-pub(in crate::sim) struct EntryMut<'a> {
+pub struct EntryMut<'a> {
     store: &'a mut EntityStore,
     slot: usize,
 }
 
 impl<'a> EntryMut<'a> {
     #[inline]
-    pub(in crate::sim) fn has_animation(&self) -> bool {
+    pub fn has_animation(&self) -> bool {
         self.store.cols.hot.animation(self.slot).is_some()
     }
 
     /// The two fields a completed sprite sequence can change together.
-    pub(in crate::sim) fn into_sprite_mut(self) -> (&'a mut Animation, &'a mut FacingClass) {
+    pub fn into_sprite_mut(self) -> (&'a mut Animation, &'a mut FacingClass) {
         let id = self.id();
         self.store.note_hand_out_without_expiry(id, self.slot);
         self.store.cols.rest.wake(self.slot);
         self.store.cols.hot.sprite_mut(self.slot)
     }
 
-    pub(in crate::sim) fn id(&self) -> u64 {
+    pub fn id(&self) -> u64 {
         self.store.cols.slots.ids()[self.slot]
     }
 
     /// Read the entity without handing it out.
-    pub(in crate::sim) fn get(&self) -> &GameEntity {
+    pub fn get(&self) -> &GameEntity {
         self.store.cols.entities[self.slot]
             .as_ref()
             .expect("the walk visits filled slots only")
@@ -368,7 +368,7 @@ impl<'a> EntryMut<'a> {
 
     /// Hand the entity out for writing, as [`EntityStore::get_mut`] does:
     /// noted in the touch logs and woken first.
-    pub(in crate::sim) fn into_mut(self) -> &'a mut GameEntity {
+    pub fn into_mut(self) -> &'a mut GameEntity {
         let id = self.id();
         let store = self.store;
         store.prepare_actor_edit(id, self.slot);
@@ -396,7 +396,7 @@ impl<'a> EntryMut<'a> {
 /// at its start would, in the same order, less those removed before their
 /// turn.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct DescendingIds {
+pub struct DescendingIds {
     /// The last id given; `None` before the first step.
     below: Option<u64>,
     keep: fn(EntityCategory) -> bool,
@@ -404,7 +404,7 @@ pub(crate) struct DescendingIds {
 
 impl DescendingIds {
     /// The next stored id down whose category the walk keeps.
-    pub(crate) fn next(&mut self, store: &EntityStore) -> Option<u64> {
+    pub fn next(&mut self, store: &EntityStore) -> Option<u64> {
         store.check_attached();
         let cols = &store.cols;
         let end = self.below.map_or(cols.slots.ids().len(), |below| {
@@ -422,19 +422,19 @@ impl DescendingIds {
 impl<'a> EntryMut<'a> {
     /// Read the entry's packed [`HotStatus`] without handing the entity out.
     #[inline]
-    pub(in crate::sim) fn status(&self) -> HotStatus {
+    pub fn status(&self) -> HotStatus {
         self.store.cols.hot.status(self.slot)
     }
 
     /// Read the entry's dense [`Health`] without handing the entity out.
     #[inline]
-    pub(in crate::sim) fn health(&self) -> Health {
+    pub fn health(&self) -> Health {
         self.store.cols.hot.health(self.slot)
     }
 
     /// Hand out the entry's cold entity alongside its [`HotMut`] view.
     #[inline]
-    pub(in crate::sim) fn into_hot_mut(self) -> (&'a mut GameEntity, HotMut<'a>) {
+    pub fn into_hot_mut(self) -> (&'a mut GameEntity, HotMut<'a>) {
         let id = self.id();
         let store = self.store;
         store.prepare_actor_edit(id, self.slot);

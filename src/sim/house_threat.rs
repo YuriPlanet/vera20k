@@ -21,8 +21,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_grid;
 
-pub(crate) use vera20k_sim_world::sim::house_threat_state::SpatialThreat;
-
 // One coarse cell covers four map cells; retain the native one-cell border.
 // Large maps use the same kernel with a larger map-selected plane.
 pub(crate) const THREAT_GRID_SIDE: i32 = 130;

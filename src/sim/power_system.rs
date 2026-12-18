@@ -21,8 +21,6 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 
-pub(crate) use vera20k_sim_world::sim::power_system_state::PowerHealthSample;
-
 /// Per-House power totals retained until native House+5778 is invalidated.
 /// Original gamemd.exe exposes these same retained
 /// values through its IHouse interface, rather than reassessing on a query.

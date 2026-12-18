@@ -1,4 +1,5 @@
 use super::*;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::world::Simulation;
 
 /// An all-berserk selection's left release follows the best object's

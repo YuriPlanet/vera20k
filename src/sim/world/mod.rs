@@ -109,11 +109,14 @@ pub use vera20k_sim_world::sim::world::TriggerSoundTarget;
 mod unit_follows_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod unit_unlimbo_tests;
-pub(crate) use sinking::{LivingSinkTrigger, SinkingState, begin_ice_sinking};
+pub(crate) use sinking::{LivingSinkTrigger, begin_ice_sinking};
+#[cfg(test)]
+pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresPrismForwarding;
+#[cfg(test)]
+pub(crate) use vera20k_sim_world::sim::world::sinking_state::SinkingState;
 pub mod edge_cell;
 mod gap_generator;
 pub(crate) use gap_generator::GapGeneratorRuntime;
-pub(crate) use gap_generator::LastOperational;
 mod house_base;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod house_cheer_tests;
@@ -160,9 +163,6 @@ mod object_sound;
 pub use object_sound::{ambient_sound_owner, object_sound_object};
 mod turret_rotate_sound;
 pub(crate) use move_sound::{MoveSoundPlan, MoveSoundState, PostMovePlan};
-pub(crate) use playfield_membership::PlayfieldMembership;
-pub(crate) use selection_voice::DeployVoiceSuppression;
-pub(crate) use turret_rotate_sound::TurretRotateLatch;
 pub use turret_rotate_sound::turret_rotate_sound_techno;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod main_sound_identity_tests;
@@ -174,7 +174,6 @@ mod playfield_membership;
 mod rally_cell_input;
 mod rocket_flight;
 pub use frame_error::FrameAdvanceError;
-pub(crate) use world_orders::CapturedInfantryType;
 pub use world_orders::EngineerBuildingAction;
 pub use world_orders::HealArmKeys;
 pub use world_orders::InfiltrateAction;
@@ -196,13 +195,10 @@ mod trigger_camera_tests;
 mod trigger_explosion;
 mod trigger_strikes;
 pub(crate) use shroud_refresh::{HumanPlayerClients, ParanoidMaps};
-pub(crate) use techno_ai::AresPrismForwarding;
 pub use techno_ai::ObjectAiCtx;
 pub use techno_ai::PassiveScan;
-pub(crate) use techno_ai::PatrolPost;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use techno_ai::PendingBuildingFire;
-pub(crate) use techno_ai::PrismSupport;
 pub(crate) use techno_ai::direct_greatest_threat;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use techno_ai::dispatch_foot_mission;
@@ -300,7 +296,6 @@ pub use test_hooks::{
 };
 #[cfg(all(test, any(tests_sim_world_t_z, tests_sim_trigger)))]
 pub(in crate::sim) mod voxel_meteor_tests;
-pub(crate) use crash::CrashLatch;
 pub(crate) use display_registry::entity_layer;
 pub use lifecycle::LifecycleOutput;
 pub(crate) use lifecycle::object_get_coords_cell;
@@ -319,8 +314,7 @@ pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
 pub(crate) use vera20k_sim_order::sim::logic_vector::LogicVector;
 pub use world_map::WorldMap;
-pub(in crate::sim) use world_spawn::TypeProjectionWrite;
-pub(crate) use world_spawn::{CrushableFacts, MoverFacts};
+pub(crate) use world_spawn::MoverFacts;
 pub use world_spawn::TypeFacts;
 pub use world_spawn::{GeneratedTechnoInitError, GeneratedTechnoInitTable};
 

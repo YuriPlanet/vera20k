@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::sim::entity_store::HotRow;
-use crate::sim::world::world_spawn::SpawnIdentity;
+use crate::sim::world::world_spawn_state::SpawnIdentity;
 
 /// One input for map placement, runtime creation and synthetic actors.
 /// Only the spawn owner can supply an identity outside fixture builds.
-pub(in crate::sim) struct ActorInit {
+pub struct ActorInit {
     pub identity: SpawnIdentity,
     pub cell: (u16, u16),
     pub z: u8,
@@ -22,7 +22,7 @@ pub(in crate::sim) struct ActorInit {
 }
 
 impl GameEntity {
-    pub(in crate::sim) fn construct(init: ActorInit) -> (Self, HotRow) {
+    pub fn construct(init: ActorInit) -> (Self, HotRow) {
         let ActorInit {
             identity,
             cell: (rx, ry),
@@ -47,7 +47,7 @@ impl GameEntity {
             owner,
             type_ref,
             category,
-            veterancy: crate::sim::combat::veterancy::Veterancy::new(veterancy),
+            veterancy: crate::sim::combat::veterancy_state::Veterancy::new(veterancy),
             is_voxel,
             locomotor: None,
             navigation: NavigationState::at_frame(construction_frame),
@@ -64,10 +64,10 @@ impl GameEntity {
             building_art: Default::default(),
             unit_delivery_no_base: false,
             stealth_ability: StealthAbility::default(),
-            crash: crate::sim::world::CrashLatch::default(),
+            crash: crate::sim::world::crash_state::CrashLatch::default(),
             bunker: Default::default(),
             infantry: (category == EntityCategory::Infantry)
-                .then(crate::sim::infantry::InfantryRuntime::new),
+                .then(crate::sim::infantry_state::InfantryRuntime::new),
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             drain: Sparse::default(),
             module_modifiers: None,
@@ -101,12 +101,13 @@ impl GameEntity {
                 unit_follower: None,
                 is_unit_follower: false,
                 initial_owner: owner,
-                type_facts: crate::sim::world::TypeFacts::new(category),
+                type_facts: crate::sim::world::construction_state::TypeFacts::new(category),
                 crate_multipliers: Sparse::default(),
-                sight: crate::sim::vision::SightFacts::new(vision_range),
-                sight_refresh_timers: crate::sim::vision::SightRefreshTimers::at_construction(
-                    construction_frame,
-                ),
+                sight: crate::sim::vision::shroud_knowledge_state::SightFacts::new(vision_range),
+                sight_refresh_timers:
+                    crate::sim::vision::shroud_knowledge_state::SightRefreshTimers::at_construction(
+                        construction_frame,
+                    ),
                 wire_selection: Default::default(),
                 mission_only: Default::default(),
                 on_carryall: Default::default(),
@@ -143,11 +144,12 @@ impl GameEntity {
                 ),
                 // Infantry get sub-cell 2 (first distinct position) at spawn so
                 // they don't all pile up at cell center when multiple are created.
-                sub_cell: crate::sim::movement::foot_mark::InfantrySpot::new(sub_cell),
+                sub_cell: crate::sim::movement::state::InfantrySpot::new(sub_cell),
                 crushable_facts: Default::default(),
                 native_crush_immunity: Default::default(),
                 display_type_override: Default::default(),
-                capture_infantry_type_index: crate::sim::world::CapturedInfantryType::constructed(),
+                capture_infantry_type_index:
+                    crate::sim::world::world_orders_state::CapturedInfantryType::constructed(),
                 idle_wander: Default::default(),
                 nominal_survivor: false,
                 deploy_attachment: Default::default(),

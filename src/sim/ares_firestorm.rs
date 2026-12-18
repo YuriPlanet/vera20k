@@ -78,8 +78,6 @@ use crate::sim::world::rebuild_dynamic_navigation_full;
 use crate::sim::world::{CallFollowUp, Teardown};
 use crate::sim::world::{FrameEffects, Simulation};
 
-pub(crate) use vera20k_sim_world::sim::ares_firestorm_state::FirestormWallFrame;
-
 /// Building+0x584 (Special) holds the powered anim, Building+0x588
 /// (SpecialTwo) the flicker.
 const ACTIVE_ANIM_SLOT: u8 = 10;
@@ -144,7 +142,7 @@ fn is_firewall_type(object: &ObjectType) -> bool {
 /// `BuildingClass::GetCurrentFrame @ 0x0043EF90` (after its LaserFence one):
 /// a building not on Construction (Get_Mission, vt+0x184) draws the frame
 /// `BuildingExt::GetImageFrameIndex @ 10011DB0` answers, a `Firestorm.Wall`
-/// section its [`FirestormWallFrame`] and an `IsTrench` trench 0 whatever
+/// section its [`FirestormWallFrame`](vera20k_sim_world::sim::ares_firestorm_state::FirestormWallFrame) and an `IsTrench` trench 0 whatever
 /// its health or occupants; anything else (-1) takes the ordinary frames
 /// (`0x0043EFC6`).
 pub(crate) fn ares_static_image_frame(
@@ -162,7 +160,7 @@ pub(crate) fn ares_static_image_frame(
     }
 }
 
-/// Every [`FirestormWallFrame`] a section of `object` can show: its four
+/// Every [`FirestormWallFrame`](vera20k_sim_world::sim::ares_firestorm_state::FirestormWallFrame) a section of `object` can show: its four
 /// connections unpowered, then the same powered. `None` for a type that is
 /// not a `Firestorm.Wall`.
 pub(crate) fn firewall_body_frames(object: &ObjectType) -> Option<impl Iterator<Item = u16>> {

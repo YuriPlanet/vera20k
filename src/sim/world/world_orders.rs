@@ -43,8 +43,6 @@ use crate::sim::world::world_commands::local_grant_source;
 use crate::sim::world::world_spawn::construction_yard_redeploy_core_gate;
 use crate::sim::world::world_spawn::entity_object_type;
 
-pub(crate) use vera20k_sim_world::sim::world::world_orders_state::CapturedInfantryType;
-
 /// Read-only control queries over the current session and House slots.
 /// The admitted seat authorizes orders. Native represented-viewer queries
 /// continue to use the original House flags and PlayerPtr. The borrowed

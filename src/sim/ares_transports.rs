@@ -27,8 +27,6 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, UninitContext};
 
-pub(crate) use vera20k_sim_world::sim::ares_transports_state::InitialPayloadState;
-
 impl Simulation {
     /// `TechnoExt::ExtData::CreateInitialPayload @ 10043C10`, once per object:
     /// - the free slots are a `CanBeOccupied=` building's MaxNumberOccupants

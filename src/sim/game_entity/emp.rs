@@ -3,7 +3,6 @@
 //! Installed Bullet46920B ->100536E0/10062320 and AI6FAF0D ->10053DF0.
 //! Evidence/transport bounds: tools/rules_oracle/ares_emp.{py,json,meta.json};
 //! full chain ownership and residuals: docs/en/ares-emp.md.
-use super::GameEntity;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::AnimStore;
@@ -44,100 +43,11 @@ pub(crate) use receiver::ares_cell_spread_technos;
 pub(crate) use receiver::copy_ares_emp_to_undeployed;
 pub(crate) use receiver::finish_ares_emp_recovery;
 pub(crate) use receiver::update_ares_emp_operability;
-use std::hash::{Hash, Hasher};
-
-use vera20k_sim_world::sim::game_entity::emp_state::DEFAULT_EMP_STATE;
-pub(super) use vera20k_sim_world::sim::game_entity::emp_state::EmpState;
-
-impl GameEntity {
-    /// Techno+504, the signed EMP counter (positive while under EMP).
-    pub fn emp_remaining(&self) -> i32 {
-        self.attachments().emp.remaining()
-    }
-    /// vt+0x37C IsUnderEMP: Techno `0x0070EFD0` reads `+0x504 > 0`, and the
-    /// Unit override `0x00746C90` also answers yes while the Unit's death
-    /// counter (`+0x6D8`) runs.
-    pub fn is_under_emp(
-        &self,
-        unit_death_counter: crate::sim::animation::UnitDeathCounter,
-    ) -> bool {
-        Self::under_emp(
-            self.attachments().emp.remaining(),
-            (self.category() == crate::map::entities::EntityCategory::Unit)
-                .then_some(unit_death_counter.get()),
-        )
-    }
-    /// Firestorm 2.0 `Is_Immobilized` (vt+0x2A4), the ancestor of vt+0x37C:
-    /// the Infantry override `0x004D5B10` answers yes while the web timer
-    /// (`+0x370`) runs, else the Techno body `0x006321A0` (EMP). Only the
-    /// Firestorm consumers read it: Can_Fire, Can_Player_Move/Fire, the
-    /// deploy admissions, Walk's step, recloaking and the lead-object ranker.
-    pub fn is_immobilized(
-        &self,
-        frame: i32,
-        unit_death_counter: crate::sim::animation::UnitDeathCounter,
-    ) -> bool {
-        self.is_under_emp(unit_death_counter) || self.is_webbed(frame)
-    }
-    /// [`Self::is_under_emp`] from the raw counters: `+0x504` and, for a
-    /// Unit, `+0x6D8`.
-    pub(crate) fn under_emp(emp_remaining: i32, unit_death_counter: Option<i32>) -> bool {
-        emp_remaining > 0 || unit_death_counter.is_some_and(|counter| counter != -1)
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_emp_remaining_for_test(&mut self, remaining: i32) {
-        if self.attachments().emp.remaining() != remaining {
-            self.attachments_mut().emp.run_for(remaining);
-        }
-    }
-    pub(crate) fn emp_sparkle(&self) -> Option<u64> {
-        self.attachments().emp.sparkle()
-    }
-    /// UpdateSparkle10062FE0 holds its new sparkle, through
-    /// [`EntityStore::hold_emp_sparkle`](crate::sim::entity_store::EntityStore::hold_emp_sparkle).
-    pub(in crate::sim) fn hold_emp_sparkle(
-        &mut self,
-        anim: u64,
-        _: crate::sim::entity_store::AnimHolderAuthority,
-    ) {
-        self.attachments_mut().emp.hold_sparkle(anim);
-    }
-    pub(crate) fn emp_anim_pointer_expired(&mut self, expired: u64) {
-        if self.attachments().emp.sparkle() == Some(expired) {
-            self.attachments_mut().emp.clear_sparkle();
-        }
-    }
-    /// Ares TechnoExt+14 EMPLastMission, which EnableEMPEffect2 (10062980,
-    /// `sim::powered_by`) also writes and DisableEMPEffect2 reads.
-    pub(crate) fn emp_last_mission(&self) -> i32 {
-        self.attachments().emp.last_mission()
-    }
-    /// EnableEMPEffect2 saves the mission DisableEMPEffect2 restores.
-    pub(crate) fn remember_emp_last_mission(&mut self, raw: i32) {
-        if self.attachments().emp.last_mission() != raw {
-            self.attachments_mut().emp.save_last_mission(raw);
-        }
-    }
-    /// Installed IsDeactivationAdvisable10062D60, shared by the EMP and
-    /// PoweredBy (`sim::powered_by`) deactivations.
-    pub(crate) fn ares_deactivation_advisable(
-        &self,
-        mission: crate::sim::mission::MissionCom,
-    ) -> bool {
-        receiver::advisable(mission)
-    }
-    pub(crate) fn hash_emp_state<H: Hasher>(&self, hasher: &mut H) {
-        if self.attachments().emp.is_stored() && *self.attachments().emp != DEFAULT_EMP_STATE {
-            b"techno-emp-v1".hash(hasher);
-            self.attachments().emp.hash(hasher);
-        }
-    }
-}
 
 mod receiver {
     use super::*;
     use crate::map::entities::EntityCategory;
-    use crate::rules::{object_type::ObjectType, ruleset::RuleSet, warhead_type::WarheadType};
+    use crate::rules::{ruleset::RuleSet, warhead_type::WarheadType};
     use crate::sim::ext_modules::modifiers::Immunity;
     use crate::sim::{
         anim_class::AnimWorldCoord,
@@ -146,6 +56,7 @@ mod receiver {
         world::{FrameEffects, Simulation},
     };
     use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits};
+    use vera20k_sim_world::sim::game_entity::emp_state::advisable;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum EmpDelivery {
@@ -168,61 +79,6 @@ mod receiver {
                 NativeF64Bits::ONE
             }),
         ))
-    }
-    pub(super) fn advisable(mission: crate::sim::mission::MissionCom) -> bool {
-        // Installed10062D60 calls vt184: original5B3040 returns current+AC,
-        // or queued+B4 when current is NONE. LastMission separately saves rawAC.
-        !matches!(
-            mission.effective().known(),
-            Some(MissionType::Unload | MissionType::Selling | MissionType::Construction)
-        )
-    }
-    impl GameEntity {
-        /// isEMPImmune10062D90's type and rank terms: the type's
-        /// `ImmuneToEMP=`, else IsTypeEMPProne's default, or the rank's
-        /// `EMPIMMUNE`. A type without EMP rules is immune.
-        pub(crate) fn ares_emp_immune(&self, object: &ObjectType, rules: &RuleSet) -> bool {
-            let Some(kind) = object.emp_rules() else {
-                return true;
-            };
-            let default_immune = match self.category() {
-                EntityCategory::Infantry => !object.cyborg,
-                // IsTypeEMPProne: every other Foot type is prone unless Organic.
-                EntityCategory::Unit | EntityCategory::Aircraft => object.organic,
-                EntityCategory::Structure => !building_emp_prone(object, rules),
-            };
-            kind.immune().unwrap_or(default_immune)
-                || object
-                    .promotion_abilities()
-                    .is_some_and(|abilities| abilities.emp_immune(self.veterancy.rank()))
-        }
-    }
-    /// IsTypeEMPProne for a BuildingType, inlined in isEMPImmune10062D90
-    /// (10062DC0..10062E32): an InvisibleInGame (+0x1701) type never is; a
-    /// Powered (+0x1573) type with a positive drain (+0xEE4) is, and so is a
-    /// Radar (+0x16A4) type, one whose SuperWeapon (+0x16F0) or SuperWeapon2
-    /// (+0x16F4) index is not negative, an UndeploysInto (+0x408), PowersUnit
-    /// (+0x40C), Sensors (+0xC9D), LaserFencePost (+0x16BE) or GapGenerator
-    /// (+0xCD1) one. Each kind's effect is its existing owner's: the shared
-    /// Deactivate/Reactivate (factory queues, Ares1004CCB0/1004CDC0), the
-    /// operational edge4549B0 (gap, PowersUnit, sensors, Prism network,
-    /// captives) and Is_Operational4555D0 (clones, fire), the House tech and
-    /// Super passes, and Mission_Selling's hook44A04C for an undeployer.
-    fn building_emp_prone(object: &crate::rules::object_type::ObjectType, rules: &RuleSet) -> bool {
-        let super_weapon = |name: Option<&str>| {
-            name.and_then(|name| rules.super_weapon_index(name))
-                .is_some()
-        };
-        !object.invisible_in_game
-            && ((object.powered && object.power_drain() > 0)
-                || object.radar
-                || super_weapon(object.super_weapon.as_deref())
-                || super_weapon(object.super_weapon2.as_deref())
-                || object.undeploys_into.is_some()
-                || object.powers_unit.is_some()
-                || object.sensors
-                || object.laser_fence_post
-                || object.gap_generator)
     }
     /// Installed10035C26..10035D74 ring/row cursor. The first ring differs
     /// from gamemd's static AreaDamage table, and this cursor extends to256.
@@ -588,7 +444,7 @@ mod receiver {
             }
             let delta = duration_delta(settings.duration(), kind.modifier());
             let threshold = kind.threshold();
-            let old = victim.attachments().emp.remaining();
+            let old = victim.attachments().emp().remaining();
             let remaining = capped_duration(old, delta, settings.cap());
             //10062625 first activation may select Type/General fallback;
             //1006256D refresh only supplies the explicit WH pointer. Preserve
@@ -610,7 +466,7 @@ mod receiver {
                     .get_mut(target)
                     .expect("live EMP target")
                     .attachments_mut()
-                    .emp
+                    .emp_mut()
                     .run_for(remaining);
             }
             if old > 0 && remaining == 0 {
@@ -761,7 +617,7 @@ mod receiver {
             return false;
         };
         // Signed compare of the wrapped absolute value, as native.
-        if threshold == 0 || threshold.wrapping_abs() >= entity.attachments().emp.remaining() {
+        if threshold == 0 || threshold.wrapping_abs() >= entity.attachments().emp().remaining() {
             return false;
         }
         threshold > 0
@@ -838,7 +694,7 @@ mod receiver {
             if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(target) {
                 entity
                     .attachments_mut()
-                    .emp
+                    .emp_mut()
                     .save_last_mission(mission.current().raw());
             }
             // After LastMission (TechnoExt+14): a Temporal warper lets go, a Magnetron
@@ -1393,11 +1249,11 @@ mod receiver {
             let Some((entity, hot)) = self.substrate.entities.hot_slot_mut(target) else {
                 return;
             };
-            if entity.attachments().emp.remaining() == 0 {
+            if entity.attachments().emp().remaining() == 0 {
                 return;
             }
-            let remaining = entity.attachments().emp.remaining().wrapping_sub(1);
-            entity.attachments_mut().emp.run_for(remaining);
+            let remaining = entity.attachments().emp().remaining().wrapping_sub(1);
+            entity.attachments_mut().emp_mut().run_for(remaining);
             let mission = hot.mission();
             let delayed = !hot.status().is_offline() && advisable(mission);
             if remaining == 0 {
@@ -1434,7 +1290,7 @@ mod receiver {
                 // Building Focus save/restore belong to10062B40, not this tail.
                 entity
                     .attachments_mut()
-                    .emp
+                    .emp_mut()
                     .save_last_mission(mission.current().raw());
                 self.techno_deactivate(target, rules, effects);
             }
@@ -1469,11 +1325,11 @@ mod receiver {
         };
         // UpdateSparkle10062FE0 reads the live counter after tag callbacks.
         // A nested effect can replace the state used by the outer delivery.
-        if entity.attachments().emp.remaining() <= 0 {
+        if entity.attachments().emp().remaining() <= 0 {
             retire_ares_emp_sparkle(&mut substrate.entities, &mut substrate.anims, target);
             return;
         }
-        if entity.attachments().emp.sparkle().is_some() {
+        if entity.attachments().emp().sparkle().is_some() {
             return;
         }
         let Some(name) = name else {
@@ -1568,7 +1424,7 @@ mod receiver {
         let Some(source) = substrate.entities.get(building) else {
             return;
         };
-        let remaining = source.attachments().emp.remaining();
+        let remaining = source.attachments().emp().remaining();
         let source_default = interner
             .object_type(source.type_ref(), rules)
             .and_then(|object| object.emp_rules())
@@ -1576,7 +1432,7 @@ mod receiver {
             .unwrap_or_else(|| rules.emp_sparkles());
         let specific = source
             .attachments()
-            .emp
+            .emp()
             .sparkle()
             .and_then(|anim| substrate.anims.get(anim))
             .map(|anim| interner.resolve(anim.type_id()).to_owned())
@@ -1586,8 +1442,8 @@ mod receiver {
         let Some(target) = substrate.entities.get_mut(unit) else {
             return;
         };
-        if remaining != 0 || target.attachments().emp.remaining() != 0 {
-            target.attachments_mut().emp.run_for(remaining);
+        if remaining != 0 || target.attachments().emp().remaining() != 0 {
+            target.attachments_mut().emp_mut().run_for(remaining);
         }
         // getSparkleAnimType: the Type override, else General
         // EMPulseSparkles.
@@ -1627,9 +1483,9 @@ mod receiver {
     fn retire_ares_emp_sparkle(entities: &mut EntityStore, anims: &mut AnimStore, target: u64) {
         let anim = entities
             .get_mut_if(target, |entity| {
-                entity.attachments().emp.sparkle().is_some()
+                entity.attachments().emp().sparkle().is_some()
             })
-            .and_then(|entity| entity.attachments_mut().emp.take_sparkle());
+            .and_then(|entity| entity.attachments_mut().emp_mut().take_sparkle());
         if let Some(anim) = anim.and_then(|id| anims.get_mut(id)) {
             anim.end_loops();
         }
@@ -1967,7 +1823,7 @@ mod receiver {
                         .unwrap();
                     victim
                         .attachments_mut()
-                        .emp
+                        .emp_mut()
                         .save_last_mission(int(&before["saved_mission"]));
                     victim.set_archive_target(focus);
                     hot.mission_mut().apply_test_fixture(MissionTestFixture {
@@ -2077,7 +1933,7 @@ mod receiver {
                         "{label}"
                     );
                     assert_eq!(
-                        victim.attachments().emp.last_mission(),
+                        victim.attachments().emp().last_mission(),
                         int(&expected["saved_mission"]),
                         "{label}"
                     );
@@ -2298,7 +2154,7 @@ mod receiver {
                     .unwrap();
                 victim
                     .attachments_mut()
-                    .emp
+                    .emp_mut()
                     .run_for(int(&expected["counter"]));
                 victim_hot
                     .status_mut()
@@ -2563,9 +2419,9 @@ mod receiver {
                         .unwrap();
                     victim
                         .attachments_mut()
-                        .emp
+                        .emp_mut()
                         .run_for(int(&row["fixture"]["old"]));
-                    victim.attachments_mut().emp.save_last_mission(0); // Explicit prior in native fixture, not constructor.
+                    victim.attachments_mut().emp_mut().save_last_mission(0); // Explicit prior in native fixture, not constructor.
                     victim_status
                         .deactivated_mut_for_test()
                         .set_for_test(row["fixture"]["deactivated"].as_bool().unwrap_or(false));
@@ -2592,7 +2448,7 @@ mod receiver {
                         row["name"]
                     );
                     assert_eq!(
-                        actual.attachments().emp.last_mission(),
+                        actual.attachments().emp().last_mission(),
                         int(&expected["saved_mission"]),
                         "{} visit{index}",
                         row["name"]
@@ -2670,7 +2526,7 @@ mod receiver {
                     expected[phase]["selected"].as_bool().unwrap()
                 );
                 assert_eq!(
-                    victim.attachments().emp.last_mission(),
+                    victim.attachments().emp().last_mission(),
                     int(&expected[phase]["saved_mission"])
                 );
                 assert_eq!(

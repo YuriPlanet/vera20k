@@ -1014,7 +1014,7 @@ fn compute_pure_unit(
     let reload_writes = if locomotor_rests {
         entity.reload_unit_ammo_writes_when_locomotor_rests(obj, now)
     } else {
-        entity.reload_unit_ammo_writes(obj, now)
+        entity.reload_unit_ammo_writes(obj, now, crate::sim::movement::motion_query::is_moving)
     };
     if reload_writes || queued_mission_commences_after_move(view, mission, stable_id) {
         return PostTurnPlan::Deferred;
@@ -3768,7 +3768,11 @@ mod tests {
             crate::sim::movement::motion_query::is_moving(entity),
             Some(true)
         );
-        assert!(entity.reload_unit_ammo_writes(obj, now));
+        assert!(entity.reload_unit_ammo_writes(
+            obj,
+            now,
+            crate::sim::movement::motion_query::is_moving
+        ));
 
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),

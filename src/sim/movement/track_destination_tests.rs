@@ -3,6 +3,7 @@
 //! receipts; additional radio/docking class branches remain required ports.
 use super::*;
 use crate::sim::components::FootPathQueue;
+use crate::sim::game_entity::GameEntityFixtures;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::movement::foot_speed::current_speed_for_test;
 use crate::sim::movement::infantry_scatter::infantry_destination_inputs_available;
