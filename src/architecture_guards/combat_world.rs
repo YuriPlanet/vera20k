@@ -93,7 +93,7 @@ const COMBAT_WORLD_TAKERS: &[(&str, usize)] = &[
     ("sim/combat/fire_plan.rs", 1),
     ("sim/combat/object_health.rs", 1),
     ("sim/combat/parasite.rs", 3),
-    ("sim/combat/phobos_airburst.rs", 2),
+    ("sim/combat/phobos_airburst.rs", 1),
     ("sim/combat/projectile_delivery.rs", 3),
     ("sim/combat/railgun.rs", 1),
     ("sim/combat/receiver_death.rs", 2),
