@@ -487,7 +487,8 @@ fn alternate_flh_and_radiation_saves_with_derelicts_and_commander_orders_convert
 /// layouts on either side.
 ///
 /// This writes and reads each layout with the same history entry, so it does
-/// not prove that the entry says what the real writer stored.
+/// not prove that the entry says what the real writer stored. The frozen
+/// `v0.4.9-units` save, which that release wrote, does so for its layout.
 #[test]
 fn worlds_with_objects_convert_from_the_writers_that_kept_managers_in_the_envelope() {
     use crate::sim::combat::combat_weapon::WeaponSlot;
