@@ -37,6 +37,14 @@ since adjacent releases can share both the layout ID and description.
 A change to the rules digest needs no conversion step: converted saves
 carry `CONVERTED_RULES_HASH` and skip the comparison.
 
+Every save layout has one `Writer` entry in `HISTORY` in
+[the save history](../../src/sim/snapshot/migration/history.rs). It names
+the layout it was built on, what it added, and what an added field reads as
+in an older save when that is not zero. What each older save lacks follows
+from the table. When the saved layout changes without an entry, a test fails
+and prints the entry to add at the end. Leave the older entries as they are:
+they describe files that players already have.
+
 Keep the published writers' inputs in the
 [release fixtures](../../tools/save_compatibility/fixtures/README.md). Add a
 frozen file from the new writer whenever the envelope or layout changes.
