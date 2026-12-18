@@ -5,7 +5,9 @@
 
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::rules::foundation::Foundation;
 use crate::rules::phobos_radiation::{EffectiveRadiation, effective_radiation};
+use crate::sim::crew_survival::foundation_cells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::radiation::{RadSiteId, RadiationState};
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -28,14 +30,16 @@ fn site_warhead<'a>(rules: &'a RuleSet, name: &str) -> Option<&'a WarheadType> {
 }
 
 /// The radiation one object takes this frame, for [`apply_radiation`].
-pub(crate) enum RadiationDose {
+pub(crate) enum RadiationDose<'r> {
     /// FootClass::AI's one receiver call for its cell's retained total.
     Total(EntityDamageEvent),
-    /// Phobos: the sites on these cells, each through its own type. A
-    /// building's sites use the building delay.
-    Sites {
-        cells: Vec<(u16, u16)>,
-        building: bool,
+    /// Phobos: the sites on the Foot's own cell, each through its own type.
+    Cell((u16, u16)),
+    /// Phobos: the sites on a building's foundation cells, in their order and
+    /// with the building delay.
+    Foundation {
+        origin: (u16, u16),
+        foundation: &'r Foundation,
     },
 }
 
@@ -55,7 +59,7 @@ pub(crate) fn foot_radiation_dose(
     binary_frame: u32,
     rules: &RuleSet,
     stable_id: u64,
-) -> Option<RadiationDose> {
+) -> Option<RadiationDose<'static>> {
     if !radiation_enabled(fixture) || !radiation_delay_admits(binary_frame, rules) {
         return None;
     }
@@ -106,10 +110,7 @@ pub(crate) fn foot_radiation_dose(
         return None;
     };
     if rules.phobos() {
-        return (!radiation.is_empty()).then(|| RadiationDose::Sites {
-            cells: vec![(cell.rx, cell.ry)],
-            building: false,
-        });
+        return (!radiation.is_empty()).then_some(RadiationDose::Cell((cell.rx, cell.ry)));
     }
     // FootClass::AI @ 0x004DA5EB..0x004DA629 reads the retained
     // Cell487CB0 total once and makes one direct receiver call. Site
@@ -143,15 +144,15 @@ pub(crate) fn foot_radiation_dose(
 /// `RadBuildingDamageMaxCount` is read and retained: Phobos' hook tests a
 /// per-site counter it never increments, so the key has no observable effect
 /// there and none here.
-pub(crate) fn building_radiation_dose(
+pub(crate) fn building_radiation_dose<'r>(
     fixture: &ReceiverFixture,
     entities: &EntityStore,
     interner: &StringInterner,
     radiation: &RadiationState,
     binary_frame: u32,
-    rules: &RuleSet,
+    rules: &'r RuleSet,
     stable_id: u64,
-) -> Option<RadiationDose> {
+) -> Option<RadiationDose<'r>> {
     if !rules.phobos() || !radiation_enabled(fixture) || radiation.is_empty() {
         return None;
     }
@@ -177,10 +178,9 @@ pub(crate) fn building_radiation_dose(
             return None;
         }
     }
-    let (rx, ry) = (entity.position.rx(), entity.position.ry());
-    Some(RadiationDose::Sites {
-        cells: crate::sim::crew_survival::foundation_cells(rx, ry, &object.foundation).collect(),
-        building: true,
+    Some(RadiationDose::Foundation {
+        origin: (entity.position.rx(), entity.position.ry()),
+        foundation: &object.foundation,
     })
 }
 
@@ -314,11 +314,11 @@ pub(crate) fn apply_radiation(
     world: &mut Simulation,
     rules: &RuleSet,
     stable_id: u64,
-    dose: RadiationDose,
+    dose: RadiationDose<'_>,
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> Option<DamageCommitReceipt> {
-    let (cells, building) = match dose {
+    let (own_cell, foundation) = match dose {
         RadiationDose::Total(hit) => {
             return Some(world.commit_direct_damage_receiver(
                 rules,
@@ -327,8 +327,15 @@ pub(crate) fn apply_radiation(
                 effects,
             ));
         }
-        RadiationDose::Sites { cells, building } => (cells, building),
+        RadiationDose::Cell(cell) => (Some(cell), None),
+        RadiationDose::Foundation { origin, foundation } => (None, Some((origin, foundation))),
     };
+    let building = foundation.is_some();
+    let cells = own_cell.into_iter().chain(
+        foundation
+            .into_iter()
+            .flat_map(|((rx, ry), foundation)| foundation_cells(rx, ry, foundation)),
+    );
     let frame = world.session.binary_frame();
     let mut last_receipt = None;
     for cell in cells {

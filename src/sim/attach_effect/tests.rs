@@ -1106,9 +1106,6 @@ fn a_weapon_hit_attaches_its_own_effect_list() {
     );
 }
 
-/// Phobos `AEAttachInfoTypeClass::GetAttachParams(index, false)` still applies
-/// a warhead's `AttachEffect.InitialDelays`; only `Delays` and
-/// `RecreationDelays` are skipped.
 /// Apply `warhead`'s attach list to `target`, as its detonation does.
 fn attach_by_warhead(
     sim: &mut Simulation,
@@ -1153,6 +1150,9 @@ fn attach_by_warhead(
     sim.commit_projectile_detonations(rules, None, &detonations, effects);
 }
 
+/// Phobos `AEAttachInfoTypeClass::GetAttachParams(index, false)` still applies
+/// a warhead's `AttachEffect.InitialDelays`; only `Delays` and
+/// `RecreationDelays` are skipped.
 #[test]
 fn a_warhead_initial_delay_reaches_the_instance() {
     let (mut sim, rules) = arena_scene(

@@ -27,7 +27,7 @@
 //! `Splits.UseWeaponTargeting` reads `LegalTarget`, `Verses`,
 //! `CanTargetHouses`, WeaponTypeExt's `CanTarget`,
 //! `CanTarget.MinHealth/MaxHealth`, `CanTargetVeterancy`, the AttachEffect
-//! gates (through the shared `Simulation::weapon_attach_effects_allow`) and the
+//! gates (through the shared `attach_effect::weapon_attach_effects_allow`) and the
 //! split projectile's
 //! `AA`/`AAOnly`. `SkipWeaponPicking` is derived from the weapon's target
 //! filters; when it is set, the individual TechnoType filters are skipped as
@@ -415,8 +415,8 @@ struct ChildTargets {
     list: Vec<ProjectileTarget>,
     /// How many children are rolled for.
     children: usize,
-    /// With `RetargetRepeat` the list cycles from a drawn start; without it
-    /// each taken target leaves the list.
+    /// With `Splits.AllowRepeatTargets` the list cycles from a drawn start;
+    /// without it each taken target leaves the list.
     cycle: Option<usize>,
 }
 

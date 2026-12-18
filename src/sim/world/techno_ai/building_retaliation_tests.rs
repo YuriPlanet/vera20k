@@ -1,6 +1,7 @@
 //! Native evidence for [`super`]: `tools/spatial_oracle/building_retaliation.json`
 //! replayed through [`Simulation::building_hit_response`], and sourced hits
-//! through the production receiver (`combat::world_receiver::commit_entities`).
+//! through the damage receiver's test entry
+//! (`combat::world_receiver::commit_entities`).
 
 use serde_json::Value;
 
