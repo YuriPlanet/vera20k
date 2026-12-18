@@ -1655,7 +1655,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// Review growth separately from the per-function ownership checks.
 const KNOT_COUNT: usize = 470;
 /// Reference count for the less frequent operations in COLD_WORLD_ORCHESTRATORS.
-const COLD_KNOT_COUNT: usize = 132;
+const COLD_KNOT_COUNT: usize = 133;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a

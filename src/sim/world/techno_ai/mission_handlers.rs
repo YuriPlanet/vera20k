@@ -1259,11 +1259,37 @@ pub(crate) fn dispatch_foot_mission(
             &mut ctx.effects,
         )),
         (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Retreat)) => {
-            MissionHandlerEvaluation::cadence(crate::sim::mission::retreat::mission_retreat(
-                sim,
+            let outcome = crate::sim::mission::retreat::mission_retreat(
+                sim.playfield_bounds(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.houses,
+                &*sim.team_script_vm,
+                &sim.session,
+                &sim.map,
+                &mut sim.scenario_rng,
                 id,
                 rules,
-                &mut ctx.effects,
+            );
+            if let Some(destination) = outcome.destination {
+                let _ = sim.assign_destination_represented(
+                    id,
+                    Some(destination),
+                    rules,
+                    &mut ctx.effects,
+                );
+            }
+            if let Some(state) = outcome.next_state
+                && let Some(mission) = sim.substrate.entities.mission_mut(id)
+            {
+                mission.set_handler_state(state);
+            }
+            MissionHandlerEvaluation::cadence(Simulation::mission_rate_epilogue_for(
+                &mut sim.scenario_rng,
+                &sim.substrate,
+                rules,
+                id,
+                MissionType::Retreat,
             ))
         }
         // Everything else: the object still reaches a handler and still re-arms
