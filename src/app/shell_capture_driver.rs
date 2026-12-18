@@ -807,7 +807,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::WolServiceEvent(event) => {
-                wol::service_event(state, *event);
+                wol::route(state, WolCall::Service(*event));
                 Ok(ShellCaptureReply::Done)
             }
         }

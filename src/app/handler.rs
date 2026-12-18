@@ -1344,7 +1344,10 @@ impl App {
         if crate::app::shell_network_setup::verify_up(
             state.frontend.network_setup_protocol.as_ref(),
         ) {
-            crate::app::online_driver::wol::start_aborted(state);
+            crate::app::online_driver::wol::route(
+                state,
+                crate::app::online_driver::wol::WolCall::StartAborted,
+            );
             return;
         }
         if !Self::android_back_consumes(state) {

@@ -318,26 +318,6 @@ fn commit_slide(
     }
 }
 
-pub(crate) fn poll_ui(state: &mut AppState) -> Option<Instant> {
-    route(state, WolCall::Poll).deadline
-}
-
-pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
-    route(state, WolCall::Service(event));
-}
-
-pub(crate) fn start_aborted(state: &mut AppState) {
-    route(state, WolCall::StartAborted);
-}
-
-pub(crate) fn quick_match_start_aborted(state: &mut AppState) {
-    route(state, WolCall::QuickMatchStartAborted);
-}
-
-pub(crate) fn online_request_failed(state: &mut AppState, id: u64, code: u32) {
-    route(state, WolCall::RequestFailed { id, code });
-}
-
 impl App {
     pub(crate) fn return_from_wol(state: &mut AppState) {
         crate::util::android_credentials::cancel();

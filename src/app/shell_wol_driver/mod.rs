@@ -114,7 +114,8 @@ pub(crate) fn online_cleanup_pending(frontend: &FrontendState, match_state: &Mat
 /// deadline with the other shell timers.
 pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     [
-        crate::app::online_driver::wol::poll_ui(state),
+        crate::app::online_driver::wol::route(state, crate::app::online_driver::wol::WolCall::Poll)
+            .deadline,
         live_service::poll(state),
         test_service::poll(state),
     ]

@@ -36,7 +36,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/online_driver/lan.rs", 6),
     ("app/online_driver/mod.rs", 6),
     ("app/online_driver/setup.rs", 18),
-    ("app/online_driver/wol.rs", 7),
+    ("app/online_driver/wol.rs", 2),
     ("app/persistence/commands.rs", 3),
     ("app/shell_capture_driver.rs", 3),
     ("app/shell_driver.rs", 53),
