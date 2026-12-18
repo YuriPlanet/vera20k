@@ -1554,23 +1554,16 @@ impl Simulation {
                 else {
                     return Err(CommandRefusal::Other);
                 };
-                let campaign_player_control = !self.session.execution_topology().is_lockstep()
-                    && self.session.rule_policy().counts_player_control_as_human()
-                    && self
-                        .houses
-                        .get(&entity.owner())
-                        .is_some_and(|house| house.player_control());
                 if !status.is_object_alive()
-                    || (!campaign_player_control
-                        && !command_house_allowed(
-                            &self.interner,
-                            &self.session,
-                            &self.houses,
-                            command_owner,
-                            granted_source,
-                            entity.owner(),
-                            CommandCapability::FullControl,
-                        ))
+                    || !command_house_allowed(
+                        &self.interner,
+                        &self.session,
+                        &self.houses,
+                        command_owner,
+                        granted_source,
+                        entity.owner(),
+                        CommandCapability::FullControl,
+                    )
                 {
                     return Err(CommandRefusal::Other);
                 }

@@ -2246,12 +2246,13 @@ mod tests {
         use crate::sim::runtime::SimRuntime;
         use crate::sim::scenario_session::ScenarioGameMode;
 
-        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-            "[Countries]\n0=Americans\n1=British\n\
+        let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=British\n2=Russians\n\
              [BuildingTypes]\n0=POWR\n\
-             [POWR]\nStrength=500\nCost=800\nPower=100\nFirestormWall=yes\nClickRepairable=yes\n",
+             [POWR]\nStrength=500\nCost=800\nPower=-100\nPowered=yes\nClickRepairable=yes\n",
         ))
         .unwrap();
+        rules.set_buildup_control_for_test("POWR", [0, 10, 1]);
 
         for (mode, expected) in [
             (ScenarioGameMode::Campaign, true),
@@ -2265,17 +2266,21 @@ mod tests {
             sim.session_mut_for_test().set_game_mode(mode);
             let player = sim.intern("Americans");
             let ally = sim.intern("British");
+            let enemy = sim.intern("Russians");
             sim.houses_mut_for_test()
                 .register(HouseState::new(player, 0, None, true, 5000, 10));
             let mut ally_house = HouseState::new(ally, 1, None, false, 5000, 10);
             ally_house.set_player_control_for_test(true);
             sim.houses_mut_for_test().register(ally_house);
+            sim.houses_mut_for_test()
+                .register(HouseState::new(enemy, 2, None, false, 5000, 10));
             sim.session_mut_for_test()
                 .set_current_house_for_test(Some(player));
 
-            let bldg = sim.spawn_object("POWR", "British", 10, 10, 0, &rules).unwrap();
+            let ally_bldg = sim.spawn_object("POWR", "British", 10, 10, 0, &rules).unwrap();
+            let own_bldg = sim.spawn_object("POWR", "Americans", 14, 10, 0, &rules).unwrap();
             sim.entities_mut_for_test()
-                .health_mut_for_test(bldg)
+                .health_mut_for_test(ally_bldg)
                 .unwrap()
                 .set_for_test(250);
 
@@ -2285,25 +2290,72 @@ mod tests {
             host.install(Some(runtime));
 
             assert_eq!(
-                super::own_repairable_building_id(&host, Some(&rules), bldg).is_some(),
+                super::own_repairable_building_id(&host, Some(&rules), ally_bldg).is_some(),
                 expected,
                 "repair cursor admission mismatch for mode={mode:?}"
             );
             assert_eq!(
-                super::own_sellable_building_id(&host, Some(&rules), bldg).is_some(),
+                super::own_sellable_building_id(&host, Some(&rules), ally_bldg).is_some(),
                 expected,
                 "sell cursor admission mismatch for mode={mode:?}"
             );
 
             let mut runtime = host.take_runtime().unwrap();
-            assert_eq!(
-                runtime.simulation.apply_command(
+            if mode == ScenarioGameMode::Campaign {
+                assert!(
+                    runtime.simulation.apply_command(
+                        "Americans",
+                        &Command::ToggleRepair {
+                            entity_id: ally_bldg,
+                        },
+                        Some(&rules),
+                    ),
+                    "campaign ToggleRepair must execute on a PlayerControl=yes allied building"
+                );
+                assert!(
+                    runtime.simulation.apply_command(
+                        "Americans",
+                        &Command::SetBuildingOnLine {
+                            entity_id: ally_bldg,
+                            on: false,
+                        },
+                        Some(&rules),
+                    ),
+                    "campaign SetBuildingOnLine must execute on a PlayerControl=yes allied building"
+                );
+            }
+            // SellBuilding execution enforces exact owner equality (unless delegated),
+            // so neither a different ally house nor an enemy house can sell another
+            // house's building in any mode.
+            assert!(
+                !runtime.simulation.apply_command(
                     "Americans",
-                    &Command::SellBuilding { entity_id: bldg },
+                    &Command::SellBuilding {
+                        entity_id: ally_bldg,
+                    },
                     Some(&rules),
                 ),
-                expected,
-                "SellBuilding execution admission mismatch for mode={mode:?}"
+                "SellBuilding must reject non-owner sender for mode={mode:?}"
+            );
+            assert!(
+                !runtime.simulation.apply_command(
+                    "Russians",
+                    &Command::SellBuilding {
+                        entity_id: own_bldg,
+                    },
+                    Some(&rules),
+                ),
+                "enemy house must never sell the player's building in mode={mode:?}"
+            );
+            assert!(
+                runtime.simulation.apply_command(
+                    "British",
+                    &Command::SellBuilding {
+                        entity_id: ally_bldg,
+                    },
+                    Some(&rules),
+                ),
+                "owner house must still be able to sell its own building in mode={mode:?}"
             );
         }
     }

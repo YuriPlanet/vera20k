@@ -1147,28 +1147,6 @@ fn queue_context_order(
         }
 
         if structure_selected && mobile_count == 0 {
-            if hover_self_detonates
-                && let Some(target) = hover.as_ref()
-                && let Some(record) = sim.encode_detonate_record(target.stable_id)
-            {
-                queued.push(CommandEnvelope::new(
-                    owner_id,
-                    execute_tick,
-                    Command::SynchronizedRecord { record },
-                ));
-                return finish_order(
-                    input,
-                    bus,
-                    match_audio,
-                    target_lines,
-                    strings,
-                    sounds,
-                    queued,
-                    None,
-                    rally_announce,
-                    None,
-                );
-            }
             match building_selection_click(
                 sim,
                 &resources.rules,
@@ -1393,28 +1371,6 @@ fn queue_context_order(
                     sounds,
                     queued,
                     speaker_id,
-                    rally_announce,
-                    None,
-                );
-            }
-            if let Some(target) = hover.as_ref()
-                && self_detonates(sim, &resources.rules, &current_objects, target.stable_id)
-                && let Some(record) = sim.encode_detonate_record(target.stable_id)
-            {
-                queued.push(CommandEnvelope::new(
-                    owner_id,
-                    execute_tick,
-                    Command::SynchronizedRecord { record },
-                ));
-                return finish_order(
-                    input,
-                    bus,
-                    match_audio,
-                    target_lines,
-                    strings,
-                    sounds,
-                    queued,
-                    None,
                     rally_announce,
                     None,
                 );

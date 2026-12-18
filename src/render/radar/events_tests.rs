@@ -364,4 +364,25 @@ fn ping_pong_gradient_line_normalizes_left_to_right_and_clips_cleanly() {
     let xs: Vec<u32> = clipped.iter().map(|((x, _), _)| *x).collect();
     assert_eq!(xs, vec![2, 3, 4, 5, 6]);
     assert_ne!(clipped[0].1, clipped[4].1);
+
+    // Even-slope diagonal shares exact tie-breaking with surface_line::visit_line_inclusive
+    // used by radar outline erasure.
+    let mut diag = Vec::new();
+    let mut step_diag = 0.25_f32;
+    let mut pos_diag = 0.0_f32;
+    draw_ping_pong_gradient_line(
+        (20, 20),
+        0,
+        0,
+        20,
+        20,
+        (0, 0),
+        (2, 1),
+        [255, 0, 255, 255],
+        [128, 0, 128, 255],
+        &mut step_diag,
+        &mut pos_diag,
+        &mut |px, _| diag.push(px),
+    );
+    assert_eq!(diag, vec![(0, 0), (1, 0), (2, 1)]);
 }

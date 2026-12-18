@@ -1915,8 +1915,44 @@ fn repeat_uninit_on_smudge_and_spotlight_skips_second_limbo_expiry_broadcast() {
             },
         );
     assert!(!sim.map.smudge_grid.as_ref().unwrap().object(smudge_id).unwrap().in_limbo());
+    let before_smudge_first = sim.lifecycle_test_events.len();
     sim.uninit(smudge_id);
+    let smudge_first_visits = sim.lifecycle_test_events[before_smudge_first..]
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                crate::sim::world::LifecycleTestEvent::UninitRemovalListenerVisited {
+                    expired_id,
+                    listener_id,
+                    ..
+                } if *expired_id == smudge_id && *listener_id == tower
+            )
+        })
+        .count();
+    assert_eq!(
+        smudge_first_visits, 2,
+        "first active Smudge UnInit broadcasts both direct and limbo-phase expiry"
+    );
     assert!(sim.map.smudge_grid.as_ref().unwrap().object(smudge_id).unwrap().in_limbo());
+    let before_smudge_repeat = sim.lifecycle_test_events.len();
     sim.uninit(smudge_id);
+    let smudge_repeat_visits = sim.lifecycle_test_events[before_smudge_repeat..]
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                crate::sim::world::LifecycleTestEvent::UninitRemovalListenerVisited {
+                    expired_id,
+                    listener_id,
+                    ..
+                } if *expired_id == smudge_id && *listener_id == tower
+            )
+        })
+        .count();
+    assert_eq!(
+        smudge_repeat_visits, 1,
+        "repeat Smudge UnInit while already in limbo must skip the limbo-phase broadcast"
+    );
     assert!(sim.map.smudge_grid.as_ref().unwrap().object(smudge_id).unwrap().in_limbo());
 }
