@@ -75,6 +75,9 @@ pub struct MapPictureRequest {
     markers: Option<PathBuf>,
     /// The parent game's temporary mod files, borrowed for this picture.
     pub prepared_mod: Option<PathBuf>,
+    /// Whether the target map or active mod is encrypted and needs the
+    /// parent's content decoder handed over on stdin.
+    pub(crate) needs_decoder: bool,
 }
 
 /// The world rectangle a picture shows.
@@ -100,6 +103,7 @@ impl MapPictureRequest {
             max_size: canvas::MAX_PICTURE,
             markers: None,
             prepared_mod: None,
+            needs_decoder: false,
         }
     }
 }
@@ -329,6 +333,7 @@ pub fn parse_args(args: Vec<OsString>) -> Result<MapPictureRequest> {
         max_size,
         markers: markers.map(PathBuf::from),
         prepared_mod: prepared_mod.map(PathBuf::from),
+        needs_decoder: false,
     })
 }
 

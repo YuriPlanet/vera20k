@@ -400,7 +400,7 @@ const HAS_FOLDER: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"
 /// Wasm module) in the mod's folder itself is encrypted (`content_crypt`): a
 /// launcher encrypts these whenever it encrypts a mod, so a plain mod's
 /// pictures and models, thousands in some, are not opened for this.
-fn holds_encrypted_files(dir: &Path) -> bool {
+pub fn holds_encrypted_files(dir: &Path) -> bool {
     const DEFINING: [&str; 3] = ["ini", "mix", "wasm"];
     file_system::read_dir(dir).is_ok_and(|entries| {
         entries.flatten().any(|entry| {
@@ -412,6 +412,11 @@ fn holds_encrypted_files(dir: &Path) -> bool {
                 && crate::util::content_crypt::file_is_encrypted(&path)
         })
     })
+}
+
+/// Whether the installed mod folder `wanted` holds encrypted defining files.
+pub fn folder_holds_encrypted_files(paths: &PathsConfig, wanted: &str) -> bool {
+    find_folder(&paths.mods_dir(), wanted).is_some_and(|(_, dir)| holds_encrypted_files(&dir))
 }
 
 /// The mod that `wanted` names in `Mods`, or why it cannot be used, said in

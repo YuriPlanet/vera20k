@@ -20,14 +20,32 @@ use std::process::Command;
 /// What the next copy starts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Restart {
-    /// The Mods page kept a new mod choice.
-    Mod,
+    /// The Mods page kept a new mod choice; `encrypted` is true only when the
+    /// newly selected mod holds encrypted content files.
+    Mod { encrypted: bool },
     /// The main menu switched the game edition: use the saved edition
     /// instead of repeating a launch's `-ra2` override.
     Edition,
     /// The startup error card's Try Again: the app bundle or the AppImage
     /// looks for the game again, as this copy started.
     GameFolder,
+}
+
+impl Restart {
+    /// Whether the restarted child keeps the same encrypted launch context and
+    /// should receive the launcher's content decoder handoff.
+    fn should_pass_decoder(self) -> bool {
+        match self {
+            // Only forward when switching to a mod that itself holds encrypted files;
+            // never leak the active session secret to Original Game or a plain mod.
+            Self::Mod { encrypted } => encrypted,
+            // Switching between RA2 and YR changes the game edition context.
+            Self::Edition => false,
+            // Startup error "Try Again" retries the same launcher-started launch
+            // with all original switches intact once the game folder is located.
+            Self::GameFolder => true,
+        }
+    }
 }
 
 /// The last act of a copy that shut down in the ordinary way and asked for
@@ -46,13 +64,23 @@ pub fn start_again(restart: Restart) {
             .as_ref()
             .is_some_and(|bundle| bundle.extension().is_some_and(|kind| kind == "app"));
         let mut command = command(restart, std::env::args_os().skip(1).collect(), package, executable);
-        let passing = piped && crate::util::content_crypt::pass_to_child(&mut command);
+        let passing = piped
+            && restart.should_pass_decoder()
+            && crate::util::content_crypt::pass_to_child(&mut command);
         let mut child = command.spawn()?;
         if passing {
             // Exiting immediately would terminate the writer in the middle of the handoff.
-            crate::util::content_crypt::finish_pass_to_child(&mut child)?
-                .recv_timeout(std::time::Duration::from_secs(10))
-                .map_err(std::io::Error::other)??;
+            let handed = crate::util::content_crypt::finish_pass_to_child(&mut child).and_then(
+                |done| match done.recv_timeout(std::time::Duration::from_secs(10)) {
+                    Ok(result) => result,
+                    Err(error) => Err(std::io::Error::other(error)),
+                },
+            );
+            if let Err(error) = handed {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
         }
         Ok(child)
     });
@@ -80,7 +108,7 @@ fn command(
         .collect();
     let args = restart_args(args, crate::util::config::requested_settings_dir());
     let args = match restart {
-        Restart::Mod => {
+        Restart::Mod { .. } => {
             crate::app::mods::take_switch(args).map_or_else(|_| Vec::new(), |(_, rest)| rest)
         }
         Restart::Edition => args
@@ -147,12 +175,22 @@ mod tests {
     #[test]
     fn the_next_copy_starts_as_this_one_did_without_its_mod_switch() {
         let args: Vec<OsString> = ["--mod", "Winter War", "-WIN"].map(Into::into).to_vec();
-        let plain = command(Restart::Mod, args.clone(), None, "/games/vera20k".into());
+        let plain = command(
+            Restart::Mod { encrypted: false },
+            args.clone(),
+            None,
+            "/games/vera20k".into(),
+        );
         assert_eq!(plain.get_program(), "/games/vera20k");
         assert_eq!(plain.get_args().collect::<Vec<_>>(), ["-WIN"]);
 
         let bundle = "/Applications/VERA20K.app";
-        let opened = command(Restart::Mod, args, Some(bundle.into()), "/unused".into());
+        let opened = command(
+            Restart::Mod { encrypted: false },
+            args,
+            Some(bundle.into()),
+            "/unused".into(),
+        );
         assert_eq!(opened.get_program(), "/usr/bin/open");
         assert_eq!(
             opened.get_args().collect::<Vec<_>>(),
@@ -160,7 +198,7 @@ mod tests {
         );
 
         let image = command(
-            Restart::Mod,
+            Restart::Mod { encrypted: false },
             Vec::new(),
             Some("/games/VERA20K.AppImage".into()),
             "/unused".into(),
@@ -171,6 +209,14 @@ mod tests {
                 .get_envs()
                 .any(|(name, value)| name == "APPIMAGE" && value.is_none())
         );
+    }
+
+    #[test]
+    fn content_decoder_handoff_is_scoped_to_matching_encrypted_restart_targets() {
+        assert!(!Restart::Mod { encrypted: false }.should_pass_decoder());
+        assert!(Restart::Mod { encrypted: true }.should_pass_decoder());
+        assert!(!Restart::Edition.should_pass_decoder());
+        assert!(Restart::GameFolder.should_pass_decoder());
     }
 
     /// Try Again on the startup error card changes no choice: the next copy

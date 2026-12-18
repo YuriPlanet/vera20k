@@ -1754,8 +1754,16 @@ pub fn answer_mod_restart(
         settings,
         folder.as_deref(),
     ) {
+        let encrypted = folder.as_deref().is_some_and(|name| {
+            mods.active()
+                .filter(|active| active.folder.eq_ignore_ascii_case(name))
+                .is_some_and(|active| crate::app::mods::holds_encrypted_files(&active.dir))
+                || config
+                    .game_config()
+                    .is_some_and(|cfg| crate::app::mods::folder_holds_encrypted_files(&cfg.paths, name))
+        });
         log::info!("Mods: restarting to use {folder:?}");
-        exit.ask_restart(crate::app::restart::Restart::Mod);
+        exit.ask_restart(crate::app::restart::Restart::Mod { encrypted });
         close_mods_page(chrome, main_menu, mods, dialogs);
         return true;
     }

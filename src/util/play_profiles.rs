@@ -2795,33 +2795,20 @@ fn fnv1a_32(bytes: &[u8]) -> u32 {
     hash
 }
 
-/// Read a file only when its size is at most `limit` bytes.
+/// Read a file only when its plaintext size is at most `limit` bytes.
 /// Returns `Ok(None)` when the file exceeds `limit`, avoiding unbounded allocation.
 pub fn read_bounded_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
-    let meta = crate::util::file_system::metadata(path)?;
-    if meta.len() > limit as u64 {
-        return Ok(None);
-    }
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    {
+    let result = {
         let file = crate::util::file_system::regular_file(path)?;
-        let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(limit));
-        file.take((limit as u64).saturating_add(1))
-            .read_to_end(&mut bytes)?;
-        let bytes = crate::util::content_crypt::decode(bytes, Some(limit as u64))?;
-        if bytes.len() > limit {
-            return Ok(None);
-        }
-        Ok(Some(bytes))
-    }
+        crate::util::content_crypt::read_file_bounded(file, limit as u64)
+    };
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    {
-        let bytes = crate::util::file_system::read(path)?;
-        let bytes = crate::util::content_crypt::decode(bytes, Some(limit as u64))?;
-        if bytes.len() > limit {
-            return Ok(None);
-        }
-        Ok(Some(bytes))
+    let result = crate::util::content_crypt::read_bounded(path, limit as u64);
+    match result {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::FileTooLarge => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -4147,5 +4134,29 @@ mod tests {
         // On case-sensitive volumes (Linux), mixed-case duplicates are distinct files.
         assert!(!is_same_profile_file_name(&mixed_case, &canonical, false));
         assert!(is_same_profile_file_name(&canonical, &canonical, false));
+    }
+
+    #[test]
+    fn read_bounded_bytes_checks_plaintext_size_for_encrypted_files() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+
+        install_xor();
+        let dir = tempfile::tempdir().unwrap();
+        let plain = vec![b'{'; 256];
+        let sealed = seal(&plain, 64, 0x42);
+        assert!(sealed.len() > plain.len());
+
+        let encrypted_path = dir.path().join("profile.veraprofile.json");
+        std::fs::write(&encrypted_path, &sealed).unwrap();
+
+        // Raw encrypted file exceeds 256 bytes due to header/tags, but plaintext fits `limit`.
+        assert_eq!(read_bounded_bytes(&encrypted_path, 256).unwrap(), Some(plain.clone()));
+        // Plaintext exceeding `limit` returns `Ok(None)`, matching unencrypted files.
+        assert_eq!(read_bounded_bytes(&encrypted_path, 255).unwrap(), None);
+
+        let plain_path = dir.path().join("plain.veraprofile.json");
+        std::fs::write(&plain_path, &plain).unwrap();
+        assert_eq!(read_bounded_bytes(&plain_path, 256).unwrap(), Some(plain));
+        assert_eq!(read_bounded_bytes(&plain_path, 255).unwrap(), None);
     }
 }

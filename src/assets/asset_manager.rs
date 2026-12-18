@@ -900,6 +900,14 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         }
     }
 
+    /// Whether any loaded archive in this manager was decrypted through the
+    /// content decoder (`content_crypt`).
+    pub fn has_encrypted_archives(&self) -> bool {
+        self.archives
+            .iter()
+            .any(|named| named.archive.is_decrypted())
+    }
+
     /// Whether `name` resolves to a file the game decrypted (an encrypted
     /// mod's, [`content_crypt`]): its plaintext must not leave this machine.
     pub fn from_encrypted_file(&self, name: &str) -> bool {

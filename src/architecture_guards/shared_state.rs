@@ -308,9 +308,9 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "util/content_crypt.rs",
-        1,
-        "never looks a cell up: a thread writes the content decoder's handoff to a \
-         child process's standard input",
+        2,
+        "never looks a cell up: threads read the content decoder's handoff from \
+         standard input and write it to a child process's standard input",
     ),
 ];
 
