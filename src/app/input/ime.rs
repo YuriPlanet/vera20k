@@ -51,6 +51,7 @@ use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::frontend::shell_art::ShellArt;
 #[cfg(not(target_os = "android"))]
 use crate::app::maps::Maps;
+use crate::app::shell_saved_games::SavedGameInput;
 use crate::ui::shell::geom::RectPx;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::Ime;
@@ -937,11 +938,26 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         return;
     };
     match screen {
-        GuiScreen::LanLobby => crate::app::online_driver::lan::key_press(state, code, text),
-        GuiScreen::SetupRoom => crate::app::online_driver::setup::key_press(state, code, text),
+        GuiScreen::LanLobby => {
+            crate::app::online_driver::lan::route(
+                state,
+                crate::app::shell_lan::LanInput::Press(code, text),
+            );
+        }
+        GuiScreen::SetupRoom => {
+            crate::app::online_driver::setup::route(
+                state,
+                crate::app::input::multiplayer_setup::SetupInput::Press(code, text),
+            );
+        }
         // The WOL pages route the key to the top page's own input path.
         GuiScreen::WolPages | GuiScreen::WolLobby => {
-            crate::app::App::handle_wol_key(state, code, true, text)
+            let key = crate::app::online_driver::wol::WolCall::Key {
+                code,
+                pressed: true,
+                text,
+            };
+            crate::app::online_driver::wol::route(state, key);
         }
         GuiScreen::Skirmish => {
             // The page's own key path takes a physical code; a soft keyboard's
@@ -1023,7 +1039,10 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         }
         GuiScreen::ChooseMap => match code {
             Some(winit::keyboard::KeyCode::Backspace) => {
-                crate::app::App::choose_map_search_backspace(state);
+                crate::app::App::choose_map(
+                    state,
+                    crate::app::shell_driver::ChooseMapInput::Backspace,
+                );
             }
             _ => {
                 if let Some(text) = text {
@@ -1070,7 +1089,7 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         // The saved-game loop takes the key on the menu's page and in the
         // in-game dialog alike.
         GuiScreen::LoadSavedGame | GuiScreen::InGameSavedGame => {
-            crate::app::App::saved_game_key(state, code, text)
+            crate::app::App::saved_game_input(state, SavedGameInput::Key { code, text })
         }
         GuiScreen::ModName => {
             let on_mods_page = crate::app::input::precedence::route_page(
@@ -1312,15 +1331,24 @@ fn commit(state: &mut AppState, text: &str) {
         Some(ImeTarget::InGameChat) => crate::app::input_driver::chat_commit_text(state, text),
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::LanLobbyChat) => {
-            crate::app::online_driver::lan::key_press(state, None, Some(text))
+            crate::app::online_driver::lan::route(
+                state,
+                crate::app::shell_lan::LanInput::Press(None, Some(text)),
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::SetupChat) => {
-            crate::app::online_driver::setup::key_press(state, None, Some(text))
+            crate::app::online_driver::setup::route(
+                state,
+                crate::app::input::multiplayer_setup::SetupInput::Press(None, Some(text)),
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::WolLobbyEdit) => {
-            crate::app::online_driver::wol::lobby_key_press(state, None, Some(text))
+            crate::app::online_driver::wol::route(
+                state,
+                crate::app::online_driver::wol::WolCall::LobbyKey(None, Some(text)),
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::ChooseMapSearch) => {
@@ -1373,7 +1401,10 @@ fn commit(state: &mut AppState, text: &str) {
                     .choose_map_modal()
                     .map_or(0, |modal| modal.search.chars().count());
                 for _ in 0..clear_len {
-                    crate::app::App::choose_map_search_backspace(state);
+                    crate::app::App::choose_map(
+                        state,
+                        crate::app::shell_driver::ChooseMapInput::Backspace,
+                    );
                 }
             }
             crate::app::shell_skirmish::choose_map_search_text(
@@ -1401,21 +1432,22 @@ fn commit(state: &mut AppState, text: &str) {
             // text length so a USB-moved caret never leaves trailing text, and
             // password fields (whose `seed` stays empty) clear completely.
             let clear_len = wol_edit_char_len(&state.dialogs, dialog, control);
-            crate::app::App::handle_wol_key(
+            let key = |code, text| crate::app::online_driver::wol::WolCall::Key {
+                code,
+                pressed: true,
+                text,
+            };
+            crate::app::online_driver::wol::route(
                 state,
-                Some(winit::keyboard::KeyCode::End),
-                true,
-                None,
+                key(Some(winit::keyboard::KeyCode::End), None),
             );
             for _ in 0..clear_len {
-                crate::app::App::handle_wol_key(
+                crate::app::online_driver::wol::route(
                     state,
-                    Some(winit::keyboard::KeyCode::Backspace),
-                    true,
-                    None,
+                    key(Some(winit::keyboard::KeyCode::Backspace), None),
                 );
             }
-            crate::app::App::handle_wol_key(state, None, true, Some(text));
+            crate::app::online_driver::wol::route(state, key(None, Some(text)));
         }
         #[cfg(target_os = "horizon")]
         Some(ImeTarget::SkirmishPlayerName) => {
@@ -1451,18 +1483,27 @@ fn commit(state: &mut AppState, text: &str) {
                         .map_or(0, |browser| browser.edit().units.len()),
                     _ => 0,
                 };
-                crate::app::App::saved_game_key(state, Some(winit::keyboard::KeyCode::End), None);
+                let key = |code: winit::keyboard::KeyCode| SavedGameInput::Key {
+                    code: Some(code),
+                    text: None,
+                };
+                crate::app::App::saved_game_input(state, key(winit::keyboard::KeyCode::End));
                 for _ in 0..clear_len {
-                    crate::app::App::saved_game_key(
+                    crate::app::App::saved_game_input(
                         state,
-                        Some(winit::keyboard::KeyCode::Backspace),
-                        None,
+                        key(winit::keyboard::KeyCode::Backspace),
                     );
                 }
             }
             #[cfg(not(target_os = "horizon"))]
             let _ = target;
-            crate::app::App::saved_game_key(state, None, Some(text));
+            crate::app::App::saved_game_input(
+                state,
+                SavedGameInput::Key {
+                    code: None,
+                    text: Some(text),
+                },
+            );
         }
         #[cfg(not(target_os = "android"))]
         Some(ImeTarget::PlayProfiles) => {

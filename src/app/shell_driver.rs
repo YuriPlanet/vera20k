@@ -15,9 +15,6 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellSlideKind;
 use crate::app::frontend::shell_layout::{self, ShellLayout};
 use crate::app::frontend::shell_transition;
-
-/// What a family dialog's teardown leads to once its slide-out has run.
-pub(crate) type ShellExitThen = Box<dyn FnOnce(&mut AppState)>;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::ScreenPage;
 use crate::app::input::state::MatchInputState;
@@ -34,9 +31,7 @@ use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_campaign::{CampaignAction, CampaignSelection};
 use crate::app::shell_main_menu::{CampaignScoreAction, ScoreShellAction};
 use crate::app::shell_mods::ModsAction;
-use crate::app::shell_movies_credits::{
-    CreditsReturnAction, MovieListAction, MoviesCreditsEffect, ReplaysAction, SNEAK_PEEK_MOVIE,
-};
+use crate::app::shell_movies_credits::{CreditsReturnAction, MovieListAction, ReplaysAction};
 use crate::app::shell_random_map::RandomMapLeave;
 use crate::app::shell_route::ShellRoute;
 use crate::app::shell_skirmish::{ChooseMapLeave, SkirmishLeave};
@@ -50,6 +45,9 @@ use crate::ui::shell::page::PageCue;
 use crate::util::time::{Duration, Instant};
 use winit::event::KeyEvent;
 use winit::keyboard::{KeyCode, PhysicalKey};
+
+mod exit;
+pub(crate) use exit::ShellExitThen;
 
 /// The continuation owned by fullscreen movie playback: what the movie player
 /// hands back when the clip ends.
@@ -88,6 +86,318 @@ impl MovieReturn {
             _ => platform.focus.movie_activity(Some(session)),
         }
     }
+}
+
+/// A step of the fullscreen movie ([`App::fullscreen_movie`]).
+pub(crate) enum MovieStep<'a> {
+    /// Play the named movie, then return where it says.
+    Start(&'a str, MovieReturn),
+    /// End the movie now.
+    Finish,
+    /// Run the movie's frame.
+    Advance,
+}
+
+/// A step of the credits roll ([`App::credits_roll`]).
+pub(crate) enum CreditsStep {
+    Start(CreditsReturn),
+    Advance,
+}
+
+/// Plays movie `stem` over the shell. What it returns to at once: the
+/// caller's return when the movie is not installed or cannot be read, and
+/// nothing once it plays or when a running scenario has no screen for it.
+fn play_movie(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    chrome: &mut crate::app::frontend::shell_chrome::ShellChromeOwner,
+    match_state: &MatchState,
+    process_assets: &ProcessAssets,
+    audio: &mut AppAudioRuntime,
+    settings: &RetailOptionsProfile,
+    movie_player: &mut MoviePlayer<MovieReturn>,
+    stem: &str,
+    return_to: MovieReturn,
+) -> Option<MovieReturn> {
+    let running_scenario = matches!(&return_to, MovieReturn::RunningScenario);
+    if running_scenario && renderer.gpu.device_lost().is_some() {
+        return None;
+    }
+    if running_scenario
+        && match_state
+            .sim_runtime
+            .runtime()
+            .is_some_and(|runtime| !runtime.simulation.session().uses_campaign_world())
+    {
+        return None;
+    }
+    let file_name = format!("{stem}.BIK");
+    let resolved = process_assets
+        .manager()
+        .and_then(|assets| crate::assets::movie_media::open_movie(assets, &file_name));
+    let Some(media) = resolved else {
+        log::info!(
+            target: "vera20k::app::shell_movies_credits",
+            "Play_Movie: {file_name} is not installed"
+        );
+        return Some(return_to);
+    };
+    let surface = match media.and_then(|(media, source)| {
+        crate::render::bink_movie::BinkMovieSurface::from_media(
+            &renderer.gpu,
+            &renderer.batch_renderer,
+            media,
+            source,
+            false,
+            wgpu::FilterMode::Linear,
+        )
+    }) {
+        Ok(surface) => surface,
+        Err(err) => {
+            log::warn!(
+                target: "vera20k::app::shell_movies_credits",
+                "Bink Error: {file_name}: {err:#}"
+            );
+            return Some(return_to);
+        }
+    };
+    let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    audio.set_movie_audio_held(true, wall_ms);
+    audio.set_movie_sounds_suspended(true, wall_ms);
+    let voice_volume = (settings.voice_volume()).clamp(0.0, 1.0);
+    let subtitles = crate::app::movie_subtitles::cues_for_movie(process_assets.manager(), stem)
+        .and_then(|cues| {
+            crate::app::movie_subtitles::SubtitleTrack::new(
+                cues,
+                surface.fps_num(),
+                surface.fps_den(),
+            )
+        });
+    let activity = return_to.activity(platform, match_state.session_mode());
+    let movie = FullscreenMovie::new(
+        surface,
+        audio.movie_mixer(),
+        voice_volume,
+        subtitles,
+        return_to,
+        activity,
+        settings.movie_subtitle_outline(),
+    );
+    movie_player.play(movie);
+    if running_scenario {
+        chrome.set_screen(GameScreen::MainMenu);
+    }
+    None
+}
+
+/// A step of the Random Map page ([`App::random_map`]).
+pub(crate) enum RandomMapStep {
+    Leave(RandomMapLeave),
+    /// The map generation runs.
+    Poll,
+    /// The page slid out with its map accepted.
+    Accept,
+}
+
+/// Input on the Choose Map page ([`App::choose_map`]).
+pub(crate) enum ChooseMapInput {
+    /// A pointer message on its prompt (`None` moves).
+    Pointer(Option<bool>),
+    /// A key on its prompt: Enter or Escape.
+    Key {
+        enter: bool,
+    },
+    /// Backspace in its search, from the input method.
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
+    Backspace,
+    Leave(ChooseMapLeave),
+    /// The page slid out with this map in use.
+    Use(crate::ui::skirmish_shell::ChooseMapSelection),
+}
+
+/// Puts the chosen map to use: the network room's map, or the skirmish's.
+/// The page closes once it is used, and shows again when it is not.
+fn use_chosen_map(
+    game_config: Option<&crate::util::config::GameConfig>,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    match_state: &mut MatchState,
+    process_assets: &ProcessAssets,
+    selection: crate::ui::skirmish_shell::ChooseMapSelection,
+) {
+    let committed = if frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
+        super::shell_skirmish::resolve_choose_map_record(maps, selection).is_some_and(
+            |(map_idx, _)| {
+                let row = frontend
+                    .skirmish_shell_state
+                    .choose_map_modal()
+                    .and_then(|modal| modal.highlighted_filtered_index);
+                let session_mode = match_state.session_mode();
+                crate::app::shell_network_setup::commit_map_selection(
+                    game_config,
+                    shell_art,
+                    frontend.wol.as_ref(),
+                    &frontend.skirmish_shell_state,
+                    &mut frontend.skirmish_aux,
+                    &mut frontend.multiplayer_shell_runtime,
+                    &mut frontend.network_setup_protocol,
+                    shell_layout,
+                    maps,
+                    &mut match_state.session,
+                    session_mode,
+                    process_assets,
+                    selection.mode.id,
+                    map_idx,
+                    row,
+                )
+                .inspect_err(|error| {
+                    log::warn!(
+                        target: "vera20k::app::shell_skirmish",
+                        "Could not accept LAN map selection: {error:#}"
+                    )
+                })
+                .is_ok()
+            },
+        )
+    } else {
+        super::shell_skirmish::commit_choose_map_skirmish_selection(
+            shell_art,
+            &mut frontend.skirmish_shell_state,
+            &mut frontend.skirmish_aux,
+            maps,
+            selection,
+        )
+    };
+    if committed {
+        super::shell_skirmish::close_choose_map_modal(&mut frontend.skirmish_shell_state, dialogs);
+    } else if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
+        modal.show();
+    }
+}
+
+/// A step of the replay list ([`App::replays`]).
+pub(crate) enum ReplaysStep {
+    /// A pointer message on the list (`None` moves).
+    Pointer(Option<bool>),
+    /// The list slides out.
+    Close,
+    /// Watch the replay chosen on this page, once it has slid out.
+    Watch(ShellSlideKind),
+    /// The chosen replay loads: its page has slid out.
+    Load(crate::app::loading::pump::ReplayLaunch),
+    /// A watched replay ended: the list comes back.
+    Return,
+}
+
+/// The replay chosen on the replay list or a result page, ready to load; a
+/// replay that cannot be read says so in a box instead.
+fn replay_to_watch(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    from: ShellSlideKind,
+) -> Option<crate::app::loading::pump::ReplayLaunch> {
+    let path = match from {
+        ShellSlideKind::Replays => crate::ui::movies_credits_shell::family_list_selected(
+            dialogs,
+            crate::ui::replays_shell::DIALOG,
+        )
+        .and_then(|row| frontend.replays.entries().get(row))
+        .map(|entry| entry.path.as_path()),
+        ShellSlideKind::Score => frontend.replays.result(),
+        _ => None,
+    }?;
+    match crate::app::loading::pump::ReplayLaunch::load(path, from) {
+        Ok(launch) => Some(launch),
+        Err(error) => {
+            super::shell_movies_credits::replay_error(
+                platform,
+                renderer,
+                shell_art,
+                &mut frontend.main_menu,
+                dialogs,
+                process_assets,
+                strings,
+                settings,
+                &error,
+            );
+            None
+        }
+    }
+}
+
+/// A result page's replay leaves the match's network room first; answers
+/// whether that also ends the online visit.
+fn left_match_for_replay(
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    shell_layout: &ShellLayout,
+    maps: &Maps,
+    match_state: &mut MatchState,
+    external_launch: &crate::app::external_launch::ExternalLaunch,
+) -> bool {
+    let session_mode = match_state.session_mode();
+    if !super::shell_network_setup::leave_match_for_replay(
+        shell_art,
+        frontend.wol.as_ref(),
+        &mut frontend.multiplayer_shell_runtime,
+        &mut frontend.multiplayer_setup,
+        &mut frontend.network_setup_protocol,
+        &mut frontend.skirmish_shell_state,
+        shell_layout,
+        maps,
+        &mut match_state.lan_service,
+        match_state.live_network.as_mut(),
+        &mut match_state.session,
+        session_mode,
+    ) {
+        return false;
+    }
+    match_state.session.take_network_room_return();
+    super::shell_wol::match_returned(frontend.wol.as_mut(), external_launch, &match_state.session);
+    true
+}
+
+/// After a watched replay the world forgets it and the replay list opens
+/// over the main menu.
+fn reopen_replays(
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    match_state: &mut MatchState,
+    process_assets: &mut ProcessAssets,
+) {
+    match_state.match_diagnostics.end_playback();
+    if let Some(runtime) = match_state
+        .sim_runtime
+        .write_sim(super::match_runtime::sim_host::SimWrite::Presentation)
+    {
+        runtime.simulation.set_replay_observer(false);
+    }
+    match_state.control.set_sandbox_full_visibility(false);
+    match_state
+        .session
+        .begin_offline(SessionMode::Campaign, None);
+    process_assets.use_own_personal_rules();
+    shell_art.release_in_game_pictures();
+    super::shell_movies_credits::open_replays(
+        renderer,
+        shell_layout,
+        &mut frontend.chrome,
+        &mut frontend.main_menu,
+        &mut frontend.replays,
+        dialogs,
+    );
 }
 
 /// Switch interface language and refresh all live labels across shell, match,
@@ -203,13 +513,88 @@ pub(crate) fn toggle_string_keys_view(
     window.request_redraw();
 }
 
+/// A startup card's own buttons, on the import dialog, the game folder and
+/// the restart request. Returns whether the event loop ends.
+fn startup_card_action(
+    window: &crate::app::state::PlatformWindow,
+    startup: &mut crate::app::startup::Startup,
+    exit: &mut crate::app::process_exit::ProcessExit,
+    action: crate::app::frontend::status_screen::Action,
+) -> bool {
+    use crate::app::frontend::status_screen::Action;
+    use crate::util::folder_picker::Pick;
+    match action {
+        Action::ImportAssets => {
+            startup.asset_import_mut().open();
+        }
+        Action::Choose(pick) => {
+            if !crate::ui::asset_import::choose(pick) {
+                let reason = match pick {
+                    Pick::Folder => "VERA:NoFolderPicker",
+                    Pick::Zip => "VERA:NoZipPicker",
+                };
+                startup.asset_import_mut().fail(crate::i18n::tr(reason));
+            }
+        }
+        Action::CancelImport => {
+            startup.asset_import_mut().press_right();
+            if crate::util::folder_picker::cancel_import() {
+                startup.asset_import_mut().cancel_copy();
+            }
+        }
+        Action::OpenGameFolder => {
+            if let Some(folder) = startup.files().copy_game_to() {
+                let folder = folder.to_path_buf();
+                if let Err(error) = std::fs::create_dir_all(&folder) {
+                    log::warn!(
+                        target: "vera20k::app::frontend::status_screen",
+                        "Cannot create {}: {error}",
+                        folder.display()
+                    );
+                }
+                if !crate::app::web_link::open_folder(&folder) {
+                    startup.set_unopened_folder(folder);
+                }
+            }
+        }
+        Action::TryAgain => {
+            exit.ask_restart(crate::app::restart::Restart::GameFolder);
+            return true;
+        }
+        _ => return false,
+    }
+    window.request_redraw();
+    false
+}
+
+/// Plays a shell page's cues under the rules the shown page uses.
+pub(super) fn play_shell_sounds(
+    chrome: &crate::app::frontend::shell_chrome::ShellChromeOwner,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    process_assets: &ProcessAssets,
+    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    sounds: UiSounds,
+) {
+    let rules = crate::app::shell_rules::active_rules(
+        chrome.rules_source(),
+        shell_rules,
+        sim_runtime.rules(),
+    );
+    play_ui_sounds(rules, process_assets.audio_catalog(), sfx_player, sounds);
+}
+
+/// Input on the campaign page: a pointer message (`down`: `None` moves) or a
+/// key on the campaign catalog.
+pub(crate) enum CampaignPageInput {
+    Pointer(Option<bool>),
+    Key(vera20k_gui::Key),
+}
+
 impl App {
     pub(super) fn handle_score_shell_mouse(state: &mut AppState, down: Option<bool>) {
         let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
+            state.frontend.chrome.rules_source(),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
@@ -227,12 +612,12 @@ impl App {
             down,
         ) {
             Some(ScoreShellAction::WatchReplay) => {
-                Self::watch_replay(state, ShellSlideKind::Score)
+                Self::replays(state, ReplaysStep::Watch(ShellSlideKind::Score))
             }
-            Some(ScoreShellAction::Continue) => Self::leave_shell_dialog(
+            Some(ScoreShellAction::Continue) => Self::leave_shell_dialog_then(
                 state,
                 ShellSlideKind::Score,
-                App::leave_mission_result_screen,
+                ShellExitThen::LeaveMissionResult,
             ),
             None => {}
         }
@@ -240,10 +625,7 @@ impl App {
 
     pub(super) fn handle_campaign_score_mouse(state: &mut AppState, down: Option<bool>) {
         let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
+            state.frontend.chrome.rules_source(),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
@@ -258,15 +640,15 @@ impl App {
             &mut state.audio.sfx_player,
             down,
         ) {
-            Some(CampaignScoreAction::VictoryContinue) => Self::leave_shell_dialog(
+            Some(CampaignScoreAction::VictoryContinue) => Self::leave_shell_dialog_then(
                 state,
                 ShellSlideKind::CampaignScore,
-                App::leave_mission_result_screen,
+                ShellExitThen::LeaveMissionResult,
             ),
-            Some(CampaignScoreAction::CampaignEndContinue) => Self::leave_shell_dialog(
+            Some(CampaignScoreAction::CampaignEndContinue) => Self::leave_shell_dialog_then(
                 state,
                 ShellSlideKind::CampaignEnd,
-                crate::app::online_driver::coop_campaign_end_continue,
+                ShellExitThen::CampaignEndReturn,
             ),
             None => {}
         }
@@ -327,10 +709,7 @@ impl App {
     pub(crate) fn resume_shell_after_match(state: &mut AppState) {
         if state.external_launch.is_external() {
             if !crate::app::shell_wol::end_spawned_match(state.frontend.wol.as_mut()) {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 Self::start_quit_cascade(
                     &state.platform,
                     &state.renderer,
@@ -447,10 +826,7 @@ impl App {
         use crate::app::frontend::status_screen::{Buttons, CardEvent};
         use crate::app::input::precedence::{InputLayer, ModalPage, ScreenPage, input_layer};
         let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
+            state.frontend.chrome.rules_source(),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
@@ -515,64 +891,14 @@ impl App {
     ) {
         use crate::app::frontend::status_screen::Action;
         use crate::ui::pause_menu::{InGameMenuState, ModalOutcome};
-        use crate::util::folder_picker::Pick;
         match action {
             Action::Quit => event_loop.exit(),
             Action::BackToMenu => Self::leave_mission_result_screen(state),
-            Action::WatchReplay => Self::watch_replay(state, ShellSlideKind::Score),
-            Action::Resume => {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                Self::enter_in_game_menu_state(
-                    &mut state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.persistence,
-                    &mut state.settings,
-                    InGameMenuState::Closed,
-                )
-            }
-            Action::Abort => {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                Self::enter_in_game_menu_state(
-                    &mut state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.persistence,
-                    &mut state.settings,
-                    InGameMenuState::AbortConfirm,
-                )
-            }
+            Action::WatchReplay => Self::replays(state, ReplaysStep::Watch(ShellSlideKind::Score)),
+            Action::Resume => ShellExitThen::InGameMenu(InGameMenuState::Closed).run(state),
+            Action::Abort => ShellExitThen::InGameMenu(InGameMenuState::AbortConfirm).run(state),
             Action::Leave => {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 Self::apply_in_game_modal_outcome(
                     &mut state.platform,
                     &state.config,
@@ -593,51 +919,15 @@ impl App {
                     ModalOutcome::LeaveMatch { destruct: false },
                 )
             }
-            Action::ImportAssets => {
-                state.startup.asset_import_mut().open();
-                state.platform.window.request_redraw();
-            }
-            Action::Choose(pick) => {
-                if !crate::ui::asset_import::choose(pick) {
-                    let reason = match pick {
-                        Pick::Folder => "VERA:NoFolderPicker",
-                        Pick::Zip => "VERA:NoZipPicker",
-                    };
-                    state
-                        .startup
-                        .asset_import_mut()
-                        .fail(crate::i18n::tr(reason));
+            other => {
+                if startup_card_action(
+                    &state.platform.window,
+                    &mut state.startup,
+                    &mut state.exit,
+                    other,
+                ) {
+                    event_loop.exit();
                 }
-                state.platform.window.request_redraw();
-            }
-            Action::CancelImport => {
-                state.startup.asset_import_mut().press_right();
-                if crate::util::folder_picker::cancel_import() {
-                    state.startup.asset_import_mut().cancel_copy();
-                }
-                state.platform.window.request_redraw();
-            }
-            Action::OpenGameFolder => {
-                if let Some(folder) = state.startup.files().copy_game_to() {
-                    let folder = folder.to_path_buf();
-                    if let Err(error) = std::fs::create_dir_all(&folder) {
-                        log::warn!(
-                            target: "vera20k::app::frontend::status_screen",
-                            "Cannot create {}: {error}",
-                            folder.display()
-                        );
-                    }
-                    if !crate::app::web_link::open_folder(&folder) {
-                        state.startup.set_unopened_folder(folder);
-                    }
-                }
-                state.platform.window.request_redraw();
-            }
-            Action::TryAgain => {
-                state
-                    .exit
-                    .ask_restart(crate::app::restart::Restart::GameFolder);
-                event_loop.exit();
             }
         }
     }
@@ -744,29 +1034,11 @@ impl App {
             let plan = dialog.menu_plan();
             let has_mods = dialog.has_installed_mods();
             Self::dispatch_launcher_options_output(state, dialog);
-            Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
-                let layout = crate::app::frontend::shell_layout::launcher_options_layout(
-                    &state.platform,
-                    &state.renderer,
-                    state.frontend.chrome.screen(),
-                    &state.settings,
-                    Category::LauncherMain,
-                    plan,
-                    has_mods,
-                );
-                {
-                    let Some(dialog) = state.frontend.main_menu.options_dialog_mut() else {
-                        return;
-                    };
-                    dialog.select_category(Category::LauncherMain);
-                    dialog.shell_mouse_move(-1, -1, &layout);
-                }
-                crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(
-                    &mut state.frontend.chrome,
-                    &mut state.dialogs,
-                );
-                state.frontend.chrome.status_line_mut().reset();
-            });
+            Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::Options,
+                ShellExitThen::ReturnToLauncherMain { plan, has_mods },
+            );
             return;
         }
         dialog.request_result(LauncherParentResult::Back);
@@ -784,10 +1056,7 @@ impl App {
             }
             _ => None,
         });
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
+        let rules_source = state.frontend.chrome.rules_source();
         if Self::run_launcher_options_events(
             &mut state.platform,
             &state.config,
@@ -843,36 +1112,14 @@ impl App {
                 | LauncherParentResult::Profiles),
             ) => {
                 state.frontend.main_menu.set_options_dialog(Some(dialog));
-                Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
-                    let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    );
-                    App::commit_launcher_options_result(
-                        &mut state.platform,
-                        &state.config,
-                        &state.renderer,
-                        &mut state.shell_art,
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &state.shell_layout,
-                        &mut state.match_state,
-                        rules_source,
-                        &state.shell_rules,
-                        &state.process_assets,
-                        &state.strings,
-                        &mut state.audio,
-                        &state.persistence,
-                        &mut state.settings,
-                        result,
-                    )
-                });
+                Self::leave_shell_dialog_then(
+                    state,
+                    ShellSlideKind::Options,
+                    ShellExitThen::CommitLauncherOptions(result),
+                );
             }
             Some(result) => {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
                     &mut state.platform,
                     &state.config,
@@ -898,42 +1145,11 @@ impl App {
                 state.frontend.main_menu.set_options_dialog(Some(dialog));
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 if output.check_for_updates {
-                    Self::leave_shell_dialog(state, ShellSlideKind::Options, |state| {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
-                        Self::commit_launcher_options_result(
-                            &mut state.platform,
-                            &state.config,
-                            &state.renderer,
-                            &mut state.shell_art,
-                            &mut state.frontend,
-                            &mut state.dialogs,
-                            &state.shell_layout,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
-                            &state.process_assets,
-                            &state.strings,
-                            &mut state.audio,
-                            &state.persistence,
-                            &mut state.settings,
-                            LauncherParentResult::Back,
-                        );
-                        crate::app::updater::open_check(
-                            &state.platform.window,
-                            &state.renderer,
-                            &mut state.shell_art,
-                            &mut state.frontend.chrome,
-                            &mut state.frontend.main_menu,
-                            &mut state.frontend.updater,
-                            &mut state.dialogs,
-                            &state.process_assets,
-                            &state.strings,
-                            &state.settings,
-                        );
-                    });
+                    Self::leave_shell_dialog_then(
+                        state,
+                        ShellSlideKind::Options,
+                        ShellExitThen::CheckForUpdates,
+                    );
                 }
             }
         }
@@ -948,7 +1164,6 @@ impl App {
         dialogs: &mut DialogController,
         shell_layout: &ShellLayout,
         match_state: &mut MatchState,
-        rules_source: crate::app::shell_rules::RulesSource,
         shell_rules: &crate::app::shell_rules::ShellRules,
         process_assets: &ProcessAssets,
         strings: &Strings,
@@ -957,6 +1172,7 @@ impl App {
         settings: &mut RetailOptionsProfile,
         result: LauncherParentResult,
     ) {
+        let rules_source = frontend.chrome.rules_source();
         frontend.main_menu.set_options_reopen_at(match result {
             LauncherParentResult::Keyboard
             | LauncherParentResult::Mods
@@ -1063,15 +1279,11 @@ impl App {
         {
             dialog.select_category(layout.category);
             Self::dispatch_launcher_options_output(state, dialog);
-            Self::leave_shell_dialog(state, ShellSlideKind::Options, move |state| {
-                if let Some(dialog) = state.frontend.main_menu.options_dialog_mut() {
-                    dialog.select_category(next);
-                    crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(
-                        &mut state.frontend.chrome,
-                        &mut state.dialogs,
-                    );
-                }
-            });
+            Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::Options,
+                ShellExitThen::SelectOptionsCategory(next),
+            );
             return;
         }
         Self::dispatch_launcher_options_output(state, dialog);
@@ -1137,16 +1349,11 @@ impl App {
             state.settings.wide_main_menu(),
             down,
         );
-        play_ui_sounds(
-            crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            ),
-            state.process_assets.audio_catalog(),
+        play_shell_sounds(
+            &state.frontend.chrome,
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+            &state.process_assets,
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -1162,9 +1369,11 @@ impl App {
                     .map(crate::ui::main_menu_shell::action_for_control)
                     && !matches!(action, Action::None)
                 {
-                    Self::leave_shell_dialog(state, ShellSlideKind::MainMenu, move |state| {
-                        App::handle_main_menu_shell_action(state, action)
-                    })
+                    Self::leave_shell_dialog_then(
+                        state,
+                        ShellSlideKind::MainMenu,
+                        ShellExitThen::MainMenuAction(action),
+                    )
                 }
             }
             FamilyPage::SinglePlayer => {
@@ -1172,54 +1381,24 @@ impl App {
                     crate::ui::single_player_shell::SinglePlayerControlId::from_resource_id(id)
                         .map(crate::ui::single_player_shell::action_for_control)
                 {
-                    Self::leave_shell_dialog(state, ShellSlideKind::SinglePlayer, move |state| {
-                        App::handle_single_player_shell_action(state, action)
-                    });
+                    Self::leave_shell_dialog_then(
+                        state,
+                        ShellSlideKind::SinglePlayer,
+                        ShellExitThen::SinglePlayerAction(action),
+                    );
                 }
             }
             FamilyPage::MoviesAndCredits => {
                 if let Some(action) = crate::ui::movies_credits_shell::action_for_control(id) {
-                    Self::leave_shell_dialog(
+                    Self::leave_shell_dialog_then(
                         state,
                         ShellSlideKind::MoviesAndCredits,
-                        move |state| {
-                            if let Some(effect) =
-                                super::shell_movies_credits::handle_movies_credits_action(
-                                    &state.renderer.gpu,
-                                    &mut state.frontend.chrome,
-                                    &mut state.frontend.main_menu,
-                                    &mut state.movies,
-                                    &mut state.dialogs,
-                                    &state.settings,
-                                    action,
-                                )
-                            {
-                                match effect {
-                                    MoviesCreditsEffect::SneakPeeks => {
-                                        Self::start_fullscreen_movie(
-                                            state,
-                                            SNEAK_PEEK_MOVIE,
-                                            MovieReturn::MoviesAndCredits,
-                                        )
-                                    }
-                                    MoviesCreditsEffect::ViewCredits => {
-                                        Self::start_credits_roll(
-                                            state,
-                                            CreditsReturn::MoviesAndCredits,
-                                        )
-                                    }
-                                }
-                            }
-                        },
+                        ShellExitThen::MoviesCreditsAction(action),
                     );
                 }
             }
             FamilyPage::Campaign => {}
         }
-    }
-
-    pub(super) fn handle_main_menu_shell_mouse(state: &mut AppState, down: Option<bool>) {
-        Self::handle_family_page_mouse(state, FamilyPage::MainMenu, down);
     }
 
     pub(super) fn handle_shell_message_box_mouse(state: &mut AppState, down: bool) {
@@ -1240,10 +1419,7 @@ impl App {
             &state.frontend.main_menu,
             &mut state.dialogs,
         );
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
+        let rules_source = state.frontend.chrome.rules_source();
         if Self::shell_menu_pointer(
             &mut state.platform,
             &state.config,
@@ -1285,16 +1461,11 @@ impl App {
             &parts,
             Some(down),
         );
-        play_ui_sounds(
-            crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            ),
-            state.process_assets.audio_catalog(),
+        play_shell_sounds(
+            &state.frontend.chrome,
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+            &state.process_assets,
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -1347,36 +1518,20 @@ impl App {
         let yes = answer == 0;
         match message_box.purpose {
             Purpose::ShellMenu(_) => Self::answer_shell_menu(state, answer),
-            Purpose::ExitGame if yes => {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                Self::confirm_quit(
-                    &state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &state.diag,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.settings,
-                )
-            }
+            Purpose::ExitGame if yes => ShellExitThen::ConfirmQuit.run(state),
             Purpose::SwitchEdition { ra2 } if yes => Self::confirm_edition_switch(state, ra2),
             Purpose::ExitGame | Purpose::SwitchEdition { .. } | Purpose::Notice => {
                 state.platform.window.request_redraw();
             }
             Purpose::CampaignReplay(retry) => Self::answer_campaign_replay(state, retry, answer),
             Purpose::CampaignVictory(victory) => Self::advance_campaign_victory(state, *victory),
-            Purpose::AuthoredCampaignResult(choice) => {
-                crate::app::online_driver::stage_result_answer(state, choice, answer)
-            }
+            Purpose::AuthoredCampaignResult(index) => crate::app::online_driver::stage_result_event(
+                state,
+                crate::app::match_runtime::stage_result::StageEvent::Answered {
+                    index,
+                    response: answer,
+                },
+            ),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Purpose::UpdateOffer(_) => crate::app::updater::answer_offer(
                 &state.platform,
@@ -1422,25 +1577,7 @@ impl App {
                     folder,
                     yes,
                 ) {
-                    let rules_source = crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    );
-                    Self::confirm_quit(
-                        &state.platform,
-                        &state.config,
-                        &state.renderer,
-                        &state.diag,
-                        &mut state.frontend,
-                        &mut state.dialogs,
-                        &mut state.match_state,
-                        rules_source,
-                        &state.shell_rules,
-                        &state.process_assets,
-                        &state.strings,
-                        &mut state.audio,
-                        &state.settings,
-                    );
+                    ShellExitThen::ConfirmQuit.run(state);
                 }
             }
             Purpose::ModFiles(which) => super::shell_mods::answer_mod_files(
@@ -1605,24 +1742,9 @@ impl App {
             crate::app::input::keyboard::KeyboardExit::PumpTerminated,
         ) == Some(crate::ui::shell::keyboard::KeyboardParent::Launcher)
         {
-            super::shell_main_menu::open_launcher_options_dialog(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.chrome,
-                &mut state.frontend.main_menu,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.audio,
-                &state.settings,
-            );
+            ShellExitThen::OpenLauncherOptions.run(state);
         }
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
+        let rules_source = state.frontend.chrome.rules_source();
         Self::close_launcher_options_terminal(
             &mut state.platform,
             &state.config,
@@ -1640,10 +1762,7 @@ impl App {
             &state.persistence,
             &mut state.settings,
         );
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
+        let rules_source = state.frontend.chrome.rules_source();
         if let Some((dialog, opened)) = crate::app::input::pause_menu::on_match_end(
             &mut state.match_state.sim_runtime,
             &state.match_state.match_diagnostics,
@@ -1693,22 +1812,14 @@ impl App {
         }
     }
 
-    pub(super) fn leave_shell_dialog(
-        state: &mut AppState,
-        kind: ShellSlideKind,
-        then: impl FnOnce(&mut AppState) + 'static,
-    ) {
-        Self::begin_leaving_shell_dialog(state, kind, false, Box::new(then));
-    }
-
     pub(super) fn leave_network_setup_dialog(
         state: &mut AppState,
         dialog: crate::ui::multiplayer_setup::SetupDialog,
     ) {
-        Self::leave_shell_dialog(
+        Self::leave_shell_dialog_then(
             state,
             ShellSlideKind::NetworkSetup(dialog),
-            crate::app::online_driver::setup::commit_back,
+            ShellExitThen::NetworkSetupBack,
         );
     }
 
@@ -1729,120 +1840,74 @@ impl App {
         state.platform.window.request_redraw();
     }
 
-    pub(crate) fn return_to_replays(state: &mut AppState) {
-        state.frontend.replays.end_watch();
-        super::loading::pump::clear_loading_state(
-            &mut state.renderer,
-            &mut state.loading,
-            &mut state.process_assets,
-        );
-        Self::return_to_main_menu(state);
-        state.match_state.match_diagnostics.end_playback();
-        if let Some(runtime) = state
-            .match_state
-            .sim_runtime
-            .write_sim(super::match_runtime::sim_host::SimWrite::Presentation)
-        {
-            runtime.simulation.set_replay_observer(false);
-        }
-        state.match_state.control.set_sandbox_full_visibility(false);
-        state
-            .match_state
-            .session
-            .begin_offline(SessionMode::Campaign, None);
-        state.process_assets.use_own_personal_rules();
-        state.shell_art.release_in_game_pictures();
-        super::shell_movies_credits::open_replays(
-            &state.renderer,
-            &state.shell_layout,
-            &mut state.frontend.chrome,
-            &mut state.frontend.main_menu,
-            &mut state.frontend.replays,
-            &mut state.dialogs,
-        );
-    }
-
-    pub(crate) fn close_replays(state: &mut AppState) {
-        Self::leave_shell_dialog(state, ShellSlideKind::Replays, |state| {
-            super::shell_movies_credits::commit_replays_back(
-                &mut state.frontend.chrome,
-                &mut state.frontend.main_menu,
-                &mut state.dialogs,
-                &mut state.frontend.replays,
-                &state.saved_games,
-            );
-            if state.frontend.chrome.shell_route() == ShellRoute::LoadSavedGame {
-                Self::screen_pointer(state, ScreenPage::LoadSavedGame, None);
+    /// The replay list and the replays it plays: a pointer message on the
+    /// list, the list sliding out, a replay chosen there or on a result page,
+    /// its loading once that page slid out, and the list again after it.
+    pub(crate) fn replays(state: &mut AppState, step: ReplaysStep) {
+        match step {
+            ReplaysStep::Pointer(down) => {
+                match super::shell_movies_credits::handle_replays_mouse(
+                    &state.renderer,
+                    &state.shell_layout,
+                    &mut state.frontend.chrome,
+                    &state.frontend.replays,
+                    &mut state.dialogs,
+                    &state.match_state.input,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.audio,
+                    down,
+                ) {
+                    Some(ReplaysAction::WatchReplay) => {
+                        Self::replays(state, ReplaysStep::Watch(ShellSlideKind::Replays))
+                    }
+                    Some(ReplaysAction::CloseReplays) => Self::replays(state, ReplaysStep::Close),
+                    None => {}
+                }
             }
-        });
-    }
-
-    pub(crate) fn watch_replay(state: &mut AppState, from: ShellSlideKind) {
-        let path = match from {
-            ShellSlideKind::Replays => crate::ui::movies_credits_shell::family_list_selected(
-                &state.dialogs,
-                crate::ui::replays_shell::DIALOG,
-            )
-            .and_then(|row| state.frontend.replays.entries().get(row))
-            .map(|entry| entry.path.as_path()),
-            ShellSlideKind::Score => state.frontend.replays.result(),
-            _ => None,
-        };
-        let Some(path) = path else {
-            return;
-        };
-
-        let launch = match crate::app::loading::pump::ReplayLaunch::load(path, from) {
-            Ok(launch) => launch,
-            Err(error) => {
-                return super::shell_movies_credits::replay_error(
+            ReplaysStep::Close => {
+                Self::leave_shell_dialog_then(
+                    state,
+                    ShellSlideKind::Replays,
+                    ShellExitThen::CloseReplays,
+                );
+            }
+            ReplaysStep::Watch(from) => {
+                if let Some(launch) = replay_to_watch(
                     &state.platform,
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend.main_menu,
+                    &mut state.frontend,
                     &mut state.dialogs,
                     &state.process_assets,
                     &state.strings,
                     &state.settings,
-                    &error,
-                );
+                    from,
+                ) {
+                    Self::leave_shell_dialog_then(
+                        state,
+                        from,
+                        ShellExitThen::WatchReplay(Box::new(launch)),
+                    );
+                }
             }
-        };
-        Self::begin_leaving_shell_dialog(
-            state,
-            from,
-            false,
-            Box::new(move |state| {
+            ReplaysStep::Load(launch) => {
                 let crate::app::loading::pump::ReplayLaunch {
                     from,
                     replay,
                     sha256,
                     loading,
                 } = launch;
-
                 if from == ShellSlideKind::Score {
                     Self::close_finished_scenario(state);
-                    let session_mode = state.match_state.session_mode();
-                    if super::shell_network_setup::leave_match_for_replay(
+                    if left_match_for_replay(
                         &mut state.shell_art,
-                        state.frontend.wol.as_ref(),
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &mut state.frontend.multiplayer_setup,
-                        &mut state.frontend.network_setup_protocol,
-                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend,
                         &state.shell_layout,
                         &state.maps,
-                        &mut state.match_state.lan_service,
-                        state.match_state.live_network.as_mut(),
-                        &mut state.match_state.session,
-                        session_mode,
+                        &mut state.match_state,
+                        &state.external_launch,
                     ) {
-                        state.match_state.session.take_network_room_return();
-                        super::shell_wol::match_returned(
-                            state.frontend.wol.as_mut(),
-                            &state.external_launch,
-                            &state.match_state.session,
-                        );
                         App::return_from_wol(state);
                     }
                 }
@@ -1858,83 +1923,25 @@ impl App {
                     .match_diagnostics
                     .begin_playback(replay, None, sha256);
                 super::loading::pump::begin_loading(state, loading);
-            }),
-        );
-    }
-
-    pub(super) fn leave_shell_dialog_for_network_start(
-        state: &mut AppState,
-        dialog: crate::ui::multiplayer_setup::SetupDialog,
-        agreed_seed: u32,
-    ) {
-        Self::begin_leaving_shell_dialog(
-            state,
-            ShellSlideKind::NetworkSetup(dialog),
-            true,
-            Box::new(move |state| crate::app::online_driver::setup::commit_start(state, agreed_seed)),
-        );
-    }
-
-    fn begin_leaving_shell_dialog(
-        state: &mut AppState,
-        kind: ShellSlideKind,
-        network_start: bool,
-        then: ShellExitThen,
-    ) {
-        use crate::app::frontend::shell_transition::{ShellExitStart, begin_shell_exit};
-        let (shell_exit, ctx) = state.frontend.split_shell_exit();
-        match begin_shell_exit(
-            &state.renderer.gpu,
-            &state.shell_art,
-            &ctx,
-            shell_exit,
-            &state.movie_player,
-            &state.movies,
-            &state.shell_layout,
-            &state.match_state.session,
-            state.match_state.session_mode(),
-            kind,
-            network_start,
-            then,
-        ) {
-            ShellExitStart::Sliding => {
-                play_ui_sounds(
-                    crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
-                    UiSound::GuiMoveOut.into(),
+            }
+            ReplaysStep::Return => {
+                state.frontend.replays.end_watch();
+                super::loading::pump::clear_loading_state(
+                    &mut state.renderer,
+                    &mut state.loading,
+                    &mut state.process_assets,
+                );
+                Self::return_to_main_menu(state);
+                reopen_replays(
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    &mut state.process_assets,
                 );
             }
-            ShellExitStart::Immediate(then) => then(state),
-            ShellExitStart::AlreadyLeaving => {}
-        }
-    }
-
-    pub(super) fn drive_shell_exit(state: &mut AppState) {
-        let hidden_online_start =
-            Self::online_start_runs_while_hidden(&state.platform, &state.match_state);
-        let (shell_exit, ctx) = state.frontend.split_shell_exit();
-        if let Some(then) = crate::app::frontend::shell_transition::advance_shell_exit(
-            &state.shell_art,
-            &ctx,
-            shell_exit,
-            &state.movie_player,
-            &state.movies,
-            &state.shell_layout,
-            &state.match_state.session,
-            state.match_state.session_mode(),
-            &mut state.audio.sfx_player,
-            hidden_online_start,
-            Instant::now(),
-        ) {
-            then(state);
         }
     }
 
@@ -1992,16 +1999,11 @@ impl App {
                     &state.persistence.repository,
                     &mut state.saved_games,
                 );
-                play_ui_sounds(
-                    crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    ),
-                    state.process_assets.audio_catalog(),
+                play_shell_sounds(
+                    &state.frontend.chrome,
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                    &state.process_assets,
                     &mut state.audio.sfx_player,
                     sounds,
                 );
@@ -2058,19 +2060,7 @@ impl App {
                 &mut state.dialogs,
                 &state.persistence.repository,
             ),
-            Action::Options => super::shell_main_menu::open_launcher_options_dialog(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.chrome,
-                &mut state.frontend.main_menu,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.audio,
-                &state.settings,
-            ),
+            Action::Options => ShellExitThen::OpenLauncherOptions.run(state),
             Action::MoviesAndCredits => super::shell_movies_credits::open_movies_credits_page(
                 &mut state.frontend.chrome,
                 &mut state.frontend.main_menu,
@@ -2097,8 +2087,11 @@ impl App {
                         crate::app::online_driver::lan::open_lan_lobby(state);
                     }
                     _ => {
-                        let capture_provider = state.frontend.wol_test.capture_provider();
-                        Self::open_wol_welcome_page(state, capture_provider);
+                        let provider = state.frontend.wol_test.capture_provider();
+                        crate::app::online_driver::wol::route(
+                            state,
+                            crate::app::online_driver::wol::WolCall::OpenWelcome(provider),
+                        );
                     }
                 }
             }
@@ -2132,10 +2125,7 @@ impl App {
         state
             .exit
             .ask_restart(crate::app::restart::Restart::Edition);
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
+        let rules_source = state.frontend.chrome.rules_source();
         Self::start_quit_cascade(
             &state.platform,
             &state.renderer,
@@ -2190,16 +2180,11 @@ impl App {
             &parts,
             event,
         );
-        play_ui_sounds(
-            crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            ),
-            state.process_assets.audio_catalog(),
+        play_shell_sounds(
+            &state.frontend.chrome,
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+            &state.process_assets,
             &mut state.audio.sfx_player,
             sounds,
         );
@@ -2210,67 +2195,89 @@ impl App {
 
     // --- Campaign selection driver ---
 
-    pub(super) fn handle_campaign_mouse_up(state: &mut AppState) {
+    /// One input on the campaign page. A chosen campaign starts once the page
+    /// has slid out.
+    pub(super) fn campaign_page(state: &mut AppState, input: CampaignPageInput) {
         let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
+            state.frontend.chrome.rules_source(),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        match super::shell_campaign::handle_campaign_mouse_up(
-            &state.renderer.gpu,
-            &mut state.frontend.chrome,
-            &mut state.frontend.campaign_shell,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.match_state.input,
-            rules,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
-        ) {
-            Some(CampaignAction::Back) => {
-                Self::leave_shell_dialog(state, ShellSlideKind::Campaign, |state| {
-                    super::shell_campaign::commit_campaign_back(
-                        &mut state.frontend.chrome,
-                        &mut state.frontend.main_menu,
-                        &mut state.frontend.campaign_shell,
-                        &mut state.dialogs,
-                        &state.persistence.repository,
-                    )
-                });
+        let action = match input {
+            CampaignPageInput::Pointer(None) => {
+                super::shell_campaign::handle_campaign_mouse_move(
+                    &state.renderer.gpu,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.campaign_shell,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.match_state.input,
+                    rules,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                );
+                None
             }
-            Some(CampaignAction::Select(selection)) => Self::select_campaign(state, selection),
+            CampaignPageInput::Pointer(Some(true)) => {
+                super::shell_campaign::handle_campaign_mouse_down(
+                    &state.renderer.gpu,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.campaign_shell,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.match_state.input,
+                    rules,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                );
+                None
+            }
+            CampaignPageInput::Pointer(Some(false)) => {
+                super::shell_campaign::handle_campaign_mouse_up(
+                    &state.renderer.gpu,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.campaign_shell,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.match_state.input,
+                    rules,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                )
+            }
+            CampaignPageInput::Key(key) => super::shell_campaign::campaign_catalog_key(
+                &state.renderer.gpu,
+                &state.shell_layout,
+                &mut state.frontend.campaign_shell,
+                &mut state.dialogs,
+                &state.process_assets,
+                key,
+            )
+            .map(CampaignAction::Select),
+        };
+        match action {
+            Some(CampaignAction::Back) => Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::Campaign,
+                ShellExitThen::CampaignBack,
+            ),
+            Some(CampaignAction::Select(selection)) => {
+                if super::shell_campaign::prepare_campaign_selection(
+                    &mut state.frontend.campaign_shell,
+                    &mut state.persistence,
+                    &mut state.settings,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    selection,
+                ) {
+                    Self::leave_shell_dialog_then(
+                        state,
+                        ShellSlideKind::Campaign,
+                        ShellExitThen::StartCampaign(selection),
+                    );
+                }
+            }
             None => {}
-        }
-    }
-
-    pub(super) fn campaign_catalog_key(state: &mut AppState, key: vera20k_gui::Key) {
-        if let Some(selection) = super::shell_campaign::campaign_catalog_key(
-            &state.renderer.gpu,
-            &state.shell_layout,
-            &mut state.frontend.campaign_shell,
-            &mut state.dialogs,
-            &state.process_assets,
-            key,
-        ) {
-            Self::select_campaign(state, selection);
-        }
-    }
-
-    fn select_campaign(state: &mut AppState, selection: CampaignSelection) {
-        if super::shell_campaign::prepare_campaign_selection(
-            &mut state.frontend.campaign_shell,
-            &mut state.persistence,
-            &mut state.settings,
-            &state.process_assets,
-            &mut state.audio.sfx_player,
-            selection,
-        ) {
-            Self::leave_shell_dialog(state, ShellSlideKind::Campaign, move |state| {
-                App::commit_campaign_start(state, selection)
-            });
         }
     }
 
@@ -2346,7 +2353,10 @@ impl App {
         state.match_state.input.set_zoom_immediate(1.0);
         if let Some(movie) = movie {
             state.audio.stop_theme();
-            Self::start_fullscreen_movie(state, &movie, MovieReturn::CampaignStart(Box::new(request)));
+            Self::fullscreen_movie(
+                state,
+                MovieStep::Start(&movie, MovieReturn::CampaignStart(Box::new(request))),
+            );
         } else {
             crate::app::loading::pump::begin_loading(state, request);
         }
@@ -2366,156 +2376,76 @@ impl App {
             state.settings.wide_main_menu(),
             down,
         );
-        play_ui_sounds(
-            crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            ),
-            state.process_assets.audio_catalog(),
+        play_shell_sounds(
+            &state.frontend.chrome,
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+            &state.process_assets,
             &mut state.audio.sfx_player,
             sounds,
         );
         match action {
             Some(MovieListAction::PlaySelected) => {
-                Self::leave_shell_dialog(state, ShellSlideKind::MovieList, |state| {
-                    if let Some(file) = super::shell_movies_credits::play_selected_movie(
-                        &state.dialogs,
-                        &mut state.movies,
-                    ) {
-                        Self::start_fullscreen_movie(state, file, MovieReturn::MovieList);
-                    }
-                });
+                Self::leave_shell_dialog_then(
+                    state,
+                    ShellSlideKind::MovieList,
+                    ShellExitThen::PlaySelectedMovie,
+                );
             }
             Some(MovieListAction::BackToMoviesAndCredits) => {
-                Self::leave_shell_dialog(state, ShellSlideKind::MovieList, |state| {
-                    super::shell_movies_credits::open_movies_credits_page(
-                        &mut state.frontend.chrome,
-                        &mut state.frontend.main_menu,
-                        &mut state.movies,
-                        &mut state.dialogs,
-                    )
-                });
+                Self::leave_shell_dialog_then(
+                    state,
+                    ShellSlideKind::MovieList,
+                    ShellExitThen::OpenMoviesCredits,
+                );
             }
             None => {}
         }
     }
 
-    pub(super) fn start_fullscreen_movie(state: &mut AppState, name: &str, return_to: MovieReturn) {
-        let running_scenario = matches!(&return_to, MovieReturn::RunningScenario);
-        super::shell_movies_credits::destroy_current_shell_dialog(
-            &mut state.frontend.chrome,
-            &mut state.frontend.main_menu,
-            &mut state.dialogs,
-        );
-        state.movies.close_list();
-        let stem = movie_stem(name);
-        state
-            .settings
-            .note_movie_played(MovieCatalog::for_launch(), stem);
-        if running_scenario && state.renderer.gpu.device_lost().is_some() {
-            return;
-        }
-        if running_scenario
-            && state
-                .match_state
-                .sim_runtime
-                .runtime()
-                .is_some_and(|runtime| !runtime.simulation.session().uses_campaign_world())
-        {
-            return;
-        }
-        let file_name = format!("{stem}.BIK");
-        let resolved = state
-            .process_assets
-            .manager()
-            .and_then(|assets| crate::assets::movie_media::open_movie(assets, &file_name));
-        let Some(media) = resolved else {
-            log::info!(
-                target: "vera20k::app::shell_movies_credits",
-                "Play_Movie: {file_name} is not installed"
-            );
-            Self::return_from_fullscreen_movie(state, return_to);
-            return;
-        };
-        let surface = match media.and_then(|(media, source)| {
-            crate::render::bink_movie::BinkMovieSurface::from_media(
-                &state.renderer.gpu,
-                &state.renderer.batch_renderer,
-                media,
-                source,
-                false,
-                wgpu::FilterMode::Linear,
-            )
-        }) {
-            Ok(surface) => surface,
-            Err(err) => {
-                log::warn!(
-                    target: "vera20k::app::shell_movies_credits",
-                    "Bink Error: {file_name}: {err:#}"
+    /// The fullscreen movie: start one, end it early, or run its frame. A
+    /// movie that ends, or one that cannot play, returns where its
+    /// [`MovieReturn`] says; answers whether it did.
+    pub(super) fn fullscreen_movie(state: &mut AppState, step: MovieStep<'_>) -> bool {
+        let return_to = match step {
+            MovieStep::Start(name, return_to) => {
+                super::shell_movies_credits::destroy_current_shell_dialog(
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
                 );
-                Self::return_from_fullscreen_movie(state, return_to);
-                return;
+                state.movies.close_list();
+                let stem = movie_stem(name);
+                state
+                    .settings
+                    .note_movie_played(MovieCatalog::for_launch(), stem);
+                play_movie(
+                    &state.platform,
+                    &state.renderer,
+                    &mut state.frontend.chrome,
+                    &state.match_state,
+                    &state.process_assets,
+                    &mut state.audio,
+                    &state.settings,
+                    &mut state.movie_player,
+                    stem,
+                    return_to,
+                )
             }
+            MovieStep::Finish => super::shell_movies_credits::finish_fullscreen_movie(
+                &mut state.movie_player,
+                &mut state.audio,
+            ),
+            MovieStep::Advance => super::shell_movies_credits::advance_fullscreen_movie(
+                &state.renderer.gpu,
+                &mut state.movie_player,
+                &mut state.audio,
+                &state.settings,
+            ),
         };
-        let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-        state.audio.set_movie_audio_held(true, wall_ms);
-        state.audio.set_movie_sounds_suspended(true, wall_ms);
-        let voice_volume = (state.settings.voice_volume()).clamp(0.0, 1.0);
-        let subtitles =
-            crate::app::movie_subtitles::cues_for_movie(state.process_assets.manager(), stem)
-                .and_then(|cues| {
-                    crate::app::movie_subtitles::SubtitleTrack::new(
-                        cues,
-                        surface.fps_num(),
-                        surface.fps_den(),
-                    )
-                });
-        let activity = return_to.activity(&state.platform, state.match_state.session_mode());
-        let movie = FullscreenMovie::new(
-            surface,
-            state.audio.movie_mixer(),
-            voice_volume,
-            subtitles,
-            return_to,
-            activity,
-            state.settings.movie_subtitle_outline(),
-        );
-        state.movie_player.play(movie);
-        if running_scenario {
-            state
-                .frontend
-                .chrome
-                .set_screen(GameScreen::MainMenu);
-        }
-    }
-
-    pub(super) fn finish_fullscreen_movie(state: &mut AppState) {
-        if let Some(return_to) = super::shell_movies_credits::finish_fullscreen_movie(
-            &mut state.movie_player,
-            &mut state.audio,
-        ) {
-            Self::return_from_fullscreen_movie(state, return_to);
-        }
-    }
-
-    pub(super) fn advance_fullscreen_movie(state: &mut AppState) -> bool {
-        if let Some(return_to) = super::shell_movies_credits::advance_fullscreen_movie(
-            &state.renderer.gpu,
-            &mut state.movie_player,
-            &mut state.audio,
-            &state.settings,
-        ) {
-            Self::return_from_fullscreen_movie(state, return_to);
-            return true;
-        }
-        false
-    }
-
-    fn return_from_fullscreen_movie(state: &mut AppState, return_to: MovieReturn) {
+        let Some(return_to) = return_to else {
+            return false;
+        };
         match return_to {
             MovieReturn::StartupLogo | MovieReturn::StartupIntro => {
                 state.platform.window.request_redraw();
@@ -2564,11 +2494,14 @@ impl App {
                 *defeat,
             ),
         }
+        true
     }
 
-    pub(super) fn start_credits_roll(state: &mut AppState, return_to: CreditsReturn) {
-        if let Some(CreditsReturnAction::ResumeShellAfterMatch) =
-            super::shell_movies_credits::start_credits_roll(
+    /// The credits roll: start it, or run its frame. A roll that ends after
+    /// a match resumes the shell.
+    pub(super) fn credits_roll(state: &mut AppState, step: CreditsStep) {
+        let action = match step {
+            CreditsStep::Start(return_to) => super::shell_movies_credits::start_credits_roll(
                 &state.renderer,
                 &mut state.frontend.chrome,
                 &mut state.frontend.main_menu,
@@ -2579,45 +2512,18 @@ impl App {
                 &mut state.audio,
                 &mut state.settings,
                 return_to,
-            )
-        {
-            Self::resume_shell_after_match(state);
-        }
-    }
-
-    pub(super) fn advance_credits_roll(state: &mut AppState) {
-        if let Some(CreditsReturnAction::ResumeShellAfterMatch) =
-            super::shell_movies_credits::advance_credits_roll(
+            ),
+            CreditsStep::Advance => super::shell_movies_credits::advance_credits_roll(
                 &mut state.frontend.chrome,
                 &mut state.frontend.main_menu,
                 &mut state.movies,
                 &mut state.dialogs,
                 &mut state.audio,
                 &mut state.settings,
-            )
-        {
+            ),
+        };
+        if let Some(CreditsReturnAction::ResumeShellAfterMatch) = action {
             Self::resume_shell_after_match(state);
-        }
-    }
-
-    pub(super) fn handle_replays_mouse(state: &mut AppState, down: Option<bool>) {
-        match super::shell_movies_credits::handle_replays_mouse(
-            &state.renderer,
-            &state.shell_layout,
-            &mut state.frontend.chrome,
-            &state.frontend.replays,
-            &mut state.dialogs,
-            &state.match_state.input,
-            &state.shell_rules,
-            &state.process_assets,
-            &mut state.audio,
-            down,
-        ) {
-            Some(ReplaysAction::WatchReplay) => {
-                Self::watch_replay(state, ShellSlideKind::Replays)
-            }
-            Some(ReplaysAction::CloseReplays) => Self::close_replays(state),
-            None => {}
         }
     }
 
@@ -2888,57 +2794,13 @@ impl App {
                 state.match_state.session_mode(),
             ) {
                 Some(kind) => {
-                    Self::leave_shell_dialog(state, kind, |state| {
-                        super::shell_main_menu::open_launcher_options_dialog(
-                            &state.platform,
-                            &state.config,
-                            &state.renderer,
-                            &mut state.shell_art,
-                            &mut state.frontend.chrome,
-                            &mut state.frontend.main_menu,
-                            &mut state.dialogs,
-                            &state.process_assets,
-                            &state.strings,
-                            &state.audio,
-                            &state.settings,
-                        )
-                    });
+                    Self::leave_shell_dialog_then(state, kind, ShellExitThen::OpenLauncherOptions);
                 }
-                None => super::shell_main_menu::open_launcher_options_dialog(
-                    &state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.chrome,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.audio,
-                    &state.settings,
-                ),
+                None => ShellExitThen::OpenLauncherOptions.run(state),
             },
             2 => {
                 Self::prepare_shell_terminal_exit(state);
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                Self::confirm_quit(
-                    &state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &state.diag,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.settings,
-                );
+                ShellExitThen::ConfirmQuit.run(state);
             }
             _ => {}
         }
@@ -2960,24 +2822,9 @@ impl App {
                 crate::app::input::keyboard::KeyboardExit::PumpTerminated,
             ) == Some(KeyboardParent::Launcher)
         {
-            super::shell_main_menu::open_launcher_options_dialog(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.chrome,
-                &mut state.frontend.main_menu,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.audio,
-                &state.settings,
-            );
+            ShellExitThen::OpenLauncherOptions.run(state);
         }
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
+        let rules_source = state.frontend.chrome.rules_source();
         Self::close_launcher_options_terminal(
             &mut state.platform,
             &state.config,
@@ -3014,10 +2861,7 @@ impl App {
     pub(super) fn poll_updater(state: &mut AppState) -> Option<Instant> {
         let main_menu_ready = state.frontend.updater.has_pending_offer() && {
             let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
+                state.frontend.chrome.rules_source(),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
             );
@@ -3051,40 +2895,14 @@ impl App {
         );
         match polled.effect {
             Some(crate::app::updater::UpdateEffect::LeaveMainMenuForOffer) => {
-                Self::leave_shell_dialog(state, ShellSlideKind::MainMenu, |state| {
-                    crate::app::updater::open_offer(
-                        &state.platform.window,
-                        &state.renderer,
-                        &mut state.shell_art,
-                        &mut state.frontend.chrome,
-                        &mut state.frontend.main_menu,
-                        &state.frontend.updater,
-                        &mut state.dialogs,
-                        &state.process_assets,
-                        &state.settings,
-                    )
-                });
+                Self::leave_shell_dialog_then(
+                    state,
+                    ShellSlideKind::MainMenu,
+                    ShellExitThen::OpenUpdateOffer,
+                );
             }
             Some(crate::app::updater::UpdateEffect::ConfirmQuit) => {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                Self::confirm_quit(
-                    &state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &state.diag,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.settings,
-                );
+                ShellExitThen::ConfirmQuit.run(state)
             }
             None => {}
         }
@@ -3100,10 +2918,7 @@ impl App {
             &state.movies,
         ) == ScreenPage::Mods;
         let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
+            state.frontend.chrome.rules_source(),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
@@ -3126,248 +2941,217 @@ impl App {
             on_mods_page,
             down,
         ) {
-            Self::leave_shell_dialog(state, ShellSlideKind::Mods, |state| {
-                super::shell_mods::close_mods_page(
-                    &mut state.frontend.chrome,
-                    &mut state.frontend.main_menu,
-                    &mut state.frontend.mods,
-                    &mut state.dialogs,
-                );
-                super::shell_main_menu::open_launcher_options_dialog(
-                    &state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.chrome,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.audio,
-                    &state.settings,
-                );
-            });
+            Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, ShellExitThen::CloseMods);
         }
     }
 
     // --- Skirmish, Choose Map, and Random Map Entry drivers ---
 
-    pub(super) fn apply_random_map_leave(state: &mut AppState, leave: RandomMapLeave) {
-        match leave {
-            RandomMapLeave::Accept => {
-                Self::leave_shell_dialog(state, ShellSlideKind::RandomMap, Self::accept_random_map_setup);
+    /// The Random Map page: it slides out to accept or cancel, its map
+    /// generation runs, or its accepted map is put to use. Answers, for the
+    /// generation, whether the page changed.
+    pub(super) fn random_map(state: &mut AppState, step: RandomMapStep) -> bool {
+        let (leave, changed) = match step {
+            RandomMapStep::Leave(leave) => (leave, false),
+            RandomMapStep::Poll => {
+                let (changed, accept_ready) = super::shell_random_map::poll_random_map_generation(
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.match_state.sim_runtime,
+                    &mut state.process_assets,
+                    &state.random,
+                );
+                if !accept_ready {
+                    return changed;
+                }
+                (RandomMapLeave::Accept, changed)
             }
-            RandomMapLeave::Cancel => {
-                Self::leave_shell_dialog(state, ShellSlideKind::RandomMap, |state| {
-                    super::shell_random_map::cancel_random_map_setup(
-                        state.config.game_config(),
-                        &mut state.frontend.skirmish_shell_state,
-                        &mut state.frontend.skirmish_aux,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                    )
-                });
+            RandomMapStep::Accept => {
+                let selection = super::shell_random_map::accept_random_map_setup(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &mut state.maps,
+                    &state.match_state.session,
+                    &state.process_assets,
+                );
+                if let Some(selection) = selection {
+                    Self::choose_map(state, ChooseMapInput::Use(selection));
+                }
+                super::shell_random_map::show_choose_map_after_random_map(
+                    &mut state.frontend.skirmish_shell_state,
+                );
+                return false;
             }
-        }
-    }
-
-    pub(super) fn poll_random_map_generation(state: &mut AppState) -> bool {
-        let (changed, accept_ready) = super::shell_random_map::poll_random_map_generation(
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.frontend.skirmish_aux,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.match_state.sim_runtime,
-            &mut state.process_assets,
-            &state.random,
-        );
-        if accept_ready {
-            Self::apply_random_map_leave(state, RandomMapLeave::Accept);
-        }
+        };
+        let then = match leave {
+            RandomMapLeave::Accept => ShellExitThen::AcceptRandomMap,
+            RandomMapLeave::Cancel => ShellExitThen::CancelRandomMap,
+        };
+        Self::leave_shell_dialog_then(state, ShellSlideKind::RandomMap, then);
         changed
     }
 
-    pub(super) fn accept_random_map_setup(state: &mut AppState) {
-        let selection = super::shell_random_map::accept_random_map_setup(
-            &state.platform,
-            &state.config,
-            &state.renderer,
-            &state.frontend.chrome,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.frontend.skirmish_aux,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.maps,
-            &state.match_state.session,
-            &state.process_assets,
-        );
-        if let Some(selection) = selection {
-            Self::commit_choose_map_use(state, selection);
-        }
-        super::shell_random_map::show_choose_map_after_random_map(
-            &mut state.frontend.skirmish_shell_state,
-        );
-    }
-
-    pub(super) fn commit_choose_map_use(
-        state: &mut AppState,
-        selection: crate::ui::skirmish_shell::ChooseMapSelection,
-    ) {
-        let committed = if state.frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
-            super::shell_skirmish::resolve_choose_map_record(&state.maps, selection).is_some_and(
-                |(map_idx, _)| {
-                    let row = state
-                        .frontend
-                        .skirmish_shell_state
-                        .choose_map_modal()
-                        .and_then(|modal| modal.highlighted_filtered_index);
-                    let session_mode = state.match_state.session_mode();
-                    crate::app::shell_network_setup::commit_map_selection(
-                        state.config.game_config(),
-                        &mut state.shell_art,
-                        state.frontend.wol.as_ref(),
-                        &state.frontend.skirmish_shell_state,
-                        &mut state.frontend.skirmish_aux,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &mut state.frontend.network_setup_protocol,
-                        &state.shell_layout,
-                        &state.maps,
-                        &mut state.match_state.session,
-                        session_mode,
-                        &state.process_assets,
-                        selection.mode.id,
-                        map_idx,
-                        row,
+    /// The Choose Map page: a pointer message (`down`: `None` moves) or key
+    /// on its prompt, its search's Backspace, the page sliding out, or its
+    /// map put to use. Answers whether the prompt or the search took the
+    /// input.
+    pub(super) fn choose_map(state: &mut AppState, input: ChooseMapInput) -> bool {
+        use crate::ui::shell::modal::control::OK;
+        // The prompt's hit, and for a pointer message its `down`.
+        let (prompt, dialog, answer, pointer) = match input {
+            ChooseMapInput::Leave(leave) => {
+                let then = match leave {
+                    ChooseMapLeave::UseSavedSeed(file) => ShellExitThen::ChooseMapSavedSeed(file),
+                    ChooseMapLeave::UseSelection => ShellExitThen::ChooseMapSelection,
+                    ChooseMapLeave::Cancel => ShellExitThen::CloseChooseMap,
+                    ChooseMapLeave::CreateRandomMap => ShellExitThen::ChooseMapRandomMap,
+                };
+                Self::leave_shell_dialog_then(state, ShellSlideKind::ChooseMap, then);
+                return true;
+            }
+            ChooseMapInput::Use(selection) => {
+                use_chosen_map(
+                    state.config.game_config(),
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &state.maps,
+                    &mut state.match_state,
+                    &state.process_assets,
+                    selection,
+                );
+                return true;
+            }
+            #[cfg(any(target_os = "android", target_os = "horizon"))]
+            ChooseMapInput::Backspace => {
+                let rules = crate::app::shell_rules::active_rules(
+                    state.frontend.chrome.rules_source(),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let on_choose_map_screen = matches!(
+                    crate::app::input::precedence::input_layer(
+                        &state.platform,
+                        &state.renderer,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.movie_player,
+                        &state.movies,
+                        &state.match_state,
+                        rules,
+                        &state.settings,
+                        &state.saved_games,
+                        &state.exit,
+                    ),
+                    crate::app::input::precedence::InputLayer::Screen(
+                        ScreenPage::NetworkSetup | ScreenPage::Skirmish
                     )
-                    .inspect_err(|error| {
-                        log::warn!(
-                            target: "vera20k::app::shell_skirmish",
-                            "Could not accept LAN map selection: {error:#}"
-                        )
-                    })
-                    .is_ok()
-                },
-            )
-        } else {
-            super::shell_skirmish::commit_choose_map_skirmish_selection(
-                &mut state.shell_art,
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.frontend.skirmish_aux,
-                &state.maps,
-                selection,
-            )
-        };
-        if committed {
-            super::shell_skirmish::close_choose_map_modal(
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.dialogs,
-            );
-        } else if let Some(modal) = state.frontend.skirmish_shell_state.choose_map_modal_mut() {
-            modal.show();
-        }
-    }
-
-    pub(super) fn apply_choose_map_leave(state: &mut AppState, leave: ChooseMapLeave) {
-        match leave {
-            ChooseMapLeave::UseSavedSeed(file) => {
-                Self::leave_shell_dialog(state, ShellSlideKind::ChooseMap, move |state| {
-                    super::shell_skirmish::commit_choose_map_random_map(
-                        state.config.game_config(),
-                        &state.frontend.chrome,
-                        &mut state.frontend.skirmish_shell_state,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &state.process_assets,
-                    );
-                    super::shell_saved_seeds::load_random_map_seed(
-                        state.config.game_config(),
-                        &state.frontend.chrome,
-                        &mut state.frontend.skirmish_shell_state,
-                        &mut state.frontend.skirmish_aux,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &state.maps,
-                        &state.match_state.session,
-                        &mut state.match_state.sim_runtime,
-                        &mut state.process_assets,
-                        &state.strings,
-                        &state.random,
-                        &file,
-                        true,
-                    );
-                });
+                );
+                return super::shell_skirmish::choose_map_search_input(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.dialogs,
+                    &state.maps,
+                    on_choose_map_screen,
+                    vera20k_gui::InputEvent::Key(vera20k_gui::Key::Backspace),
+                );
             }
-            ChooseMapLeave::UseSelection => {
-                Self::leave_shell_dialog(state, ShellSlideKind::ChooseMap, |state| {
-                    if let Some(selection) = state
-                        .frontend
-                        .skirmish_shell_state
-                        .choose_map_modal_mut()
-                        .and_then(|modal| modal.use_selection.take())
-                    {
-                        Self::commit_choose_map_use(state, selection);
-                    }
-                });
-            }
-            ChooseMapLeave::Cancel => {
-                Self::leave_shell_dialog(state, ShellSlideKind::ChooseMap, |state| {
-                    super::shell_skirmish::close_choose_map_modal(
+            ChooseMapInput::Pointer(down) => {
+                let mut sounds = UiSounds::default();
+                let Some((prompt, dialog, pressed)) =
+                    super::shell_skirmish::choose_map_prompt_pointer_hit(
+                        &state.renderer,
+                        &state.frontend.chrome,
+                        &state.frontend.main_menu,
                         &mut state.frontend.skirmish_shell_state,
                         &mut state.dialogs,
-                    );
-                });
+                        &state.match_state.input,
+                        &mut sounds,
+                        down,
+                    )
+                else {
+                    return false;
+                };
+                play_shell_sounds(
+                    &state.frontend.chrome,
+                    &state.shell_rules,
+                    &state.match_state.sim_runtime,
+                    &state.process_assets,
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+                (prompt, dialog, pressed, Some(down))
             }
-            ChooseMapLeave::CreateRandomMap => {
-                Self::leave_shell_dialog(state, ShellSlideKind::ChooseMap, |state| {
-                    super::shell_skirmish::commit_choose_map_random_map(
-                        state.config.game_config(),
+            ChooseMapInput::Key { enter } => {
+                let Some((prompt, dialog, answer)) =
+                    super::shell_skirmish::choose_map_prompt_key_hit(
+                        &state.renderer,
                         &state.frontend.chrome,
                         &mut state.frontend.skirmish_shell_state,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &state.process_assets,
-                    );
-                });
+                        &mut state.dialogs,
+                        enter,
+                    )
+                else {
+                    return false;
+                };
+                (prompt, dialog, answer, None)
+            }
+        };
+        if let Some(id) = answer {
+            let leave = super::shell_skirmish::answer_choose_map_prompt(
+                &state.platform,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.maps,
+                &state.match_state.session,
+                prompt,
+                id == OK,
+            );
+            if let Some(leave) = leave {
+                Self::choose_map(state, ChooseMapInput::Leave(leave));
+            }
+            super::shell_skirmish::drop_choose_map_prompt(
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.dialogs,
+                dialog,
+            );
+            if pointer.is_some() {
+                Self::skirmish_pointer(state, None);
             }
         }
+        // A key, a press or a release redraws; a move does not.
+        if pointer != Some(None) {
+            state.platform.window.request_redraw();
+        }
+        true
     }
 
     pub(super) fn apply_skirmish_leave(state: &mut AppState, leave: SkirmishLeave) {
         match leave {
-            SkirmishLeave::Start(session) => {
-                Self::leave_shell_dialog(state, ShellSlideKind::Skirmish, move |state| {
-                    Self::commit_skirmish_start(state, session);
-                });
-            }
-            SkirmishLeave::Back => {
-                Self::leave_shell_dialog(state, ShellSlideKind::Skirmish, |state| {
-                    super::shell_skirmish::commit_skirmish_back(
-                        &mut state.shell_art,
-                        &mut state.frontend.chrome,
-                        &mut state.frontend.main_menu,
-                        &mut state.frontend.skirmish_shell_state,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &mut state.dialogs,
-                        &state.persistence.repository,
-                    );
-                });
-            }
-            SkirmishLeave::ChooseMap => {
-                Self::leave_shell_dialog(state, ShellSlideKind::Skirmish, |state| {
-                    let setup_open = crate::app::shell_network_setup::setup_dialog_open(
-                        state.frontend.network_setup_protocol.as_ref(),
-                    );
-                    super::shell_skirmish::open_choose_map_from_skirmish(
-                        &state.config,
-                        &state.renderer,
-                        &mut state.shell_art,
-                        &state.frontend.chrome,
-                        &mut state.frontend.skirmish_shell_state,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &mut state.dialogs,
-                        &mut state.maps,
-                        &state.match_state.session,
-                        state.match_state.session_mode(),
-                        setup_open,
-                        &mut state.process_assets,
-                        &state.strings,
-                    );
-                });
-            }
+            SkirmishLeave::Start(session) => Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::Skirmish,
+                ShellExitThen::StartSkirmish(Box::new(session)),
+            ),
+            SkirmishLeave::Back => Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::Skirmish,
+                ShellExitThen::SkirmishBack,
+            ),
+            SkirmishLeave::ChooseMap => Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::Skirmish,
+                ShellExitThen::SkirmishChooseMap,
+            ),
             SkirmishLeave::SwitchLayout => {
                 super::shell_skirmish::switch_skirmish_layout(
                     &state.platform.window,
@@ -3514,260 +3298,111 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn choose_map_prompt_pointer(state: &mut AppState, down: Option<bool>) -> bool {
-        use crate::ui::shell::modal::control::OK;
-        let mut sounds = UiSounds::default();
-        let Some((prompt, dialog, pressed)) = super::shell_skirmish::choose_map_prompt_pointer_hit(
-            &state.renderer,
-            &state.frontend.chrome,
-            &state.frontend.main_menu,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.dialogs,
-            &state.match_state.input,
-            &mut sounds,
-            down,
-        ) else {
-            return false;
-        };
-        play_ui_sounds(
-            crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            ),
-            state.process_assets.audio_catalog(),
-            &mut state.audio.sfx_player,
-            sounds,
-        );
-        if let Some(id) = pressed {
-            let leave = super::shell_skirmish::answer_choose_map_prompt(
-                &state.platform,
-                &state.frontend.chrome,
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.maps,
-                &state.match_state.session,
-                prompt,
-                id == OK,
-            );
-            if let Some(leave) = leave {
-                Self::apply_choose_map_leave(state, leave);
-            }
-            super::shell_skirmish::drop_choose_map_prompt(
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.dialogs,
-                dialog,
-            );
-            Self::handle_skirmish_shell_mouse_move(state);
-        }
-        if down.is_some() {
-            state.platform.window.request_redraw();
-        }
-        true
-    }
-
-    pub(super) fn handle_choose_map_prompt_mouse_down(state: &mut AppState) -> bool {
-        Self::choose_map_prompt_pointer(state, Some(true))
-    }
-
-    pub(super) fn handle_choose_map_prompt_mouse_up(state: &mut AppState) -> bool {
-        Self::choose_map_prompt_pointer(state, Some(false))
-    }
-
-    pub(super) fn answer_choose_map_prompt_key(state: &mut AppState, enter: bool) -> bool {
-        use crate::ui::shell::modal::control::OK;
-        let Some((prompt, dialog, answer)) = super::shell_skirmish::choose_map_prompt_key_hit(
-            &state.renderer,
-            &state.frontend.chrome,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.dialogs,
-            enter,
-        ) else {
-            return false;
-        };
-        if let Some(id) = answer {
-            let leave = super::shell_skirmish::answer_choose_map_prompt(
-                &state.platform,
-                &state.frontend.chrome,
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.maps,
-                &state.match_state.session,
-                prompt,
-                id == OK,
-            );
-            if let Some(leave) = leave {
-                Self::apply_choose_map_leave(state, leave);
-            }
-            super::shell_skirmish::drop_choose_map_prompt(
-                &mut state.frontend.skirmish_shell_state,
-                &mut state.dialogs,
-                dialog,
-            );
-        }
-        state.platform.window.request_redraw();
-        true
-    }
-
-    #[cfg(any(target_os = "android", target_os = "horizon"))]
-    pub(crate) fn choose_map_search_backspace(state: &mut AppState) -> bool {
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let on_choose_map_screen = matches!(
-            crate::app::input::precedence::input_layer(
-                &state.platform,
-                &state.renderer,
-                &state.shell_art,
-                &state.frontend,
-                &state.movie_player,
-                &state.movies,
-                &state.match_state,
-                rules,
-                &state.settings,
-                &state.saved_games,
-                &state.exit,
-            ),
-            crate::app::input::precedence::InputLayer::Screen(
-                ScreenPage::NetworkSetup | ScreenPage::Skirmish
-            )
-        );
-        super::shell_skirmish::choose_map_search_input(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.chrome,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.dialogs,
-            &state.maps,
-            on_choose_map_screen,
-            vera20k_gui::InputEvent::Key(vera20k_gui::Key::Backspace),
-        )
-    }
-
-    fn skirmish_page_covered(
-        state: &mut AppState,
-        at: crate::ui::skirmish_shell::page::Pointer,
-    ) -> bool {
+    /// One pointer message on the Skirmish page (`down`: `None` moves). The
+    /// validation box, the Choose Map prompt and a dialog over the page each
+    /// take it before the page does.
+    pub(super) fn skirmish_pointer(state: &mut AppState, down: Option<bool>) {
         use crate::ui::skirmish_shell::SkirmishShellDialog;
         use crate::ui::skirmish_shell::page::Pointer;
-        let down = match at {
-            Pointer::Move => None,
-            at => Some(at == Pointer::Down),
+        let at = match down {
+            None => Pointer::Move,
+            Some(true) => Pointer::Down,
+            Some(false) => Pointer::Up,
         };
+        if let Some(down) = down {
+            let mut sounds = UiSounds::default();
+            let taken = super::shell_skirmish::route_validation_modal_mouse(
+                &state.platform.window,
+                &state.renderer,
+                &state.frontend.chrome,
+                &state.frontend.main_menu,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.dialogs,
+                &state.match_state.input,
+                &mut sounds,
+                down,
+            );
+            play_shell_sounds(
+                &state.frontend.chrome,
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+                &state.process_assets,
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            if taken {
+                return;
+            }
+        }
+        if Self::choose_map(state, ChooseMapInput::Pointer(down)) {
+            return;
+        }
         let setup_open = crate::app::shell_network_setup::setup_dialog_open(
             state.frontend.network_setup_protocol.as_ref(),
         );
-        match state.frontend.skirmish_shell_state.top_dialog() {
-            Some(SkirmishShellDialog::Skirmish) => {
-                let mut sounds = UiSounds::default();
-                let handled = super::shell_skirmish::route_game_options_mouse(
-                    &state.platform,
-                    &state.config,
+        let top = state.frontend.skirmish_shell_state.top_dialog();
+        let mut sounds = UiSounds::default();
+        let mut random_map_leave = None;
+        let mut choose_map_leave = None;
+        let covered = match top {
+            Some(SkirmishShellDialog::Skirmish) => super::shell_skirmish::route_game_options_mouse(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &state.shell_art,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.dialogs,
+                &state.maps,
+                &state.match_state.input,
+                &mut state.process_assets,
+                &state.strings,
+                &mut sounds,
+                &mut state.settings,
+                at,
+            ),
+            Some(SkirmishShellDialog::SeedBrowser) if down.is_some() => {
+                let _ = super::shell_saved_seeds::saved_seed_browser_pointer(
+                    state.config.game_config(),
                     &state.renderer,
-                    &state.shell_art,
                     &state.frontend.chrome,
                     &mut state.frontend.skirmish_shell_state,
-                    &mut state.dialogs,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
                     &state.maps,
                     &state.match_state.input,
+                    &state.match_state.session,
+                    &mut state.match_state.sim_runtime,
                     &mut state.process_assets,
                     &state.strings,
+                    &mut state.random,
                     &mut sounds,
-                    &mut state.settings,
-                    at,
+                    down,
                 );
-                play_ui_sounds(
-                    crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        ),
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
-                    ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
-                    sounds,
-                );
-                return handled;
+                true
             }
-            Some(SkirmishShellDialog::SeedBrowser) => match down {
-                Some(down) => {
-                    let mut sounds = UiSounds::default();
-                    let _ = super::shell_saved_seeds::saved_seed_browser_pointer(
-                        state.config.game_config(),
-                        &state.renderer,
-                        &state.frontend.chrome,
-                        &mut state.frontend.skirmish_shell_state,
-                        &mut state.frontend.skirmish_aux,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &state.maps,
-                        &state.match_state.input,
-                        &state.match_state.session,
-                        &mut state.match_state.sim_runtime,
-                        &mut state.process_assets,
-                        &state.strings,
-                        &mut state.random,
-                        &mut sounds,
-                        Some(down),
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                }
-                None => {
-                    let mut sounds = UiSounds::default();
-                    super::shell_saved_seeds::update_saved_seed_browser_scroll(
-                        state.config.game_config(),
-                        &state.renderer,
-                        &state.frontend.chrome,
-                        &mut state.frontend.skirmish_shell_state,
-                        &mut state.frontend.skirmish_aux,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &state.maps,
-                        &state.match_state.input,
-                        &state.match_state.session,
-                        &mut state.match_state.sim_runtime,
-                        &mut state.process_assets,
-                        &state.strings,
-                        &mut state.random,
-                        &mut sounds,
-                        true,
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                }
-            },
-            Some(SkirmishShellDialog::Setups) => match down {
-                Some(down) => {
-                    let mut sounds = UiSounds::default();
+            Some(SkirmishShellDialog::SeedBrowser) => {
+                super::shell_saved_seeds::update_saved_seed_browser_scroll(
+                    state.config.game_config(),
+                    &state.renderer,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
+                    &state.maps,
+                    &state.match_state.input,
+                    &state.match_state.session,
+                    &mut state.match_state.sim_runtime,
+                    &mut state.process_assets,
+                    &state.strings,
+                    &mut state.random,
+                    &mut sounds,
+                    true,
+                );
+                true
+            }
+            Some(SkirmishShellDialog::Setups) => {
+                if down.is_some() {
                     super::shell_skirmish_setups::skirmish_setups_pointer(
                         &state.platform.window,
                         &state.renderer,
@@ -3780,7 +3415,7 @@ impl App {
                         &state.match_state.input,
                         &state.strings,
                         &mut sounds,
-                        Some(down),
+                        down,
                     );
                     if state.frontend.skirmish_shell_state.setups_browser().is_none() {
                         crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
@@ -3790,52 +3425,8 @@ impl App {
                             &state.settings,
                         );
                     }
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                    if down {
-                        let mut sounds = UiSounds::default();
-                        super::shell_skirmish_setups::update_skirmish_setups_scroll(
-                            &state.platform.window,
-                            &state.renderer,
-                            &mut state.shell_art,
-                            &state.frontend.chrome,
-                            &mut state.frontend.skirmish_shell_state,
-                            &mut state.frontend.skirmish_aux,
-                            &mut state.frontend.multiplayer_shell_runtime,
-                            &state.maps,
-                            &state.match_state.input,
-                            &state.strings,
-                            &mut sounds,
-                            false,
-                        );
-                        play_ui_sounds(
-                            crate::app::shell_rules::active_rules(
-                                crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.chrome.shell_route(),
-                                    state.frontend.chrome.screen(),
-                                ),
-                                &state.shell_rules,
-                                state.match_state.sim_runtime.rules(),
-                            ),
-                            state.process_assets.audio_catalog(),
-                            &mut state.audio.sfx_player,
-                            sounds,
-                        );
-                    }
                 }
-                None => {
-                    let mut sounds = UiSounds::default();
+                if down != Some(false) {
                     super::shell_skirmish_setups::update_skirmish_setups_scroll(
                         &state.platform.window,
                         &state.renderer,
@@ -3848,54 +3439,28 @@ impl App {
                         &state.match_state.input,
                         &state.strings,
                         &mut sounds,
-                        true,
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
+                        down.is_none(),
                     );
                 }
-            },
-            Some(SkirmishShellDialog::RandomMap) => match down {
-                Some(true) => {
-                    let mut sounds = UiSounds::default();
-                    let _ = super::shell_random_map::handle_random_map_setup_mouse_down(
-                        &state.platform.window,
-                        &state.renderer,
-                        &state.shell_art,
-                        &state.frontend.chrome,
-                        &mut state.frontend.skirmish_shell_state,
-                        &mut state.frontend.skirmish_aux,
-                        &mut state.dialogs,
-                        &state.match_state.input,
-                        &mut sounds,
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                }
-                Some(false) => {
-                    let mut sounds = UiSounds::default();
-                    let leave = super::shell_random_map::handle_random_map_setup_mouse_up(
+                true
+            }
+            Some(SkirmishShellDialog::RandomMap) => {
+                random_map_leave = match down {
+                    Some(true) => {
+                        let _ = super::shell_random_map::handle_random_map_setup_mouse_down(
+                            &state.platform.window,
+                            &state.renderer,
+                            &state.shell_art,
+                            &state.frontend.chrome,
+                            &mut state.frontend.skirmish_shell_state,
+                            &mut state.frontend.skirmish_aux,
+                            &mut state.dialogs,
+                            &state.match_state.input,
+                            &mut sounds,
+                        );
+                        None
+                    }
+                    Some(false) => super::shell_random_map::handle_random_map_setup_mouse_up(
                         &mut state.platform,
                         &state.config,
                         &state.renderer,
@@ -3914,91 +3479,46 @@ impl App {
                         &state.strings,
                         &state.random,
                         &mut sounds,
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                    if let Some(leave) = leave {
-                        Self::apply_random_map_leave(state, leave);
+                    ),
+                    None => {
+                        super::shell_random_map::handle_random_map_setup_mouse_move(
+                            &state.platform.window,
+                            &state.renderer,
+                            &state.frontend.chrome,
+                            &mut state.frontend.skirmish_shell_state,
+                            &mut state.dialogs,
+                            &state.match_state.input,
+                            &state.strings,
+                            &mut sounds,
+                        );
+                        None
                     }
-                }
-                None => {
-                    let mut sounds = UiSounds::default();
-                    super::shell_random_map::handle_random_map_setup_mouse_move(
-                        &state.platform.window,
-                        &state.renderer,
-                        &state.frontend.chrome,
-                        &mut state.frontend.skirmish_shell_state,
-                        &mut state.dialogs,
-                        &state.match_state.input,
-                        &state.strings,
-                        &mut sounds,
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                }
-            },
-            Some(SkirmishShellDialog::ChooseMap) => match down {
-                Some(true) => {
-                    let mut sounds = UiSounds::default();
-                    let (_, leave) = super::shell_skirmish::handle_choose_map_modal_mouse_down(
-                        &state.platform,
-                        &state.config,
-                        &state.renderer,
-                        &state.shell_art,
-                        &state.frontend.chrome,
-                        &mut state.frontend.skirmish_shell_state,
-                        &mut state.frontend.skirmish_aux,
-                        &mut state.frontend.multiplayer_shell_runtime,
-                        &mut state.dialogs,
-                        &mut state.maps,
-                        &state.match_state.input,
-                        &state.match_state.session,
-                        setup_open,
-                        &state.strings,
-                        &mut sounds,
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                    if let Some(leave) = leave {
-                        Self::apply_choose_map_leave(state, leave);
+                };
+                true
+            }
+            Some(SkirmishShellDialog::ChooseMap) => {
+                choose_map_leave = match down {
+                    Some(true) => {
+                        super::shell_skirmish::handle_choose_map_modal_mouse_down(
+                            &state.platform,
+                            &state.config,
+                            &state.renderer,
+                            &state.shell_art,
+                            &state.frontend.chrome,
+                            &mut state.frontend.skirmish_shell_state,
+                            &mut state.frontend.skirmish_aux,
+                            &mut state.frontend.multiplayer_shell_runtime,
+                            &mut state.dialogs,
+                            &mut state.maps,
+                            &state.match_state.input,
+                            &state.match_state.session,
+                            setup_open,
+                            &state.strings,
+                            &mut sounds,
+                        )
+                        .1
                     }
-                }
-                Some(false) => {
-                    let mut sounds = UiSounds::default();
-                    let leave = super::shell_skirmish::handle_choose_map_modal_mouse_up(
+                    Some(false) => super::shell_skirmish::handle_choose_map_modal_mouse_up(
                         &state.platform,
                         &state.config,
                         &state.renderer,
@@ -4013,27 +3533,8 @@ impl App {
                         setup_open,
                         &state.strings,
                         &mut sounds,
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                    if let Some(leave) = leave {
-                        Self::apply_choose_map_leave(state, leave);
-                    }
-                }
-                None => {
-                    let mut sounds = UiSounds::default();
-                    let leave = super::shell_skirmish::choose_map_pointer(
+                    ),
+                    None => super::shell_skirmish::choose_map_pointer(
                         &state.platform,
                         &state.config,
                         &state.renderer,
@@ -4049,81 +3550,60 @@ impl App {
                         &state.strings,
                         &mut sounds,
                         Pointer::Move,
-                    );
-                    play_ui_sounds(
-                        crate::app::shell_rules::active_rules(
-                            crate::app::shell_rules::RulesSource::of(
-                                state.frontend.chrome.shell_route(),
-                                state.frontend.chrome.screen(),
-                            ),
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        ),
-                        state.process_assets.audio_catalog(),
-                        &mut state.audio.sfx_player,
-                        sounds,
-                    );
-                    if let Some(leave) = leave {
-                        Self::apply_choose_map_leave(state, leave);
-                    }
-                    super::shell_skirmish::update_choose_map_modal_status_help(
-                        &state.platform.window,
-                        &state.shell_art,
-                        &mut state.frontend.skirmish_shell_state,
-                        &state.dialogs,
-                        &state.maps,
-                        &state.match_state.input,
-                        &state.strings,
-                    );
-                }
-            },
-            None => {}
-        }
-        true
-    }
-
-    pub(super) fn handle_skirmish_shell_mouse_down(state: &mut AppState) {
-        use crate::ui::skirmish_shell::page::Pointer;
-        let mut sounds = UiSounds::default();
-        let taken = super::shell_skirmish::route_validation_modal_mouse(
-            &state.platform.window,
-            &state.renderer,
+                    ),
+                };
+                true
+            }
+            None => true,
+        };
+        play_shell_sounds(
             &state.frontend.chrome,
-            &state.frontend.main_menu,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.dialogs,
-            &state.match_state.input,
-            &mut sounds,
-            true,
-        );
-        play_ui_sounds(
-            crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            ),
-            state.process_assets.audio_catalog(),
+            &state.shell_rules,
+            &state.match_state.sim_runtime,
+            &state.process_assets,
             &mut state.audio.sfx_player,
             sounds,
         );
-        if taken
-            || Self::handle_choose_map_prompt_mouse_down(state)
-            || Self::skirmish_page_covered(state, Pointer::Down)
-        {
+        if let Some(leave) = random_map_leave {
+            Self::random_map(state, RandomMapStep::Leave(leave));
+        }
+        if let Some(leave) = choose_map_leave {
+            Self::choose_map(state, ChooseMapInput::Leave(leave));
+        }
+        if down.is_none() && matches!(top, Some(SkirmishShellDialog::ChooseMap)) {
+            super::shell_skirmish::update_choose_map_modal_status_help(
+                &state.platform.window,
+                &state.shell_art,
+                &mut state.frontend.skirmish_shell_state,
+                &state.dialogs,
+                &state.maps,
+                &state.match_state.input,
+                &state.strings,
+            );
+        }
+        if covered {
             return;
         }
         let (x, y) = state.match_state.input.cursor_px();
-        if crate::ui::skirmish_shell::page::over_name(&state.dialogs, x, y) {
+        let over_name =
+            down == Some(true) && crate::ui::skirmish_shell::page::over_name(&state.dialogs, x, y);
+        if over_name {
             super::shell_skirmish::close_skirmish_list(&mut state.dialogs);
+        }
+        let zoom = down == Some(true)
+            && !over_name
+            && crate::app::frontend::preview_zoom::over_box(
+                &state.dialogs,
+                &state.match_state.input,
+                crate::ui::skirmish_shell::page::DIALOG,
+            )
+            && !super::shell_skirmish::skirmish_list_open(&state.dialogs);
+        let held = down == Some(false)
+            && crate::ui::skirmish_shell::page::pointer_held(state.dialogs.gui());
+        if down.is_some() || state.frontend.skirmish_shell_state.validation_modal().is_none() {
             let mut sounds = UiSounds::default();
             let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
+                state.frontend.chrome.rules_source(),
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
             );
@@ -4144,81 +3624,26 @@ impl App {
                 &state.strings,
                 &mut sounds,
                 &state.settings,
-                Pointer::Down,
+                at,
             );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                state.process_assets.audio_catalog(),
+            play_shell_sounds(
+                &state.frontend.chrome,
+                &state.shell_rules,
+                &state.match_state.sim_runtime,
+                &state.process_assets,
                 &mut state.audio.sfx_player,
                 sounds,
             );
             if let Some(leave) = leave {
                 Self::apply_skirmish_leave(state, leave);
             }
+        }
+        if over_name {
             let font = &state.renderer.bit_font;
             crate::ui::skirmish_shell::page::scroll_player_name(&mut state.dialogs, |text| {
                 font.text_width(text)
             });
-            return;
-        }
-        let over = crate::app::frontend::preview_zoom::over_box(
-            &state.dialogs,
-            &state.match_state.input,
-            crate::ui::skirmish_shell::page::DIALOG,
-        );
-        let zoom = over && !super::shell_skirmish::skirmish_list_open(&state.dialogs);
-        let mut sounds = UiSounds::default();
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let leave = super::shell_skirmish::skirmish_page_pointer(
-            &state.platform,
-            &state.config,
-            &state.renderer,
-            &state.frontend.chrome,
-            &mut state.frontend.skirmish_shell_state,
-            &state.frontend.skirmish_aux,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.dialogs,
-            &state.maps,
-            &state.match_state.input,
-            rules,
-            &state.shell_rules,
-            &mut state.process_assets,
-            &state.strings,
-            &mut sounds,
-            &state.settings,
-            Pointer::Down,
-        );
-        play_ui_sounds(
-            crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            ),
-            state.process_assets.audio_catalog(),
-            &mut state.audio.sfx_player,
-            sounds,
-        );
-        if let Some(leave) = leave {
-            Self::apply_skirmish_leave(state, leave);
-        }
-        if zoom {
+        } else if zoom {
             crate::app::frontend::preview_zoom::press_on_box(
                 &state.shell_art,
                 &mut state.frontend.skirmish_aux,
@@ -4226,88 +3651,7 @@ impl App {
                 &state.match_state.input,
                 true,
             );
-        }
-    }
-
-    pub(super) fn handle_skirmish_shell_mouse_up(state: &mut AppState) {
-        use crate::ui::skirmish_shell::page::Pointer;
-        let mut sounds = UiSounds::default();
-        let taken = super::shell_skirmish::route_validation_modal_mouse(
-            &state.platform.window,
-            &state.renderer,
-            &state.frontend.chrome,
-            &state.frontend.main_menu,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.dialogs,
-            &state.match_state.input,
-            &mut sounds,
-            false,
-        );
-        play_ui_sounds(
-            crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            ),
-            state.process_assets.audio_catalog(),
-            &mut state.audio.sfx_player,
-            sounds,
-        );
-        if taken
-            || Self::handle_choose_map_prompt_mouse_up(state)
-            || Self::skirmish_page_covered(state, Pointer::Up)
-        {
-            return;
-        }
-        let held = crate::ui::skirmish_shell::page::pointer_held(state.dialogs.gui());
-        let mut sounds = UiSounds::default();
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let leave = super::shell_skirmish::skirmish_page_pointer(
-            &state.platform,
-            &state.config,
-            &state.renderer,
-            &state.frontend.chrome,
-            &mut state.frontend.skirmish_shell_state,
-            &state.frontend.skirmish_aux,
-            &mut state.frontend.multiplayer_shell_runtime,
-            &mut state.dialogs,
-            &state.maps,
-            &state.match_state.input,
-            rules,
-            &state.shell_rules,
-            &mut state.process_assets,
-            &state.strings,
-            &mut sounds,
-            &state.settings,
-            Pointer::Up,
-        );
-        play_ui_sounds(
-            crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            ),
-            state.process_assets.audio_catalog(),
-            &mut state.audio.sfx_player,
-            sounds,
-        );
-        if let Some(leave) = leave {
-            Self::apply_skirmish_leave(state, leave);
-        }
-        if held {
+        } else if held || down.is_none() {
             let (x, y) = state.match_state.input.cursor_px();
             super::shell_skirmish::update_skirmish_shell_status_help(
                 &state.platform.window,
@@ -4320,76 +3664,5 @@ impl App {
                 y,
             );
         }
-    }
-
-    pub(super) fn handle_skirmish_shell_mouse_move(state: &mut AppState) {
-        use crate::ui::skirmish_shell::page::Pointer;
-        if Self::choose_map_prompt_pointer(state, None)
-            || Self::skirmish_page_covered(state, Pointer::Move)
-        {
-            return;
-        }
-        if state
-            .frontend
-            .skirmish_shell_state
-            .validation_modal()
-            .is_none()
-        {
-            let mut sounds = UiSounds::default();
-            let rules = crate::app::shell_rules::active_rules(
-                crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
-            );
-            let leave = super::shell_skirmish::skirmish_page_pointer(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &state.frontend.chrome,
-                &mut state.frontend.skirmish_shell_state,
-                &state.frontend.skirmish_aux,
-                &mut state.frontend.multiplayer_shell_runtime,
-                &mut state.dialogs,
-                &state.maps,
-                &state.match_state.input,
-                rules,
-                &state.shell_rules,
-                &mut state.process_assets,
-                &state.strings,
-                &mut sounds,
-                &state.settings,
-                Pointer::Move,
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
-            if let Some(leave) = leave {
-                Self::apply_skirmish_leave(state, leave);
-            }
-        }
-        let (x, y) = state.match_state.input.cursor_px();
-        super::shell_skirmish::update_skirmish_shell_status_help(
-            &state.platform.window,
-            &state.shell_art,
-            &mut state.frontend.skirmish_shell_state,
-            &state.dialogs,
-            &state.maps,
-            &state.strings,
-            x,
-            y,
-        );
     }
 }

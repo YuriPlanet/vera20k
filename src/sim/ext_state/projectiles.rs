@@ -78,7 +78,6 @@ use crate::sim::projectile::{
     ProjectileVelocity,
 };
 use crate::sim::trigger_runtime::TriggerRuntime;
-use crate::sim::world::Simulation;
 use crate::util::native_x87::NativeF64Bits;
 
 /// The largest per-axis velocity, path speed and frame displacement, in
@@ -141,12 +140,12 @@ impl ExtModules {
     }
 }
 
-impl Simulation {
+impl ExtModules {
     /// A module's write to projectile `id`'s `Data0` (`half` 0) or `Data1`
-    /// (`half` 1): a bullet without an entry gets one, started this frame.
-    pub fn set_module_projectile_data(&mut self, id: u64, half: usize, value: i64) {
-        let now = self.session.binary_frame();
-        self.ext_modules.projectiles.set_data(id, now, half, value);
+    /// (`half` 1) at `frame`: a bullet without an entry gets one, started
+    /// then.
+    pub fn set_projectile_data(&mut self, id: u64, frame: u32, half: usize, value: i64) {
+        self.projectiles.set_data(id, frame, half, value);
     }
 }
 

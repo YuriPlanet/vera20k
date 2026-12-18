@@ -2,6 +2,8 @@
 //! join validation005DF410 and receive005E00B0. Transport supplies discovery
 //! and replies here; only MatchSession owns admitted participants/setup.
 
+use std::collections::VecDeque;
+
 use crate::app::PlatformState;
 use crate::app::frontend::frontend_owners::MainMenuOwner;
 use crate::app::frontend::online_owners::{MultiplayerSetupOwner, OnlineRoomPrefsOwner};
@@ -35,7 +37,8 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::{Duration, Instant};
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
-use winit::keyboard::KeyCode;
+use winit::event::{KeyEvent, MouseButton};
+use winit::keyboard::{KeyCode, PhysicalKey};
 
 /// Narrow mutable targets for appending a lobby, room, or Quick Match chat line.
 pub struct ChatTargets<'a> {
@@ -1679,6 +1682,327 @@ pub fn poll_pending_join(
         .as_ref()
         .filter(|request| !request.canceling)
         .map(|request| request.expires)
+}
+
+/// One input to BB: a key, the pointer, BACK or the clock.
+pub enum LanInput<'a> {
+    /// A key event. A release, or a press while the shell holds its input,
+    /// does nothing.
+    Key(&'a KeyEvent),
+    /// A key pressed, by code and text (the input method's, a capture's).
+    Press(Option<KeyCode>, Option<&'a str>),
+    /// The pointer moved.
+    Move,
+    /// A mouse button went down (`true`) or up.
+    Button(MouseButton, bool),
+    /// BACK: the Create Game box and a notice take it as Escape, through
+    /// their Cancel and OK; otherwise it is the lobby's Back.
+    Back,
+    /// The join timeout and the lists' scrollbar repeats.
+    Poll,
+}
+
+/// What the host does after a [`LanInput`], in order.
+pub enum LanEffect {
+    /// Cues to play.
+    Play(UiSounds),
+    /// A leave to slide BB out for.
+    Step(LanLobbyStep),
+}
+
+/// What the host measures for one [`LanInput`].
+pub struct LanSurface {
+    pub screen: GameScreen,
+    pub session_mode: SessionMode,
+    /// The pointer, in the shell's pixels.
+    pub pointer: (i32, i32),
+    /// Whether a slide or a wait holds the shell's input.
+    pub blocked: bool,
+}
+
+/// [`input`]'s effects, and for [`LanInput::Poll`] the earliest deadline,
+/// which the host schedules with its other shell timers.
+#[derive(Default)]
+#[must_use = "BB's effects happen only when the host applies them"]
+pub struct LanOutput {
+    pub effects: Vec<LanEffect>,
+    pub deadline: Option<Instant>,
+}
+
+/// BB's work for one input. Each item's own work runs before the items
+/// after it, as one event's work runs before the next event's.
+enum Work<'a> {
+    /// A key press, for the boxes or the edits.
+    Press(Option<KeyCode>, Option<&'a str>),
+    /// The widgets' events of the last input.
+    Events,
+    /// A control activated, or the observer box or image toggled.
+    Command(u16),
+    /// A lobby action from an edit or a list.
+    Action(LanLobbyAction),
+    /// The Create Game box's OK (`true`) or Cancel.
+    CloseCreate(bool),
+    /// A notice's OK.
+    Acknowledge,
+    /// A games-list row picked; a double-click's second press joins.
+    Games { row: usize, double_click: bool },
+    /// A players-list row picked.
+    Players(usize),
+    /// Cues, after the work before them.
+    Play(UiSounds),
+}
+
+/// Run one input through BB and return what the host does, in order.
+pub fn input(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    targets: ChatTargets<'_>,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    room_prefs: &mut OnlineRoomPrefsOwner,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    lan_service: &mut Option<LanService>,
+    session: &mut MatchSession,
+    strings: &Strings,
+    surface: &LanSurface,
+    input: LanInput<'_>,
+) -> LanOutput {
+    let mut out = LanOutput::default();
+    let ChatTargets {
+        route,
+        lan: Some(lan),
+        multiplayer_setup,
+        wol,
+    } = targets
+    else {
+        return out;
+    };
+    let (x, y) = surface.pointer;
+    let mut work = VecDeque::new();
+    match input {
+        LanInput::Key(event) => {
+            if !event.state.is_pressed() || surface.blocked {
+                return out;
+            }
+            let code = match event.physical_key {
+                PhysicalKey::Code(code) => Some(code),
+                _ => None,
+            };
+            work.push_back(Work::Press(code, event.text.as_deref()));
+        }
+        LanInput::Press(code, text) => work.push_back(Work::Press(code, text)),
+        LanInput::Move => {
+            let observer = multiplayer_shell_runtime.lan_observer();
+            sync_gui(renderer, &surface.screen, observer, lan, dialogs, shell_layout);
+            dialogs.on_pointer_move(x, y);
+            work.push_back(Work::Events);
+        }
+        LanInput::Button(button, pressed) => {
+            if button != MouseButton::Left || surface.blocked {
+                return out;
+            }
+            let observer = multiplayer_shell_runtime.lan_observer();
+            sync_gui(renderer, &surface.screen, observer, lan, dialogs, shell_layout);
+            // VERA's send key: a platform without Enter sends from the chat box.
+            if pressed
+                && layout(&renderer.gpu, shell_layout.wide())
+                    .with_touch_send(platform.touch_send())
+                    .chat_send()
+                    .is_some_and(|rect| rect.contains(x, y))
+            {
+                work.push_back(Work::Press(Some(KeyCode::Enter), None));
+            } else {
+                if pressed {
+                    // A press on an edit focuses it; one on the observer box
+                    // or image toggles it.
+                    dialogs.on_pointer_down(x, y);
+                } else {
+                    dialogs.on_pointer_up(x, y);
+                }
+                work.push_back(Work::Events);
+            }
+        }
+        // The lobby's Create box and notice take BACK first, as their Cancel
+        // and OK do.
+        LanInput::Back if modal_or_creating(lan.as_ref()) => {
+            work.push_back(Work::Press(Some(KeyCode::Escape), None));
+        }
+        LanInput::Back => work.push_back(Work::Action(LanLobbyAction::Back)),
+        LanInput::Poll => {
+            if lan.is_none() {
+                return out;
+            }
+            let mut sounds = UiSounds::default();
+            let deadline = poll_pending_join(
+                renderer,
+                &mut ChatTargets {
+                    route,
+                    lan: Some(&mut *lan),
+                    multiplayer_setup: &mut *multiplayer_setup,
+                    wol: &mut *wol,
+                },
+                dialogs,
+                shell_layout,
+                session,
+                surface.session_mode,
+                strings,
+                &mut sounds,
+            );
+            out.effects.push(LanEffect::Play(sounds));
+            if lan.is_none() {
+                return out;
+            }
+            if !on_top(dialogs) {
+                out.deadline = deadline;
+                return out;
+            }
+            let repeat = dialogs.poll();
+            out.deadline = deadline.into_iter().chain(repeat).min();
+            work.push_back(Work::Events);
+        }
+    }
+    while let Some(next) = work.pop_front() {
+        let mut then = Vec::new();
+        match next {
+            Work::Press(..) if lan.is_none() => {}
+            // The Create box and the notice take the keys through their buttons.
+            Work::Press(code, _) if modal_or_creating(lan.as_ref()) => {
+                if let Some(key) = code.and_then(|code| crate::ui::shell::controller::gui_key(code, false))
+                {
+                    let observer = multiplayer_shell_runtime.lan_observer();
+                    sync_gui(renderer, &surface.screen, observer, lan, dialogs, shell_layout);
+                    dialogs.on_input(vera20k_gui::InputEvent::Key(key));
+                    then.push(Work::Events);
+                }
+            }
+            // 614B30 consumes Escape in either NewEdit; BB command 2 is not sent.
+            Work::Press(Some(KeyCode::Escape), _) => {}
+            Work::Press(code, text) => {
+                let observer = multiplayer_shell_runtime.lan_observer();
+                sync_gui(renderer, &surface.screen, observer, lan, dialogs, shell_layout);
+                let actions = key_actions(lan, dialogs, code, text);
+                then.extend(actions.into_iter().map(Work::Action));
+            }
+            Work::Events => {
+                // The games and players lists play their own GenericClick.
+                let mut sounds = UiSounds::default();
+                let events =
+                    crate::app::shell_main_menu::shell_page_events(dialogs, &mut sounds, false);
+                out.effects.push(LanEffect::Play(sounds));
+                let creating = lan.as_ref().is_some_and(LanShellRuntime::creating);
+                for event in events {
+                    then.push(match event {
+                        page::PageEvent::Activated(OK | CANCEL) if creating => {
+                            Work::CloseCreate(event == page::PageEvent::Activated(OK))
+                        }
+                        page::PageEvent::Activated(OK) => Work::Acknowledge,
+                        page::PageEvent::Activated(id)
+                        | page::PageEvent::Toggled(id @ (OBSERVER_TOGGLE | OBSERVER_IMAGE), _) => {
+                            Work::Command(id)
+                        }
+                        // A second press in time joins the selected game.
+                        page::PageEvent::Selected(GAMES, row)
+                        | page::PageEvent::DoubleClicked(GAMES, row) => Work::Games {
+                            row: row as usize,
+                            double_click: matches!(event, page::PageEvent::DoubleClicked(..)),
+                        },
+                        // A double-click's second press only notifies LBN_DBLCLK
+                        // (0x0061A904..0x0061A945), which this dialog ignores.
+                        // RESIDUAL: native also focuses the list (SetFocus, 0x0061A9CB),
+                        // which would stop chat typing; VERA keeps chat focus, as for the
+                        // games list.
+                        page::PageEvent::Selected(PLAYERS, row) => Work::Players(row as usize),
+                        _ => continue,
+                    });
+                }
+            }
+            Work::Command(id) => {
+                let mut sounds = UiSounds::default();
+                let step = lobby_command(
+                    platform,
+                    renderer,
+                    &surface.screen,
+                    &mut ChatTargets {
+                        route,
+                        lan: Some(&mut *lan),
+                        multiplayer_setup: &mut *multiplayer_setup,
+                        wol: &mut *wol,
+                    },
+                    multiplayer_shell_runtime,
+                    room_prefs,
+                    dialogs,
+                    shell_layout,
+                    lan_service,
+                    session,
+                    surface.session_mode,
+                    strings,
+                    &mut sounds,
+                    id,
+                );
+                out.effects.push(LanEffect::Play(sounds));
+                out.effects.extend(step.map(LanEffect::Step));
+            }
+            Work::Action(action) => {
+                let mut sounds = UiSounds::default();
+                let step = dispatch(
+                    platform,
+                    renderer,
+                    &surface.screen,
+                    &mut ChatTargets {
+                        route,
+                        lan: Some(&mut *lan),
+                        multiplayer_setup: &mut *multiplayer_setup,
+                        wol: &mut *wol,
+                    },
+                    multiplayer_shell_runtime,
+                    room_prefs,
+                    dialogs,
+                    shell_layout,
+                    lan_service,
+                    session,
+                    surface.session_mode,
+                    strings,
+                    &mut sounds,
+                    action,
+                );
+                out.effects.push(LanEffect::Play(sounds));
+                out.effects.extend(step.map(LanEffect::Step));
+            }
+            Work::CloseCreate(confirmed) => {
+                let step = close_create_box(
+                    renderer,
+                    &surface.screen,
+                    multiplayer_shell_runtime,
+                    room_prefs,
+                    lan,
+                    dialogs,
+                    shell_layout,
+                    session,
+                    confirmed,
+                );
+                out.effects.extend(step.map(LanEffect::Step));
+            }
+            Work::Acknowledge => acknowledge(lan, dialogs),
+            Work::Games { row, double_click } => {
+                let observer = multiplayer_shell_runtime.lan_observer();
+                let actions = select_games_row(lan, row, double_click, observer);
+                if lan.is_some() {
+                    then.extend(actions.into_iter().map(Work::Action));
+                    then.push(Work::Play(UiSound::GenericClick.into()));
+                }
+            }
+            Work::Players(row) => {
+                if select_players_row(lan, row) {
+                    out.effects.push(LanEffect::Play(UiSound::GenericClick.into()));
+                }
+            }
+            Work::Play(sounds) => out.effects.push(LanEffect::Play(sounds)),
+        }
+        for item in then.into_iter().rev() {
+            work.push_front(item);
+        }
+    }
+    out
 }
 
 #[cfg(all(test, tests_app_online))]

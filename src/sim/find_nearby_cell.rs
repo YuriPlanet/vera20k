@@ -1310,7 +1310,7 @@ pub(crate) fn nearby_wheel_cell(
 mod tests {
     use super::*;
     use crate::map::bridge_facts::{BRIDGE_FLAG_FORWARD_SIDE, BRIDGE_FLAG_STRUCTURAL};
-    use crate::map::resolved_terrain::ResolvedTerrainGrid;
+    use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 
     #[test]
     fn projection_reuses_repeated_probe_cells_and_keeps_last_miss() {
@@ -1717,6 +1717,32 @@ mod tests {
                 terrain.shared_cell_dummy().snapshot().coord,
                 native_dummy,
                 "seed {seed:?}"
+            );
+
+            // A query with its own Dummy leaves that stamp there and the
+            // map's Dummy alone.
+            terrain.shared_cell_dummy().stamp_coord(99, 98);
+            let cells = NativeCellQuery::isolated(&terrain);
+            let isolated = NearbyQuery {
+                native_cells: Some(&cells),
+                ..q
+            };
+            let picked = find_nearby_passable_cell_with_options(
+                seed,
+                &isolated,
+                NearbySearchOptions::default(),
+                17,
+            );
+            assert_eq!(picked, native, "isolated seed {seed:?}");
+            assert_eq!(
+                cells.dummy().snapshot().coord,
+                native_dummy,
+                "isolated seed {seed:?}"
+            );
+            assert_eq!(
+                terrain.shared_cell_dummy().snapshot().coord,
+                (99, 98),
+                "isolated seed {seed:?}"
             );
         }
     }

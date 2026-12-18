@@ -1,8 +1,7 @@
 //! Presentation and transport of a completed authored campaign stage.
 //! MatchSession owns the immutable options, vote, and handoff.
 
-use crate::app::frontend::frontend_owners::{MainMenuOwner, ShellMessageBoxPurpose};
-use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::frontend_owners::ShellMessageBoxPurpose;
 use crate::app::lan_service::{CampaignControlSend, LanService};
 use crate::app::shell_network_setup::campaign_room;
 use crate::net::global::GlobalMessage;
@@ -14,53 +13,97 @@ use crate::ui::shell::modal::ShellBox;
 use super::session::{CampaignResult, MatchSession, NetworkReturnContext, StageHandoff, StageProgress};
 use super::sim_host::SimHost;
 
-pub enum StageOpenOutcome {
+/// What reaches the result of an authored campaign's stage.
+#[derive(Debug, Clone, Copy)]
+pub enum StageEvent {
+    /// The stage ended.
+    Finished(HouseOutcomeKind),
+    /// A box was answered: `index` is the plan it asked about, `None` the
+    /// box that waits for the other players.
+    Answered {
+        index: Option<usize>,
+        response: usize,
+    },
+    /// The frame's turn to count votes, prepare the next stage and hand over.
+    Poll { now_ms: u64 },
+}
+
+/// What the shell does about a [`StageEvent`].
+#[must_use]
+pub enum StageStep {
+    Stay,
+    /// A watcher has no say in the next stage: back to the main menu.
     WatchReturn,
-    Prepared { initial: usize },
-    Failed { notice: &'static str },
+    /// Leave the match's screens for the main menu and ask this there.
+    Open(Option<StageBox>),
+    /// Ask this in place of the box on screen.
+    Ask(StageBox),
+    /// The campaign ends here, with a notice for the main menu. The other
+    /// players have been told.
+    Leave { notice: Option<&'static str> },
+    /// Everyone agreed on the next stage.
+    Next(StageHandoff),
 }
 
-pub enum StageAnswerAction {
-    None,
-    Abort { notice: Option<&'static str> },
+/// One message box of the stage result and what its answer is for.
+pub struct StageBox {
+    pub shell_box: ShellBox,
+    pub purpose: ShellMessageBoxPurpose,
 }
 
-pub enum StagePollAction {
-    None,
-    Commit,
-    Abort { notice: &'static str },
+/// Run one event of the stage result over the transports it talks to.
+pub fn advance(
+    game_config: Option<&crate::util::config::GameConfig>,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    mut lan_service: Option<&mut LanService>,
+    live_network: &mut Option<LiveCommandSession>,
+    session: &mut MatchSession,
+    sim_runtime: &SimHost,
+    event: StageEvent,
+) -> StageStep {
+    let step = match event {
+        StageEvent::Finished(outcome) => {
+            open(game_config, process_assets, session, sim_runtime, outcome)
+        }
+        StageEvent::Answered { index, response } => answer(session, index, response),
+        StageEvent::Poll { now_ms } => poll(
+            game_config,
+            lan_service.as_deref_mut(),
+            live_network,
+            session,
+            process_assets,
+            now_ms,
+        ),
+    };
+    if matches!(step, StageStep::Leave { .. }) {
+        send_abort(lan_service, live_network.as_mut(), session);
+    }
+    step
 }
 
-pub enum StageCommitOutcome {
-    Handoff(StageHandoff),
-    Failed { notice: &'static str },
-}
-
-pub fn prepare_open(
+fn open(
     game_config: Option<&crate::util::config::GameConfig>,
     process_assets: &crate::app::process_assets::ProcessAssets,
     session: &mut MatchSession,
     sim_runtime: &SimHost,
     outcome: HouseOutcomeKind,
-) -> StageOpenOutcome {
+) -> StageStep {
     if session.local_connection_watches() {
-        return StageOpenOutcome::WatchReturn;
+        return StageStep::WatchReturn;
     }
     let captured = capture(game_config, process_assets, session, sim_runtime, outcome)
         .and_then(|result| session.open_campaign_result(result));
     if let Err(error) = captured {
         log::warn!("Cannot open campaign stage result: {error:#}");
-        return StageOpenOutcome::Failed {
-            notice: "VERA:CampaignStageUnavailable",
+        return StageStep::Leave {
+            notice: Some("VERA:CampaignStageUnavailable"),
         };
     }
-    let initial = usize::from(
-        outcome == HouseOutcomeKind::Victory
-            && session
-                .campaign_result()
-                .is_some_and(|result| result.plans().len() > 1),
-    );
-    StageOpenOutcome::Prepared { initial }
+    let Some(result) = session.campaign_result() else {
+        return StageStep::Open(None);
+    };
+    let initial = usize::from(outcome == HouseOutcomeKind::Victory && result.plans().len() > 1);
+    StageStep::Open(plan_box(result, initial))
 }
 
 fn capture(
@@ -89,23 +132,9 @@ fn capture(
     )
 }
 
-pub fn present(
-    window: &crate::app::state::PlatformWindow,
-    renderer: &crate::app::renderer_state::RendererState,
-    shell_art: &mut ShellArt,
-    main_menu: &mut MainMenuOwner,
-    dialogs: &mut crate::ui::shell::controller::DialogController,
-    session: &MatchSession,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    index: usize,
-) {
-    let Some(result) = session.campaign_result() else {
-        return;
-    };
-    let Some(plan) = result.plans().get(index) else {
-        return;
-    };
+/// The box that asks whether to play plan `index`.
+fn plan_box(result: &CampaignResult, index: usize) -> Option<StageBox> {
+    let plan = result.plans().get(index)?;
     let title = super::scenario_exit::outcome_title(result.outcome());
     let tr = crate::i18n::tr;
     let shell_box = ShellBox::message(
@@ -121,78 +150,38 @@ pub fn present(
             String::new()
         },
     );
-    crate::app::shell_main_menu::open_shell_message_box(
-        window,
-        renderer,
-        shell_art,
-        main_menu,
-        dialogs,
-        process_assets,
-        options_profile,
+    Some(StageBox {
         shell_box,
-        ShellMessageBoxPurpose::AuthoredCampaignResult(Some(index)),
-    );
+        purpose: ShellMessageBoxPurpose::AuthoredCampaignResult(Some(index)),
+    })
 }
 
 /// The stage box's answer: 0 its choice, 2 the other route, 1 (Leave, Enter
 /// or Escape) leaves the campaign; the waiting box's only button leaves too.
-pub fn answer(
-    window: &crate::app::state::PlatformWindow,
-    renderer: &crate::app::renderer_state::RendererState,
-    shell_art: &mut ShellArt,
-    main_menu: &mut MainMenuOwner,
-    dialogs: &mut crate::ui::shell::controller::DialogController,
-    session: &mut MatchSession,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    options_profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    index: Option<usize>,
-    response: usize,
-) -> StageAnswerAction {
+fn answer(session: &mut MatchSession, index: Option<usize>, response: usize) -> StageStep {
     let Some(result) = session.campaign_result() else {
-        return StageAnswerAction::None;
+        return StageStep::Stay;
     };
-    let tr = crate::i18n::tr;
     match (index, response) {
-        (Some(index), 2) => {
-            let next_index = (index + 1) % result.plans().len();
-            present(
-                window,
-                renderer,
-                shell_art,
-                main_menu,
-                dialogs,
-                session,
-                process_assets,
-                options_profile,
-                next_index,
-            );
-            StageAnswerAction::None
-        }
+        (Some(index), 2) => plan_box(result, (index + 1) % result.plans().len())
+            .map_or(StageStep::Stay, StageStep::Ask),
         (Some(index), 0) => {
             let Some(choice) = result.plans().get(index).map(|plan| plan.choice) else {
-                return StageAnswerAction::None;
+                return StageStep::Stay;
             };
             session.vote_for_campaign_stage(choice);
-            let shell_box = ShellBox::message(
-                tr("VERA:CampaignWaitingForVotes"),
-                tr("VERA:CampaignLeaveStage"),
-                String::new(),
-                String::new(),
-            );
-            crate::app::shell_main_menu::open_shell_message_box(
-                window,
-                renderer,
-                shell_art,
-                main_menu,
-                dialogs,
-                process_assets,
-                options_profile,
-                shell_box,
-                ShellMessageBoxPurpose::AuthoredCampaignResult(None),
-            );
-            StageAnswerAction::None
+            let tr = crate::i18n::tr;
+            StageStep::Ask(StageBox {
+                shell_box: ShellBox::message(
+                    tr("VERA:CampaignWaitingForVotes"),
+                    tr("VERA:CampaignLeaveStage"),
+                    String::new(),
+                    String::new(),
+                ),
+                purpose: ShellMessageBoxPurpose::AuthoredCampaignResult(None),
+            })
         }
-        _ => StageAnswerAction::Abort { notice: None },
+        _ => StageStep::Leave { notice: None },
     }
 }
 
@@ -235,28 +224,28 @@ fn relay_retry_delta(
     }
 }
 
-pub fn poll(
+fn poll(
     game_config: Option<&crate::util::config::GameConfig>,
     lan_service: Option<&mut LanService>,
-    live_network: Option<&mut LiveCommandSession>,
+    live_network: &mut Option<LiveCommandSession>,
     session: &mut MatchSession,
     process_assets: &crate::app::process_assets::ProcessAssets,
     now_ms: u64,
-) -> StagePollAction {
+) -> StageStep {
     if session.campaign_result().is_none() {
-        return StagePollAction::None;
+        return StageStep::Stay;
     }
-    if let Some(live) = live_network.as_deref() {
+    if let Some(live) = live_network.as_ref() {
         session.confirm_campaign_stage_delivery(|batch| live.global().batch_delivered(batch));
     }
     let Some(result) = session.campaign_result() else {
-        return StagePollAction::None;
+        return StageStep::Stay;
     };
     match result.progress(session.network_connected_source_indices(), now_ms) {
-        StageProgress::Commit => return StagePollAction::Commit,
+        StageProgress::Commit => return commit(lan_service, live_network, session, now_ms),
         StageProgress::Abort => {
-            return StagePollAction::Abort {
-                notice: "VERA:CampaignStageVoteEnded",
+            return StageStep::Leave {
+                notice: Some("VERA:CampaignStageVoteEnded"),
             };
         }
         StageProgress::Waiting => {}
@@ -275,34 +264,34 @@ pub fn poll(
         });
         if let Err(error) = prepared {
             log::warn!("Cannot admit the next campaign stage: {error:#}");
-            return StagePollAction::Abort {
-                notice: "VERA:CampaignStageUnavailable",
+            return StageStep::Leave {
+                notice: Some("VERA:CampaignStageUnavailable"),
             };
         }
     }
     let Some(local) = super::network_match::local_source(session) else {
-        return StagePollAction::None;
+        return StageStep::Stay;
     };
     let Some(signal) = session
         .campaign_result()
         .and_then(|result| result.outgoing(session.host(), local, now_ms))
     else {
-        return StagePollAction::None;
+        return StageStep::Stay;
     };
     let peers = recipients(lan_service.as_deref(), session, local);
     if !session.host() && peers.is_empty() {
-        return StagePollAction::None;
+        return StageStep::Stay;
     }
     if let Some(CampaignControlSend::Queued(batch)) = crate::app::lan_service::send_campaign_control(
         lan_service,
-        live_network,
+        live_network.as_mut(),
         session,
         &peers,
         signal,
     ) {
         session.confirm_campaign_stage_send(signal, now_ms, batch);
     }
-    StagePollAction::None
+    StageStep::Stay
 }
 
 fn recipients(lan_service: Option<&LanService>, session: &MatchSession, local: usize) -> Vec<usize> {
@@ -320,7 +309,7 @@ fn recipients(lan_service: Option<&LanService>, session: &MatchSession, local: u
     }
 }
 
-pub fn send_abort(
+fn send_abort(
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
     session: &MatchSession,
@@ -337,12 +326,13 @@ pub fn send_abort(
     }
 }
 
-pub fn prepare_commit(
+/// Hand the room over to the stage everyone agreed on.
+fn commit(
     lan_service: Option<&mut LanService>,
     live_network: &mut Option<LiveCommandSession>,
     session: &mut MatchSession,
     now_ms: u64,
-) -> StageCommitOutcome {
+) -> StageStep {
     if session.network_return_context() == Some(NetworkReturnContext::LanLobby) {
         let receipts = session.take_campaign_stage_receipts(now_ms);
         if let Err(error) = crate::app::lan_service::advance_campaign_transport(
@@ -351,17 +341,17 @@ pub fn prepare_commit(
             receipts,
         ) {
             log::warn!("Cannot advance LAN campaign transport: {error:#}");
-            return StageCommitOutcome::Failed {
-                notice: "VERA:CampaignStageUnavailable",
+            return StageStep::Leave {
+                notice: Some("VERA:CampaignStageUnavailable"),
             };
         }
     }
     match session.commit_campaign_stage(now_ms) {
-        Ok(handoff) => StageCommitOutcome::Handoff(handoff),
+        Ok(handoff) => StageStep::Next(handoff),
         Err(error) => {
             log::warn!("Cannot complete campaign stage handoff: {error:#}");
-            StageCommitOutcome::Failed {
-                notice: "VERA:CampaignStageUnavailable",
+            StageStep::Leave {
+                notice: Some("VERA:CampaignStageUnavailable"),
             }
         }
     }
@@ -375,6 +365,19 @@ mod tests {
     use crate::net::udp::{LanUdpTransport, UdpBindConfig};
     use std::net::{Ipv4Addr, SocketAddrV4};
     use std::num::NonZeroU32;
+
+    /// A box answered after its result is gone asks nothing more and leaves
+    /// nothing.
+    #[test]
+    fn an_answer_without_a_result_changes_nothing() {
+        let mut session = MatchSession::default();
+        for (index, response) in [(Some(0), 0), (Some(0), 1), (Some(0), 2), (None, 0)] {
+            assert!(matches!(
+                answer(&mut session, index, response),
+                StageStep::Stay
+            ));
+        }
+    }
 
     #[test]
     fn unsequenced_wol_stage_receipts_still_have_relay_retry_timing() {
