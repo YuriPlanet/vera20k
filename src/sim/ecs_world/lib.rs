@@ -351,6 +351,10 @@ pub mod sim {
         pub mod update_state;
     }
 
+    pub mod entity_store {
+        pub mod hot_status_state;
+    }
+
     pub mod world {
         pub mod ares_prism_forwarding_state;
         pub mod building_missions_state;
