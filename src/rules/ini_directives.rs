@@ -171,9 +171,7 @@ impl std::fmt::Display for DirectiveDiagnostic {
         write!(f, "{}: {}", self.source_name, self.message)?;
         let embeds_target = matches!(
             self.kind,
-            DiagnosticKind::IncludeMissing
-                | DiagnosticKind::IncludeLoadFailed
-                | DiagnosticKind::InheritanceParentMissing
+            DiagnosticKind::IncludeMissing | DiagnosticKind::IncludeLoadFailed
         );
         let redundant = self.reference_chain.is_empty()
             || (self.reference_chain.len() == 1 && self.reference_chain[0] == self.source_name)

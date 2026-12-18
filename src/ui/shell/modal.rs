@@ -391,9 +391,16 @@ impl ShellBox {
         }
         // Each button's first node: the hidden IDOK may share an id.
         let mut synced = 0u64;
-        let count = gui.tree().children(root).map_or(0, <[vera20k_gui::NodeId]>::len);
+        let count = gui
+            .tree()
+            .children(root)
+            .map_or(0, <[vera20k_gui::NodeId]>::len);
         for index in 0..count {
-            let child = gui.tree().children(root).ok().and_then(|c| c.get(index).copied());
+            let child = gui
+                .tree()
+                .children(root)
+                .ok()
+                .and_then(|c| c.get(index).copied());
             let Some(node) = child else { break };
             let id = gui.id_of(node).and_then(|id| u16::try_from(id).ok());
             let Some(at) = id.and_then(|id| self.buttons.iter().position(|b| b.id == id)) else {
@@ -813,11 +820,7 @@ pub struct WolVerifyLayout {
     pub boxes: [RectPx; 8],
 }
 
-pub fn wol_verify_layout(
-    screen_w: i32,
-    screen_h: i32,
-    scale: geom::ShellScale,
-) -> WolVerifyLayout {
+pub fn wol_verify_layout(screen_w: i32, screen_h: i32, scale: geom::ShellScale) -> WolVerifyLayout {
     // Modern rooms carry the fitted room transform. The classic popup retains
     // its executed native geometry, even in a larger fitted shell.
     let dialog = if scale.is_unscaled() {
@@ -1151,7 +1154,11 @@ mod tests {
         assert_eq!(parts.dialog, retail_parts.dialog);
         assert_eq!(
             (parts.body.x, parts.body.y, parts.body.w),
-            (retail_parts.body.x, retail_parts.body.y, retail_parts.body.w)
+            (
+                retail_parts.body.x,
+                retail_parts.body.y,
+                retail_parts.body.w
+            )
         );
         assert_eq!(parts.body.h, 208);
         assert_eq!(
@@ -1160,6 +1167,15 @@ mod tests {
         );
         let ok = parts.rect_of(control::OK).unwrap();
         assert!(parts.body.y + parts.body.h < ok.y);
+
+        // `natural_wrap` survives scaling through `scaled_rects!`.
+        for (w, h) in [(1280, 720), (1920, 1080)] {
+            let scale = geom::shell_scale_for_window(w, h);
+            let scaled = notice.parts(w, h, scale);
+            assert!(scaled.natural_wrap);
+            assert!(!scaled.centred);
+            assert!(scaled.body.y + scaled.body.h < scaled.rect_of(control::OK).unwrap().y);
+        }
 
         let mut gui = vera20k_gui::Gui::new(16);
         let root = gui.create(vera20k_gui::NodeKind::Dialog, None).unwrap();
