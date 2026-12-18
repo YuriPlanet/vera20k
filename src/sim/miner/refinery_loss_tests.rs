@@ -52,8 +52,8 @@ fn ore_left(sim: &Simulation) -> u32 {
 }
 
 /// Kill a building through the ordinary combat receiver with the retail
-/// absolute-damage warhead, as a player's weapons would: NowDead contacts
-/// (RUN_AWAY/C4) and the destructor's Remove_Tracking both run.
+/// absolute-damage warhead, as a player's weapons would, so building-destroyed
+/// radio notifications and refinery tracking cleanup both run.
 fn kill(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet, id: u64) {
     let warhead = sim.interner.intern("Super");
     let hit = EntityDamageEvent::direct_receiver(
@@ -99,6 +99,7 @@ fn old_harvester_returns_to_harvest_after_its_refinery_is_lost_and_rebuilt() {
     assert_eq!(miners.len(), 1);
     let miner = miners[0];
     let harvest = MissionId::from_known(MissionType::Harvest);
+    let guard = MissionId::from_known(MissionType::Guard);
 
     // Harvest for a while so the loop is established.
     let before = ore_left(&sim);
@@ -112,30 +113,112 @@ fn old_harvester_returns_to_harvest_after_its_refinery_is_lost_and_rebuilt() {
         !sim.substrate.entities.is_object_alive(refinery),
         "the hit destroys the refinery"
     );
-    assert_ne!(
-        sim.substrate
-            .entities
-            .mission(miner)
-            .map(|mission| mission.current()),
-        Some(harvest),
-        "the harvester leaves Harvest while the house has no refinery"
+    assert!(
+        sim.substrate.entities.is_object_alive(miner),
+        "the harvester survives its refinery's destruction"
     );
-    let without_refinery = ore_left(&sim);
-
-    // A replacement refinery stands elsewhere; the same old harvester returns.
-    let _refinery2 = spawn(&mut sim, &rules, "NAREFN", "Russians", 10, 16);
-    frames(&mut sim, &rules, &grid, 600);
     assert_eq!(
         sim.substrate
             .entities
             .mission(miner)
             .map(|mission| mission.current()),
-        Some(harvest),
-        "the old harvester should be harvesting again"
+        Some(guard),
+        "the harvester parks in Guard while the house has no refinery"
+    );
+    let without_refinery = ore_left(&sim);
+
+    // A replacement refinery stands elsewhere; remove its free harvester so
+    // only the original surviving harvester can mine and deposit ore.
+    let _refinery2 = spawn(&mut sim, &rules, "NAREFN", "Russians", 10, 16);
+    let extra_miners: Vec<u64> = sim
+        .substrate
+        .entities
+        .values()
+        .filter(|e| e.owner() == russians && e.type_ref() == harv && e.stable_id() != miner)
+        .map(|e| e.stable_id())
+        .collect();
+    assert_eq!(
+        extra_miners.len(),
+        1,
+        "the replacement refinery spawns one free harvester"
+    );
+    sim.despawn_entity_for_test(extra_miners[0]);
+    frames(&mut sim, &rules, &grid, 1);
+    let remaining_miners: Vec<u64> = sim
+        .substrate
+        .entities
+        .values()
+        .filter(|e| {
+            e.owner() == russians
+                && e.type_ref() == harv
+                && sim.substrate.entities.is_object_alive(e.stable_id())
+        })
+        .map(|e| e.stable_id())
+        .collect();
+    assert_eq!(
+        remaining_miners,
+        vec![miner],
+        "only the original harvester remains alive after removing the replacement's free miner"
+    );
+    assert_eq!(
+        ore_left(&sim),
+        without_refinery,
+        "removing the free harvester leaves the ore field untouched"
+    );
+
+    let credits_before = crate::sim::production::credits_for_owner(&sim, "Russians");
+    let mut returned_to_harvest = false;
+    let mut mined_more = false;
+    let mut deposited = false;
+    for _ in 0..3600 {
+        frames(&mut sim, &rules, &grid, 1);
+        if sim
+            .substrate
+            .entities
+            .mission(miner)
+            .map(|mission| mission.current())
+            == Some(harvest)
+        {
+            returned_to_harvest = true;
+        }
+        if ore_left(&sim) < without_refinery {
+            mined_more = true;
+        }
+        if crate::sim::production::credits_for_owner(&sim, "Russians") > credits_before {
+            deposited = true;
+        }
+        if returned_to_harvest && mined_more && deposited {
+            break;
+        }
+    }
+
+    let miner_diag = sim.substrate.entities.get(miner).map(|entity| {
+        let miner_comp = sim.miner_of(entity);
+        (
+            (entity.position.rx(), entity.position.ry()),
+            sim.substrate
+                .entities
+                .mission(miner)
+                .map(|mission| mission.current()),
+            miner_comp.map(|m| (m.cargo().len(), m.capacity_bales())),
+            entity.seldom.radio_contacts.slot(0),
+        )
+    });
+    assert!(
+        returned_to_harvest,
+        "the old harvester should re-enter Harvest after the replacement refinery is built (miner: {miner_diag:?})"
     );
     assert!(
-        ore_left(&sim) < without_refinery,
-        "the old harvester keeps working the ore field ({} -> {} left)",
+        mined_more,
+        "the old harvester keeps working the ore field ({} -> {} left, miner: {miner_diag:?})",
+        without_refinery,
+        ore_left(&sim)
+    );
+    assert!(
+        deposited,
+        "the old harvester deposits ore at the replacement refinery (credits {} -> {}, ore {} -> {}, miner: {miner_diag:?})",
+        credits_before,
+        crate::sim::production::credits_for_owner(&sim, "Russians"),
         without_refinery,
         ore_left(&sim)
     );
