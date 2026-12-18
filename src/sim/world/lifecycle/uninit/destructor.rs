@@ -1,9 +1,26 @@
 //! Physical destruction phase: finalize and remove a logically dead or
 //! constructor-complete limbo object after the frame commit or a direct
-//! scalar destructor entry. Owns building-cargo disposal and the common
-//! destructor sequence; not logical UnInit or queue draining.
+//! scalar destructor entry. Owns building-cargo disposal and coordinates the
+//! common destructor phases; each phase's subsystem operations live on the
+//! owner that holds the state.
+//!
+//! Phase order (native call order across owners):
+//! 1. non-entity expiry (`run_non_entity_destructor_expiry`)
+//! 2. `EntityDestructorPassengerPhase` and `EntityDestructorTeamLeavePhase`
+//! 3. building destructor hooks
+//! 4. class tracking removal and class teardown
+//! 5. `DestructorRuntimeHandlesPhase`, `DestructorFootFeaturesPhase`,
+//!    entity asset release, then `ObjectRegistrationsPhase`
+//! 6. `ObjectRemovalPhase`, then `CommonObjectRemovalFinishPhase`
 
+use super::phases::{
+    CommonObjectRemovalFinishPhase, DestructorFootFeaturesPhase, DestructorRuntimeHandlesPhase,
+    ObjectRegistrationsPhase, ObjectRemovalPhase,
+};
 use super::*;
+use crate::sim::entity_store::destructor_phase::{
+    EntityDestructorPassengerPhase, EntityDestructorTeamLeavePhase,
+};
 use crate::sim::world::SimSoundEvent;
 
 impl Simulation {
@@ -100,28 +117,23 @@ impl Simulation {
             infantry,
         );
         self.run_common_destructor_shared_teardown(stable_id, &mut context, kind);
-        let removed = remove_finalized_object(
-            &mut self.substrate,
-            &mut self.production,
-            &mut self.terrain_objects,
-            &mut self.lifecycle_outputs,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut self.active_wave_links,
-            &mut self.map.smudge_grid,
-            &mut self.alpha_shapes,
-            stable_id,
-            &mut context,
-            kind,
-        );
-        finish_common_object_removal(
-            &mut self.lifecycle_test_events,
-            &mut self.alpha_shapes,
-            stable_id,
-            &context,
-            kind,
-            removed,
-        );
+        let removed = ObjectRemovalPhase {
+            substrate: &mut self.substrate,
+            production: &mut self.production,
+            terrain_objects: &mut self.terrain_objects,
+            lifecycle_outputs: &mut self.lifecycle_outputs,
+            projectiles: &mut self.projectiles,
+            waves: &mut self.waves,
+            active_wave_links: &mut self.active_wave_links,
+            smudge_grid_slot: &mut self.map.smudge_grid,
+            alpha_shapes: &mut self.alpha_shapes,
+        }
+        .run(stable_id, &context, kind);
+        CommonObjectRemovalFinishPhase {
+            lifecycle_test_events: &mut self.lifecycle_test_events,
+            alpha_shapes: &mut self.alpha_shapes,
+        }
+        .run(stable_id, &context, kind, removed);
     }
 
     fn run_common_destructor_pre_tracking(
@@ -133,37 +145,34 @@ impl Simulation {
     ) -> (bool, bool) {
         self.destroy_spotlight_for_parent(stable_id, context.reborrow());
         let (foot, infantry) = if kind == Some(ObjectKind::Entity) {
-            let (foot, infantry, killed_passengers) = entity_destructor_pre_passengers(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.interner,
-                &self.type_tech_levels,
-                &self.production,
-                &self.session,
-                &self.debug_tools,
-                &mut self.houses,
-                &self.trigger_runtime,
-                &self.ext_modules,
-                stable_id,
-                context.reborrow(),
-                game_state,
-            );
+            let (foot, infantry, killed_passengers) = EntityDestructorPassengerPhase {
+                entities: &self.substrate.entities,
+                call_follow_ups: &mut self.substrate.call_follow_ups,
+                interner: &self.interner,
+                type_tech_levels: &self.type_tech_levels,
+                production: &self.production,
+                session: &self.session,
+                debug_tools: &self.debug_tools,
+                houses: &mut self.houses,
+                triggers: &self.trigger_runtime,
+                ext_modules: &self.ext_modules,
+            }
+            .run(stable_id, context.reborrow(), game_state);
             if killed_passengers {
                 self.apply_call_follow_ups(context.rules(), context.effects());
             }
             if foot && (game_state as u8) != 0 {
-                entity_destructor_leave_team(
-                    &mut self.substrate.entities,
-                    &mut self.substrate.call_follow_ups,
-                    &self.interner,
-                    &self.session,
-                    &self.object_placement_scope,
-                    &mut *self.team_script_vm,
-                    &mut self.houses,
-                    &mut self.trigger_runtime,
-                    stable_id,
-                    context.rules(),
-                );
+                EntityDestructorTeamLeavePhase {
+                    entities: &mut self.substrate.entities,
+                    call_follow_ups: &mut self.substrate.call_follow_ups,
+                    interner: &self.interner,
+                    session: &self.session,
+                    object_placement_scope: &self.object_placement_scope,
+                    teams: &mut *self.team_script_vm,
+                    houses: &mut self.houses,
+                    triggers: &mut self.trigger_runtime,
+                }
+                .run(stable_id, context.rules());
                 self.apply_call_follow_ups(context.rules(), context.effects());
             }
             // Infantry destructor517E22 removes its slave node after Team leave
@@ -178,126 +187,6 @@ impl Simulation {
         self.run_non_entity_destructor_expiry(stable_id, context, game_state, kind);
         (foot, infantry)
     }
-}
-
-fn entity_destructor_pre_passengers(
-    entities: &EntityStore,
-    call_follow_ups: &mut CallFollowUps,
-    interner: &StringInterner,
-    type_tech_levels: &TypeTechLevels,
-    production: &ProductionState,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    houses: &mut Houses,
-    triggers: &TriggerRuntime,
-    ext_modules: &ExtModules,
-    stable_id: u64,
-    mut context: UninitContext<'_>,
-    game_state: i32,
-) -> (bool, bool, bool) {
-    let foot = entities
-        .get(stable_id)
-        .is_some_and(|entity| entity.category() != EntityCategory::Structure);
-    let infantry = entities
-        .get(stable_id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
-    // Unit7357D6..7357EF, Infantry517DDB..517DEB and Aircraft
-    // 4140C3..4140DC ask the existing House CanBuild4F7870 before
-    // Team/Slave/Tracking removal. AtLimit(-1) requests the child's
-    // current owner's House+1FC tech-tree refresh. The direct scalar
-    // paths can arrive without an earlier UnInit.
-    let rules = context.rules();
-    if (game_state as u8) != 0
-        && let Some(owner) = entities.get(stable_id).and_then(|entity| {
-            matches!(
-                entity.category(),
-                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            )
-            .then(|| entity_object_type(interner, entity, rules))
-            .flatten()
-            .filter(|object| {
-                crate::sim::production::can_build(
-                    entities,
-                    interner,
-                    type_tech_levels,
-                    production,
-                    session,
-                    debug_tools,
-                    houses,
-                    triggers,
-                    ext_modules,
-                    rules,
-                    entity.owner(),
-                    object,
-                    false,
-                    false,
-                ) == crate::sim::production::CanBuild::AtLimit
-            })
-            .map(|_| entity.owner())
-        })
-    {
-        houses.request_house_tech_tree_recheck(owner);
-    }
-    // Constructor-complete Unit7357F6..735809, Infantry517DF2..517E05
-    // and Aircraft4140EB..4140FE leave their Team before Remove_Tracking.
-    // Their gate is the low byte of GameState[A8E9A0], independently of
-    // ScenarioStarted[A8ED5C]. Foot4D3597..4D35C8 repeats the same shared
-    // RemoveMember6EA870 when a class destructor retained the reference.
-    // Source: original gamemd;
-    // executed composed action7 cleanup: spatial_oracle/team_creation.
-    // `AircraftClass::~AircraftClass @ 0x00414080` kills its passengers
-    // with no attacker (`KillPassengers(NULL)`, `0x004140E3..0x004140E6`)
-    // after the CanBuild test and before its Team leave. Ordinary UnInit
-    // already emptied the cargo; a carrier destroyed without one has not.
-    let killed_passengers = (game_state as u8) != 0
-        && entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Aircraft);
-    if killed_passengers {
-        kill_passengers(call_follow_ups, stable_id, None, context.reborrow());
-    }
-    (foot, infantry, killed_passengers)
-}
-
-fn entity_destructor_leave_team(
-    entities: &mut EntityStore,
-    call_follow_ups: &mut CallFollowUps,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    object_placement_scope: &ObjectPlacementScope,
-    teams: &mut dyn TeamRoster,
-    houses: &mut Houses,
-    triggers: &mut TriggerRuntime,
-    stable_id: u64,
-    rules: &RuleSet,
-) {
-    // Ares3.0's Unit7357F6/Infantry517DF2/Aircraft4140EB hooks
-    // run after the existing GameState/type/build-limit gates and
-    // before LeaveTeam/RemoveTracking. Every declared alternate
-    // requests a pass, even while another copy remains tracked.
-    if rules.ares()
-        && let Some(owner) = entities.get(stable_id).and_then(|entity| {
-            rules
-                .is_ares_prerequisite_alternate(
-                    entity.category().into(),
-                    interner.resolve(entity.type_ref()),
-                )
-                .then_some(entity.owner())
-        })
-    {
-        houses.request_house_tech_tree_recheck(owner);
-    }
-    crate::sim::teams::leave_team(
-        object_placement_scope.depth(),
-        entities,
-        call_follow_ups,
-        session,
-        &mut *teams,
-        houses,
-        triggers,
-        stable_id,
-        false,
-    );
 }
 
 impl Simulation {
@@ -473,20 +362,23 @@ impl Simulation {
         foot: bool,
         infantry: bool,
     ) {
-        unregister_techno_tracking(&mut self.substrate, &mut self.houses, stable_id, game_state);
+        self.substrate.destructor_unregister_house_tracking(
+            &mut self.houses,
+            stable_id,
+            game_state,
+        );
         // Infantry517E33..517E6C resets movement animation/water/prone/Doing,
         // then calls FootLimbo4DB260 even when already hidden in Cargo. The
         // canonical class+Foot owner preserves that repeated-Limbo suffix.
         // Aircraft414110..414112 calls FootLimbo4DB260 at the same point.
-        if infantry_aircraft_destructor_limbo_due(
-            &self.substrate.entities,
-            stable_id,
-            game_state,
-            infantry,
-        ) {
+        if self
+            .substrate
+            .entities
+            .infantry_aircraft_destructor_limbo_due(stable_id, game_state, infantry)
+        {
             self.techno_limbo_with_context(stable_id, context.reborrow());
         }
-        Self::delete_building_factory_at_destruction(
+        crate::sim::production::delete_building_factory_at_destruction(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.production,
@@ -503,64 +395,9 @@ impl Simulation {
             // repairs observers of a rejected constructor that never UnInits.
             self.notify_pointer_expired(stable_id, context.reborrow());
         }
-        finish_foot_destructor_expiry(&mut self.substrate.entities, stable_id, infantry);
-    }
-}
-
-fn unregister_techno_tracking(
-    substrate: &mut ObjectSubstrate,
-    houses: &mut Houses,
-    stable_id: u64,
-    game_state: i32,
-) {
-    // The Techno destructors (`0x0041410B`, `0x0043BF34`, `0x00517E2E`,
-    // `0x00735816`) call Remove_Tracking under GameState's low-byte gate.
-    // The admitted entity store contains constructor-complete concrete
-    // types; the native null-Type branch is outside that representation.
-    if (game_state as u8) != 0 {
-        HouseTracking::unregister_object(&mut *substrate, &mut *houses, stable_id);
-    }
-}
-
-/// Whether the Infantry (Infantry517E33..517E6C) or Aircraft
-/// (Aircraft414110..414112) destructor Limbos `stable_id` at this point: an
-/// infantry (`infantry`) or aircraft object, under GameState's low byte. Its
-/// caller makes that FootLimbo4DB260 ([`Simulation::techno_limbo_with_context`]).
-#[must_use = "true owes techno_limbo_with_context"]
-fn infantry_aircraft_destructor_limbo_due(
-    entities: &EntityStore,
-    stable_id: u64,
-    game_state: i32,
-    infantry: bool,
-) -> bool {
-    let aircraft = entities
-        .get(stable_id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Aircraft);
-    (infantry || aircraft) && (game_state as u8) != 0
-}
-
-impl Simulation {
-    fn delete_building_factory_at_destruction(
-        entities: &EntityStore,
-        call_follow_ups: &mut CallFollowUps,
-        production: &ProductionState,
-        stable_id: u64,
-        game_state: i32,
-    ) {
-        // Building43BF40..43BF51 scalar-deletes its Factory (`+0x524`) after
-        // Remove_Tracking, outside the GameState gate. Limbo's Detach_All
-        // abandoned it for a placed building; one already in limbo kept it.
-        if entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
-        {
-            crate::sim::production::delete_building_factory(
-                call_follow_ups,
-                production,
-                stable_id,
-                (game_state as u8) != 0,
-            );
-        }
+        self.substrate
+            .entities
+            .finish_foot_destructor_expiry(stable_id, infantry);
     }
 
     fn run_unit_destructor_class_teardown(
@@ -605,186 +442,61 @@ impl Simulation {
             self.techno_limbo_with_context(stable_id, context.reborrow());
         }
     }
-}
 
-/// The class destructors' tail after a Foot's expiry announcement, which the
-/// caller makes first ([`Simulation::notify_pointer_expired`]): an infantry
-/// object (`infantry`) stops being Alive.
-fn finish_foot_destructor_expiry(entities: &mut EntityStore, stable_id: u64, infantry: bool) {
-    // Infantry517E75 announces expiry while still Alive;517F83 clears it
-    // only afterward, before delegated Foot517F89. HP/kill state survive.
-    if infantry {
-        entities.clear_object_alive(stable_id);
-    }
-}
-
-impl Simulation {
     fn run_common_destructor_shared_teardown(
         &mut self,
         stable_id: u64,
         context: &mut UninitContext<'_>,
         kind: Option<ObjectKind>,
     ) {
-        release_common_destructor_runtime_state(
-            self.object_placement_scope_depth(),
-            &mut self.substrate,
-            &mut self.interner,
-            &self.building_upgrade_art_names,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.fog,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.waves,
-            &mut *self.team_script_vm,
-            &mut self.houses,
-            &mut self.expiry_listeners,
-            &mut self.map,
-            &mut self.bombs,
-            &mut self.dirty_cells,
-            &self.power_states,
-            &mut self.alpha_shapes,
-            stable_id,
-            context,
-        );
+        DestructorRuntimeHandlesPhase {
+            substrate: &mut self.substrate,
+            bombs: &mut self.bombs,
+            sounds: &mut self.sound_events,
+            teams: &mut *self.team_script_vm,
+            houses: &mut self.houses,
+        }
+        .run(stable_id);
+        DestructorFootFeaturesPhase {
+            object_placement_scope_depth: self.object_placement_scope.depth(),
+            substrate: &mut self.substrate,
+            interner: &mut self.interner,
+            building_upgrade_art_names: &self.building_upgrade_art_names,
+            terrain_objects: &mut self.terrain_objects,
+            ore_growth_config: &self.ore_growth_config,
+            ore_growth_state: &mut self.ore_growth_state,
+            session: &self.session,
+            rng: &mut self.scenario_rng,
+            native_unique_ids_slot: &mut self.native_unique_ids,
+            fog: &mut self.fog,
+            lifecycle_test_events: &mut self.lifecycle_test_events,
+            sounds: &mut self.sound_events,
+            projectiles: &mut self.projectiles,
+            waves: &mut self.waves,
+            expiry_listeners: &mut self.expiry_listeners,
+            map: &mut self.map,
+            dirty_cells: &mut self.dirty_cells,
+            power_states: &self.power_states,
+            alpha_shapes: &mut self.alpha_shapes,
+        }
+        .run(stable_id, context);
         if kind == Some(ObjectKind::Entity) {
             self.release_entity_destructor_assets(stable_id, context);
         }
-        release_object_registrations(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.fog,
-            &mut self.lighting_sources,
-            &mut self.projectiles,
-            &mut self.object_custom_sounds,
-            &mut self.expiry_listeners,
-            &mut self.ares_tunnels,
-            &mut self.alpha_shapes,
-            &mut self.trigger_runtime,
-            &mut self.ext_modules,
-            stable_id,
-            context,
-            kind,
-        );
-    }
-}
-
-fn release_common_destructor_runtime_state(
-    object_placement_scope_depth: u32,
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    building_upgrade_art_names: &BuildingUpgradeArtNames,
-    terrain_objects: &mut TerrainObjectStore,
-    ore_growth_config: &OreGrowthConfig,
-    ore_growth_state: &mut OreGrowthState,
-    session: &ScenarioSession,
-    rng: &mut SimRng,
-    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
-    fog: &mut FogState,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    teams: &mut dyn TeamRoster,
-    houses: &mut Houses,
-    expiry_listeners: &mut ExpiryListeners,
-    map: &mut WorldMap,
-    bombs: &mut BombList,
-    dirty_cells: &mut DirtyCells,
-    power_states: &PowerStates,
-    alpha_shapes: &mut AlphaShapes,
-    stable_id: u64,
-    context: &mut UninitContext<'_>,
-) {
-    // The ObjectClass destructor's defensive Defuse (`0x005F3BA6`).
-    Simulation::bomb_defuse(&mut *bombs, &mut *sounds, stable_id);
-    teams.object_deleted(stable_id);
-    Simulation::release_house_base_tracking(&*substrate, &mut *houses, stable_id);
-    // Selected original Foot destructor4D3632..4D366E clears only its
-    // cached+564 Cell if+E0 still holds this Foot. UnInit/Limbo retain it;
-    // the block sends no notification and leaves the obsolete+564 intact.
-    substrate.clear_foot_air_slot_at_destruction(stable_id);
-    // Foot destructor4D3677 Release406060 follows class Remove_Tracking
-    // and Foot's cached-cell cleanup. All Foot classes share it, including
-    // constructor-complete limbo disposal. No caller-local hard stop.
-    if substrate
-        .entities
-        .get(stable_id)
-        .is_some_and(|entity| entity.category() != EntityCategory::Structure)
-    {
-        sounds.emit(SimSoundEvent::ObjectSoundReleased { owner: stable_id });
-    }
-    // Foot's Parasite destructor6293E0 destroys its held Anim and clears
-    // progress; it neither invents a release nor rewrites the host's HP.
-    reset_parasite_grapple(
-        object_placement_scope_depth,
-        &mut *substrate,
-        &mut *interner,
-        building_upgrade_art_names,
-        &mut *terrain_objects,
-        ore_growth_config,
-        &mut *ore_growth_state,
-        session,
-        &mut *rng,
-        &mut *native_unique_ids_slot,
-        &mut *fog,
-        &mut *lifecycle_test_events,
-        &mut *sounds,
-        &mut *projectiles,
-        &mut *waves,
-        &mut *expiry_listeners,
-        &mut map.resolved_terrain,
-        &map.shared_cell_dummy,
-        &mut map.overlay_grid,
-        &mut map.smudge_grid,
-        &mut *dirty_cells,
-        power_states,
-        &mut *alpha_shapes,
-        stable_id,
-        context.rules(),
-    );
-    // The Building destructor's Release406060 on its +0x6B4 working-sound
-    // handle (43BD1A), the same most-derived destructor slot.
-    Simulation::release_building_working_sound(
-        &*interner,
-        &*substrate,
-        &mut *sounds,
-        stable_id,
-        context.rules(),
-    );
-    if context.rules.ares() {
-        destroy_ares_attach_effects(
-            object_placement_scope_depth,
-            &mut *substrate,
-            &mut *interner,
-            building_upgrade_art_names,
-            &mut *terrain_objects,
-            ore_growth_config,
-            &mut *ore_growth_state,
-            session,
-            &mut *rng,
-            &mut *native_unique_ids_slot,
-            &mut *fog,
-            &mut *lifecycle_test_events,
-            &mut *sounds,
-            &mut *projectiles,
-            &mut *waves,
-            &mut *expiry_listeners,
-            &mut map.resolved_terrain,
-            &map.shared_cell_dummy,
-            &mut map.overlay_grid,
-            &mut map.smudge_grid,
-            &mut *dirty_cells,
-            power_states,
-            &mut *alpha_shapes,
-            stable_id,
-            context.rules(),
-        );
+        ObjectRegistrationsPhase {
+            substrate: &mut self.substrate,
+            terrain_objects: &mut self.terrain_objects,
+            fog: &mut self.fog,
+            lighting_sources: &mut self.lighting_sources,
+            projectiles: &mut self.projectiles,
+            object_custom_sounds: &mut self.object_custom_sounds,
+            expiry_listeners: &mut self.expiry_listeners,
+            ares_tunnels: &mut self.ares_tunnels,
+            alpha_shapes: &mut self.alpha_shapes,
+            triggers: &mut self.trigger_runtime,
+            ext_modules: &mut self.ext_modules,
+        }
+        .run(stable_id, context, kind);
     }
 }
 
@@ -838,177 +550,4 @@ impl Simulation {
             self.destroy_anim_with_context(anim, context.rules());
         }
     }
-}
-
-fn release_object_registrations(
-    substrate: &mut ObjectSubstrate,
-    terrain_objects: &mut TerrainObjectStore,
-    fog: &mut FogState,
-    lighting_sources: &mut LightingSources,
-    projectiles: &mut ProjectileStore,
-    object_custom_sounds: &mut std::collections::BTreeMap<u64, SoundReference>,
-    expiry_listeners: &mut ExpiryListeners,
-    ares_tunnels: &mut AresTunnels,
-    alpha_shapes: &mut AlphaShapes,
-    triggers: &mut TriggerRuntime,
-    ext_modules: &mut ExtModules,
-    stable_id: u64,
-    context: &mut UninitContext<'_>,
-    kind: Option<ObjectKind>,
-) {
-    lighting_sources.destroy_building_light(stable_id);
-    if kind == Some(ObjectKind::Anim) {
-        notify_anim_pointer_expired(
-            &mut *substrate,
-            &mut *projectiles,
-            &mut *expiry_listeners,
-            &mut *alpha_shapes,
-            stable_id,
-        );
-        substrate.clear_damage_fire_anim_reference(stable_id);
-        substrate.release_last_anim_owner_flag(stable_id);
-        substrate.release_anim_owner_reference(stable_id);
-        substrate.clear_building_anim_reference(stable_id);
-        conceal_anim(substrate, terrain_objects, stable_id);
-    }
-    // The native Object field+34 disappears with storage. This is not
-    // SetTag(nullptr): the shared Tag owner preserves its native counter.
-    triggers.finalize_object_trigger_tag_attachment(stable_id);
-    // Wasm module modifiers and object variables go with the object.
-    forget_ext_module_object(&mut *ext_modules, stable_id);
-    // Display registration never outlives the object. Fly's phase tail
-    // (4CD4DE) resubmits even an owner concealed earlier in the frame.
-    substrate.display.remove(stable_id);
-    fog.forget_sight_source(stable_id);
-    // FoggedObject4D0EF0 has no source-object pointer: its image survives
-    // this destruction until CellClass::CleanFog486BF0 reveals it.
-    fog.forget_fogged_live_object(stable_id);
-    drop_object_custom_sound(&mut *object_custom_sounds, stable_id);
-    // Ares TunnelData::InvalidatePointer (100091E0): a Foot leaving play
-    // inside a tunnel drops out of its network.
-    if context.rules.ares() && kind == Some(ObjectKind::Entity) {
-        ares_tunnels.forget(stable_id);
-    }
-    // `ObjectClass::~ObjectClass @ 0x005F3B80` ends by testing the Logic
-    // membership byte (`+0x98`, `0x005F3D65`) and calling
-    // `LogicClass::UnregisterObject` (`0x005F3D75`). Limbo has usually
-    // cleared it; a rider killed inside an open-topped transport was
-    // already in limbo, so Limbo returned at its entry guard
-    // (`0x005F4D45`) and this is the only removal.
-    substrate.logic.remove_first(stable_id);
-}
-
-fn remove_finalized_object(
-    substrate: &mut ObjectSubstrate,
-    production: &mut ProductionState,
-    terrain_objects: &mut TerrainObjectStore,
-    lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
-    projectiles: &mut ProjectileStore,
-    waves: &mut WaveStore,
-    active_wave_links: &mut ActiveWaveLinks,
-    smudge_grid_slot: &mut Option<SmudgeGrid>,
-    alpha_shapes: &mut AlphaShapes,
-    stable_id: u64,
-    context: &mut UninitContext<'_>,
-    kind: Option<ObjectKind>,
-) -> bool {
-    match kind {
-        Some(ObjectKind::Entity) => {
-            substrate.remove_spawn_manager(stable_id);
-            substrate.remove_slave_manager(stable_id);
-            substrate.remove_miner(stable_id);
-            let entity = substrate.entities.remove(stable_id);
-            // Phobos TechnoExt destructor calls AnimExt::InvalidateTechnoPointers
-            // (Ext/Techno/Body.cpp:45-46, Ext/Anim/Body.cpp:488-503): a removed
-            // Techno leaves every anim's Invoker pointer null while its cached
-            // InvokerHouse stays. Entity ids are not reused, so no future object
-            // can stand in for the stale pointer.
-            substrate.anims.invalidate_invoker(stable_id);
-            if entity
-                .as_ref()
-                .is_some_and(|entity| entity.category() == EntityCategory::Structure)
-            {
-                // Techno+3D3 (ctor6F2F4F) dies with the Building's storage. Limbo retains it;
-                // physical disposal removes this identity without electing a
-                // replacement or altering the House's Factory queue slots.
-                production.clear_primary_factory(stable_id);
-            }
-            entity.is_some()
-        }
-        Some(ObjectKind::Anim) => substrate.anims.remove(stable_id).is_some(),
-        Some(ObjectKind::ParticleSystem) => {
-            let system = substrate.particle_systems.finalize_remove(stable_id);
-            if let Some(system) = system.as_ref() {
-                // SystemDtor62E0AE..62E15D disposes retained children before its
-                // vector is freed. Ordinary AI retirement has no children left;
-                // direct disposal must still remove each individual AIR entry.
-                for particle in system.particles() {
-                    let id = particle.stable_id();
-                    substrate.conceal_particle(id);
-                    // ParticleDtor62D9C8 announces the expiry: a glow
-                    // waits for PurgeDisabled, or under Ares goes now.
-                    alpha_shapes.pointer_expired(id);
-                    delete_alpha_shape(&mut *alpha_shapes, id, context.rules());
-                }
-            }
-            system.is_some()
-        }
-        Some(ObjectKind::Particle) => substrate
-            .particle_systems
-            .finalize_particle(stable_id)
-            .is_some(),
-        Some(ObjectKind::Terrain) => terrain_objects.remove(stable_id).is_some(),
-        Some(ObjectKind::Projectile) => {
-            let removed = projectiles.remove(stable_id).is_some();
-            if removed {
-                lifecycle_outputs.emit(LifecycleOutput::LineTrailDetached { stable_id });
-            }
-            removed
-        }
-        Some(ObjectKind::Wave) => {
-            let wave = waves.remove(stable_id);
-            if let Some(wave) = wave.as_ref()
-                && let Some(owner_id) = wave.owner_id()
-            {
-                active_wave_links.unlink(owner_id, stable_id);
-            }
-            wave.is_some()
-        }
-        Some(ObjectKind::Smudge) => smudge_grid_slot
-            .as_mut()
-            .and_then(|grid| grid.finalize_remove(stable_id))
-            .is_some(),
-        Some(ObjectKind::VoxelAnim) => substrate.voxel_anims.remove(stable_id).is_some(),
-        // A spotlight returned above.
-        Some(ObjectKind::Spotlight) => false,
-        // A stale deferred-delete ticket: a direct destructor already
-        // removed its object (`discard_constructed_limbo` keeps a queued
-        // constructor-owned child's ticket).
-        None => false,
-    }
-}
-
-fn finish_common_object_removal(
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    alpha_shapes: &mut AlphaShapes,
-    stable_id: u64,
-    context: &UninitContext<'_>,
-    kind: Option<ObjectKind>,
-    removed: bool,
-) {
-    #[cfg(not(any(test, feature = "test-support")))]
-    let _ = lifecycle_test_events;
-    // Ares `ObjectClass_DTOR` (hook `0x005F3D65`, `Ares.dll 100476E0`).
-    if removed {
-        delete_alpha_shape(&mut *alpha_shapes, stable_id, context.rules());
-    }
-    debug_assert!(
-        removed || kind.is_none(),
-        "{kind:?} {stable_id} left no store at its destructor"
-    );
-    #[cfg(any(test, feature = "test-support"))]
-    trace_lifecycle_for_test(
-        &mut *lifecycle_test_events,
-        LifecycleTestEvent::FinalizedCommon { stable_id },
-    );
 }

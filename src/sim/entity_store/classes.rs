@@ -171,6 +171,13 @@ impl EntityStore {
         Some(self.cols.slots.ids()[row])
     }
 
+    /// Raw Techno-array walk in class-array order, matching the native
+    /// `0xA8EC78` vector (`items 0xA8EC7C`, count `0xA8EC88`). An object is
+    /// erased only by its physical destructor (`0x006F461C..0x006F463B`),
+    /// not by `ObjectClass::UnInit @ 0x005F65F0`, so this walk can name a
+    /// half-dead pending-delete row; callers that need live objects must ask
+    /// [`Self::get_if_object_alive`], while native array scans such as
+    /// Action36 (`0x006E0B60`) intentionally keep [`Self::get`].
     pub(crate) fn techno_registry_at(&self, index: usize) -> Option<u64> {
         self.registry_at(Class::All, index)
     }

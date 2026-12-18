@@ -196,6 +196,23 @@ impl SmudgeGrid {
         self.objects.remove(&id)
     }
 
+    /// A focused lifetime fixture: a live Smudge row without constructing the
+    /// full producer/placement chain.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn insert_object_for_test(&mut self, id: u64, type_id: u16) {
+        self.objects.insert(
+            id,
+            SmudgeObject {
+                stable_id: id,
+                native_unique_id: id as i32,
+                type_id,
+                location: SimCoord { x: 0, y: 0, z: 0 },
+                object_alive: true,
+                in_limbo: false,
+            },
+        );
+    }
+
     pub(crate) fn fold_objects(&self, hasher: &mut impl std::hash::Hasher) {
         if !self.objects.is_empty() {
             b"runtime-smudge-objects-v1".hash(hasher);

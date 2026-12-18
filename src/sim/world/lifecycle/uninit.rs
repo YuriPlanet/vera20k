@@ -8,76 +8,36 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::house_tracking::HouseTracking;
 use crate::sim::world::substrate::{DeferredDeleteTicket, ObjectKind};
-use crate::sim::world::{CallFollowUps, FrameEffects, Simulation};
+use crate::sim::world::{FrameEffects, Simulation};
+
+use self::phases::UninitTeamLeavePhase;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
-use super::{LifecycleOutput, UninitContext};
-use crate::rules::sound_ini::SoundReference;
+use super::UninitContext;
 use crate::sim::anim_class::AnimStore;
-use crate::sim::ares_tunnel::AresTunnels;
-use crate::sim::bomb::BombList;
 use crate::sim::building_art::clear_all_building_anim_slots;
-use crate::sim::building_upgrades::BuildingUpgradeArtNames;
-use crate::sim::combat::parasite::reset_parasite_grapple;
-use crate::sim::dirty_cells::DirtyCells;
-use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::ExtModules;
-use crate::sim::ext_modules::forget_ext_module_object;
-use crate::sim::game_entity::destroy_ares_attach_effects;
-use crate::sim::house_tracking::{phobos_tracking_begin_uninit, phobos_tracking_end_uninit};
-use crate::sim::houses::Houses;
-use crate::sim::intern::StringInterner;
-use crate::sim::light_sources::LightingSources;
-use crate::sim::native_identity::NativeUniqueIdCursor;
-use crate::sim::ore_growth::OreGrowthConfig;
-use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::passenger::pop_cargo_head;
-use crate::sim::power_system::PowerStates;
-use crate::sim::production::ProductionState;
-use crate::sim::projectile::ProjectileStore;
-use crate::sim::rng::SimRng;
-use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::teams::TeamRoster;
-use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::delete_live_tag;
-use crate::sim::vision::FogState;
-use crate::sim::wave::ActiveWaveLinks;
-use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::DeferredDeleteQueue;
-use crate::sim::world::ExpiryListeners;
-use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::TypeTechLevels;
-use crate::sim::world::WorldMap;
-use crate::sim::world::alpha_shape::delete_alpha_shape;
 use crate::sim::world::alpha_shape::delete_anim_alpha_shape;
 use crate::sim::world::crash::kill_passengers;
 use crate::sim::world::disk_laser::destroy_disk_laser;
-use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::gated::PhobosLimboControl;
-use crate::sim::world::lifecycle::ObjectPlacementScope;
-use crate::sim::world::lifecycle::detach::run_represented_uninit_pre_hook;
 use crate::sim::world::lifecycle::logic_objects::begin_terrain_limbo;
-use crate::sim::world::lifecycle::logic_objects::conceal_anim;
 use crate::sim::world::lifecycle::logic_objects::finish_terrain_limbo;
 use crate::sim::world::lifecycle::object_placement_scope_active;
-use crate::sim::world::lifecycle::pointer_expiry::notify_anim_pointer_expired;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test;
-use crate::sim::world::object_sound::drop_object_custom_sound;
 use crate::sim::world::planning::destroy_planning_token;
 use crate::sim::world::spotlight::finish_spotlight_destruction;
 use crate::sim::world::spotlight::finish_spotlight_retirement;
 use crate::sim::world::spotlight::spotlight_parent;
-use crate::sim::world::world_spawn::entity_object_type;
 
 impl Simulation {
     /// ObjectClass::UnInit represented ordering on the rules an empty INI
@@ -114,7 +74,7 @@ impl Simulation {
         }
         // ObjectClass::UnInit's first statement (`0x005F65F3`) defuses a
         // carried bomb silently: sold, crushed, erased.
-        Self::bomb_defuse(&mut self.bombs, &mut self.sound_events, stable_id);
+        self.bombs.defuse(&mut self.sound_events, stable_id);
         self.notify_pointer_expired(stable_id, context.reborrow());
         self.finish_uninit_kind(stable_id, kind, context);
         pending_delete::queue_uninit_delete(
@@ -194,29 +154,23 @@ impl Simulation {
         }
         // `0x004DE604`: then the object leaves its team.
         if foot {
-            let placement_scope_depth = self.object_placement_scope_depth();
-            crate::sim::teams::leave_team(
-                placement_scope_depth,
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.session,
-                &mut *self.team_script_vm,
-                &self.houses,
-                &mut self.trigger_runtime,
-                stable_id,
-                false,
-            );
+            UninitTeamLeavePhase {
+                object_placement_scope_depth: self.object_placement_scope_depth(),
+                entities: &mut self.substrate.entities,
+                call_follow_ups: &mut self.substrate.call_follow_ups,
+                session: &self.session,
+                teams: &mut *self.team_script_vm,
+                houses: &self.houses,
+                triggers: &mut self.trigger_runtime,
+            }
+            .run(stable_id);
             self.apply_call_follow_ups(context.rules(), context.effects());
         }
 
-        run_represented_uninit_pre_hook(
-            &mut self.substrate,
-            &mut self.lifecycle_test_events,
-            stable_id,
-        );
-        phobos_tracking_begin_uninit(
+        self.substrate
+            .run_represented_uninit_pre_hook(&mut self.lifecycle_test_events, stable_id);
+        self.substrate.phobos_limbo_control.begin_uninit(
             &self.substrate.entities,
-            &mut self.substrate.phobos_limbo_control,
             &mut self.houses,
             stable_id,
         );
@@ -296,6 +250,7 @@ impl Simulation {
 
 mod destructor;
 mod pending_delete;
+mod phases;
 
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]

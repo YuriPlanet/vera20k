@@ -27,7 +27,7 @@ pub(super) fn queue_uninit_delete(
         LifecycleTestEvent::PendingDeleteQueued { stable_id },
     );
     if kind == ObjectKind::Entity {
-        phobos_tracking_end_uninit(&mut *phobos_limbo_control);
+        phobos_limbo_control.end_uninit();
     }
 }
 

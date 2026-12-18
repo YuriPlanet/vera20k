@@ -245,7 +245,7 @@ pub(crate) fn wave_update_context(
     };
     let target_is_unit = match wave.target_ref() {
         Some(TargetKind::Entity(id)) => entities
-            .get(id)
+            .get_if_object_alive(id)
             .is_some_and(|entity| entity.category() == EntityCategory::Unit),
         _ => false,
     };
@@ -253,12 +253,14 @@ pub(crate) fn wave_update_context(
         use crate::rules::ares_weapon::WaveReverseTarget;
         let target_class = match wave.target_ref() {
             Some(TargetKind::Entity(id)) => {
-                entities.get(id).map(|entity| match entity.category() {
-                    EntityCategory::Unit => WaveReverseTarget::Vehicle,
-                    EntityCategory::Aircraft => WaveReverseTarget::Aircraft,
-                    EntityCategory::Structure => WaveReverseTarget::Building,
-                    EntityCategory::Infantry => WaveReverseTarget::Infantry,
-                })
+                entities
+                    .get_if_object_alive(id)
+                    .map(|entity| match entity.category() {
+                        EntityCategory::Unit => WaveReverseTarget::Vehicle,
+                        EntityCategory::Aircraft => WaveReverseTarget::Aircraft,
+                        EntityCategory::Structure => WaveReverseTarget::Building,
+                        EntityCategory::Infantry => WaveReverseTarget::Infantry,
+                    })
             }
             _ => None,
         };
@@ -661,7 +663,7 @@ impl Simulation {
         let source_is_jumpjet = self
             .substrate
             .entities
-            .get(projectile.source_id())
+            .get_if_object_alive(projectile.source_id())
             .is_some_and(|source| {
                 self.object_type(source.type_ref(), rules)
                     .is_some_and(|kind| kind.jumpjet)
@@ -670,11 +672,13 @@ impl Simulation {
         // parity for the half-rate course-locked acceleration ramp, so the
         // Logic slot has to hand the flight loop the current frame.
         let target_is_aircraft = match projectile.target() {
-            crate::sim::projectile::ProjectileTarget::Entity(target) => {
-                self.substrate.entities.get(target).is_some_and(|entity| {
+            crate::sim::projectile::ProjectileTarget::Entity(target) => self
+                .substrate
+                .entities
+                .get_if_object_alive(target)
+                .is_some_and(|entity| {
                     entity.category() == crate::map::entities::EntityCategory::Aircraft
-                })
-            }
+                }),
             _ => false,
         };
         let binary_frame = self.session.binary_frame();
@@ -1395,7 +1399,12 @@ impl crate::sim::world::ObjectSubstrate {
             self.entities.category_at(slot) == EntityCategory::Aircraft
                 && self.entities.mission_at(slot).current().raw() != 1
         });
-        if due && let Some(ammo) = self.entities.get_mut(id).and_then(GameEntity::ammo_mut) {
+        if due
+            && let Some(ammo) = self
+                .entities
+                .get_mut_if_object_alive(id)
+                .and_then(GameEntity::ammo_mut)
+        {
             ammo.consume_release(false);
         }
     }
@@ -1601,11 +1610,15 @@ fn techno_ai_shell(
         sim.apply_call_follow_ups(rules, &mut ctx.effects);
         // A deletion's kill raises the module FatalDamage event, whose
         // trigger can convert this transport to or from an AutoDeath type.
-        auto_dies = sim.substrate.entities.get(id).is_some_and(|entity| {
-            sim.interner
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| object.phobos_auto_death().behavior.is_some())
-        });
+        auto_dies = sim
+            .substrate
+            .entities
+            .get_if_object_alive(id)
+            .is_some_and(|entity| {
+                sim.interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.phobos_auto_death().behavior.is_some())
+            });
     }
     #[cfg(feature = "phobos")]
     sim.apply_mind_control_range_limit(id, rules, ctx.overlay_registry, &mut ctx.effects);
@@ -1927,15 +1940,19 @@ fn techno_ai_shell(
                 .is_some_and(|health| health.current() == 0)
             {
                 sim.clear_building_damage_fire_slots(id, rules);
-                let ready = sim.substrate.entities.get(id).is_some_and(|entity| {
-                    entity
-                        .building
-                        .pending_c4_detonation
-                        .pending()
-                        .is_none_or(|pending| {
-                            pending.timer().remaining(sim.session.binary_frame() as i32) == 0
-                        })
-                });
+                let ready = sim
+                    .substrate
+                    .entities
+                    .get_if_object_alive(id)
+                    .is_some_and(|entity| {
+                        entity
+                            .building
+                            .pending_c4_detonation
+                            .pending()
+                            .is_none_or(|pending| {
+                                pending.timer().remaining(sim.session.binary_frame() as i32) == 0
+                            })
+                    });
                 if ready {
                     let mut context =
                         super::UninitContext::new(rules).with_effects(&mut ctx.effects);
@@ -2078,10 +2095,14 @@ fn techno_ai_shell(
             // 0x440378) ahead of the range drop: a `Firestorm.Wall` section's
             // flicker and victims (`UpdateFirewall(false)`).
             if rules.ares()
-                && sim.substrate.entities.get(id).is_some_and(|entity| {
-                    sim.object_type(entity.type_ref(), rules)
-                        .is_some_and(|object| object.building_type_ext().firestorm_wall)
-                })
+                && sim
+                    .substrate
+                    .entities
+                    .get_if_object_alive(id)
+                    .is_some_and(|entity| {
+                        sim.object_type(entity.type_ref(), rules)
+                            .is_some_and(|object| object.building_type_ext().firestorm_wall)
+                    })
             {
                 sim.ares_update_firewall(id, false, rules, ctx.overlay_registry, &mut ctx.effects);
             }
