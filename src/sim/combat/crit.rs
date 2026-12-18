@@ -339,10 +339,10 @@ pub(crate) fn detonate(
                     alpha_shapes: &mut world.alpha_shapes,
                 },
             );
-            world.commit_attach_effect_detonations(
-                &detonations,
+            world.commit_projectile_detonations(
                 rules,
                 overlay_registry,
+                &detonations,
                 run.effects(),
             );
         }

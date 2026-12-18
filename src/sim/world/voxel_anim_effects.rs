@@ -639,10 +639,10 @@ impl Simulation {
                             ),
                             reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
                         };
-                        self.commit_attach_effect_detonations(
-                            &[detonation],
+                        self.commit_projectile_detonations(
                             rules,
                             Some(rules.overlay_registry()),
+                            &[detonation],
                             effects,
                         )
                     } else {

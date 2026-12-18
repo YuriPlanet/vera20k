@@ -748,10 +748,10 @@ impl Simulation {
                         ),
                         reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
                     };
-                    changed = self.commit_attach_effect_detonations(
-                        &[detonation],
+                    changed = self.commit_projectile_detonations(
                         rules,
                         overlay_registry,
+                        &[detonation],
                         frame_effects,
                     );
                 } else {

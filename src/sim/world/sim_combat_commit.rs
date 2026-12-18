@@ -404,10 +404,12 @@ impl Simulation {
         receipt
     }
 
-    /// Commit a completed Bullet's detonation while its current Logic slot and
-    /// physical object are still present. The caller retires the Bullet only
-    /// after this transaction returns.
-    pub(crate) fn commit_logic_projectile_detonations(
+    /// Commit completed detonations through the Bullet receiver chain: a
+    /// Bullet's own, while its current Logic slot and physical object are still
+    /// present (the caller retires it only after this transaction returns), or
+    /// the shots an attached effect, a shield or a crit fires. Returns whether
+    /// a bridge changed.
+    pub(crate) fn commit_projectile_detonations(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,

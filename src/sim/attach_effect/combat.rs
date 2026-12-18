@@ -593,37 +593,6 @@ fn attach_effect_warhead_detonation(
 }
 
 impl Simulation {
-    /// Detonate the given shots through the ordinary bullet receiver chain.
-    /// Returns the bridge-state receipt the caller publishes.
-    pub(crate) fn commit_attach_effect_detonations(
-        &mut self,
-        detonations: &[crate::sim::projectile::ProjectileDetonation],
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        effects: &mut crate::sim::world::FrameEffects<'_>,
-    ) -> bool {
-        if detonations.is_empty() {
-            return false;
-        }
-        let mut run =
-            crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(effects);
-        let commit = crate::sim::combat::world_receiver::commit_projectiles(
-            self,
-            &mut run,
-            detonations,
-            rules,
-            overlay_registry,
-        );
-        let navigation = run.finish();
-        crate::sim::world::damage_consequences::DamageConsequences::immediate(
-            commit.effects,
-            commit.under_attack_events,
-            navigation,
-        )
-        .commit(self, rules, effects)
-        .bridge_state_changed
-    }
-
     /// Phobos `TechnoClass_ReceiveDamage_ReflectDamage` (`0x701E18`): deal
     /// the target's [`reflections`] back to the attacker. A reflected hit
     /// whose warhead is already marked `Reflected` never reflects again.
@@ -674,10 +643,10 @@ impl Simulation {
                     rules,
                 );
                 if let Some((detonation, _)) = detonation {
-                    self.commit_attach_effect_detonations(
-                        &[detonation],
+                    self.commit_projectile_detonations(
                         rules,
                         overlay_registry,
+                        &[detonation],
                         effects,
                     );
                 }

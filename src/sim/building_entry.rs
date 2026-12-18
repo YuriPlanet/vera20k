@@ -663,7 +663,7 @@ impl Simulation {
             .with_source_house(Some(owner)),
             reason: crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon,
         };
-        self.commit_attach_effect_detonations(&[detonation], rules, registry, effects);
+        self.commit_projectile_detonations(rules, registry, &[detonation], effects);
     }
 }
 

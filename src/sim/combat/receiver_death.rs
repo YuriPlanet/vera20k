@@ -88,10 +88,10 @@ pub(crate) fn handle_death(
                     dead_id,
                     rules,
                 );
-                world.commit_attach_effect_detonations(
-                    &detonations,
+                world.commit_projectile_detonations(
                     rules,
                     overlay_registry,
+                    &detonations,
                     run.effects(),
                 );
             }
@@ -360,10 +360,10 @@ pub(crate) fn handle_death(
                     attacker_id,
                     rules,
                 );
-                world.commit_attach_effect_detonations(
-                    &detonations,
+                world.commit_projectile_detonations(
                     rules,
                     overlay_registry,
+                    &detonations,
                     run.effects(),
                 );
             }

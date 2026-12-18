@@ -872,7 +872,7 @@ pub(crate) enum CallFollowUp {
         tail: crate::sim::vehicle_theft::AftermathTail,
     },
     /// A bare `DetonateAtCoord` of `detonation`
-    /// ([`Simulation::commit_logic_projectile_detonations`]) that its callee
+    /// ([`Simulation::commit_projectile_detonations`]) that its callee
     /// made as its last act: `TechnoClass::Fire_Death_Weapon @ 0x0070D690`
     /// at a crash's impact, Ares AnimClass_Update_DamageDelay's `Weapon=`
     /// arm (`1000B116..1000B169`) and SW_EMPulse's `EMPulse.TargetSelf`
@@ -2296,7 +2296,7 @@ impl Simulation {
                     registry,
                 } => {
                     let registry = registry.then(|| rules.overlay_registry());
-                    let _ = self.commit_logic_projectile_detonations(
+                    let _ = self.commit_projectile_detonations(
                         rules,
                         registry,
                         &[detonation],

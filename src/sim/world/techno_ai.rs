@@ -805,7 +805,7 @@ impl Simulation {
         ctx: &mut ObjectAiCtx<'_>,
         outcome: &mut ObjectAiOutcome,
     ) {
-        outcome.bridge_state_changed |= self.commit_logic_projectile_detonations(
+        outcome.bridge_state_changed |= self.commit_projectile_detonations(
             rules,
             ctx.overlay_registry,
             detonations,
@@ -1595,10 +1595,10 @@ fn techno_ai_shell(
             shield_emissions.into_shots(),
             rules,
         );
-        sim.commit_attach_effect_detonations(
-            &shield_detonations,
+        sim.commit_projectile_detonations(
             rules,
             ctx.overlay_registry,
+            &shield_detonations,
             &mut ctx.effects,
         );
     }

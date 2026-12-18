@@ -15,6 +15,7 @@
 //! hashing, snapshots and replay stay integer-exact.
 
 use crate::rules::object_type::{Ability, ObjectType};
+use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF32Bits;
@@ -29,54 +30,23 @@ pub use vera20k_sim_world::sim::combat::veterancy_state::{
     raw_is_veteran, self_heal_interval_frames, veterancy_level, veteran_sight_cells,
 };
 
-impl crate::sim::world::Simulation {
-    /// A Wasm module's `AddExperience`: `VeterancyClass::Add` (`0x0074FF50`)
-    /// as a kill worth `points` would add it to object `id`, at the object's
-    /// own Cost. `false` when there is no such object or its type is not
-    /// Trainable.
-    pub fn award_experience(
-        &mut self,
-        id: u64,
-        points: i32,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
-        let object = self.substrate.entities.get(id).and_then(|entity| {
-            crate::sim::world::entity_object_type(&self.interner, entity, rules)
-        });
-        let Some(object) = object.filter(|object| object.trainable) else {
-            return false;
-        };
-        let cost = rules.cost_of(object, None);
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.veterancy.award_kill(
-                cost,
-                points,
-                true,
-                rules.general.veteran_ratio,
-                rules.general.veteran_cap,
-            );
-        }
-        true
-    }
-
-    /// Sets object `id`'s rank outright, as VeterancyStruct's SetRookie,
-    /// SetVeteran and SetElite do; the next AI_Update sample announces a
-    /// promotion as it does for a crate's. `false` when there is no such
-    /// object.
-    pub fn set_rank(&mut self, id: u64, rank: VeterancyRank) -> bool {
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
-            return false;
-        };
-        match rank {
-            VeterancyRank::Rookie => entity.veterancy.set_rookie(),
-            VeterancyRank::Veteran => entity.veterancy.set_veteran(),
-            VeterancyRank::Elite => entity.veterancy.set_elite(),
-        }
-        true
-    }
+/// A Wasm module's `AddExperience`: `VeterancyClass::Add` (`0x0074FF50`) as a
+/// kill worth `points` would add it to an `object`, at the object's own Cost.
+/// Only a trainable type's object gains any.
+pub fn award_experience(
+    veterancy: &mut Veterancy,
+    object: &ObjectType,
+    points: i32,
+    rules: &RuleSet,
+) {
+    veterancy.award_kill(
+        rules.cost_of(object, None),
+        points,
+        object.trainable,
+        rules.general.veteran_ratio,
+        rules.general.veteran_cap,
+    );
 }
-
-
 
 /// [`mover_speed_leptons_per_second`] with the rank and locomotor read off the
 /// entity — the shape nearly every production speed resolver wants.

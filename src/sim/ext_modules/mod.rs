@@ -1101,7 +1101,9 @@ impl SimHost for Host<'_, '_> {
             && self.sim.entities().get(id).is_none()
             && self.sim.projectiles().get(id).is_some()
         {
-            return Ok(self.write_projectile_property(id, name, value));
+            let now = self.sim.session().binary_frame();
+            let modules = self.sim.ext_modules_mut();
+            return Ok(projectiles::write_property(modules, id, now, name, value));
         }
         if let Some(Ref::Object(id)) = decode_ref(reference)?
             && self.sim.entities().get(id).is_some()
@@ -2065,11 +2067,11 @@ impl Host<'_, '_> {
             _ if self.sim.entities().get(id).is_none() => return Ok(Status::Gone),
             _ => return Err(Invalid(format!("rank {value} is not a Rank"))),
         };
-        Ok(if self.sim.set_rank(id, rank) {
-            Status::Ok
-        } else {
-            Status::Gone
-        })
+        let Some(veterancy) = self.sim.veterancy_mut(id) else {
+            return Ok(Status::Gone);
+        };
+        veterancy.set_rank(rank);
+        Ok(Status::Ok)
     }
 }
 

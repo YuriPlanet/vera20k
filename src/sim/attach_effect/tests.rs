@@ -389,10 +389,10 @@ fn warhead_removal_boundaries_follow_min_max_counts_and_groups() {
             payload: crate::sim::projectile::ProjectilePayload::new(1, warhead_ref, None, false),
             reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
         };
-        sim.commit_attach_effect_detonations(
-            &[detonation],
+        sim.commit_projectile_detonations(
             &rules,
             None,
+            &[detonation],
             &mut crate::sim::world::FrameEffects::empty(),
         );
     };
@@ -466,10 +466,10 @@ fn a_removed_effect_fires_its_remove_weapon() {
         payload: crate::sim::projectile::ProjectilePayload::new(1, warhead_ref, None, false),
         reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
     };
-    sim.commit_attach_effect_detonations(
-        &[detonation],
+    sim.commit_projectile_detonations(
         &rules,
         None,
+        &[detonation],
         &mut crate::sim::world::FrameEffects::empty(),
     );
     assert_eq!(
@@ -1149,7 +1149,7 @@ fn attach_by_warhead(
         },
     );
     let effects = &mut crate::sim::world::FrameEffects::empty();
-    sim.commit_attach_effect_detonations(&detonations, rules, None, effects);
+    sim.commit_projectile_detonations(rules, None, &detonations, effects);
 }
 
 #[test]

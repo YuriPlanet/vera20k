@@ -2617,7 +2617,7 @@ pub(super) fn emit_admitted_fire(
                 alpha_shapes: &mut world.alpha_shapes,
             },
         );
-        world.commit_attach_effect_detonations(&detonations, rules, overlay_registry, effects);
+        world.commit_projectile_detonations(rules, overlay_registry, &detonations, effects);
     }
     // Firestorm 2.0 `TechnoClass::Fire_At @ 0x006301A0` takes a Tiberian Sun
     // limpet shot (`LimpetFactor=`) before any other work, returning NULL
