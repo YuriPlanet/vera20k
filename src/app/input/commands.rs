@@ -361,7 +361,15 @@ fn own_sellable_building_id(
 ) -> Option<u64> {
     let id = own_building_id(sim_runtime, stable_id)?;
     let sim = &sim_runtime.runtime()?.simulation;
-    crate::sim::production::can_sell_building(sim, rules?, id).then_some(id)
+    let rules = rules?;
+    let entity = sim.entities().get(id)?;
+    let object = sim.interner().object_type(entity.type_ref(), rules)?;
+    // Retail sell mode refuses 1x1 undeployable buildings (such as deployed
+    // vehicle-like structures) with the no-sell cursor instead of selling them.
+    if object.is_1x1_with_undeploy() {
+        return None;
+    }
+    crate::sim::production::can_sell_building(sim, rules, id).then_some(id)
 }
 
 /// The local player's own Unit or Aircraft under the given world point when
@@ -607,11 +615,12 @@ pub fn place_ready_building_at_cell(
                 // LeftUp4ABA16 adds the same type-derived offset as preview,
                 // using this fresh clicked Cell rather than the last draw.
                 let origin = object.foundation.placement_origin_at_cursor(cursor_cell);
-                // RESIDUAL (dormant, no retail type sets `PowersUpBuilding=`): LeftUp
-                // `0x004ABA64..0x004ABA9D` also sets proximity when the clicked Building
-                // takes this upgrade (`0x00452670`); this recompute leaves that out.
-                let in_build_area =
-                    sim.is_within_build_area(rules, &owner, object, origin.0, origin.1);
+                let in_build_area = sim.player_build_area_admits(
+                    rules,
+                    issuer,
+                    object,
+                    (origin.0 as i16, origin.1 as i16),
+                );
                 (origin, in_build_area)
             })
         })
@@ -752,12 +761,37 @@ pub fn launch_super_weapon_at_cursor(
         input.cursor_x(),
         input.cursor_y(),
     );
+    // Match the tactical superweapon cursor gate: reject cells disallowed by
+    // the superweapon target check without consuming the armed provider, and
+    // preserve Ares custom cursor actions over stock Action= matching.
+    let mut use_ares_action = false;
+    if let Some(runtime) = sim_runtime.runtime()
+        && let Some(owner_id) = preferred_command_owner(sim_runtime)
+            .and_then(|name| runtime.simulation.interner().get(&name))
+        && let Some(sw_type) = runtime.simulation.interner().get(section)
+    {
+        if runtime
+            .simulation
+            .super_weapon_target_check(&runtime.resources.rules, owner_id, sw_type, cell, false)
+            .is_err()
+        {
+            return;
+        }
+        use_ares_action = runtime.resources.rules.ares_form()
+            && super::ares_cursor::super_weapon_cursor(&runtime.resources.rules, section, true)
+                .is_some();
+    }
     let Some(action) =
         crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules())
             .and_then(|rules| rules.super_weapon(section))
             .map(|super_weapon| super_weapon.action.as_deref().unwrap_or("None").to_owned())
     else {
         return;
+    };
+    let place_action = if use_ares_action {
+        PlaceAction::Ares
+    } else {
+        PlaceAction::Stock(&action)
     };
     launch_super_weapon_at_cell(
         input,
@@ -767,7 +801,7 @@ pub fn launch_super_weapon_at_cursor(
         rules_source,
         shell_rules,
         section,
-        PlaceAction::Stock(&action),
+        place_action,
         cell,
     );
 }
@@ -1993,6 +2027,223 @@ mod tests {
             "Russians"
         );
         assert_eq!(sim.pending_command_snapshot()[0].payload, command);
+    }
+
+    #[test]
+    fn sell_mode_rejects_1x1_undeployable_buildings() {
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+        use crate::sim::runtime::SimRuntime;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n\
+             [VehicleTypes]\n0=DEPV\n\
+             [BuildingTypes]\n0=DEPB\n1=NORM\n\
+             [DEPV]\nStrength=300\nSpeed=6\nDeploysInto=DEPB\n\
+             [DEPB]\nStrength=300\nUndeploysInto=DEPV\nFirestormWall=yes\n\
+             [NORM]\nStrength=500\nFirestormWall=yes\n",
+        );
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &ini,
+            &IniFile::from_str("[DEPB]\nFoundation=1x1\n[NORM]\nFoundation=2x2\n"),
+        )
+        .unwrap();
+        let mut sim = Simulation::with_seed(11);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let owner = sim.intern("Americans");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(owner, 0, None, true, 1000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        let (strange, normal) = sim.with_object_placement_scope(|sim| {
+            let s = sim.spawn_object("DEPB", "Americans", 10, 10, 0, &rules).unwrap();
+            let n = sim.spawn_object("NORM", "Americans", 15, 10, 0, &rules).unwrap();
+            (s, n)
+        });
+        assert!(crate::sim::production::can_sell_building(&sim, &rules, strange));
+        assert!(crate::sim::production::can_sell_building(&sim, &rules, normal));
+
+        let mut runtime = SimRuntime::from_simulation(sim);
+        runtime.resources_mut().rules = rules.clone();
+        let mut host = super::SimHost::without_drivers_for_test();
+        host.install(Some(runtime));
+
+        assert_eq!(super::own_sellable_building_id(&host, Some(&rules), strange), None);
+        assert_eq!(
+            super::own_sellable_building_id(&host, Some(&rules), normal),
+            Some(normal)
+        );
+    }
+
+    #[test]
+    fn powers_up_building_placement_admits_host_outside_base_radius() {
+        use crate::app::input::messages::MessageEnv;
+        use crate::app::input::state::MatchInputState;
+        use crate::app::match_audio::MatchAudioState;
+        use crate::app::presentation::sidebar_surface::MessageLaneView;
+        use crate::app::shell_rules::{RulesSource, ShellRules};
+        use crate::app::ui_sound::UiSounds;
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+        use crate::sim::runtime::SimRuntime;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[General]\nAdjacent=1\n\
+             [Countries]\n0=Americans\n\
+             [BuildingTypes]\n0=HOST\n1=UPGD\n\
+             [HOST]\nStrength=500\nUpgrades=1\nBaseNormal=no\n\
+             [UPGD]\nStrength=200\nPowersUpBuilding=HOST\n",
+        );
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &ini,
+            &IniFile::from_str("[HOST]\nFoundation=2x2\n[UPGD]\nFoundation=2x2\n"),
+        )
+        .unwrap();
+        let mut sim = Simulation::with_seed(13);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let owner = sim.intern("Americans");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(owner, 0, None, true, 1000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        let _host_bldg = sim.spawn_object("HOST", "Americans", 12, 12, 0, &rules).unwrap();
+
+        let mut runtime = SimRuntime::from_simulation(sim);
+        runtime.resources_mut().rules = rules;
+        let mut sim_host = super::SimHost::without_drivers_for_test();
+        sim_host.install(Some(runtime));
+
+        let mut input = MatchInputState::new(Default::default());
+        input.begin_building_placement("UPGD", 1, owner);
+        let mut bus = super::CommandBus {
+            sim_runtime: &mut sim_host,
+            match_diagnostics: &Default::default(),
+            live_network: None,
+            messages: &mut Default::default(),
+            message_env: MessageEnv {
+                bit_font: &crate::render::bit_font::tests::make_test_font(&[], 4),
+                rules_source: RulesSource::MatchThenShell,
+                shell_rules: &ShellRules::new(None),
+                house_colors: &Default::default(),
+                now_ms: 0,
+                replay_playback: false,
+                lane: MessageLaneView {
+                    x: 0,
+                    y: 0,
+                    width: 640,
+                    typing: false,
+                },
+                detailed_eva_text: false,
+                campaign_faction_colors: false,
+            },
+        };
+        let mut match_audio = MatchAudioState::default();
+        let mut sounds = UiSounds::default();
+        let placed = super::place_ready_building_at_cell(
+            &mut input,
+            &mut bus,
+            &mut match_audio,
+            &mut sounds,
+            "UPGD",
+            (12, 12),
+        );
+        assert!(placed.is_some(), "upgrade click on compatible host must submit placement");
+        assert!(
+            !bus.sim_runtime
+                .runtime()
+                .unwrap()
+                .simulation
+                .pending_command_snapshot()
+                .is_empty(),
+            "accepted upgrade placement must queue a placement command"
+        );
+    }
+
+    #[test]
+    fn super_weapon_cursor_launch_respects_target_check_without_consuming_armed_provider() {
+        use crate::app::input::state::MatchInputState;
+        use crate::app::shell_rules::{RulesSource, ShellRules};
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+        use crate::sim::runtime::SimRuntime;
+        use crate::sim::superweapon::SuperWeaponInstance;
+
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n\
+             [BuildingTypes]\n0=SILO\n\
+             [SILO]\nStrength=1000\nSuperWeapon=TestSW\n\
+             [SuperWeaponTypes]\n0=TestSW\n\
+             [TestSW]\nType=MultiMissile\nRechargeTime=1\nIsPowered=no\nSW.RequiresTarget=water\n",
+        );
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &ini,
+            &IniFile::from_str("[SILO]\nFoundation=1x1\n"),
+        )
+        .unwrap();
+        let mut sim = Simulation::with_seed(17);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let owner = sim.intern("Americans");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(owner, 0, None, true, 1000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .super_weapons = true;
+        let silo = sim.spawn_object("SILO", "Americans", 5, 5, 0, &rules).unwrap();
+        let sw_id = sim.interner().get("TestSW").unwrap();
+        let mut inst = SuperWeaponInstance::new(sw_id, owner, 0);
+        inst.set_is_active_for_test(true);
+        inst.set_is_ready_for_test(true);
+        sim.super_weapons_mut_for_test()
+            .entry(owner)
+            .or_default()
+            .insert(sw_id, inst);
+
+        let mut runtime = SimRuntime::from_simulation(sim);
+        runtime.resources_mut().rules = rules;
+        let mut sim_host = super::SimHost::without_drivers_for_test();
+        sim_host.install(Some(runtime));
+
+        let mut input = MatchInputState::new(Default::default());
+        let (wx, wy) = crate::map::terrain::iso_to_screen(10, 10, 0);
+        input.set_camera_position(0.0, 0.0);
+        input.set_cursor_position(wx + 30.0, wy + 15.0);
+        input.arm_super_weapon("TestSW");
+        input.armed_super_weapon_building_mut().arm("TestSW", Some(silo));
+
+        super::launch_super_weapon_at_cursor(
+            &crate::app::config::Config::new(None),
+            &mut input,
+            &Default::default(),
+            true,
+            &mut sim_host,
+            &Default::default(),
+            None,
+            RulesSource::MatchThenShell,
+            &ShellRules::new(None),
+            false,
+            "TestSW",
+        );
+
+        assert!(
+            sim_host
+                .runtime()
+                .unwrap()
+                .simulation
+                .pending_command_snapshot()
+                .is_empty(),
+            "disallowed SW target cell must not queue a superweapon launch"
+        );
+        assert_eq!(
+            input.armed_super_weapon_building_mut().take_for("TestSW"),
+            Some(silo),
+            "rejected click must leave the armed superweapon provider intact"
+        );
     }
 }
 

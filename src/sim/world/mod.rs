@@ -174,6 +174,7 @@ mod playfield_membership;
 mod rally_cell_input;
 mod rocket_flight;
 pub use frame_error::FrameAdvanceError;
+pub use crate::sim::vehicle_theft::StockVehicleThiefAction;
 pub use world_orders::EngineerBuildingAction;
 pub use world_orders::HealArmKeys;
 pub use world_orders::InfiltrateAction;

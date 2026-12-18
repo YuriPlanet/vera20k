@@ -631,51 +631,51 @@ impl Simulation {
             } else {
                 rules.pose_dir_production()
             };
-            self.with_object_placement_scope(|sim| {
-                if let Some(spawned) = sim.construct_object_limbo_at_height(
-                    type_id, owner, rx, ry, facing, z, rules, effects,
-                ) && sim
-                    .reveal_constructed_object_at_coord_with_overlay_context(
-                        spawned,
-                        dock,
-                        facing,
-                        crate::sim::world::PlacementEvidence::EvaluateMark,
-                        rules,
-                        registry,
-                        effects,
-                    )
-                    .is_some()
-                {
-                    let frame = sim.session.binary_frame();
-                    let _ = sim.mission_queue_exact(
-                        spawned,
-                        crate::sim::mission::MissionId::from_known(
-                            crate::sim::mission::MissionType::Guard,
-                        ),
-                        0,
-                        frame,
-                        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-                    );
-                    crate::sim::radio::transmit(
-                        sim,
-                        spawned,
-                        id,
-                        crate::sim::radio::RadioMessage::Hello,
-                        crate::sim::radio::RadioPayload::default(),
-                        rules,
-                        effects,
-                    );
-                    crate::sim::radio::transmit(
-                        sim,
-                        id,
-                        spawned,
-                        crate::sim::radio::RadioMessage::Tether,
-                        crate::sim::radio::RadioPayload::default(),
-                        rules,
-                        effects,
-                    );
-                }
-            });
+            let bracket = self.open_object_placement_scope();
+            if let Some(spawned) = self.construct_object_limbo_at_height(
+                type_id, owner, rx, ry, facing, z, rules, effects,
+            ) && self
+                .reveal_constructed_object_at_coord_with_overlay_context(
+                    spawned,
+                    dock,
+                    facing,
+                    crate::sim::world::PlacementEvidence::EvaluateMark,
+                    rules,
+                    registry,
+                    effects,
+                )
+                .is_some()
+            {
+                let frame = self.session.binary_frame();
+                let _ = self.mission_queue_exact(
+                    spawned,
+                    crate::sim::mission::MissionId::from_known(
+                        crate::sim::mission::MissionType::Guard,
+                    ),
+                    0,
+                    frame,
+                    &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+                );
+                crate::sim::radio::transmit(
+                    self,
+                    spawned,
+                    id,
+                    crate::sim::radio::RadioMessage::Hello,
+                    crate::sim::radio::RadioPayload::default(),
+                    rules,
+                    effects,
+                );
+                crate::sim::radio::transmit(
+                    self,
+                    id,
+                    spawned,
+                    crate::sim::radio::RadioMessage::Tether,
+                    crate::sim::radio::RadioPayload::default(),
+                    rules,
+                    effects,
+                );
+            }
+            self.close_object_placement_scope(bracket);
         }
     }
 }

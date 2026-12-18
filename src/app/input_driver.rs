@@ -1512,6 +1512,22 @@ pub(crate) fn in_game_key_edge(
     if !hotkeys::input_admitted_while_paused(paused_at_event, edge.logical) {
         return;
     }
+    // During the chrono-screen transition, retail suppresses all gameplay key
+    // events, including Escape; still clear held keys on release.
+    if state
+        .match_state
+        .sim_runtime
+        .runtime()
+        .is_some_and(|rt| rt.simulation.session().chrono_screen_active())
+    {
+        if !edge.state.is_pressed() {
+            state.match_state.input.release_held_key(edge.physical);
+            if let Some(scroll_key) = hotkeys::physical_scroll_key(edge.physical) {
+                state.match_state.input.release_held_key(scroll_key);
+            }
+        }
+        return;
+    }
     let is_escape = matches!(edge.logical, Key::Named(NamedKey::Escape));
     let locked = state.match_state.is_input_locked();
     // Esc dismisses the floating offline Cheat Panel before module nodes or

@@ -12,8 +12,8 @@ use super::{
     move_click_command, object_action_answers_friendly, object_attack_click_command_with,
     object_click_release, object_key_action_with, object_key_target, projected_order_selection,
     push_move_flash, resolve_order_modifiers, selection_can_attack_move, self_answers_no_deploy,
-    self_click_command, self_detonates, terrain_forced, unit_repair_branch_orders,
-    vehicle_capture_action,
+    self_click_command, self_detonates, stock_vehicle_thief_selects, terrain_forced,
+    unit_repair_branch_orders, vehicle_capture_action,
 };
 use crate::app::input::commands::{CommandBus, preferred_local_owner};
 use crate::app::input::dispatch::{
@@ -122,13 +122,16 @@ pub(super) fn head_release(
     {
         return Some(HeadRelease::Hook(release));
     }
+    let detonates = hover
+        .is_some_and(|target| self_detonates(sim, rules, current_objects, target.stable_id));
     let trench = || {
         hover.is_some_and(|target| {
             cursor_owner(sim, rules, current_objects, target.stable_id)
                 .is_some_and(|best| ares_trench_enter(sim, rules, best, target.stable_id))
         })
     };
-    (shift == Some(ObjectKeyAction::ToggleSelect) && !trench()).then_some(HeadRelease::ToggleSelect)
+    (shift == Some(ObjectKeyAction::ToggleSelect) && !trench() && !detonates)
+        .then_some(HeadRelease::ToggleSelect)
 }
 
 /// The left release for a selection whose every object is berserk.
@@ -614,6 +617,9 @@ fn queue_context_order(
         }
 
         let mut selected_ids = selected_ids;
+        let hover_self_detonates = hover.as_ref().is_some_and(|target| {
+            self_detonates(sim, &resources.rules, &current_objects, target.stable_id)
+        });
         let repair_dispatch = hover.as_ref().map(|target| {
             unit_repair_branch_orders(
                 sim,
@@ -665,7 +671,7 @@ fn queue_context_order(
         // their own orders below. Over a friend the rest have nothing to do,
         // and the dispatch happens only when the object that owns the cursor
         // is one of the Engineers; otherwise the click selects.
-        if modifier != OrderModifier::Shift
+        if (modifier != OrderModifier::Shift || hover_self_detonates)
             && let Some(target) = hover.as_ref()
         {
             let friendly = matches!(
@@ -755,8 +761,35 @@ fn queue_context_order(
         }
 
         if let Some(target) = hover.as_ref() {
+            if cursor_owner(sim, &resources.rules, &current_objects, target.stable_id).is_some_and(
+                |best| {
+                    stock_vehicle_thief_selects(
+                        sim,
+                        &control,
+                        &resources.rules,
+                        best,
+                        target.stable_id,
+                        modifier,
+                        force_move_key,
+                    )
+                },
+            ) {
+                *selects = true;
+                return false;
+            }
             let mut consumed = false;
             selected_units.retain(|&id| {
+                if stock_vehicle_thief_selects(
+                    sim,
+                    &control,
+                    &resources.rules,
+                    id,
+                    target.stable_id,
+                    modifier,
+                    force_move_key,
+                ) {
+                    return false;
+                }
                 if !vehicle_capture_action(
                     sim,
                     &control,
@@ -1022,6 +1055,28 @@ fn queue_context_order(
         }
 
         if structure_selected && mobile_count == 0 {
+            if hover_self_detonates
+                && let Some(target) = hover.as_ref()
+                && let Some(record) = sim.encode_detonate_record(target.stable_id)
+            {
+                queued.push(CommandEnvelope::new(
+                    owner_id,
+                    execute_tick,
+                    Command::SynchronizedRecord { record },
+                ));
+                return finish_order(
+                    input,
+                    bus,
+                    match_audio,
+                    target_lines,
+                    strings,
+                    sounds,
+                    queued,
+                    None,
+                    rally_announce,
+                    None,
+                );
+            }
             match building_selection_click(
                 sim,
                 &resources.rules,
@@ -1086,6 +1141,45 @@ fn queue_context_order(
                 }
             }
 
+            // Infantry garrison precedes transport, hospital, armory, and grinder
+            // entry actions, and also runs under Alt ([`infantry_garrisons`]).
+            if let Some(target) = hover.as_ref() {
+                let orders = garrison_entry_orders(
+                    sim,
+                    &resources.rules,
+                    &selected_units,
+                    target.stable_id,
+                    key_modifier,
+                    force_move_key,
+                );
+                if !orders.is_empty() {
+                    selected_units.retain(|&id| {
+                        !orders.iter().any(|order| {
+                            matches!(order, Command::CaptureBuilding { engineer_id, .. } if *engineer_id == id)
+                        })
+                    });
+                    queued.extend(
+                        orders
+                            .into_iter()
+                            .map(|command| CommandEnvelope::new(owner_id, execute_tick, command)),
+                    );
+                    if !force_move || selected_units.is_empty() {
+                        return finish_order(
+                            input,
+                            bus,
+                            match_audio,
+                            target_lines,
+                            strings,
+                            sounds,
+                            queued,
+                            speaker_id,
+                            rally_announce,
+                            None,
+                        );
+                    }
+                }
+            }
+
             // The passenger rows take Alt's Move too, and Ctrl's tail for an
             // unarmed receiver; the objects they leave take the force-move or
             // the forced click below.
@@ -1123,45 +1217,6 @@ fn queue_context_order(
                         rally_announce,
                         None,
                     );
-                }
-            }
-
-            // The garrison arm runs under Alt too ([`infantry_garrisons`]);
-            // there the other receivers take Alt's Move below.
-            if let Some(target) = hover.as_ref() {
-                let orders = garrison_entry_orders(
-                    sim,
-                    &resources.rules,
-                    &selected_units,
-                    target.stable_id,
-                    key_modifier,
-                    force_move_key,
-                );
-                if !orders.is_empty() {
-                    selected_units.retain(|&id| {
-                        !orders.iter().any(|order| {
-                            matches!(order, Command::CaptureBuilding { engineer_id, .. } if *engineer_id == id)
-                        })
-                    });
-                    queued.extend(
-                        orders
-                            .into_iter()
-                            .map(|command| CommandEnvelope::new(owner_id, execute_tick, command)),
-                    );
-                    if !force_move || selected_units.is_empty() {
-                        return finish_order(
-                            input,
-                            bus,
-                            match_audio,
-                            target_lines,
-                            strings,
-                            sounds,
-                            queued,
-                            speaker_id,
-                            rally_announce,
-                            None,
-                        );
-                    }
                 }
             }
 

@@ -488,3 +488,225 @@ fn retail_gi_guardian_and_desolator_self_clicks_complete_both_deployment_directi
         );
     }
 }
+
+#[test]
+fn self_detonate_covers_aircraft_and_structures_precedes_shift_and_respects_healer_unit() {
+    use crate::rules::ini_parser::IniFile;
+
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[CombatDamage]\nCanDetonateTimeBomb=yes\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [WeaponTypes]\n0=FixBeam\n\
+         [Warheads]\n0=FixWH\n\
+         [FixWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [FixBeam]\nDamage=-25\nROF=10\nRange=5\nWarhead=FixWH\n\
+         [AircraftTypes]\n0=ORCA\n\
+         [ORCA]\nStrength=200\nSpeed=10\nAirportBound=yes\n\
+         [BuildingTypes]\n0=POWR\n\
+         [POWR]\nStrength=500\n\
+         [VehicleTypes]\n0=FIXV\n\
+         [FIXV]\nStrength=250\nSpeed=6\nPrimary=FixBeam\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str("[POWR]\nFoundation=2x2\n"),
+    )
+    .unwrap();
+    let mut sim = arena(&rules);
+    let player = sim.session().current_house().unwrap();
+
+    let orca = sim.spawn_object("ORCA", "Russians", 12, 12, 0, &rules).unwrap();
+    let powr = sim.spawn_object("POWR", "Russians", 16, 12, 0, &rules).unwrap();
+    let fixv = sim.spawn_object("FIXV", "Americans", 12, 16, 0, &rules).unwrap();
+    for target in [orca, powr, fixv] {
+        sim.plant_bomb_for_test(target, player, 0, 120, false);
+    }
+
+    for (target, kind) in [
+        (orca, HoverTargetKind::EnemyUnit),
+        (powr, HoverTargetKind::EnemyStructure),
+    ] {
+        let hover = HoverTargetKindWithId {
+            stable_id: target,
+            kind,
+        };
+        assert!(crate::app::input::context_order::self_detonates(
+            &sim,
+            &rules,
+            &[target],
+            target,
+        ));
+        // Both ordinary hover and Shift-hover resolve to Detonate rather than Select.
+        for modifier in [OrderModifier::Normal, OrderModifier::Shift] {
+            assert_eq!(
+                capability_cursor_for_hover(
+                    &sim,
+                    &[target],
+                    Some(target),
+                    &hover,
+                    Some(&rules),
+                    None,
+                    modifier,
+                    false,
+                    false,
+                    &mut Default::default(),
+                ),
+                CursorFeedbackKind::Detonate,
+                "target={target} modifier={modifier:?}"
+            );
+        }
+    }
+
+    // A player-controlled healer vehicle over itself answers Select instead of Detonate.
+    let fixv_hover = HoverTargetKindWithId {
+        stable_id: fixv,
+        kind: HoverTargetKind::FriendlyUnit,
+    };
+    assert_eq!(
+        capability_cursor_for_hover(
+            &sim,
+            &[fixv],
+            Some(fixv),
+            &fixv_hover,
+            Some(&rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        ),
+        CursorFeedbackKind::FriendlyUnit
+    );
+}
+
+#[test]
+fn infantry_garrison_precedes_entry_and_stock_vehicle_thief_and_rank_c4_work() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::command::Command;
+
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[General]\nHarvesterUnit=HARV\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [InfantryTypes]\n0=GI\n1=THIEF\n2=VETMAN\n\
+         [VehicleTypes]\n0=TANK\n1=TRAIN\n2=HARV\n\
+         [BuildingTypes]\n0=BUNKGRIND\n1=TARGETBLDG\n\
+         [GI]\nStrength=100\nSpeed=4\nOccupier=yes\n\
+         [THIEF]\nStrength=100\nSpeed=5\nVehicleThief=yes\n\
+         [VETMAN]\nStrength=100\nSpeed=5\nVeteranAbilities=C4\n\
+         [TANK]\nStrength=300\nSpeed=6\n\
+         [TRAIN]\nStrength=300\nSpeed=6\nIsTrain=yes\n\
+         [HARV]\nStrength=400\nSpeed=5\nHarvester=yes\n\
+         [BUNKGRIND]\nStrength=500\nCanBeOccupied=yes\nMaxNumberOccupants=4\nGrinding=yes\n\
+         [TARGETBLDG]\nStrength=500\nCanC4=yes\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str("[BUNKGRIND]\nFoundation=2x2\n[TARGETBLDG]\nFoundation=2x2\n"),
+    )
+    .unwrap();
+    assert!(!rules.ares());
+    let mut sim = arena(&rules);
+    sim.session_mut_for_test().set_harvester_immune_for_test(true);
+
+    let gi = sim.spawn_object("GI", "Americans", 10, 10, 0, &rules).unwrap();
+    let thief = sim.spawn_object("THIEF", "Americans", 10, 12, 0, &rules).unwrap();
+    let vetman = sim.spawn_object("VETMAN", "Americans", 10, 14, 0, &rules).unwrap();
+    let tank = sim.spawn_object("TANK", "Russians", 14, 12, 0, &rules).unwrap();
+    let train = sim.spawn_object("TRAIN", "Russians", 16, 12, 0, &rules).unwrap();
+    let harv = sim.spawn_object("HARV", "Russians", 18, 12, 0, &rules).unwrap();
+    let bunkgrind = sim
+        .spawn_object("BUNKGRIND", "Americans", 14, 10, 0, &rules)
+        .unwrap();
+    let target_bldg = sim
+        .spawn_object("TARGETBLDG", "Russians", 14, 14, 0, &rules)
+        .unwrap();
+
+    // 1. Infantry garrison beats Grinder/entry priority on a building with both flags.
+    let bunk_hover = HoverTargetKindWithId {
+        stable_id: bunkgrind,
+        kind: HoverTargetKind::FriendlyStructure,
+    };
+    assert_eq!(
+        capability_cursor_for_hover(
+            &sim,
+            &[gi],
+            Some(gi),
+            &bunk_hover,
+            Some(&rules),
+            None,
+            OrderModifier::Normal,
+            false,
+            false,
+            &mut Default::default(),
+        ),
+        CursorFeedbackKind::Enter,
+        "occupier hovering a garrisonable grinder must get garrison Enter before Grind"
+    );
+
+    // 2. Stock VehicleThief captures enemy tanks and answers Select for trains / truce harvesters.
+    for (target, expected) in [
+        (tank, CursorFeedbackKind::Enter),
+        (train, CursorFeedbackKind::Select),
+        (harv, CursorFeedbackKind::Select),
+    ] {
+        let hover = HoverTargetKindWithId {
+            stable_id: target,
+            kind: HoverTargetKind::EnemyUnit,
+        };
+        assert_eq!(
+            capability_cursor_for_hover(
+                &sim,
+                &[thief],
+                Some(thief),
+                &hover,
+                Some(&rules),
+                None,
+                OrderModifier::Normal,
+                false,
+                false,
+                &mut Default::default(),
+            ),
+            expected,
+            "stock VehicleThief cursor mismatch on target={target}"
+        );
+    }
+
+    // 3. VeteranAbilities=C4 grants sabotage cursor and PlantC4 command only once promoted.
+    let bldg_hover = HoverTargetKindWithId {
+        stable_id: target_bldg,
+        kind: HoverTargetKind::EnemyStructure,
+    };
+    assert_eq!(
+        crate::app::input::context_order::infantry_c4_action(
+            &sim,
+            &rules,
+            vetman,
+            &bldg_hover,
+            true,
+        ),
+        None
+    );
+    sim.entity_mut_for_test(vetman)
+        .unwrap()
+        .veterancy
+        .set_rank_for_test(crate::sim::combat::veterancy::RANK_VETERAN_U16);
+    assert_eq!(
+        crate::app::input::context_order::infantry_c4_action(
+            &sim,
+            &rules,
+            vetman,
+            &bldg_hover,
+            true,
+        ),
+        Some(crate::app::input::context_order::InfantryC4Action::Sabotage)
+    );
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::PlantC4 {
+            attacker_id: vetman,
+            target_building_id: target_bldg,
+        },
+        Some(&rules),
+    ));
+}

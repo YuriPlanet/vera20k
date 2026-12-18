@@ -1047,6 +1047,20 @@ impl Simulation {
             rules,
         )
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn plant_bomb_for_test(
+        &mut self,
+        carrier: u64,
+        house: InternedId,
+        start_frame: i32,
+        end_frame: i32,
+        death_bomb: bool,
+    ) {
+        let bomb = Bomb::planted(0, house, start_frame, end_frame, None, None, death_bomb);
+        self.bombs.records.insert(carrier, bomb);
+        self.bombs.carriers.insert(carrier);
+    }
 }
 
 /// The Detonate rung of `TechnoClass::What_Action_OnObject`

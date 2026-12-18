@@ -2226,10 +2226,11 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Other);
                 }
-                // Validate attacker has C4=yes flag.
+                // Validate attacker has C4=yes or rank-granted C4 ability.
                 let c4_ok = self.substrate.entities.get(*attacker_id).and_then(|e| {
                     let obj = self.object_type(e.type_ref(), rules)?;
-                    obj.c4.then_some(())
+                    crate::sim::combat::veterancy::holds_c4(e.veterancy.rank_kind(), obj)
+                        .then_some(())
                 });
                 if c4_ok.is_none() {
                     return Err(CommandRefusal::Other);
