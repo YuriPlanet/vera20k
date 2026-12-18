@@ -76,10 +76,10 @@ Apple 晶片（M 系列）請選擇檔名以 `macos-arm64.dmg` 結尾的安裝�
 
 本倉庫是引擎。對每個平台，它只包含 Rust 入口和與平台橋接的原生一側，不包含平台應用程式。平台殼負責把引擎做成應用程式：平台專案、引擎呼叫的平台語言程式碼（Kotlin、Swift、ArkTS 等）、圖示等應用程式素材、打包、簽章和應用程式發佈。
 
-- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) 存放官方的各平台殼：目前是 Android，iOS、鴻蒙、Nintendo Switch 和 ARM Linux 在規劃中。
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) 存放官方的各平台殼：目前是 Android，iOS、鴻蒙和 Nintendo Switch 在規劃中。
 - 其他嵌入引擎的應用程式（例如 VERA20K 啟動器的 Android 版）是各自獨立的殼，直接基於本倉庫建置。
 
-Windows、macOS 和 Linux 的桌面安裝程式目前仍在本倉庫建置。
+Windows、macOS 和 Linux（x64 與 ARM64）的桌面安裝程式目前仍在本倉庫建置。
 
 ## 編譯與執行
 
@@ -205,7 +205,7 @@ This product includes software developed by the [Kratos Authors](../zh-CN/kratos
 
 - [文件地形圖](https://yuriplanet.github.io/vera20k/atlas/)：依玩法、擴展、構建、規則、介面與連線等主題，線上瀏覽全部文件。
 - [倉庫統計](https://yuriplanet.github.io/vera20k/stats/)：近 150 天 Rust 程式碼行數、自動化測試數量、unsafe 使用情況與各子系統重構目標。
-- [WebAssembly 預覽版](../zh-CN/wasm.md)：在瀏覽器中執行的可選單人版本。
+- [WebAssembly 預覽版](../zh-CN/wasm.md)：可選的瀏覽器版本，支援單人遊戲與可選線上對戰（可加入同一建置的桌面端房間）。
 - [模組製作指南](../en/modding.md)：模組能做什麼、不能做什麼，以及 VERA20K 與原版遊戲的區別。
 - [INI 配置方案](../en/ini-roots.md)：選擇規則、美術和 AI 檔案。
 - [Ares](../en/ares.md)、[Phobos](../en/phobos.md)、[Kratos](../zh-CN/kratos.md) 和 [NPatch](../en/npatch.md)：擴充套件的支援情況與限制。
