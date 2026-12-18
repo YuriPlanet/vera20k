@@ -857,6 +857,74 @@ struct UploadedCameras {
     ui: CameraUniform,
 }
 
+/// Tracks the currently bound pipeline, bind groups 0..=2, and vertex buffer 0
+/// within one `wgpu::RenderPass` so consecutive ordinary sprite draws skip
+/// redundant state-binding commands. Call [`Self::reset`] after any draw that
+/// binds another pipeline, bind group, or vertex buffer on the same pass.
+#[derive(Default)]
+pub struct SpritePassState {
+    family: u8,
+    pipeline: usize,
+    group0: usize,
+    group1: usize,
+    group2: usize,
+    vertex0: usize,
+}
+
+impl SpritePassState {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn bind<'a>(
+        &mut self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        family: u8,
+        pipeline: &'a wgpu::RenderPipeline,
+        group0: &'a wgpu::BindGroup,
+        group1: &'a wgpu::BindGroup,
+        group2: Option<&'a wgpu::BindGroup>,
+        vertex0: &'a wgpu::Buffer,
+    ) {
+        let p = pipeline as *const wgpu::RenderPipeline as usize;
+        if self.pipeline != p {
+            render_pass.set_pipeline(pipeline);
+            self.pipeline = p;
+            if self.family != family {
+                // All ordinary sprite pipelines share `camera_bind_group_layout`
+                // at group 0 and `SPRITE_INSTANCE_ATTRIBUTES` at vertex slot 0,
+                // while groups 1..=2 differ across families.
+                self.family = family;
+                self.group1 = 0;
+                self.group2 = 0;
+            }
+        }
+        let g0 = group0 as *const wgpu::BindGroup as usize;
+        if self.group0 != g0 {
+            render_pass.set_bind_group(0, group0, &[]);
+            self.group0 = g0;
+        }
+        let g1 = group1 as *const wgpu::BindGroup as usize;
+        if self.group1 != g1 {
+            render_pass.set_bind_group(1, group1, &[]);
+            self.group1 = g1;
+        }
+        if let Some(bg2) = group2 {
+            let g2 = bg2 as *const wgpu::BindGroup as usize;
+            if self.group2 != g2 {
+                render_pass.set_bind_group(2, bg2, &[]);
+                self.group2 = g2;
+            }
+        }
+        let v0 = vertex0 as *const wgpu::Buffer as usize;
+        if self.vertex0 != v0 {
+            render_pass.set_vertex_buffer(0, vertex0.slice(..));
+            self.vertex0 = v0;
+        }
+    }
+}
+
 /// Instanced sprite batch renderer.
 ///
 /// Draws many textured quads in a single draw call using GPU instancing.
@@ -2872,6 +2940,31 @@ impl BatchRenderer {
         count: u32,
         render_z: crate::render::tactical_draw_plan::RenderZPolicy,
     ) {
+        let mut state = SpritePassState::default();
+        self.draw_voxel_sprites_range_cached(
+            render_pass,
+            &mut state,
+            atlas,
+            palette_bind_group,
+            buffer,
+            start,
+            count,
+            render_z,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_voxel_sprites_range_cached<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        state: &mut SpritePassState,
+        atlas: &'a BatchTexture,
+        palette_bind_group: &'a wgpu::BindGroup,
+        buffer: &'a wgpu::Buffer,
+        start: u32,
+        count: u32,
+        render_z: crate::render::tactical_draw_plan::RenderZPolicy,
+    ) {
         if count == 0 {
             return;
         }
@@ -2880,11 +2973,15 @@ impl BatchRenderer {
         } else {
             &self.voxel_sprite_pipeline
         };
-        render_pass.set_pipeline(pipeline);
-        render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
-        render_pass.set_bind_group(1, &atlas.bind_group, &[]);
-        render_pass.set_bind_group(2, palette_bind_group, &[]);
-        render_pass.set_vertex_buffer(0, buffer.slice(..));
+        state.bind(
+            render_pass,
+            1,
+            pipeline,
+            &self.camera_bind_group,
+            &atlas.bind_group,
+            Some(palette_bind_group),
+            buffer,
+        );
         render_pass.draw(0..6, start..start + count);
     }
 
@@ -3508,12 +3605,49 @@ impl BatchRenderer {
         count: u32,
         write: bool,
     ) {
+        let mut state = SpritePassState::default();
+        self.draw_zsprite_range_cached(
+            render_pass,
+            &mut state,
+            texture,
+            zshape,
+            buffer,
+            start,
+            count,
+            write,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_zsprite_range_cached<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        state: &mut SpritePassState,
+        texture: &'a BatchTexture,
+        zshape: &'a wgpu::BindGroup,
+        buffer: &'a wgpu::Buffer,
+        start: u32,
+        count: u32,
+        write: bool,
+    ) {
+        if count == 0 {
+            return;
+        }
         let pipeline = if write {
             &self.zsprite_write_pipeline
         } else {
             &self.zsprite_read_pipeline
         };
-        self.draw_zsprites(render_pass, pipeline, texture, zshape, buffer, start, count);
+        state.bind(
+            render_pass,
+            2,
+            pipeline,
+            &self.camera_bind_group,
+            &texture.bind_group,
+            Some(zshape),
+            buffer,
+        );
+        render_pass.draw(0..6, start..start + count);
     }
 
     /// [`Self::draw_zsprite_range`] of opaque bodies inside a depth-tested
@@ -3577,6 +3711,30 @@ impl BatchRenderer {
             start,
             count,
         );
+    }
+
+    pub fn draw_passthrough_range_cached<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        state: &mut SpritePassState,
+        texture: &'a BatchTexture,
+        buffer: &'a wgpu::Buffer,
+        start: u32,
+        count: u32,
+    ) {
+        if count == 0 {
+            return;
+        }
+        state.bind(
+            render_pass,
+            3,
+            &self.overlay_passthrough_pipeline,
+            &self.camera_bind_group,
+            &texture.bind_group,
+            None,
+            buffer,
+        );
+        render_pass.draw(0..6, start..start + count);
     }
 
     /// [`Self::draw_passthrough_range_bound`] for instances already placed
