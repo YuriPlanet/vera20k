@@ -92,7 +92,7 @@ as Ares in every game); **residual** (gameplay, but its host is unported);
 | `0x5F698F` | `1005CE70` | GetCell skips a duplicate lookup | n/a: no behaviour change |
 | `0x5F77F0` | `1005CE80` | Pip SHPs freed with `delete` | n/a: memory |
 | `0x621B80` | `1005C720` | FillRect clipped to the surface | presentation |
-| `0x62A2F8` | `1005CF20` | A parasite whose victim dies two levels up drops from the victim as a bomb | ported: `parasite::parasite_pointer_expired` (no test: parasite fixture) |
+| `0x62A2F8` | `1005CF20` | A parasite whose victim dies two levels up drops from the victim as a bomb | ported: `parasite::ares_bomb_drop` (no test: parasite fixture) |
 | `0x62C2ED`, `0x62CDE8` | `1005CFE0`, `1005CFA0` | Gas and fire particles name their Techno owner and its house as attacker | ported: `particles::gas`, `particles::fire` (no test: attribution only) |
 | `0x65D8FB`, `0x65EC4A` | `1005D170` | Reinforcements (actions 7, 80, 107) need an existing house, not a defeated `Player@X` one in multiplayer | ported: `team_script_vm::reinforcements` (no test) |
 | `0x671152` | `1005D040` | PrismSupportModifier | ported earlier (`ruleset`) |

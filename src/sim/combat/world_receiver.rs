@@ -59,6 +59,9 @@ use crate::sim::cheats::debug_damage_event;
 use crate::sim::cloak_disguise::disguise_as;
 use crate::sim::combat::ares_warhead_effects::ares_perma_mc_detonation_target;
 use crate::sim::combat::destruction_effects::unit_sinks_on_death;
+use crate::sim::combat::parasite::{
+    ParasiteHit, ParasiteRelease, drop_target, foot_damage_parasite_prefix,
+};
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::apply_ares_attach_effect_detonation;
@@ -1548,22 +1551,36 @@ fn commit_entity(
         }
         let event = &prepared_event;
         caller_damage.write(&mut world.voxel_type_damage, rules, event.damage);
-        // Parasite prefix only acts when the foot victim currently has an eater.
-        if target_category.is_some_and(EntityCategory::is_foot)
-            && world
-                .substrate
-                .entities
-                .get(target_id)
-                .is_some_and(|target| target.parasite().eater().is_some())
-        {
-            world.foot_receive_damage_parasite_prefix(
-                target_id,
-                (attacker_id != RAD_NO_ATTACKER).then_some(attacker_id),
-                event.damage,
-                event.warhead_ref,
-                rules,
-                run.effects(),
-            );
+        let parasite_hit = target_category
+            .is_some_and(EntityCategory::is_foot)
+            .then(|| {
+                foot_damage_parasite_prefix(
+                    &mut world.substrate.entities,
+                    &mut world.substrate.call_follow_ups,
+                    &world.interner,
+                    world.session.binary_frame(),
+                    event,
+                    rules,
+                )
+            })
+            .flatten();
+        match parasite_hit {
+            None => {}
+            Some(ParasiteHit::Healed) => world.apply_call_follow_ups(rules, run.effects()),
+            Some(ParasiteHit::Sonic { eater }) => {
+                world.parasite_release(eater, ParasiteRelease::Exit, rules, run.effects());
+                if attacker_id != RAD_NO_ATTACKER
+                    && let Some(event) = drop_target(
+                        &mut world.substrate.entities,
+                        &world.trigger_runtime,
+                        attacker_id,
+                        false,
+                        rules,
+                    )
+                {
+                    world.raise_module_event(rules, run.effects(), event);
+                }
+            }
         }
         // Foot's synchronous parasite exit can re-enter damage and mutate the
         // same caller-owned field. Techno reads its current pointed value.

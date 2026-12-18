@@ -633,7 +633,7 @@ pub(crate) enum CallFollowUp {
         bullet_id: u64,
         bullet: crate::sim::combat::FiredBullet,
     },
-    /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_exit_unit`]) a
+    /// `ParasiteClass::ExitUnit` ([`Simulation::parasite_release`]) a
     /// forced release made on `owner`'s parasite as its last act, or before
     /// the notes after it: Phobos AutoDeath's limbo arm
     /// ([`crate::sim::auto_death`]) and PassengerDeletion's parasite
@@ -1928,7 +1928,8 @@ impl Simulation {
                     }
                 }
                 CallFollowUp::ParasiteExit { owner } => {
-                    self.parasite_exit_unit(owner, rules, frame_effects);
+                    let exit = crate::sim::combat::parasite::ParasiteRelease::Exit;
+                    self.parasite_release(owner, exit, rules, frame_effects);
                 }
                 CallFollowUp::SpawnOwnedAnim {
                     type_name,
