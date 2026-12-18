@@ -1552,7 +1552,6 @@ pub fn read_live_setting(
         "OriginalAI" => SettingValue::Bool(options.original_ai()),
         "BuildingProductionQueue" => SettingValue::Bool(options.building_production_queue()),
         "AutoRepair" => SettingValue::Bool(options.auto_repair()),
-        "AutomationAllowed" => SettingValue::Bool(options.automation_allowed()),
         "Sidebar" => SettingValue::Choice(sidebar_to_choice(options.sidebar()).to_owned()),
         "SidebarColumns" => SettingValue::Int(options.sidebar_columns().ini_value()),
         "HealthBars" => {
@@ -1719,11 +1718,6 @@ pub fn write_live_setting(
         "AutoRepair" => {
             if let Some(on) = value.as_bool() {
                 options.tick_box(C::AutoRepair, on);
-            }
-        }
-        "AutomationAllowed" => {
-            if let Some(on) = value.as_bool() {
-                options.tick_box(C::AutomationAllowed, on);
             }
         }
         "Sidebar" => {

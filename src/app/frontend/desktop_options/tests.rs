@@ -298,3 +298,29 @@ fn unexpected_keys_bad_ranges_and_runtime_actions_are_rejected() {
         );
     }
 }
+
+#[test]
+fn copilot_and_automation_rows_are_hidden_and_ini_values_survive_edits() {
+    let bytes = b"[VERA]\nAutomationAllowed=yes\nCopilot=autoplay_copilot.wasm\n";
+    let before = read(bytes);
+    let dev = devices();
+    let (_, rows) = controls::edit(&before, &BTreeMap::new(), &dev).unwrap();
+    assert!(
+        rows.iter()
+            .all(|row| row["id"] != "Copilot" && row["id"] != "AutomationAllowed")
+    );
+    for (id, value) in [
+        ("Copilot", json!("autoplay_copilot.wasm")),
+        ("AutomationAllowed", json!(false)),
+    ] {
+        assert!(
+            controls::edit(&before, &BTreeMap::from([(id.into(), value)]), &dev).is_err(),
+            "{id} should not be editable via desktop options while hidden"
+        );
+    }
+    let (after, _) =
+        controls::edit(&before, &BTreeMap::from([("Score".into(), json!(50))]), &dev).unwrap();
+    let saved = read(&patch_options(&before, &after, bytes));
+    assert!(saved.automation_allowed());
+    assert_eq!(saved.copilot(), "autoplay_copilot.wasm");
+}
