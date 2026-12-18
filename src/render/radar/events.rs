@@ -711,6 +711,90 @@ fn blend_color(start: [u8; 4], end: [u8; 4], position: f32) -> [u8; 4] {
     ]
 }
 
+fn clip_line_to_rect(
+    mut x0: i32,
+    mut y0: i32,
+    mut x1: i32,
+    mut y1: i32,
+    min_x: i32,
+    min_y: i32,
+    max_x: i32,
+    max_y: i32,
+) -> Option<((i32, i32), (i32, i32))> {
+    if max_x < min_x || max_y < min_y {
+        return None;
+    }
+    const LEFT: u8 = 1;
+    const RIGHT: u8 = 2;
+    const TOP: u8 = 4;
+    const BOTTOM: u8 = 8;
+    let outcode = |x: i32, y: i32| -> u8 {
+        let mut code = 0;
+        if x < min_x {
+            code |= LEFT;
+        } else if x > max_x {
+            code |= RIGHT;
+        }
+        if y < min_y {
+            code |= TOP;
+        } else if y > max_y {
+            code |= BOTTOM;
+        }
+        code
+    };
+    let mut c0 = outcode(x0, y0);
+    let mut c1 = outcode(x1, y1);
+    loop {
+        if (c0 | c1) == 0 {
+            return Some(((x0, y0), (x1, y1)));
+        }
+        if (c0 & c1) != 0 {
+            return None;
+        }
+        let out = if c0 != 0 { c0 } else { c1 };
+        let dx = i64::from(x1) - i64::from(x0);
+        let dy = i64::from(y1) - i64::from(y0);
+        let (nx, ny) = if (out & TOP) != 0 {
+            let x = if dy != 0 {
+                (i64::from(x0) + dx * (i64::from(min_y) - i64::from(y0)) / dy) as i32
+            } else {
+                x0
+            };
+            (x, min_y)
+        } else if (out & BOTTOM) != 0 {
+            let x = if dy != 0 {
+                (i64::from(x0) + dx * (i64::from(max_y) - i64::from(y0)) / dy) as i32
+            } else {
+                x0
+            };
+            (x, max_y)
+        } else if (out & RIGHT) != 0 {
+            let y = if dx != 0 {
+                (i64::from(y0) + dy * (i64::from(max_x) - i64::from(x0)) / dx) as i32
+            } else {
+                y0
+            };
+            (max_x, y)
+        } else {
+            let y = if dx != 0 {
+                (i64::from(y0) + dy * (i64::from(min_x) - i64::from(x0)) / dx) as i32
+            } else {
+                y0
+            };
+            (min_x, y)
+        };
+        if out == c0 {
+            x0 = nx;
+            y0 = ny;
+            c0 = outcode(x0, y0);
+        } else {
+            x1 = nx;
+            y1 = ny;
+            c1 = outcode(x1, y1);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_ping_pong_gradient_line(
     (canvas_width, canvas_height): (u32, u32),
@@ -726,37 +810,46 @@ fn draw_ping_pong_gradient_line(
     gradient_position: &mut f32,
     put: &mut impl FnMut((u32, u32), [u8; 4]),
 ) {
-    let (mut x0, mut y0) = start;
-    let (x1, y1) = end;
+    let min_x = clip_left.max(0);
+    let min_y = clip_top.max(0);
+    let max_x = clip_left
+        .saturating_add(clip_width as i32)
+        .min(canvas_width as i32)
+        .saturating_sub(1);
+    let max_y = clip_top
+        .saturating_add(clip_height as i32)
+        .min(canvas_height as i32)
+        .saturating_sub(1);
+    let Some((mut clipped_start, mut clipped_end)) =
+        clip_line_to_rect(start.0, start.1, end.0, end.1, min_x, min_y, max_x, max_y)
+    else {
+        return;
+    };
+    if clipped_start.0 > clipped_end.0 {
+        std::mem::swap(&mut clipped_start, &mut clipped_end);
+    }
+    let (mut x0, mut y0) = clipped_start;
+    let (x1, y1) = clipped_end;
     let dx = (x1 - x0).abs();
     let sx = if x0 < x1 { 1 } else { -1 };
     let dy = -(y1 - y0).abs();
     let sy = if y0 < y1 { 1 } else { -1 };
     let mut error = dx + dy;
     loop {
-        // Radar-event raster leaves the final endpoint to the next edge.
+        put(
+            (x0 as u32, y0 as u32),
+            blend_color(start_color, end_color, *gradient_position),
+        );
+        *gradient_position += *gradient_step;
+        if *gradient_position < 0.0 && *gradient_step < 0.0 {
+            *gradient_position = 0.0;
+            *gradient_step = -*gradient_step;
+        } else if *gradient_position > 1.0 && *gradient_step > 0.0 {
+            *gradient_position = 1.0;
+            *gradient_step = -*gradient_step;
+        }
         if x0 == x1 && y0 == y1 {
             break;
-        }
-        if x0 >= clip_left
-            && y0 >= clip_top
-            && x0 < clip_left.wrapping_add(clip_width as i32)
-            && y0 < clip_top.wrapping_add(clip_height as i32)
-            && x0 < canvas_width as i32
-            && y0 < canvas_height as i32
-        {
-            put(
-                (x0 as u32, y0 as u32),
-                blend_color(start_color, end_color, *gradient_position),
-            );
-            *gradient_position += *gradient_step;
-            if *gradient_position < 0.0 && *gradient_step < 0.0 {
-                *gradient_position = 0.0;
-                *gradient_step = -*gradient_step;
-            } else if *gradient_position > 1.0 && *gradient_step > 0.0 {
-                *gradient_position = 1.0;
-                *gradient_step = -*gradient_step;
-            }
         }
         let twice = error * 2;
         if twice >= dy {

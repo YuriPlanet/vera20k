@@ -320,6 +320,24 @@ impl CategoryNavigation {
         }
     }
 
+    /// Discard outgoing-world candidate IDs while retaining process-lifetime
+    /// health and veterancy category latches.
+    pub fn clear_candidates(&mut self) {
+        self.candidates.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_for_test(
+        &mut self,
+        candidates: Vec<u64>,
+        health_category: Option<u8>,
+        veterancy_category: Option<u8>,
+    ) {
+        self.candidates = candidates;
+        self.health_category = health_category;
+        self.veterancy_category = veterancy_category;
+    }
+
     /// Read-only capture of the authoritative B0FE6C source and last categories.
     pub fn navigation_view(&self) -> (&[u64], Option<u8>, Option<u8>) {
         (

@@ -1645,7 +1645,8 @@ impl MatchInputState {
         self.last_selection_click = None;
         self.building_placement_preview = None;
         self.saved_building_placement = None;
-        self.category_navigation = Default::default();
+        self.building_placement_submits = (0, None);
+        self.category_navigation.clear_candidates();
     }
 
     /// New-scenario installation discards all references into the outgoing world.
@@ -2018,14 +2019,20 @@ mod pause_resync_tests {
         );
         assert_eq!(input.follow_target(), None);
 
-        // Re-arm and confirm new-world reset wipes every outgoing world field.
+        // Re-arm and confirm new-world reset wipes outgoing world fields while
+        // preserving process-lifetime category-navigation latches.
         input.set_follow_target(Some(42));
         input.armed_super_weapon_building.arm("NukeSpecial", Some(77));
+        input.building_placement_submits = (3, Some("GAPOWR".to_owned()));
+        input
+            .category_navigation_mut()
+            .seed_for_test(vec![99], Some(2), Some(1));
         input.reset_targeting_for_new_world();
 
         assert_eq!(input.follow_target(), None);
         assert_eq!(input.foundation_latch.saved(), None);
         assert_eq!(input.armed_super_weapon_building.take_for("NukeSpecial"), None);
+        assert_eq!(input.building_placement_submits(), (0, None));
         assert_eq!(input.last_control_group_press(), None);
         assert!(!input.attack_move_mode());
         assert_eq!(input.queued_order_mode(), crate::app::types::OrderMode::Move);
@@ -2035,5 +2042,20 @@ mod pause_resync_tests {
         assert!(!input.ferry.armed());
         assert!(!input.ferry.has_routes());
         assert_eq!(input.auto_repair.orders(&[77], 2, 20), vec![77]);
+        let (candidates, health_cat, vet_cat) = input.category_navigation().navigation_view();
+        assert!(
+            candidates.is_empty(),
+            "outgoing-world category candidates must clear on reset"
+        );
+        assert_eq!(
+            health_cat,
+            Some(2),
+            "process-lifetime health category latch must survive world reset"
+        );
+        assert_eq!(
+            vet_cat,
+            Some(1),
+            "process-lifetime veterancy category latch must survive world reset"
+        );
     }
 }

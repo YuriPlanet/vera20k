@@ -710,3 +710,186 @@ fn infantry_garrison_precedes_entry_and_stock_vehicle_thief_and_rank_c4_work() {
         Some(&rules),
     ));
 }
+
+#[test]
+fn bomb_self_click_and_garrison_vs_thief_dispatch_match_cursor() {
+    use crate::app::input::commands::CommandBus;
+    use crate::app::input::context_order::{
+        ContextClick, ContextOrderTarget, try_queue_context_order,
+    };
+    use crate::app::input::messages::MessageEnv;
+    use crate::app::input::state::MatchInputState;
+    use crate::app::match_runtime::sim_host::SimHost;
+    use crate::app::presentation::sidebar_surface::MessageLaneView;
+    use crate::app::shell_rules::{RulesSource, ShellRules};
+    use crate::render::radar::NativeRadarInputTarget;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::command::{Command, DetonateRecord};
+    use crate::sim::runtime::SimRuntime;
+
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[CombatDamage]\nCanDetonateTimeBomb=yes\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [InfantryTypes]\n0=HYBRID\n\
+         [AircraftTypes]\n0=ORCA\n\
+         [VehicleTypes]\n0=FIXV\n\
+         [BuildingTypes]\n0=POWR\n1=STRANGEGARR\n\
+         [Warheads]\n0=HealWH\n\
+         [HealWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [RepairGun]\nDamage=-10\nROF=10\nRange=4\nWarhead=HealWH\n\
+         [HYBRID]\nStrength=100\nSpeed=4\nOccupier=yes\nVehicleThief=yes\n\
+         [ORCA]\nStrength=150\nSpeed=12\n\
+         [FIXV]\nStrength=200\nSpeed=6\nPrimary=RepairGun\n\
+         [POWR]\nStrength=500\n\
+         [STRANGEGARR]\nStrength=500\nCanBeOccupied=yes\nMaxNumberOccupants=4\nUndeploysInto=FIXV\nIsTrain=yes\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str("[POWR]\nFoundation=2x2\n[STRANGEGARR]\nFoundation=1x1\n"),
+    )
+    .unwrap();
+
+    let dispatch_click = |sim: Simulation,
+                          selected: Vec<u64>,
+                          target: u64,
+                          cell: (u16, u16),
+                          shift: bool|
+     -> (ContextClick, Vec<Command>) {
+        let mut runtime = SimRuntime::from_simulation(sim);
+        runtime.resources_mut().rules = rules.clone();
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(runtime));
+        let mut input = MatchInputState::new(Default::default());
+        if shift {
+            let mut tracker = crate::app::state::platform::KeyboardModifiers::default();
+            input.record_modifier_key(
+                &mut tracker,
+                winit::keyboard::KeyCode::ShiftLeft,
+                None,
+                true,
+                false,
+            );
+        }
+        input.replace_selection_order(selected, true);
+        let mut bus = CommandBus {
+            sim_runtime: &mut host,
+            match_diagnostics: &Default::default(),
+            live_network: None,
+            messages: &mut Default::default(),
+            message_env: MessageEnv {
+                bit_font: &crate::render::bit_font::tests::make_test_font(&[], 4),
+                rules_source: RulesSource::MatchThenShell,
+                shell_rules: &ShellRules::new(None),
+                house_colors: &Default::default(),
+                now_ms: 0,
+                replay_playback: false,
+                lane: MessageLaneView {
+                    x: 0,
+                    y: 0,
+                    width: 640,
+                    typing: false,
+                },
+                detailed_eva_text: false,
+                campaign_faction_colors: false,
+            },
+        };
+        let click = try_queue_context_order(
+            &crate::app::config::Config::new(None),
+            &mut input,
+            &Default::default(),
+            false,
+            &mut bus,
+            &mut Default::default(),
+            &mut Default::default(),
+            &crate::app::strings::Strings::new(None),
+            &mut Default::default(),
+            ContextOrderTarget::Radar(NativeRadarInputTarget {
+                cell,
+                tracker_hit: Some(target),
+            }),
+            false,
+        );
+        let cmds = host
+            .runtime()
+            .unwrap()
+            .simulation
+            .pending_command_snapshot()
+            .into_iter()
+            .map(|env| env.payload)
+            .collect();
+        (click, cmds)
+    };
+
+    // 1. Clicking a selected enemy Aircraft or Building carrying the player's bomb
+    //    emits DetonateRecord under both Normal and Shift modifiers.
+    for (kind, cell) in [("ORCA", (12, 12)), ("POWR", (16, 12))] {
+        for shift in [false, true] {
+            let mut sim = arena(&rules);
+            let player = sim.session().current_house().unwrap();
+            let target = sim
+                .spawn_object(kind, "Russians", cell.0, cell.1, 0, &rules)
+                .unwrap();
+            sim.plant_bomb_for_test(target, player, 0, 120, false);
+            sim.entities_mut_for_test().set_selected_for_test(target, true);
+            let (click, cmds) = dispatch_click(sim, vec![target], target, cell, shift);
+            assert_eq!(click, ContextClick::Consumed, "kind={kind} shift={shift}");
+            assert!(
+                cmds.iter().any(|cmd| matches!(
+                    cmd,
+                    Command::SynchronizedRecord { record }
+                        if DetonateRecord::decode(record)
+                            .is_some_and(|rec| rec.entity_id as u64 == target)
+                )),
+                "clicking bombed {kind} (shift={shift}) must emit DetonateRecord, got {cmds:?}"
+            );
+        }
+    }
+
+    // 2. Clicking a selected player healer vehicle carrying a bomb does NOT detonate it.
+    {
+        let mut sim = arena(&rules);
+        let player = sim.session().current_house().unwrap();
+        let fixv = sim.spawn_object("FIXV", "Americans", 12, 16, 0, &rules).unwrap();
+        sim.plant_bomb_for_test(fixv, player, 0, 120, false);
+        sim.entities_mut_for_test().set_selected_for_test(fixv, true);
+        let (_, cmds) = dispatch_click(sim, vec![fixv], fixv, (12, 16), false);
+        assert!(
+            !cmds.iter().any(|cmd| matches!(
+                cmd,
+                Command::SynchronizedRecord { record } if DetonateRecord::decode(record).is_some()
+            )),
+            "player healer vehicle self-click must not emit DetonateRecord, got {cmds:?}"
+        );
+    }
+
+    // 3. Occupier + VehicleThief infantry clicking a garrisonable 1x1 undeployable
+    //    building (even one where stock VehicleThief would answer Select, e.g. IsTrain=yes)
+    //    dispatches Garrison (Capture) instead of falling back to Select.
+    {
+        let mut sim = arena(&rules);
+        let hybrid = sim
+            .spawn_object("HYBRID", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let bldg = sim
+            .spawn_object("STRANGEGARR", "Americans", 14, 10, 0, &rules)
+            .unwrap();
+        sim.entities_mut_for_test().set_selected_for_test(hybrid, true);
+        let (click, cmds) = dispatch_click(sim, vec![hybrid], bldg, (14, 10), false);
+        assert_eq!(
+            click,
+            ContextClick::Consumed,
+            "garrison must take priority over VehicleThief Select on garrisonable 1x1 structures"
+        );
+        assert_eq!(
+            cmds,
+            vec![Command::MegaMission {
+                entity_id: hybrid,
+                mission: crate::sim::mission::MissionType::Capture,
+                target: None,
+                destination: Some(crate::sim::combat::TargetKind::Entity(bldg)),
+            }],
+            "garrison must dispatch Capture on garrisonable 1x1 structures ahead of VehicleThief"
+        );
+    }
+}

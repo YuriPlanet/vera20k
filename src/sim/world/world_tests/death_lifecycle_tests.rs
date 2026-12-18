@@ -1206,7 +1206,7 @@ fn unplaced_building_limbo_preserves_house_self_heal_count() {
     assert_eq!(sim.houses[&owner].self_heal_units(), 1);
 
     // Construct a second hospital in Construction (so it enters the map
-    // without running Grand_Opening / setting actually_placed), then limbo it.
+    // without running building opening / setting actually_placed), then limbo it.
     let unplaced = sim
         .construct_object_limbo_at_height(
             "CAHOSP",
@@ -1410,7 +1410,7 @@ fn placement_scope_limbo_preserves_base_reservation_and_unplaced_purifier_exclud
     assert_eq!(sim.substrate.base_reservations.raw_mask(None, 10, 10), 1);
 
     // Put the purifier on Guard so only actually_placed distinguishes it from an
-    // opened purifier. Before Grand_Opening marks actually_placed, it must not count.
+    // opened purifier. Before building opening marks actually_placed, it must not count.
     let _ = sim.substrate.mission_assign_exact(
         10,
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
@@ -1582,4 +1582,341 @@ fn deploy_order_refuses_emp_disabled_unit_until_emp_clears() {
         crate::sim::deploy::issue_order(&mut sim, 10, &rules, &mut effects),
         "deploy order succeeds once EMP lock expires"
     );
+}
+
+#[test]
+fn victim_side_detach_all_clears_drainers_link_and_power() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [VehicleTypes]\n0=DRAINER\n\
+         [BuildingTypes]\n0=POWERPLANT\n\
+         [DRAINER]\nStrength=200\nArmor=light\n\
+         [POWERPLANT]\nStrength=500\nArmor=wood\nPower=200\n",
+    ))
+    .expect("victim drain rules");
+    let mut sim = Simulation::with_seed(53);
+    let drainer_owner = sim.interner.intern("YuriCountry");
+    let target_owner = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        drainer_owner,
+        0,
+        None,
+        false,
+        1000,
+        10,
+    ));
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        target_owner,
+        1,
+        None,
+        true,
+        1000,
+        10,
+    ));
+
+    let mut drainer = GameEntity::test_default(10, "DRAINER", "YuriCountry", 4, 4);
+    drainer.set_owner_for_test(drainer_owner);
+    drainer.set_type_ref_for_test(sim.interner.intern("DRAINER"));
+    drainer.drain.set_target_for_test(Some(20));
+    sim.substrate.entities.insert(drainer);
+    let _ = sim.reveal(10);
+
+    let mut plant = GameEntity::test_default_of_category(
+        20,
+        "POWERPLANT",
+        "Americans",
+        6,
+        4,
+        EntityCategory::Structure,
+    );
+    plant.set_owner_for_test(target_owner);
+    plant.set_type_ref_for_test(sim.interner.intern("POWERPLANT"));
+    plant.drain.set_draining_me_for_test(Some(10));
+    sim.substrate.entities.insert(plant);
+    let _ = sim.reveal(20);
+
+    // Detaching the drained victim building must also clear the drainer's link.
+    sim.detach_all_pointer_expired(20, &rules, &mut crate::sim::world::FrameEffects::default());
+
+    assert_eq!(
+        sim.substrate.entities.get(10).unwrap().drain.target(),
+        None,
+        "victim-side detach must clear the drainer's active drain target"
+    );
+    assert_eq!(
+        sim.substrate.entities.get(20).unwrap().drain.draining_me(),
+        None,
+        "victim-side detach must clear the building's drainer link"
+    );
+}
+
+#[test]
+fn hover_pad_opening_spawns_pad_aircraft_at_building_center_with_tether_and_balanced_scope() {
+    let art = IniFile::from_str("[HPAD]\nFoundation=2x2\nDockingOffset0=256,128,0\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nSeparateAircraft=no\nPadAircraft=ORCA\n\
+             [Countries]\n0=Americans\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [BuildingTypes]\n0=HPAD\n\
+             [ORCA]\nStrength=150\nSpeed=12\nArmor=light\nDock=HPAD\n\
+             [HPAD]\nStrength=600\nArmor=wood\nHelipad=yes\nHoverPad=yes\nNumberOfDocks=1\n\
+             [Clear]\nBuildable=yes\n",
+        ),
+        &art,
+    )
+    .expect("hover pad rules");
+    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+    let mut sim = Simulation::with_seed(59);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, true, 5000, 10,
+    ));
+
+    let pad = sim
+        .construct_object_limbo_at_height(
+            "HPAD",
+            "Americans",
+            10,
+            10,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("construct HPAD");
+    sim.substrate
+        .entities
+        .mission_mut_for_test(pad)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(
+                crate::sim::mission::MissionType::Construction,
+            ),
+            0,
+        );
+    let _ = sim.reveal_constructed_object_at_coord_with_overlay_context(
+        pad,
+        crate::sim::components::DriveCoord {
+            x: 10 * 256,
+            y: 10 * 256,
+            z: 0,
+        },
+        0,
+        crate::sim::world::PlacementEvidence::EvaluateMark,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let pad_center = {
+        let (building, status) = sim.substrate.entities.get_with_status(pad).unwrap();
+        crate::sim::movement::ground_pose::object_get_coords(
+            building,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        )
+    };
+    let pad_dock = crate::sim::movement::building_dock_coordinate(
+        &sim.substrate.entities,
+        pad,
+        None,
+        sim.map.resolved_terrain.as_ref(),
+        &rules,
+        &sim.interner,
+    )
+    .expect("dock coordinate");
+    assert_ne!(
+        (pad_center.x, pad_center.y),
+        (pad_dock.x, pad_dock.y),
+        "test fixture must have a non-zero DockingOffset0"
+    );
+
+    sim.grand_opening(
+        pad,
+        false,
+        false,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    assert_eq!(
+        sim.object_placement_scope_depth(),
+        0,
+        "placement scope around bundled PadAircraft spawn must close cleanly"
+    );
+    let aircraft = sim
+        .substrate
+        .entities
+        .values()
+        .find(|e| sim.interner.resolve(e.type_ref()) == "ORCA")
+        .expect("HoverPad opening must spawn bundled PadAircraft");
+    let air_id = aircraft.stable_id();
+    let (air_entity, air_status) = sim.substrate.entities.get_with_status(air_id).unwrap();
+    let air_coord = crate::sim::movement::ground_pose::object_get_coords(
+        air_entity,
+        air_status.on_bridge(),
+        sim.map.resolved_terrain.as_ref(),
+    );
+    assert_eq!(
+        (air_coord.x, air_coord.y),
+        (pad_center.x, pad_center.y),
+        "bundled PadAircraft must spawn at building center rather than DockingOffset0"
+    );
+    assert_eq!(
+        air_entity.seldom.radio_contacts.slot(0),
+        Some(pad),
+        "bundled PadAircraft must establish Hello radio contact with its pad"
+    );
+    assert_eq!(
+        air_entity.seldom.tether.partner(),
+        Some(pad),
+        "bundled PadAircraft must be tethered to its pad"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(pad)
+            .unwrap()
+            .seldom
+            .tether
+            .partner(),
+        Some(air_id),
+        "pad must record reciprocal tether with its bundled PadAircraft"
+    );
+}
+
+#[test]
+fn phobos_attach_effect_lethal_expire_bails_out_of_common_turn_steps() {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n\
+         [VehicleTypes]\n0=VICTIM\n\
+         [VICTIM]\nStrength=10\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=DOOM\nAttachEffect.Delays=-1\n\
+         [HIT]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [EXPW]\nDamage=100\nRange=1\nWarhead=HIT\n\
+         [AttachEffectTypes]\n0=DOOM\n\
+         [DOOM]\nDuration=2\nExpireWeapon=EXPW\nExpireWeapon.TriggerOn=expire\n",
+    ))
+    .expect("attach effect bailout rules");
+    assert!(rules.phobos());
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 67);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let victim = sim
+        .spawn_object("VICTIM", "Americans", 12, 12, 0, &rules)
+        .expect("spawn victim");
+    assert_eq!(sim.substrate.entities.health(victim).unwrap().current(), 10);
+
+    // Tick until Duration=2 expires mid-turn inside techno_common_steps and kills
+    // the victim; the post-AttachEffect alive guard must bail out cleanly.
+    for _ in 0..4 {
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+    }
+    assert!(
+        sim.substrate.entities.get(victim).is_none()
+            || !sim
+                .substrate
+                .entities
+                .status(victim)
+                .unwrap()
+                .is_object_alive(),
+        "lethal ExpireWeapon during AttachEffect update must kill the owner and bail out cleanly"
+    );
+}
+
+#[test]
+fn repeat_uninit_on_smudge_and_spotlight_skips_second_limbo_expiry_broadcast() {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n\
+         [BuildingTypes]\n0=GUARD\n\
+         [GUARD]\nStrength=500\nHasSpotlight=yes\n",
+    ))
+    .expect("spotlight rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 71);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let tower = sim
+        .spawn_object("GUARD", "Americans", 10, 10, 0, &rules)
+        .expect("spawn spotlight tower");
+    let spotlight_id = sim
+        .substrate
+        .entities
+        .get(tower)
+        .unwrap()
+        .building
+        .building_light
+        .light()
+        .expect("HasSpotlight=yes building must create a spotlight");
+
+    // Register tower as an explicit expiry listener for its spotlight to count
+    // broadcasts across first vs repeat UnInit.
+    sim.lifecycle_test_events.clear();
+    sim.uninit(spotlight_id);
+    let first_visits = sim
+        .lifecycle_test_events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                crate::sim::world::LifecycleTestEvent::UninitRemovalListenerVisited {
+                    expired_id,
+                    ..
+                } if *expired_id == spotlight_id
+            )
+        })
+        .count();
+    assert_eq!(
+        first_visits, 2,
+        "first active Spotlight UnInit broadcasts both direct and limbo-phase expiry"
+    );
+    assert!(
+        !sim.substrate.spotlights.get(spotlight_id).unwrap().alive(),
+        "Spotlight must be marked not alive after UnInit"
+    );
+
+    // Repeat UnInit while already retired must skip the limbo-phase broadcast.
+    let before_repeat = sim.lifecycle_test_events.len();
+    sim.uninit(spotlight_id);
+    let repeat_visits = sim.lifecycle_test_events[before_repeat..]
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                crate::sim::world::LifecycleTestEvent::UninitRemovalListenerVisited {
+                    expired_id,
+                    ..
+                } if *expired_id == spotlight_id
+            )
+        })
+        .count();
+    assert_eq!(
+        repeat_visits, 1,
+        "repeat Spotlight UnInit while already retired must skip the limbo-phase broadcast"
+    );
+
+    // Smudge marks in_limbo on first UnInit so repeat UnInit likewise skips the limbo broadcast.
+    sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(8, 8));
+    let smudge_id = sim
+        .map
+        .smudge_grid
+        .as_mut()
+        .unwrap()
+        .insert_object_for_test(
+            900,
+            0,
+            crate::sim::smudge_grid::SimCoord {
+                x: 512,
+                y: 512,
+                z: 0,
+            },
+        );
+    assert!(!sim.map.smudge_grid.as_ref().unwrap().object(smudge_id).unwrap().in_limbo());
+    sim.uninit(smudge_id);
+    assert!(sim.map.smudge_grid.as_ref().unwrap().object(smudge_id).unwrap().in_limbo());
+    sim.uninit(smudge_id);
+    assert!(sim.map.smudge_grid.as_ref().unwrap().object(smudge_id).unwrap().in_limbo());
 }

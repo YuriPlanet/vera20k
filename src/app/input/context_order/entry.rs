@@ -234,37 +234,12 @@ fn entry_action_with(
             force_fire,
             overlay_registry,
         ) {
-            AttackAction::Select => (
-                if force_fire {
-                    EntryBaseAction::ForceFire
-                } else {
-                    EntryBaseAction::Select
-                },
-                false,
-            ),
-            AttackAction::Attack => {
-                if force_fire {
-                    return sim.entry_click_action_with(
-                        control,
-                        actor_id,
-                        target_id,
-                        EntryBaseAction::ForceFire,
-                        rules,
-                    );
-                }
-                return None;
-            }
-            action => (
-                if force_fire {
-                    EntryBaseAction::ForceFire
-                } else {
-                    EntryBaseAction::Other
-                },
-                action == AttackAction::Move,
-            ),
+            AttackAction::Select => (EntryBaseAction::Select, false),
+            AttackAction::Attack => (EntryBaseAction::Attack, false),
+            action => (EntryBaseAction::Other, action == AttackAction::Move),
         },
     };
-    if moves
+    let deployed_deployer_moves = moves
         && sim.entities().get(actor_id).is_some_and(|actor| {
             actor.category() == EntityCategory::Infantry
                 && control.can_order(actor.owner())
@@ -273,11 +248,16 @@ fn entry_action_with(
                     .interner()
                     .object_type(actor.type_ref(), rules)
                     .is_some_and(|object| object.deployer)
-        })
-    {
-        return None;
-    }
-    sim.entry_click_action_with(control, actor_id, target_id, base, rules)
+        });
+    sim.entry_click_action_with_modifiers(
+        control,
+        actor_id,
+        target_id,
+        base,
+        force_fire,
+        deployed_deployer_moves,
+        rules,
+    )
 }
 
 /// The selected objects whose action over a friendly object is Enter, Grind

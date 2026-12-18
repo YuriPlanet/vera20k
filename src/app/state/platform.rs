@@ -144,6 +144,7 @@ impl CaptureRun {
 }
 
 /// The modifier keys held, and the modifier set shell controls read.
+#[derive(Default)]
 pub struct KeyboardModifiers {
     /// Live message-pump modifiers for focused shell controls. Gameplay keeps
     /// its separate paused-input admission snapshot.

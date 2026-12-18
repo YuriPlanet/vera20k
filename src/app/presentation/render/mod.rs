@@ -1507,7 +1507,7 @@ fn upload_to_gpu(
         state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
-    let (mut tooltip_fill, mut tooltip_border, mut tooltip_text) =
+    let (mut tooltip_fill, mut tooltip_border, mut tooltip_text, tooltip_sticky) =
         crate::app::input::tooltips::build_tooltip_instances(
             state.renderer,
             state.frontend.screen,
@@ -1515,6 +1515,13 @@ fn upload_to_gpu(
             rules,
             &mut tooltip_hud,
         );
+    if let Some([w, h]) = tooltip_sticky {
+        state
+            .match_state
+            .match_presentation
+            .tooltips_mut()
+            .record_sticky_size(w, h);
+    }
     state
         .match_state
         .match_presentation

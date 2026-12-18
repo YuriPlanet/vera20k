@@ -282,11 +282,10 @@ pub enum EntryClickAction {
 pub enum EntryBaseAction {
     /// Select: the building rows and the passenger rows.
     Select,
-    /// Any other non-force-fire base action, such as Alt Move.
+    /// Any other non-attack base action, such as Alt Move.
     Other,
-    /// Force-fire (Ctrl held): suppresses Hospital entry while still permitting
-    /// Armory entry.
-    ForceFire,
+    /// Attack (including force-fire on an armed actor).
+    Attack,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1499,7 +1498,28 @@ impl Simulation {
         base: EntryBaseAction,
         rules: &RuleSet,
     ) -> Option<EntryClickAction> {
-        entry_click_action_with(
+        self.entry_click_action_with_modifiers(
+            control,
+            actor_id,
+            target_id,
+            base,
+            base == EntryBaseAction::Attack,
+            false,
+            rules,
+        )
+    }
+
+    pub fn entry_click_action_with_modifiers(
+        &self,
+        control: &ControlProjection<'_>,
+        actor_id: u64,
+        target_id: u64,
+        base: EntryBaseAction,
+        force_fire: bool,
+        suppress_mobile_entry: bool,
+        rules: &RuleSet,
+    ) -> Option<EntryClickAction> {
+        entry_click_action_with_modifiers(
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.substrate.spawn_managers,
@@ -1513,11 +1533,14 @@ impl Simulation {
             actor_id,
             target_id,
             base,
+            force_fire,
+            suppress_mobile_entry,
             rules,
         )
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn entry_click_action_with(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -1534,12 +1557,51 @@ pub fn entry_click_action_with(
     base: EntryBaseAction,
     rules: &RuleSet,
 ) -> Option<EntryClickAction> {
+    entry_click_action_with_modifiers(
+        occupancy,
+        entities,
+        spawn_managers,
+        interner,
+        session,
+        alliances,
+        teams,
+        houses,
+        ares_tunnels,
+        control,
+        actor_id,
+        target_id,
+        base,
+        base == EntryBaseAction::Attack,
+        false,
+        rules,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn entry_click_action_with_modifiers(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    teams: &dyn TeamRoster,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    control: &ControlProjection<'_>,
+    actor_id: u64,
+    target_id: u64,
+    base: EntryBaseAction,
+    force_fire: bool,
+    suppress_mobile_entry: bool,
+    rules: &RuleSet,
+) -> Option<EntryClickAction> {
     let actor = entities.get(actor_id)?;
     let (target, target_status) = entities.get_with_status(target_id)?;
     let select = base == EntryBaseAction::Select;
     match actor.category() {
         EntityCategory::Unit => {
-            if base == EntryBaseAction::ForceFire {
+            if base == EntryBaseAction::Attack {
                 return None;
             }
             // RA2's arm (game.exe `0x00703E7B..0x00703EC5`) has no base-action
@@ -1589,78 +1651,7 @@ pub fn entry_click_action_with(
             .or(building)
         }
         EntityCategory::Infantry => {
-            let force_fire = base == EntryBaseAction::ForceFire;
-            let target_obj = interner.object_type(target.type_ref(), rules)?;
-            let mut action = None;
-            if !force_fire {
-                if rules.phobos()
-                    && target.category() == EntityCategory::Structure
-                    && target_obj.grinding
-                    && control.can_order(actor.owner())
-                {
-                    if target_status.is_warped_out() {
-                        action = Some(EntryClickAction::NoEnter);
-                    } else if alliances.is_allied(interner, actor.owner(), target.owner())
-                        && (target_obj.grinding_allow_allies || select)
-                    {
-                        action = Some(
-                            if crate::sim::building_entry::can_grind_techno(
-                                entities, interner, alliances, target_id, actor_id, rules,
-                            ) {
-                                EntryClickAction::Grind
-                            } else {
-                                EntryClickAction::NoEnter
-                            },
-                        );
-                    }
-                }
-                if action.is_none() {
-                    action = passenger_click_action(
-                        occupancy,
-                        entities,
-                        spawn_managers,
-                        interner,
-                        session,
-                        alliances,
-                        teams,
-                        houses,
-                        ares_tunnels,
-                        control,
-                        actor_id,
-                        target_id,
-                        rules,
-                    );
-                }
-                if action.is_none()
-                    && select
-                    && target.category() == EntityCategory::Structure
-                    && !target_status.is_warped_out()
-                    && (target_obj.grinding || (rules.ra2() && target_obj.cloning))
-                    && control.can_order(actor.owner())
-                    && !target_obj.is_1x1_with_undeploy()
-                {
-                    action = Some(if rules.phobos() && target_obj.grinding {
-                        if alliances.is_allied(interner, actor.owner(), target.owner())
-                            && crate::sim::building_entry::can_grind_techno(
-                                entities, interner, alliances, target_id, actor_id, rules,
-                            )
-                        {
-                            EntryClickAction::Grind
-                        } else {
-                            EntryClickAction::NoEnter
-                        }
-                    } else if actor.owner() == target.owner()
-                        && control
-                            .local_command_house()
-                            .is_some_and(|player| control.can_order_from(target.owner(), player))
-                    {
-                        EntryClickAction::Grind
-                    } else {
-                        EntryClickAction::NoEnter
-                    });
-                }
-            }
-            if let Some(service_action) = infantry_hospital_or_armory_action(
+            let service_action = infantry_hospital_or_armory_action(
                 occupancy,
                 entities,
                 interner,
@@ -1671,8 +1662,87 @@ pub fn entry_click_action_with(
                 target_id,
                 force_fire,
                 rules,
-            ) {
-                action = Some(service_action);
+            );
+            // Deployed Deployer infantry evaluates Hospital and Armory checks
+            // before the force-move block turns Move into NoMove, so full-HP
+            // Hospital and elite Armory still answer NoEnter under Alt while
+            // other entry rows fall through to NoMove.
+            if suppress_mobile_entry {
+                return service_action;
+            }
+            if service_action.is_some() {
+                return service_action;
+            }
+            if base == EntryBaseAction::Attack {
+                return None;
+            }
+            let target_obj = interner.object_type(target.type_ref(), rules)?;
+            let mut action = None;
+            if rules.phobos()
+                && target.category() == EntityCategory::Structure
+                && target_obj.grinding
+                && control.can_order(actor.owner())
+            {
+                if target_status.is_warped_out() {
+                    action = Some(EntryClickAction::NoEnter);
+                } else if alliances.is_allied(interner, actor.owner(), target.owner())
+                    && (target_obj.grinding_allow_allies || select)
+                {
+                    action = Some(
+                        if crate::sim::building_entry::can_grind_techno(
+                            entities, interner, alliances, target_id, actor_id, rules,
+                        ) {
+                            EntryClickAction::Grind
+                        } else {
+                            EntryClickAction::NoEnter
+                        },
+                    );
+                }
+            }
+            if action.is_none() {
+                action = passenger_click_action(
+                    occupancy,
+                    entities,
+                    spawn_managers,
+                    interner,
+                    session,
+                    alliances,
+                    teams,
+                    houses,
+                    ares_tunnels,
+                    control,
+                    actor_id,
+                    target_id,
+                    rules,
+                );
+            }
+            if action.is_none()
+                && select
+                && target.category() == EntityCategory::Structure
+                && !target_status.is_warped_out()
+                && (target_obj.grinding || (rules.ra2() && target_obj.cloning))
+                && control.can_order(actor.owner())
+                && !target_obj.is_1x1_with_undeploy()
+            {
+                action = Some(if rules.phobos() && target_obj.grinding {
+                    if alliances.is_allied(interner, actor.owner(), target.owner())
+                        && crate::sim::building_entry::can_grind_techno(
+                            entities, interner, alliances, target_id, actor_id, rules,
+                        )
+                    {
+                        EntryClickAction::Grind
+                    } else {
+                        EntryClickAction::NoEnter
+                    }
+                } else if actor.owner() == target.owner()
+                    && control
+                        .local_command_house()
+                        .is_some_and(|player| control.can_order_from(target.owner(), player))
+                {
+                    EntryClickAction::Grind
+                } else {
+                    EntryClickAction::NoEnter
+                });
             }
             action
         }

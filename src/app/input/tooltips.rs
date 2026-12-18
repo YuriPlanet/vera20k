@@ -1109,16 +1109,17 @@ pub(crate) fn build_tooltip_instances(
     Vec<SpriteInstance>,
     Vec<SpriteInstance>,
     Vec<SpriteInstance>,
+    Option<[u32; 2]>,
 ) {
     let Some(tip) = match_state.match_presentation.tooltips().active() else {
-        return (Vec::new(), Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new(), None);
     };
     let place = crate::app::presentation::field_parts::layout(match_state.match_presentation);
     if *screen != GameScreen::InGame
         || !place.shows_tooltip
         || !match_state.input.cursor_visibility().is_visible()
     {
-        return (Vec::new(), Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new(), None);
     }
     // gamemd draws the tip in the current sidebar text colour, so the same
     // side-dependent colour the cameo labels use — not a fixed yellow. Ares
@@ -1149,7 +1150,8 @@ pub(crate) fn build_tooltip_instances(
         tips.tactical_rect(),
         place.tooltip.hold.is_some(),
     );
-    draw_tooltip_with_metrics(
+    let mut sticky = tips.sticky_size();
+    let (fill, border, text) = draw_tooltip_with_metrics(
         &renderer.bit_font,
         &tip.text,
         [tip.x, tip.y],
@@ -1168,9 +1170,13 @@ pub(crate) fn build_tooltip_instances(
         renderer.bit_font.darken_texture().is_some(),
         place.tooltip,
         tip.anchor_rect,
-        |w, h| tips.record_sticky_size(w, h),
+        |w, h| {
+            sticky = [sticky[0].max(w), sticky[1].max(h)];
+            sticky
+        },
         hud,
-    )
+    );
+    (fill, border, text, Some(sticky))
 }
 
 /// Choose the wrapping and clamping pane for a tooltip: tactical viewport when
@@ -1209,7 +1215,7 @@ fn tooltip_surface_region(
 
 /// Geometry half of [`build_tooltip_instances`], split out so the box metrics
 /// and the UI-camera compensation are reachable from a unit test.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 pub(crate) fn draw_tooltip(
     font: &crate::render::bit_font::BitFont,
     text: &str,
@@ -1273,6 +1279,8 @@ fn draw_tooltip_with_metrics(
         placement_w = rewrap_w as f32;
         placement_h = rewrap_h as f32;
     }
+    let current_w = layout.width as f32 + TIP_BOX_PAD[0];
+    let current_h = layout.height as f32 + TIP_BOX_PAD[1];
     let box_w = layout.width as f32 + TIP_DRAW_PAD[0];
     let box_h = layout.height as f32 + TIP_DRAW_PAD[1];
     let [bx, by] = if let Some([x, y]) = place.fixed_in(region, [box_w, box_h]) {
@@ -1286,14 +1294,14 @@ fn draw_tooltip_with_metrics(
         let ax = if (owner.x as f32) < mid_x {
             (owner.x + owner.w - 5) as f32
         } else {
-            owner.x as f32 - placement_w + 5.0
+            owner.x as f32 - current_w + 5.0
         }
         .max(region[0])
         .min(region[0] + (region[2] - box_w).max(0.0));
         let ay = if (owner.y as f32) < mid_y {
             (owner.y + owner.h - 5) as f32
         } else {
-            owner.y as f32 - placement_h + 5.0
+            owner.y as f32 - current_h + 5.0
         }
         .max(region[1])
         .min(region[1] + (region[3] - box_h).max(0.0));
@@ -1981,5 +1989,89 @@ mod tests {
         hidden.apply_input_lock(true, false);
         assert!(!hidden.is_visible());
         assert_eq!(dynamic_tip_text(hidden, || "Repair".to_owned()), "");
+    }
+
+    #[test]
+    fn cameo_corner_anchoring_uses_current_size_and_phobos_sw_bar_precedes_tactical_tip() {
+        use crate::ui::field_layout::TooltipPlace;
+
+        let font = crate::render::bit_font::tests::make_test_font(&[], 8);
+        let region = [632.0, 0.0, 168.0, 600.0];
+        let mut hud = TextHud::default();
+        let text = "Tank";
+        let (layout, _) = size_tip_box(&font, text, region[2] as u32);
+        let current_w = layout.width as f32 + TIP_BOX_PAD[0];
+        let current_h = layout.height as f32 + TIP_BOX_PAD[1];
+
+        // Basic draw_tooltip smoke check (keeps helper exercised in tests).
+        let (basic_fill, _, _) = draw_tooltip(
+            &font,
+            text,
+            [700, 100],
+            region,
+            [1.0, 1.0, 1.0],
+            [0.0, 0.0],
+            true,
+            TooltipPlace::ORIGINAL,
+            &mut hud,
+        );
+        assert_eq!(basic_fill.len(), 1);
+
+        // Right/bottom quadrant cameo anchor uses current wrapped width/height
+        // (owner - current + 5), not an inflated sticky high-water size.
+        let owner_rb = TipRect::new(740, 400, 60, 48);
+        let (rb_fill, _, _) = draw_tooltip_with_metrics(
+            &font,
+            text,
+            [760, 420],
+            region,
+            [1.0, 1.0, 1.0],
+            [0.0, 0.0],
+            true,
+            TooltipPlace::ORIGINAL,
+            Some(owner_rb),
+            |_w, _h| [150, 80],
+            &mut hud,
+        );
+        assert_eq!(rb_fill[0].position[0], owner_rb.x as f32 - current_w + 5.0);
+        assert_eq!(rb_fill[0].position[1], owner_rb.y as f32 - current_h + 5.0);
+
+        // Left/top quadrant cameo anchor snaps to owner.x + owner.w - 5, owner.y + owner.h - 5.
+        let owner_lt = TipRect::new(640, 100, 60, 48);
+        let (lt_fill, _, _) = draw_tooltip_with_metrics(
+            &font,
+            text,
+            [660, 120],
+            region,
+            [1.0, 1.0, 1.0],
+            [0.0, 0.0],
+            true,
+            TooltipPlace::ORIGINAL,
+            Some(owner_lt),
+            |w, h| [w, h],
+            &mut hud,
+        );
+        assert_eq!(lt_fill[0].position[0], (owner_lt.x + owner_lt.w - 5) as f32);
+        assert_eq!(lt_fill[0].position[1], (owner_lt.y + owner_lt.h - 5) as f32);
+
+        // Phobos SW sidebar slot registered ahead of ID_TACTICAL_TIP wins over battlefield tip.
+        let mut tips = TooltipService::new();
+        tips.sync_regions(&[
+            TipRegion::new(
+                SW_SIDEBAR_TIP_ID_BASE,
+                TipRect::new(10, 100, 60, 48),
+                "Iron Curtain".to_owned(),
+            ),
+            TipRegion::new(
+                ID_TACTICAL_TIP,
+                TipRect::new(0, 0, 632, 600),
+                "Battlefield Tank".to_owned(),
+            ),
+        ]);
+        tips.on_mouse_move(25, 115, 0);
+        tips.poll(crate::ui::tooltips::TOOLTIP_DELAY_MS);
+        let active = tips.active().expect("Phobos SW sidebar tip must win");
+        assert_eq!(active.id, SW_SIDEBAR_TIP_ID_BASE);
+        assert_eq!(active.text, "Iron Curtain");
     }
 }

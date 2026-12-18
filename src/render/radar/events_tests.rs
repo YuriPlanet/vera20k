@@ -295,3 +295,73 @@ fn attack_radar_event_draws_magenta_ping_pong_gradient_edges() {
         "ping-pong gradient must vary intensity along diamond edges, got {shades:?}"
     );
 }
+
+#[test]
+fn ping_pong_gradient_line_normalizes_left_to_right_and_clips_cleanly() {
+    let mut rtl_pixels = Vec::new();
+    let mut step_rtl = 0.25_f32;
+    let mut pos_rtl = 0.0_f32;
+    draw_ping_pong_gradient_line(
+        (20, 20),
+        0,
+        0,
+        20,
+        20,
+        (10, 5),
+        (4, 5),
+        [255, 0, 255, 255],
+        [128, 0, 128, 255],
+        &mut step_rtl,
+        &mut pos_rtl,
+        &mut |px, rgba| rtl_pixels.push((px, rgba)),
+    );
+
+    let mut ltr_pixels = Vec::new();
+    let mut step_ltr = 0.25_f32;
+    let mut pos_ltr = 0.0_f32;
+    draw_ping_pong_gradient_line(
+        (20, 20),
+        0,
+        0,
+        20,
+        20,
+        (4, 5),
+        (10, 5),
+        [255, 0, 255, 255],
+        [128, 0, 128, 255],
+        &mut step_ltr,
+        &mut pos_ltr,
+        &mut |px, rgba| ltr_pixels.push((px, rgba)),
+    );
+    assert_eq!(
+        rtl_pixels, ltr_pixels,
+        "segments with start.x > end.x must normalize left-to-right before stepping gradient"
+    );
+    assert_eq!(
+        rtl_pixels.len(),
+        7,
+        "both endpoints of an unclipped segment must be drawn"
+    );
+
+    // Partially clipped segment plots only inside [2..=6] and advances gradient across visible pixels.
+    let mut clipped = Vec::new();
+    let mut step_clip = 0.25_f32;
+    let mut pos_clip = 0.0_f32;
+    draw_ping_pong_gradient_line(
+        (20, 20),
+        2,
+        2,
+        5,
+        5,
+        (0, 4),
+        (10, 4),
+        [255, 0, 255, 255],
+        [128, 0, 128, 255],
+        &mut step_clip,
+        &mut pos_clip,
+        &mut |px, rgba| clipped.push((px, rgba)),
+    );
+    let xs: Vec<u32> = clipped.iter().map(|((x, _), _)| *x).collect();
+    assert_eq!(xs, vec![2, 3, 4, 5, 6]);
+    assert_ne!(clipped[0].1, clipped[4].1);
+}

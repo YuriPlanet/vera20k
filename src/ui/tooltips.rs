@@ -103,7 +103,7 @@ pub struct TooltipService {
     tactical_rect: Option<TipRect>,
     /// High-water `[width, height]` retained across refreshes of the same
     /// visible tooltip and cleared whenever the tooltip hides or changes.
-    sticky_size: std::cell::Cell<[u32; 2]>,
+    sticky_size: [u32; 2],
 }
 
 impl TooltipService {
@@ -131,7 +131,7 @@ impl TooltipService {
     pub fn unregister(&mut self, id: u32) -> bool {
         if self.active.as_ref().is_some_and(|a| a.id == id) {
             self.active = None;
-            self.sticky_size.set([0, 0]);
+            self.sticky_size = [0, 0];
         }
         let before = self.regions.len();
         self.regions.retain(|r| r.id != id);
@@ -149,7 +149,7 @@ impl TooltipService {
                 active.anchor_rect = region.corner_anchored.then_some(region.rect);
             } else {
                 self.active = None;
-                self.sticky_size.set([0, 0]);
+                self.sticky_size = [0, 0];
             }
         }
         self.regions.clear();
@@ -164,12 +164,16 @@ impl TooltipService {
         self.tactical_rect
     }
 
+    pub fn sticky_size(&self) -> [u32; 2] {
+        self.sticky_size
+    }
+
     /// Record the measured `[width, height]` for the active tooltip and return
     /// the sticky high-water `[width, height]` until the tooltip hides/resets.
-    pub fn record_sticky_size(&self, width: u32, height: u32) -> [u32; 2] {
-        let [prev_w, prev_h] = self.sticky_size.get();
+    pub fn record_sticky_size(&mut self, width: u32, height: u32) -> [u32; 2] {
+        let [prev_w, prev_h] = self.sticky_size;
         let next = [prev_w.max(width), prev_h.max(height)];
-        self.sticky_size.set(next);
+        self.sticky_size = next;
         next
     }
 
@@ -188,7 +192,7 @@ impl TooltipService {
             return;
         }
         self.active = None;
-        self.sticky_size.set([0, 0]);
+        self.sticky_size = [0, 0];
         self.timer_deadline_ms = Some(now_ms + self.delay_ms());
     }
 
@@ -210,7 +214,7 @@ impl TooltipService {
         self.timer_deadline_ms = None;
         if self.active.is_some() {
             self.active = None;
-            self.sticky_size.set([0, 0]);
+            self.sticky_size = [0, 0];
         }
     }
 
@@ -232,7 +236,7 @@ impl TooltipService {
         self.timer_deadline_ms = None;
         if self.active.is_some() {
             self.active = None;
-            self.sticky_size.set([0, 0]);
+            self.sticky_size = [0, 0];
             return;
         }
         self.show_current_region(now_ms);
@@ -241,7 +245,7 @@ impl TooltipService {
     /// Shared immediate/delayed hit-test and show.
     fn show_current_region(&mut self, now_ms: u64) {
         self.active = None;
-        self.sticky_size.set([0, 0]);
+        self.sticky_size = [0, 0];
         let hit = self
             .regions
             .iter()
@@ -307,7 +311,7 @@ impl TooltipService {
         if !enabled {
             self.timer_deadline_ms = None;
             self.active = None;
-            self.sticky_size.set([0, 0]);
+            self.sticky_size = [0, 0];
         }
     }
 }

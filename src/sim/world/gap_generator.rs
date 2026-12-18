@@ -960,33 +960,44 @@ pub(super) fn reapply_building_gap_after_owner_change(
 
 /// Immediately activates a `GapGenerator=yes` shroud gap when a building
 /// opens onto the map while operational.
-impl Simulation {
-    pub(crate) fn create_building_gap_on_grand_opening(&mut self, id: u64, rules: &RuleSet) {
-        let Some((true, radius)) = gap_operational_state(
-            &self.substrate.entities,
-            &self.interner,
-            &self.power_states,
-            self.session.binary_frame(),
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_building_gap_on_grand_opening(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    session: &ScenarioSession,
+    houses: &Houses,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    reveal_viewers: &RevealViewers,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some((true, radius)) = gap_operational_state(
+        &substrate.entities,
+        interner,
+        power_states,
+        session.binary_frame(),
+        id,
+        rules,
+    ) else {
+        return;
+    };
+    let viewers = gap_viewers(session, fog, houses, reveal_viewers);
+    for viewer in viewers {
+        Simulation::set_building_gap_for_viewer(
+            interner,
+            fog,
+            alliances,
+            substrate,
+            houses,
+            resolved_terrain,
             id,
-            rules,
-        ) else {
-            return;
-        };
-        let viewers = gap_viewers(&self.session, &self.fog, &self.houses, &self.reveal_viewers);
-        for viewer in viewers {
-            Self::set_building_gap_for_viewer(
-                &self.interner,
-                &mut self.fog,
-                &self.house_alliances,
-                &mut self.substrate,
-                &self.houses,
-                &self.map.resolved_terrain,
-                id,
-                viewer,
-                true,
-                radius,
-            );
-        }
+            viewer,
+            true,
+            radius,
+        );
     }
 }
 

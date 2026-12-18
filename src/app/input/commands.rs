@@ -293,19 +293,13 @@ pub fn super_weapon_pointer_target_at_cursor_is_valid(
     )
 }
 
-// RESIDUAL (no retail map starts with a building owned by a PlayerControl
-// house other than the player's): DetermineAction's repair
-// (`0x006927EE`) and sell (`0x006929E5`) tests ask `HouseClass::IsHumanPlayer @
-// 0x0050B6F0`, which in a campaign also passes for a PlayerControl house; VERA
-// takes only the local player's own buildings.
 fn own_building_id(sim_runtime: &SimHost, stable_id: u64) -> Option<u64> {
     let sim = sim_runtime.runtime().map(|rt| &rt.simulation)?;
     let control = sim.control_projection();
-    let owner = control.local_command_house()?;
+    let _owner = control.local_command_house()?;
     let entity = sim.entities().get(stable_id)?;
-    (entity.category() == EntityCategory::Structure
-        && control.can_manage_from(entity.owner(), owner))
-    .then_some(stable_id)
+    (entity.category() == EntityCategory::Structure && control.can_manage(entity.owner()))
+        .then_some(stable_id)
 }
 
 /// The local player's own building under the given world point when the
@@ -398,9 +392,9 @@ fn own_sellable_unit_id(
     let rules = rules.filter(|rules| rules.ares())?;
     let sim = &sim_runtime.runtime()?.simulation;
     let control = sim.control_projection();
-    let owner = control.local_command_house()?;
+    let _owner = control.local_command_house()?;
     let entity = sim.entities().get(stable_id)?;
-    (control.can_manage_from(entity.owner(), owner)
+    (control.can_manage(entity.owner())
         && crate::sim::production::foot_can_be_sold(
             sim.entities(),
             sim.interner(),
@@ -2244,6 +2238,74 @@ mod tests {
             Some(silo),
             "rejected click must leave the armed superweapon provider intact"
         );
+    }
+
+    #[test]
+    fn campaign_player_control_ally_admits_sell_and_repair_while_skirmish_and_lockstep_reject() {
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::runtime::SimRuntime;
+        use crate::sim::scenario_session::ScenarioGameMode;
+
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=British\n\
+             [BuildingTypes]\n0=POWR\n\
+             [POWR]\nStrength=500\nCost=800\nPower=100\nFirestormWall=yes\nClickRepairable=yes\n",
+        ))
+        .unwrap();
+
+        for (mode, expected) in [
+            (ScenarioGameMode::Campaign, true),
+            (ScenarioGameMode::Skirmish, false),
+            (ScenarioGameMode::Wol, false),
+        ] {
+            let mut sim = Simulation::with_seed(17);
+            sim.intern_rule_type_ids(&rules);
+            sim.resolve_type_handles(&rules);
+            crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+            sim.session_mut_for_test().set_game_mode(mode);
+            let player = sim.intern("Americans");
+            let ally = sim.intern("British");
+            sim.houses_mut_for_test()
+                .register(HouseState::new(player, 0, None, true, 5000, 10));
+            let mut ally_house = HouseState::new(ally, 1, None, false, 5000, 10);
+            ally_house.set_player_control_for_test(true);
+            sim.houses_mut_for_test().register(ally_house);
+            sim.session_mut_for_test()
+                .set_current_house_for_test(Some(player));
+
+            let bldg = sim.spawn_object("POWR", "British", 10, 10, 0, &rules).unwrap();
+            sim.entities_mut_for_test()
+                .health_mut_for_test(bldg)
+                .unwrap()
+                .set_for_test(250);
+
+            let mut runtime = SimRuntime::from_simulation(sim);
+            runtime.resources_mut().rules = rules.clone();
+            let mut host = super::SimHost::without_drivers_for_test();
+            host.install(Some(runtime));
+
+            assert_eq!(
+                super::own_repairable_building_id(&host, Some(&rules), bldg).is_some(),
+                expected,
+                "repair cursor admission mismatch for mode={mode:?}"
+            );
+            assert_eq!(
+                super::own_sellable_building_id(&host, Some(&rules), bldg).is_some(),
+                expected,
+                "sell cursor admission mismatch for mode={mode:?}"
+            );
+
+            let mut runtime = host.take_runtime().unwrap();
+            assert_eq!(
+                runtime.simulation.apply_command(
+                    "Americans",
+                    &Command::SellBuilding { entity_id: bldg },
+                    Some(&rules),
+                ),
+                expected,
+                "SellBuilding execution admission mismatch for mode={mode:?}"
+            );
+        }
     }
 }
 
