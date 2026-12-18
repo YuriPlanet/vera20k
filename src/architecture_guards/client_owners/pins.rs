@@ -47,7 +47,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/shell_wol_driver/live_service/requests.rs", 5),
     ("app/shell_wol_driver/live_service/responses.rs", 1),
     ("app/shell_wol_driver/mod.rs", 1),
-    ("app/shell_wol_driver/test_service.rs", 11),
+    ("app/shell_wol_driver/test_service.rs", 2),
     ("app/spawn_launch.rs", 8),
     ("app/telemetry_capture.rs", 3),
     ("web.rs", 1),
