@@ -81,6 +81,7 @@ pub mod sim {
     pub mod crew_survival_state;
     pub mod debug_event_log_state;
     pub mod deploy_state;
+    pub mod find_nearby_cell;
     pub mod flashing_state;
     pub mod game_entity_state;
     pub mod gate_runtime_state;
@@ -92,6 +93,7 @@ pub mod sim {
     pub mod limpet_state;
     pub mod locomotor_lift_state;
     pub mod mcv_deploy_state;
+    pub mod native_identity_state;
     pub mod occupancy;
     pub mod occupancy_buckets;
     pub mod occupancy_state;
@@ -105,6 +107,7 @@ pub mod sim {
     pub mod sensor_lifecycle_state;
     pub mod shield_state;
     pub mod slave_manager_state;
+    pub mod smudge_grid;
     pub mod spawn_manager_state;
     pub mod spy_infiltration_state;
     pub mod temporal_state;
@@ -379,6 +382,7 @@ pub mod sim {
         pub mod selection_voice_state;
         pub mod sinking_state;
         pub mod sound_target;
+        pub mod substrate_state;
         pub mod turret_rotate_state;
         pub mod unit_post_state;
         pub mod world_orders_state;

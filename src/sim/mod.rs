@@ -185,7 +185,10 @@ pub mod cell_kernel;
 pub mod cell_rect;
 #[cfg(all(test, tests_sim_c_g))]
 mod cell_rect_world_tests;
+#[path = "find_nearby_cell_world.rs"]
 pub mod find_nearby_cell;
+#[cfg(all(test, tests_sim_c_g))]
+mod find_nearby_cell_world_tests;
 #[path = "occupancy_world.rs"]
 pub mod occupancy;
 #[cfg(all(test, tests_sim_h_o))]
@@ -199,7 +202,7 @@ pub mod cell_neighbors;
 pub(crate) mod overlay_mark_host; // the live Simulation's host of OverlayClass::Mark
 
 // --- Mutable per-cell smudge state (craters, scorches, pre-placed map decals) ---
-pub mod smudge_grid;
+pub use vera20k_sim_world::sim::smudge_grid;
 
 // --- Per-cell radiation field (sites, spread/decay; damage applied by combat) ---
 pub use vera20k_sim_radiation::sim::radiation;
