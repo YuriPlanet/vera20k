@@ -1384,7 +1384,8 @@ impl Walk {
             let Some(&index) = self.by_owner.get(&entity.owner()) else {
                 continue;
             };
-            if entity.lifecycle.in_limbo() || entity.health.current() <= 0 {
+            let id = entity.stable_id();
+            if sim.entities().in_limbo(id) || !sim.entities().is_alive(id) {
                 continue;
             }
             let category = entity.category();

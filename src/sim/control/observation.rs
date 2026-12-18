@@ -38,6 +38,7 @@
 //! decision built on it stays deterministic.
 
 use crate::map::entities::EntityCategory;
+use crate::sim::game_entity::GameEntityRuntime;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -1283,7 +1284,7 @@ impl<'a> Observation<'a> {
     /// never needs to look through the observation boundary.
     pub fn has_parasite(&self, entity_id: u64) -> bool {
         self.sim.entities().get(entity_id).is_some_and(|entity| {
-            entity.parasite.eater().is_some()
+            entity.parasite().eater().is_some()
         })
     }
 
@@ -1953,7 +1954,7 @@ impl<'a> Observation<'a> {
     pub(crate) fn own_repair_quote(&self, rules: &RuleSet, id: u64) -> Option<(bool, i32)> {
         let e = self.sim.entities().get(id)?;
         if e.owner() != self.house || !self.sim.entities().is_alive(e.stable_id())
-            || GameEntity::constructing_or_selling(self.em(e)) { return None; }
+            || self.em(e).is_constructing_or_selling() { return None; }
         let ty = self.object_type(rules, e.type_ref())?;
         if ty.category != ObjectCategory::Building || !ty.repairable { return None; }
         let step = rules.general.repair_step;
@@ -2202,7 +2203,7 @@ impl<'a> Observation<'a> {
         self.is_hostile(target)
             && self.is_cell_visible(entity.position.rx(), entity.position.ry())
             && crate::sim::superweapon::invulnerability::is_invulnerable(
-                entity.invulnerability.as_ref(), self.sim.session().binary_frame() as u32,
+                entity.invulnerability(), self.sim.session().binary_frame() as u32,
             )
     }
 
@@ -3870,7 +3871,7 @@ impl<'a> Observation<'a> {
                     e, self.sim.entities().status(e.stable_id()).unwrap_or_default(),
                     self.sim.resolved_terrain(),Some((rules,self.sim.interner()))),
                 invulnerable:crate::sim::superweapon::invulnerability::is_invulnerable(
-                    e.invulnerability.as_ref(),self.sim.session().binary_frame()),
+                    e.invulnerability(),self.sim.session().binary_frame()),
                 orderable:self.sim.order_actor_admits(id)&&e.seldom.slave.owner().is_none(),
             })
         }).collect()
@@ -3917,7 +3918,7 @@ impl<'a> Observation<'a> {
     pub(crate) fn own_invulnerability_left(&self,id:u64)->u64 {
         self.sim.entities().get(id).filter(|e|e.owner()==self.house
             && crate::sim::superweapon::invulnerability::is_invulnerable(
-                e.invulnerability.as_ref(),self.sim.session().binary_frame()))
+                e.invulnerability(),self.sim.session().binary_frame()))
             .map_or(0,|e|crate::sim::superweapon::invulnerability::ares_curtain_time_left(
                 e,self.sim.session().binary_frame()).max(0) as u64)
     }
@@ -3937,7 +3938,7 @@ impl<'a> Observation<'a> {
         if e.category()!=EntityCategory::Unit || ty.organic || ty.naval
             || ty.jumpjet || ty.balloon_hover
             || crate::sim::superweapon::invulnerability::is_invulnerable(
-                e.invulnerability.as_ref(),self.sim.session().binary_frame())
+                e.invulnerability(),self.sim.session().binary_frame())
             || self.sim.unit_in_contact_war_factory(id,rules)
             || self.passengers(id)>0
             || self.inside_transport(id).is_some()
@@ -4090,7 +4091,7 @@ impl<'a> Observation<'a> {
     /// grid. The id is meaningful to the rules, so the caller that wants a
     /// meaning reads it through the overlay registry (`Tiberium=`) rather than
     /// comparing a number here.
-    pub fn overlay_id_at(&self, rx: u16, ry: u16) -> Option<u8> {
+    pub fn overlay_id_at(&self, rx: u16, ry: u16) -> Option<u16> {
         self.sim
             .overlay_grid()
             .and_then(|grid| grid.cell(rx, ry).overlay_id)

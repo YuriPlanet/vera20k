@@ -847,6 +847,7 @@ fn main() -> Result<(), String> {
                 every_frame_network: false,
                 quick_coop_starts: false,
                 personal_rules: Default::default(),
+                phobos_setting: None,
                 campaign_carry_over: None,
             },
         )

@@ -1499,6 +1499,7 @@ impl Simulation {
         entry_click_action(
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.substrate.spawn_managers,
             &self.interner,
             &self.session,
             &self.house_alliances,

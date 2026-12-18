@@ -75,6 +75,7 @@ impl Simulation {
                 mapgen_rng: self.mapgen_rng.clone(),
                 native_unique_ids: self.native_unique_ids.clone(),
                 authored_tiberium_value_total: self.authored_tiberium_value_total,
+                initial_map_intel: None,
                 post_load_particle_system_constructed: self
                     .post_load_particle_system_constructed
                     .clone(),
