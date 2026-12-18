@@ -2573,9 +2573,9 @@ mod tests {
         use LauncherTrackbarId::{WheelZoomSmoothness, WheelZoomStep};
 
         let mut dialog = state();
-        assert_eq!(dialog.wheel_zoom_step(), 3);
+        assert_eq!(dialog.wheel_zoom_step(), 4);
         assert_eq!(dialog.wheel_zoom_smoothness(), 6);
-        assert_eq!(dialog.slider_step(WheelZoomStep), "3%");
+        assert_eq!(dialog.slider_step(WheelZoomStep), "4%");
         assert_eq!(dialog.slider_step(WheelZoomSmoothness), "6");
 
         dialog.set_trackbar_position(WheelZoomStep, 9);

@@ -198,7 +198,7 @@ pub struct RetailOptionsProfile {
     /// default; this is a local camera preference.
     mouse_wheel_zoom: bool,
     /// `[VERA] WheelZoomStep=`: per-notch wheel zoom percentage (`1..=20`,
-    /// default `3`). Personal camera feel preference; live in-match.
+    /// default `4`). Personal camera feel preference; live in-match.
     wheel_zoom_step: u8,
     /// `[VERA] WheelZoomSmoothness=`: wheel zoom spring smoothness (`0..=10`,
     /// `0` = instant, default `6`). Personal camera feel preference; live in-match.

@@ -1052,7 +1052,7 @@ pub const PLACEMENT_OFFSET_LIMIT: i32 = 64;
 /// Per-notch mouse-wheel zoom step in percent (`[VERA] WheelZoomStep=`,
 /// 1..=20%, default 3%).
 pub const WHEEL_ZOOM_STEP_MIN: u8 = 1;
-pub const WHEEL_ZOOM_STEP_DEFAULT: u8 = 3;
+pub const WHEEL_ZOOM_STEP_DEFAULT: u8 = 4;
 pub const WHEEL_ZOOM_STEP_MAX: u8 = 20;
 
 /// Clamp a `[VERA] WheelZoomStep=` integer into the supported percentage range.

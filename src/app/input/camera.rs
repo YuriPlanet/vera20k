@@ -494,18 +494,18 @@ fn wheel_zoom_step_factor(step_percent: u8) -> f32 {
 }
 
 /// Critically damped spring frequencies (rad/s) for `[VERA] WheelZoomSmoothness=`
-/// levels `1..=10` (`0` is instant / no spring; `6` is the default `12.0` rad/s).
+/// levels `1..=10` (`0` is instant / no spring; `6` is the default `17.0` rad/s).
 const WHEEL_ZOOM_SMOOTHNESS_OMEGA: [f64; 10] = [
-    40.0, // 1: ~97 ms to 90%
-    28.0, // 2: ~139 ms to 90%
-    22.0, // 3: ~177 ms to 90%
-    18.0, // 4: ~216 ms to 90%
-    14.5, // 5: ~268 ms to 90%
-    12.0, // 6: ~324 ms to 90% (default)
-    10.0, // 7: ~389 ms to 90%
-    8.5,  // 8: ~458 ms to 90%
-    7.0,  // 9: ~556 ms to 90%
-    6.0,  // 10: ~648 ms to 90%
+    56.0, // 1: ~69 ms to 90%
+    40.0, // 2: ~97 ms to 90%
+    31.0, // 3: ~125 ms to 90%
+    25.0, // 4: ~156 ms to 90%
+    20.5, // 5: ~190 ms to 90%
+    17.0, // 6: ~229 ms to 90% (default)
+    14.0, // 7: ~278 ms to 90%
+    12.0, // 8: ~324 ms to 90%
+    10.0, // 9: ~389 ms to 90%
+    8.5,  // 10: ~458 ms to 90%
 ];
 
 fn wheel_zoom_omega(smoothness: u8) -> Option<f64> {
@@ -2190,7 +2190,7 @@ impl ZoomMotion {
         }
         // Exact solution of a critically damped spring in log scale. From
         // rest (1 + w*t) * exp(-w*t) leaves 10% of the gap after ~3.89 / w s
-        // (~325 ms at default smoothness 6, w = 12.0).
+        // (~229 ms at default smoothness 6, w = 17.0).
         let target = f64::from(self.target);
         let error = (self.level / target).ln();
         let slope = self.velocity + omega * error;
@@ -2208,7 +2208,7 @@ impl ZoomMotion {
 }
 
 /// VERA wheel zoom, live match and replay alike: each notch multiplies the
-/// zoom target by `1 + WheelZoomStep / 100` (default 3% per notch, configurable
+/// zoom target by `1 + WheelZoomStep / 100` (default 4% per notch, configurable
 /// `1..=20%`), a wheel-up notch (`lines > 0`) zooming in. Trackpad and browser
 /// pixel deltas arrive as fractional notches normalized by the window scale
 /// factor (`handler.rs`), so they zoom by the same factor per notch.
@@ -4214,11 +4214,11 @@ fn wheel_zoom_is_continuous_anchors_in_on_cursor_out_on_centre_and_clamps() {
     let mut input = MatchInputState::new(Default::default());
     input.set_camera_position(300.0, 200.0);
     input.set_cursor_position(640.0, 100.0);
-    // Default 3% per notch; half a notch (a trackpad) moves by 1.03^0.5, not
+    // Default 4% per notch; half a notch (a trackpad) moves by 1.04^0.5, not
     // to a discrete tier.
     wheel_event(&mut input, 1.0);
     assert!((input.zoom_target() - step).abs() < 1e-6);
-    assert!((1.029..=1.031).contains(&input.zoom_target()));
+    assert!((1.039..=1.041).contains(&input.zoom_target()));
     wheel_event(&mut input, 9.0);
     assert!((input.zoom_target() - step.powi(10)).abs() < 1e-5);
     assert_eq!(input.zoom_level(), 1.0, "the ease is animate_zoom's");

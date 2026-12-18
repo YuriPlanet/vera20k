@@ -349,8 +349,8 @@ fn wheel_progress_depends_on_elapsed_time_and_keeps_the_active_anchor_fixed() {
             wheel_event(&mut input, lines);
             let target = input.zoom_target();
             let mut elapsed = 0.0_f64;
-            while elapsed < 0.325 {
-                let dt = (1.0 / f64::from(hz)).min(0.325 - elapsed);
+            while elapsed < 0.229 {
+                let dt = (1.0 / f64::from(hz)).min(0.229 - elapsed);
                 let before = input.zoom_level();
                 advance_zoom(&mut input, MIN_ZOOM, dt);
                 let zoom = input.zoom_level();
@@ -427,7 +427,7 @@ fn wheel_events_between_draws_only_move_for_their_own_elapsed_time() {
         };
         let batched = run(false);
         assert_eq!(batched, run(true));
-        assert!((1.001..1.003).contains(&batched.0));
+        assert!((1.002..1.006).contains(&batched.0));
     }
 }
 
@@ -522,7 +522,7 @@ fn direct_zoom_and_tighter_limits_stop_the_spring_without_a_bounce() {
         advance_zoom(view, MIN_ZOOM, seconds);
     }
     assert_eq!(input.zoom_level(), fresh.zoom_level());
-    assert!((1.0003..1.0008).contains(&input.zoom_level()));
+    assert!((1.0010..1.0015).contains(&input.zoom_level()));
 }
 
 #[test]
