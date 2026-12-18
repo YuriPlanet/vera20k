@@ -179,6 +179,12 @@ impl PlayProfiles {
     pub fn is_open(&self) -> bool {
         self.open
     }
+
+    /// The editor has a permanent search field, so the IME can be attached
+    /// whenever the Play Profiles page is open on Android.
+    pub fn shows_edit_box(&self) -> bool {
+        self.open
+    }
     pub fn return_to(&self) -> PlayProfilesReturn {
         self.return_to
     }
