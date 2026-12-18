@@ -14,6 +14,7 @@ use crate::app::shell_network_setup::{
 };
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::app::{App, AppState};
+use super::wol::WolCall;
 use crate::skirmish_launch::SkirmishHumanSlot;
 use crate::ui::multiplayer_setup::{SetupAction, SetupDialog, SetupFlavor};
 use crate::util::time::Instant;
@@ -37,7 +38,7 @@ fn flush_sounds(state: &mut AppState, sounds: UiSounds) {
 /// LAN BB, or the WOL lobby 0x113 with its channel list re-requested.
 pub(crate) fn open_service_lobby(state: &mut AppState, dialog: SetupDialog) {
     if dialog.wol() {
-        super::wol::open_lobby(state, false);
+        super::wol::route(state, WolCall::OpenLobby { postmatch: false });
     } else {
         super::lan::open_lan_lobby(state);
     }
@@ -160,7 +161,7 @@ pub(crate) fn return_after_match(state: &mut AppState) {
         session_mode,
     );
     if dialog.wol() {
-        super::wol::reenter_after_match(state);
+        super::wol::route(state, WolCall::ReenterAfterMatch);
     } else {
         if let Some(report) = crate::app::lan_service::restart_lobby_visit(
             &state.match_state.sim_runtime,
@@ -339,7 +340,7 @@ pub(crate) fn commit_start(state: &mut AppState, agreed_seed: u32) {
         if state.external_launch.is_external() {
             App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"));
         } else if shell_network_setup::quick_match(state.frontend.network_setup_protocol.as_ref()) {
-            super::wol::start_aborted(state);
+            super::wol::route(state, WolCall::StartAborted);
         } else {
             commit_back(state);
         }
@@ -475,7 +476,7 @@ fn apply_service_outcome(
             Ok(())
         }
         SetupServiceOutcome::WolStartAborted => {
-            super::wol::start_aborted(state);
+            super::wol::route(state, WolCall::StartAborted);
             Ok(())
         }
     }
@@ -728,7 +729,7 @@ pub(crate) fn route(state: &mut AppState, input: SetupInput<'_>) -> SetupReply {
             );
             flush_sounds(state, sounds);
             if abort {
-                super::wol::start_aborted(state);
+                super::wol::route(state, WolCall::StartAborted);
             }
             return reply;
         }
