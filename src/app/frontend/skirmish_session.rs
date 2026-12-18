@@ -1667,14 +1667,30 @@ impl MultiplayerShellRuntime {
         &mut self,
         session: crate::skirmish_launch::SessionOptions,
     ) {
+        self.sync_skirmish_session_options_with_short_game(session, None);
+    }
+
+    /// Variant of [`Self::sync_skirmish_session_options`] that also applies an
+    /// explicit `ShortGame` override (such as restoring prior `ShortGame` when
+    /// switching back from a `Bases=false` profile).
+    pub fn sync_skirmish_session_options_with_short_game(
+        &mut self,
+        session: crate::skirmish_launch::SessionOptions,
+        short_game: Option<bool>,
+    ) {
+        let effective_short_game = if !session.bases {
+            Some(false)
+        } else {
+            short_game
+        };
         self.snapshot.session = Some(session);
-        if !session.bases {
-            self.snapshot.short_game = false;
+        if let Some(short_game) = effective_short_game {
+            self.snapshot.short_game = short_game;
         }
         if let Some(last) = self.last_setup.as_mut() {
             last.setup.session = session;
-            if !session.bases {
-                last.setup.short_game = false;
+            if let Some(short_game) = effective_short_game {
+                last.setup.short_game = short_game;
             }
             let updated = last.clone();
             self.update_setups_file(|file| saved_setups::write_last_setup(file, &updated));
@@ -1691,16 +1707,17 @@ impl MultiplayerShellRuntime {
         if overrides.is_empty() {
             return;
         }
+        let short_game = overrides.short_game_override();
         if let Some(session) = self.snapshot.session.as_mut() {
             overrides.apply_to(session);
-            if overrides.clears_short_game() {
-                self.snapshot.short_game = false;
+            if let Some(short_game) = short_game {
+                self.snapshot.short_game = short_game;
             }
         }
         if let Some(last) = self.last_setup.as_mut() {
             overrides.apply_to(&mut last.setup.session);
-            if overrides.clears_short_game() {
-                last.setup.short_game = false;
+            if let Some(short_game) = short_game {
+                last.setup.short_game = short_game;
             }
             let updated = last.clone();
             self.update_setups_file(|file| saved_setups::write_last_setup(file, &updated));

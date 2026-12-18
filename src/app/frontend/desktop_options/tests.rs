@@ -328,3 +328,96 @@ fn copilot_and_automation_rows_are_hidden_and_ini_values_survive_edits() {
     assert!(saved.automation_allowed());
     assert_eq!(saved.copilot(), "autoplay_copilot.wasm");
 }
+
+#[test]
+fn rejected_profile_changed_write_leaves_play_profiles_and_baseline_untouched() {
+    use crate::app::persistence::play_profiles::prepare_external_options_edits_for_active_profile;
+    use crate::util::play_profiles::{
+        CLASSIC_YR_PROFILE_ID, PlayProfile, ProfileBaseline, SettingValue, list_profiles,
+        load_baseline, load_exact_profile, save_baseline, save_profile,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let config = GameConfig::load_in(&root.join("profile"), &root.join("retail")).unwrap();
+    let dir = config.paths.settings_dir();
+    fs::create_dir_all(dir).unwrap();
+    let path = profile_file::path(dir);
+
+    // Case 1: Forking a read-only preset (`classic-yr`) must not create a new
+    // custom profile or mutate `_baseline.json` when VERA.INI changed externally.
+    let original = b"[VERA]\nActiveProfile=classic-yr\nHealthBars=0\n";
+    let latest = b"[VERA]\nActiveProfile=classic-yr\nHealthBars=0\nZoom=150\n";
+    fs::write(&path, latest).unwrap();
+    let initial_baseline = ProfileBaseline {
+        vanilla_profile: Some(CLASSIC_YR_PROFILE_ID.into()),
+        ..Default::default()
+    };
+    save_baseline(dir, &initial_baseline).unwrap();
+
+    let before = read(original);
+    let mut after = before.clone();
+    after.choose_health_bars(crate::ui::main_menu_dialogs::options::HealthBarMode::Always);
+    let sync_plan =
+        prepare_external_options_edits_for_active_profile(dir, None, &before, &after).unwrap();
+    let forked_id = sync_plan.forked_active_profile_id().unwrap().to_owned();
+    let mut output = patch_options(&before, &after, original);
+    output = set_ini_values(&output, "VERA", &[("ActiveProfile", forked_id.as_str())]);
+
+    let err = write_profile_with_sync(&config, original, &output, Some(sync_plan)).unwrap_err();
+    assert_eq!(err.to_string(), "PROFILE_CHANGED");
+    assert_eq!(fs::read(&path).unwrap(), latest);
+    assert_eq!(load_baseline(dir), initial_baseline);
+    assert!(load_exact_profile(dir, &forked_id).is_none());
+    assert_eq!(list_profiles(dir).len(), 2);
+
+    // Case 2: Updating a writable custom profile must not mutate its file on PROFILE_CHANGED.
+    let mut custom = PlayProfile::default_profile().duplicate_as("Mine", "mine".into());
+    custom.set_setting("HealthBars", SettingValue::Choice("Original".into()));
+    save_profile(dir, &custom).unwrap();
+    let custom_original = b"[VERA]\nActiveProfile=mine\nHealthBars=0\n";
+    let custom_latest = b"[VERA]\nActiveProfile=mine\nHealthBars=0\nZoom=200\n";
+    fs::write(&path, custom_latest).unwrap();
+
+    let before_custom = read(custom_original);
+    let mut after_custom = before_custom.clone();
+    after_custom.choose_health_bars(crate::ui::main_menu_dialogs::options::HealthBarMode::Always);
+    let custom_plan =
+        prepare_external_options_edits_for_active_profile(dir, None, &before_custom, &after_custom)
+            .unwrap();
+    let custom_output = patch_options(&before_custom, &after_custom, custom_original);
+    let err = write_profile_with_sync(&config, custom_original, &custom_output, Some(custom_plan))
+        .unwrap_err();
+    assert_eq!(err.to_string(), "PROFILE_CHANGED");
+    assert_eq!(
+        load_exact_profile(dir, "mine")
+            .unwrap()
+            .settings
+            .get("HealthBars"),
+        Some(&SettingValue::Choice("Original".into()))
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = root.join("outside-vera.ini");
+        fs::write(&outside, custom_original).unwrap();
+        fs::remove_file(&path).unwrap();
+        symlink(&outside, &path).unwrap();
+        let symlink_plan =
+            prepare_external_options_edits_for_active_profile(dir, None, &before_custom, &after_custom)
+                .unwrap();
+        assert!(
+            write_profile_with_sync(&config, custom_original, &custom_output, Some(symlink_plan))
+                .is_err()
+        );
+        assert_eq!(fs::read(&outside).unwrap(), custom_original);
+        assert_eq!(
+            load_exact_profile(dir, "mine")
+                .unwrap()
+                .settings
+                .get("HealthBars"),
+            Some(&SettingValue::Choice("Original".into()))
+        );
+    }
+}

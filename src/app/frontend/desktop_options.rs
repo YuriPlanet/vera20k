@@ -156,17 +156,50 @@ fn changes_rules(previous: Option<&RetailOptionsProfile>, after: &RetailOptionsP
         || before.npatch() != after.npatch()
 }
 
+fn read_regular_profile(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = crate::util::file_system::regular_file(path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+#[cfg(all(test, tests_app_frontend))]
 fn write_profile(config: &GameConfig, original: &[u8], output: &[u8]) -> Result<()> {
+    write_profile_with_sync(config, original, output, None)
+}
+
+fn write_profile_with_sync(
+    config: &GameConfig,
+    original: &[u8],
+    output: &[u8],
+    profile_sync: Option<crate::app::persistence::play_profiles::ExternalOptionsProfileSync>,
+) -> Result<()> {
     let dir = config.paths.settings_dir();
     let path = profile_file::path(dir);
+    // Import all first-run files only after successful validation, then check
+    // `PROFILE_CHANGED` and stage the replacement BEFORE mutating any Play
+    // Profile or `_baseline.json` so a rejected write leaves them untouched.
+    profile_file::import_legacy(&config.paths)?;
+    ensure!(read_regular_profile(&path)? == original, "PROFILE_CHANGED");
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(output)?;
-    temp.as_file().sync_all()?;
-    // Import all first-run files only after successful validation. Another
-    // profile owner may also have completed the import since opening Options.
-    profile_file::import_legacy(&config.paths)?;
-    ensure!(fs::read(&path)? == original, "PROFILE_CHANGED");
-    temp.persist(path)?;
+    crate::util::file_system::sync_file(temp.as_file())?;
+    let committed_sync = match profile_sync {
+        Some(plan) => Some(plan.commit(dir)?),
+        None => None,
+    };
+    let publish = (|| -> Result<()> {
+        ensure!(read_regular_profile(&path)? == original, "PROFILE_CHANGED");
+        temp.persist(&path)?;
+        crate::util::file_system::commit_storage()?;
+        Ok(())
+    })();
+    if let Err(error) = publish {
+        if let Some(rollback) = committed_sync {
+            rollback.rollback(dir);
+        }
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -254,16 +287,22 @@ pub(super) fn run(
         Value::Null
     };
     let save = request.writing() && output != bytes;
-    if save
-        && !request.changes.is_empty()
-        && crate::app::persistence::play_profiles::sync_external_options_edits_into_active_profile_mut(
+    let profile_sync = if save && !request.changes.is_empty() {
+        crate::app::persistence::play_profiles::prepare_external_options_edits_for_active_profile(
             &dir,
             mod_ctx.as_ref(),
             &before,
-            &mut after,
+            &after,
         )
+    } else {
+        None
+    };
+    if let Some(forked_id) = profile_sync
+        .as_ref()
+        .and_then(|plan| plan.forked_active_profile_id())
     {
-        output = set_ini_values(&output, "VERA", &[("ActiveProfile", after.active_profile_id())]);
+        after.set_active_profile_id(forked_id);
+        output = set_ini_values(&output, "VERA", &[("ActiveProfile", forked_id)]);
     }
     let rules_changed = save && changes_rules(existing.then_some(&before), &after);
     let result = serde_json::to_string(&json!({
@@ -272,7 +311,7 @@ pub(super) fn run(
         "rulesChanged": rules_changed, "installed":installed, "screens":devices.screens,
     }))?;
     if save {
-        write_profile(&config, &bytes, &output)?;
+        write_profile_with_sync(&config, &bytes, &output, profile_sync)?;
     }
     Ok(result)
 }

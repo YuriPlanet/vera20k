@@ -204,6 +204,64 @@ fn persist_noclobber_without_hard_link(
     std::fs::remove_file(source)
 }
 
+/// Refuse overwriting or removing a symlink or non-regular file (such as a
+/// directory or FIFO), while allowing a missing destination to be created.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn reject_non_regular_target(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if is_link(&metadata) || !metadata.is_file() => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{} is not a regular file", path.display()),
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Atomically replace (or create) a regular file via a synced temp file in the
+/// same directory, rejecting symlinks and committing Horizon SD storage.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn write_regular_atomic(
+    path: impl AsRef<std::path::Path>,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    let path = path.as_ref();
+    reject_non_regular_target(path)?;
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    write_staged(directory, bytes, |stage| {
+        reject_non_regular_target(path)?;
+        std::fs::rename(stage, path)
+    })?;
+    commit_storage()
+}
+
+/// Remove a regular file if present, refusing symlinks or non-regular entries
+/// and committing Horizon SD storage. Returns `Ok(true)` if a file was removed.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn remove_regular_file(path: impl AsRef<std::path::Path>) -> std::io::Result<bool> {
+    let path = path.as_ref();
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if is_link(&metadata) || !metadata.is_file() => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{} is not a regular file", path.display()),
+        )),
+        Ok(_) => match std::fs::remove_file(path) {
+            Ok(()) => {
+                commit_storage()?;
+                Ok(true)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// Publish complete bytes under a fresh name. The filesystem claims the
 /// target so a simultaneous save, or a different spelling on a case-insensitive
 /// volume, cannot replace an existing file.
@@ -635,6 +693,9 @@ pub mod memory {
     pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
         put(path.as_ref(), bytes.as_ref(), false)
     }
+    pub fn write_regular_atomic(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+        write(path, bytes)
+    }
     pub fn write_new(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
         put(path.as_ref(), bytes.as_ref(), true)
     }
@@ -694,6 +755,13 @@ pub mod memory {
             remove(&path.to_string_lossy());
         }
         Ok(())
+    }
+    pub fn remove_regular_file(path: impl AsRef<Path>) -> io::Result<bool> {
+        match remove_file(path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
     pub struct Metadata {
         file: bool,
