@@ -285,6 +285,7 @@ mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
+    use crate::sim::game_entity::EntityStoreFixtures;
     use crate::sim::snapshot::GameSnapshot;
     use crate::sim::world::FrameEffects;
 

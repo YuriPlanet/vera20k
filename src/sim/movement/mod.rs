@@ -131,7 +131,6 @@ mod track_path;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use teleport_chrono::ChronoAnswer;
 pub(crate) use teleport_chrono::ChronoWalk;
-pub(crate) use track_path::SetterForceReassign;
 pub(crate) use walk_path::FailedWalkStage;
 pub mod track_process;
 mod track_speed;

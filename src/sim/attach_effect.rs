@@ -33,7 +33,6 @@ pub(crate) use combat::apply_unkillable_clamp;
 pub(crate) use combat::apply_weapon_attach_effects;
 pub(crate) use combat::attach_effect_armor_multiplier;
 pub(crate) use combat::weapon_attach_effects_allow;
-pub(crate) use stats::PhobosStatMultipliers;
 pub(crate) use update::phobos_attach_effects_on_owner_change;
 pub(crate) use update::record_phobos_attach_damage;
 pub(crate) use update::record_phobos_attach_firing;

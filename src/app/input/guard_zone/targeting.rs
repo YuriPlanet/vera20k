@@ -15,7 +15,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::cloak_disguise::cloak_rejects_candidate;
 use crate::sim::combat::{TargetKind, combat_weapon};
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::{GameEntity, GameEntityRuntime};
 use crate::sim::intern::InternedId;
 use crate::sim::world::{ControlProjection, Simulation};
 use crate::util::lepton::LEPTONS_PER_CELL_I32;

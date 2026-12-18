@@ -11,6 +11,7 @@
 //! - Part of sim/ — depends on sim/movement/locomotor (MovementLayer).
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+pub(crate) use vera20k_sim_world::sim::occupancy_state::entity_occupancy_cells;
 #[path = "occupancy_scan.rs"]
 mod scan;
 
@@ -24,9 +25,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::util::fixed_math::SimFixed;
 
-pub(crate) use vera20k_sim_world::sim::occupancy_buckets::{
-    air_spatial_bucket_index, air_spatial_query_bucket_order,
-};
+pub(crate) use vera20k_sim_world::sim::occupancy_buckets::air_spatial_bucket_index;
 
 /// UnitClass vehicle-occupation bit in both CellClass occupation planes.
 pub(crate) const VEHICLE_OCCUPATION_BIT: u8 = 0x20;
@@ -1327,38 +1326,6 @@ impl OccupancyGrid {
         }
         grid
     }
-}
-
-impl GameEntity {
-    /// Derived membership in this object's retained Mark footprint. Lifecycle
-    /// admission and actual per-cell lists remain with their existing owners.
-    /// This exposes a read decision across the app/core boundary, not the list.
-    pub fn footprint_contains_cell(&self, cell: (u16, u16)) -> bool {
-        entity_occupancy_cells(self).contains(&cell)
-    }
-}
-
-/// The cells an object's Mark lists it in: its own cell, or a building's
-/// occupy list (`vt+0x108`, Type `+0xDFC`), which Place_Down's AddContent
-/// (`0x0047E8A0`) walks. The lists are row-major rectangles except
-/// `3x3Refinery`'s, which omits `(2, 1)`.
-pub(crate) fn entity_occupancy_cells(entity: &GameEntity) -> Vec<(u16, u16)> {
-    if entity.category() != EntityCategory::Structure {
-        return vec![(entity.position.rx(), entity.position.ry())];
-    }
-    entity
-        .seldom
-        .type_facts
-        .foundation()
-        .cell_offsets()
-        .into_iter()
-        .filter_map(|(dx, dy)| {
-            Some((
-                entity.position.rx().checked_add_signed(dx)?,
-                entity.position.ry().checked_add_signed(dy)?,
-            ))
-        })
-        .collect()
 }
 
 impl OccupancyGrid {

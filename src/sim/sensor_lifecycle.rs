@@ -32,8 +32,6 @@ use crate::sim::world::entity_object_type;
 use crate::sim::world::lifecycle::LifecycleOutput;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 
-pub(crate) use vera20k_sim_world::sim::sensor_lifecycle_state::SensorArrayCounter;
-
 /// NPATCH (#2972): the circle a building's opening actually stamped, so the
 /// limbo removal debits exactly that owner, centre and radius pair. Native
 /// re-reads the live owner and `CloakRadiusInCells=` at removal.
@@ -1075,6 +1073,7 @@ mod tests {
     use crate::map::entities::{EntityCategory, MapEntity};
     use crate::map::playfield::PlayfieldBounds;
     use crate::rules::ini_parser::IniFile;
+    use crate::sim::game_entity::EntityStoreFixtures;
 
     fn rules() -> RuleSet {
         RuleSet::from_ini_with_fixed_art_for_test(

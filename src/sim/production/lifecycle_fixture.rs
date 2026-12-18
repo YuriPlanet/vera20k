@@ -4,6 +4,7 @@
 use super::{ProductionCategory, STARTING_CREDITS, enqueue_by_type};
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::combat::Health;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::intern::InternedId;
 use crate::sim::world::{
     Simulation, append_house_base_building_for_test, house_added_to_game, intern_rule_type_ids,

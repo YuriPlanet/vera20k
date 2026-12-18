@@ -27,7 +27,7 @@ use crate::app::presentation::render_pose::RenderPose;
 use crate::map::entities::EntityCategory;
 use crate::render::draw_state::ObserverDrawContext;
 use crate::render::locomotor_visual::HighTerrainLift;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::{GameEntity, GameEntityRuntime};
 use crate::sim::intern::InternedId;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::world::Simulation;

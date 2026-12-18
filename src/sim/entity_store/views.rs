@@ -7,15 +7,15 @@
 
 use super::{EntitySlot, EntityStore, HotComponents, HotCore, HotRow, HotStatus};
 use crate::map::entities::EntityCategory;
-use crate::sim::animation::Animation;
-#[cfg(test)]
-use crate::sim::combat::gattling::TurretAnimCounter;
+use crate::sim::animation_state::Animation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::sim::combat::gattling_state::TurretAnimCounter;
 use crate::sim::combat::{Health, TargetKind};
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionCom, MissionType};
 use crate::sim::movement::FacingClass;
-use crate::sim::movement::foot_mark::OccupationEnable;
+use crate::sim::movement::state::OccupationEnable;
 
 /// The checksum visits live entities in ascending stable ID order.
 #[derive(Clone, Copy)]
@@ -75,14 +75,14 @@ impl EntityStore {
 
     /// Primary hot cohort at a live [`EntitySlot`] in one cache line.
     #[inline]
-    pub(crate) fn core_at(&self, slot: EntitySlot) -> HotCore {
+    pub fn core_at(&self, slot: EntitySlot) -> HotCore {
         self.read_col_at(slot, HotComponents::core)
     }
 
     /// Borrow the two columns used in a cell entry check. Many occupants
     /// only need their owner and category, so defer loading either column.
     #[inline]
-    pub(crate) fn entry_columns_at(&self, slot: EntitySlot) -> (&HotCore, &MissionCom) {
+    pub fn entry_columns_at(&self, slot: EntitySlot) -> (&HotCore, &MissionCom) {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         let index = slot.index();
         (
@@ -106,7 +106,7 @@ impl EntityStore {
 
     /// Dense [`MissionCom`] at a live [`EntitySlot`] without hashing `stable_id`.
     #[inline]
-    pub(crate) fn mission_at(&self, slot: EntitySlot) -> MissionCom {
+    pub fn mission_at(&self, slot: EntitySlot) -> MissionCom {
         self.read_col_at(slot, HotComponents::mission)
     }
 
@@ -224,7 +224,7 @@ impl EntityStore {
     /// Mission handler dispatch gate directly from dense hot columns without
     /// loading the cold `GameEntity` record.
     #[inline]
-    pub(crate) fn mission_handler_due_at(&self, slot: EntitySlot, now: u32) -> bool {
+    pub fn mission_handler_due_at(&self, slot: EntitySlot, now: u32) -> bool {
         self.check_attached();
         debug_assert!(
             self.slot_matches(slot),
@@ -237,22 +237,22 @@ impl EntityStore {
             && self.cols.hot.mission(idx).dispatch_timer().due(now)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub(crate) fn mission_handler_due(&self, stable_id: u64, now: u32) -> bool {
+    pub fn mission_handler_due(&self, stable_id: u64, now: u32) -> bool {
         self.slot_of(stable_id)
             .is_some_and(|slot| self.mission_handler_due_at(slot, now))
     }
     /// Direct-slot owner read without hashing `stable_id`.
     #[inline]
-    pub(crate) fn owner_at(&self, slot: EntitySlot) -> InternedId {
+    pub fn owner_at(&self, slot: EntitySlot) -> InternedId {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.owners[slot.index()]
     }
 
     /// Direct-slot category read without hashing `stable_id`.
     #[inline]
-    pub(crate) fn category_at(&self, slot: EntitySlot) -> EntityCategory {
+    pub fn category_at(&self, slot: EntitySlot) -> EntityCategory {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.classes.live(slot.index())
     }
@@ -260,7 +260,7 @@ impl EntityStore {
     /// Look up `stable_id`'s owner using a generational slot hint when valid,
     /// avoiding id-index hashing and cold entity loads on hot grid scans.
     #[inline]
-    pub(crate) fn owner_with_slot_hint(
+    pub fn owner_with_slot_hint(
         &self,
         hint: Option<EntitySlot>,
         stable_id: u64,
@@ -278,7 +278,7 @@ impl EntityStore {
     /// Look up `stable_id`'s slot and cold entity using a generational slot
     /// hint when valid.
     #[inline]
-    pub(crate) fn get_with_slot_hint(
+    pub fn get_with_slot_hint(
         &self,
         hint: Option<EntitySlot>,
         stable_id: u64,
@@ -290,7 +290,7 @@ impl EntityStore {
     /// `stable_id`'s owner, read from the owner column without touching the
     /// entity. Debug builds check it against the entity (the live-read check).
     #[inline]
-    pub(crate) fn owner_of(&self, stable_id: u64) -> Option<InternedId> {
+    pub fn owner_of(&self, stable_id: u64) -> Option<InternedId> {
         self.owner_with_slot_hint(None, stable_id)
     }
 
@@ -298,7 +298,7 @@ impl EntityStore {
     /// the entity. Debug builds check it against the entity (the live-read
     /// check).
     #[inline]
-    pub(crate) fn category_of(&self, stable_id: u64) -> Option<EntityCategory> {
+    pub fn category_of(&self, stable_id: u64) -> Option<EntityCategory> {
         let slot = self.slot(stable_id)?;
         let category = self.cols.classes.live(slot);
         debug_assert!(
@@ -312,47 +312,47 @@ impl EntityStore {
     /// `stable_id`'s entity and the slot it is stored in. Slots stay put
     /// while the store is borrowed, so tables built under one borrow may
     /// index by them; every slot is below [`Self::slot_count`].
-    #[cfg(test)]
-    pub(crate) fn get_in_slot(&self, stable_id: u64) -> Option<(usize, &GameEntity)> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn get_in_slot(&self, stable_id: u64) -> Option<(usize, &GameEntity)> {
         let slot = self.slot(stable_id)?;
         Some((slot, self.cols.entities[slot].as_ref()?))
     }
 
     /// `stable_id`'s generational storage slot and cold entity record in one lookup.
     #[inline]
-    pub(crate) fn get_in_hot_slot(&self, stable_id: u64) -> Option<(EntitySlot, &GameEntity)> {
+    pub fn get_in_hot_slot(&self, stable_id: u64) -> Option<(EntitySlot, &GameEntity)> {
         self.get_with_slot_hint(None, stable_id)
     }
 
     /// The hot SoA components stored at `slot`.
     #[inline]
-    pub(crate) fn hot_at(&self, slot: EntitySlot) -> HotRow {
+    pub fn hot_at(&self, slot: EntitySlot) -> HotRow {
         self.read_col_at(slot, HotComponents::row)
     }
 
     /// Single-column `TurretAnimCounter` read at `slot`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub(crate) fn turret_anim_frame_at(&self, slot: EntitySlot) -> TurretAnimCounter {
+    pub fn turret_anim_frame_at(&self, slot: EntitySlot) -> TurretAnimCounter {
         self.read_col_at(slot, HotComponents::turret_anim_frame)
     }
 
     /// Single-column `Foot+0x6B6` occupation enable read at `slot`.
     #[inline]
-    pub(crate) fn foot_occupation_enabled_at(&self, slot: EntitySlot) -> bool {
+    pub fn foot_occupation_enabled_at(&self, slot: EntitySlot) -> bool {
         self.read_col_at(slot, HotComponents::foot_occupation_enabled)
             .get()
     }
 
     /// Single-column `Foot+0x6B4` transient ion-blast draw lift read at `slot`.
     #[inline]
-    pub(crate) fn ion_blast_lift_pixels_at(&self, slot: EntitySlot) -> i8 {
+    pub fn ion_blast_lift_pixels_at(&self, slot: EntitySlot) -> i8 {
         self.read_col_at(slot, HotComponents::ion_blast_lift)
     }
 
     /// Single-column body facing current 16-bit direction read at `slot`.
     #[inline]
-    pub(crate) fn body_facing_current_at(&self, slot: EntitySlot, frame: u32) -> u16 {
+    pub fn body_facing_current_at(&self, slot: EntitySlot, frame: u32) -> u16 {
         self.body_facing_at(slot).current(frame)
     }
 
@@ -408,7 +408,7 @@ impl EntityStore {
 
     /// `stable_id`'s rounded 8-bit direction byte at `frame`.
     #[inline]
-    pub(crate) fn body_facing_dir(&self, stable_id: u64, frame: u32) -> Option<u8> {
+    pub fn body_facing_dir(&self, stable_id: u64, frame: u32) -> Option<u8> {
         Some(crate::util::direction_tables::round_facing16_to_8(
             self.body_facing(stable_id)?.current(frame),
         ))
@@ -451,7 +451,7 @@ impl EntityStore {
     }
 
     #[inline]
-    pub(crate) fn animation_at(&self, slot: EntitySlot) -> Option<Animation> {
+    pub fn animation_at(&self, slot: EntitySlot) -> Option<Animation> {
         self.read_col_at(slot, HotComponents::animation)
     }
 }

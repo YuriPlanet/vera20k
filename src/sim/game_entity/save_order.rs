@@ -9,7 +9,7 @@
 //! Restore the enclosing scope on error, nesting, and unwinding.
 
 use super::Seldom;
-use crate::sim::combat::{rof::RearmTimer, world_fire::LastFireFrame};
+use crate::sim::combat::{rof::RearmTimer, state::LastFireFrame};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cell::Cell;
 

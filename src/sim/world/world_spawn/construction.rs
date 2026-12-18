@@ -24,15 +24,12 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_house_ownership::owner_is_human;
+use vera20k_sim_world::sim::authority_tokens::TypeProjectionWrite;
 
-pub(crate) use vera20k_sim_world::sim::world::construction_state::CrushableFacts;
 pub use vera20k_sim_world::sim::world::construction_state::TypeFacts;
 #[cfg(test)]
 use vera20k_sim_world::sim::world::construction_state::default_foundation;
 pub(crate) use vera20k_sim_world::sim::world::mover_facts_state::MoverFacts;
-
-/// Grants the type projection its write to the actor's retained house-count inputs.
-pub(in crate::sim) struct TypeProjectionWrite(());
 
 /// Existing initialization differences are explicit here. In particular map
 /// import currently omits Ship state and Fly Idle setup.
@@ -196,7 +193,7 @@ pub(super) fn construct_resolved_runtime_techno(
     let sight_range = sight_radius(obj.sight, rules.ares());
     let stable_id = substrate.allocate_stable_id();
     let (mut ge, mut hot) = GameEntity::construct(ActorInit {
-        identity: super::SpawnIdentity::fresh(stable_id, rng, native_unique_ids_slot),
+        identity: super::fresh_spawn_identity(stable_id, rng, native_unique_ids_slot),
         cell: (rx, ry),
         z,
         facing,
@@ -401,7 +398,7 @@ impl Simulation {
             ge.initialize_building_loss_index(i32::from(index.0));
         }
 
-        ge.refresh_type_projection(obj, rules);
+        ge.refresh_type_projection(TypeProjectionWrite::issue(), obj, rules);
         // Phobos `TechnoClass_Init` (`Hooks.cpp:297..301`): allocate the
         // ShieldClass only when the bound type resolves and its `Strength` is
         // above zero; `SetHP(InitialStrength.Get(Strength))` clamps at creation.
@@ -614,42 +611,6 @@ impl Simulation {
                 crate::sim::world::techno_ai::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES + extra,
             );
         }
-    }
-}
-
-impl GameEntity {
-    pub(in crate::sim) fn refresh_after_type_store(
-        &mut self,
-        _: crate::sim::game_entity::LiveTypeStore,
-        destination: &ObjectType,
-        rules: &RuleSet,
-    ) {
-        self.refresh_type_projection(destination, rules);
-    }
-
-    /// Derived reads of the live Type pointer. Construction, native bare type
-    /// stores and Ares conversion10043740 share these caches without replaying constructors,
-    /// manager allocation, passenger setup or discovery-history writes.
-    fn refresh_type_projection(&mut self, object: &ObjectType, rules: &RuleSet) {
-        self.stamp_scoring_flags(TypeProjectionWrite(()), object, rules);
-        self.seldom.sight.stamp_type_sight(object.sight);
-        self.seldom.crushable_facts = CrushableFacts::stamp(object);
-        self.seldom.removal_facts.stamp_occupier(object.occupier);
-        // Keep the building part sparse for units without a spotlight.
-        if self.building.building_light.spotlight_capable() != object.has_spotlight {
-            self.building.building_light.stamp(object.has_spotlight);
-        }
-        let category = self.category();
-        self.seldom.type_facts.stamp(category, object);
-    }
-
-    /// Whether `barrel_facing` models the `+0x3A0` Secondary: a turreted
-    /// unit's turret and every aircraft's Secondary. A building aims its
-    /// `+0x388`, and `barrel_facing.is_some()` means "has a turret" to its
-    /// readers, so every other object keeps none.
-    pub(crate) fn type_has_secondary_facing(object: &ObjectType, category: EntityCategory) -> bool {
-        (object.has_turret && category != EntityCategory::Structure)
-            || category == EntityCategory::Aircraft
     }
 }
 

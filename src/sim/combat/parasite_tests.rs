@@ -9,6 +9,7 @@ use crate::sim::combat::parasite::parasite_can_infect;
 use crate::sim::combat::parasite::parasite_can_place_at_victim;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::Simulation;
 use crate::sim::world::path_grid_snapshot;

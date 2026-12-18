@@ -23,8 +23,6 @@ pub(crate) use driver_kill::ares_can_kill_driver;
 pub(crate) use driver_kill::ares_driver_kill_aftermath;
 pub(crate) use driver_kill::update_ares_driver_killed_mission;
 
-pub(crate) use vera20k_sim_world::sim::vehicle_theft_state::VehicleDriverState;
-
 mod driver_kill;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

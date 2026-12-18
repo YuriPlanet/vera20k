@@ -54,8 +54,9 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::publish_tiberium_cells;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits, distance_3d_leptons};
-
+#[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::crates::effects_state::CrateMultipliers;
+
 pub(crate) use vera20k_sim_world::sim::crates::effects_state::HEAL_PERIOD;
 use vera20k_sim_world::sim::crates::effects_state::HP_STEP;
 pub use vera20k_sim_world::sim::crates::effects_state::{UPGRADE_KINDS, UpgradeKind};

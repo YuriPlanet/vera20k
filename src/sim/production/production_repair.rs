@@ -86,15 +86,6 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::house_is_human_player;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 
-/// A building's repair byte, `BuildingClass+0x6E8`: the repair step pays for
-/// each `RepairStep=` of health while it is on. The constructor clears it;
-/// [`toggle_repair`] switches it and the repair step (`0x00450813..0x004509BB`)
-/// stops it when the owner cannot pay or the building is whole.
-/// `BuildingClass::ChangeOwner` stops it without a sound (`0x00448CE8`,
-/// [`Self::stop_on_capture`]). The other reader is the wrench
-/// `TechnoClass::DrawExtras` draws over a repairing building.
-pub use vera20k_sim_world::sim::production::{AiSellRepair, RepairByte};
-
 /// ToggleRepair's control argument. No caller passes any other value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepairControl {

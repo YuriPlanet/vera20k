@@ -5,6 +5,7 @@ use crate::app::types::{CursorId, HoverTargetKind};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn scene(patch: &str) -> Option<(RuleSet, OverlayTypeRegistry, Simulation, u64, u64)> {

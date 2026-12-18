@@ -31,8 +31,6 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::Simulation;
 use crate::sim::world::gated::LifecycleTestEvents;
 
-pub(crate) use vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires;
-
 pub(crate) fn update_building_damage_fire(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,

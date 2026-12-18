@@ -3448,11 +3448,22 @@ impl Simulation {
                         && sim
                             .interner
                             .object_type(entity.type_ref(), rules)
-                            .is_some_and(|obj| entity.reload_unit_ammo_writes(obj, now))
+                            .is_some_and(|obj| {
+                                entity.reload_unit_ammo_writes(
+                                    obj,
+                                    now,
+                                    crate::sim::movement::motion_query::is_moving,
+                                )
+                            })
                 }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
                 {
                     entity
-                        .reload_unit_ammo(obj, sim.session.binary_frame() as i32, rules.ares())
+                        .reload_unit_ammo(
+                            obj,
+                            sim.session.binary_frame() as i32,
+                            rules.ares(),
+                            crate::sim::movement::motion_query::is_moving,
+                        )
                         .map_err(|cause| super::FrameAdvanceError {
                             tick: sim.session.tick(),
                             binary_frame: sim.session.binary_frame(),

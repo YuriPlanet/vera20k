@@ -39,6 +39,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::movement::fresh_oracle_seam::{self};
 use crate::sim::movement::teleport_movement::teleport_move_to;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};

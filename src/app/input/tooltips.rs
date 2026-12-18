@@ -25,6 +25,7 @@ use crate::app::strings::Strings;
 use crate::assets::csf_file::{CsfArg, format_csf};
 use crate::map::entities::EntityCategory;
 use crate::render::batch::SpriteInstance;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::SidebarView;
 use crate::ui::tooltips::{TipRect, TipRegion, TooltipService};
