@@ -139,13 +139,11 @@ fn pump_loop(
                 }
             }
             None => {
-                // Never claim a dashboard is listening while no tap is open
-                // (for example when players fell back to an untapped sink),
-                // but still clear a prior listening flag if the browser
-                // unsubscribes during a reconnect gap.
-                if !sink.wanted() {
-                    sync_listening(false, &mut state.listening, &mut set_browser_listening);
-                }
+                // Never claim a dashboard is listening while no live tap is
+                // open (for example while the output is lost or players fell
+                // back to an untapped sink), so local speakers and score gating
+                // do not stay muted for a dead stream.
+                sync_listening(false, &mut state.listening, &mut set_browser_listening);
                 wait(Duration::from_millis(200));
             }
         }
@@ -390,7 +388,69 @@ mod tests {
         assert_eq!(&published[1][4..8], &44_100_u32.to_le_bytes());
         assert_eq!(&published[1][10..12], &1_u16.to_le_bytes());
         assert_eq!(&published[1][12..16], &1_u32.to_le_bytes());
-        assert_eq!(listening_edges, vec![true]);
+        // A `None` gap clears `browser_listening` while no live tap exists,
+        // then re-enables it once the replacement ring attaches.
+        assert_eq!(listening_edges, vec![true, false, true]);
+    }
+
+    #[test]
+    fn pump_loop_keeps_browser_listening_steady_across_seamless_tap_replacement() {
+        use std::cell::RefCell;
+
+        struct FakeSink {
+            published: RefCell<Vec<Vec<u8>>>,
+            stop_after: usize,
+            stop: Arc<AtomicBool>,
+        }
+
+        impl PumpSink for FakeSink {
+            fn wanted(&self) -> bool {
+                true
+            }
+
+            fn publish(&self, payload: &[u8]) {
+                let mut published = self.published.borrow_mut();
+                published.push(payload.to_vec());
+                if published.len() >= self.stop_after {
+                    self.stop.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        let old_ring = Arc::new(PcmRing::new_for_test());
+        old_ring.push_for_test(0.5, -0.5);
+        old_ring.close_for_test();
+
+        let new_ring = Arc::new(PcmRing::new_for_test());
+        new_ring.push_for_test(-0.25, 0.25);
+        new_ring.close_for_test();
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let sink = FakeSink {
+            published: RefCell::new(Vec::new()),
+            stop_after: 2,
+            stop: Arc::clone(&stop),
+        };
+        let mut taps = vec![
+            Some((Arc::clone(&old_ring), 48_000)),
+            Some((Arc::clone(&new_ring), 44_100)),
+        ]
+        .into_iter();
+        let mut listening_edges = Vec::new();
+        pump_loop(
+            &sink,
+            &stop,
+            || taps.next().flatten(),
+            |listening| listening_edges.push(listening),
+            |_| {},
+        );
+
+        assert_eq!(sink.published.borrow().len(), 2);
+        assert_eq!(
+            listening_edges,
+            vec![true],
+            "direct tap-to-tap swap must not flicker browser_listening"
+        );
     }
 
     #[test]
@@ -529,8 +589,8 @@ mod tests {
 
         assert_eq!(
             listening_edges,
-            vec![(3, true)],
-            "browser_listening must stay false during None steps until an actual tapped ring opens"
+            vec![(3, true), (4, false)],
+            "browser_listening must stay false during initial None steps, turn on when a live tap opens, and clear when the tap disappears"
         );
     }
 }
