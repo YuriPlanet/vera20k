@@ -199,6 +199,25 @@ impl crate::util::sparse::SparseDefault for RareEntityLinks {
     }
 }
 
+/// Zero-sized schema stand-in for Kratos aircraft attitude at the end of the
+/// direct `GameEntity` serialization. It emits and consumes the snapshot
+/// wire's one-byte absent `Option` tag without growing the in-memory slot.
+#[derive(Debug, Clone, Copy, Default)]
+struct AbsentKratosAircraftAttitude;
+
+impl serde::Serialize for AbsentKratosAircraftAttitude {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_none()
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for AbsentKratosAircraftAttitude {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let _: Option<()> = serde::Deserialize::deserialize(deserializer)?;
+        Ok(Self)
+    }
+}
+
 /// Every game object (unit, infantry, building, aircraft) is one `GameEntity`.
 /// Core fields are always present; optional subsystems use `Option<T>`. A
 /// mechanism's own state is a record its module defines and alone writes
@@ -329,12 +348,12 @@ pub struct GameEntity {
     #[serde(skip)]
     names_unread: NamesUnread,
     /// Kratos aircraft attitude. The state lives in [`Attachments`]; this
-    /// zero-sized field exists only so the direct `GameEntity` schema that
-    /// `save_codec::deserialize_previous` walks for historical migration tests
-    /// consumes the snapshot wire's one-byte absent `Option` tag instead of
+    /// zero-sized field mirrors the snapshot wire's one-byte absent `Option`
+    /// tag in direct serialization and lets the direct `GameEntity` schema
+    /// that `save_codec::deserialize_previous` walks consume it instead of
     /// leaving `kratos_aircraft_attitude` out of the field table.
-    #[serde(rename = "kratos_aircraft_attitude", skip_serializing, default)]
-    _kratos_aircraft_attitude: Option<()>,
+    #[serde(rename = "kratos_aircraft_attitude", default)]
+    _kratos_aircraft_attitude: AbsentKratosAircraftAttitude,
 }
 
 /// Optional controllers, links and rare states. An object that has none of

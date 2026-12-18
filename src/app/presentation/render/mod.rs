@@ -627,6 +627,32 @@ pub fn render_game<S>(
             credits.step();
         }
     }
+    // Kratos `PrintRollingText` runs in `GScreenClass_Render_Late` (`0x4F4583`)
+    // on every rendered frame, independent of the tactical composite skipped
+    // by the chrono screen's `0x4F4480` interception. Lifetime still follows
+    // the native frame clock; rolling and visibility checks run once per draw.
+    if let Some(rt) = state.match_state.sim_runtime.runtime() {
+        let damage_frame =
+            crate::app::presentation::kratos_damage_text::last_completed_native_frame(
+                rt.simulation.session().binary_frame(),
+            );
+        let sim = rt.simulation.client_world();
+        let camera = [
+            state.match_state.input.camera_x(),
+            state.match_state.input.camera_y(),
+        ];
+        let zoom = state.match_state.input.zoom_level();
+        let (target_width, target_height) =
+            state.renderer.composition_size(state.frontend.screen);
+        let bound = crate::app::presentation::kratos_damage_text::damage_text_bound(
+            target_width,
+            target_height,
+            state.renderer.frame_scale(state.frontend.screen),
+        );
+        state.match_state.match_presentation.damage_text_mut().step(
+            sim, damage_frame, camera, zoom, bound,
+        );
+    }
 
     // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
     build_instances::prepare_minimap(
@@ -1770,6 +1796,36 @@ fn upload_to_gpu(
         ui_camera
     };
 
+    let kratos_damage_text = if map_picture
+        || !crate::app::shell_rules::active_rules(
+            rules_source,
+            state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        )
+        .is_some_and(|rules| rules.kratos())
+    {
+        crate::app::presentation::kratos_damage_text::DamageTextInstances::default()
+    } else {
+        let (target_width, target_height) = state.renderer.composition_size(state.frontend.screen);
+        let bound = crate::app::presentation::kratos_damage_text::damage_text_bound(
+            target_width,
+            target_height,
+            state.renderer.frame_scale(state.frontend.screen),
+        );
+        let presentation = &*state.match_state.match_presentation;
+        presentation.damage_text().build_instances(
+            &state.renderer.bit_font,
+            presentation.atlases().selection_overlay(),
+            [
+                state.match_state.input.camera_x(),
+                state.match_state.input.camera_y(),
+            ],
+            state.match_state.input.zoom_level(),
+            bound,
+            ui_camera,
+        )
+    };
+
     let border = map_area.map_or_else(Vec::new, |area| {
         let view = tactical_world_view(
             state.platform,
@@ -1836,6 +1892,10 @@ fn upload_to_gpu(
     pool.upload("super_timer_text", &super_timer_text);
     if ares {
         pool.upload("bounty_text", &bounty_text);
+    }
+    pool.upload("damage_text", &kratos_damage_text.text);
+    for (name, instances) in &kratos_damage_text.shapes {
+        pool.upload_named(name, instances);
     }
 
     // UI overlays

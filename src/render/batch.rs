@@ -434,13 +434,28 @@ fn followed_camera(
 /// Usage pattern:
 /// 1. Call `upload()` for each named buffer (mutably borrows pool).
 /// 2. Call `get()` during the render pass to retrieve buffer refs (immutably borrows pool).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum PoolKey {
+    Static(&'static str, usize),
+    Named(String),
+}
+
+impl PoolKey {
+    fn label(&self) -> &str {
+        match self {
+            Self::Static(name, _) => name,
+            Self::Named(name) => name,
+        }
+    }
+}
+
 pub struct InstanceBufferPool {
     /// Named buffers keyed by a static string (e.g., "terrain", "units") and,
     /// for streams split per atlas page, the page (0 for unpaged streams).
-    buffers: HashMap<(&'static str, usize), PooledBuffer>,
+    buffers: HashMap<PoolKey, PooledBuffer>,
     /// Instance counts for each buffer written this frame.
     /// Stored separately so `get()` can return count without needing the data.
-    counts: HashMap<(&'static str, usize), u32>,
+    counts: HashMap<PoolKey, u32>,
     /// The staging chunks [`Self::record_uploads`] copies from, created on its
     /// first use. A chunk is reused once the GPU has copied out of it.
     belt: Option<wgpu::util::StagingBelt>,
@@ -492,7 +507,8 @@ impl RecordedUploads<'_> {
         self.pool.upload_keyed(
             self.device,
             UploadPath::Recorded(self.encoder),
-            (key, 0),
+            key,
+            0,
             instances,
             camera,
         );
@@ -504,7 +520,8 @@ impl RecordedUploads<'_> {
         self.pool.upload_keyed(
             self.device,
             UploadPath::Recorded(self.encoder),
-            (key, page),
+            key,
+            page,
             instances,
             [0.0; 2],
         );
@@ -519,12 +536,25 @@ impl RecordedUploads<'_> {
         self.pool.upload_records(
             self.device,
             UploadPath::Recorded(self.encoder),
-            (key, 0),
+            PoolKey::Static(key, 0),
             &pieces,
             [0.0; 2],
             |_, _| false,
         );
         self.pool.stroke_pieces = pieces;
+    }
+
+    /// A stream keyed by a runtime string, used when the rules name the
+    /// asset (Kratos DamageText SHP files).
+    pub fn upload_named(&mut self, key: &str, instances: &[SpriteInstance]) {
+        self.pool.upload_records(
+            self.device,
+            UploadPath::Recorded(self.encoder),
+            PoolKey::Named(key.to_owned()),
+            instances,
+            [0.0; 2],
+            |_, _| false,
+        );
     }
 }
 
@@ -564,6 +594,12 @@ impl InstanceBufferPool {
         device: &'a wgpu::Device,
         encoder: &'a mut wgpu::CommandEncoder,
     ) -> RecordedUploads<'a> {
+        // Runtime-named streams are present only while uploaded this frame.
+        for (key, count) in &mut self.counts {
+            if matches!(key, PoolKey::Named(_)) {
+                *count = 0;
+            }
+        }
         RecordedUploads {
             pool: self,
             device,
@@ -595,7 +631,8 @@ impl InstanceBufferPool {
         self.upload_keyed(
             gpu.device(),
             UploadPath::Queue(gpu.queue()),
-            (key, page),
+            key,
+            page,
             instances,
             [0.0; 2],
         );
@@ -611,7 +648,8 @@ impl InstanceBufferPool {
         self.upload_keyed(
             device,
             UploadPath::Queue(queue),
-            (key, 0),
+            key,
+            0,
             instances,
             [0.0; 2],
         );
@@ -621,13 +659,19 @@ impl InstanceBufferPool {
         &mut self,
         device: &wgpu::Device,
         path: UploadPath<'_>,
-        key: (&'static str, usize),
+        key: &'static str,
+        page: usize,
         instances: &[SpriteInstance],
         camera: [f32; 2],
     ) {
-        self.upload_records(device, path, key, instances, camera, |old, old_camera| {
-            followed_camera(old, old_camera, instances, camera)
-        });
+        self.upload_records(
+            device,
+            path,
+            PoolKey::Static(key, page),
+            instances,
+            camera,
+            |old, old_camera| followed_camera(old, old_camera, instances, camera),
+        );
     }
 
     /// Upload `records` into a named buffer. `followed` says whether the
@@ -638,13 +682,13 @@ impl InstanceBufferPool {
         &mut self,
         device: &wgpu::Device,
         path: UploadPath<'_>,
-        key: (&'static str, usize),
+        key: PoolKey,
         records: &[T],
         camera: [f32; 2],
         followed: impl FnOnce(&[u8], [f32; 2]) -> bool,
     ) {
         let needed: usize = records.len();
-        let previous_count = self.counts.insert(key, needed as u32);
+        let previous_count = self.counts.insert(key.clone(), needed as u32);
         if needed == 0 {
             if let Some(entry) = self.buffers.get_mut(&key)
                 && previous_count != Some(0)
@@ -654,11 +698,12 @@ impl InstanceBufferPool {
             return;
         }
 
+        let label = key.label().to_owned();
         let byte_data: &[u8] = bytemuck::cast_slice(records);
         let entry: &mut PooledBuffer = self.buffers.entry(key).or_insert_with(|| {
             let cap: usize = byte_data.len().max(MIN_POOL_BYTES);
             PooledBuffer {
-                buffer: Self::alloc_buffer(device, key.0, cap),
+                buffer: Self::alloc_buffer(device, &label, cap),
                 capacity: cap,
                 contents: Vec::new(),
                 camera,
@@ -685,7 +730,7 @@ impl InstanceBufferPool {
         // Grow if the current buffer is too small.
         if byte_data.len() > entry.capacity {
             let new_cap: usize = (entry.capacity * 2).max(byte_data.len());
-            entry.buffer = Self::alloc_buffer(device, key.0, new_cap);
+            entry.buffer = Self::alloc_buffer(device, &label, new_cap);
             entry.capacity = new_cap;
         }
 
@@ -718,7 +763,7 @@ impl InstanceBufferPool {
     /// A number that changes whenever what `key`'s stream draws changes.
     pub fn generation(&self, key: &'static str) -> u64 {
         self.buffers
-            .get(&(key, 0))
+            .get(&PoolKey::Static(key, 0))
             .map_or(0, |entry| entry.generation)
     }
 
@@ -732,12 +777,31 @@ impl InstanceBufferPool {
 
     /// Get one page of a stream uploaded with [`Self::upload_page`].
     pub fn get_page(&self, key: &'static str, page: usize) -> Option<(&wgpu::Buffer, u32)> {
-        let count: u32 = *self.counts.get(&(key, page))?;
+        let count: u32 = *self.counts.get(&PoolKey::Static(key, page))?;
         if count == 0 {
             return None;
         }
-        let entry: &PooledBuffer = self.buffers.get(&(key, page))?;
+        let entry: &PooledBuffer = self.buffers.get(&PoolKey::Static(key, page))?;
         Some((&entry.buffer, count))
+    }
+
+    /// Every non-empty runtime-named stream and its buffer/count, sorted by
+    /// name for deterministic draw order.
+    pub fn named_buffers(&self) -> Vec<(&str, &wgpu::Buffer, u32)> {
+        let mut out = Vec::new();
+        for (key, &count) in &self.counts {
+            if count == 0 {
+                continue;
+            }
+            let PoolKey::Named(name) = key else {
+                continue;
+            };
+            if let Some(entry) = self.buffers.get(key) {
+                out.push((name.as_str(), &entry.buffer, count));
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(b.0));
+        out
     }
 
     /// Allocate a GPU buffer with VERTEX + COPY_DST usage of `capacity` bytes.

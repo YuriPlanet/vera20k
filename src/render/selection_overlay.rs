@@ -517,15 +517,11 @@ pub fn placement_cell_draws(
                 }),
         );
     }
-    draws.extend(
-        x_outer(pending)
-            .into_iter()
-            .map(|cell| PlacementCellDraw {
-                cell,
-                frame: 1,
-                autofill: false,
-            }),
-    );
+    draws.extend(x_outer(pending).into_iter().map(|cell| PlacementCellDraw {
+        cell,
+        frame: 1,
+        autofill: false,
+    }));
     draws
 }
 
@@ -917,6 +913,13 @@ impl SelectionOverlay {
                 }
             }
         }
+        for warhead in rules.warheads_iter() {
+            let mut damage_names = Vec::new();
+            warhead
+                .kratos_damage_text()
+                .referenced_shp_names(&mut damage_names);
+            names.extend(damage_names);
+        }
         for name in names {
             let strip = CenteredShapeStrip::from_assets_on_device(
                 device,
@@ -928,7 +931,7 @@ impl SelectionOverlay {
                 "palette.pal",
             );
             if strip.is_none() {
-                log::warn!("HealthText: cannot load {name}");
+                log::warn!("HealthText/DamageText: cannot load {name}");
             }
             if let Some(strip) = strip {
                 self.health_text_shapes.insert(name, strip);
@@ -938,6 +941,11 @@ impl SelectionOverlay {
 
     /// One Kratos `HealthText` custom SHP by normalised file name, when loaded.
     pub fn health_text_shape(&self, name: &str) -> Option<&CenteredShapeStrip> {
+        self.health_text_shapes.get(name)
+    }
+
+    /// One Kratos `DamageText` custom SHP by normalised file name, when loaded.
+    pub fn damage_text_shape(&self, name: &str) -> Option<&CenteredShapeStrip> {
         self.health_text_shapes.get(name)
     }
 

@@ -532,7 +532,7 @@ impl GameEntityWire {
             mission_leaf: self.mission_leaf,
             drain: self.drain,
             names_unread: NamesUnread::default(),
-_kratos_aircraft_attitude: None,
+_kratos_aircraft_attitude: Default::default(),
             seldom: self.seldom.0,
             door: self.door,
             module_modifiers: None,

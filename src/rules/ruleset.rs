@@ -1076,6 +1076,11 @@ pub struct RuleSet {
     /// keys (`auto` setting and no `[General] Kratos=`), decided in
     /// `from_processed_rules`; `install_art_data` may turn `kratos` on.
     kratos_auto_from_art: bool,
+    /// Kratos DamageText's global `[AudioVisual] DamageText.Hidden` kill
+    /// switch, including the `DamageText.0.` layer its `Awake` reads.
+    kratos_damage_text_disabled: bool,
+    /// Kratos DamageText config for a synthetic warhead with no section.
+    kratos_damage_text_default: crate::rules::kratos_damage_text::DamageTextData,
     /// Whether NPatch plays in this game, decided once from the reads its
     /// processed rules and projection made by `rules::npatch_switch`. Read
     /// through [`Self::npatch`]. Individual NPatch keys may turn this on so

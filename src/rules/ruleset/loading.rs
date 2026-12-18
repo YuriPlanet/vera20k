@@ -82,9 +82,9 @@ impl RuleSet {
                 .contains_key(crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID)
         {
             let id = crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID;
-            rules
-                .warhead_types
-                .push(WarheadType::from_ini_section(id, IniSection::empty()));
+            let mut warhead = WarheadType::from_ini_section(id, IniSection::empty());
+            warhead.kratos_damage_text = rules.kratos_damage_text_default.clone();
+            rules.warhead_types.push(warhead);
             rules.warheads.insert(
                 id.to_owned(),
                 WarheadHandle(rules.warhead_types.len() as u32 - 1),
@@ -1763,6 +1763,10 @@ impl RuleSet {
         };
         let kratos_health_text_globals =
             crate::rules::kratos_health_text::KratosHealthTextGlobals::from_ini(ini);
+        let kratos_damage_text_globals =
+            crate::rules::kratos_damage_text::KratosDamageTextGlobals::from_ini(ini);
+        let kratos_damage_text_disabled = kratos_damage_text_globals.disabled();
+        let kratos_damage_text_default = kratos_damage_text_globals.default_warhead().clone();
         let kratos_building_range_globals =
             crate::rules::kratos_building_range::KratosBuildingRangeGlobals::from_ini(ini);
         let kratos_aircraft_attitude_globals =
@@ -2011,7 +2015,12 @@ impl RuleSet {
                 // (the original engine matches case-insensitively).
                 let canonical = section.name.clone();
                 warheads.entry(canonical.clone()).or_insert_with(|| {
-                    warhead_types.push(WarheadType::from_ini_section(&canonical, section));
+                    warhead_types.push(WarheadType::from_ini_section_with_kratos_damage_text(
+                        &canonical,
+                        section,
+                        &kratos_damage_text_globals,
+                        ini.section("AudioVisual"),
+                    ));
                     WarheadHandle(warhead_types.len() as u32 - 1)
                 });
             } else {
@@ -2383,6 +2392,8 @@ impl RuleSet {
             phobos: false,
             kratos: false,
             kratos_auto_from_art: false,
+            kratos_damage_text_disabled,
+            kratos_damage_text_default,
             npatch: false,
             npatch_fixes: false,
             ra2: false,

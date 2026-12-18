@@ -1761,6 +1761,25 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        if self.kratos()
+            && (self.kratos_damage_text_disabled
+                || self.kratos_damage_text_default
+                    != crate::rules::kratos_damage_text::DamageTextData::default()
+                || self.warhead_types.iter().any(|warhead| {
+                    *warhead.kratos_damage_text()
+                        != crate::rules::kratos_damage_text::DamageTextData::default()
+                }))
+        {
+            b"kratos-damage-text-v1".hash(&mut hasher);
+            self.kratos_damage_text_disabled.hash(&mut hasher);
+            self.kratos_damage_text_default.hash(&mut hasher);
+            let mut warheads: Vec<_> = self
+                .warhead_entries()
+                .map(|(id, warhead)| (id.as_str(), warhead.kratos_damage_text()))
+                .collect();
+            warheads.sort_by(|a, b| a.0.cmp(b.0));
+            warheads.hash(&mut hasher);
+        }
         // Kratos BuildingRange is display-only; customized building ranges join
         // the digest while Kratos plays so default rules keep their old identity.
         if self.kratos()

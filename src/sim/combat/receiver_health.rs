@@ -20,7 +20,10 @@ pub(super) struct ReceiverHealthCommit {
     pub(super) healing_only: bool,
     pub(super) latch_hostile_hit: bool,
     pub(super) uncloak_after_damage: bool,
-    pub(super) house_threat_delta: Option<i32>,
+    /// Immediate live-owner House anger update deferred to Techno
+    /// `0x701E68`, after the Kratos DamageText hook (`0x701DFF`) and Phobos
+    /// reflect (`0x701E18`).
+    pub(super) house_threat_pending: Option<PendingHouseThreat>,
     /// The Psychedelic arm returned result 1 (`0x00701DBA`) before
     /// TechnoClass's own tail: only the Foot, Infantry and Unit receivers'
     /// tails follow, and they read the result, not `*damage`.
@@ -28,6 +31,40 @@ pub(super) struct ReceiverHealthCommit {
     /// `*pDamage` after Object's body (`0x00701DF8`), when Techno reached it:
     /// what Phobos' `0x701E18` hook reflects and counts.
     pub(super) object_packet: Option<i32>,
+}
+
+pub(super) struct PendingHouseThreat {
+    victim_owner: InternedId,
+    source_owner: InternedId,
+    delta: i32,
+    apply: bool,
+}
+
+/// Techno `0x701E68`: apply the deferred immediate House anger update.
+pub(super) fn apply_house_threat(
+    houses: &mut crate::sim::houses::Houses,
+    house_alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    interner: &crate::sim::intern::StringInterner,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    pending: Option<PendingHouseThreat>,
+) -> Option<i32> {
+    let pending = pending?;
+    if pending.apply {
+        update_anger_nodes(
+            houses,
+            house_alliances,
+            interner,
+            pending.victim_owner,
+            pending.source_owner,
+            pending.delta,
+            session.rule_policy(),
+            rules.ares_form(),
+            crate::sim::house_strategy::NearestEnemy::of(rules, resolved_terrain),
+        );
+    }
+    Some(pending.delta)
 }
 
 /// World access for the one Object5F5390 port. Observation-only callers use
@@ -405,7 +442,7 @@ pub(super) fn commit_receiver_health(
             healing_only: false,
             latch_hostile_hit: false,
             uncloak_after_damage: false,
-            house_threat_delta: None,
+            house_threat_pending: None,
             psychedelic: true,
             object_packet: None,
         });
@@ -499,8 +536,10 @@ pub(super) fn commit_receiver_health(
             .flatten()
     };
     let attacker_owner = event.source_house.or(live_source_owner);
-    // Apply the immediate live-owner house anger update after health commit.
-    let house_threat_delta =
+    // Capture the immediate live-owner House anger update; the caller applies
+    // it at Techno `0x701E68`, after DamageText `0x701DFF` and Phobos reflect
+    // `0x701E18`.
+    let house_threat_pending =
         if reached_survivor_postlude && let Some(source_owner) = live_source_owner {
             let resolved = if world_unchanged {
                 Some((initial_victim_owner, initial_ty))
@@ -510,28 +549,12 @@ pub(super) fn commit_receiver_health(
                     Some((target.owner(), ty))
                 })
             };
-            if let Some((victim_owner, ty)) = resolved {
-                let delta = receiver_anger_delta(final_packet, ty.strength, rules.type_cost(ty));
-                if execute_world_callbacks {
-                    update_anger_nodes(
-                        &mut world.houses,
-                        &world.house_alliances,
-                        &world.interner,
-                        victim_owner,
-                        source_owner,
-                        delta,
-                        world.session.rule_policy(),
-                        rules.ares_form(),
-                        crate::sim::house_strategy::NearestEnemy::of(
-                            rules,
-                            world.map.resolved_terrain.as_ref(),
-                        ),
-                    );
-                }
-                Some(delta)
-            } else {
-                None
-            }
+            resolved.map(|(victim_owner, ty)| PendingHouseThreat {
+                victim_owner,
+                source_owner,
+                delta: receiver_anger_delta(final_packet, ty.strength, rules.type_cost(ty)),
+                apply: execute_world_callbacks,
+            })
         } else {
             None
         };
@@ -635,7 +658,7 @@ pub(super) fn commit_receiver_health(
         healing_only,
         latch_hostile_hit,
         uncloak_after_damage,
-        house_threat_delta,
+        house_threat_pending,
         psychedelic: false,
         object_packet: reached_survivor_postlude.then_some(final_packet),
     })

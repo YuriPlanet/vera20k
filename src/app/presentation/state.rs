@@ -58,6 +58,7 @@ pub struct TickBoundaryPresentationMut<'a> {
     pub has_radar: &'a mut bool,
     pub radar_anim: Option<&'a mut crate::render::radar::anim::RadarAnimState>,
     pub flying_credits: &'a mut super::flying_credits::FlyingCredits,
+    pub kratos_damage_text: &'a mut super::kratos_damage_text::KratosDamageText,
     pub scenario_pause: &'a mut crate::app::match_runtime::scenario_pause::ScenarioPauseClock,
     pub sidebar_projection: &'a mut crate::app::sidebar_projection::SidebarProjectionState,
 }
@@ -92,6 +93,9 @@ pub struct MatchPresentationState {
     surface_palette: Option<crate::assets::pal_file::Palette>,
     /// Ares DisplayCredits labels, admitted at the tick boundary and stepped on render.
     flying_credits: super::flying_credits::FlyingCredits,
+    /// Kratos DamageText rolling numbers, admitted at the tick boundary and
+    /// drawn on render.
+    kratos_damage_text: super::kratos_damage_text::KratosDamageText,
     /// Native process-lived FPS counter and detail hysteresis, never sim state.
     /// A `RefCell`: the particle, overlay-anim and light draws step it while
     /// they read the presentation through `&`.
@@ -134,6 +138,7 @@ impl MatchPresentationState {
             sinking_waterlines: Default::default(),
             surface_palette: Default::default(),
             flying_credits: Default::default(),
+            kratos_damage_text: Default::default(),
             detail: Default::default(),
             placement_preview_art: Default::default(),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -286,6 +291,14 @@ impl MatchPresentationState {
         &mut self.flying_credits
     }
 
+    pub fn damage_text(&self) -> &super::kratos_damage_text::KratosDamageText {
+        &self.kratos_damage_text
+    }
+
+    pub fn damage_text_mut(&mut self) -> &mut super::kratos_damage_text::KratosDamageText {
+        &mut self.kratos_damage_text
+    }
+
     pub fn detail(&self) -> std::cell::Ref<'_, super::detail::DetailState> {
         self.detail.borrow()
     }
@@ -406,6 +419,7 @@ impl MatchPresentationState {
     ) {
         self.effects.reset_for_load();
         self.flying_credits.clear_on_load();
+        self.kratos_damage_text.clear_on_load();
         if let Some(detail) = detail_rules {
             self.detail.get_mut().configure_normal(detail);
         }
@@ -511,6 +525,7 @@ impl MatchPresentationState {
             has_radar,
             radar_anim,
             flying_credits: &mut self.flying_credits,
+            kratos_damage_text: &mut self.kratos_damage_text,
             scenario_pause: self.effects.scenario_pause_mut(),
             sidebar_projection: self.sidebar.projection_mut(),
         }
