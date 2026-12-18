@@ -32,6 +32,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_combat_commit::dispatch_unit_lost_events;
 use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
@@ -167,9 +168,11 @@ impl DamageConsequences {
 
     /// A visit that fires nothing: no consequences, but its commit still
     /// delivers the overlay grid's pending navigation receipts and the smudge
-    /// grid's dirty cells, as [`Simulation::commit_fire_visit`]'s does.
-    pub(super) fn no_fire() -> Self {
-        Self::live_fire(DeathEffects::default(), Vec::new(), Vec::new(), Vec::new())
+    /// grid's dirty cells, as [`Simulation::commit_fire_visit`]'s does. `None`
+    /// with neither pending, as for most visits: there is nothing to commit.
+    pub(super) fn no_fire(map: &WorldMap) -> Option<Self> {
+        commit_work_pending(map.overlay_grid.as_ref(), map.smudge_grid.as_ref())
+            .then(|| Self::live_fire(DeathEffects::default(), Vec::new(), Vec::new(), Vec::new()))
     }
 
     /// Whether every step of [`Self::commit`] would find its input empty. The
@@ -227,8 +230,7 @@ impl DamageConsequences {
         frame_effects: &mut FrameEffects<'_>,
     ) -> DamageCommitReceipt {
         // A commit that carries nothing, with no navigation receipt or smudge
-        // dirt pending, writes nothing (VERA-only, results unchanged); most
-        // fire visits fire nothing.
+        // dirt pending, writes nothing (VERA-only, results unchanged).
         if self.carries_nothing()
             && !commit_work_pending(
                 world.map.overlay_grid.as_ref(),
@@ -393,10 +395,7 @@ impl DamageConsequences {
 /// Whether a commit that carries nothing still has work: every commit
 /// publishes the overlay grid's pending navigation receipts, and an
 /// ordinary one the smudge grid's dirty cells.
-pub(super) fn commit_work_pending(
-    overlays: Option<&OverlayGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
-) -> bool {
+fn commit_work_pending(overlays: Option<&OverlayGrid>, smudge_grid: Option<&SmudgeGrid>) -> bool {
     overlays.is_some_and(|grid| grid.has_synchronous_navigation_cells())
         || smudge_grid.is_some_and(|grid| grid.has_dirty())
 }

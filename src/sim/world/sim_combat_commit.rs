@@ -365,11 +365,9 @@ impl Simulation {
             rules,
             frame_effects,
         ) {
-            return damage_consequences::DamageConsequences::no_fire().commit(
-                self,
-                rules,
-                frame_effects,
-            );
+            return damage_consequences::DamageConsequences::no_fire(&self.map)
+                .map(|pending| pending.commit(self, rules, frame_effects))
+                .unwrap_or_default();
         }
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);

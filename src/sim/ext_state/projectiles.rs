@@ -12,7 +12,8 @@
 //!
 //! Decision points (each checks `TriggerRuntime::module_decides` first):
 //! - `Launch` → a `PathSpec`, once per bullet `BulletClass::Fire` launches
-//!   through the combat owner (`combat::projectile_delivery::admit_bullet`:
+//!   through the combat owner
+//!   (`combat::projectile_delivery::admit_fired_bullet`:
 //!   FireAt and a `Fire` plan, shrapnel, airburst, NukeMaker, the silo and
 //!   trigger strikes), after its Unlimbo, Ares' launch firestorm test and
 //!   before an `Inviso=` bullet's placement, which is never asked (it does

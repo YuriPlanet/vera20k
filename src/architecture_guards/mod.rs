@@ -112,6 +112,8 @@ fn production_scenario_mode_reads_stay_behind_admission() {
         "sim/combat/base_defense_response.rs",
         "sim/combat/greatest_threat.rs",
         "sim/combat/world_fire.rs",
+        "sim/combat/world_fire/admission_phases.rs",
+        "sim/combat/world_fire/shot_phases.rs",
         "sim/crates/pickup.rs",
         "sim/crates/runtime.rs",
         "sim/house_strategy.rs",

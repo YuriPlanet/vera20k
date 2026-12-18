@@ -59,6 +59,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::client_world;
 use crate::sim::world::crash::aircraft_crash_smoke;
+use crate::sim::world::damage_consequences::DamageConsequences;
 use crate::sim::world::follow_ups::has_world_follow_ups;
 use crate::sim::world::idle_sleep::sleep_after_turn;
 use crate::sim::world::lifecycle::lose_projectile_targets;
@@ -1906,11 +1907,13 @@ impl Simulation {
                                     object_ctx
                                         .effects
                                         .flush_sound(|| self.client_world(), rules);
-                                    let receipt =
-                                        super::damage_consequences::DamageConsequences::no_fire()
-                                            .commit(self, rules, &mut object_ctx.effects);
-                                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                                    outcome.destroyed_structure |= receipt.structure_destroyed;
+                                    if let Some(pending) = DamageConsequences::no_fire(&self.map) {
+                                        let receipt =
+                                            pending.commit(self, rules, &mut object_ctx.effects);
+                                        outcome.bridge_state_changed |=
+                                            receipt.bridge_state_changed;
+                                        outcome.destroyed_structure |= receipt.structure_destroyed;
+                                    }
                                     changes = None;
                                 }
                                 continue;
@@ -1995,12 +1998,8 @@ impl Simulation {
                     object_ctx
                         .effects
                         .flush_sound(|| self.client_world(), rules);
-                    if super::damage_consequences::commit_work_pending(
-                        self.map.overlay_grid.as_ref(),
-                        self.map.smudge_grid.as_ref(),
-                    ) {
-                        let receipt = super::damage_consequences::DamageConsequences::no_fire()
-                            .commit(self, rules, &mut object_ctx.effects);
+                    if let Some(pending) = DamageConsequences::no_fire(&self.map) {
+                        let receipt = pending.commit(self, rules, &mut object_ctx.effects);
                         outcome.bridge_state_changed |= receipt.bridge_state_changed;
                         outcome.destroyed_structure |= receipt.structure_destroyed;
                     }
@@ -2055,16 +2054,9 @@ impl Simulation {
                 // post-turn parallel pass (neither post-move nor move sounds
                 // produce overlay/smudge dirt).
                 if walked.is_ok()
-                    && super::damage_consequences::commit_work_pending(
-                        self.map.overlay_grid.as_ref(),
-                        self.map.smudge_grid.as_ref(),
-                    )
+                    && let Some(pending) = DamageConsequences::no_fire(&self.map)
                 {
-                    let receipt = super::damage_consequences::DamageConsequences::no_fire().commit(
-                        self,
-                        rules,
-                        &mut object_ctx.effects,
-                    );
+                    let receipt = pending.commit(self, rules, &mut object_ctx.effects);
                     outcome.bridge_state_changed |= receipt.bridge_state_changed;
                     outcome.destroyed_structure |= receipt.structure_destroyed;
                 }
@@ -2901,10 +2893,11 @@ impl Simulation {
                             &mut object_ctx.effects,
                         );
                         // A visit that fires nothing commits no consequences.
-                        let receipt = super::damage_consequences::DamageConsequences::no_fire()
-                            .commit(sim, rules, &mut object_ctx.effects);
-                        outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                        outcome.destroyed_structure |= receipt.structure_destroyed;
+                        if let Some(pending) = DamageConsequences::no_fire(&sim.map) {
+                            let receipt = pending.commit(sim, rules, &mut object_ctx.effects);
+                            outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                            outcome.destroyed_structure |= receipt.structure_destroyed;
+                        }
                     }
                     return Ok(outcome);
                 }
@@ -3421,11 +3414,9 @@ impl Simulation {
                 // A quiet unit's fire visit fires nothing and changes nothing
                 // (`world::quiet_units`); its commit remains.
                 let receipt = if quiet(sim) {
-                    super::damage_consequences::DamageConsequences::no_fire().commit(
-                        sim,
-                        rules,
-                        &mut object_ctx.effects,
-                    )
+                    DamageConsequences::no_fire(&sim.map)
+                        .map(|pending| pending.commit(sim, rules, &mut object_ctx.effects))
+                        .unwrap_or_default()
                 } else {
                     sim.commit_fire_visit(
                         crate::sim::combat::world_fire::FireVisit::UnitTarget(stable_id),

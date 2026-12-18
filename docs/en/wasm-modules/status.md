@@ -667,7 +667,7 @@ modules, external modders, freeze), and the later items (peer calls,
 - `Launch` and `ProjectileFrame`, projectile references and properties (7.4),
   per-projectile module data and paths: `src/sim/ext_state/projectiles.rs`;
   `ProjectileStore::reaches_candidate_step`, `ModuleMotion` in
-  `src/sim/projectile.rs`; asked from `combat::projectile_delivery::admit_bullet`
+  `src/sim/projectile.rs`; asked from `combat::projectile_delivery::admit_fired_bullet`
   and `Simulation::visit_logic_bullet`. Tests `ext_modules_flight_tests.rs`.
 - `FatalDamage` decision form, the death plan: `src/sim/combat/death_plan.rs`,
   read at the entry of `world_receiver::handle_death`; tests
