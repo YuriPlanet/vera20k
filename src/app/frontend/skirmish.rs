@@ -506,6 +506,62 @@ mod tests {
     }
 
     #[test]
+    fn a_seat_with_its_own_credits_builds_its_house_with_them() {
+        let mut session = test_session();
+        session
+            .options
+            .set_seat_credits(vec![
+                crate::skirmish_launch::SeatCredits {
+                    row: 1,
+                    player: None,
+                    credits: 30_000,
+                },
+                crate::skirmish_launch::SeatCredits {
+                    row: 0,
+                    player: Some("Player".into()),
+                    credits: 9050,
+                },
+            ])
+            .unwrap();
+        let credits = |session: &SkirmishLaunchSession| {
+            normalized_launch_slots(session)
+                .iter()
+                .map(|slot| (slot.owner_name.clone(), slot.starting_credits))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            credits(&session),
+            [("Player".into(), 9050), ("Computer1".into(), 30_000)]
+        );
+        // Credits a Cooperative room was left with go unplayed: a mission
+        // plays its campaign's money.
+        let mut cooperative = session.clone();
+        cooperative.mode.class = crate::skirmish_modes::MpModeClass::Cooperative;
+        assert_eq!(
+            credits(&cooperative),
+            [("Player".into(), 10_000), ("Computer1".into(), 10_000)]
+        );
+        // Another person in the seat, or one watching, starts with the
+        // room's credits.
+        session.humans[0].name = "Late".into();
+        assert_eq!(
+            credits(&session),
+            [("Late".into(), 10_000), ("Computer1".into(), 30_000)]
+        );
+        session.humans[0].name = "Player".into();
+        session.options.seat_credits = vec![crate::skirmish_launch::SeatCredits {
+            row: 0,
+            player: Some("Player".into()),
+            credits: 9050,
+        }];
+        session.humans[0].set_observer(true);
+        assert_eq!(
+            credits(&session),
+            [("Player".into(), 10_000), ("Computer1".into(), 10_000)]
+        );
+    }
+
+    #[test]
     fn skirmish_launch_same_explicit_team_creates_mutual_alliance() {
         let mut session = test_session();
         session.local_slot_mut().team = LaunchTeam::Team(0);

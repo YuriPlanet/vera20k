@@ -71,7 +71,10 @@ fn refused_newest_option(session: &mut MatchSession) -> Option<&'static str> {
         return None;
     }
     let mut options = session.network_setup()?.options.clone();
-    let line = if options.host_rules.automation_allowed {
+    let line = if !options.seat_credits.is_empty() {
+        options.seat_credits.clear();
+        "VERA:SeatCreditsNotTaken"
+    } else if options.host_rules.automation_allowed {
         options.host_rules.automation_allowed = false;
         "VERA:AllowAutomationNotTaken"
     } else if options.host_rules.unit_rebalance {
@@ -541,9 +544,22 @@ mod tests {
         launch.options.host_rules.unit_rebalance = true;
         launch.options.host_rules.retail_pathfinding = true;
         launch.options.host_rules.automation_allowed = true;
+        launch.options.seat_credits = vec![crate::skirmish_launch::SeatCredits {
+            row: 0,
+            player: None,
+            credits: 9050,
+        }];
         let mut room = MatchSession::default();
         room.enter_network(NetworkReturnContext::Wol);
         room.accept_network_setup(launch, true, None, true).unwrap();
+        // The seats' own credits are the newest option, so they go first.
+        assert_eq!(
+            refused_newest_option(&mut room),
+            Some("VERA:SeatCreditsNotTaken")
+        );
+        let options = &room.network_setup().unwrap().options;
+        assert!(options.seat_credits.is_empty());
+        assert!(options.host_rules.automation_allowed);
         assert_eq!(
             refused_newest_option(&mut room),
             Some("VERA:AllowAutomationNotTaken")
