@@ -2874,6 +2874,7 @@ fn emit_building_anims(
                     building,
                     tint,
                     attached_palette,
+                    light_grid,
                     sim,
                     rules,
                 )
@@ -3083,7 +3084,15 @@ fn emit_unit_terrain_body(
         },
         |p| p.lift_px,
     );
-    let palette_light = if smooth_lighting {
+    let palette_light = if smooth_lighting
+        && !crate::app::presentation::lighting::has_non_additive_effect_light(
+            entity,
+            sim,
+            Some(&runtime.resources.rules),
+            false,
+            false,
+        )
+    {
         crate::render::palette_light::PaletteLight::cell_smooth(
             grid,
             cell,

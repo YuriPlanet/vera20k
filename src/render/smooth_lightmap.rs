@@ -175,7 +175,8 @@ pub fn f32_to_f16(value: f32) -> u16 {
     }
 
     let unbiased = exp - 127;
-    if unbiased < -24 {
+    // At exponent -25 only the exact half-way value rounds to zero.
+    if unbiased < -25 {
         return sign;
     }
     if unbiased < -14 {
@@ -726,6 +727,10 @@ mod tests {
         assert_eq!(f32_to_f16(-1.0), 0xBC00);
         assert_eq!(f32_to_f16(2.0), 0x4000);
         assert_eq!(f32_to_f16(-0.5), 0xB800);
+        let half_step = 2.0_f32.powi(-25);
+        assert_eq!(f32_to_f16(half_step), 0);
+        assert_eq!(f32_to_f16(half_step.next_up()), 1);
+        assert_eq!(f32_to_f16(-half_step.next_up()), 0x8001);
         assert_eq!(f32_to_f16(f32::NAN), 0x0000);
         assert_eq!(f32_to_f16(f32::INFINITY), 0x0000);
         // Out-of-range finite values clamp safely below f16 Inf.

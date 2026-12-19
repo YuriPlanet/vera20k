@@ -190,6 +190,17 @@ impl PaletteLight {
         ])
     }
 
+    /// An attached animation uses its own palette but shares its parent's
+    /// brightness and, when present, its world lightmap coordinates.
+    pub fn as_plain_light(self, rows: u32) -> Self {
+        let plain = Self::plain(rows, self.brightness());
+        if self.is_smooth() {
+            plain.with_smooth(self.smooth_lift_px(), self.smooth_mode())
+        } else {
+            plain
+        }
+    }
+
     pub fn with_brightness(mut self, brightness: i32) -> Self {
         self.0[3] = brightness as u32;
         self

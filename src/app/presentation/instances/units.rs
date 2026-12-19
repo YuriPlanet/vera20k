@@ -1232,7 +1232,7 @@ pub(crate) fn unit_visitor<'a>(
                         },
                         pos.z(),
                         tint,
-                        palette_light.brightness(),
+                        palette_light,
                         geometry.depth_xyz,
                     )
                 {

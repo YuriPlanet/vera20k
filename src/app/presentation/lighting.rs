@@ -1039,49 +1039,59 @@ pub(crate) fn building_anim_light(
     building: &crate::app::presentation::frame::ObjectRecord,
     tint: [f32; 3],
     light: crate::render::palette_light::PaletteLight,
+    grid: &CellLightGrid,
     sim: &Simulation,
     rules: Option<&RuleSet>,
 ) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
-    let custom = rules.map_or(0, |rules| custom_tint(building, sim, rules).1);
-    let (tint, light) = if let Some(sample) = building.building_art.tint_sample() {
-        effect_light(
-            tint,
-            light,
-            TintLightState {
-                building: true,
-                custom_before_effects: false,
-                flashed: sample.flashed(),
-                curtain: sample.invulnerability(),
-                curtain_extra: curtain_extra_tint(
-                    rules,
-                    sample.invulnerability().map(|state| state.kind()),
-                ),
-                airstrike: sample.airstrike(),
-                airstrike_active: sample.airstrike_active(),
-                frame: sample.frame(),
-                custom_intensity: custom,
-            },
-        )
+    let (frame, flashed, curtain, airstrike, airstrike_active) =
+        if let Some(sample) = building.building_art.tint_sample() {
+            (
+                sample.frame(),
+                sample.flashed(),
+                sample.invulnerability(),
+                sample.airstrike(),
+                sample.airstrike_active(),
+            )
+        } else {
+            (
+                sim.session().binary_frame().wrapping_sub(1),
+                building.flashed,
+                building.details().invulnerability.as_ref(),
+                &building.details().airstrike_tint,
+                building.place.airstrike_tint_active,
+            )
+        };
+    // A flash or tint must transform the lamp contribution too. Use the
+    // slot's own saved frame, which can differ from the current body.
+    let light = if light.is_smooth()
+        && (flashed
+            || airstrike_active
+            || crate::sim::superweapon::invulnerability::is_invulnerable(curtain, frame))
+    {
+        let cell = (building.position.rx(), building.position.ry());
+        let brightness = grid.cell_light_at(cell).map_or(light.brightness(), |cell| {
+            let extra = light.brightness().wrapping_sub(cell.base_top_no_lights());
+            cell.top_scalar.wrapping_add(extra)
+        });
+        light.without_smooth().with_brightness(brightness)
     } else {
-        let curtain_extra = curtain_extra_tint(
-            rules,
-            building
-                .details()
-                .invulnerability
-                .as_ref()
-                .map(|state| state.kind()),
-        );
-        techno_effect_light_at(
-            building,
-            tint,
-            light,
-            sim.session().binary_frame().wrapping_sub(1),
-            building.place.airstrike_tint_active,
-            custom,
-            curtain_extra,
-            TechnoDraw::Shape,
-        )
+        light
     };
+    let (tint, light) = effect_light(
+        tint,
+        light,
+        TintLightState {
+            building: true,
+            custom_before_effects: false,
+            flashed,
+            curtain,
+            curtain_extra: curtain_extra_tint(rules, curtain.map(|state| state.kind())),
+            airstrike,
+            airstrike_active,
+            frame,
+            custom_intensity: rules.map_or(0, |rules| custom_tint(building, sim, rules).1),
+        },
+    );
     if light.is_smooth() {
         (tint, light)
     } else {
