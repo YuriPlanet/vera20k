@@ -615,8 +615,17 @@ fn smoke_hit(
 #[test]
 fn a_player_load_rebuilds_a_presentation_smoke_without_another_hit() {
     use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
-    for (damage, label) in [(60, "yellow"), (110, "red")] {
+    for (damage, was_cloaked, label) in [
+        (60, false, "yellow"),
+        (110, false, "red"),
+        (60, true, "uncloaking"),
+    ] {
         let (rules, mut sim, source, victim) = smoke_receiver("");
+        if was_cloaked {
+            let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+            cloak.set_state_for_test(2);
+            sim.substrate.entities.install_cloak_record(victim, cloak);
+        }
         smoke_hit(&rules, &mut sim, source, victim, damage);
         assert_eq!(
             sim.entities().health(victim).unwrap().current(),
@@ -643,6 +652,9 @@ fn a_player_load_rebuilds_a_presentation_smoke_without_another_hit() {
             )
             .expect("player world restores")
             .0;
+        if was_cloaked {
+            assert_eq!(loaded.substrate.entities.cloak(victim).unwrap().state(), 3);
+        }
         let systems = loaded.particle_systems();
         assert!(
             systems.is_empty(),

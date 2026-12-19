@@ -1178,14 +1178,16 @@ impl Simulation {
                 continue;
             }
             let status = core.status();
-            // Smoke is detached by death, limbo, warp, crash, sinking and
-            // cloaking, and never exists for an object off the map.
+            // A hit can start uncloaking (state 3) before it creates smoke.
+            // Only cloaking and fully hidden owners still suppress it.
             if !status.is_active()
                 || !status.is_live_on_map(core.is_alive())
                 || status.is_warped_out()
                 || entity.crash.is_crashing()
                 || entity.sinking().is_active()
-                || entity.cloak().is_some_and(|cloak| cloak.state() != 0)
+                || entity
+                    .cloak()
+                    .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
             {
                 continue;
             }
