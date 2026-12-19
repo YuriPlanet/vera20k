@@ -2924,18 +2924,23 @@ pub fn cell_centre_world_point(rx: u16, ry: u16, z: u8) -> (f32, f32) {
 /// unreachable in ordinary play; it is reproduced rather than silently repaired.
 pub fn selection_view_centre_leptons(coords: &[(i32, i32, i32)]) -> Option<(i32, i32, i32)> {
     let count = i32::try_from(coords.len()).ok().filter(|n| *n > 0)?;
-    // Native accumulates in a 32-bit register and wraps; a debug build would
-    // otherwise panic where gamemd keeps going. Unreachable below five figures
-    // of selected units, but the project's scale target is 20 000.
-    let sum = coords.iter().fold((0i32, 0i32, 0i32), |acc, c| {
-        (
-            acc.0.wrapping_add(c.0),
-            acc.1.wrapping_add(c.1),
-            acc.2.wrapping_add(c.2),
-        )
-    });
-    // C integer division truncates toward zero, and so does Rust's.
-    let mean = (sum.0 / count, sum.1 / count, sum.2 / count);
+    // A 20,000-unit selection can exceed a 32-bit sum on either map
+    // axis. Keep the full sums through the second average as well.
+    let mut sum = (0i64, 0i64, 0i64);
+    for &(x, y, z) in coords {
+        sum.0 += i64::from(x);
+        sum.1 += i64::from(y);
+        sum.2 += i64::from(z);
+    }
+    let average = |(x, y, z): (i64, i64, i64), n: i32| {
+        let divisor = i64::from(n);
+        Some((
+            i32::try_from(x / divisor).ok()?,
+            i32::try_from(y / divisor).ok()?,
+            i32::try_from(z / divisor).ok()?,
+        ))
+    };
+    let mean = average(sum, count)?;
     if count <= 2 {
         return Some(mean);
     }
@@ -2953,12 +2958,10 @@ pub fn selection_view_centre_leptons(coords: &[(i32, i32, i32)]) -> Option<(i32,
         }
     }
 
-    let divisor = count - 1;
-    Some((
-        (sum.0 - outlier.0) / divisor,
-        (sum.1 - outlier.1) / divisor,
-        (sum.2 - outlier.2) / divisor,
-    ))
+    sum.0 -= i64::from(outlier.0);
+    sum.1 -= i64::from(outlier.1);
+    sum.2 -= i64::from(outlier.2);
+    average(sum, count - 1)
 }
 
 /// Put an absolute lepton coordinate at the centre of the tactical viewport.
@@ -3921,6 +3924,53 @@ mod tests {
     fn entity_world_point(rx: u16, ry: u16, z: u8) -> (f32, f32) {
         use crate::util::lepton::{CELL_CENTER_LEPTON, lepton_to_screen};
         lepton_to_screen(rx, ry, CELL_CENTER_LEPTON, CELL_CENTER_LEPTON, z)
+    }
+
+    #[test]
+    fn selection_centre_stays_with_large_armies_on_colossal_maps() {
+        // All three rectangles have centre (550, 500) in cell units.
+        // The corners tie. Reversing selection changes which corner is removed.
+        for (width, y, reversed_y) in [
+            (100, 128_001, 127_998),
+            (160, 128_000, 127_999),
+            (200, 128_000, 127_999),
+        ] {
+            let left = 550 - width / 2;
+            let mut army: Vec<_> = (450..550)
+                .flat_map(|row| {
+                    (left..left + width).map(move |x| (x * 256 + 128, row * 256 + 128, 0))
+                })
+                .collect();
+            assert_eq!(
+                selection_view_centre_leptons(&army),
+                Some((140_801, y, 0)),
+                "width {width}"
+            );
+            army.reverse();
+            assert_eq!(
+                selection_view_centre_leptons(&army),
+                Some((140_798, reversed_y, 0)),
+                "width {width}, reversed"
+            );
+        }
+    }
+
+    #[test]
+    fn selection_centre_keeps_signed_rounding_and_distance_ties() {
+        let centre = selection_view_centre_leptons;
+        assert_eq!(centre(&[]), None);
+        assert_eq!(centre(&[(5, 6, 7)]), Some((5, 6, 7)));
+        assert_eq!(centre(&[(-4, 2, 1), (1, 3, 8)]), Some((-1, 2, 4)));
+        // The first and last distances tie after whole-lepton truncation.
+        assert_eq!(
+            centre(&[(257, 0, 0), (130, 0, 0), (0, 0, 0)]),
+            Some((65, 0, 0))
+        );
+        assert_eq!(
+            centre(&[(0, 0, 800), (0, 0, 0), (256, 0, 0)]),
+            Some((128, 0, 0))
+        );
+        assert_eq!(centre(&[(6, 8, 10); 3]), Some((9, 12, 15)));
     }
 
     #[test]
