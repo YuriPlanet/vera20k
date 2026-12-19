@@ -26,6 +26,16 @@ fn word_to_rgb8(word: u32) -> vec3u {
     return vec3u(((word >> 11u) & 31u) << 3u, ((word >> 5u) & 63u) << 2u, (word & 31u) << 3u);
 }
 
+fn word_to_rgb8_expanded(word: u32) -> vec3u {
+    if (word & SMOOTH_WORD_BIT) != 0u {
+        return vec3u((word >> 16u) & 255u, (word >> 8u) & 255u, word & 255u);
+    }
+    let r5 = (word >> 11u) & 31u;
+    let g6 = (word >> 5u) & 63u;
+    let b5 = word & 31u;
+    return vec3u((r5 << 3u) | (r5 >> 2u), (g6 << 2u) | (g6 >> 4u), (b5 << 3u) | (b5 >> 2u));
+}
+
 fn half_word(word: u32) -> u32 {
     if (word & SMOOTH_WORD_BIT) != 0u {
         return pack_smooth_word(word_to_rgb8(word) >> vec3u(1u));
@@ -47,12 +57,13 @@ fn blend_word(source: u32, destination: u32, selector_bits: u32) -> u32 {
         let d = (destination >> 2u) & 0x39e7u;
         return select(s + d * 3u, s * 3u + d, selector == 2u) & 0xffffu;
     }
-    let d = word_to_rgb8(destination);
+    let d = word_to_rgb8_expanded(destination);
     if selector == 0u {
         if (selector_bits & 1u) != 0u { return pack_smooth_word(d >> vec3u(1u)); }
-        return pack_smooth_word(word_to_rgb8(source));
+        if (source & SMOOTH_WORD_BIT) == 0u { return source & 0xffffu; }
+        return source;
     }
-    let s = word_to_rgb8(source);
+    let s = word_to_rgb8_expanded(source);
     if selector == 4u {
         return pack_smooth_word((s + d) >> vec3u(1u));
     }

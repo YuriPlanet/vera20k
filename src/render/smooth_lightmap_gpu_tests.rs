@@ -871,7 +871,7 @@ fn elevation_wrapping_aligns_terrain_z_ramps_cliffs_bridges_buildings_and_units(
             .with_smooth(lift_px, SMOOTH_MODE_TERRAIN_Z);
         let cell_lift_light = PaletteLight::new([1000; 3], 27, base_intensity, false)
             .with_smooth(lift_px, SMOOTH_MODE_LIFT);
-        let scheme_lift_light = PaletteLight::color_scheme([1000; 3], base_intensity)
+        let scheme_lift_light = PaletteLight::color_scheme([800, 800, 900], base_intensity)
             .with_smooth(lift_px, SMOOTH_MODE_LIFT);
         let inst = SpriteInstance {
             position: [tile_left, screen_top],
@@ -1311,5 +1311,280 @@ fn smooth_shadow_halving_avoids_rgb565_banding() {
         "smooth shadows must avoid RGB565 staircase re-banding: smooth_steps={}, classic_steps={}",
         smooth_steps.len(),
         classic_steps.len()
+    );
+}
+
+#[test]
+#[ignore = "requires a GPU; verifies global override retints preserve colored lamp pools, neutral AltPalette stays untinted, and SE map border has no hard cutoff"]
+fn override_retint_neutral_alt_palette_and_se_border() {
+    let gpu = Gpu::new();
+    let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+    let mut lightmap = SmoothLightmap::new(&gpu.device, &gpu.queue);
+
+    // 1. Colored lamp under a global Ion/Dominator override (`override_mode = true`)
+    //    must keep its bright pool tinted in the global override RGB instead of vanishing.
+    let cx = 16 * LEPTONS_PER_CELL_I32 + 128;
+    let cy = 16 * LEPTONS_PER_CELL_I32 + 128;
+    let (screen_x, screen_y) = absolute_leptons_to_screen(cx, cy, 0);
+    let size = [256u32, 128u32];
+    let cam = [
+        (screen_x - size[0] as f32 / 2.0).round(),
+        (screen_y - size[1] as f32 / 2.0).round(),
+    ];
+    let mid_x = (screen_x - cam[0]).round() as u32;
+    let mid_y = (screen_y - cam[1]).round() as u32;
+
+    let red_lamp = PointLight {
+        center_x: cx,
+        center_y: cy,
+        radius_leptons: 1000,
+        intensity: 10,
+        tint: [1500, 10, 10],
+        active: true,
+        detail: true,
+    };
+    let ion_rgb = [0.35, 0.45, 1.0];
+    lightmap.sync(
+        &gpu.device,
+        &gpu.queue,
+        true,
+        [32, 32],
+        [0.8, 0.8, 0.9],
+        ion_rgb,
+        true,
+        1,
+        || [&red_lamp],
+    );
+    batch.bind_smooth_lightmap(&gpu.device, Some(&lightmap));
+    batch.update_camera_on_queue(
+        &gpu.queue,
+        size[0] as f32,
+        size[1] as f32,
+        cam[0],
+        cam[1],
+        1.0,
+        DEPTH_AXIS,
+    );
+
+    let bg = create_solid_zdepth_bind_group(
+        &gpu,
+        &batch,
+        256,
+        128,
+        [180, 180, 180, 255],
+        &vec![15u8; 256 * 128],
+    );
+    let mut sprite_bytes = Vec::with_capacity(64 * 64 * 4);
+    for _ in 0..(64 * 64) {
+        sprite_bytes.extend_from_slice(&[180, 180, 180, 255]);
+    }
+    let sprite_tex = batch.create_texture_on_device(
+        &gpu.device,
+        &gpu.queue,
+        &sprite_bytes,
+        64,
+        64,
+        Some(&vec![10u8; 64 * 64]),
+    );
+
+    let color = gpu.target(size, FORMAT);
+    let depth = gpu.target(size, DEPTH_FORMAT);
+    let color_view = color.create_view(&Default::default());
+    let depth_view = depth.create_view(&Default::default());
+
+    let terrain_inst = SpriteInstance {
+        position: [cam[0], cam[1]],
+        size: [size[0] as f32, size[1] as f32],
+        uv_size: [1.0, 1.0],
+        tint: [1.0; 3],
+        palette_light: PaletteLight::new([1000; 3], 27, 450, false)
+            .with_smooth(0, SMOOTH_MODE_LIFT),
+        alpha: 1.0,
+        depth: 0.5,
+        z_adjust: -30.0,
+        ..Default::default()
+    };
+    // 2. Neutral-RGB scheme sprite (e.g. Phobos AltPalette with ApplyLighting=no)
+    //    placed in the top-left corner must stay neutral grey instead of turning blue.
+    let neutral_alt_inst = SpriteInstance {
+        position: [cam[0] + 4.0, cam[1] + 4.0],
+        size: [32.0, 32.0],
+        uv_size: [1.0, 1.0],
+        tint: [1.0; 3],
+        palette_light: PaletteLight::new([1000; 3], 53, 700, true)
+            .with_smooth(0, SMOOTH_MODE_LIFT),
+        alpha: 1.0,
+        depth: 0.2,
+        z_adjust: -200.0,
+        z_gradient: ZGradient::Flat as u32,
+        ..Default::default()
+    };
+    let t_buf = upload_instances(&gpu.device, &[terrain_inst]);
+    let s_buf = upload_instances(&gpu.device, &[neutral_alt_inst]);
+
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    clear(
+        &mut encoder,
+        &color_view,
+        &depth_view,
+        0xFFFF,
+        wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+    );
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Override retint pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color_view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        batch.draw_with_buffer_zdepth(&mut pass, &bg, &t_buf, 1);
+        batch.draw_zsprite_range(
+            &mut pass,
+            &sprite_tex,
+            batch.default_zshape_bind_group(),
+            &s_buf,
+            0,
+            1,
+            false,
+        );
+    }
+    let read = gpu.read(&mut encoder, &color);
+    let out = gpu.finish(encoder, &[read], size).pop().unwrap();
+
+    let center = pixel_rgb(&out, size[0], mid_x, mid_y);
+    let edge = pixel_rgb(&out, size[0], 4, mid_y);
+    assert!(
+        luma(center) > luma(edge) + 120 && center[2] > center[0] + 50,
+        "global override retint must keep colored lamp brightness pool in override hue: center={center:?}, edge={edge:?}"
+    );
+    let alt_px = pixel_rgb(&out, size[0], 16, 16);
+    assert!(
+        (i32::from(alt_px[0]) - i32::from(alt_px[2])).abs() <= 2
+            && (i32::from(alt_px[1]) - i32::from(alt_px[2])).abs() <= 2,
+        "neutral-RGB AltPalette scheme must stay neutral grey under override retint: {alt_px:?}"
+    );
+
+    // 3. SE border cell: a lamp centered on the last cell (31, 31) must remain
+    //    smoothly lit all the way to the SE edge without dropping to zero in the last sub-texel.
+    let border_lamp = PointLight {
+        center_x: 31 * LEPTONS_PER_CELL_I32 + 128,
+        center_y: 31 * LEPTONS_PER_CELL_I32 + 128,
+        radius_leptons: 1024,
+        intensity: 600,
+        tint: [200, 200, 200],
+        active: true,
+        detail: true,
+    };
+    let (bx, by) = absolute_leptons_to_screen(
+        31 * LEPTONS_PER_CELL_I32 + 245,
+        31 * LEPTONS_PER_CELL_I32 + 245,
+        0,
+    );
+    let border_size = [64u32, 64u32];
+    let border_cam = [(bx - 32.0).round(), (by - 32.0).round()];
+    lightmap.sync(
+        &gpu.device,
+        &gpu.queue,
+        true,
+        [32, 32],
+        [1.0; 3],
+        [1.0; 3],
+        false,
+        2,
+        || [&border_lamp],
+    );
+    batch.bind_smooth_lightmap(&gpu.device, Some(&lightmap));
+    batch.update_camera_on_queue(
+        &gpu.queue,
+        border_size[0] as f32,
+        border_size[1] as f32,
+        border_cam[0],
+        border_cam[1],
+        1.0,
+        DEPTH_AXIS,
+    );
+    let border_bg = create_solid_zdepth_bind_group(
+        &gpu,
+        &batch,
+        64,
+        64,
+        [180, 180, 180, 255],
+        &vec![15u8; 64 * 64],
+    );
+    let border_color = gpu.target(border_size, FORMAT);
+    let border_depth = gpu.target(border_size, DEPTH_FORMAT);
+    let bc_view = border_color.create_view(&Default::default());
+    let bd_view = border_depth.create_view(&Default::default());
+    let b_inst = SpriteInstance {
+        position: [border_cam[0], border_cam[1]],
+        size: [64.0, 64.0],
+        uv_size: [1.0, 1.0],
+        tint: [1.0; 3],
+        palette_light: PaletteLight::new([1000; 3], 27, 350, false)
+            .with_smooth(0, SMOOTH_MODE_LIFT),
+        alpha: 1.0,
+        depth: 0.5,
+        z_adjust: -30.0,
+        ..Default::default()
+    };
+    let b_buf = upload_instances(&gpu.device, &[b_inst]);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    clear(
+        &mut encoder,
+        &bc_view,
+        &bd_view,
+        0xFFFF,
+        wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+    );
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("SE border pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &bc_view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &bd_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        batch.draw_with_buffer_zdepth(&mut pass, &border_bg, &b_buf, 1);
+    }
+    let read = gpu.read(&mut encoder, &border_color);
+    let border_out = gpu.finish(encoder, &[read], border_size).pop().unwrap();
+    let se_px = pixel_rgb(&border_out, 64, 32, 32);
+    // Unlit ambient 350 on 180 = 63; with border lamp at (31.95, 31.95) it must stay brightly lit (> 120).
+    assert!(
+        se_px[0] > 120,
+        "SE map border pixel inside last sub-texel must remain lit without abrupt zero cutoff: {se_px:?}"
     );
 }

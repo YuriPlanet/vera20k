@@ -1019,10 +1019,26 @@ pub(crate) fn unit_visitor<'a>(
                 // where its Carryall is drawn.
                 let light_at =
                     carried.map_or_else(|| geometry.drawn_point(), |carried| carried.light_at);
-                let smooth_lift = smooth_lighting.then(|| {
+                let non_additive_effect =
+                    crate::app::presentation::lighting::has_non_additive_effect_light(
+                        entity, sim, rules, false, true,
+                    );
+                let smooth_lift = (smooth_lighting && !non_additive_effect).then(|| {
                     let z_leptons = light_at.map_or(geometry.xyz[2], |c| c.z);
+                    let drop = if carried.is_some() && entity.on_carryall {
+                        CARRIED_DROP_PIXELS as i32
+                    } else {
+                        0
+                    };
+                    let ion_lift = if carried.is_some() {
+                        i32::from(entity.ion_blast_lift_pixels())
+                    } else {
+                        0
+                    };
                     crate::util::native_x87::adjust_for_z_standard(z_leptons)
                         + render_pose.visual_lift.round() as i32
+                        + ion_lift
+                        - drop
                 });
                 let (tint, palette_light) = voxel_body_light_with_smooth(
                     match_state.match_presentation.effects().lighting().grid(),

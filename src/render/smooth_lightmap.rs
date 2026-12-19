@@ -240,20 +240,18 @@ fn normalize_point_light(light: &PointLight) -> Option<NormalizedLight> {
     if !light.active || !light.detail || light.radius_leptons <= 0 {
         return None;
     }
-    // Custom map lamps that omit `Light*Tint=` inherit the `[1_000_000; 3]`
-    // default white tint, which saturates almost immediately into a hard disc.
-    // In smooth mode, map that exact sentinel to neutral white `+1.0` (`1000`
-    // milli-units) so the pool reaches the same bright center while fading
-    // smoothly to the edge.
-    let tint = if light.tint == DEFAULT_WHITE_TINT_SENTINEL {
-        [1.0, 1.0, 1.0]
-    } else {
-        [
-            light.tint[0] as f32 / 1000.0,
-            light.tint[1] as f32 / 1000.0,
-            light.tint[2] as f32 / 1000.0,
-        ]
-    };
+    // Custom map lamps that omit any `Light*Tint=` channel inherit the
+    // `1_000_000` default white sentinel on the omitted channel(s), which
+    // saturates almost immediately into a hard disc. In smooth mode, map that
+    // exact sentinel per channel to neutral `+1.0` (`1000` milli-units) so the
+    // pool reaches the same bright center while fading smoothly to the edge.
+    let tint = [0, 1, 2].map(|c| {
+        if light.tint[c] == DEFAULT_WHITE_TINT_SENTINEL[c] {
+            1.0
+        } else {
+            light.tint[c] as f32 / 1000.0
+        }
+    });
     let intensity = light.intensity as f32 / 1000.0;
     if intensity == 0.0 && tint == [0.0; 3] {
         return None;
@@ -861,6 +859,21 @@ mod tests {
         assert!((center[0] - 1.0).abs() < 1e-4);
         assert!((half[0] - 0.5).abs() < 1e-4);
         assert!((center[3] - 0.2).abs() < 1e-4);
+
+        // Partial `Light*Tint=` definitions normalize only the omitted sentinel
+        // channel(s) without disturbing explicitly authored channels.
+        let partial = PointLight {
+            tint: [1500, DEFAULT_WHITE_TINT_SENTINEL[1], DEFAULT_WHITE_TINT_SENTINEL[2]],
+            ..lamp
+        };
+        grid.update([&partial]);
+        let p_center = grid.sample_bilinear(8.0 * 256.0 + 128.0, 8.0 * 256.0 + 128.0);
+        let p_half = grid.sample_bilinear(8.0 * 256.0 + 128.0 + 512.0, 8.0 * 256.0 + 128.0);
+        assert!((p_center[0] - 1.5).abs() < 1e-4);
+        assert!((p_center[1] - 1.0).abs() < 1e-4);
+        assert!((p_center[2] - 1.0).abs() < 1e-4);
+        assert!((p_half[0] - 0.75).abs() < 1e-4);
+        assert!((p_half[1] - 0.5).abs() < 1e-4);
     }
 }
 

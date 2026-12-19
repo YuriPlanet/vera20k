@@ -1014,7 +1014,33 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         let tint = shp_body_tint(input.lighting, light_cell, entity.category(), extra_light);
         // Asked only where it is used: a building's body takes its own
         // light below, so only a voxel turret reads this one.
-        let smooth_lift = smooth_lighting.then_some(lift_px);
+        let non_additive_effect = crate::app::presentation::lighting::has_non_additive_effect_light(
+            entity,
+            sim,
+            rules,
+            disable_tint,
+            false,
+        );
+        let smooth_lift = (smooth_lighting && !non_additive_effect).then(|| {
+            if carrier.is_some() {
+                let z_leptons = carried_light_at.map_or(entity.hud.location.z, |c| c.z);
+                let drop = if entity.on_carryall {
+                    super::units::CARRIED_DROP_PIXELS as i32
+                } else {
+                    0
+                };
+                crate::util::native_x87::adjust_for_z_standard(z_leptons)
+                    + i32::from(entity.ion_blast_lift_pixels())
+                    - drop
+            } else if entity.category() == EntityCategory::Structure {
+                lift_px
+            } else {
+                placement.as_ref().map_or(
+                    lift_px + i32::from(entity.ion_blast_lift_pixels()),
+                    |p| p.lift_px,
+                )
+            }
+        });
         let selected_palette_light = || {
             crate::app::presentation::lighting::body_palette_light_with_smooth(
                 input.lighting,

@@ -850,6 +850,47 @@ pub(crate) fn phobos_deploying_anim_unit<'a>(
 /// custom intensity instead of the native Anim light. The caller keeps the
 /// current light for `UseNormalLight=yes`, where the hook discards custom
 /// intensity.
+/// Whether active flash, invulnerability curtain, airstrike tint, or
+/// deactivation/EMP dimming applies a non-additive intensity transform on this
+/// draw. Such draws fall back to the cell's full classic brightness so the CPU
+/// transform scales or replaces point-light intensity identically to retail
+/// instead of leaving unscaled GPU point-light deltas on top.
+pub(crate) fn has_non_additive_effect_light(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+    rules: Option<&RuleSet>,
+    disable_tint: bool,
+    voxel: bool,
+) -> bool {
+    if entity.flashed {
+        return true;
+    }
+    let frame = sim.session().binary_frame();
+    if !disable_tint {
+        let curtained = crate::sim::superweapon::invulnerability::is_invulnerable(
+            entity.details().invulnerability.as_ref(),
+            frame,
+        );
+        if curtained {
+            return true;
+        }
+        if entity.category() == crate::map::entities::EntityCategory::Structure
+            && entity.place.airstrike_tint_active
+        {
+            return true;
+        }
+    }
+    if voxel {
+        let is_unit = entity.category() == crate::map::entities::EntityCategory::Unit;
+        if entity.offline
+            || (is_unit && rules.is_some_and(|r| r.ares()) && entity.emp_remaining() > 0)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn unit_deploy_anim_effect_light(
     unit: &crate::app::presentation::frame::ObjectRecord,
     tint: [f32; 3],
@@ -862,6 +903,18 @@ pub(crate) fn unit_deploy_anim_effect_light(
     if !rules.phobos() {
         return (tint, light);
     }
+    let frame = sim.session().binary_frame();
+    let non_additive = unit.flashed
+        || crate::sim::superweapon::invulnerability::is_invulnerable(
+            unit.details().invulnerability.as_ref(),
+            frame,
+        )
+        || unit.place.airstrike_tint_active;
+    let light = if non_additive {
+        light.without_smooth()
+    } else {
+        light
+    };
     let custom = custom_tint(unit, sim, rules).1;
     let intensity = deploying_anim_intensity(unit, sim, lighting, cells, rules, light.is_smooth());
     effect_light(

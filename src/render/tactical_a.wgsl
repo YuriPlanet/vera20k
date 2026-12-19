@@ -99,10 +99,12 @@ fn world_ground_to_leptons(wx: f32, ground_row_y: f32) -> vec2f {
 }
 
 fn sample_smooth_lightmap(leptons: vec2f) -> vec4f {
-    let uv = (leptons * smooth_light_params.texels_per_lepton + vec2f(0.5)) * smooth_light_params.inv_size;
-    if any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) {
+    let texel = leptons * smooth_light_params.texels_per_lepton;
+    let dims = vec2f(textureDimensions(smooth_lightmap));
+    if any(texel < vec2f(-0.5)) || any(texel > dims) {
         return vec4f(0.0);
     }
+    let uv = (clamp(texel, vec2f(0.0), dims - vec2f(1.0)) + vec2f(0.5)) * smooth_light_params.inv_size;
     return textureSampleLevel(smooth_lightmap, smooth_lightmap_sampler, uv, 0.0);
 }
 
@@ -133,11 +135,18 @@ fn smooth_lit_encoded(
     let is_plain = (light.y & 0x40000000u) != 0u;
     let n = light.x >> 24u;
 
+    // `PaletteLight` stores exact 16-bit fixed-point RGB (`65535 == 1.0`) in
+    // `light.xyz & 0x3ffffu`, preserving both `ColorScheme` retints and
+    // neutral-hue `AltPalette` schemes without 53-row quantization.
+    let scheme_rgb = vec3f(light.xyz & vec3u(0x3ffffu)) / 65535.0;
+
     var scale: vec3f;
     if n == 1u {
         if is_plain {
             scale = vec3f(1.0);
-        } else if is_scheme || smooth_light_params.override_mode > 0.5 {
+        } else if is_scheme {
+            scale = scheme_rgb;
+        } else if smooth_light_params.override_mode > 0.5 {
             scale = smooth_light_params.scheme_rgb;
         } else {
             scale = clamp(smooth_light_params.scenario_rgb + delta.rgb, vec3f(0.0), vec3f(2.0));
@@ -147,8 +156,8 @@ fn smooth_lit_encoded(
         scale = vec3f(emissive);
     } else if is_plain {
         scale = vec3f(min(raw_intensity * a_factor, 2.0));
-    } else if is_scheme || smooth_light_params.override_mode > 0.5 {
-        scale = smooth_light_params.scheme_rgb * min(raw_intensity * a_factor, 2.0);
+    } else if is_scheme {
+        scale = scheme_rgb * min(raw_intensity * a_factor, 2.0);
     } else {
         let raw_rgb = clamp(smooth_light_params.scenario_rgb + delta.rgb, vec3f(0.0), vec3f(2.0));
         let max_c = max(raw_rgb.r, max(raw_rgb.g, raw_rgb.b));
@@ -156,7 +165,12 @@ fn smooth_lit_encoded(
             scale = vec3f(0.0);
         } else {
             let scaled_common = min(min(raw_intensity * max_c, 2.0) * a_factor, 2.0);
-            scale = (raw_rgb / max_c) * scaled_common;
+            let tint_rgb = select(
+                raw_rgb / max_c,
+                smooth_light_params.scheme_rgb,
+                smooth_light_params.override_mode > 0.5,
+            );
+            scale = tint_rgb * scaled_common;
         }
     }
 
