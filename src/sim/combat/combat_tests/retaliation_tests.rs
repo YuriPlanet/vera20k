@@ -697,6 +697,32 @@ fn a_player_load_rebuilds_a_presentation_smoke_without_another_hit() {
 }
 
 #[test]
+fn rebuilding_smoke_at_the_map_edge_preserves_the_shared_fallback_cell() {
+    let (rules, mut sim, _, victim) = smoke_receiver("");
+    sim.substrate
+        .entities
+        .health_mut_for_test(victim)
+        .unwrap()
+        .set_for_test(120);
+    // A height lookup beyond this 16-cell grid uses the fallback cell.
+    let position = &mut sim.substrate.entities.get_mut(victim).unwrap().position;
+    position.set_ry_for_test(20);
+    position.set_exact_z_leptons_for_test(Some(32));
+    let cell = sim.effective_shared_cell_dummy();
+    cell.stamp_coord(-2, 7);
+    let before = cell.state_words();
+
+    sim.restore_presented_damage_smoke_after_load(&rules);
+
+    assert_eq!(cell.state_words(), before);
+    assert!(
+        sim.particle_systems()
+            .presented_damage_smoke(victim)
+            .is_some()
+    );
+}
+
+#[test]
 fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
     struct Outcome {
         health: i32,

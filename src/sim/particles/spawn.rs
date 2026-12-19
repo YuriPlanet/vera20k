@@ -1160,6 +1160,9 @@ impl Simulation {
         if !effect_anims_presented(&self.effect_anims) {
             return;
         }
+        // Height queries can stamp the fallback cell before the smoke
+        // constructor starts. Keep those lookups local to presentation too.
+        let _dummy = self.effective_shared_cell_dummy().detach();
         let mut candidates = Vec::new();
         for stable_id in self.substrate.entities.keys_sorted() {
             let Some((entity, core)) = self.substrate.entities.get_with_core(stable_id) else {
