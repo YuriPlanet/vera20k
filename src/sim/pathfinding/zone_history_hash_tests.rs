@@ -423,3 +423,51 @@ fn fragmented_map_keeps_wide_regions_through_bridge_repair_patching_and_restore(
     assert_eq!(hash(&live), hash(&restored));
     assert_eq!(live.digest_regions(false), live.digest_regions(true));
 }
+
+#[test]
+fn isolated_passable_regions_skip_the_outside_and_unrestricted_label() {
+    use crate::map::cell_index::CellGrid;
+    use crate::map::resolved_terrain::zone_class;
+    use crate::sim::pathfinding::zone_build::{
+        BaseZoneTopology, build_zone_map_from_base_topology, rebuild_base_zone_topology,
+    };
+
+    // All eight neighbors differ by at least four levels. Thus every
+    // clear cell is a separate base node and movement component.
+    for (width, height) in [(256u16, 256u16), (513, 128)] {
+        let levels: Vec<u8> = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (4 * (x % 2) + 8 * (y % 2)) as u8))
+            .collect();
+        let base = rebuild_base_zone_topology(
+            vec![zone_class::GROUND; levels.len()],
+            levels,
+            false,
+            &[],
+            width,
+            height,
+            None,
+        );
+        let invalid = raw_zone_invalid(CellGrid::for_extent(width, height));
+        let check = |base: &BaseZoneTopology| {
+            let row = &base.raw_zone_ids_by_row[MovementZone::Normal.matrix_row().unwrap()];
+            assert_eq!(row[0], invalid);
+            assert_eq!(
+                &row[65_532..=65_536],
+                &[65_533, 65_534, 65_536, 65_537, 65_538]
+            );
+            assert_eq!(
+                base.raw_zone_ids_by_row[MovementZone::Water.matrix_row().unwrap()][65_534],
+                1
+            );
+            let map = build_zone_map_from_base_topology(base, MovementZone::Normal, width, height);
+            for (index, expected) in (65_531..=65_535).zip([65_533, 65_534, 65_536, 65_537, 65_538])
+            {
+                let x = (index % usize::from(width)) as u16;
+                let y = (index / usize::from(width)) as u16;
+                assert_eq!(map.zone_at(x, y, MovementLayer::Ground), expected);
+            }
+        };
+        check(&base);
+        check(&save_codec::deserialize(&save_codec::serialize(&base).unwrap()).unwrap());
+    }
+}
