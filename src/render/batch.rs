@@ -968,9 +968,8 @@ pub struct BatchRenderer {
     /// depth write OFF. Overlays draw unconditionally over terrain because
     /// tiles without Z-data skip Z-testing entirely.
     overlay_passthrough_pipeline: wgpu::RenderPipeline,
-    /// The same direct store with quads on the frame's own pixel lattice
-    /// (`vs_frame`), for the frame health strips a zoomed frame draws after
-    /// its world (`object_extras::defer_health_to_frame`).
+    /// Deferred health strips. Preserve fractional geometry and filter
+    /// the original artwork between whole pixel scales.
     frame_passthrough_pipeline: wgpu::RenderPipeline,
     /// The same direct store through VERA's smooth client (`fs_shell_smooth`).
     smooth_chrome_pipeline: wgpu::RenderPipeline,
@@ -1373,7 +1372,7 @@ impl BatchRenderer {
         let overlay_passthrough_pipeline =
             passthrough("Batch Pipeline (Overlay Passthrough)", "vs_main", "fs_main");
         let frame_passthrough_pipeline =
-            passthrough("Batch Pipeline (Frame Passthrough)", "vs_frame", "fs_main");
+            passthrough("Batch Pipeline (Frame Passthrough)", "vs_frame", "fs_frame");
         let smooth_chrome_pipeline = passthrough(
             "Batch Pipeline (Smooth Chrome)",
             "vs_main",
@@ -2835,8 +2834,8 @@ impl BatchRenderer {
     }
 
     /// A world projection at `zoom` (the world camera's) for the zoomed
-    /// frame's health strips (`docs/en/zoom-one-pass.md`), already placed on the
-    /// frame's pixel lattice; they draw through `vs_frame`, unsnapped.
+    /// frame's health strips (`docs/en/zoom-one-pass.md`). Their common
+    /// origin is already aligned, so `vs_frame` preserves local offsets.
     /// Separate bindings keep E00's live A lookup and 600's neutral A; queue
     /// writes must not change the camera used by already encoded passes. Bind
     /// groups retain their uniform buffer.
