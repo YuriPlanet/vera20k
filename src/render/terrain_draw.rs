@@ -479,7 +479,7 @@ impl TerrainDrawRenderer {
                 ),
             ],
         });
-        let snapshot_layout = batch.snapshot_layout.clone();
+        let snapshot_layout = batch.snapshot_layout().clone();
         let webgl = super::gpu::webgl_fallback(device);
         let snapshot_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Terrain encoded RGB565 and native Z snapshot"),

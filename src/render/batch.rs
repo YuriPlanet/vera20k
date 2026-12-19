@@ -1086,7 +1086,7 @@ pub struct BatchRenderer {
     voxel_coverage_pipeline: wgpu::RenderPipeline,
     voxel_visible_pipeline: wgpu::RenderPipeline,
     /// The terrain snapshot scratch also holds transient unit coverage.
-    pub(super) snapshot_layout: wgpu::BindGroupLayout,
+    snapshot_layout: wgpu::BindGroupLayout,
     voxel_passthrough_pipeline: wgpu::RenderPipeline,
     /// Layout for camera uniform bind group (group 0).
     /// Stored so other pipelines (e.g., fog shader) can reuse the same layout.
@@ -3347,6 +3347,10 @@ impl BatchRenderer {
     /// voxel sprite pipeline reads at group 2.
     pub fn voxel_palette_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
         &self.voxel_palette_bind_group_layout
+    }
+
+    pub(super) fn snapshot_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.snapshot_layout
     }
 
     /// Access the camera bind group layout so external pipelines can share it.

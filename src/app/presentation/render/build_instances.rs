@@ -417,7 +417,7 @@ pub(super) fn build_world_instances(
         match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
-    let mut tables = std::mem::take(&mut renderer.unit_frame.voxel_tables);
+    let mut tables = renderer.unit_frame.take_voxel_tables();
     let mut visible_voxels = 0;
     let use_tables = tables.begin(
         view_height,
@@ -565,8 +565,7 @@ pub(super) fn build_world_instances(
             }
         }
     }
-    tables.visible_units = visible_voxels;
-    renderer.unit_frame.voxel_tables = tables;
+    renderer.unit_frame.finish_voxel_tables(tables, visible_voxels);
     #[cfg(feature = "perf")]
     let object_plans = planned_objects.iter().len().saturating_sub(before_objects);
     let objects_span = objects_started.elapsed();
