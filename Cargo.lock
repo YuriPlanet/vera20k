@@ -4928,7 +4928,9 @@ dependencies = [
 name = "vera20k-wasm-ext"
 version = "0.1.0"
 dependencies = [
+ "core-foundation 0.10.1",
  "js-sys",
+ "security-framework",
  "serde",
  "vera20k-wasm-ext-abi",
  "wasm-bindgen",
