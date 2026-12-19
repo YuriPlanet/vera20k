@@ -551,8 +551,7 @@ pub(crate) fn build_bridge_shadow_instances(
     let zoom = match_state.input.zoom_level().max(f32::EPSILON);
     let (sw, sh) = (width as f32 / zoom, height as f32 / zoom);
     let window = bridge_shadow_window(terrain, atlas.shadow_extent(), cam_x, cam_y, sw, sh);
-    // Translucent fog: the shadow sweep is a second overlay pass, so it needs
-    // the same wall-cell concealment as the body sweep.
+    // The shadow sweep needs the same visibility check as the body sweep.
     let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility())
         .then(|| {
             let viewer =
@@ -575,18 +574,14 @@ pub(crate) fn build_bridge_shadow_instances(
         else {
             return true;
         };
-        let wall = registry
-            .and_then(|registry| registry.flags(overlay))
-            .is_some_and(|flags| flags.wall);
-        !(wall
-            && super::helpers::translucent_fog_conceals_cell(
-                viewer,
-                Some(sim.fog()),
-                entry.rx,
-                entry.ry,
-                fog_of_war,
-                Some(terrain),
-            ))
+        !super::overlays::translucent_fog_conceals_overlay(
+            registry.and_then(|registry| registry.flags(overlay)),
+            (entry.rx, entry.ry),
+            viewer,
+            Some(sim.fog()),
+            fog_of_war,
+            Some(terrain),
+        )
     };
     let overlays = match_state.match_presentation.map_view().overlays();
     let build = |window: CellWindow, entries: &[OverlayEntry], out: &mut Vec<SpriteInstance>| {

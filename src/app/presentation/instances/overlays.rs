@@ -553,6 +553,12 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         .atlas
         .map(|atlas| AnimTypeArts::new(input.rules, atlas));
     let phobos = input.rules.phobos();
+    // `IsVeins` uses the local player's scheme even when visibility is unrestricted.
+    let player_house_color = crate::render::sprite_atlas::local_player_scheme(
+        sim.session().current_house(),
+        sim.interner(),
+        Some(input.house_colors),
+    );
     for member in input.frame.display_members(sim).effects() {
         let stable_id = member.id;
         // Tactical_ObjectRenderingLoop6D8DB0 tests each member's place
@@ -684,25 +690,24 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         let Ok(frame) = u16::try_from(anim.runtime().current_frame.wrapping_add(start)) else {
             continue;
         };
-        // Phobos `TheaterPalette=` overrides the runtime cell-drawer choice
-        // (terrain tile anims default true, other anims false), except that
-        // IsVeins keeps native precedence and stays on its existing arm.
+        // `IsVeins` takes priority over terrain defaults and Phobos overrides.
         let cell_drawer =
             crate::render::sprite_atlas::anim_cell_drawer(config, anim.use_cell_drawer(), phobos);
-        // Native `UseCellLightConvert` (`0x4231FB`) precedes AltPalette
-        // (`0x4232E2`): a cell-drawn anim keeps its cell palette and never
-        // selects or reports an AltPalette/remap house colour.
-        let remap_color = if cell_drawer {
+        // Cell colours take priority over explicit remaps and `AltPalette`.
+        // Other animations use the same scheme selection as the atlas.
+        let palette_key = if cell_drawer {
             None
         } else {
-            crate::render::sprite_atlas::anim_palette_color(
+            crate::render::sprite_atlas::anim_palette_key(
                 anim,
                 config,
                 sim.interner(),
                 input.house_colors,
                 Some(input.rules),
+                player_house_color,
             )
         };
+        let remap_color = palette_key.map(|(_, color)| color);
         let palette_light = crate::app::presentation::lighting::anim_palette_light_with_smooth(
             input.lighting,
             (rx, ry),
@@ -720,8 +725,8 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         let key = ShpSpriteKey {
             palette_context: if cell_drawer {
                 crate::render::sprite_atlas::ShpPaletteContext::AnimCell
-            } else if remap_color.is_some() {
-                crate::render::sprite_atlas::anim_remap_context(anim)
+            } else if let Some((context, _)) = palette_key {
+                context
             } else {
                 crate::render::sprite_atlas::ShpPaletteContext::GlobalAnim
             },
@@ -1177,8 +1182,7 @@ struct CellOverlayInputs<'a> {
     viewport: [f32; 2],
     origin_y: f32,
     world_height: f32,
-    /// Translucent fog: walls are objects, so they leave the draw plan when the
-    /// local viewer does not see their cell.
+    /// Local viewer for translucent fog, absent under full visibility.
     viewer: Option<crate::sim::intern::InternedId>,
     /// Unfiltered local player house used for wall colour remapping.
     local_house: Option<crate::sim::intern::InternedId>,
@@ -1189,6 +1193,22 @@ struct CellOverlayInputs<'a> {
     fog: Option<&'a crate::sim::vision::FogState>,
     fog_of_war: bool,
     smooth_lighting: bool,
+}
+
+/// Both the body and shadow can give away an unseen crate or wall. Other
+/// overlays, including ore, stay visible through translucent fog.
+pub(super) fn translucent_fog_conceals_overlay(
+    flags: Option<&OverlayTypeFlags>,
+    cell: (u16, u16),
+    viewer: Option<crate::sim::intern::InternedId>,
+    fog: Option<&crate::sim::vision::FogState>,
+    fog_of_war: bool,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> bool {
+    flags.is_some_and(|f| f.wall || f.crate_type)
+        && super::helpers::translucent_fog_conceals_cell(
+            viewer, fog, cell.0, cell.1, fog_of_war, terrain,
+        )
 }
 
 /// House colour index used to remap a wall overlay's house-colour pixels.
@@ -1300,18 +1320,14 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         }
         let overlay_registry = input.registry;
         let overlay_flags = overlay_registry.and_then(|reg| reg.flags(live_overlay_id));
-        // Walls are owned objects, not scenery: translucent fog keeps terrain,
-        // ore and trees visible but must not expose unseen wall lines.
-        if overlay_flags.is_some_and(|flags| flags.wall)
-            && super::helpers::translucent_fog_conceals_cell(
-                input.viewer,
-                input.fog,
-                entry.rx,
-                entry.ry,
-                input.fog_of_war,
-                input.terrain,
-            )
-        {
+        if translucent_fog_conceals_overlay(
+            overlay_flags,
+            (entry.rx, entry.ry),
+            input.viewer,
+            input.fog,
+            input.fog_of_war,
+            input.terrain,
+        ) {
             continue;
         }
         let slope_type = input
@@ -2201,6 +2217,47 @@ mod tests {
     use crate::sim::terrain_object::{
         TerrainObjectLifecycle, TerrainObjectState, TerrainObjectStore,
     };
+
+    #[test]
+    fn translucent_fog_hides_unseen_crates_and_walls_but_keeps_ore() {
+        use crate::rules::overlay_types::OverlayTypeRegistry;
+        use crate::sim::vision::FogState;
+
+        let ini = IniFile::from_str(
+            "[OverlayTypes]\n0=CRATE\n1=WCRATE\n2=FENCE\n3=ORE\n\
+             [CRATE]\nCrate=yes\n[WCRATE]\nCrate=yes\nLand=Water\n\
+             [FENCE]\nWall=yes\n[ORE]\nTiberium=yes\n",
+        );
+        let registry = OverlayTypeRegistry::from_ini(&ini, None);
+        let owner = crate::sim::intern::test_intern("Americans");
+        let viewer = Some(owner);
+        let hidden = |name, viewer, fog: &FogState, fog_of_war| {
+            let flags = registry.flags_by_name(name).unwrap();
+            super::translucent_fog_conceals_overlay(
+                Some(flags),
+                (3, 4),
+                viewer,
+                Some(fog),
+                fog_of_war,
+                None,
+            )
+        };
+        let mut fog = FogState::new(8, 8);
+        assert!(hidden("CRATE", viewer, &fog, false));
+        assert!(hidden("WCRATE", viewer, &fog, true));
+        assert!(hidden("FENCE", viewer, &fog, true));
+        assert!(!hidden("ORE", viewer, &fog, true));
+        assert!(!hidden("CRATE", None, &fog, true));
+
+        fog.mark_visible_for_owner(owner, 3, 4);
+        assert!(!hidden("CRATE", viewer, &fog, true));
+        fog.by_owner_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .clear_all_visible();
+        assert!(!hidden("CRATE", viewer, &fog, false));
+        assert!(hidden("CRATE", viewer, &fog, true));
+    }
 
     #[test]
     fn gsi_04_10_render_visibility_distinguishes_unregistered_live_and_destroyed() {

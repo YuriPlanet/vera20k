@@ -443,21 +443,36 @@ pub(crate) fn building_palette_light_with_smooth(
     }
 }
 
-/// AnimClass DrawIt 00423280..00423354: an instance Convert at `+0xD4` draws
-/// and returns before the `AltPalette` override, so that flag cannot narrow the
-/// draw to one row; an explicit cell drawer selects cell common; otherwise the
-/// global ANIM Convert selects top. Stock AltPalette selects ColorScheme 0's
-/// one-row N1 Convert. With Phobos active, the `AltPalette_ApplyLighting` hook
-/// at `0x004232E2` selects the owner/invoker/default scheme, and the
-/// `GenerateColorSpread_ShadeCountSet` hook at `0x0068C4C4` raises that N1
-/// Convert to the full 53 rows so it follows cell brightness/shroud like N53;
-/// `AltPalette.ApplyLighting` selects the `+1` (N53) parity, which after that
-/// hook is the same 53-row Convert (VERA maps the lit flag to the grid RGB
-/// profile, neutral otherwise, both 53 rows).
-/// RESIDUAL (dormant): the IsVeins arm that precedes these (00423122..0042317E:
-/// the player's scheme at cell common) is not ported; no retail anim sets it.
-/// Phobos `TheaterPalette` stays on the existing IsVeins arm's priority by not
-/// overriding it in callers.
+/// Both free animations and building slots with `IsVeins=yes` use the local
+/// player's 53-row scheme and the common shade at the draw cell. Normal
+/// light skips that shade. Tiled animations retain the resulting brightness.
+pub(crate) fn anim_veins_light_with_smooth(
+    grid: &CellLightGrid,
+    cell: (u16, u16),
+    config: &crate::rules::art_data::AnimTypeRuntimeConfig,
+    smooth_lift_px: Option<i32>,
+) -> crate::render::palette_light::PaletteLight {
+    use crate::render::palette_light::{PaletteLight, SMOOTH_MODE_LIFT};
+    let smooth_lift = smooth_lift_px.filter(|_| !config.use_normal_light);
+    let brightness = if config.use_normal_light {
+        1000
+    } else if smooth_lift.is_some() {
+        grid.cell_light_at(cell)
+            .map_or(1000, |l| l.base_top_no_lights())
+    } else {
+        grid.cell_light_at(cell).map_or(1000, |l| l.common_scalar)
+    };
+    let light = PaletteLight::color_scheme(grid.color_scheme_rgb(), brightness);
+    match smooth_lift {
+        Some(lift_px) => light.with_smooth(lift_px, SMOOTH_MODE_LIFT),
+        None => light,
+    }
+}
+
+/// `IsVeins` has first priority. Cell palettes use the common shade and an
+/// explicit remap keeps its stored intensity. Other animations take the top
+/// shade. Stock `AltPalette` has a single row. Phobos uses 53 rows and
+/// `AltPalette.ApplyLighting` selects the map colour profile.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn anim_palette_light(
     grid: &CellLightGrid,
@@ -492,9 +507,13 @@ pub(crate) fn anim_palette_light_with_smooth(
     smooth_lift_px: Option<i32>,
 ) -> crate::render::palette_light::PaletteLight {
     use crate::render::palette_light::{PaletteLight, SMOOTH_MODE_LIFT};
+    if let Some(config) = config.filter(|config| config.is_veins) {
+        return anim_veins_light_with_smooth(grid, cell, config, smooth_lift_px);
+    }
     let use_normal = config.is_some_and(|c| c.use_normal_light);
     let uses_retained = !cell_drawer && remap.is_some();
-    let alt_unlit = !cell_drawer && !uses_retained && config.is_some_and(|c| c.alt_palette) && !phobos;
+    let alt_unlit =
+        !cell_drawer && !uses_retained && config.is_some_and(|c| c.alt_palette) && !phobos;
     let smooth_lift = smooth_lift_px.filter(|_| !use_normal && !uses_retained && !alt_unlit);
     let brightness = if use_normal {
         1000
