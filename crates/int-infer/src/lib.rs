@@ -20,12 +20,14 @@ extern crate alloc;
 
 pub mod arith;
 mod graph;
+pub mod package;
 
 pub use arith::{Requant, div_trunc, isqrt, requant, saturate, saturation};
 pub use graph::{
     Embedding, LayerNorm, Linear, MaskedSum, Model, ModelError, Op, ProofItem, Refusal, Softmax,
     Value, key,
 };
+pub use package::{MAX_PACKAGE_BYTES, Package, PackageError};
 
 /// An element type (RFC 0003 section 4.1), coded by its width in bits.
 /// Values are stored little endian.
@@ -96,5 +98,9 @@ impl Dtype {
     }
 }
 
+#[cfg(test)]
+mod package_tests;
+#[cfg(test)]
+mod reference_tests;
 #[cfg(test)]
 mod tests;

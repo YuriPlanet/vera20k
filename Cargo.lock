@@ -4417,6 +4417,9 @@ dependencies = [
 [[package]]
 name = "vera20k-int-infer"
 version = "0.1.0"
+dependencies = [
+ "sha2 0.11.3",
+]
 
 [[package]]
 name = "vera20k-map"
