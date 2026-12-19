@@ -2606,19 +2606,25 @@ pub(super) fn tick_fog_regrowth(
             native_allocated_cell_cursor_slot,
             &context,
         );
-        while let Some(cell) = next_allocated_map_cell_of(
-            playfield_bounds,
-            playfield_size_height,
-            resolved_terrain.as_ref(),
-            native_allocated_cell_cursor_slot,
-            &mut walk,
-            &context,
-        ) {
+        {
             let cells = context
                 .terrain()
                 .or(resolved_terrain.as_ref())
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-            fog.mark_pending_fog(viewer, cell, cells.as_ref());
+            fog.mark_pending_fog_cells(
+                viewer,
+                std::iter::from_fn(|| {
+                    next_allocated_map_cell_of(
+                        playfield_bounds,
+                        playfield_size_height,
+                        resolved_terrain.as_ref(),
+                        native_allocated_cell_cursor_slot,
+                        &mut walk,
+                        &context,
+                    )
+                }),
+                cells.as_ref(),
+            );
         }
         refresh_techno_shroud(
             playfield_bounds,
@@ -2652,40 +2658,44 @@ pub(super) fn tick_fog_regrowth(
             native_allocated_cell_cursor_slot,
             &context,
         );
-        while let Some(cell) = next_allocated_map_cell_of(
-            playfield_bounds,
-            playfield_size_height,
-            resolved_terrain.as_ref(),
-            native_allocated_cell_cursor_slot,
-            &mut walk,
-            &context,
-        ) {
-            let pending = {
-                let cells = context
-                    .terrain()
-                    .or(resolved_terrain.as_ref())
-                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-                fog.take_pending_fog(viewer, cell, cells.as_ref())
-            };
-            if pending {
-                regrow_fog_at_cell(
-                    playfield_bounds,
-                    playfield_size_height,
-                    occupancy,
-                    &mut *entities,
-                    anims,
-                    interner,
-                    type_tech_levels,
-                    terrain_objects,
-                    &*session,
-                    &mut *fog,
-                    &mut *lifecycle_outputs,
-                    resolved_terrain.as_ref(),
-                    viewer,
-                    cell,
-                    context.reborrow(),
-                );
-            }
+        let pending_cells = {
+            let cells = context
+                .terrain()
+                .or(resolved_terrain.as_ref())
+                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            fog.take_pending_fog_cells(
+                viewer,
+                std::iter::from_fn(|| {
+                    next_allocated_map_cell_of(
+                        playfield_bounds,
+                        playfield_size_height,
+                        resolved_terrain.as_ref(),
+                        native_allocated_cell_cursor_slot,
+                        &mut walk,
+                        &context,
+                    )
+                }),
+                cells.as_ref(),
+            )
+        };
+        for cell in pending_cells {
+            regrow_fog_at_cell(
+                playfield_bounds,
+                playfield_size_height,
+                occupancy,
+                &mut *entities,
+                anims,
+                interner,
+                type_tech_levels,
+                terrain_objects,
+                &*session,
+                &mut *fog,
+                &mut *lifecycle_outputs,
+                resolved_terrain.as_ref(),
+                viewer,
+                cell,
+                context.reborrow(),
+            );
         }
     }
 }

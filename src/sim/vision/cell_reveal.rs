@@ -1135,35 +1135,53 @@ impl FogState {
         })
     }
 
-    /// First RegrowFog4ACBC0 pass: mark initialized but not fully open cells.
-    pub fn mark_pending_fog(
+    /// Mark initialized cells under fog, looking up the viewer once. An
+    /// empty walk must leave an absent viewer's visibility plane unallocated.
+    pub fn mark_pending_fog_cells(
         &mut self,
         viewer: InternedId,
-        cell: (u16, u16),
+        cells: impl IntoIterator<Item = (u16, u16)>,
         native_cells: Option<&NativeCellQuery<'_>>,
     ) {
+        let mut iter = cells.into_iter();
+        let Some(first) = iter.next() else {
+            return;
+        };
         let vis = self
             .by_owner
             .get_or_insert_with(viewer, || OwnerVisibility::new(self.width, self.height));
-        let key = vis.visibility_cell(cell, native_cells);
-        let cache = vis.map_cell_parts_mut(key).2;
-        if cache.initialized && !cache.fog_open {
-            cache.pending_fog = true;
+        for cell in std::iter::once(first).chain(iter) {
+            let key = vis.visibility_cell(cell, native_cells);
+            let cache = vis.map_cell_parts_mut(key).2;
+            if cache.initialized && !cache.fog_open {
+                cache.pending_fog = true;
+            }
         }
     }
 
-    /// Second RegrowFog pass clears bit40 before calling RegrowFogAtCell.
-    pub fn take_pending_fog(
+    /// Clear pending flags after the shroud refresh and return those cells
+    /// in walk order for fog regrowth.
+    pub fn take_pending_fog_cells(
         &mut self,
         viewer: InternedId,
-        cell: (u16, u16),
+        cells: impl IntoIterator<Item = (u16, u16)>,
         native_cells: Option<&NativeCellQuery<'_>>,
-    ) -> bool {
-        let Some(vis) = self.by_owner.get_mut(&viewer) else {
-            return false;
+    ) -> Vec<(u16, u16)> {
+        let mut iter = cells.into_iter();
+        let Some(first) = iter.next() else {
+            return Vec::new();
         };
-        let key = vis.visibility_cell(cell, native_cells);
-        std::mem::take(&mut vis.map_cell_parts_mut(key).2.pending_fog)
+        let Some(vis) = self.by_owner.get_mut(&viewer) else {
+            return Vec::new();
+        };
+        let mut pending = Vec::new();
+        for cell in std::iter::once(first).chain(iter) {
+            let key = vis.visibility_cell(cell, native_cells);
+            if std::mem::take(&mut vis.map_cell_parts_mut(key).2.pending_fog) {
+                pending.push(cell);
+            }
+        }
+        pending
     }
 
     /// RegrowFogAtCell4ACC50 clears bits1/2 and the fog edge, retaining the
@@ -1964,3 +1982,71 @@ pub const SHROUD_EDGE_LUT: [u8; 256] = [
     0x09, 0x09, 0x0B, 0x0B, 0x16, 0x16, 0x0B, 0x0B,
     0x0D, 0x0D, 0xFE, 0xFE, 0x0D, 0x0D, 0xFE, 0xFE,
 ];
+
+#[cfg(all(test, tests_sim_world))]
+mod pending_fog_sweep_tests {
+    use super::FogState;
+    use crate::sim::intern::{InternedId, StringInterner};
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    fn viewer_cache_hash(fog: &FogState, viewer: InternedId) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        if let Some(vis) = fog.by_owner().get(&viewer) {
+            vis.map_cell_edge_cache.hash(&mut hasher);
+            vis.dummy_visibility.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    #[test]
+    fn viewer_scoped_pending_fog_sweeps_match_per_cell_calls() {
+        let mut interner = StringInterner::new();
+        let viewer = interner.intern("HouseA");
+        let missing_viewer = interner.intern("HouseB");
+
+        let mut single = FogState::new(6, 6);
+        let cells = [(1, 1), (2, 2), (3, 3), (4, 4)];
+        for &(x, y) in &[(1, 1), (2, 2), (3, 3)] {
+            single.begin_fog_regrowth_cell(viewer, (x, y), None);
+            let vis = single
+                .by_owner_mut_for_test()
+                .get_mut(&viewer)
+                .expect("viewer plane");
+            let key = vis.visibility_cell((x, y), None);
+            vis.set_cell_initialized(key, true);
+            vis.map_cell_parts_mut(key).2.fog_open = (x, y) == (2, 2);
+        }
+        let mut batched = single.clone();
+
+        for &cell in &cells {
+            single.mark_pending_fog_cells(viewer, std::iter::once(cell), None);
+        }
+        batched.mark_pending_fog_cells(viewer, cells, None);
+        assert_eq!(
+            viewer_cache_hash(&batched, viewer),
+            viewer_cache_hash(&single, viewer)
+        );
+
+        // Empty walk must not allocate a plane for an absent viewer.
+        batched.mark_pending_fog_cells(missing_viewer, std::iter::empty(), None);
+        assert!(!batched.by_owner().contains_key(&missing_viewer));
+        assert!(
+            batched
+                .take_pending_fog_cells(missing_viewer, cells, None)
+                .is_empty()
+        );
+
+        let mut single_taken = Vec::new();
+        for &cell in &cells {
+            single_taken.extend(single.take_pending_fog_cells(viewer, std::iter::once(cell), None));
+        }
+        let batched_taken = batched.take_pending_fog_cells(viewer, cells, None);
+        assert_eq!(batched_taken, vec![(1, 1), (3, 3)]);
+        assert_eq!(batched_taken, single_taken);
+        assert_eq!(
+            viewer_cache_hash(&batched, viewer),
+            viewer_cache_hash(&single, viewer)
+        );
+    }
+}
