@@ -684,7 +684,7 @@ pub(super) fn finish_order(
     mut queued: Vec<CommandEnvelope>,
     speaker_id: Option<u64>,
     rally_announce: bool,
-    clicked_cell: Option<(u16, u16)>,
+    clicked_cell: Option<crate::app::input::planning_mode::PlanningCell>,
 ) -> bool {
     let planning = input.planning().active();
     if let Some(runtime) = bus.sim_runtime.runtime() {

@@ -97,6 +97,9 @@ pub struct PlanningState {
     // Only present while expanding a single planning record. A Connect
     // can add members inside that record, so key by node and member count.
     pub(super) unarmed_in_batch: Option<BTreeSet<(u64, usize)>>,
+    // Only while expanding a formation. Each selected unit supplies its
+    // own order for the shared node, even after another group waypoint.
+    pub(super) formation_batch: bool,
     // AC4B48: PlanMgr's independent event copies, made inline by 6385C0 at
     // 638633..6386B5 (the identical 6375B0 has no callers), published by 637550.
     // Detach/capture changes the path, never these already-generated orders.
@@ -176,6 +179,7 @@ impl<'de> Deserialize<'de> for PlanningState {
             house_charges: stored.house_charges,
             select_expanding: false,
             unarmed_in_batch: None,
+            formation_batch: false,
             pending_publication: stored.pending_publication,
         };
         state.restore_index().map_err(serde::de::Error::custom)?;
@@ -187,6 +191,10 @@ impl<'de> Deserialize<'de> for PlanningState {
 struct PlanningNode {
     id: u64,
     frame: i32,
+    /// Display the members' assigned cells as a formation in the planner.
+    /// The orders themselves own the destinations and all gameplay state.
+    #[serde(skip)]
+    formation: bool,
     // Member order follows native event encounter order, not stable-ID sort.
     orders: BTreeMap<u64, VecDeque<PlanningOrder>>,
     member_order: Vec<u64>,
@@ -297,6 +305,8 @@ pub struct PlanningPathView {
 pub struct PlanningDrawGraph {
     pub nodes: Vec<PlanningDrawNode>,
     pub actors: Vec<PlanningDrawActor>,
+    /// Distinct positions in the viewer's remaining formation waypoints.
+    pub formation_slots: Vec<DriveCoord>,
     pub highlighted_node: Option<u64>,
     pub hovered_coord: Option<DriveCoord>,
     pub highlighted_coord: Option<DriveCoord>,
@@ -1487,6 +1497,20 @@ fn planning_delete_record_for_node(
 }
 
 impl Simulation {
+    /// Use the last assigned move cell for the next formation match.
+    /// The shared waypoint marker can be far from this member's place.
+    pub fn planning_move_destination(&self, actor: u64) -> Option<(i16, i16)> {
+        let order = planning_tail_node(&self.planning, actor)?.order(actor)?;
+        match MegaMissionRecord::decode_planned(order)?.0.order {
+            MegaMissionOrder::Move { target_x, target_y } => Some((target_x, target_y)),
+            MegaMissionOrder::AttackMove {
+                destination: MegaMissionTarget::Cell { x, y },
+                ..
+            } => Some((x, y)),
+            _ => None,
+        }
+    }
+
     pub fn planning_paths(&self, owner: InternedId) -> Vec<PlanningPathView> {
         planning_paths(
             &self.substrate.entities,
@@ -1651,7 +1675,25 @@ fn build_planning_draw_graph(
             planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
         })
     };
+    // The shared marker is the click target for editing. Each controlled
+    // unit's route and green dot use its own assigned cell instead.
+    let formation_slot = |node: &PlanningNode, actor: u64, owner: InternedId| {
+        if !node.formation || !control.can_order_from(owner, viewer) {
+            return None;
+        }
+        let target @ MegaMissionTarget::Cell { .. } =
+            read_target(node.order(actor)?, MEGAMISSION_DESTINATION_VALUE_OFFSET)?
+        else {
+            return None;
+        };
+        planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
+    };
+    let route_point = |node: &PlanningNode, actor: u64, owner| {
+        formation_slot(node, actor, owner).or_else(|| node.order(actor).and_then(record_coord))
+    };
     let mut nodes = Vec::new();
+    let mut formation_slots = Vec::new();
+    let mut marked = crate::util::lookup_hash::LookupSet::default();
     for node in planning.nodes.values() {
         let mut members: Vec<_> = node.live_members.values().copied().collect();
         if custom {
@@ -1678,7 +1720,7 @@ fn build_planning_draw_graph(
         };
         let mut head_index = 0;
         let mut incoming = Vec::<PlanningDrawSegment>::new();
-        let mut groups = BTreeMap::new();
+        let mut groups = LookupMap::default();
         let mut loop_segment: Option<PlanningDrawSegment> = None;
         for &actor in &members {
             let path = &planning.paths[&actor];
@@ -1693,14 +1735,17 @@ fn build_planning_draw_graph(
             let Some(owner) = planning_actor_house(entities, session, houses, actor) else {
                 continue;
             };
-            let previous = path.nodes[(index + path.nodes.len() - 1) % path.nodes.len()];
-            if path.nodes.last() != Some(&previous)
-                && let Some(source) = planning.nodes[&previous]
-                    .order(actor)
-                    .and_then(record_coord)
+            let slot = formation_slot(node, actor, owner);
+            if let Some(point) = slot
+                && marked.insert(point)
             {
-                let key = (source.x, source.y, source.z);
-                let bright = path.pending != -1 && index as i32 >= path.pending;
+                formation_slots.push(point);
+            }
+            let target = slot.unwrap_or(coord);
+            // Only identical legs can share a stroke. Units can fan out
+            // from one click or converge from different formation slots.
+            let mut add_leg = |source, bright| {
+                let key = (source, target);
                 if let Some(&group) = groups.get(&key) {
                     // 635A40 chooses the first committed member; otherwise
                     // the final eligible member supplies the bright color.
@@ -1713,41 +1758,46 @@ fn build_planning_draw_graph(
                     groups.insert(key, incoming.len());
                     incoming.push(PlanningDrawSegment {
                         source,
-                        target: coord,
+                        target,
                         owner,
                         bright,
                     });
                 }
+            };
+            let previous = path.nodes[(index + path.nodes.len() - 1) % path.nodes.len()];
+            if path.nodes.last() != Some(&previous)
+                && let Some(source) = route_point(&planning.nodes[&previous], actor, owner)
+            {
+                add_leg(source, path.pending != -1 && index as i32 >= path.pending);
             }
-            if path.loop_start == Some(index) {
-                let source = path
-                    .nodes
-                    .last()
-                    .and_then(|last| planning.nodes.get(last))
-                    .and_then(|node| node.order(actor))
-                    .and_then(record_coord);
-                if let Some(source) = source {
-                    if let Some(segment) = &mut loop_segment {
-                        if segment.bright {
-                            segment.owner = owner;
-                            segment.bright = path.loop_changed;
-                        }
-                    } else {
-                        loop_segment = Some(PlanningDrawSegment {
-                            source,
-                            target: coord,
-                            owner,
-                            bright: path.loop_changed,
-                        });
+            if path.loop_start == Some(index)
+                && let Some(last) = path.nodes.last().and_then(|id| planning.nodes.get(id))
+                && let Some(source) = route_point(last, actor, owner)
+            {
+                if node.formation || last.formation {
+                    // Closing a formation patrol can take several distinct legs.
+                    add_leg(source, path.loop_changed);
+                } else if let Some(segment) = &mut loop_segment {
+                    if segment.bright {
+                        segment.owner = owner;
+                        segment.bright = path.loop_changed;
                     }
+                } else {
+                    loop_segment = Some(PlanningDrawSegment {
+                        source,
+                        target,
+                        owner,
+                        bright: path.loop_changed,
+                    });
                 }
             }
         }
         // 6349B0 suppresses a separate loop stroke when an incoming group
         // already resolves to the first looping member's predecessor XYZ.
-        if loop_segment.as_ref().is_some_and(|segment| {
-            groups.contains_key(&(segment.source.x, segment.source.y, segment.source.z))
-        }) {
+        if loop_segment
+            .as_ref()
+            .is_some_and(|segment| groups.contains_key(&(segment.source, segment.target)))
+        {
             loop_segment = None;
         }
         let first_path = &planning.paths[&head];
@@ -1893,17 +1943,20 @@ fn build_planning_draw_graph(
         };
         let mega_badge = (mega_leg.is_some() && entity.seldom.mega_mission.is_attack_move())
             .then_some(PlanningBadgeKind::AttackMove);
-        let (connection, badge) = if has_nodes
-            && (!has_mega_target || current_leg.is_none())
-            && let Some(path) = path
-            && let Some(&node_id) = path.nodes.first()
-            && let Some(record) = planning
-                .nodes
-                .get(&node_id)
-                .and_then(|node| node.order(actor_id))
-            && let Some(target) = record_coord(record)
+        let first = path
+            .and_then(|path| path.nodes.first())
+            .and_then(|id| planning.nodes.get(id));
+        let first_slot = first.and_then(|node| formation_slot(node, actor_id, owner));
+        let (connection, badge) = if let Some(path) = path
+            && (first_slot.is_some() || !has_mega_target || current_leg.is_none())
+            && let Some(record) = first.and_then(|node| node.order(actor_id))
+            && let Some(target) = first_slot.or_else(|| record_coord(record))
         {
-            let planned_source = current_leg.as_ref().map_or(actor_coord, |leg| leg.target);
+            let planned_source = if first_slot.is_some() {
+                actor_coord
+            } else {
+                current_leg.as_ref().map_or(actor_coord, |leg| leg.target)
+            };
             (
                 Some(PlanningDrawSegment {
                     source: planned_source,
@@ -1938,6 +1991,7 @@ fn build_planning_draw_graph(
     PlanningDrawGraph {
         nodes,
         actors,
+        formation_slots,
         highlighted_node,
         hovered_coord: hovered_node.and_then(|id| {
             planning_node_coords(
@@ -3327,14 +3381,13 @@ fn planning_append(
     {
         return PlanningAppend::Joined;
     }
-    // Append fans out over the live tail membership. Refuse before any
-    // token, charge or node grows when one of those actors is outside
-    // this source's scope.
+    // Keep the whole tail in scope even when a formation supplies each
+    // member separately. A uniform node needs just one live owner check.
     if let PlanningAuthority::Source(_) = authority
         && planning_tail_node(&*planning, actor).is_some_and(|node| {
-            node.live_members
-                .values()
-                .any(|&member| !authority.permits(entities, interner, session, houses, member))
+            !planning_can_edit_node(
+                entities, interner, session, houses, planning, node.id, authority,
+            )
         })
     {
         return PlanningAppend::Refused;
@@ -3415,8 +3468,11 @@ fn planning_append(
         return refuse(lifecycle_outputs, PlanningAppendMessage::NodeMaximum);
     }
     // 0x00636EB0 reads the actor's tail before the new node joins it.
-    let tail_members: Vec<u64> = planning_tail_node(&*planning, actor)
-        .map(|node| node.live_members.values().copied().collect())
+    // Formation batches enumerate the members explicitly. Copying the
+    // first destination to the whole tail would discard every later dot.
+    let tail_members = planning_tail_node(&*planning, actor)
+        .filter(|_| !planning.formation_batch)
+        .map(|node| node.live_members.values().copied().collect::<Vec<_>>())
         .unwrap_or_default();
     let id = if let Some(id) = shared {
         id
@@ -3428,6 +3484,7 @@ fn planning_append(
             PlanningNode {
                 id,
                 frame,
+                formation: planning.formation_batch,
                 orders: BTreeMap::new(),
                 member_order: Vec::new(),
                 live_members: BTreeMap::new(),
@@ -3488,6 +3545,9 @@ fn planning_append(
     }
     if shared.is_none() {
         planning.index_node(id);
+    } else if planning.formation_batch {
+        // Only the first member of a drawn waypoint plays the add sound.
+        return PlanningAppend::Joined;
     }
     PlanningAppend::Added
 }
