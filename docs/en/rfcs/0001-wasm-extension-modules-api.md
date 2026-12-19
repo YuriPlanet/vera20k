@@ -314,6 +314,86 @@ struct PathCell {         // 8 bytes: one cell of a PathFound result area (up to
 
 The `out` buffer in `get_many` and `client_get_many` holds `n × m` row-major `i64` entries. Property `j` of reference `i` is at `out[i * m + j]`. A null or gone reference writes 0 across the row with status `Gone`. Each entry uses the empty value and status of the corresponding scalar read. Write the number of slots written (including empty values) to `count_out` and return the first non-`Ok` status in row-major order, or `Ok` if all succeeded. A valid empty batch returns `(0, Ok)`.
 
+### Inference layouts
+
+`InferInfo`, written by `infer_info` ([RFC 0003](0003-deterministic-integer-inference.md)): 32 bytes, then 12 per output. A scale is the real value of one integer step, as IEEE 754 `f32` bits: the module quantizes its requests and reads the responses with it, and the engine never reads it.
+
+```rust
+format: u16,              // Package layout version, 1
+contract: u16,            // Arithmetic contract version, 1
+in_bits: u8,              // 8 or 16: the request row's element type
+reserved: u8,
+outputs: u16,             // Number of outputs
+in_len: u32,              // Elements per request row
+in_scale: u32,            // f32 bits
+work: u64,                // Static work per row (RFC 0003 section 1, Costs)
+max_rows: u32,            // Rows per call
+reserved: u32,
+[{ bits: u8,              // 8, 16 or 32
+   reserved: [u8; 3],
+   len: u32,              // Elements
+   scale: u32 }; outputs] // f32 bits
+```
+
+Model package (draft), little endian. Every record starts on a 4-byte boundary; arrays are padded with zero bytes to the next one. A package is refused for an unknown magic or version, a `file_len` other than the file's length, a truncated record, trailing bytes, a nonzero reserved or padding byte, a record that disagrees with the value table, any rule of RFC 0003 section 4, or proof items other than the ones the loader proves.
+
+```rust
+magic: [u8; 4],           // "SCIM"
+format: u16,              // 1
+contract: u16,            // 1
+file_len: u64,
+n_values: u32,            // 1..65536
+n_ops: u32,               // 1..65536
+n_outputs: u32,           // 1..256
+flags: u32,               // 0
+[{ bits: u8, reserved: [u8; 3], len: u32, scale: u32 }; n_values]
+[{ opcode: u16, flags: u16, body_len: u32, name_len: u16, reserved: u16,
+   name: [u8; name_len],  // ASCII, possibly empty; no rule reads it
+   body: [u8; body_len] }; n_ops]
+outputs: [u32; n_outputs] // Value indexes, the response row's order
+[{ count: u32, [{ key: u32, value: u64, limit: u64 }; count] }; n_ops]
+```
+
+Value 0 is the request row (`bits` 8 or 16). Each operator writes one new value, `dst`, and reads only values written before it; `src`, `a`, `b`, `mask` and `parts` name them (`u32`). `bits` 32 is only the output of a `Linear` logits head, which no operator reads. `M` and `n` are a rescale (RFC 0003 section 4.3).
+
+| `opcode` | Operator | `body` |
+| --- | --- | --- |
+| 1 | `Linear` | `src, dst, in_bits: u8, out_bits: u8, reserved: u16, k, c, segment, n_scales: u32` (`segment` 0: unsegmented), `scales: [u32; n_scales]` (`f32` bits of the weight scales), `weights: [i8; c·k]` (row by row), `bias: [i32; c]`, then unless `out_bits` is 32 `m: [u16; c]`, `n: [u8; c]` |
+| 2 | `ReLU` | `src, dst` |
+| 3 | `LUT_i8` | `src, dst, table: [i8; 256]` (index `x + 128`) |
+| 4 | `Softmax_int` | `src, dst, in_bits: u8, ds: u8, reserved: u16, lut: [u16; 256]` |
+| 5 | `LayerNorm_int` | `src, dst, out_bits: u8, n: u8, m: u16, d: u32, gamma: [i16; d], beta: [i32; d]` |
+| 6 | `ResAdd` | `a, b, dst, bits: u8, reserved: [u8; 3]` |
+| 7 | `MaskedSum` | `src, mask, mask_column, dst, items, features: u32, in_bits: u8, out_bits: u8, m: u16, n: u8, reserved: [u8; 3]` |
+| 8 | `Concat` | `dst, count: u32, parts: [u32; count]` (1..1024) |
+| 9 | `Embedding` | `column, dst: u32, bits: u8, reserved: [u8; 3], vocab, len: u32, table: [i8 or i16; vocab·len]` |
+
+The proof items (RFC 0003 section 4.6) an operator has, in key order but with `requant_max`, the item of every operator that rescales, last. `A_max` is 128 for `i8` and 32768 for `i16`. `Linear` has 1 and 2 unsegmented, 1 and 3 to 6 segmented; `LayerNorm_int` 8 to 16; `Softmax_int` 17 to 19; `MaskedSum` 20; `ResAdd` 21; `ReLU`, `LUT_i8`, `Concat` and `Embedding` none.
+
+| `key` | Name | Value | Limit |
+| --- | --- | --- | --- |
+| 1 | `k` | Dot product length | 262,144 |
+| 2 | `dot_max` | Unsegmented: `max_o Σ|w| · A_max + |b|` | 2^31 − 1 |
+| 3 | `seg_len` | Segment length | 65,536 for `i8` input, 256 for `i16` |
+| 4 | `seg_count` | Segments | 262,144 |
+| 5 | `seg_max` | Largest segment's `max_o Σ|w| · A_max` | 2^30 |
+| 6 | `wide_max` | Segmented: `max_o Σ|w| · A_max + |b|` | 2^63 − 1 |
+| 7 | `requant_max` | `max_o acc_bound · M + 2^(n−1)` | 2^62 − 1 |
+| 8 | `ln_sum_max` | `D · 128` | 2^31 − 1 |
+| 9 | `ln_diff_max` | `|x − μ|` | 255 |
+| 10 | `ln_sumsq_max` | `D · 255²` | 2^31 − 1 |
+| 11 | `isqrt_in_max` | `var + 1` | 65,535 |
+| 12 | `isqrt_iter_max` | Largest intermediate of the square root | 65,535 |
+| 13 | `sigma_max` | `σ` | 255 |
+| 14 | `ln_cg_max` | `255 · max|γ|` | 2^31 − 1 |
+| 15 | `ln_beta_max` | `max|β|` | 2^30 |
+| 16 | `ln_z_max` | `255 · max|γ| + max|β|` | 2^31 − 1 |
+| 17 | `sm_diff_max` | `m − x`: 255 or 65,535 | 2^32 − 1 |
+| 18 | `sm_sum_max` | `D · max(lut)` | 2^31 − 1 |
+| 19 | `sm_num_max` | `max(lut) · 32767` | 2^31 − 1 |
+| 20 | `ms_sum_max` | `N · A_max` | 2^27 |
+| 21 | `ra_sum_max` | `2 · A_max` | 65,536 |
+
 ### Custom sections
 
 The SDK emits packed little-endian sections without alignment padding. Each begins with a format version byte. Each name is a `u16` byte length followed by ASCII bytes, with ASCII case folding ([RFC 12](0001-wasm-extension-modules.md#12-versions-and-abi)). Reject the module at load time for an unknown format version, truncated content, trailing bytes, non-ASCII name or duplicate name within a section.
@@ -338,7 +418,22 @@ count: u32,
 format: u8,               // 1
 offset: u32,              // Delivery area offset in module memory
 bytes: u32,               // Size of delivery area in bytes
+
+// vera.models (RFC 0003 section 3)
+format: u8,               // 1
+count: u32,               // At most 8
+[{ name_len: u16, name: [u8; name_len],   // Logical model name, unique
+   package_format: u16,   // 1
+   contract: u16,         // Arithmetic contract version, 1
+   optional: u8,          // 0 required, 1 optional
+   in_bits: u8,           // 8 or 16
+   in_len: u32,           // Elements per request row
+   output_count: u16,     // 1..256
+   [{ bits: u8,           // 8, 16 or 32
+      len: u32 }; output_count] }; count]
 ```
+
+A module that imports an `infer_*` function must declare `vera.models`.
 
 INI actions and `lookup(ModuleAction, name)` dispatch through `vera.actions`. Check `vera.notify` for name hash collisions at load time. For `vera.vars.scope`, 0 means global, 1 house and 2 object. See 8.3 for visibility. Events, decisions and their result areas, messages and notifications share `vera.delivery`. A single message must fit within the delivery area.
 
@@ -410,6 +505,10 @@ In the availability column, `init` means `vera_init`, `rules` means `on_rules`, 
 | 23 | `order` | `(house: i64, ptr, len) -> i32` | Queue a standard player command (`Order`) for computer house `house`. It executes next frame, validated like that house's player input ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). | all |
 | 24 | `ini_register` | `(kind: i32, section: i32, name: ptr, len, key: i32, out: ptr) -> i32` | Register an INI name (`IniKind`, [RFC 6h](0001-wasm-extension-modules.md#6h-ini-registration)). `section` is an `IniSection` for `Key`, 0 for an object event or 1 for a global event for `Event`, and 0 for `Registry`. `key` is the handler's dispatch key (ignored for `Event`). `out` receives an `i32`: the event ID for `Event`, otherwise 0. A name already registered or beginning with `Vera.` returns `Refused`. An invalid name, exceeding the count limit or calling outside the initialization function is an invalid argument. | init |
 | 25 | `budget_left` | `() -> i32` | Operations remaining in the running call (clamped to `i32::MAX`) after charging this call's 50-operation cost (faults if less remains). Reads the shared load-time operation meter, so every runtime reports the same count. Cannot fail, so it returns the value without a status. Not implemented before 0.6.3. | init, rules, all, decide |
+| 26 | `infer_info` | `(model: i32, out: ptr, cap: i32, len_out: ptr) -> i32` | `vera:sim@1.1`. Write the model's `InferInfo` and its length (`i32`) to `len_out`; a `cap` below the length writes only the length and returns `Refused`. An unbound optional model returns `NotFound` ([RFC 0003](0003-deterministic-integer-inference.md#1-imports)) | init, all, decide |
+| 27 | `infer_run` | `(model: i32, rows: i32, in: ptr, in_len, out: ptr, cap: i32) -> i32` | `vera:sim@1.1`. Evaluate `rows` rows now and write the output rows ([RFC 0003](0003-deterministic-integer-inference.md#1-imports)) | all, decide |
+| 28 | `infer_submit` | `(model: i32, rows: i32, in: ptr, in_len, ticket_out: ptr) -> i32` | `vera:sim@1.1`. Queue `rows` rows; write the ticket (`u32`), whose result `infer_take` returns in the next frame | all |
+| 29 | `infer_take` | `(ticket: i32, out: ptr, cap: i32) -> i32` | `vera:sim@1.1`. In the frame after the submit, write the ticket's output rows once. Same frame: `Refused`; unknown, discarded or taken: `Gone` | all |
 
 - In `on_rules`, `set` on type and global rules references is equivalent to `rules_set` with the value in INI text form (not implemented in 0.1.0: it returns `Unsupported`). `get` reads values processed up to that point in the current layer. Trigger, action, variable, modifier and `find` calls and reads or writes on other references return `Unsupported`.
 - Write functions are `set`, `modify`, `unmodify`, `rules_set`, `var_set`, `trigger_create`, `trigger_remove`, `trigger_bind`, `trigger_unbind`, `action`, `send_notify`, `order` and `ini_register`.
