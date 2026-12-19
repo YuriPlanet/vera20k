@@ -521,6 +521,7 @@ fn lifted_shadow_mask_parts(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_lifted_unit_shadow(
     scene: &UnitScene<'_>,
+    parts: &mut super::FrameParts,
     cache: &mut VxlPoseFrameCache,
     images: &mut VoxelImageCache,
     drawer: VoxelDrawer,
@@ -528,6 +529,7 @@ pub(super) fn emit_lifted_unit_shadow(
     type_id: &str,
     body_anchor: [f32; 2],
     geometry: &VehicleGeometry,
+    z_adjust: i32,
     slope_state: UnitRenderSlopeState,
     no_shadow: bool,
     draw_state: DrawState,
@@ -579,23 +581,27 @@ pub(super) fn emit_lifted_unit_shadow(
             }),
         }
     };
-    let uncached_bit_blit = draw_voxel_shadow(
-        images,
-        atlas,
-        drawer,
-        image.map(|sprite| {
-            crate::render::voxel_image_cache::VoxelImageKey::new(
-                crate::render::voxel_image_cache::VoxelCache::Shadow,
-                sprite,
-            )
-        }),
-        &key,
-    );
-    let Some(entry) = atlas.get(&key).filter(|e| e.native_draw_bounds.is_some()) else {
+    use crate::render::voxel_image_cache::{VoxelCache, VoxelImageKey};
+    let image = image
+        .filter(|_| !drawer.disable_shadow_cache)
+        .map(|sprite| VoxelImageKey::new(VoxelCache::Shadow, sprite));
+    // Only the stencil is reusable. The mask below still reads this body's
+    // parts and the current height, including on a stencil cache hit.
+    let Some(stencil) = parts.resolve(images, drawer.use_buffer, image, &key, |images, image| {
+        let bit_blit = draw_voxel_shadow(images, atlas, drawer, image, &key);
+        let entry = atlas.get(&key).filter(|e| e.native_draw_bounds.is_some())?;
+        Some(super::VoxelPartDraw {
+            entry,
+            source: UnitTextureSource::Stable(entry.page),
+            bit_blit,
+        })
+    }) else {
         return;
     };
+    let entry = stencil.entry;
+    let uncached_bit_blit = stencil.bit_blit;
     let (entry, source) = if pose.mask == UnitShadowMask::None {
-        (entry, UnitTextureSource::Stable(entry.page))
+        (entry, stencil.source)
     } else {
         let parts = lifted_shadow_mask_parts(pieces, picture_shadow_parts, body_anchor);
         let flushes = images.flushes();
@@ -621,8 +627,6 @@ pub(super) fn emit_lifted_unit_shadow(
         geometry.lift_correction,
         scene.frame.high_terrain_lift(),
     );
-    let z_adjust =
-        foot_depth::unit_z_adjust(scene.depth_world(), entity, true, Some(geometry.depth_xyz));
     let arm = if entity.locomotor == Some(LocomotorKind::Jumpjet) {
         ShadowHeightArm::Jumpjet
     } else {
@@ -659,6 +663,7 @@ pub(super) fn model_shadow_draw(
     band: EntityDrawBand,
     aircraft_shadow: Option<&crate::render::aircraft_shadow::AircraftShadowPose>,
     geometry: &VehicleGeometry,
+    body_z_adjust: i32,
     body_facing: u8,
     shadow_slope: u8,
     body_anchor: [f32; 2],
@@ -688,9 +693,7 @@ pub(super) fn model_shadow_draw(
     if !unit_shadow_admitted(entity, no_shadow, band) {
         return None;
     }
-    let z_adjust =
-        foot_depth::unit_z_adjust(scene.depth_world(), entity, true, Some(geometry.depth_xyz))
-            as f32;
+    let z_adjust = body_z_adjust as f32;
     if has_lifted_unit_shadow(entity) {
         let runtime = scene.runtime;
         let view = runtime.view();

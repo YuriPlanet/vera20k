@@ -186,7 +186,7 @@ pub(super) struct ModelUnitDraw<'a> {
     pub entity: &'a crate::app::presentation::frame::ObjectRecord,
     /// The body's draw point on screen, in world pixels.
     pub center: [f32; 2],
-    pub depth_xyz: [i32; 3],
+    pub depth: super::foot_depth::UnitDepth,
     pub lift_correction: f32,
     pub dock_depth_y_offset: f32,
     pub z: u8,
@@ -309,19 +309,7 @@ pub(super) fn emit_model_unit(
     // The bridge split is two SHP blits here, so the voxel shader's split
     // flag and clip height are not set.
     let draw_state = scene.body_state(draw.entity, draw.draw_state, bounds);
-    let split = super::foot_depth::unit_bridge_split(
-        scene.depth_world(),
-        draw.entity,
-        true,
-        Some(draw.depth_xyz),
-    );
-    let z_adjust = super::foot_depth::unit_z_adjust(
-        scene.depth_world(),
-        draw.entity,
-        true,
-        Some(draw.depth_xyz),
-    );
-    for region in body_blits(native[1], height, z_adjust, split)
+    for region in body_blits(native[1], height, draw.depth.z_adjust, draw.depth.split)
         .into_iter()
         .flatten()
     {

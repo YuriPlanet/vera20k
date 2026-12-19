@@ -346,7 +346,10 @@ pub(super) fn build_world_instances(
             &own_order
         }
     };
-    let mut planned_objects = super::draw_plan_lowering::PlannedObjects::default();
+    let mut planned_objects = match_state
+        .match_presentation
+        .huds_mut()
+        .take_object_scratch();
     let mut bodies = Vec::new();
     instances::build_overlay_instances(
         config,
@@ -536,8 +539,10 @@ pub(super) fn build_world_instances(
                 continue;
             };
             // A Carryall's SHP cargo draws inside the Carryall's draw.
-            if let Some(visit) = units.as_mut() {
-                visit(caches, objects, entity, band, shp_cargo(&mut shp));
+            if let Some(visit) = units.as_mut()
+                && visit(caches, objects, entity, band, shp_cargo(&mut shp))
+            {
+                continue;
             }
             if let Some(visit) = shp.as_mut() {
                 visit(caches, instances::ShpDraw::Member(objects), entity);
@@ -724,7 +729,127 @@ pub(super) fn build_world_instances(
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
     }
-    if let (Some(sim), Some(frame), Some(overlay)) = (
+    let speech_wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+    instances::build_weapon_wave_instances(
+        match_state.as_view(),
+        &mut planned_objects,
+        display_order,
+    );
+    if let Some(frame) = cached_frame.as_deref() {
+        instances::assign_tether_redraws(frame, &mut planned_objects);
+    }
+    // VERA's translucent fog lifts the A buffer's near-black concealment, so
+    // live enemy objects the local viewer cannot see leave the draw plan fully
+    // (body, shadow, attached anim parts and extras) instead of showing through
+    // the fog. Terrain, overlays and revealed map art stay visible.
+    if let (Some(rt), Some(frame)) = (
+        match_state.sim_runtime.presentation(),
+        cached_frame.as_deref(),
+    ) {
+        let sim = &rt.simulation;
+        if let Some(viewer) = instances::translucent_fog_viewer(config, match_state.as_view(), sim)
+        {
+            debug_assert_eq!(Some(viewer), sim.session().current_house());
+            let rules = &rt.resources.rules;
+            let fog_of_war = sim.effective_fog_of_war(Some(viewer));
+            let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
+                entity.seen.translucent_fog_concealed
+            };
+            let members = frame.display_members(sim);
+            let trace = match_state
+                .match_diagnostics
+                .traces_actor_draws()
+                .then_some(&match_state.match_diagnostics);
+            planned_objects.retain(|parent| {
+                let id = parent.parent.id;
+                if let Some(entity) = frame.object(id) {
+                    if concealed(entity) {
+                        match_state
+                            .match_presentation
+                            .effects_mut()
+                            .unit_motion_mut()
+                            .conceal(id);
+                        if let Some(trace) = trace {
+                            trace.discard_actor_draw(id);
+                        }
+                        return false;
+                    }
+                    return true;
+                }
+                // Particles owned by an object follow it out of the fog.
+                if let Some(place) = members.particle_place(id) {
+                    let owner = sim
+                        .particle_systems()
+                        .display_particle_at(id, place)
+                        .and_then(|(system, _)| system?.owner_entity());
+                    return owner.is_none_or(|owner_id| {
+                        frame.object(owner_id).is_none_or(|e| !concealed(e))
+                    });
+                }
+                let Some(anim) = sim.anim(id) else {
+                    return true;
+                };
+                // Building-attached AnimClass parts (idle components, damage
+                // fire) follow their owner object out of the fog, whether the
+                // attachment is the Anim object pointer or a Building slot.
+                if let Some(owner_id) = anim
+                    .owner_entity()
+                    .or_else(|| anim.building_slot().map(|(owner, _)| owner))
+                {
+                    return frame
+                        .object(owner_id)
+                        .is_none_or(|entity| !concealed(entity));
+                }
+                // Standalone effect (explosion, fire, smoke): hidden over an
+                // unseen cell unless rules declare it as a superweapon effect.
+                let name = sim.interner().resolve(anim.type_id());
+                if instances::is_superweapon_effect_anim(name, &rules.general) {
+                    return true;
+                }
+                let Some(coord) = frame.anim_coord(id) else {
+                    return true;
+                };
+                let cell = instances::lepton_cell(coord.x, coord.y);
+                !instances::translucent_fog_conceals_cell(
+                    Some(viewer),
+                    Some(sim.fog()),
+                    cell.0,
+                    cell.1,
+                    fog_of_war,
+                    sim.resolved_terrain(),
+                )
+            });
+        }
+    }
+    // Native +99 is set before a Building's body opportunity, independently
+    // of successful pixels. Empty body frames still have a retained parent.
+    let building_body_opportunities = planned_objects
+        .iter()
+        .filter(|parent| parent.is_building())
+        .map(|parent| parent.parent.id)
+        .collect();
+    let building_status_text = build_building_status_instances(
+        platform,
+        renderer,
+        screen,
+        match_state.as_view(),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        strings,
+        settings,
+        &building_body_opportunities,
+    );
+    if let Some(rt) = match_state.sim_runtime.presentation() {
+        display_order.apply_unit_motion(
+            &mut planned_objects,
+            match_state.match_presentation.effects().unit_motion(),
+            &rt.simulation,
+        );
+    }
+    let mut object_layers = if let (Some(sim), Some(frame), Some(overlay)) = (
         match_state
             .sim_runtime
             .presentation()
@@ -732,7 +857,6 @@ pub(super) fn build_world_instances(
         cached_frame.as_deref(),
         match_state.match_presentation.atlases().selection_overlay(),
     ) {
-        let speech_wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         // The tactical view in world pixels, for the upgrade symbols' clip.
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         let upgrade_clip = {
@@ -765,8 +889,8 @@ pub(super) fn build_world_instances(
         let digital_shift = crate::app::presentation::health_templates::family(
             crate::app::presentation::health_templates::Mark::DigitalDisplay,
         );
-        for parent in planned_objects.iter_mut() {
-            parent.status = frame.object(parent.parent.id).map(|entity| {
+        let mut status = |id| {
+            frame.object(id).map(|entity| {
                 let mut status = crate::app::presentation::ui_overlays::techno_extras_for_parent(
                     sim,
                     entity,
@@ -785,7 +909,7 @@ pub(super) fn build_world_instances(
                     },
                     settings.health_bars(),
                 );
-                status.group = group_labels.remove(&parent.parent.id).unwrap_or_default();
+                status.group = group_labels.remove(&id).unwrap_or_default();
                 // Upgrade symbols under the unit and the pop-up of a fresh
                 // gain over it (`[VERA] UpgradeSymbols=`).
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -979,124 +1103,22 @@ pub(super) fn build_world_instances(
                         .offset(entity.stable_id()),
                 );
                 status
-            });
-        }
-    }
-    instances::build_weapon_wave_instances(
-        match_state.as_view(),
-        &mut planned_objects,
-        display_order,
-    );
-    if let Some(frame) = cached_frame.as_deref() {
-        instances::assign_tether_redraws(frame, &mut planned_objects);
-    }
-    // VERA's translucent fog lifts the A buffer's near-black concealment, so
-    // live enemy objects the local viewer cannot see leave the draw plan fully
-    // (body, shadow, attached anim parts and extras) instead of showing through
-    // the fog. Terrain, overlays and revealed map art stay visible.
-    if let (Some(rt), Some(frame)) = (
-        match_state.sim_runtime.presentation(),
-        cached_frame.as_deref(),
-    ) {
-        let sim = &rt.simulation;
-        if let Some(viewer) = instances::translucent_fog_viewer(config, match_state.as_view(), sim) {
-            debug_assert_eq!(Some(viewer), sim.session().current_house());
-            let rules = &rt.resources.rules;
-            let fog_of_war = sim.effective_fog_of_war(Some(viewer));
-            let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                entity.seen.translucent_fog_concealed
-            };
-            let members = frame.display_members(sim);
-            let trace = match_state
-                .match_diagnostics
-                .traces_actor_draws()
-                .then_some(&match_state.match_diagnostics);
-            planned_objects.retain(|parent| {
-                let id = parent.parent.id;
-                if let Some(entity) = frame.object(id) {
-                    if concealed(entity) {
-                        match_state
-                            .match_presentation
-                            .effects_mut()
-                            .unit_motion_mut()
-                            .conceal(id);
-                        if let Some(trace) = trace {
-                            trace.discard_actor_draw(id);
-                        }
-                        return false;
-                    }
-                    return true;
-                }
-                // Particles owned by an object follow it out of the fog.
-                if let Some(place) = members.particle_place(id) {
-                    let owner = sim
-                        .particle_systems()
-                        .display_particle_at(id, place)
-                        .and_then(|(system, _)| system?.owner_entity());
-                    return owner.is_none_or(|owner_id| {
-                        frame.object(owner_id).is_none_or(|e| !concealed(e))
-                    });
-                }
-                let Some(anim) = sim.anim(id) else {
-                    return true;
-                };
-                // Building-attached AnimClass parts (idle components, damage
-                // fire) follow their owner object out of the fog, whether the
-                // attachment is the Anim object pointer or a Building slot.
-                if let Some(owner_id) = anim
-                    .owner_entity()
-                    .or_else(|| anim.building_slot().map(|(owner, _)| owner))
-                {
-                    return frame
-                        .object(owner_id)
-                        .is_none_or(|entity| !concealed(entity));
-                }
-                // Standalone effect (explosion, fire, smoke): hidden over an
-                // unseen cell unless rules declare it as a superweapon effect.
-                let name = sim.interner().resolve(anim.type_id());
-                if instances::is_superweapon_effect_anim(name, &rules.general) {
-                    return true;
-                }
-                let Some(coord) = frame.anim_coord(id) else {
-                    return true;
-                };
-                let cell = instances::lepton_cell(coord.x, coord.y);
-                !instances::translucent_fog_conceals_cell(
-                    Some(viewer),
-                    Some(sim.fog()),
-                    cell.0,
-                    cell.1,
-                    fog_of_war,
-                    sim.resolved_terrain(),
-                )
-            });
-        }
-    }
-    // Native +99 is set before a Building's body opportunity, independently
-    // of successful pixels. Empty body frames still have a retained parent.
-    let building_body_opportunities = planned_objects
-        .iter()
-        .filter(|parent| parent.is_building())
-        .map(|parent| parent.parent.id)
-        .collect();
-    let building_status_text = build_building_status_instances(
-        platform,
-        renderer,
-        screen,
-        match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        strings,
-        settings,
-        &building_body_opportunities,
-    );
-    if let Some(rt) = match_state.sim_runtime.presentation() {
-        display_order.apply_unit_motion(
+            })
+        };
+        super::draw_plan_lowering::lower_object_instances_with_status(
             &mut planned_objects,
-            match_state.match_presentation.effects().unit_motion(),
-            &rt.simulation,
-        );
-    }
-    let mut object_layers = super::draw_plan_lowering::lower_object_instances(planned_objects);
+            &mut status,
+        )
+    } else {
+        super::draw_plan_lowering::lower_object_instances_with_status(
+            &mut planned_objects,
+            &mut |_| None,
+        )
+    };
+    match_state
+        .match_presentation
+        .huds_mut()
+        .return_object_scratch(planned_objects);
     let mut fogged_objects = instances::build_fogged_instances(
         platform,
         renderer,
