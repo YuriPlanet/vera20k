@@ -314,19 +314,30 @@ at least 5 seconds apart. After 30 seconds with no fresh behind or catching-up
 report, and while every tick-cost reporter holds the next faster rate, the clock
 tries one row faster; a slowdown within 30 seconds of a raise doubles that wait,
 up to 5 minutes. Pauses displace these times like the start. Status keeps the
-certificate's rate. A `VO2C` with flags bit 2 (continuous pacing) instead lets
-the clock seal at any whole rate from the game speed players set down to 10, a
-step at most every 5 seconds. A reporter's estimate is what its tick cost holds and,
-while frames wait on it, 90% of what it ran; the relay holds the estimate's low
-point and, once the reporter has kept up for a raise wait (30 seconds, doubled
-by each raise it could not hold up to 2 minutes, reset by a raise that held a
-minute), raises it 20%, or to 90% of the most the reporter ran since, and 20%
-again after each further wait. The clock aims at the least estimate
-less that reporter's backlog over 10 seconds, at most 40% of the estimate. The
-backlog is the head's frame when a sampled checksum arrives less the
-checksum's frame, less the least such gap while the reporter kept up. A step
-comes only when the aim is 5% or more away: down at most 50%, up all the way,
-at most 25%.
+certificate's rate.
+
+With continuous pacing (`VO2C` bit 2) the relay instead checks two recent
+reports 0.5–1.75 seconds apart from each player with frames waiting locally.
+It uses the better reported throughput and tick budget over the two windows,
+taking the lower of those ceilings. If the tick costs fit and throughput is
+within 25% of the clock, reports of falling behind must span two seconds.
+No progress or a missing tick measurement supplies no new limit. A client
+that runs exactly at the clock rate for two seconds while frames remain
+queued also needs a margin to clear them. A gap over 1.75 seconds breaks
+the run of evidence. A sample that old cannot trigger another cut.
+
+The relay targets about 5% below measured capacity with extra headroom to
+drain queued frames over six seconds, capped at 20% in total. The gap from
+the current head to a sampled checksum, less its smallest value while keeping
+up, sizes that drain only during a confirmed backlog. The clock moves at most
+once every two seconds, down by up to 25% or up by up to 20%. A 5% threshold
+suppresses small changes except at the floor and on return to full speed.
+
+A client running faster while draining queued frames can lift its limit early.
+Otherwise, after 12 seconds keeping up, the relay tests about 5% above measured
+capacity for eight seconds before allowing further recovery within the tick
+budget. A fast relapse extends the next wait to 90 seconds, then five minutes.
+Each player has a separate limit and the lowest target governs the room.
 Its rate markers carry any rate from 10 to 90; each game checks the rate
 against its certificate and the speed set. In a federated room the coordinator decides from every
 relay's reports (see below). The relay's
