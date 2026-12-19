@@ -356,11 +356,15 @@ pub mod test_support {
             let stop = Arc::new(AtomicBool::new(false));
             let arrivals = Arc::new(Mutex::new(Vec::new()));
             let (stopped, noted) = (Arc::clone(&stop), Arc::clone(&arrivals));
+            // A late receiver would drain queued probes together and hit the
+            // relay's per-second limit despite the sender spacing them out.
+            let (ready, started) = std::sync::mpsc::sync_channel(0);
             let thread = std::thread::spawn(move || {
                 let mut server = RelayServer::new(SecretKey::new(secret), 4);
                 let packet_key = derive_packet_key(&SecretKey::new(secret), &ticket);
                 let mut buf = [0u8; MAX_DATAGRAM + 1];
                 let mut last_cookie = None;
+                ready.send(()).unwrap();
                 while !stopped.load(Ordering::Acquire) {
                     let Ok((len, SocketAddr::V4(from))) = socket.recv_from(&mut buf) else {
                         continue;
@@ -382,6 +386,9 @@ pub mod test_support {
                 }
                 (server, last_cookie)
             });
+            started
+                .recv()
+                .expect("loopback relay exited before startup");
             Self {
                 address,
                 stop,
