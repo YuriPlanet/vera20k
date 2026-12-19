@@ -1445,6 +1445,16 @@ impl Simulation {
             if trigger_type.events.len() > u32::BITS as usize {
                 return PollDispatch::All;
             }
+            // A restored crate condition can carry a house. If it matches
+            // only the first poll, a later poll can forward a different one.
+            if self.trigger_runtime.dirty[3]
+                && trigger_type
+                    .events
+                    .iter()
+                    .any(|event| event.condition.kind == 50 && event.retained_house.is_some())
+            {
+                return PollDispatch::All;
+            }
             if matches!(dispatch, PollDispatch::Once) {
                 continue;
             }

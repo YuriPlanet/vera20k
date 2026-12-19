@@ -1769,11 +1769,13 @@ fn poll_dispatches_a_non_timer_logic_tag_only_once() {
 
 #[test]
 fn poll_rechecks_a_condition_when_a_later_event_shares_its_completion_bit() {
-    // The reader prepends conditions. The first check fails, then the crate
-    // event at index 32 latches bit zero. The next poll can fire this frame.
+    // The short linked trigger is visited first. In the long one the reader
+    // prepends conditions. The first check fails, then the crate event at
+    // index 32 latches bit zero. The next poll can fire this frame.
     let map = format!(
-        "[Triggers]\nLONG=Country0,<none>,Long,0,1,1,1,0\n\
-         [Events]\nLONG=33,50,0,0,{}23,0,0\n\
+        "[Triggers]\nLONG=Country0,SHORT,Long,0,1,1,1,0\n\
+         SHORT=Country0,<none>,Short,0,1,1,1,0\n\
+         [Events]\nSHORT=1,23,0,0\nLONG=33,50,0,0,{}23,0,0\n\
          [Actions]\nLONG=1,28,0,42,0,0,0,0,A\n\
          [Tags]\nTAG=2,Long,LONG\n",
         "13,0,0,".repeat(31)
@@ -1787,6 +1789,36 @@ fn poll_rechecks_a_condition_when_a_later_event_shares_its_completion_bit() {
         sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
         assert!(
             global_variables(&sim.trigger_runtime)[42],
+            "traced={traced}"
+        );
+    }
+}
+
+#[test]
+fn poll_forwards_the_last_matching_house_after_a_crate_pickup() {
+    for traced in [true, false] {
+        let (mut sim, rules, overlay, houses) = event_ingress_fixture();
+        install_event_ingress_map(
+            &mut sim,
+            &rules,
+            "[Triggers]\nT=Country0,<none>,Crate,0,1,1,1,0\n\
+             [Events]\nT=3,23,0,0,50,0,0,8,0,0\n\
+             [Tags]\nTAG=0,Crate,T\n",
+        );
+        // Restored events can carry houses even on conditions that never
+        // set one during play. Only the first poll matches the crate.
+        let typ = trigger_type_index(&sim, "T");
+        let live = sim.trigger_runtime.trigger_order[0];
+        for (ordinal, house) in [houses[0], houses[1]].into_iter().enumerate() {
+            sim.trigger_runtime
+                .set_event_retained_house_for_test(typ, ordinal, Some(house));
+        }
+        sim.record_trigger_springs(traced);
+        sim.trigger_runtime.mark_crate_pickup_event();
+        sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
+        assert_eq!(
+            sim.trigger_runtime.trigger(live).unwrap().retained_house,
+            Some(houses[0]),
             "traced={traced}"
         );
     }
