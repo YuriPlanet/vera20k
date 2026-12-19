@@ -91,11 +91,133 @@ struct VertexOutput {
     @location(13) @interpolate(flat) source_rect: vec4f,
 };
 
+// One row per 16 x 16 cell page with its neighbors, as packed by
+// foot_depth::gpu. The CPU handles bridges, tunnels and special rules.
+@group(0) @binding(6) var depth_pages: texture_2d<u32>;
+
+fn terrain_word(cell: vec2i, offset: i32) -> u32 {
+    return textureLoad(depth_pages, cell + vec2i(offset, 0), 0).r;
+}
+
+fn terrain_level(word: u32) -> i32 {
+    return bitcast<i32>(word << 24u) >> 24u;
+}
+
+fn terrain_cell(key: u32) -> vec2i {
+    let x = i32((key >> 17u) & 15u);
+    let y = i32((key >> 21u) & 15u);
+    return vec2i((y + 1) * 19 + x + 1, i32(key >> 25u));
+}
+
+fn terrain_z(key: u32) -> f32 {
+    let axis = (key >> 15u) & 3u;
+    if (axis == 0u) {
+        return 0.0;
+    }
+    let cell = terrain_cell(key);
+    let center = terrain_word(cell, 0);
+    let se = terrain_word(cell, 20);
+    let high = terrain_level(center) + 4;
+    // A cliff two cells away takes priority over an adjacent cliff.
+    let cliff = select(select(0.0, 20.0, terrain_level(se) >= high),
+        10.0, terrain_level(terrain_word(cell, 40)) >= high);
+    if ((center & 256u) != 0u) {
+        let south = terrain_word(cell, 19);
+        let east = terrain_word(cell, 1);
+        // The first overlay in south, east, southeast order decides.
+        let first = select(select(se, east, (east & 1024u) != 0u),
+            south, (south & 1024u) != 0u);
+        return cliff + select(-1.0, 2.0, (first & 2048u) != 0u);
+    }
+    if (axis != 1u) {
+        let step = select(1, 19, axis == 2u);
+        let side = select(19, 1, axis == 2u);
+        let selected = se | terrain_word(cell, step) | terrain_word(cell, step - side);
+        if ((selected & 768u) == 512u) {
+            let opposite = terrain_word(cell, -20) | terrain_word(cell, -step)
+                | terrain_word(cell, side - step);
+            if ((opposite & 256u) == 0u) {
+                return cliff - 2.0;
+            }
+        }
+    }
+    return cliff - 1.0;
+}
+
 @vertex
 fn vs_main(
     @builtin(vertex_index) idx: u32,
     instance: Instance,
 ) -> VertexOutput {
+    return voxel_vertex(idx, instance);
+}
+
+// Each row holds the hull, one or two gun parts and the shadow. A zero
+// width leaves the second gun slot empty for types without a barrel.
+// The last texel gives the unpadded depth rectangles at the two anchors.
+@group(0) @binding(7) var unit_shapes: texture_2d<f32>;
+
+// Only these lanes of a SpriteInstance are inputs to a grouped draw.
+// Bounds stay on the CPU for scheduling. The source rectangles, flags
+// and alpha are supplied here.
+struct GroupInstance {
+    @location(2) center: vec2f,
+    @location(3) shadow: vec2f,
+    @location(5) tint: vec3f,
+    @location(7) remap_row: u32,
+    @location(9) fx_params: vec4f,
+    @location(11) z_adjust: f32,
+    @location(12) z_gradient: u32,
+    @location(14) palette_light: vec4u,
+    @location(15) slot: u32,
+};
+
+@vertex
+fn vs_group(@builtin(vertex_index) idx: u32, group: GroupInstance) -> VertexOutput {
+    return group_vertex(idx, group);
+}
+
+fn group_vertex(idx: u32, group: GroupInstance) -> VertexOutput {
+    let row = i32(group.slot);
+    let layer = i32(idx / 6u);
+    let geom = textureLoad(unit_shapes, vec2i(2 * layer + 1, row), 0);
+    let rects = textureLoad(unit_shapes, vec2i(8, row), 0);
+    var sprite: Instance;
+    sprite.alpha = 1.0;
+    sprite.tint = group.tint;
+    sprite.remap_row = group.remap_row;
+    sprite.fx_params = group.fx_params;
+    sprite.z_adjust = group.z_adjust;
+    sprite.z_gradient = group.z_gradient;
+    sprite.palette_light = group.palette_light;
+    if (layer == 3) {
+        let shadow = group.shadow;
+        sprite.position = shadow + geom.xy;
+        sprite.fx_flags = 64u;
+        sprite.z_rect = vec2f(floor(shadow.y + 0.5) + rects.z, rects.w);
+        sprite.z_gradient &= ~4096u;
+    } else {
+        sprite.position = group.center + geom.xy;
+        sprite.z_rect = vec2f(trunc(group.center.y) + rects.x, rects.y);
+    }
+    // Leave boundary pixels to the normal projection and scissor.
+    let corner = sprite.position - camera.camera_pos;
+    let margin = vec2f(2.0) + (vec2f(2.0) + abs(camera.subpixel_offset)) / camera.zoom;
+    if (geom.z == 0.0 || any(corner + geom.zw < -margin) ||
+        any(corner > camera.screen_size / camera.zoom + margin)) {
+        var clipped: VertexOutput;
+        clipped.clip_position = vec4f(2., 2., 0., 1.);
+        return clipped;
+    }
+    let uv = textureLoad(unit_shapes, vec2i(2 * layer, row), 0);
+    sprite.uv_origin = uv.xy;
+    sprite.uv_size = uv.zw;
+    sprite.size = geom.zw;
+    sprite.source_palette = 0u;
+    return voxel_vertex(idx % 6u, sprite);
+}
+
+fn voxel_vertex(idx: u32, instance: Instance) -> VertexOutput {
     // Quad vertices: 6 vertices forming 2 triangles (matches batch_shader.wgsl).
     var quad_pos = array<vec2f, 6>(
         vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
@@ -133,9 +255,15 @@ fn vs_main(
         instance.z_rect,
         instance.z_rect.y > 0.0,
     );
-    out.z_adjust = instance.z_adjust;
-    out.z_gradient = instance.z_gradient;
+    // Higher bits address a terrain page. Bit 13 on a voxel carries
+    // the optional signed per-cell light stored above its terrain flags.
+    out.z_adjust = instance.z_adjust + terrain_z(instance.z_gradient);
+    out.z_gradient = instance.z_gradient & 0x5fffu;
     out.palette_light = instance.palette_light;
+    if ((instance.z_gradient & 0x2000u) != 0u && (instance.z_gradient >> 15u) != 0u) {
+        let light = terrain_word(terrain_cell(instance.z_gradient), 0) >> 12u;
+        out.palette_light.w += light - 524288u;
+    }
     out.source_palette = instance.source_palette;
     out.source_rect = vec4f(instance.uv_origin, instance.uv_size);
     return out;
@@ -619,4 +747,54 @@ fn voxel_pixel(in: VertexOutput, byte: u32, z: i32, span_xy: vec2f) -> FragOutpu
         out.color = debug_depth_color(out.depth);
     }
     return out;
+}
+
+// Crowded groups can shade just the last covering body at each pixel. The
+// ordinal follows the layer instance buffer. Zero means untouched. The
+// ordinary voxel shader always uses palette zero for these units, so its
+// palette selector can carry the ordinal between these two stages.
+@vertex
+fn vs_ordered_group(
+    @builtin(vertex_index) idx: u32,
+    @builtin(instance_index) unit: u32,
+    group: GroupInstance,
+) -> VertexOutput {
+    var out = group_vertex(idx, group);
+    out.source_palette = unit * 4u + idx / 6u + 1u;
+    return out;
+}
+
+struct Coverage {
+    @location(0) ordinal: u32,
+    @builtin(frag_depth) depth: f32,
+};
+
+// Only the hull and gun quads participate. A shadow never hides a body.
+@fragment
+fn fs_coverage(in: VertexOutput) -> Coverage {
+    if (voxel_byte(in) == 0u) { discard; }
+    let z = native_candidate(in);
+    if (z > 65535) { discard; }
+    return Coverage(in.source_palette, stored_native_depth(max(z, 0)));
+}
+
+@group(3) @binding(0) var coverage: texture_2d<u32>;
+
+@fragment
+fn fs_visible_group(in: VertexOutput) -> FragOutput {
+    let span_xy = voxel_uv_span(in.atlas_uv);
+    let last = textureLoad(coverage, vec2i(in.clip_position.xy), 0).r;
+    let shadow = (in.fx_flags & 64u) != 0u;
+    // All stencils after the winning body still darken the destination
+    // in order, including shadows on empty terrain.
+    if (select(last != in.source_palette, last > in.source_palette, shadow)) {
+        discard;
+    }
+    let byte = voxel_byte(in);
+    if (byte == 0u) { discard; }
+    let z = native_candidate(in);
+    if (z > 65535) { discard; }
+    var pixel = in;
+    pixel.source_palette = 0u;
+    return voxel_pixel(pixel, byte, max(z, 0), span_xy);
 }

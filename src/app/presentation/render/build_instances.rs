@@ -346,7 +346,10 @@ pub(super) fn build_world_instances(
             &own_order
         }
     };
-    let mut planned_objects = super::draw_plan_lowering::PlannedObjects::default();
+    let mut planned_objects = match_state
+        .match_presentation
+        .huds_mut()
+        .take_object_scratch();
     let mut bodies = Vec::new();
     instances::build_overlay_instances(
         config,
@@ -406,6 +409,20 @@ pub(super) fn build_world_instances(
     #[cfg(feature = "perf")]
     let before_objects = planned_objects.iter().len();
     let objects_started = Instant::now();
+    let view_height = crate::app::input::camera::tactical_view_height(
+        platform,
+        renderer,
+        screen,
+        match_state.input,
+        match_state.match_presentation.sidebar_layout_spec(),
+        settings,
+    );
+    let mut tables = renderer.unit_frame.take_voxel_tables();
+    let mut visible_voxels = 0;
+    let use_tables = tables.begin(
+        view_height,
+        renderer.batch_renderer.camera_uniform().native_z_pan,
+    );
     renderer.unit_frame.begin_poses();
     // Every voxel render shares the renderer's buffers and the UseBuffer
     // latch (`crate::render::voxel_image_cache`), so the objects draw in
@@ -448,6 +465,7 @@ pub(super) fn build_world_instances(
             process_assets,
             settings,
             display_order,
+            use_tables,
         );
         let mut debris = instances::voxel_anim_visitor(
             platform,
@@ -536,14 +554,18 @@ pub(super) fn build_world_instances(
                 continue;
             };
             // A Carryall's SHP cargo draws inside the Carryall's draw.
-            if let Some(visit) = units.as_mut() {
-                visit(caches, objects, entity, band, shp_cargo(&mut shp));
+            if let Some(visit) = units.as_mut()
+                && visit(caches, objects, entity, band, shp_cargo(&mut shp))
+            {
+                visible_voxels += 1;
+                continue;
             }
             if let Some(visit) = shp.as_mut() {
                 visit(caches, instances::ShpDraw::Member(objects), entity);
             }
         }
     }
+    renderer.unit_frame.finish_voxel_tables(tables, visible_voxels);
     #[cfg(feature = "perf")]
     let object_plans = planned_objects.iter().len().saturating_sub(before_objects);
     let objects_span = objects_started.elapsed();
@@ -724,264 +746,7 @@ pub(super) fn build_world_instances(
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
     }
-    if let (Some(sim), Some(frame), Some(overlay)) = (
-        match_state
-            .sim_runtime
-            .presentation()
-            .map(|rt| &rt.simulation),
-        cached_frame.as_deref(),
-        match_state.match_presentation.atlases().selection_overlay(),
-    ) {
-        let speech_wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-        // The tactical view in world pixels, for the upgrade symbols' clip.
-        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-        let upgrade_clip = {
-            let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
-                platform,
-                renderer,
-                screen,
-                match_state.match_presentation.sidebar_layout_spec(),
-                settings,
-            );
-            let zoom = match_state.input.zoom_level();
-            [
-                (x as f32 / zoom).round() as i32,
-                (y as f32 / zoom).round() as i32,
-                (w as f32 / zoom).round() as i32,
-                (h as f32 / zoom).round() as i32,
-            ]
-        };
-        // The original's families the mod's or map's status templates hide
-        // (`ui_modules::status`).
-        let hidden_native = match_state
-            .ui_modules
-            .as_ref()
-            .map_or(0, |ui| ui.status_hidden());
-        // The text families' built-in templates (`health_templates`) may hide
-        // or move them; asked once for the frame.
-        let info_shift = crate::app::presentation::health_templates::family(
-            crate::app::presentation::health_templates::Mark::InfoLabel,
-        );
-        let digital_shift = crate::app::presentation::health_templates::family(
-            crate::app::presentation::health_templates::Mark::DigitalDisplay,
-        );
-        for parent in planned_objects.iter_mut() {
-            parent.status = frame.object(parent.parent.id).map(|entity| {
-                let mut status = crate::app::presentation::ui_overlays::techno_extras_for_parent(
-                    sim,
-                    entity,
-                    crate::app::shell_rules::active_rules(
-                        rules_source,
-                        shell_rules,
-                        match_state.sim_runtime.rules(),
-                    ),
-                    overlay,
-                    hovered,
-                    local_owner.as_deref(),
-                    crate::app::presentation::ui_overlays::StatusViewport {
-                        camera: [match_state.input.camera_x(), match_state.input.camera_y()],
-                        size: [sw, sh],
-                        ignore_visibility: match_state.sandbox_full_visibility(),
-                    },
-                    settings.health_bars(),
-                );
-                status.group = group_labels.remove(&parent.parent.id).unwrap_or_default();
-                // Upgrade symbols under the unit and the pop-up of a fresh
-                // gain over it (`[VERA] UpgradeSymbols=`).
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                if settings.upgrade_symbols()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
-                    && entity.details().upgrades != [0; crate::sim::crates::UPGRADE_KINDS]
-                    && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
-                        sim,
-                        entity,
-                        local_owner.as_deref(),
-                        match_state.sandbox_full_visibility(),
-                    )
-                {
-                    let coord = entity.hud.center();
-                    let (x, y) =
-                        crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-                    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
-                    status.group.rectangles.extend(
-                        crate::app::presentation::upgrade_icons::object_instances(
-                            entity.details().upgrades,
-                            match_state
-                                .match_presentation
-                                .upgrade_gains()
-                                .popup(entity.stable_id(), speech_wall_ms),
-                            [x, y],
-                            [
-                                upgrade_clip[0] as f32 + camera[0],
-                                upgrade_clip[1] as f32 + camera[1],
-                                upgrade_clip[2] as f32,
-                                upgrade_clip[3] as f32,
-                            ],
-                            speech_wall_ms,
-                        ),
-                    );
-                }
-                // VERA convenience status rows (reload / unit repair): built
-                // here because the GAME.FNT atlas lives on the renderer. The
-                // texts are formatted here from facts captured with the frame,
-                // with the glyph geometry. Uses the same
-                // health-bar visibility admission the pips already passed.
-                // Only the local house and its allies: an enemy's row is
-                // never drawn, even when its body is in view.
-                let viewer_allied = entity.hud.has_info()
-                    && (sim.session().is_observer_view()
-                        || local_owner.as_deref().is_some_and(|viewer| {
-                            crate::map::houses::is_allied_with(
-                                sim.house_alliances().as_map(),
-                                viewer,
-                                sim.interner().resolve(entity.owner()),
-                            )
-                        }));
-                // Buildings' convenience rows (repair/reload) are drawn once
-                // by build_building_status_instances, which owns the building
-                // status anchor. Drawing them here as well produced two repair
-                // countdowns over a captured-and-repairing neutral building.
-                // This TechnoExtras path is for foot/air units only.
-                if let Some(shift) = info_shift
-                    && convenience_info_lines_admitted(
-                        match_state.match_presentation.toggles().convenience_help(),
-                        viewer_allied,
-                        entity.category(),
-                    )
-                {
-                    let font = &renderer.bit_font;
-                    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
-                    let coord = entity.hud.center();
-                    let (base_x, base_y) =
-                        crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-                    let tint = [1.0_f32, 1.0, 1.0];
-                    let line_height = font.cell_height() as f32 + 2.0;
-                    for (row, text) in entity.hud.info_lines().enumerate() {
-                        let (x, y) = crate::app::presentation::health_templates::shifted(
-                            (base_x - 4.0, base_y + 10.0 + row as f32 * line_height),
-                            shift,
-                        );
-                        let origin = [x, y];
-                        let measure = font.compute_text_rect(
-                            &text,
-                            [
-                                (origin[0] - camera[0]).round() as i32,
-                                (origin[1] - camera[1]).round() as i32,
-                            ],
-                            0x149,
-                            [4, 2],
-                        );
-                        status.info_text.push(
-                            crate::app::presentation::ui_overlays::status_text_instances(
-                                font, &text, origin, measure, camera, tint,
-                            ),
-                        );
-                    }
-                }
-                // Phobos DigitalDisplay: built here because the GAME.FNT atlas
-                // lives on the renderer; the value/position owner is
-                // presentation::digital_display.
-                if match_state.match_presentation.toggles().digital_display_enabled()
-                    && let Some(rules) = crate::app::shell_rules::active_rules(
-                        rules_source,
-                        shell_rules,
-                        match_state.sim_runtime.rules(),
-                    )
-                    && let Some(offset) = digital_shift
-                {
-                    let digital =
-                        crate::app::presentation::digital_display::digital_display_instances(
-                            sim,
-                            entity,
-                            rules,
-                            overlay,
-                            &renderer.bit_font,
-                            hovered,
-                            local_owner.as_deref(),
-                            crate::app::presentation::ui_overlays::StatusViewport {
-                                camera: [match_state.input.camera_x(), match_state.input.camera_y()],
-                                size: [sw, sh],
-                                ignore_visibility: match_state.sandbox_full_visibility(),
-                            },
-                            true,
-                        );
-                    let mut digital = digital;
-                    crate::app::presentation::health_templates::shift_instances(
-                        digital
-                            .texts
-                            .iter_mut()
-                            .flat_map(|(_, text)| {
-                                text.rectangles.iter_mut().chain(text.text.iter_mut())
-                            })
-                            .chain(digital.shapes.iter_mut().map(|(_, shape)| shape)),
-                        offset,
-                    );
-                    status.digital_text = digital.texts;
-                    status.digital_shapes = digital.shapes;
-                }
-                // Kratos HealthText: anchored on the stock health bar and
-                // drawn with the status strip; built here because the GAME.FNT
-                // atlas lives on the renderer.
-                if let Some(rules) = crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ) && let Some(health_text) =
-                    crate::app::presentation::kratos_health_text::health_text_instances(
-                        sim,
-                        entity,
-                        rules,
-                        overlay,
-                        &renderer.bit_font,
-                        hovered,
-                        local_owner.as_deref(),
-                        crate::app::presentation::ui_overlays::StatusViewport {
-                            camera: [match_state.input.camera_x(), match_state.input.camera_y()],
-                            size: [sw, sh],
-                            ignore_visibility: match_state.sandbox_full_visibility(),
-                        },
-                    )
-                {
-                    status.health_text = health_text.text;
-                    status.health_text_shapes = health_text.shapes;
-                }
-                if !entity.sinking && !entity.inside_transport {
-                    if let (Some(frame), Some(shape)) = (
-                        match_state
-                            .match_presentation
-                            .effects()
-                            .talk_bubble()
-                            .frame_for(entity.stable_id(), speech_wall_ms),
-                        overlay.talk_bubble(),
-                    ) {
-                        let coord = entity.hud.center();
-                        let point = crate::util::lepton::absolute_leptons_to_screen(
-                            coord.x, coord.y, coord.z,
-                        );
-                        use crate::app::presentation::health_templates::{Mark, mark, shifted};
-                        status.talk_bubble = mark(Mark::TalkBubble, None, frame)
-                            .and_then(|(frame, offset)| {
-                                shape.instance(frame, shifted(point, offset), 0.0)
-                            })
-                            .map(|mut instance| {
-                                instance.palette_light =
-                                    crate::render::palette_light::PaletteLight::plain(53, 1000);
-                                instance
-                            });
-                    }
-                }
-                status.hide_families(hidden_native);
-                status.shift_owner(
-                    match_state
-                        .match_presentation
-                        .effects()
-                        .unit_motion()
-                        .offset(entity.stable_id()),
-                );
-                status
-            });
-        }
-    }
+    let speech_wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     instances::build_weapon_wave_instances(
         match_state.as_view(),
         &mut planned_objects,
@@ -999,7 +764,8 @@ pub(super) fn build_world_instances(
         cached_frame.as_deref(),
     ) {
         let sim = &rt.simulation;
-        if let Some(viewer) = instances::translucent_fog_viewer(config, match_state.as_view(), sim) {
+        if let Some(viewer) = instances::translucent_fog_viewer(config, match_state.as_view(), sim)
+        {
             debug_assert_eq!(Some(viewer), sim.session().current_house());
             let rules = &rt.resources.rules;
             let fog_of_war = sim.effective_fog_of_war(Some(viewer));
@@ -1084,7 +850,11 @@ pub(super) fn build_world_instances(
         renderer,
         screen,
         match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
         strings,
         settings,
         &building_body_opportunities,
@@ -1096,7 +866,275 @@ pub(super) fn build_world_instances(
             &rt.simulation,
         );
     }
-    let mut object_layers = super::draw_plan_lowering::lower_object_instances(planned_objects);
+    let mut object_layers = if let (Some(sim), Some(frame), Some(overlay)) = (
+        match_state
+            .sim_runtime
+            .presentation()
+            .map(|rt| &rt.simulation),
+        cached_frame.as_deref(),
+        match_state.match_presentation.atlases().selection_overlay(),
+    ) {
+        // The tactical view in world pixels, for the upgrade symbols' clip.
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        let upgrade_clip = {
+            let (x, y, w, h) = crate::app::input::camera::tactical_viewport_px(
+                platform,
+                renderer,
+                screen,
+                match_state.match_presentation.sidebar_layout_spec(),
+                settings,
+            );
+            let zoom = match_state.input.zoom_level();
+            [
+                (x as f32 / zoom).round() as i32,
+                (y as f32 / zoom).round() as i32,
+                (w as f32 / zoom).round() as i32,
+                (h as f32 / zoom).round() as i32,
+            ]
+        };
+        // The original's families the mod's or map's status templates hide
+        // (`ui_modules::status`).
+        let hidden_native = match_state
+            .ui_modules
+            .as_ref()
+            .map_or(0, |ui| ui.status_hidden());
+        // The text families' built-in templates (`health_templates`) may hide
+        // or move them; asked once for the frame.
+        let info_shift = crate::app::presentation::health_templates::family(
+            crate::app::presentation::health_templates::Mark::InfoLabel,
+        );
+        let digital_shift = crate::app::presentation::health_templates::family(
+            crate::app::presentation::health_templates::Mark::DigitalDisplay,
+        );
+        let viewport = crate::app::presentation::ui_overlays::StatusViewport {
+            camera: [match_state.input.camera_x(), match_state.input.camera_y()],
+            size: [sw, sh],
+            ignore_visibility: match_state.sandbox_full_visibility(),
+        };
+        let status_rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let kratos_rules = status_rules.filter(|rules| rules.kratos());
+        let digital_rules = status_rules.filter(|rules| {
+            rules.phobos()
+                && match_state
+                    .match_presentation
+                    .toggles()
+                    .digital_display_enabled()
+        });
+        let mut status = |id| {
+            frame.object(id).and_then(|entity| {
+                let mut status = crate::app::presentation::ui_overlays::techno_extras_for_parent(
+                    sim,
+                    entity,
+                    status_rules,
+                    overlay,
+                    hovered,
+                    local_owner.as_deref(),
+                    viewport,
+                    settings.health_bars(),
+                );
+                status.group = group_labels.remove(&id).unwrap_or_default();
+                // Upgrade symbols under the unit and the pop-up of a fresh
+                // gain over it (`[VERA] UpgradeSymbols=`).
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                if settings.upgrade_symbols()
+                    && entity.category() != crate::map::entities::EntityCategory::Structure
+                    && entity.details().upgrades != [0; crate::sim::crates::UPGRADE_KINDS]
+                    && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
+                        sim,
+                        entity,
+                        local_owner.as_deref(),
+                        viewport.ignore_visibility,
+                    )
+                {
+                    let coord = entity.hud.center();
+                    let (x, y) =
+                        crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+                    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
+                    status.group.rectangles.extend(
+                        crate::app::presentation::upgrade_icons::object_instances(
+                            entity.details().upgrades,
+                            match_state
+                                .match_presentation
+                                .upgrade_gains()
+                                .popup(entity.stable_id(), speech_wall_ms),
+                            [x, y],
+                            [
+                                upgrade_clip[0] as f32 + camera[0],
+                                upgrade_clip[1] as f32 + camera[1],
+                                upgrade_clip[2] as f32,
+                                upgrade_clip[3] as f32,
+                            ],
+                            speech_wall_ms,
+                        ),
+                    );
+                }
+                // VERA convenience status rows (reload / unit repair): built
+                // here because the GAME.FNT atlas lives on the renderer. The
+                // texts are formatted here from facts captured with the frame,
+                // with the glyph geometry. Uses the same
+                // health-bar visibility admission the pips already passed.
+                // Only the local house and its allies: an enemy's row is
+                // never drawn, even when its body is in view.
+                let viewer_allied = entity.hud.has_info()
+                    && (sim.session().is_observer_view()
+                        || local_owner.as_deref().is_some_and(|viewer| {
+                            crate::map::houses::is_allied_with(
+                                sim.house_alliances().as_map(),
+                                viewer,
+                                sim.interner().resolve(entity.owner()),
+                            )
+                        }));
+                // Buildings' convenience rows (repair/reload) are drawn once
+                // by build_building_status_instances, which owns the building
+                // status anchor. Drawing them here as well produced two repair
+                // countdowns over a captured-and-repairing neutral building.
+                // This TechnoExtras path is for foot/air units only.
+                if let Some(shift) = info_shift
+                    && convenience_info_lines_admitted(
+                        match_state.match_presentation.toggles().convenience_help(),
+                        viewer_allied,
+                        entity.category(),
+                    )
+                {
+                    let font = &renderer.bit_font;
+                    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
+                    let coord = entity.hud.center();
+                    let (base_x, base_y) =
+                        crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+                    let tint = [1.0_f32, 1.0, 1.0];
+                    let line_height = font.cell_height() as f32 + 2.0;
+                    for (row, text) in entity.hud.info_lines().enumerate() {
+                        let (x, y) = crate::app::presentation::health_templates::shifted(
+                            (base_x - 4.0, base_y + 10.0 + row as f32 * line_height),
+                            shift,
+                        );
+                        let origin = [x, y];
+                        let measure = font.compute_text_rect(
+                            &text,
+                            [
+                                (origin[0] - camera[0]).round() as i32,
+                                (origin[1] - camera[1]).round() as i32,
+                            ],
+                            0x149,
+                            [4, 2],
+                        );
+                        status.info_text.push(
+                            crate::app::presentation::ui_overlays::status_text_instances(
+                                font, &text, origin, measure, camera, tint,
+                            ),
+                        );
+                    }
+                }
+                // Phobos DigitalDisplay: built here because the GAME.FNT atlas
+                // lives on the renderer; the value/position owner is
+                // presentation::digital_display.
+                if let Some(rules) = digital_rules
+                    && let Some(offset) = digital_shift
+                {
+                    let digital =
+                        crate::app::presentation::digital_display::digital_display_instances(
+                            sim,
+                            entity,
+                            rules,
+                            overlay,
+                            &renderer.bit_font,
+                            hovered,
+                            local_owner.as_deref(),
+                            viewport,
+                            true,
+                        );
+                    let mut digital = digital;
+                    crate::app::presentation::health_templates::shift_instances(
+                        digital
+                            .texts
+                            .iter_mut()
+                            .flat_map(|(_, text)| {
+                                text.rectangles.iter_mut().chain(text.text.iter_mut())
+                            })
+                            .chain(digital.shapes.iter_mut().map(|(_, shape)| shape)),
+                        offset,
+                    );
+                    status.digital_text = digital.texts;
+                    status.digital_shapes = digital.shapes;
+                }
+                // Kratos HealthText: anchored on the stock health bar and
+                // drawn with the status strip; built here because the GAME.FNT
+                // atlas lives on the renderer.
+                if let Some(rules) = kratos_rules
+                    && let Some(health_text) =
+                        crate::app::presentation::kratos_health_text::health_text_instances(
+                            sim,
+                            entity,
+                            rules,
+                            overlay,
+                            &renderer.bit_font,
+                            hovered,
+                            local_owner.as_deref(),
+                            viewport,
+                        )
+                {
+                    status.health_text = health_text.text;
+                    status.health_text_shapes = health_text.shapes;
+                }
+                if !entity.sinking && !entity.inside_transport {
+                    if let (Some(frame), Some(shape)) = (
+                        match_state
+                            .match_presentation
+                            .effects()
+                            .talk_bubble()
+                            .frame_for(entity.stable_id(), speech_wall_ms),
+                        overlay.talk_bubble(),
+                    ) {
+                        let coord = entity.hud.center();
+                        let point = crate::util::lepton::absolute_leptons_to_screen(
+                            coord.x, coord.y, coord.z,
+                        );
+                        use crate::app::presentation::health_templates::{Mark, mark, shifted};
+                        status.talk_bubble = mark(Mark::TalkBubble, None, frame)
+                            .and_then(|(frame, offset)| {
+                                shape.instance(frame, shifted(point, offset), 0.0)
+                            })
+                            .map(|mut instance| {
+                                instance.palette_light =
+                                    crate::render::palette_light::PaletteLight::plain(53, 1000);
+                                instance
+                            });
+                    }
+                }
+                status.hide_families(hidden_native);
+                // Sparse crowds often have no marks. Avoid projecting an
+                // owner's sampled pose again and moving an empty strip.
+                if status.is_empty() {
+                    return None;
+                }
+                status.shift_owner(
+                    match_state
+                        .match_presentation
+                        .effects()
+                        .unit_motion()
+                        .offset(entity.stable_id()),
+                );
+                Some(status)
+            })
+        };
+        super::draw_plan_lowering::lower_object_instances_with_status(
+            &mut planned_objects,
+            &mut status,
+        )
+    } else {
+        super::draw_plan_lowering::lower_object_instances_with_status(
+            &mut planned_objects,
+            &mut |_| None,
+        )
+    };
+    match_state
+        .match_presentation
+        .huds_mut()
+        .return_object_scratch(planned_objects);
     let mut fogged_objects = instances::build_fogged_instances(
         platform,
         renderer,
@@ -1108,14 +1146,6 @@ pub(super) fn build_world_instances(
     // Bit_Blit seeds a raw frame, and a Unit composite, from its rect clipped
     // to the view (`native_z::Z_GRADIENT_RAW_FRAME_FLAG`,
     // `native_z::unit_composite`), which ends this far down.
-    let view_height = crate::app::input::camera::tactical_view_height(
-        platform,
-        renderer,
-        screen,
-        match_state.input,
-        match_state.match_presentation.sidebar_layout_spec(),
-        settings,
-    );
     for instance in object_layers
         .iter_mut()
         .flat_map(|layer| &mut layer.instances)

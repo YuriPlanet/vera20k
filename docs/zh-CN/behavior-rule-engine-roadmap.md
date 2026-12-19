@@ -598,7 +598,7 @@ flowchart LR
 | **B17** | 切换全部战斗与实体消费点到 `BehaviorWorld`，删除旧 `src/sim/attach_effect.rs`（`6,087` 行）及 `game_entity/attach_effect.rs` 重复状态机。 | `sim::behavior_engine`、[world_receiver.rs](../../src/sim/combat/world_receiver.rs) | `B16` | 全仓不留两套并存的 AE 实现。 | 所有旧引用清理干净，[snapshot-layout.rs](../../src/bin/snapshot-layout.rs) 正常，回归全绿。 |
 | **B18** | 移除遗留在 AE 上的 `#[cfg(feature = "phobos")]`，改由 [phobos_switch.rs](../../src/rules/phobos_switch.rs) 数据探测打开；更新 [phobos-attach-effect.md](phobos-attach-effect.md)。 | [ruleset.rs](../../src/rules/ruleset.rs)、[phobos_switch.rs](../../src/rules/phobos_switch.rs) | `B17` | 原版数据不得误开启 Phobos AE。 | 不带 `--features phobos` 的默认构建跑通全量 AE 测试。 |
 | **B19** | 落地 [trigger_runtime.rs](../../src/sim/trigger_runtime.rs) 三点互通（事件点、`globals_set`/`locals_set`、`BridgeLegacyTrigger`），并接入 `MatchSpec` / `RulePolicy` 与 `ScenarioDirector` 后端。 | `sim::behavior_engine::bridge`、[trigger_runtime.rs](../../src/sim/trigger_runtime.rs) | `B18` | 不得破坏现有原版战役与遭遇战回归。 | 原版写 `Global` 触发新规则、新规则反手 `Force` 原版触发，以及模式清单通过 `ScenarioDirector` 启停规则全通。 |
-| **B20** | 补充无头 INI 环路诊断到 [headless_scenario.rs](../../src/headless_scenario.rs)；完成 20k × 30 `--release` [sim-bench.rs](../../src/bin/sim-bench.rs) 压测、[.github/workflows/wasm.yml](../../.github/workflows/wasm.yml) 检查与原版 INI 测试。 | 全仓集成 | `B19` | 不得放过任何 `SKIPPED` 的原版测试。 | 第 7 章全部指标与约束达标。 |
+| **B20** | 补充无头 INI 环路诊断到 [headless_scenario/](../../src/headless_scenario/)；完成 20k × 30 `--release` [sim-bench.rs](../../src/bin/sim-bench.rs) 压测、[.github/workflows/wasm.yml](../../.github/workflows/wasm.yml) 检查与原版 INI 测试。 | 全仓集成 | `B19` | 不得放过任何 `SKIPPED` 的原版测试。 | 第 7 章全部指标与约束达标。 |
 
 ---
 

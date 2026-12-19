@@ -56,14 +56,10 @@ fn list_available_maps_in(
         if !retail_enumerated_file(&path) {
             continue;
         }
-        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-            continue;
-        };
-        let ext = ext.to_ascii_lowercase();
-        if matches!(ext.as_str(), "mmx" | "yro" | "map" | "mpr" | "yrm")
+        if crate::map::source::is_loose_map_name(&path)
             && let Some(name) = path.file_name().and_then(|n| n.to_str())
         {
-            if ext == "mpr" {
+            if crate::map::source::is_mpr_map_name(&path) {
                 if let Some(record) = loose_map_record(&path, name.into(), maps.len(), assets) {
                     maps.push(record.to_map_menu_entry());
                 }
@@ -279,7 +275,9 @@ fn append_loose_yro_records(
     csf: Option<&CsfFile>,
 ) -> Result<()> {
     let paths = native_listing_over(&game_folders_in(ra2_dir, manager.mod_dir()))?;
-    for (path, file_name) in loose_files_with_extensions(paths, &["yro"]) {
+    for (path, file_name) in
+        loose_files_with_extensions(paths, crate::map::source::LOOSE_YRO_EXTENSIONS)
+    {
         // The campaign archive is skipped by name so its missions never reach
         // the skirmish chooser.
         if file_name.eq_ignore_ascii_case(MISSIONS_YRO_FILE_NAME) {
@@ -350,7 +348,10 @@ fn append_loose_map_records(
     }
     // Retail ScanMultiplayerMapFiles (0x00699980) lists *.YRM. VERA also
     // allows the original Red Alert 2 multiplayer extension in these folders.
-    let mut files = loose_files_with_extensions(installed, &["yrm", "mpr"]);
+    let mut files = loose_files_with_extensions(
+        installed,
+        crate::map::source::INSTALLED_MULTIPLAYER_MAP_EXTENSIONS,
+    );
     if let Some(downloaded) = maps_folder
         && crate::util::file_system::exists(downloaded)
     {
@@ -397,9 +398,7 @@ pub fn loose_map_record(
     ordinal: usize,
     assets: Option<&AssetManager>,
 ) -> Option<SkirmishScenarioRecord> {
-    let mpr = path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("mpr"));
+    let mpr = crate::map::source::is_mpr_map_name(path);
     let ini = match assets.filter(|_| mpr) {
         Some(assets) => crate::map::source::read_effective_loose_map_ini(path, assets)?,
         None => read_map_ini_for_metadata(path)?,
@@ -530,7 +529,9 @@ fn archived_map_ini(assets: &AssetManager, name: &str) -> Option<IniFile> {
 /// `AssetManager` without performing a full scenario catalog scan.
 pub fn register_loose_yro_archives(ra2_dir: &Path, manager: &mut AssetManager) -> Result<()> {
     let paths = native_listing_over(&game_folders_in(ra2_dir, manager.mod_dir()))?;
-    for (path, file_name) in loose_files_with_extensions(paths, &["yro"]) {
+    for (path, file_name) in
+        loose_files_with_extensions(paths, crate::map::source::LOOSE_YRO_EXTENSIONS)
+    {
         if file_name.eq_ignore_ascii_case(MISSIONS_YRO_FILE_NAME) {
             continue;
         }

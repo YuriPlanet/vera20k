@@ -52,6 +52,8 @@ pub enum ObjectTexture {
     /// An atlas SHP whose source mask performs a native destination edit.
     SpriteAtlasEdit(usize, crate::render::terrain_draw::TerrainPiece),
     UnitAtlasPage(usize),
+    /// Several ordinary voxel pieces on one page, instanced together.
+    VoxelGroup(usize),
     UnitPosePage(usize),
     ShpPage(usize),
 }
