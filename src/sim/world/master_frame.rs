@@ -381,6 +381,7 @@ impl Simulation {
             .frame_profiling
             .then(crate::sim::frame_profile::FrameClock::start);
         self.apply_debug_tools(rules);
+        self.apply_debug_tools_tick(rules);
         let mut inputs = FrameInputs::new(rules, overlay_registry, tick_ms, effects.reborrow());
         // A failed earlier frame never reached collection; drop its value.
         self.frame_sync_checksum = None;
