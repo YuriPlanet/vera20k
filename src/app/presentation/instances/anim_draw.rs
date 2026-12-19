@@ -351,8 +351,15 @@ fn tiled_column(
         // Stock ANIM.PAL convert at [0x0087F6C0]: 53-row Convert.
         53
     };
-    tile.palette_light = PaletteLight::plain(palette_rows, body.palette_light.brightness())
+    let mut tile_light = PaletteLight::plain(palette_rows, body.palette_light.brightness())
         .with_colour_word(body.palette_light.colour_word());
+    if body.palette_light.is_smooth() {
+        tile_light = tile_light.with_smooth(
+            body.palette_light.smooth_lift_px(),
+            body.palette_light.smooth_mode(),
+        );
+    }
+    tile.palette_light = tile_light;
     tile.tint = [1.0; 3];
     tile.alpha = 1.0;
     tile.draw_state = DrawState::from_native_selector(0, (input.flags & 6) as u8);

@@ -231,7 +231,7 @@ fn fs_main(input: VertexOutput) -> FragOutput {
         - i32(round(ground_row)));
 
     var output: FragOutput;
-    output.color = vec4f(resolve_palette(color.rgb, input.tint, opaque_palette(input.palette_light, color.a, 0u), 1u, tactical_a_at(input.position.xy)), color.a);
+    output.color = vec4f(resolve_palette_smooth(color.rgb, input.tint, opaque_palette(input.palette_light, color.a, 0u), 1u, tactical_a_at(input.position.xy), input.position.xy, ground_row - 0.5), color.a);
     output.depth = frag_depth;
     if (camera.pad1 > 0.5) {
         output.color = debug_depth_color(frag_depth);

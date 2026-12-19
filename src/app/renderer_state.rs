@@ -20,6 +20,9 @@ pub struct RendererState {
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
+    /// GPU sub-cell lepton lightmap shared by world shaders when smooth
+    /// lighting is enabled at runtime.
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     /// Logs each frame's render pass and submission counts while they are
     /// new or growing, for a player's log of a GPU that cannot keep up.
     pub pass_log: FramePassLog,
@@ -297,6 +300,7 @@ pub struct RendererParts {
     pub status_screen_fill: BatchTexture,
     pub status_card_glow: BatchTexture,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
@@ -324,6 +328,8 @@ impl RendererParts {
             );
         }
         let combat_light_renderer = crate::render::combat_light::CombatLightRenderer::new(gpu);
+        let smooth_lightmap =
+            crate::render::smooth_lightmap::SmoothLightmap::new(gpu.device(), gpu.queue());
         let performance_overlay =
             crate::app::diagnostics::performance_overlay::PerformanceOverlay::new(
                 gpu,
@@ -339,6 +345,7 @@ impl RendererParts {
             status_screen_fill,
             status_card_glow,
             terrain_draw_renderer,
+            smooth_lightmap,
             combat_light_renderer,
             performance_overlay,
             window_ui,
@@ -361,6 +368,7 @@ impl RendererState {
             status_screen_fill,
             status_card_glow,
             terrain_draw_renderer,
+            smooth_lightmap,
             combat_light_renderer,
             performance_overlay,
             window_ui,
@@ -375,6 +383,7 @@ impl RendererState {
             combat_light_renderer,
             screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
             terrain_draw_renderer,
+            smooth_lightmap,
             pass_log: Default::default(),
             instance_pool: crate::render::batch::InstanceBufferPool::new(),
             depth_target: DepthTarget {
