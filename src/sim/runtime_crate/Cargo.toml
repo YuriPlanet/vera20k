@@ -25,7 +25,7 @@ sim-h-o = [
     "sim::h", "sim::i", "sim::j", "sim::k", "sim::l", "sim::m", "sim::n", "sim::o",
 ]
 sim-motion = [
-    "sim::movement::motion_query", "sim::movement::drive_locomotion",
+    "sim::movement::motion_query",
     "sim::movement::jumpjet_movement", "sim::movement::locomotor_tests",
 ]
 sim-movement = ["sim::movement"]
