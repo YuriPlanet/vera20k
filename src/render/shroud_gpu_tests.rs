@@ -507,6 +507,15 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
                 ..Default::default()
             };
             let data = buffer(&gpu, &[instance]);
+            // Repeat a two-texel pip across the row. Every interior pixel
+            // must match the opaque reference, even across tile seams.
+            let row = buffer(
+                &gpu,
+                &[SpriteInstance {
+                    uv_size: [2.0 / w as f32, 1.0],
+                    ..instance
+                }],
+            );
             for disabled in [false, true] {
                 let shroud = (!disabled).then_some(&source);
                 batch.bind_shroud(&gpu.device, shroud);
@@ -529,7 +538,7 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
                             "health" => batch.draw_frame_passthrough_range(
                                 &mut pass,
                                 &strip,
-                                &data,
+                                &row,
                                 &cameras[0],
                                 0..1,
                             ),

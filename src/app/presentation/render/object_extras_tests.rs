@@ -111,6 +111,38 @@ fn health_and_shield_share_one_alignment_at_every_display_and_wheel_scale() {
 }
 
 #[test]
+fn health_tiles_stop_at_shield_rows_gaps_and_changes_of_art() {
+    let pip = |x, y, u| SpriteInstance {
+        position: [x, y],
+        size: [2.0, 2.0],
+        uv_origin: [u, 0.0],
+        ..Default::default()
+    };
+    let mut layer = ObjectLayerPass::default();
+    layer.extras_instances.extend([
+        pip(0.0, 0.0, 0.0),
+        pip(2.0, 0.0, 0.0),
+        pip(4.0, 0.0, 0.5),
+        pip(6.0, 0.0, 0.5),
+        pip(8.0, 1.0, 0.5),
+        pip(12.0, 1.0, 0.5),
+    ]);
+    layer.frame_health.push(FrameHealthBar {
+        background: None,
+        shield_background: None,
+        fills: 0..6,
+    });
+    tile_health_pips(&mut layer);
+    assert_eq!(layer.frame_health[0].fills, 0..4);
+    let rows = &layer.extras_instances[..4];
+    assert_eq!(rows[0].size, [4.0, 2.0]);
+    assert_eq!(rows[1].size, [4.0, 2.0]);
+    assert_eq!(rows[1].uv_origin, [0.5, 0.0]);
+    assert_eq!(rows[2].position, [8.0, 1.0]);
+    assert_eq!(rows[3].position, [12.0, 1.0]);
+}
+
+#[test]
 fn status_batches_group_disjoint_bars_and_split_overlaps_and_fences() {
     use super::super::draw_plan_lowering::{ExtrasDrawOp, FrameHealthBar, ObjectLayerPass};
     use crate::render::batch::{CameraUniform, SpriteInstance};

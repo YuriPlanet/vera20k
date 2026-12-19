@@ -121,6 +121,9 @@ impl NamedStrips {
 /// origin.
 pub struct CenteredShapeStrip {
     texture: BatchTexture,
+    /// A native sheet has one source texel per world pixel. Replacement
+    /// pictures use their own scale, padding and mip chain.
+    native_sheet: bool,
     atlas_w: f32,
     atlas_h: f32,
     /// `SHPStruct::Width` — the authored canvas, used by Phobos's digital
@@ -142,6 +145,10 @@ struct CenteredShapeFrame {
 }
 
 impl CenteredShapeStrip {
+    pub fn is_native_sheet(&self) -> bool {
+        self.native_sheet
+    }
+
     pub fn texture(&self) -> &BatchTexture {
         &self.texture
     }
@@ -338,6 +345,7 @@ impl CenteredShapeStrip {
             x += w;
         }
         Some(Self {
+            native_sheet: true,
             texture: batch.create_texture_on_device(
                 device,
                 queue,
@@ -423,6 +431,7 @@ impl CenteredShapeStrip {
         let page = PicturePage::compose(scale, [x, height + gap], max_side, &placed);
         let [atlas_w, atlas_h] = page.uv_extent();
         Some(Self {
+            native_sheet: false,
             texture: crate::render::picture_zoom::page_texture(device, queue, batch, &page),
             atlas_w,
             atlas_h,

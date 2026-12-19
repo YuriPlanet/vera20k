@@ -63,6 +63,40 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, world: CameraUn
     }
 }
 
+/// Draw each contiguous row of identical native pips as one tiled quad.
+/// Two neighbouring half-covered quads would otherwise let a quarter of
+/// the terrain colour through their shared pixel. Keep the original UVs
+/// for one tile. Diagonal, spaced and overlapping pieces stay independent.
+pub(super) fn tile_health_pips(layer: &mut ObjectLayerPass) {
+    for bar in &mut layer.frame_health {
+        let pieces = &mut layer.extras_instances[bar.fills.start as usize..bar.fills.end as usize];
+        let mut count = 0usize;
+        for i in 0..pieces.len() {
+            let pip = pieces[i];
+            if count > 0 {
+                let row = &mut pieces[count - 1];
+                if row.position[1] == pip.position[1]
+                    && (row.position[0] + row.size[0] - pip.position[0]).abs() < 0.001
+                    && row.uv_origin == pip.uv_origin
+                    && row.uv_size == pip.uv_size
+                    && row.size[1] == pip.size[1]
+                    && row.palette_light == pip.palette_light
+                    && row.source_palette == pip.source_palette
+                    && row.draw_state == pip.draw_state
+                    && row.tint == pip.tint
+                    && row.alpha == pip.alpha
+                {
+                    row.size[0] += pip.size[0];
+                    continue;
+                }
+            }
+            pieces[count] = pip;
+            count += 1;
+        }
+        bar.fills.end = bar.fills.start + count as u32;
+    }
+}
+
 /// Compact consecutive plain status parents and deferred frame health bars into
 /// pairwise-disjoint waves so each sub-layer (`rank`, `PIPBRD`, `PIPS`, `PIPS2`,
 /// non-pulsing `self_heal`) draws in one instanced call per wave instead of

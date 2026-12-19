@@ -458,9 +458,16 @@ pub(crate) fn damage_text_bound(
     ]
 }
 
-/// Window-pixel height of the same bound for the final UI pass's scissor.
-pub(crate) fn damage_text_scissor_height(target_height: u32, frame_scale: f32) -> u32 {
-    target_height.saturating_sub((34.0 * frame_scale.max(1.0)).round() as u32)
+/// Keep both glyphs and pictures inside the tactical view, above the
+/// bottom 34 frame pixels. Visibility and lifetime still use the anchor.
+pub(crate) fn damage_text_scissor(
+    [x, y, w, h]: [u32; 4],
+    target_height: u32,
+    frame_scale: f32,
+) -> Option<[u32; 4]> {
+    let bottom = target_height.saturating_sub((34.0 * frame_scale.max(1.0)).round() as u32);
+    let height = h.min(bottom.saturating_sub(y));
+    (w > 0 && height > 0).then_some([x, y, w, height])
 }
 
 /// Kratos `SurfaceEx::InRect`: both lower and upper edges are inclusive.
@@ -669,6 +676,20 @@ mod tests {
     }
 
     #[test]
+    fn rolling_damage_stays_clear_of_both_sidebar_placements_and_the_command_bar() {
+        for left in [0, 200] {
+            assert_eq!(
+                damage_text_scissor([left, 24, 1000, 876], 900, 1.5),
+                Some([left, 24, 1000, 825])
+            );
+            let above_bar = [left, 24, 1000, 780];
+            assert_eq!(damage_text_scissor(above_bar, 900, 1.5), Some(above_bar));
+        }
+        assert_eq!(damage_text_scissor([0, 32, 1000, 12], 44, 1.0), None);
+        assert_eq!(damage_text_scissor([0, 0, 0, 600], 600, 1.0), None);
+    }
+
+    #[test]
     fn inclusive_boundary_and_bottom_strip_scaling() {
         assert_eq!(last_completed_native_frame(0), 0);
         assert_eq!(last_completed_native_frame(1), 0);
@@ -677,7 +698,10 @@ mod tests {
         let bound = damage_text_bound(1200, 900, 1.5);
         assert!((bound[2] - 800.0).abs() < 0.01);
         assert!((bound[3] - 566.0).abs() < 0.01, "34 frame px, not 34/scale");
-        assert_eq!(damage_text_scissor_height(900, 1.5), 849);
+        assert_eq!(
+            damage_text_scissor([0, 0, 1200, 900], 900, 1.5),
+            Some([0, 0, 1200, 849])
+        );
 
         let (rules, sim, actor, warhead) = setup("", "");
         let mut text = KratosDamageText::default();

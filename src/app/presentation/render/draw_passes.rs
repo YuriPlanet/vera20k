@@ -1378,6 +1378,49 @@ pub(super) fn dispatch_draw_passes<S>(
     let pool: &InstanceBufferPool = &renderer.instance_pool;
     let mut pass = begin_main_load_pass(encoder, view, frame_depth);
 
+    let (target_width, target_height) = renderer.composition_size(screen);
+    // Rolling numbers stay over the battlefield effects and under the
+    // fixed controls, tooltips and surrender dialog.
+    let kratos = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .is_some_and(|rules| rules.kratos());
+    if kratos
+        && let Some([x, y, w, h]) =
+            crate::app::presentation::kratos_damage_text::damage_text_scissor(
+                [tac_x, tac_y, tac_w, tac_h],
+                target_height,
+                renderer.frame_scale(screen),
+            )
+    {
+        pass.set_scissor_rect(x, y, w, h);
+        let overlay = match_state.match_presentation.atlases().selection_overlay();
+        if let Some(overlay) = overlay {
+            for (name, buffer, count) in pool.named_buffers() {
+                if let Some(shape) = overlay.damage_text_shape(name) {
+                    renderer.batch_renderer.draw_passthrough_range_bound(
+                        &mut pass,
+                        shape.texture(),
+                        buffer,
+                        renderer.batch_renderer.surface_camera_bind_group(),
+                        0,
+                        count,
+                    );
+                }
+            }
+        }
+        draw_pooled_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            renderer.batch_renderer.surface_camera_bind_group(),
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "damage_text",
+        );
+    }
+
     // --- Screen-fixed UI: sidebar, messages, tooltips, cursor — UI camera (zoom=1.0) ---
     // Chrome owns the whole window: the sidebar column, the message list that
     // starts at the tactical origin, tooltips, and the cursor, which the native
@@ -1388,7 +1431,6 @@ pub(super) fn dispatch_draw_passes<S>(
     // before this pass (`draw_sidebar_surface`), goes to the right-hand
     // column and the bar's to the strip left of it, scaled by the Sidebar
     // size. The copies scissor themselves.
-    let (target_width, target_height) = renderer.composition_size(screen);
     // A whole-map picture is battlefield only: a subscribed viewer draws the
     // battlefield alone (`telemetry_map_view`). The sidebar is anchored to
     // window coordinates, which land in the middle of the spectator's
@@ -1785,49 +1827,6 @@ pub(super) fn dispatch_draw_passes<S>(
     }
     // Tournament surrender confirmation over the live battlefield.
     draw_surrender(&surrender_overlay, &mut pass, renderer, shell_art, screen);
-    let kratos = crate::app::shell_rules::active_rules(
-        rules_source,
-        shell_rules,
-        match_state.sim_runtime.rules(),
-    )
-    .is_some_and(|rules| rules.kratos());
-    let clip_height = if kratos {
-        crate::app::presentation::kratos_damage_text::damage_text_scissor_height(
-            target_height,
-            renderer.frame_scale(screen),
-        )
-    } else {
-        target_height
-    };
-    if kratos && clip_height > 0 {
-        pass.set_scissor_rect(0, 0, target_width, clip_height);
-        let overlay = match_state.match_presentation.atlases().selection_overlay();
-        if let Some(overlay) = overlay {
-            for (name, buffer, count) in pool.named_buffers() {
-                if let Some(shape) = overlay.damage_text_shape(name) {
-                    renderer.batch_renderer.draw_passthrough_range_bound(
-                        &mut pass,
-                        shape.texture(),
-                        buffer,
-                        renderer.batch_renderer.surface_camera_bind_group(),
-                        0,
-                        count,
-                    );
-                }
-            }
-        }
-        draw_pooled_passthrough(
-            &mut pass,
-            &renderer.batch_renderer,
-            renderer.batch_renderer.surface_camera_bind_group(),
-            pool,
-            Some(renderer.bit_font.atlas()),
-            "damage_text",
-        );
-    } else {
-        pass.set_scissor_rect(0, 0, target_width, target_height);
-    }
-
     // Active YR ScreenCaptureCommandClass::Execute (0x00537BC0) hides
     // WWMouse while copying the already-presented client. This frame keeps
     // every completed UI/sidebar surface and no cursor: the cursor goes over
@@ -2300,6 +2299,7 @@ mod tests {
         let outcome_shape = source_offset("\"outcome_shape\"");
         let outcome_text = source_offset("\"outcome_text\"");
         let chrono_capture = source_offset(".draw_tactical(");
+        let rolling_damage = source_offset("\"damage_text\"");
         let screen_fixed = source_offset("// --- Screen-fixed UI:");
         let sidebar_blit = source_offset("surface.composite(");
         let full_window_scissor =
@@ -2335,7 +2335,7 @@ mod tests {
         assert!(outcome_start < outcome_shape);
         assert!(outcome_shape < outcome_text);
         assert!(outcome_text < chrono_capture);
-        assert!(chrono_capture < screen_fixed);
+        assert!(chrono_capture < rolling_damage && rolling_damage < screen_fixed);
         // The sidebar blits scissor to the column and strip; the rest of the
         // chrome owns the whole frame.
         assert!(screen_fixed < sidebar_blit);

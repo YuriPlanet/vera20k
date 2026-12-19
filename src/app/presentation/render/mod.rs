@@ -486,8 +486,18 @@ pub fn render_game<S>(
         .unit_frame
         .zshape_skips()
         .upload(&state.renderer.batch_renderer, state.renderer.gpu.queue());
+    let tile_pips = state
+        .match_state
+        .match_presentation
+        .atlases()
+        .selection_overlay()
+        .and_then(|overlay| overlay.pips())
+        .is_some_and(|pips| pips.is_native_sheet());
     for layer in &mut world.object_layers {
         object_extras::defer_health_to_frame(layer, world_camera, z);
+        if tile_pips {
+            object_extras::tile_health_pips(layer);
+        }
         object_extras::prepare_status_batches(
             layer,
             world_camera,

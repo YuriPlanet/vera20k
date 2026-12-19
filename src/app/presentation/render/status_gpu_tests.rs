@@ -2493,16 +2493,6 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
         let mut waves = build_layer();
         super::object_extras::defer_health_to_frame(&mut single, zoom_cam, zoom);
         super::object_extras::defer_health_to_frame(&mut waves, zoom_cam, zoom);
-        super::object_extras::prepare_status_batches(&mut waves, zoom_cam, &mut grid);
-        assert!(!waves.frame_health_batches.is_empty());
-        let expected = render_layer(&single, true);
-        let actual = render_layer(&waves, true);
-        assert!(
-            expected.chunks_exact(4).any(|p| p[1] > p[0] && p[1] > p[2]),
-            "no green health pixels at {zoom}"
-        );
-        assert!(actual == expected, "batched health pixels at {zoom}");
-
         // The common origin can move to the nearest target pixel. No
         // piece may pick its own integer zoom, size or spacing.
         for bar in &single.frame_health {
@@ -2524,6 +2514,28 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
                     assert!((piece.position[axis] - pos[axis] - offset).abs() < 0.001);
                 }
             }
+        }
+
+        let native = (zoom.fract() == 0.0).then(|| render_layer(&single, true));
+        super::object_extras::tile_health_pips(&mut single);
+        super::object_extras::tile_health_pips(&mut waves);
+        assert!(single.frame_health.iter().any(|bar| {
+            bar.fills.len() == 1 && single.extras_instances[bar.fills.start as usize].size[0] > 2.0
+        }));
+        super::object_extras::prepare_status_batches(&mut waves, zoom_cam, &mut grid);
+        assert!(!waves.frame_health_batches.is_empty());
+        let expected = render_layer(&single, true);
+        let actual = render_layer(&waves, true);
+        assert!(
+            expected.chunks_exact(4).any(|p| p[1] > p[0] && p[1] > p[2]),
+            "no green health pixels at {zoom}"
+        );
+        assert!(actual == expected, "batched health pixels at {zoom}");
+        if let Some(native) = native {
+            assert!(
+                actual == native,
+                "whole zoom must preserve each original pip at {zoom}"
+            );
         }
     }
 }

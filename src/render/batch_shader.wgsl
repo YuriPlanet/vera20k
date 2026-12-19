@@ -50,6 +50,8 @@ struct VertexOutput {
     // The quad's UV rectangle, used by `fs_shell_smooth` and per-slot zoom-out
     // filtering (`sampled_source_color_rect`).
     @location(5) @interpolate(flat) source_rect: vec4f,
+    // A health row can span several copies of the same source frame.
+    @location(6) @interpolate(flat) frame_width: f32,
     @location(11) @interpolate(flat) palette_light: vec4u,
     @location(13) @interpolate(flat) source_palette: u32,
 };
@@ -112,6 +114,7 @@ fn vertex_impl(
     output.position = vec4f(clip_x, clip_y, instance.depth, 1.0);
     output.uv = uv;
     output.source_rect = vec4f(instance.uv_origin, instance.uv_size);
+    output.frame_width = instance.size.x;
     output.tint = instance.tint;
     output.alpha = instance.alpha;
     output.fx_flags = instance.fx_flags;
@@ -170,9 +173,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4f {
 @fragment
 fn fs_frame(input: VertexOutput) -> @location(0) vec4f {
     let a = tactical_a_at(input.position.xy);
-    if !filter_frame_art() {
-        return shade(input, a);
-    }
     if source_hd() {
         // Replacement pictures already have their own filtered mip chain.
         let color = shade(input, a);
@@ -182,20 +182,36 @@ fn fs_frame(input: VertexOutput) -> @location(0) vec4f {
     }
     let dims = vec2f(textureDimensions(t_sprite));
     let rect = round(input.source_rect * dims.xyxy);
-    let center = input.uv * dims;
+    // Work in row-local pixels. Wrap reads within the pip frame, but
+    // clamp coverage only at the outside of the entire row.
+    let width = max(rect.z, 1.0);
+    let tiled = input.frame_width > width;
+    let local = (input.uv - input.source_rect.xy) * dims;
+    let center = vec2f(local.x * (input.frame_width / width), local.y);
+    if !filter_frame_art() {
+        var source = input;
+        if tiled {
+            source.uv.x = (rect.x + center.x % width) / dims.x;
+        }
+        return shade(source, a);
+    }
     let reach = vec2f(0.5 / camera.zoom);
-    let lo = max(center - reach, rect.xy);
-    let hi = min(center + reach, rect.xy + rect.zw);
+    let lo = max(center - reach, vec2f(0.0));
+    let hi = min(center + reach, vec2f(input.frame_width, rect.w));
     if any(hi <= lo) { discard; }
     let start = floor(lo);
     // Exact through quarter zoom, bounded work on very large maps.
-    let stride = max(ceil((hi - start) / 5.0), vec2f(1.0));
+    var stride = max(ceil((hi - start) / 5.0), vec2f(1.0));
+    // Step by single texels across a short repeating row. An even stride
+    // would sample just the dark edge of each two-pixel pip at low zoom.
+    if tiled && hi.x - start.x <= 64.0 { stride.x = 1.0; }
     var sum = vec4f(0.0);
     for (var y = start.y; y < hi.y; y += stride.y) {
         for (var x = start.x; x < hi.x; x += stride.x) {
             let cell_lo = max(lo, vec2f(x, y));
             let cell_hi = min(hi, vec2f(x, y) + stride);
-            let texel = vec2i(floor((cell_lo + cell_hi) * 0.5));
+            let cell = vec2i(floor((cell_lo + cell_hi) * 0.5));
+            let texel = vec2i(rect.xy) + vec2i(cell.x % i32(width), cell.y);
             let sample = textureLoad(t_sprite, texel, 0);
             if sample.a > 0.0 {
                 let index = textureLoad(source_indices, texel, 0).r;
