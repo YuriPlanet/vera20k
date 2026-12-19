@@ -215,13 +215,7 @@ impl ScenarioBootstrapRng {
                     return Err(FreshScenarioPrefixError::MissingCampaignHouseRoster);
                 }
                 let campaign_countries = native_rules_receipt.take_campaign_countries();
-                let mut names = std::collections::BTreeSet::new();
                 for house in &house_roster.houses {
-                    if !names.insert(house.name.to_ascii_lowercase()) {
-                        return Err(FreshScenarioPrefixError::DuplicateCampaignHouse(
-                            house.name.clone(),
-                        ));
-                    }
                     if !campaign_countries.contains_key(&house.name)
                         && rules
                             .scenario_country_name(house.country.as_deref())
@@ -638,7 +632,7 @@ fn construct_roster_houses(
     } else {
         std::collections::BTreeSet::new()
     };
-    for house in &house_roster.houses {
+    for (index, house) in house_roster.houses.iter().enumerate() {
         let country_name = if let Some(country) = campaign_countries.get(&house.name) {
             // A new country takes an ID before its first house, after all
             // previously constructed houses and their superweapons.
@@ -657,7 +651,10 @@ fn construct_roster_houses(
             house.side.as_deref(),
             fallback_side,
         );
-        let name_id = sim.interner.intern(&house.name);
+        let house_key = house_roster
+            .house_key(index)
+            .expect("roster index comes from its houses");
+        let name_id = sim.interner.intern(&house_key);
         let country_id = country_name.map(|c| sim.interner.intern(c));
         let mut house_state = crate::sim::house_state::HouseState::new(
             name_id,
@@ -708,7 +705,8 @@ fn construct_roster_houses(
         }
         house_state.resolve_multiplay_passive(rules, country_name);
         house_state.project_country_mults(rules, &sim.interner);
-        // Registration admits distinct House names only.
+        // Registration admits distinct interned keys only; repeated native
+        // names have distinct roster keys in `HouseRoster::house_key`.
         sim.houses.register(house_state);
     }
 

@@ -113,8 +113,6 @@ pub enum FreshScenarioPrefixError {
     AuthoredCampaign(#[source] anyhow::Error),
     #[error("campaign House construction requires an authored [Houses] roster")]
     MissingCampaignHouseRoster,
-    #[error("campaign [Houses] repeats the name '{0}'")]
-    DuplicateCampaignHouse(String),
     #[error("campaign House construction requires a registered entry0 Country")]
     MissingCampaignCountryRegistry,
     #[error("campaign House {house} requires unsupported Country constructor {country}")]

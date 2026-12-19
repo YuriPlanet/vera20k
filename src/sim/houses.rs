@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use std::collections::btree_map;
 use std::sync::OnceLock;
 
+use crate::rules::rule_policy::RulePolicy;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
-use crate::rules::rule_policy::RulePolicy;
 
 /// The House array. Iteration through [`Self::iter`] and [`Self::values`] is
 /// in name-id order; [`Self::order`] and [`Self::in_order`] give the native
@@ -103,11 +103,12 @@ impl Houses {
     pub(crate) fn cell_grid(&self) -> crate::map::cell_index::CellGrid {
         self.cell_grid
     }
-    /// Append a constructed House to the array under its own name.
+    /// Append a constructed House to the array under its interned owner key.
     ///
-    /// Panics when a House of that name is already registered: scenario
-    /// construction admits distinct House names only (the map's `[Houses]`
-    /// reader, `parse_house_roster`, drops a repeated name).
+    /// Panics when that key is already registered. Map `[Houses]` entries that
+    /// repeat a stored name still get distinct roster keys from
+    /// `HouseRoster::house_key`, while their native scenario name stays the
+    /// authored stored name.
     #[track_caller]
     pub fn register(&mut self, mut house: HouseState) -> &mut HouseState {
         self.note_write();

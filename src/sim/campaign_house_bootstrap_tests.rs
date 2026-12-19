@@ -530,6 +530,99 @@ fn fresh_campaign_constructs_registered_supers_without_supported_dispatch_bodies
 }
 
 #[test]
+fn fresh_campaign_keeps_repeated_house_names_at_distinct_indices_and_ally_bits() {
+    let root = IniFile::from_str(
+        "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
+         [Countries]\n0=Americans\n[Americans]\nColor=Gold\n\
+         [General]\nTeamDelays=1,1,1\n",
+    );
+    let mut process = NativeRulesProcessOwner::from_cold_start_sources(
+        root,
+        None,
+        IniFile::empty(),
+        std::sync::Arc::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let map = MapFile::from_bytes(
+        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+          [Basic]\nPlayer=GDI\n\
+          [Houses]\n0=GDI\n1=GDI\n2=gdi\n3=Nod\n\
+          [GDI]\nCountry=Americans\nAllies=gdi,Nod\n\
+          [gdi]\nCountry=Americans\nAllies=GDI,Nod\n\
+          [Nod]\nCountry=Americans\nAllies=GDI,Nod\n",
+    )
+    .unwrap();
+    let (rules, _, _, receipt) = process
+        .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
+        .unwrap()
+        .into_parts();
+    let roster = parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
+    assert_eq!(roster.houses.len(), 4);
+    let (sim, projection) = ScenarioBootstrapRng::new(31)
+        .into_fresh_staged_simulation(
+            &ScenarioDescriptor {
+                seed: 31,
+                ..Default::default()
+            },
+            FreshScenarioPrefix::Campaign {
+                network: None,
+                native_rules_receipt: receipt,
+                rules: &rules,
+                map_data: &map,
+                house_roster: &roster,
+                difficulty: 1,
+                mission_counter: 1,
+                game_options: None,
+                campaign_index: 0,
+                restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+            },
+        )
+        .expect("repeated [Houses] entries keep their House-array positions");
+    assert!(projection.is_none());
+    let order = sim.houses.order();
+    assert_eq!(order.len(), 4);
+    for (index, expected) in ["GDI", "GDI", "gdi", "Nod"].into_iter().enumerate() {
+        assert_eq!(
+            sim.houses[&order[index]].native_scenario_name(),
+            Some(expected)
+        );
+    }
+    assert_eq!(
+        Simulation::scenario_house_named(&sim.houses, "GDI"),
+        Some(order[0])
+    );
+    assert_eq!(
+        Simulation::scenario_house_named(&sim.houses, "gdi"),
+        Some(order[2])
+    );
+    assert_eq!(
+        Simulation::scenario_house_named(&sim.houses, "Nod"),
+        Some(order[3])
+    );
+    let allied = |asker, other| {
+        sim.house_alliances
+            .is_allied(&sim.interner, order[asker], order[other])
+    };
+    // [GDI] resolves `gdi` at index 2 and `Nod` at index 3.
+    assert!(!allied(0, 1));
+    assert!(allied(0, 2));
+    assert!(allied(0, 3));
+    // Both exact GDI entries read the same section but remain separate rows.
+    assert!(allied(1, 2));
+    assert!(allied(1, 3));
+    assert!(!allied(1, 0));
+    // [gdi] `Allies=GDI` resolves the first GDI (index 0), not index 1.
+    assert!(allied(2, 0));
+    assert!(!allied(2, 1));
+    assert!(allied(2, 3));
+    // [Nod] resolves GDI at index 0 and Nod itself at index 3.
+    assert!(allied(3, 0));
+    assert!(!allied(3, 1));
+    assert!(!allied(3, 2));
+}
+
+#[test]
 fn fresh_campaign_rejects_an_absent_stock_roster_instead_of_fabricating_offline_houses() {
     assert!(matches!(
         campaign_roster_error(""),
