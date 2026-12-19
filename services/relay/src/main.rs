@@ -54,7 +54,7 @@ impl TrafficCounts {
 
     fn report(&self, seconds: u64, rooms: usize, ordering: OrderingCounts, session_alerts: u64) {
         eprintln!(
-            "VERA20k relay interval_s={seconds} rooms={rooms} slowdowns={} raises={} speed_changes={} catching_up_s={} received={} forwarded={} send_errors={} malformed={} authentication={} expired={} replay={} unregistered={} full={} rate_limited={} counter_exhausted={} entropy_unavailable={} pushed={} pushed_bytes={} pull_replies={} desyncs={} start_mismatches={} outcome_handoff_drops={} push_packets={:?} push_bytes={:?} piggybacked_records={} down_lost={} retransmitted_records={} readers_avg={:?} offline_unsent={} session_alerts={session_alerts}",
+            "VERA20k relay interval_s={seconds} rooms={rooms} slowdowns={} raises={} speed_changes={} catching_up_s={} received={} forwarded={} send_errors={} malformed={} authentication={} expired={} replay={} unregistered={} full={} rate_limited={} counter_exhausted={} entropy_unavailable={} pushed={} pushed_bytes={} pull_replies={} desyncs={} start_mismatches={} start_silence={} start_loading_limit={} outcome_handoff_drops={} push_packets={:?} push_bytes={:?} piggybacked_records={} down_lost={} retransmitted_records={} readers_avg={:?} offline_unsent={} session_alerts={session_alerts}",
             ordering.slowdowns,
             ordering.raises,
             ordering.speed_changes,
@@ -76,6 +76,8 @@ impl TrafficCounts {
             ordering.pull_replies,
             ordering.desyncs,
             ordering.start_mismatches,
+            ordering.start_silence,
+            ordering.start_loading_limit,
             ordering.outcome_handoff_drops,
             ordering.push_packets,
             ordering.push_bytes,
