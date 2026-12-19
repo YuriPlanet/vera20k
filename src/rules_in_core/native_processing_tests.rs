@@ -1980,3 +1980,141 @@ fn stock_walls_keep_their_building_and_overlay_values() {
     assert!(rules.country_multiplay_passive("Special"));
     assert!(rules.warhead("Special").is_some());
 }
+
+/// #5711: a weapon's `Anim=` names an AnimType no `[Animations]` sweep
+/// registered. Stock gamemd FindOrAllocates the type while reading the weapon
+/// body, after this pass's Anim sweep, so its fixed-ART body is read on the
+/// next `RulesClass::Process` pass. Ares' ParseList hook is Find-only and used
+/// to drop the name entirely; VERA keeps the stock allocation in both modes so
+/// the muzzle flash resolves like every other named animation.
+#[test]
+fn weapon_anim_names_join_the_animation_family_and_read_art_on_a_later_pass() {
+    for ares_way in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+        let root = IniFile::from_str(
+            "[VehicleTypes]\n0=TANK\n[Animations]\n0=REGISTERED\n\
+             [TANK]\nPrimary=GUN\n\
+             [GUN]\nDamage=1\nAnim=FLASH,REGISTERED\n",
+        );
+        let art = IniFile::from_str("[FLASH]\nRate=450\n[REGISTERED]\nRate=300\n");
+        let mut layers = RulesLayerStack::new(root);
+        let read = |layers: &RulesLayerStack| {
+            let rules =
+                RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap())
+                    .unwrap();
+            let art_read = |name: &str| {
+                rules
+                    .anim_type_art_read_states()
+                    .iter()
+                    .find(|(id, _)| id == name)
+                    .map(|(_, read)| *read)
+            };
+            (
+                rules.weapon("GUN").unwrap().anim.clone(),
+                art_read("FLASH"),
+                art_read("REGISTERED"),
+            )
+        };
+
+        let (anims, flash, registered) = read(&layers);
+        assert_eq!(
+            anims,
+            vec!["FLASH".to_owned(), "REGISTERED".to_owned()],
+            "the weapon keeps every Anim= name, including one no registry held ({ares_way})"
+        );
+        assert_eq!(
+            flash,
+            Some(false),
+            "a weapon-minted Anim joins the family after this pass's Anim sweep ({ares_way})"
+        );
+        assert_eq!(
+            registered,
+            Some(true),
+            "an [Animations] type reads its ART body on the first pass ({ares_way})"
+        );
+
+        // The launch chain's next Process layer (game mode, then the map)
+        // sweeps the whole live Anim registry and reads FLASH's ART body.
+        layers.push(RulesLayerKind::Scenario, IniFile::empty());
+        let (anims, flash, _) = read(&layers);
+        assert_eq!(
+            flash,
+            Some(true),
+            "the later pass reads the weapon-named Anim's ART body ({ares_way})"
+        );
+        assert_eq!(
+            anims,
+            vec!["FLASH".to_owned(), "REGISTERED".to_owned()],
+            "an empty later layer retains the resolved names ({ares_way})"
+        );
+    }
+}
+
+/// #5711: the Ares warhead `AnimList=` keeps its Find-only read, but it runs
+/// after the weapon family, so a name the weapon family just allocated is
+/// found there too. Stock gamemd resolves the same name in both places.
+#[test]
+fn the_warhead_anim_list_finds_a_weapon_allocated_animation() {
+    for ares_way in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+        let root = IniFile::from_str(
+            "[VehicleTypes]\n0=TANK\n[Animations]\n0=REGISTERED\n\
+             [Warheads]\n0=HEAD\n[TANK]\nPrimary=GUN\n\
+             [GUN]\nDamage=1\nAnim=MINTED\n\
+             [HEAD]\nAnimList=MINTED\n",
+        );
+        let art = IniFile::from_str("[MINTED]\nRate=450\n[REGISTERED]\nRate=300\n");
+        let layers = RulesLayerStack::new(root);
+        let rules =
+            RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap()).unwrap();
+        assert_eq!(
+            rules.warhead("HEAD").unwrap().anim_list,
+            vec!["MINTED".to_owned()],
+            "the warhead AnimList finds the name the weapon family allocated ({ares_way})"
+        );
+    }
+}
+
+/// #5711: the resolution contract of the weapon `Anim=` list. `none` drops the
+/// names, and a name no artmd section holds joins the family without an ART
+/// body.
+#[test]
+fn weapon_anim_list_keeps_the_stock_resolution_contract() {
+    for ares_way in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+        let art = IniFile::from_str("[KEPT]\nRate=450\n[REGISTERED]\nRate=300\n");
+        let read = |weapon_anim: &str| {
+            let root = IniFile::from_str(&format!(
+                "[VehicleTypes]\n0=TANK\n[Animations]\n0=REGISTERED\n\
+                 [TANK]\nPrimary=GUN\n[GUN]\nDamage=1\nAnim={weapon_anim}\n"
+            ));
+            let layers = RulesLayerStack::new(root);
+            let rules =
+                RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap())
+                    .unwrap();
+            (
+                rules.weapon("GUN").unwrap().anim.clone(),
+                rules
+                    .anim_type_art_read_states()
+                    .iter()
+                    .find(|(id, _)| *id == "NOART")
+                    .map(|(_, read)| *read),
+            )
+        };
+
+        assert!(
+            read("none").0.is_empty(),
+            "Anim=none drops the names ({ares_way})"
+        );
+        let (anims, noart) = read("NOART");
+        assert_eq!(
+            anims,
+            vec!["NOART".to_owned()],
+            "a name no registry holds still joins the family ({ares_way})"
+        );
+        assert_eq!(
+            noart, Some(false),
+            "a name no artmd section holds reads no ART body ({ares_way})"
+        );
+    }
+}

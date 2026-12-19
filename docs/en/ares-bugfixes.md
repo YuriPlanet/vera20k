@@ -22,6 +22,16 @@ names (SmallGreySmokeSys). Fixtures that relied on the allocation now
 register their names, and the oracle tests of the original allocation order
 run without Ares.
 
+The weapon `Anim=` list is the one exception to that rule: stock gamemd's
+`WeaponTypeClass::ReadINI` FindOrAllocates every name it reads, and the port
+keeps that resolution for the list in both modes, so Ares mode keeps the
+hook's wider 0x800 ParseList buffer but not its find-only discard (#5711).
+A name the `[Animations]` sweep did not register therefore joins the
+Animation family and reads its ART body on the next Process pass. The warhead
+`AnimList=` keeps the Ares Find-only read, but it runs after the weapon
+family, so a name the weapon family just allocated is now found there too
+(`[Controller]`'s `YURICNTL`).
+
 Focused tests: `sim::ares_bugfixes_tests`, plus Ares cases in the owners'
 tests: `techno_ai` (airborne target), `capture_manager_tests` (building
 fate), `unit_repair_seek_tests` (repair bay), `failed_yard_repack_tests`
@@ -137,7 +147,7 @@ as Ares in every game); **residual** (gameplay, but its host is unported);
 | `0x672B0E` | `1005B830` | Buf_AI: the twenty `[AI]` building lists through ParseList, AIForcePredictionFudge through ParseList<int> | ported: `allocate_ai_references`, `GeneralRules::ai_force_prediction_fudge` |
 | `0x7125DF`, `0x713171`, `0x713C10` | `1005BF90`, `1005C020`, `1005C040` | TechnoType DamageParticleSystems, DestroyParticleSystems, Dock, DebrisMaximums, DebrisTypes, DebrisAnims through ParseList at `0x7125DF`; the later Dock and particle-system reads skipped | ported: `process_techno_base`, `ObjectType::debris_maximums` |
 | `0x75D660`, `0x75DAE6` | `1005C080`, `1005C0E0` | WarheadType AnimList, DebrisMaximums, DebrisTypes through ParseList at `0x75D660`; the later debris reads skipped | ported: `process_warhead_family`, `WarheadType::debris_maximums` |
-| `0x772462` | `1005C0F0` | WeaponType `Anim=` through ParseList | ported: `process_weapon_family` |
+| `0x772462` | `1005C0F0` | WeaponType `Anim=` through ParseList | ported: `process_weapon_family` keeps the 0x800 ParseList buffer, but resolves the names with FindOrAllocate like stock gamemd instead of Ares' Find-only drop, so an `Anim=` the `[Animations]` sweep did not register still joins the Animation family and reads its ART body on the next Process pass (#5711); the Ares-mode warhead `AnimList=` that runs after it now finds a name the weapon family allocated |
 | `0x511D16` | `1005BE70` | Country veteran lists through ParseList | ported earlier (`process_house_family`) |
 | `0x4750EC`, `0x475107` | `1005BED0`, `1005BEF0` | ReadHouseTypesList (Owner, RequiredHouses, ForbiddenHouses, SecretHouses) reads into the 0x800 buffer | ported: `object_type` house lists; residual: Phobos `SuperWeaponSidebar.*Houses` (same reader) keep 0x80 in a `phobos` build when the game plays Ares |
 | `0x47527C`, `0x475297` | `1005BED0`, `1005BEF0` | GetAlliesBitfield buffer | ported earlier (`read_houses_list`) |
