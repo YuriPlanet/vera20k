@@ -289,7 +289,7 @@ fn voxel_pixel(in: VertexOutput, byte: u32, z: i32) -> FragOutput {
     // The waterline changes geometry admission only. It must not opt an
     // otherwise opaque body out of the native packed-palette conversion.
     let color_flags = in.fx_flags & ~128u;
-    var color: vec4f = vec4f(resolve_palette(rgb, in.tint, opaque_palette(in.palette_light, in.alpha, color_flags), byte, tactical_a_at(in.clip_position.xy)), in.alpha);
+    var color: vec4f = vec4f(resolve_palette_smooth(rgb, in.tint, opaque_palette(in.palette_light, in.alpha, color_flags), byte, tactical_a_at(in.clip_position.xy), in.clip_position.xy, 0.0), in.alpha);
     color = apply_fx(color, in.fx_flags, in.fx_params);
     out.color = color;
     if (camera.pad1 > 0.5) {

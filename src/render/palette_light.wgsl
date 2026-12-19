@@ -69,6 +69,20 @@ fn retail_linear(word: u32) -> vec3f {
                       retail_byte5(word & 31u));
     return srgb_decode(vec3f(bytes) / 255.0);
 }
+// Linear colour for either a classic RGB565 word or a smooth RGB888 word
+// tagged with bit 31 (`SMOOTH_WORD_BIT`). Classic words take `retail_linear`
+// untouched.
+fn word_linear(word: u32) -> vec3f {
+    if (word & 0x80000000u) != 0u {
+        let bytes = vec3f(
+            f32((word >> 16u) & 255u),
+            f32((word >> 8u) & 255u),
+            f32(word & 255u),
+        );
+        return srgb_decode(bytes / 255.0);
+    }
+    return retail_linear(word);
+}
 fn resolve_palette(encoded: vec3f, tint: vec3f, light: vec4u, index: u32, a: u32) -> vec3f {
     if light.x >> 24u == 0u {
         // Precomposed RGBA, alpha and FX lack native palette/packed-composition

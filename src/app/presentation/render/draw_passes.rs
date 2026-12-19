@@ -486,6 +486,7 @@ pub(super) fn dispatch_draw_passes<S>(
             a_plane: atlases
                 .shroud_buffer()
                 .map_or(0, |shroud| shroud.generation()),
+            smooth_light: renderer.smooth_lightmap.generation(),
             tactical: [tac_x, tac_y, tac_w, tac_h],
             fogged_sources: fogged_sources(presentation, batch, &data.fogged_objects.runs),
             atlases: [

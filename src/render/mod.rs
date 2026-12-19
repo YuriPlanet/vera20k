@@ -102,6 +102,7 @@ pub mod sidebar_smoothing;
 pub mod sidebar_text;
 pub mod sinking;
 pub mod skirmish_shell_chrome;
+pub mod smooth_lightmap;
 pub mod smudge;
 pub mod snapshot;
 pub mod sprite_atlas;

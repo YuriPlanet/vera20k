@@ -15,16 +15,33 @@ use crate::sim::world::Simulation;
 /// 00534D77 gives schemes neutral RGB. Ion propagation 0053C280 -> 0053AD00
 /// substitutes global RGB. The grid owns the normal/alternate Convert caches,
 /// including trigger-driven retints, independently of the current cell hue.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn body_palette_light(
     grid: &CellLightGrid,
     cell: (u16, u16),
     extra: i32,
 ) -> crate::render::palette_light::PaletteLight {
-    let top = grid.cell_light_at(cell).map_or(1000, |l| l.top_scalar);
-    crate::render::palette_light::PaletteLight::color_scheme(
-        grid.color_scheme_rgb(),
-        top.wrapping_add(extra),
-    )
+    body_palette_light_with_smooth(grid, cell, extra, None)
+}
+
+/// [`body_palette_light`], optionally tagged for smooth sub-cell lightmap
+/// evaluation using the cell's point-light-free base intensity and `lift_px`.
+pub(crate) fn body_palette_light_with_smooth(
+    grid: &CellLightGrid,
+    cell: (u16, u16),
+    extra: i32,
+    smooth_lift_px: Option<i32>,
+) -> crate::render::palette_light::PaletteLight {
+    use crate::render::palette_light::{PaletteLight, SMOOTH_MODE_LIFT};
+    let Some(lift_px) = smooth_lift_px else {
+        let top = grid.cell_light_at(cell).map_or(1000, |l| l.top_scalar);
+        return PaletteLight::color_scheme(grid.color_scheme_rgb(), top.wrapping_add(extra));
+    };
+    let base = grid
+        .cell_light_at(cell)
+        .map_or(1000, |l| l.base_top_no_lights());
+    PaletteLight::color_scheme(grid.color_scheme_rgb(), base.wrapping_add(extra))
+        .with_smooth(lift_px, SMOOTH_MODE_LIFT)
 }
 
 /// The cell a body draw reads its light at: the one under `drawn`, a
@@ -381,6 +398,7 @@ pub(crate) fn aircraft_extra_light(
 /// overrides both scalar and Convert in 00705EC7..00705F52 with those of
 /// `coords_cell`, the cell of the building's GetCoords (vt+0x48,
 /// `0x00447AC0`: its foundation centre, `0x00705ED5..0x00705F1C`).
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn building_palette_light(
     grid: &CellLightGrid,
     cell: (u16, u16),
@@ -388,16 +406,41 @@ pub(crate) fn building_palette_light(
     art: Option<&crate::rules::art_data::ArtEntry>,
     gate_branch: bool,
 ) -> crate::render::palette_light::PaletteLight {
-    use crate::render::palette_light::PaletteLight;
+    building_palette_light_with_smooth(grid, cell, coords_cell, art, gate_branch, None)
+}
+
+pub(crate) fn building_palette_light_with_smooth(
+    grid: &CellLightGrid,
+    cell: (u16, u16),
+    coords_cell: (u16, u16),
+    art: Option<&crate::rules::art_data::ArtEntry>,
+    gate_branch: bool,
+    smooth_lift_px: Option<i32>,
+) -> crate::render::palette_light::PaletteLight {
+    use crate::render::palette_light::{PaletteLight, SMOOTH_MODE_LIFT};
     if art.is_some_and(|a| a.terrain_palette) {
-        return PaletteLight::cell(grid, coords_cell, false);
+        return match smooth_lift_px {
+            Some(lift_px) => PaletteLight::cell_smooth(grid, coords_cell, lift_px, SMOOTH_MODE_LIFT),
+            None => PaletteLight::cell(grid, coords_cell, false),
+        };
     }
-    let top = grid.cell_light_at(cell).map_or(1000, |l| l.top_scalar);
     let extra = match art {
         Some(art) if !gate_branch => i32::from(art.extra_light as i16),
         _ => 0,
     };
-    PaletteLight::color_scheme(grid.color_scheme_rgb(), top.wrapping_add(extra))
+    match smooth_lift_px {
+        Some(lift_px) => {
+            let base = grid
+                .cell_light_at(cell)
+                .map_or(1000, |l| l.base_top_no_lights());
+            PaletteLight::color_scheme(grid.color_scheme_rgb(), base.wrapping_add(extra))
+                .with_smooth(lift_px, SMOOTH_MODE_LIFT)
+        }
+        None => {
+            let top = grid.cell_light_at(cell).map_or(1000, |l| l.top_scalar);
+            PaletteLight::color_scheme(grid.color_scheme_rgb(), top.wrapping_add(extra))
+        }
+    }
 }
 
 /// AnimClass DrawIt 00423280..00423354: an instance Convert at `+0xD4` draws
@@ -415,6 +458,7 @@ pub(crate) fn building_palette_light(
 /// the player's scheme at cell common) is not ported; no retail anim sets it.
 /// Phobos `TheaterPalette` stays on the existing IsVeins arm's priority by not
 /// overriding it in callers.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn anim_palette_light(
     grid: &CellLightGrid,
     cell: (u16, u16),
@@ -424,13 +468,43 @@ pub(crate) fn anim_palette_light(
     retained_intensity: i32,
     phobos: bool,
 ) -> crate::render::palette_light::PaletteLight {
-    use crate::render::palette_light::PaletteLight;
-    let brightness = if config.is_some_and(|c| c.use_normal_light) {
+    anim_palette_light_with_smooth(
+        grid,
+        cell,
+        config,
+        cell_drawer,
+        remap,
+        retained_intensity,
+        phobos,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn anim_palette_light_with_smooth(
+    grid: &CellLightGrid,
+    cell: (u16, u16),
+    config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>,
+    cell_drawer: bool,
+    remap: Option<&crate::sim::anim_class::AnimRemap>,
+    retained_intensity: i32,
+    phobos: bool,
+    smooth_lift_px: Option<i32>,
+) -> crate::render::palette_light::PaletteLight {
+    use crate::render::palette_light::{PaletteLight, SMOOTH_MODE_LIFT};
+    let use_normal = config.is_some_and(|c| c.use_normal_light);
+    let uses_retained = !cell_drawer && remap.is_some();
+    let alt_unlit = !cell_drawer && !uses_retained && config.is_some_and(|c| c.alt_palette) && !phobos;
+    let smooth_lift = smooth_lift_px.filter(|_| !use_normal && !uses_retained && !alt_unlit);
+    let brightness = if use_normal {
         1000
-    } else if !cell_drawer && remap.is_some() {
+    } else if uses_retained {
         // AnimDrawIt4232BF reads the retained signed dword+FC, not the
         // current draw cell. Constructor421F06 starts it at1000.
         retained_intensity
+    } else if smooth_lift.is_some() {
+        grid.cell_light_at(cell)
+            .map_or(1000, |l| l.base_top_no_lights())
     } else {
         grid.cell_light_at(cell).map_or(1000, |l| {
             if cell_drawer {
@@ -440,7 +514,7 @@ pub(crate) fn anim_palette_light(
             }
         })
     };
-    if cell_drawer {
+    let base = if cell_drawer {
         PaletteLight::cell(grid, cell, false).with_brightness(brightness)
     } else if remap.is_some() {
         // `0x004232A3..0x004232C9` selects the instance Convert and jumps to the
@@ -474,6 +548,10 @@ pub(crate) fn anim_palette_light(
         }
     } else {
         PaletteLight::plain(53, brightness)
+    };
+    match smooth_lift {
+        Some(lift_px) => base.with_smooth(lift_px, SMOOTH_MODE_LIFT),
+        None => base,
     }
 }
 
@@ -785,7 +863,7 @@ pub(crate) fn unit_deploy_anim_effect_light(
         return (tint, light);
     }
     let custom = custom_tint(unit, sim, rules).1;
-    let intensity = deploying_anim_intensity(unit, sim, lighting, cells, rules);
+    let intensity = deploying_anim_intensity(unit, sim, lighting, cells, rules, light.is_smooth());
     effect_light(
         tint,
         light.with_brightness(intensity),
@@ -822,6 +900,7 @@ fn deploying_anim_intensity(
     lighting: &CellLightGrid,
     cells: Option<&NativeCellQuery<'_>>,
     rules: &RuleSet,
+    smooth: bool,
 ) -> i32 {
     if is_jumpjet_locomotor(unit) {
         phobos_jumpjet_level_intensity(
@@ -832,7 +911,7 @@ fn deploying_anim_intensity(
             cells,
             rules.general.jumpjet_level_light_multiplier,
         )
-        .saturating_add(unit_cell_intensity(unit, lighting, None))
+        .saturating_add(unit_cell_intensity(unit, lighting, None, smooth))
     } else {
         // `GetDeployingAnimIntensity`'s non-Jumpjet arm reads
         // `pThis->GetCell()->Intensity_Normal`, the Foot's navigation cell
@@ -843,7 +922,7 @@ fn deploying_anim_intensity(
             .radar
             .navigation_cell_words
             .map(|(x, y)| (x as u16, y as u16));
-        unit_cell_intensity(unit, lighting, navigation_cell)
+        unit_cell_intensity(unit, lighting, navigation_cell, smooth)
     }
 }
 
@@ -855,6 +934,7 @@ fn unit_cell_intensity(
     unit: &crate::app::presentation::frame::ObjectRecord,
     lighting: &CellLightGrid,
     navigation_cell: Option<(u16, u16)>,
+    smooth: bool,
 ) -> i32 {
     let location = unit.hud.center();
     let physical_cell = (
@@ -863,7 +943,13 @@ fn unit_cell_intensity(
     );
     lighting
         .cell_light_at(navigation_cell.unwrap_or(physical_cell))
-        .map_or(1000, |light| light.top_scalar)
+        .map_or(1000, |light| {
+            if smooth {
+                light.base_top_no_lights()
+            } else {
+                light.top_scalar
+            }
+        })
 }
 
 /// `Hooks.Tint.cpp` 9-18: `ContainsBridge` is `CellFlags::BridgeHead`
@@ -943,7 +1029,11 @@ pub(crate) fn building_anim_light(
             TechnoDraw::Shape,
         )
     };
-    (tint, light.with_brightness(light.brightness() & 0xFFFF))
+    if light.is_smooth() {
+        (tint, light)
+    } else {
+        (tint, light.with_brightness(light.brightness() & 0xFFFF))
+    }
 }
 
 fn techno_effect_light_at(
@@ -1435,6 +1525,10 @@ pub struct MatchLighting {
     /// ColorScheme normal RGB survives a same-theater user load and menu
     /// return; fresh installs and a different Init_Theater recreate it.
     theater: Option<String>,
+    /// Monotonic revision bumped whenever active point-light sources or
+    /// detail-level visibility change, letting the smooth lightmap skip steady
+    /// frames cleanly.
+    source_revision: u64,
 }
 
 impl Default for MatchLighting {
@@ -1452,6 +1546,7 @@ impl Default for MatchLighting {
             global_cells: Vec::new(),
             dimensions: [0; 2],
             theater: None,
+            source_revision: 0,
         }
     }
 }
@@ -1463,6 +1558,49 @@ impl MatchLighting {
 
     pub fn grid(&self) -> &CellLightGrid {
         &self.grid
+    }
+
+    pub fn dimensions(&self) -> [u16; 2] {
+        self.dimensions
+    }
+
+    pub fn source_revision(&self) -> u64 {
+        self.source_revision
+    }
+
+    /// Active point-light sources matching the current detail level (buildings
+    /// when `detail_level >= 2`, plus all active radiation sites).
+    pub fn active_point_lights(&self) -> impl Iterator<Item = &PointLight> {
+        let include_buildings = self.detail_level >= 2;
+        self.buildings
+            .values()
+            .filter(move |_| include_buildings)
+            .chain(self.radiation.values())
+    }
+
+    /// Unquantized scenario normal RGB in `1.0 == 1000` scale.
+    pub fn scenario_rgb_f32(&self) -> [f32; 3] {
+        [
+            self.profile.units.red_percent as f32 / 100.0,
+            self.profile.units.green_percent as f32 / 100.0,
+            self.profile.units.blue_percent as f32 / 100.0,
+        ]
+    }
+
+    /// Active ColorScheme RGB in `1.0 == 1000` scale.
+    pub fn scheme_rgb_f32(&self) -> [f32; 3] {
+        let rgb = self.grid.color_scheme_rgb();
+        [
+            rgb[0] as f32 / 1000.0,
+            rgb[1] as f32 / 1000.0,
+            rgb[2] as f32 / 1000.0,
+        ]
+    }
+
+    /// Whether a global alternate palette or global normal retint overrides
+    /// per-cell point-light hues.
+    pub fn smooth_override_active(&self) -> bool {
+        self.grid.smooth_override_active()
     }
 
     pub fn anim_intensities(&self) -> &BTreeMap<u64, i32> {
@@ -1499,10 +1637,12 @@ impl MatchLighting {
         initial_events: Option<&[LightingEvent]>,
     ) {
         let saved = grid.take_saved_local_lighting();
+        let next_revision = self.source_revision.wrapping_add(1);
         *self = Self {
             grid,
             config,
             detail_level: detail_level.min(2),
+            source_revision: next_revision,
             ..Self::default()
         };
         self.profile = lighting::normal_profile_units(&self.config).into();
@@ -1572,6 +1712,7 @@ impl MatchLighting {
                         Some(source) => self.buildings.insert(*id, source.clone()),
                         None => self.buildings.remove(id),
                     };
+                    self.source_revision = self.source_revision.wrapping_add(1);
                     self.queue_area(old.as_ref(), self.detail_level, &mut dirty);
                     self.queue_area(source.as_ref(), self.detail_level, &mut dirty);
                 }
@@ -1584,6 +1725,7 @@ impl MatchLighting {
                         Some(source) => self.radiation.insert(*site, source.clone()),
                         None => self.radiation.remove(site),
                     };
+                    self.source_revision = self.source_revision.wrapping_add(1);
                     self.queue_area(old.as_ref(), 2, &mut dirty);
                     self.queue_area(source.as_ref(), 2, &mut dirty);
                     rad_sites.push((*site, *center));
@@ -1785,6 +1927,7 @@ impl MatchLighting {
     ) {
         if self.detail_level != detail_level.min(2) {
             self.detail_level = detail_level.min(2);
+            self.source_revision = self.source_revision.wrapping_add(1);
             self.grid.reset_cell_converts(sim.palette_constructor_rgb());
             let mut dirty = self.global_cells.iter().copied().collect();
             self.commit_source_cells(terrain, &mut dirty);

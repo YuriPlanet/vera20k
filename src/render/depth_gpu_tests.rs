@@ -185,6 +185,8 @@ impl Gpu {
             });
         let (neutral_a, neutral_a_uniform) =
             super::shroud_buffer::neutral_gpu_source(&self.device, &self.queue);
+        let neutral_smooth =
+            super::smooth_lightmap::neutral_gpu_source(&self.device, &self.queue);
         let sampler = self
             .device
             .create_sampler(&wgpu::SamplerDescriptor::default());
@@ -285,6 +287,18 @@ impl Gpu {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: neutral_a_uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&neutral_smooth.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&neutral_smooth.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: neutral_smooth.uniform.as_entire_binding(),
                     },
                 ],
             });

@@ -16,9 +16,9 @@ fn fs_packed(input: VertexOutput) -> PackedSource {
     // An HD twin's texel under the UV, or a mipmapped overlay/bridge atlas's
     // slot-clamped linear-light mip below 100% zoom.
     let color = source_color_rect(input.uv, input.source_rect, index, input.source_palette);
-    let rgb = vec3u(round(color.rgb * 255.0));
-    let word = native_palette_word(rgb, index, input.palette_light, tactical_a_at(input.position.xy));
+    let word = smooth_packed_word(color.rgb, input.palette_light, index, tactical_a_at(input.position.xy), input.position.xy, false);
     // R32Uint candidate: the OpenGL compatibility mode has no float colour
     // target, so the float bits are stored raw.
-    return PackedSource(word | 0x10000u, bitcast<u32>(f32(candidate)));
+    let tagged = select(word | 0x10000u, word, (word & SMOOTH_WORD_BIT) != 0u);
+    return PackedSource(tagged, bitcast<u32>(f32(candidate)));
 }

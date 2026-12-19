@@ -76,6 +76,7 @@ pub(crate) fn build_fogged_instances(
         .camera[0],
         detail_level: presentation.in_game_options().detail_level as i32,
         high_terrain,
+        smooth_lighting: settings.draws_smooth_lighting(platform.capture.choices()),
     };
     // A saved picture far off the view puts no pixel on it: its cell passes
     // it by before its pieces are built and uploaded. DrawAll4D1890's order
@@ -187,6 +188,7 @@ struct FrozenDrawInputs<'a> {
     /// Where the saved pictures of buildings on high terrain draw, as the
     /// live ones do (`[graphics] high_terrain_building_lift`).
     high_terrain: HighTerrainLift,
+    smooth_lighting: bool,
 }
 
 /// The original fog mask can cut across a tall building. With fixes
@@ -251,20 +253,30 @@ fn frozen_building_pieces(
         .get(input.interner.resolve(frozen.owner))
         .copied()
         .unwrap_or(NO_REMAP);
+    let extra_light = art.map_or(0, |art| i32::from(art.extra_light as i16));
     let brightness = input
         .lighting
         .cell_light_at(cell)
-        .map_or(1000, |light| light.top_scalar)
-        .wrapping_add(art.map_or(0, |art| i32::from(art.extra_light as i16)));
+        .map_or(1000, |light| {
+            if input.smooth_lighting {
+                light.base_top_no_lights()
+            } else {
+                light.top_scalar
+            }
+        })
+        .wrapping_add(extra_light);
     //4D1E96..4D1EE9 selects cell Convert for TerrainPalette, but keeps the
     // same top-plus-ExtraLight intensity as the house-Convert arm. The owner's
     // ColorScheme Convert (`0x004D1C8A..0x004D1CA4`) carries the scheme RGB,
     // which a cell Convert reset or a load can leave apart from the cells'.
-    let palette = if art.is_some_and(|art| art.terrain_palette) {
+    let mut palette = if art.is_some_and(|art| art.terrain_palette) {
         PaletteLight::cell(input.lighting, cell, false).with_brightness(brightness)
     } else {
         PaletteLight::color_scheme(input.lighting.color_scheme_rgb(), brightness)
     };
+    if input.smooth_lighting {
+        palette = palette.with_smooth(lift, crate::render::palette_light::SMOOTH_MODE_LIFT);
+    }
     let Ok(frame) = u16::try_from(body.frame) else {
         return pieces;
     };
@@ -327,7 +339,12 @@ fn frozen_building_pieces(
             ..body_key
         };
         if let Some(entry) = input.atlas.get(&shadow_key) {
-            let mut instance = sprite(entry, [x, y], depth, palette.with_brightness(1000));
+            let mut instance = sprite(
+                entry,
+                [x, y],
+                depth,
+                palette.without_smooth().with_brightness(1000),
+            );
             instance.z_adjust = super::lifted_z_adjust(lift, -2);
             instance.z_gradient = pack_z_gradient(ZGradient::Flat, false);
             pieces.push(ObjectPieceInstance {
@@ -384,19 +401,27 @@ fn frozen_building_pieces(
         let Some(entry) = input.atlas.get(&key) else {
             continue;
         };
-        let brightness = if config.is_some_and(|config| config.use_normal_light) {
+        let use_normal = config.is_some_and(|config| config.use_normal_light);
+        let smooth_anim = input.smooth_lighting && !use_normal;
+        let brightness = if use_normal {
             1000
         } else {
-            input
-                .lighting
-                .cell_light_at(cell)
-                .map_or(1000, |light| light.top_scalar)
+            input.lighting.cell_light_at(cell).map_or(1000, |light| {
+                if smooth_anim {
+                    light.base_top_no_lights()
+                } else {
+                    light.top_scalar
+                }
+            })
         };
-        let palette = if context == ShpPaletteContext::AnimPalette {
+        let mut palette = if context == ShpPaletteContext::AnimPalette {
             PaletteLight::plain(53, brightness)
         } else {
             PaletteLight::color_scheme(input.lighting.color_scheme_rgb(), brightness)
         };
+        if smooth_anim {
+            palette = palette.with_smooth(lift, crate::render::palette_light::SMOOTH_MODE_LIFT);
+        }
         // Fogged building animations draw at the building anchor without
         // applying XDrawOffset/YDrawOffset; cancel the offsets that
         // SpriteAtlas baked into the animation entry.
@@ -566,6 +591,7 @@ mod tests {
             view_left: 0,
             detail_level: 2,
             high_terrain: HighTerrainLift::Native,
+            smooth_lighting: false,
         };
         let record = FoggedObjectFootprintRecord {
             id: 1,
@@ -749,6 +775,7 @@ mod tests {
             view_left: 0,
             detail_level: 2,
             high_terrain: HighTerrainLift::Native,
+            smooth_lighting: false,
         };
         let pieces = frozen_building_pieces(&input, &frozen, &mut Default::default());
         assert_eq!(pieces.len(), 2);

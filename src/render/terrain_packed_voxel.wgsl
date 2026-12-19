@@ -12,10 +12,9 @@ fn fs_packed(input: VertexOutput) -> PackedSource {
     let index = voxel_byte_at(input.atlas_uv);
     if index == 0u { discard; }
     let rgb = voxel_source_rgb(index, input.remap_row, input.source_palette);
-    var word = native_palette_word(vec3u(round(rgb * 255.0)), index,
-        input.palette_light, tactical_a_at(input.clip_position.xy));
-    if (u32(input.fx_params.y) & 6u) == 0u {
-        word = native_colour_word(word, index, input.palette_light);
-    }
-    return PackedSource(word | 0x10000u, bitcast<u32>(f32(native_candidate(input))));
+    let apply_cw = (u32(input.fx_params.y) & 6u) == 0u;
+    let word = smooth_packed_word(rgb, input.palette_light, index,
+        tactical_a_at(input.clip_position.xy), input.clip_position.xy, apply_cw);
+    let tagged = select(word | 0x10000u, word, (word & SMOOTH_WORD_BIT) != 0u);
+    return PackedSource(tagged, bitcast<u32>(f32(native_candidate(input))));
 }

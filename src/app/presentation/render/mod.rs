@@ -586,6 +586,32 @@ pub fn render_game<S>(
         .renderer
         .batch_renderer
         .bind_shroud(state.renderer.gpu.device(), shroud);
+    let smooth_lighting = state
+        .settings
+        .draws_smooth_lighting(state.platform.capture.choices());
+    {
+        let lighting = state.match_state.match_presentation.effects().lighting();
+        let dims = lighting.dimensions();
+        state.renderer.smooth_lightmap.sync(
+            state.renderer.gpu.device(),
+            state.renderer.gpu.queue(),
+            smooth_lighting,
+            [dims[0].max(1), dims[1].max(1)],
+            lighting.scenario_rgb_f32(),
+            lighting.scheme_rgb_f32(),
+            lighting.smooth_override_active(),
+            lighting.source_revision(),
+            || lighting.active_point_lights(),
+        );
+    }
+    state.renderer.batch_renderer.bind_smooth_lightmap(
+        state.renderer.gpu.device(),
+        smooth_lighting.then_some(&state.renderer.smooth_lightmap),
+    );
+    state
+        .renderer
+        .terrain_draw_renderer
+        .set_smooth_lighting(smooth_lighting);
     state
         .renderer
         .terrain_draw_renderer
