@@ -112,14 +112,28 @@ pub(crate) struct DepthWorld<'a> {
     pub(crate) frame: Option<&'a PresentationFrame>,
 }
 
-/// Whether the vehicle body needs a separate bridge or factory blit.
-pub(super) fn unit_bridge_split(
-    world: DepthWorld<'_>,
-    entity: &ObjectRecord,
-    unloading_body: bool,
-    draw_coord: Option<[i32; 3]>,
-) -> bool {
-    unit_bridge_condition(world, entity, unloading_body, true, draw_coord)
+/// The body and any lifted shadow share the depth at the displayed
+/// position. A projected aircraft shadow has its own point instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct UnitDepth {
+    pub z_adjust: i32,
+    pub split: bool,
+    /// Nonzero when the voxel shader adds the terrain term to `z_adjust`.
+    pub terrain_bits: u32,
+}
+
+fn navigating_to_factory(runtime: &crate::sim::runtime::SimRuntime, entity: &ObjectRecord) -> bool {
+    entity.has_destination
+        && entity
+            .first_contact()
+            .filter(|contact| contact.category == EntityCategory::Structure)
+            .and_then(|contact| {
+                runtime
+                    .resources
+                    .rules
+                    .object(runtime.view().interner().resolve(contact.type_ref))
+            })
+            .is_some_and(|object| object.weapons_factory)
 }
 
 /// Direct SHP Unit no-turret branch 0x73CE0D..0x73CE7F (stock SQD).
@@ -130,52 +144,21 @@ pub(super) fn shp_unit_bridge_fudge(
     entity: &ObjectRecord,
     draw_coord: Option<[i32; 3]>,
 ) -> bool {
-    if world
-        .runtime
-        .and_then(|rt| draw_type(rt, entity, true))
-        .is_some_and(|object| object.has_turret)
-    {
-        // SHP+Turret uses the offscreen composite instead; that missing SHP
-        // composition path is not replaced by the direct-body treatment.
-        return false;
-    }
-    unit_bridge_condition(world, entity, true, false, draw_coord)
-}
-
-fn unit_bridge_condition(
-    world: DepthWorld<'_>,
-    entity: &ObjectRecord,
-    unloading_body: bool,
-    allow_factory: bool,
-    draw_coord: Option<[i32; 3]>,
-) -> bool {
     if entity.category() != EntityCategory::Unit {
         return false;
     }
     let Some(runtime) = world.runtime else {
         return false;
     };
-    let Some(object) = draw_type(runtime, entity, unloading_body) else {
+    let Some(object) = draw_type(runtime, entity, true) else {
         return false;
     };
-    if !object.too_big_to_fit_under_bridge {
+    if object.has_turret || !object.too_big_to_fit_under_bridge {
         return false;
     }
     let view = runtime.view();
-    let factory = allow_factory
-        && entity.has_destination
-        && entity
-            .first_contact()
-            .filter(|contact| contact.category == EntityCategory::Structure)
-            .and_then(|contact| {
-                runtime
-                    .resources
-                    .rules
-                    .object(view.interner().resolve(contact.type_ref))
-            })
-            .is_some_and(|object| object.weapons_factory);
     let Some(terrain) = view.resolved_terrain() else {
-        return factory;
+        return false;
     };
     let [x, y] = draw_coord.map_or([entity.hud.location.x, entity.hud.location.y], |p| {
         [p[0], p[1]]
@@ -188,7 +171,7 @@ fn unit_bridge_condition(
             ..Default::default()
         },
         object.too_big_to_fit_under_bridge,
-        factory,
+        false,
         |coord| {
             depth_cell(
                 terrain,
@@ -279,6 +262,46 @@ pub(super) fn unit_z_adjust(
     unloading_body: bool,
     draw_coord: Option<[i32; 3]>,
 ) -> i32 {
+    unit_depth(world, entity, unloading_body, draw_coord).z_adjust
+}
+
+/// One terrain walk supplies both the vertical adjustment and the raw
+/// bridge tests. The split uses the column score before any type multipliers.
+pub(super) fn unit_depth(
+    world: DepthWorld<'_>,
+    entity: &ObjectRecord,
+    unloading_body: bool,
+    draw_coord: Option<[i32; 3]>,
+) -> UnitDepth {
+    resolve_depth(world, entity, unloading_body, draw_coord, None, None)
+}
+
+/// Keep the tile cache inside the visitor that borrows this picture.
+pub(super) fn voxel_depths<'a>(
+    runtime: &'a crate::sim::runtime::SimRuntime,
+    frame: &'a PresentationFrame,
+) -> impl FnMut(
+    &ObjectRecord,
+    [i32; 3],
+    Option<&mut crate::render::foot_depth::gpu::DepthPages>,
+) -> UnitDepth
++ 'a {
+    let world = DepthWorld {
+        runtime: Some(runtime),
+        frame: Some(frame),
+    };
+    let mut grid = crate::render::foot_depth::DepthGrid::default();
+    move |entity, xyz, pages| resolve_depth(world, entity, true, Some(xyz), Some(&mut grid), pages)
+}
+
+fn resolve_depth(
+    world: DepthWorld<'_>,
+    entity: &ObjectRecord,
+    unloading_body: bool,
+    draw_coord: Option<[i32; 3]>,
+    grid: Option<&mut crate::render::foot_depth::DepthGrid>,
+    pages: Option<&mut crate::render::foot_depth::gpu::DepthPages>,
+) -> UnitDepth {
     // Shadows and bodies query the cell under the displayed world position.
     let [x, y, world_z] = draw_coord.unwrap_or_else(|| {
         [
@@ -287,21 +310,29 @@ pub(super) fn unit_z_adjust(
             entity.place.world_z_leptons_off_map,
         ]
     });
+    let height_only = |split| UnitDepth {
+        z_adjust: adjust_for_z_standard(world_z).wrapping_neg(),
+        split,
+        terrain_bits: 0,
+    };
     if !matches!(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
     ) {
-        return adjust_for_z_standard(world_z).wrapping_neg();
+        return height_only(false);
     }
     let Some(runtime) = world.runtime else {
-        return adjust_for_z_standard(world_z).wrapping_neg();
+        return height_only(false);
     };
     let view = runtime.view();
+    let object = draw_type(runtime, entity, unloading_body);
+    let too_big = entity.category() == EntityCategory::Unit
+        && object.is_some_and(|o| o.too_big_to_fit_under_bridge);
+    let factory = too_big && navigating_to_factory(runtime, entity);
     let Some(terrain) = view.resolved_terrain() else {
-        return adjust_for_z_standard(world_z).wrapping_neg();
+        return height_only(factory);
     };
     let sim = &runtime.simulation;
-    let object = draw_type(runtime, entity, unloading_body);
     let xy = [x, y];
     // ObjectClass cell getter 0x41BEA0 truncates signed coordinates toward zero.
     let coord = [(xy[0] / 256) as i16, (xy[1] / 256) as i16];
@@ -355,14 +386,37 @@ pub(super) fn unit_z_adjust(
         bridge_set_base: terrain.concrete_bridge_set_base(),
         unit_special_adjustment: special,
     };
-    crate::render::foot_depth::foot_z_adjust(context, coefficients(object), |requested| {
-        depth_cell(
-            terrain,
-            view.overlay_grid(),
-            Some(runtime.resources.rules.overlay_registry()),
-            requested,
-        )
-    })
+    let overlays = view.overlay_grid();
+    let registry = Some(runtime.resources.rules.overlay_registry());
+    let lookup = |requested| depth_cell(terrain, overlays, registry, requested);
+    let coeff = coefficients(object);
+    // Ordinary units can send one terrain address for the body and its
+    // shadows. The page rejects bridges, tunnels, map edges and aliases.
+    if let Some(pages) = pages
+        && entity.category() == EntityCategory::Unit
+        && !factory
+        && !context.on_bridge
+        && context.locomotor_z == 0
+        && special.is_none()
+        && coeff.cliff == 10
+    {
+        let mut depth = height_only(false);
+        if depth.z_adjust.unsigned_abs() <= crate::render::foot_depth::gpu::MAX_ADJUST as u32 {
+            depth.terrain_bits = pages.gradient(coord, body_facing_now, lookup);
+            if depth.terrain_bits != 0 {
+                return depth;
+            }
+        }
+    }
+    let terms = match grid {
+        Some(grid) => grid.terms(context, coeff, lookup),
+        None => crate::render::foot_depth::foot_depth_terms(context, coeff, lookup),
+    };
+    UnitDepth {
+        z_adjust: terms.z_adjust,
+        terrain_bits: 0,
+        split: factory || (too_big && terms.near_bridge && terms.column_score == 0),
+    }
 }
 
 #[cfg(all(test, tests_app_presentation_instances))]

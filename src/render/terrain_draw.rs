@@ -479,13 +479,7 @@ impl TerrainDrawRenderer {
                 ),
             ],
         });
-        let snapshot_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Terrain immutable piece snapshot"),
-            entries: &[
-                entry(0, wgpu::TextureSampleType::Uint),
-                entry(1, wgpu::TextureSampleType::Uint),
-            ],
-        });
+        let snapshot_layout = batch.snapshot_layout().clone();
         let webgl = super::gpu::webgl_fallback(device);
         let snapshot_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Terrain encoded RGB565 and native Z snapshot"),
@@ -1026,6 +1020,16 @@ impl TerrainDrawRenderer {
         tactical: [u32; 4],
     ) -> Option<[u32; 4]> {
         piece_scissor(instance, self.camera, tactical)
+    }
+
+    /// Only ordinary runs with no pending destination edits can borrow
+    /// the word scratch. Every later edit snapshots its own covered pixels.
+    pub fn voxel_coverage(
+        &self,
+        depth: &wgpu::TextureView,
+    ) -> Option<(&wgpu::TextureView, &wgpu::BindGroup)> {
+        let targets = self.targets.as_ref()?;
+        (depth == &targets.source_depth).then_some((&targets.words, &targets.snapshot))
     }
 
     /// App-owned ordinary passes share the same bounded submission budget.

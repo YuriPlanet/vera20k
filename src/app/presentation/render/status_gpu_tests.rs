@@ -2,7 +2,7 @@
 //! producer, retail resources and production replay. Location, HP, selection,
 //! hover and surface planes are consumer inputs, not lifecycle parity claims.
 use super::draw_plan_lowering::{
-    NativeDisplayOrder, OwnedPlannedObject, lower_ground_object_instances,
+    NativeDisplayOrder, OwnedPlannedObject, lower_object_instances_with_status,
 };
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::ui_overlays::{StatusViewport, techno_extras_for_parent};
@@ -140,12 +140,13 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
             ..Default::default()
         },
     ] {
-        let mut parent = OwnedPlannedObject::object(
+        let parent = OwnedPlannedObject::object(
             display.object_draw(id, SpriteEncoding::Plain).unwrap(),
             vec![],
         );
-        parent.status = Some(status);
-        let layer = lower_ground_object_instances(vec![parent]);
+        let mut status = Some(status);
+        let [_, _, layer, _, _] =
+            lower_object_instances_with_status(&mut vec![parent].into(), &mut |_| status.take());
         pool.upload_on_device(
             &gpu.device,
             &gpu.queue,
@@ -1006,6 +1007,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 }
             }
             let mut parents = Vec::new();
+            let mut strips = std::collections::HashMap::new();
             let mut groups = vec![Vec::new(); 10];
             let mut house_colors = crate::map::houses::HouseColorMap::new();
             if font.is_some() {
@@ -1718,7 +1720,7 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 } else {
                     OwnedPlannedObject::object(draw, vec![])
                 };
-                parent.status = Some(strip);
+                strips.insert(id, strip);
                 if wrench_composed && actor["selected"] == true {
                     let center = crate::sim::movement::ground_pose::object_get_coords(
                         sim.entities().get(id).unwrap(),
@@ -1755,9 +1757,8 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     tactical_clip.map(|value| value as i32), Some(rules),
                 );
                 let mut labels = labels;
-                for parent in &mut parents {
-                    parent.status.as_mut().unwrap().group =
-                        labels.remove(&parent.parent.id).unwrap_or_default();
+                for (id, strip) in &mut strips {
+                    strip.group = labels.remove(id).unwrap_or_default();
                 }
             }
             let a_input =
@@ -1768,7 +1769,11 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
             // Builders can discover these in ID/atlas order. The exact same
             // lowering used by the app restores retained Display order.
             parents.reverse();
-            let mut layer = lower_ground_object_instances(parents);
+            let [_, _, mut layer, _, _] =
+                lower_object_instances_with_status(&mut parents.into(), &mut |id| {
+                    strips.remove(&id)
+                });
+            assert!(strips.is_empty());
             pool.upload_on_device(
                 &gpu.device,
                 &gpu.queue,
@@ -2395,6 +2400,7 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
     let display = NativeDisplayOrder::new(&ids);
     let build_layer = || {
         let mut parents = Vec::new();
+        let mut strips = std::collections::HashMap::new();
         for &id in &ids {
             let record = ObjectRecord::of_test_sim(&sim, &retail.rules, id);
             let strip = techno_extras_for_parent(
@@ -2412,14 +2418,17 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
                 HealthBarMode::Vanilla,
             );
             assert!(!strip.fills.is_empty(), "no pips for {id}");
-            let mut parent = OwnedPlannedObject::object(
+            let parent = OwnedPlannedObject::object(
                 display.object_draw(id, SpriteEncoding::Plain).unwrap(),
                 vec![],
             );
-            parent.status = Some(strip);
+            strips.insert(id, strip);
             parents.push(parent);
         }
-        lower_ground_object_instances(parents)
+        let [_, _, layer, _, _] =
+            lower_object_instances_with_status(&mut parents.into(), &mut |id| strips.remove(&id));
+        assert!(strips.is_empty());
+        layer
     };
 
     let render_layer = |layer: &super::draw_plan_lowering::ObjectLayerPass, draw_frame: bool| {

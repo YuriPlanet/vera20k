@@ -24,22 +24,22 @@ pub struct AtCoordQuery {
 impl AtCoordQuery {
     /// Fresh projection after a synchronous callback. Both the active instance
     /// and its retained head are reread; a path is not a substitute for either.
-    pub fn from_entity(entity: &crate::sim::game_entity::GameEntity) -> Option<Self> {
+    pub fn from_entity(entity: &crate::sim::game_entity_state::GameEntity) -> Option<Self> {
         let locomotor = entity.locomotor.as_ref()?;
         let track = TrackFamily::from_kind(locomotor.active_kind())
             .and_then(|family| locomotor.track_progress(family))
             .unwrap_or_default();
-        let head = super::foot_coordinate::stored_head(entity);
-        let current = super::foot_coordinate::current_coordinate(entity);
+        let head = super::foot_coordinate_core::stored_head(entity);
+        let current = super::foot_coordinate_core::current_coordinate(entity);
         Self::from_state(locomotor.active_kind(), current, head, track)
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn head_z(self) -> i32 {
+    pub fn head_z(self) -> i32 {
         self.head.z
     }
 
-    pub(crate) fn from_state(
+    pub fn from_state(
         kind: LocomotorKind,
         current: DriveCoord,
         stored_head: Option<DriveCoord>,
@@ -57,7 +57,7 @@ impl AtCoordQuery {
             return None;
         }
         let stored = stored_head.unwrap_or(NULL_COORD);
-        let head = super::foot_coordinate::head_or_current(stored_head, current);
+        let head = super::foot_coordinate_core::head_or_current(stored_head, current);
         let handoff = family
             .filter(|_| head != NULL_COORD)
             .and_then(|family| track_handoff_coord(family, &track, stored, current.z));
@@ -91,6 +91,6 @@ fn matches_coord(point: DriveCoord, probe: DriveCoord) -> bool {
         && point.z.wrapping_sub(probe.z).wrapping_abs() <= GROUND_LEVEL_HEIGHT_LEPTONS
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_movement_core))]
 #[path = "at_coord_tests.rs"]
 mod tests;
