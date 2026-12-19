@@ -1,6 +1,6 @@
 //! Conversions of every older player-save layout, by what they cover.
 
-use super::history::{can_hold, layouts};
+use super::history::{can_hold, ends, layouts};
 use super::*;
 use crate::sim::world::Simulation;
 
