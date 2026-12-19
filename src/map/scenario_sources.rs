@@ -540,22 +540,10 @@ pub fn register_loose_yro_archives(ra2_dir: &Path, manager: &mut AssetManager) -
     Ok(())
 }
 
-/// One `[MultiMaps]` entry resolved to its map file name and the PKT's own
-/// `[<entry>]` section fields.
-///
-/// `ScanMultiplayerMapFiles` (`0x00699980`) walks each entry through
-/// `ReadString(0x40)` for the map stem. The map payload supplies only the
-/// chooser fields; the title, game-mode filter and player bounds are properties
-/// of the PKT entry that `MPGameFileEntry__Constructor` reads from the PKT's
-/// section. The duel probe and the menu listing share this owner so those
-/// fields cannot drift between the two paths.
-///
-/// Resolving an entry reads its section and `GameMode=` list before the caller
-/// loads the map payload. Both are immutable lookups over the already parsed
-/// PKT (`IniFile::section` only indexes existing sections; `IniSection` reads
-/// write no cache), so the listing's result is unchanged from its previous
-/// payload-first order. The duel probe still resolves the mode list before
-/// loading the payload to keep its mode pre-filter.
+/// The map menu and duel probe read the same title, modes and player limits
+/// from each `[MultiMaps]` entry. Reading the modes first lets the duel probe
+/// skip incompatible maps before opening them. The map supplies the start
+/// positions and the fallback title.
 struct PktMultiMapEntry<'a> {
     file_name: String,
     entry_section: &'a IniSection,
@@ -564,8 +552,7 @@ struct PktMultiMapEntry<'a> {
 
 impl<'a> PktMultiMapEntry<'a> {
     fn read(multimaps: &IniSection, pkt: &'a IniFile, key: &str) -> Option<Self> {
-        // `ScanMultiplayerMapFiles` 0x00699980: each entry through
-        // ReadString(0x40).
+        // The map list reads the stem into a 64-byte buffer.
         let map_stem = multimaps.read_name(key, 0x40)?;
         let entry_section = pkt.section_or_empty(map_stem);
         Some(Self {
