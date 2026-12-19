@@ -450,18 +450,39 @@ pub(crate) fn building_palette_light_with_smooth(
 /// local player's 53-row scheme, and jumps past `+0xD4` and AltPalette.
 /// `UseNormalLight=yes` (`AnimTypeClass+0x35D`, `0x42314F`) skips the cell
 /// shade; otherwise the shade is the draw cell's common scalar (`0x423170`,
-/// the same `Cell+0x10C` that the cell drawer reads).
+/// the same `Cell+0x10C` that the cell drawer reads). Shared by free and
+/// building-slot Anim draws; Tiled keeps the brightness after `0x4236F0`
+/// replaces the Convert.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn anim_veins_light(
     grid: &CellLightGrid,
     cell: (u16, u16),
     config: &crate::rules::art_data::AnimTypeRuntimeConfig,
 ) -> crate::render::palette_light::PaletteLight {
+    anim_veins_light_with_smooth(grid, cell, config, None)
+}
+
+pub(crate) fn anim_veins_light_with_smooth(
+    grid: &CellLightGrid,
+    cell: (u16, u16),
+    config: &crate::rules::art_data::AnimTypeRuntimeConfig,
+    smooth_lift_px: Option<i32>,
+) -> crate::render::palette_light::PaletteLight {
+    use crate::render::palette_light::{PaletteLight, SMOOTH_MODE_LIFT};
+    let smooth_lift = smooth_lift_px.filter(|_| !config.use_normal_light);
     let brightness = if config.use_normal_light {
         1000
+    } else if smooth_lift.is_some() {
+        grid.cell_light_at(cell)
+            .map_or(1000, |l| l.base_top_no_lights())
     } else {
         grid.cell_light_at(cell).map_or(1000, |l| l.common_scalar)
     };
-    crate::render::palette_light::PaletteLight::color_scheme(grid.color_scheme_rgb(), brightness)
+    let light = PaletteLight::color_scheme(grid.color_scheme_rgb(), brightness);
+    match smooth_lift {
+        Some(lift_px) => light.with_smooth(lift_px, SMOOTH_MODE_LIFT),
+        None => light,
+    }
 }
 
 /// AnimClass DrawIt 00423280..00423354: an instance Convert at `+0xD4` draws
@@ -475,11 +496,9 @@ pub(crate) fn anim_veins_light(
 /// `AltPalette.ApplyLighting` selects the `+1` (N53) parity, which after that
 /// hook is the same 53-row Convert (VERA maps the lit flag to the grid RGB
 /// profile, neutral otherwise, both 53 rows).
-/// RESIDUAL (dormant): the IsVeins arm (`0x423122..0x42317E`) is not modeled
-/// here, so free-anim callers do not select a player scheme (no retail anim
-/// sets it). Building-slot anims model that arm in
-/// `building_anim_palette_key` and [`anim_veins_light`], which precede the
-/// cell drawer.
+/// `IsVeins=yes` (`0x423122`) is tested ahead of every arm here and uses
+/// [`anim_veins_light_with_smooth`] (its own scheme Convert, common shade
+/// unless `UseNormalLight=yes`), for free anims as well as building slots.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn anim_palette_light(
     grid: &CellLightGrid,
@@ -514,9 +533,13 @@ pub(crate) fn anim_palette_light_with_smooth(
     smooth_lift_px: Option<i32>,
 ) -> crate::render::palette_light::PaletteLight {
     use crate::render::palette_light::{PaletteLight, SMOOTH_MODE_LIFT};
+    if let Some(config) = config.filter(|config| config.is_veins) {
+        return anim_veins_light_with_smooth(grid, cell, config, smooth_lift_px);
+    }
     let use_normal = config.is_some_and(|c| c.use_normal_light);
     let uses_retained = !cell_drawer && remap.is_some();
-    let alt_unlit = !cell_drawer && !uses_retained && config.is_some_and(|c| c.alt_palette) && !phobos;
+    let alt_unlit =
+        !cell_drawer && !uses_retained && config.is_some_and(|c| c.alt_palette) && !phobos;
     let smooth_lift = smooth_lift_px.filter(|_| !use_normal && !uses_retained && !alt_unlit);
     let brightness = if use_normal {
         1000

@@ -553,6 +553,14 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         .atlas
         .map(|atlas| AnimTypeArts::new(input.rules, atlas));
     let phobos = input.rules.phobos();
+    // Native `AnimClass::DrawIt` reads `HouseClass::Player` (`0xA83D4C`) for
+    // the IsVeins arm (`0x423122`), not the animation's owner or the
+    // observer-gated display visibility.
+    let player_house_color = crate::render::sprite_atlas::local_player_scheme(
+        sim.session().current_house(),
+        sim.interner(),
+        Some(input.house_colors),
+    );
     for member in input.frame.display_members(sim).effects() {
         let stable_id = member.id;
         // Tactical_ObjectRenderingLoop6D8DB0 tests each member's place
@@ -686,24 +694,29 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         };
         // Phobos `TheaterPalette=` overrides the runtime cell-drawer choice
         // (terrain tile anims default true, other anims false), except that
-        // IsVeins keeps native precedence and, for free anims, stays on its
-        // existing arm (the building-slot IsVeins arm is in `shp.rs`).
+        // `IsVeins=yes` (`0x423122`) takes native precedence over the cell
+        // arm and `anim_cell_drawer` returns false for it.
         let cell_drawer =
             crate::render::sprite_atlas::anim_cell_drawer(config, anim.use_cell_drawer(), phobos);
         // Native `UseCellLightConvert` (`0x4231FB`) precedes AltPalette
         // (`0x4232E2`): a cell-drawn anim keeps its cell palette and never
-        // selects or reports an AltPalette/remap house colour.
-        let remap_color = if cell_drawer {
+        // selects or reports an AltPalette/remap house colour. The shared
+        // key helper applies IsVeins (`AnimScheme` + local player colour,
+        // ahead of explicit remaps and AltPalette) and returns no scheme key
+        // for a Tiled IsVeins anim, whose body still draws `AnimPalette`/0.
+        let palette_key = if cell_drawer {
             None
         } else {
-            crate::render::sprite_atlas::anim_palette_color(
+            crate::render::sprite_atlas::anim_palette_key(
                 anim,
                 config,
                 sim.interner(),
                 input.house_colors,
                 Some(input.rules),
+                player_house_color,
             )
         };
+        let remap_color = palette_key.map(|(_, color)| color);
         let palette_light = crate::app::presentation::lighting::anim_palette_light_with_smooth(
             input.lighting,
             (rx, ry),
@@ -721,8 +734,8 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         let key = ShpSpriteKey {
             palette_context: if cell_drawer {
                 crate::render::sprite_atlas::ShpPaletteContext::AnimCell
-            } else if remap_color.is_some() {
-                crate::render::sprite_atlas::anim_remap_context(anim)
+            } else if let Some((context, _)) = palette_key {
+                context
             } else {
                 crate::render::sprite_atlas::ShpPaletteContext::GlobalAnim
             },

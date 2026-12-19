@@ -517,23 +517,26 @@ pub(crate) fn anim_frame_context(
 }
 
 /// Phobos `TheaterPalette=` replaces the cell-drawer choice unless the type
-/// is `IsVeins=yes` (native precedence) or Phobos is off. `runtime_cell_drawer`
-/// is the caller's stock choice: terrain/tile Anims default yes, other free
-/// Anims and building slots default no/`ShouldUseCellDrawer`.
+/// is `IsVeins=yes` (native precedence) or Phobos is off. An `IsVeins=yes`
+/// DrawIt never reaches the cell-palette arm (`0x423122` jumps past
+/// `0x4231FB`), whatever its runtime cell-drawer byte or `TheaterPalette=`
+/// says. `runtime_cell_drawer` is the caller's stock choice: terrain/tile
+/// Anims default yes, other free Anims and building slots default no/
+/// `ShouldUseCellDrawer`.
 pub fn anim_cell_drawer(
     config: Option<&art_data::AnimTypeRuntimeConfig>,
     runtime_cell_drawer: bool,
     phobos: bool,
 ) -> bool {
+    if config.is_some_and(|config| config.is_veins) {
+        return false;
+    }
     if !phobos {
         return runtime_cell_drawer;
     }
     let Some(config) = config else {
         return runtime_cell_drawer;
     };
-    if config.is_veins {
-        return runtime_cell_drawer;
-    }
     config.phobos_theater_palette.unwrap_or(runtime_cell_drawer)
 }
 
@@ -2261,11 +2264,18 @@ pub fn atlas_covers_changes<'a, A: AnimLook>(
     anims: &[&A],
     records: impl Iterator<Item = &'a crate::sim::vision::FoggedObjectFootprintRecord>,
     interner: &crate::sim::intern::StringInterner,
+    local_player: Option<crate::sim::intern::InternedId>,
     rules: Option<&RuleSet>,
     house_colors: &HouseColorMap,
 ) -> bool {
     let mut pairs = entity_pairs(objects.iter().copied(), house_colors, Some(interner));
-    let mut remaps = anim_remap_keys(anims.iter().copied(), interner, house_colors, rules);
+    let mut remaps = anim_remap_keys(
+        anims.iter().copied(),
+        interner,
+        local_player,
+        house_colors,
+        rules,
+    );
     let frozen = rules.map_or_else(HashSet::new, |rules| {
         fogged_sprite_keys(records, interner, rules, house_colors)
     });
@@ -2285,35 +2295,40 @@ fn anim_remap_base_keys<'a, W: AtlasWorld>(
     house_colors: &'a HouseColorMap,
     rules: Option<&'a RuleSet>,
 ) -> impl Iterator<Item = AnimRemapKey> + 'a {
-    anim_remap_keys(sim.anims(), sim.interner(), house_colors, rules)
+    anim_remap_keys(
+        sim.anims(),
+        sim.interner(),
+        sim.current_house(),
+        house_colors,
+        rules,
+    )
 }
 
 /// The atlas key of each palette-remapped Anim of `anims`. Many Anims share
 /// a type, palette and colour: each such triple gives one key, at its first
-/// Anim.
+/// Anim. `local_player` is `HouseClass::Player` (`0xA83D4C`); an
+/// `IsVeins=yes` Anim takes its house colour ahead of explicit remaps and
+/// `AltPalette`, through the same [`anim_palette_key`] the draw emitter uses.
 fn anim_remap_keys<'a, A: AnimLook + 'a>(
     anims: impl Iterator<Item = &'a A> + 'a,
     interner: &'a crate::sim::intern::StringInterner,
+    local_player: Option<crate::sim::intern::InternedId>,
     house_colors: &'a HouseColorMap,
     rules: Option<&'a RuleSet>,
 ) -> impl Iterator<Item = AnimRemapKey> + 'a {
+    let player_house_color = local_player_scheme(local_player, interner, Some(house_colors));
     let mut asked = crate::util::lookup_hash::LookupSet::default();
     anims.filter_map(move |anim| {
         let type_name = interner.resolve(anim.type_id());
         let config = rules.and_then(|rules| rules.art().anim_runtime_config(type_name));
-        let (color, context) = if let Some(color) = anim_remap_color(anim, interner, house_colors) {
-            (color, anim_remap_context(anim))
-        } else {
-            let color = anim_palette_color_with_config(
-                anim,
-                config,
-                interner,
-                house_colors,
-                rules,
-                anim.owner_house(),
-            )?;
-            (color, anim_remap_context(anim))
-        };
+        let (context, color) = anim_palette_key(
+            anim,
+            config,
+            interner,
+            house_colors,
+            rules,
+            player_house_color,
+        )?;
         asked
             .insert((anim.type_id(), context, color))
             .then(|| (type_name.to_ascii_uppercase(), context, color))
@@ -2331,8 +2346,47 @@ pub fn anim_remap_color(
     anim_remap_color_with(anim, |house| house_scheme(interner, house_colors, house))
 }
 
+/// The palette key context and house colour one free (non-building-slot)
+/// Anim's `AnimClass::DrawIt` selects, shared by atlas pre-registration,
+/// coverage and the draw emitter so they cannot disagree. `None` means no
+/// remap (`GlobalAnim`, house colour 0).
+///
+/// `IsVeins=yes` is tested before `UseCellLightConvert` (`0x4231FB`) and
+/// `AltPalette` (`0x4232E2`), and takes
+/// `ColorScheme::Array[HouseClass::Player->ColorSchemeIndex]`'s
+/// `LightConvert` (`0xA83D4C -> House+0x16054 -> 0xB054D4[] + 0x30C`), the
+/// local player's scheme, over any explicit `AnimRemap`/`ExtraBuildingScheme`
+/// or Phobos `AltPalette=`.
+///
+/// `Tiled=yes` loads the literal `ANIM.PAL` Convert (`[0x87F6C0]`) or Phobos
+/// `CustomPalette=` at `0x4236F0` after every palette arm, so its draw body
+/// uses its `AnimPalette`/0 key while the palette arm still chooses the
+/// intensity (`anim_palette_light`). When `IsVeins=yes` is also set, the
+/// IsVeins scheme key is unused and this returns `None`. Other Tiled types
+/// keep the key their explicit remap or `AltPalette` selects (or `None` for
+/// the global arm), as before; their draw path still overrides the Convert.
+pub fn anim_palette_key(
+    anim: &impl AnimLook,
+    config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>,
+    interner: &crate::sim::intern::StringInterner,
+    house_colors: &HouseColorMap,
+    rules: Option<&RuleSet>,
+    player_house_color: HouseColorIndex,
+) -> Option<(ShpPaletteContext, HouseColorIndex)> {
+    if let Some(config) = config.filter(|config| config.is_veins) {
+        if config.tiled {
+            return None;
+        }
+        return Some((ShpPaletteContext::AnimScheme, player_house_color));
+    }
+    let color = anim_palette_color(anim, config, interner, house_colors, rules)?;
+    Some((anim_remap_context(anim), color))
+}
+
 /// The palette-remap colour a draw uses, including Phobos `AltPalette`'s
 /// owner/invoker/default scheme when no explicit `AnimRemap` is attached.
+/// Free draws use [`anim_palette_key`] so `IsVeins` takes its native
+/// precedence ahead of explicit remaps and `AltPalette`.
 pub fn anim_palette_color(
     anim: &impl AnimLook,
     config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>,
@@ -2431,6 +2485,23 @@ pub fn house_scheme(
         .get(interner.resolve(house))
         .copied()
         .unwrap_or(crate::rules::house_colors::NO_REMAP)
+}
+
+/// The local player's house colour (`HouseClass::Player`, `0xA83D4C` ->
+/// `HouseClass+0x16054 ColorSchemeIndex`) in `house_colors`, or scheme 0
+/// when no local player is set, its house is unknown there, or its entry is
+/// `NO_REMAP` (the null scheme-0 Convert). Both the building-slot and free
+/// `IsVeins=yes` arms read this one owner.
+pub fn local_player_scheme(
+    current_house: Option<crate::sim::intern::InternedId>,
+    interner: &crate::sim::intern::StringInterner,
+    house_colors: Option<&HouseColorMap>,
+) -> HouseColorIndex {
+    current_house
+        .zip(house_colors)
+        .map(|(house, colors)| house_scheme(interner, colors, house))
+        .filter(|&color| color != crate::rules::house_colors::NO_REMAP)
+        .unwrap_or(HouseColorIndex(0))
 }
 
 /// The palette a remapped anim's scheme is built on: the unit palette, or

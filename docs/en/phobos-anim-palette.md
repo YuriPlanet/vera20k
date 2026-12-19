@@ -107,10 +107,14 @@ jumps past `UseCellLightConvert`, `+0xD4` and `AltPalette`. Phobos does not
 change this arm, so `TheaterPalette=`, `ShouldUseCellDrawer=` and
 `AltPalette=` cannot override it. Unless `UseNormalLight=yes`, the intensity
 is the draw cell's common scalar (`0x423170`, `Cell+0x10C`); with
-`UseNormalLight=yes` it is 1000. A building-slot `IsVeins=yes` animation
-therefore draws `AnimScheme` with the local player's house colour, whichever
-house owns the building; atlas preparation registers that key for every house
-colour the map holds (and scheme 0 for a viewer without a colour).
+`UseNormalLight=yes` it is 1000. Both building-slot and free
+(non-building-slot) `IsVeins=yes` animations therefore draw `AnimScheme`
+with the local player's house colour, not the building's or animation's
+owner. A building-slot animation is not a live AnimClass at atlas preparation, so its
+key is registered for every house colour the map holds (and scheme 0 for a
+viewer without a colour); free-animation coverage and the atlas check use
+`HouseClass::Player`'s current scheme and request a new atlas if the local
+player changes.
 
 `Tiled=yes` is tested after all palette arms (`0x423636`,
 `AnimTypeClass+0x35B`). Each tile's blit reloads the literal `ANIM.PAL`
@@ -122,9 +126,8 @@ blit as `TintColor`, so a Tiled `TheaterPalette=yes` or `IsVeins=yes`
 animation keeps that arm's brightness (common scalar unless
 `UseNormalLight=yes`).
 
-Atlas pre-registration and the building-slot draw share the same palette-key
-and lighting choices for every arm. The ART key is only read while Phobos is
-on; an ART-only `TheaterPalette` key turns the Phobos switch on, while an
-explicit `[General] Phobos=no` keeps it dormant. Free (non-building-slot)
-`IsVeins=yes` animations still use the earlier palette path; this remains a
-dormant residual because no retail animation sets the key.
+Atlas pre-registration, atlas coverage and the building-slot and free-anim
+draws share the same palette-key and lighting choices for every arm,
+including `IsVeins=yes` and its Tiled brightness. The ART key is only read
+while Phobos is on; an ART-only `TheaterPalette` key turns the Phobos switch
+on, while an explicit `[General] Phobos=no` keeps it dormant.
