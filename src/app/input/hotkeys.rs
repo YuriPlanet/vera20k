@@ -52,6 +52,38 @@ const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 19] = [
     // Ctrl+D: the smart-command hotkey (AutoLoad and its extended actions).
     (HotkeyCommand::AutoLoad, CTRL_BIT | 0x44),
 ];
+
+/// The keys the console pad sends for its chords. Retail binds none of F13–F24,
+/// Insert, Pause, Scroll Lock or Num Lock, so each of these means exactly one
+/// command whether or not the player has assigned that command a key of his own
+/// — which is what a fixed controller layout needs, and why they stay out of
+/// the keyboard file and out of Options.
+const PAD_CHORD_KEYS: [(u16, HotkeyCommand); 16] = [
+    (0x7c, HotkeyCommand::ToggleSell),
+    (0x7d, HotkeyCommand::ToggleRepair),
+    (0x7e, HotkeyCommand::ScatterObject),
+    (0x7f, HotkeyCommand::GuardObject),
+    (0x80, HotkeyCommand::TeamCreate(1)),
+    (0x81, HotkeyCommand::TeamCreate(2)),
+    (0x82, HotkeyCommand::TeamCreate(3)),
+    (0x83, HotkeyCommand::TeamCreate(4)),
+    (0x84, HotkeyCommand::TeamSelect(1)),
+    (0x85, HotkeyCommand::TeamSelect(2)),
+    (0x86, HotkeyCommand::TeamSelect(3)),
+    (0x87, HotkeyCommand::TeamSelect(4)),
+    // The D-pad: the command bar's buttons 3 to 6, in its own order.
+    (0x2d, HotkeyCommand::TypeSelect),   // Insert holds Type Select.
+    (0x13, HotkeyCommand::DeployObject), // Pause holds Deploy.
+    (0x91, HotkeyCommand::GuardObject),  // Scroll Lock holds Guard.
+    (0x90, HotkeyCommand::PlanningMode), // Num Lock holds Planning Mode.
+];
+
+fn pad_chord_command(virtual_key: u16) -> Option<HotkeyCommand> {
+    PAD_CHORD_KEYS
+        .iter()
+        .find(|(key, _)| *key == virtual_key)
+        .map(|(_, command)| *command)
+}
 /// F: Formation Line's default key and retail Follow's.
 const FORMATION_LINE_KEY: u16 = 0x46;
 /// V: where Follow goes when Formation Line takes F. Retail binds nothing to it.
@@ -560,6 +592,12 @@ impl HotkeyBindings {
         let Some(virtual_key) = logical_virtual_key(logical_key, location) else {
             return HotkeyResolution::Unhandled;
         };
+        // The console pad's own keys answer before the profile's bindings: they
+        // are not part of the keyboard file, and a held shoulder must not turn
+        // a chord into something else.
+        if let Some(command) = pad_chord_command(virtual_key) {
+            return HotkeyResolution::Command(command);
+        }
         if let Some(command) = self.by_key.get(&virtual_key).copied()
             && command.accepts_base_modifiers(modifiers)
         {
@@ -1055,6 +1093,9 @@ fn named_virtual_key(key: NamedKey) -> Option<u16> {
         NamedKey::F23 => 0x86,
         NamedKey::F24 => 0x87,
         NamedKey::NumLock => 0x90,
+        // The D-pad's Guard: retail binds Scroll Lock to nothing, and no
+        // other key here can carry it.
+        NamedKey::ScrollLock => 0x91,
         _ => return None,
     })
 }
@@ -1366,6 +1407,22 @@ mod tests {
                 bindings.resolve_event(&key, KeyLocation::Standard, ModifiersState::CONTROL),
                 HotkeyResolution::Command(HotkeyCommand::StopObject),
                 "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_controller_chords_answer_before_the_profile_bindings() {
+        // F13–F24 are the pad's own keys: retail binds none of them, so a
+        // profile that puts sell on L still leaves the pad's X on the cursor.
+        let bindings = HotkeyBindings::reload_from_ini_bytes(Some(b"[Hotkey]\nToggleSell=76\n"));
+        assert_eq!(bindings.command_at(76), Some(HotkeyCommand::ToggleSell));
+        for (key, command) in PAD_CHORD_KEYS {
+            assert_eq!(pad_chord_command(key), Some(command), "key 0x{key:02x}");
+            assert_eq!(
+                bindings.command_at(key),
+                None,
+                "0x{key:02x} belongs to the pad, not to the profile"
             );
         }
     }
