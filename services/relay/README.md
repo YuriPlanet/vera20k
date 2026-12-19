@@ -321,10 +321,10 @@ reports 0.5–1.75 seconds apart from each player with frames waiting locally.
 It uses the better reported throughput and tick budget over the two windows,
 taking the lower of those ceilings. If the tick costs fit and throughput is
 within 25% of the clock, reports of falling behind must span two seconds.
-No progress or a missing tick measurement supplies no new limit. A player
-already limited and still carrying a queue at exactly the clock rate also
-needs a margin to drain it. A sample over 1.75 seconds old cannot trigger
-another cut.
+No progress or a missing tick measurement supplies no new limit. A client
+that runs exactly at the clock rate for two seconds while frames remain
+queued also needs a margin to clear them. A gap over 1.75 seconds breaks
+the run of evidence. A sample that old cannot trigger another cut.
 
 The relay targets about 5% below measured capacity with extra headroom to
 drain queued frames over six seconds, capped at 20% in total. The gap from

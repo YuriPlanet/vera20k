@@ -447,6 +447,32 @@ fn continuous_pacing_recovers_from_a_short_hitch() {
 }
 
 #[test]
+fn a_client_that_recovers_to_exactly_the_clock_can_still_drain_its_first_queue() {
+    let pc = Pc::drawing(
+        |t| {
+            if (20.0..22.0).contains(&t) {
+                60.0
+            } else {
+                90.0
+            }
+        },
+        4_500,
+    );
+    let result = replay(&Match::new(90, 120, vec![pc]));
+    assert!(result.slow().longest_line_s < 15.0, "{result:?}");
+    assert!(result.slow().final_backlog_s < 0.1, "{result:?}");
+    assert_eq!(result.rates.last().unwrap().1, 90);
+}
+
+#[test]
+fn a_large_backlog_drains_even_if_throughput_barely_exceeds_the_new_rate() {
+    let pc = Pc::drawing(|t| if t < 15.0 { 100.0 } else { 35.0 }, 4_500);
+    let result = replay(&Match::new(60, 180, vec![pc]));
+    assert!(result.slow().longest_line_s < 30.0, "{result:?}");
+    assert!(result.slow().final_backlog_s < 0.5, "{result:?}");
+}
+
+#[test]
 fn continuous_pacing_learns_a_sustained_limit_without_halving_the_rate() {
     let pc = || Pc::drawing(|t| if t < 15.0 { 100.0 } else { 60.0 }, 4_500);
     let rows = replay(&Match::new(90, 600, vec![pc()]).paced(CertificatePacing::On));
@@ -510,6 +536,33 @@ fn continuous_pacing_requires_local_work_waiting() {
     // No new report: the same evidence cannot cause another reduction.
     server.advance_clock(12_000, unix(12_000));
     assert_eq!(ordering(&server).pace.rate, 34);
+}
+
+#[test]
+fn a_gap_breaks_the_shortfall_even_when_the_next_report_is_lagging() {
+    use OrderPace::*;
+    for (ran, expected) in [(20, 34), (40, 45)] {
+        let (mut server, _, mut pc) =
+            paced_room_with(&SecretKey::new([73; 32]), CertificatePacing::Continuous);
+        let windows = if ran == 20 {
+            [
+                (1000, Behind, ran),
+                (2000, Behind, ran),
+                (4000, CatchingUp, 34),
+            ]
+        } else {
+            [
+                (1000, Behind, ran),
+                (3000, Behind, ran),
+                (4000, Behind, ran),
+            ]
+        };
+        for (at, pace, fps) in windows {
+            tick_report(&mut server, &mut pc, pace, fps, Some(4_000), at);
+            server.advance_clock(at, unix(at));
+        }
+        assert_eq!(ordering(&server).pace.rate, expected, "at {ran} ticks/s");
+    }
 }
 
 #[test]

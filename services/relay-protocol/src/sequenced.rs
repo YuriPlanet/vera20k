@@ -1359,13 +1359,21 @@ impl PaceReport {
         sample: crate::link::PaceSegment,
         at_ms: u64,
         rate: u16,
+        continuous_ceiling: Option<u16>,
     ) -> Self {
         let tick_micros = (sample.tick_micros != 0).then_some(sample.tick_micros);
         let running_behind = sample.pace == OrderPace::Behind
             && tick_micros.is_some()
             && (1..rate).contains(&sample.frames_per_second);
-        // A run carries on only from a report this recent.
-        let recent = previous.filter(|p| at_ms.saturating_sub(p.at_ms) <= PACE_REPORT_MS);
+        // A missing window breaks the evidence for changing the clock even
+        // if the previous limit still informs the next probe.
+        let fresh = previous.filter(|p| at_ms.saturating_sub(p.at_ms) <= PACE_REPORT_MS);
+        let recent = fresh.filter(|p| {
+            continuous_ceiling.is_none()
+                || (at_ms.saturating_sub(p.at_ms) <= CONTINUOUS_SAMPLE_GAP_MS
+                    && p.frames_per_second != 0
+                    && p.tick_micros.is_some())
+        });
         let behind_since =
             running_behind.then(|| recent.and_then(|p| p.behind_since).unwrap_or(at_ms));
         let lagging_since = (sample.pace != OrderPace::KeepingUp && tick_micros.is_some())
@@ -1389,9 +1397,15 @@ impl PaceReport {
             lagging_since,
             keeping_up_since,
             named_behind,
-            continuous: recent.and_then(|p| p.continuous),
+            continuous: fresh.and_then(|p| p.continuous),
         };
-        if report.measured_rate(rate).is_some() {
+        if let Some(ceiling) = continuous_ceiling {
+            if let Some(last) =
+                recent.filter(|p| at_ms.saturating_sub(p.at_ms) >= PACE_INTERVAL_MS / 2)
+            {
+                report.measure_limit(last, rate, ceiling);
+            }
+        } else if report.measured_rate(rate).is_some() {
             report.capacity = Some((sample.frames_per_second, at_ms, sample.tick_micros));
         }
         report
@@ -1441,23 +1455,15 @@ impl PaceReport {
     /// Behind means the client had complete frames queued for two seconds
     /// and ran below the clock. A gap, a stopped client or a burst of late
     /// frames being drained is not evidence of low simulation capacity.
-    fn measure_limit(&mut self, previous: Option<Self>, rate: u16, ceiling: u16) {
-        let Some(last) = previous.filter(|p| {
-            (PACE_INTERVAL_MS / 2..=CONTINUOUS_SAMPLE_GAP_MS)
-                .contains(&self.at_ms.saturating_sub(p.at_ms))
-        }) else {
-            return;
-        };
+    fn measure_limit(&mut self, last: Self, rate: u16, ceiling: u16) {
         // A PC exactly at the clock rate can leave a standing queue. It
         // needs a margin too, even though it is no longer losing ground.
-        let standing = self.continuous.is_some()
-            && self.pace == OrderPace::CatchingUp
+        let standing = self.pace == OrderPace::CatchingUp
             && self
                 .lagging_since
                 .is_some_and(|since| self.at_ms - since >= SUSTAINED_BEHIND_MS)
-            && self.frames_per_second == rate
-            && last.frames_per_second <= rate
-            && last.frames_per_second > 0;
+            && (1..=rate).contains(&self.frames_per_second)
+            && (1..=rate).contains(&last.frames_per_second);
         if standing || (self.behind_since.is_some() && last.behind_since.is_some()) {
             // Use the better of two windows. If ticks fit the budget and
             // throughput is within one step of the clock, give a slow draw
@@ -1516,9 +1522,6 @@ impl PaceReport {
         let margin = (capacity * CONTINUOUS_CHANGE_MIN_PERCENT).div_ceil(100);
         let steady = capacity.saturating_sub(margin);
         if self.pace != OrderPace::KeepingUp {
-            if u32::from(self.frames_per_second) > rate {
-                return rate;
-            }
             // A previous limit alone cannot justify another cut, e.g.
             // during recovery from a burst of late packets.
             if self
@@ -1527,6 +1530,8 @@ impl PaceReport {
             {
                 return rate;
             }
+            // Running one frame faster than the reduced clock may still
+            // leave minutes of work. Keep enough margin to drain that queue.
             let drain = (u64::from(backlog) * 1000 / DRAIN_MS) as u32;
             return (capacity - drain.max(margin).min(capacity * DRAIN_PERCENT / 100)).min(rate);
         }
@@ -2003,11 +2008,14 @@ impl OrderingRoom {
     fn report_pace(&mut self, source: u8, report: crate::link::PaceSegment, now_ms: u64) {
         let slot = &mut self.sources[usize::from(source)].pace;
         if slot.is_none_or(|previous| now_ms >= previous.at_ms) {
-            let mut next = PaceReport::new(*slot, report, now_ms, self.pace.rate);
-            if self.certificate.pacing == CertificatePacing::Continuous {
-                next.measure_limit(*slot, self.pace.rate, self.pace.ceiling);
-            }
-            *slot = Some(next);
+            let continuous = self.certificate.pacing == CertificatePacing::Continuous;
+            *slot = Some(PaceReport::new(
+                *slot,
+                report,
+                now_ms,
+                self.pace.rate,
+                continuous.then_some(self.pace.ceiling),
+            ));
         }
     }
 
