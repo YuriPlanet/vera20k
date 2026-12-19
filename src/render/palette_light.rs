@@ -642,4 +642,50 @@ mod tests {
         assert!(!PaletteLight::plain(53, 1000).is_smooth());
         assert!(!PaletteLight::new([1000; 3], 27, 750, false).is_smooth());
     }
+
+    #[test]
+    fn fast_srgb_decode_polynomial_tracks_iec_srgb_across_all_bytes() {
+        use crate::render::atlas_mips::{linear_to_srgb_u8, srgb_decode_channel};
+
+        let wgsl = include_str!("palette_light.wgsl");
+        const COEFF_STRS: [&str; 4] = ["0.050005662", "0.4559552", "0.694116209", "0.200077071"];
+        for coeff in COEFF_STRS {
+            assert!(
+                wgsl.contains(coeff),
+                "palette_light.wgsl srgb_decode_fast must retain coefficient {coeff}"
+            );
+        }
+        let [c1, c2, c3, c4]: [f32; 4] = COEFF_STRS.map(|s| s.parse::<f32>().unwrap());
+        let fast = |c: f32| c * (c1 + c * (c2 + c * (c3 - c4 * c)));
+
+        assert_eq!(fast(0.0), 0.0);
+        assert!((fast(1.0) - 1.0).abs() < 1e-6);
+
+        let mut prev = -1.0_f32;
+        for step in 0..=1000 {
+            let x = step as f32 / 1000.0;
+            let y = fast(x);
+            assert!(y >= 0.0 && y <= 1.0 + 1e-6, "range at x={x}: {y}");
+            assert!(y >= prev, "monotonicity broken at x={x}: {y} < {prev}");
+            prev = y;
+        }
+
+        let mut max_dec_err = 0.0_f32;
+        for byte in 0..=255u8 {
+            let x = byte as f32 / 255.0;
+            let exact = srgb_decode_channel(x);
+            let approx = fast(x);
+            max_dec_err = max_dec_err.max((exact - approx).abs());
+            let roundtrip = linear_to_srgb_u8(approx);
+            assert!(
+                roundtrip.abs_diff(byte) <= 1,
+                "roundtrip byte {byte}: got {roundtrip}"
+            );
+        }
+        assert!(max_dec_err < 0.002, "max decode err {max_dec_err}");
+
+        // 50/50 linear mix of pure black and pure white must land on ~188.
+        let mid = linear_to_srgb_u8(0.5 * (fast(0.0) + fast(1.0)));
+        assert_eq!(mid, linear_to_srgb_u8(0.5));
+    }
 }

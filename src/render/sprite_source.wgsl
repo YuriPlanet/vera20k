@@ -294,7 +294,7 @@ fn indexed_mip_sample_4tap(
         if rgba.a < 0.01 {
             continue;
         }
-        lin_sum += srgb_decode(rgba.rgb);
+        lin_sum += srgb_decode_fast(rgba.rgb);
         weight_sum += 1.0;
     }
     if weight_sum <= 0.0 {
@@ -380,7 +380,7 @@ fn indexed_mip_sample(
                     continue;
                 }
                 let w = wx * wy;
-                lin_sum += srgb_decode(rgba.rgb) * w;
+                lin_sum += srgb_decode_fast(rgba.rgb) * w;
                 weight_sum += w;
             }
         }
@@ -406,7 +406,7 @@ fn indexed_mip_sample(
                     continue;
                 }
                 let w = wx * wy;
-                lin_sum += srgb_decode(rgba.rgb) * w;
+                lin_sum += srgb_decode_fast(rgba.rgb) * w;
                 weight_sum += w;
             }
         }
@@ -428,7 +428,7 @@ fn indexed_mip_sample(
                 if rgba.a < 0.01 {
                     continue;
                 }
-                lin_sum += srgb_decode(rgba.rgb);
+                lin_sum += srgb_decode_fast(rgba.rgb);
                 weight_sum += 1.0;
             }
         }

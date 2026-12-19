@@ -8,11 +8,25 @@
 struct PackedSource { @location(0) word: u32, @location(1) candidate: u32 };
 @fragment
 fn fs_packed(input: VertexOutput) -> PackedSource {
+    let span_xy = voxel_uv_span(input.atlas_uv);
     if ((input.fx_flags & 128u) != 0u && input.world_pos.y >= input.sinking_row) { discard; }
     let index = voxel_byte_at(input.atlas_uv);
     if index == 0u { discard; }
-    let rgb = voxel_source_rgb(index, input.remap_row, input.source_palette);
-    let apply_cw = (u32(input.fx_params.y) & 6u) == 0u;
+    let selector = u32(input.fx_params.y) & 7u;
+    var rgb = vec3f(0.0);
+    if selector == 1u {
+        rgb = voxel_source_rgb(index, input.remap_row, input.source_palette);
+    } else {
+        rgb = voxel_mip_rgb(
+            input.atlas_uv,
+            input.source_rect,
+            index,
+            input.remap_row,
+            input.source_palette,
+            span_xy,
+        );
+    }
+    let apply_cw = (selector & 6u) == 0u;
     let word = smooth_packed_word(rgb, input.palette_light, index,
         tactical_a_at(input.clip_position.xy), input.clip_position.xy, apply_cw);
     let tagged = select(word | 0x10000u, word, (word & SMOOTH_WORD_BIT) != 0u);
