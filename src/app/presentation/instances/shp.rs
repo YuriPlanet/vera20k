@@ -853,7 +853,7 @@ pub(crate) fn shp_visitor<'a>(
             && !is_building_down)
             .then(|| rules.zip(art_entry))
             .flatten()
-            .and_then(|(rules, art)| factory_unload_art(sim, rules, entity, art));
+            .and_then(|(rules, art)| factory_unload_art(sim, rules, entity, art, type_str));
         // A loaded `DeployingAnim=` replaces the body image and its
         // NormalZAdjust; its frame is GetCurrentFrame, at most half the
         // image's frame count (`0x0043D7A7..0x0043D7F0`).
@@ -1442,6 +1442,7 @@ pub(crate) fn shp_visitor<'a>(
                     structure_entry,
                     BibDraw {
                         entity,
+                        rules,
                         decision: draw_decision,
                         frame: current_frame.map_or(0, |frame| u16::try_from(frame).unwrap_or(0)),
                     },
@@ -2202,6 +2203,7 @@ fn factory_unload_art<'a>(
     rules: &crate::rules::ruleset::RuleSet,
     entity: &crate::app::presentation::frame::ObjectRecord,
     art: &'a crate::rules::art_data::ArtEntry,
+    type_id: &str,
 ) -> Option<FactoryUnloadArt<'a>> {
     // VERA: a Wasm module's `DoorOpen` write holds the door drawn open or
     // shut (`ext_modules::held`), whatever the mission.
@@ -2241,7 +2243,7 @@ fn factory_unload_art<'a>(
     Some(FactoryUnloadArt {
         body,
         under_door,
-        palette: building_art_palette_context(art),
+        palette: building_art_palette_context(art, Some(rules), type_id),
     })
 }
 
@@ -2327,6 +2329,7 @@ fn emit_factory_under_door(
 /// The live building's inputs to its bib draw.
 struct BibDraw<'a> {
     entity: &'a crate::app::presentation::frame::ObjectRecord,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
     decision: crate::render::draw_state::DrawDecision,
     /// GetCurrentFrame43EF90, the frame DrawBody passes at `0x0043D8D4`.
     frame: u16,
@@ -2364,7 +2367,11 @@ fn emit_building_bib(
         None => return,
     };
     let bib_key: ShpSpriteKey = ShpSpriteKey {
-        palette_context: building_art_palette_context(art_entry),
+        palette_context: building_art_palette_context(
+            art_entry,
+            draw.rules,
+            object.map_or("", |object| &object.id),
+        ),
         type_id: bib_name.to_uppercase_smolstr(),
         facing: 0,
         frame: draw.frame,
