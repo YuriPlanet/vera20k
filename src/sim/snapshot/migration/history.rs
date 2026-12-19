@@ -1110,6 +1110,12 @@ const HISTORY: &[Writer] = &[
         after: &[0xECAC_4C4A],
         adds: &[Fields("GameEntity", &["kratos_aircraft_attitude"])],
     },
+    // Actor selection priority. Older saves retain the final-damage rule.
+    Writer {
+        layout: 0xFA17_197B,
+        after: &[0xE752_322A],
+        adds: &[Fields("WeaponSlots", &["select_at_front"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
