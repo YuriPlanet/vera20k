@@ -15,6 +15,7 @@ use vera20k_gui::shell::trackbar::TrackbarRange;
 
 use super::super::layout::{AdvancedField, RandomMapSetupControl};
 use super::choose_map::ChooseMapSelection;
+pub use super::random_map_tabs::RandomMapTab;
 
 /// Process Main as the dialog's `RandomRanged` source. The app supplies process
 /// Main (the installed simulation's continuation, or the frontend before the
@@ -347,17 +348,15 @@ pub struct RandomMapSetupModalState {
     /// Heading `0x694` and status line `0x695`, alive while the seed browser
     /// hides the dialog.
     pub statics: DialogStatics,
-    /// VERA extension: the option rows show the Advanced sliders instead of
-    /// the original controls.
-    pub advanced: bool,
+    /// VERA extension: the tab on show (`random_map_tabs`): the original
+    /// controls on the Map tab, a group of VERA's sliders and choices on the
+    /// others.
+    pub tab: RandomMapTab,
     /// VERA extension: the Advanced values the player set, by
     /// [`AdvancedField::row`]. `None` until a slider moves; Surprise Me clears
     /// them. While set they replace the map-type-derived values that every
     /// Generate re-rolls, after the re-roll's draws.
     pub advanced_values: Option<[i32; 13]>,
-    /// VERA extension: which page of the Advanced sliders is on show. The
-    /// dialog has seven rows; VERA's three sliders are scrolled into view.
-    pub advanced_page: usize,
     /// VERA extension: the generated map on show was written as a map file;
     /// Export Map rests until the next Generate.
     pub exported: bool,
@@ -367,9 +366,6 @@ pub struct RandomMapSetupModalState {
     /// VERA extension: the preset the options still stand at; any edit of
     /// theirs clears it.
     pub preset: Option<RandomMapPreset>,
-    /// VERA extension: the Extras page on show (`random_map_extras`), in
-    /// place of the Advanced sliders; `advanced` is set with it.
-    pub extras_page: Option<usize>,
     /// VERA extension: what the last Extras tool did, shown where the
     /// progress text goes until the next press: a string-table key and its
     /// English.
@@ -460,12 +456,10 @@ impl RandomMapSetupModalState {
             preview_generation: 0,
             previous_selection,
             statics: DialogStatics::default(),
-            advanced: false,
+            tab: RandomMapTab::Map,
             advanced_values: None,
-            advanced_page: 0,
             exported: false,
             preset: None,
-            extras_page: None,
             extras_note: None,
             exported_to: None,
             fairness: None,
@@ -777,51 +771,14 @@ impl RandomMapSetupModalState {
         self.preset = None;
     }
 
-    /// Step the option rows to their next view: the original controls, the
-    /// Advanced sliders (scrolled with their own scrollbar), then the Extras,
-    /// whose first page shows. A held scrollbar lets go (the hidden widgets
-    /// let go of theirs).
-    pub fn toggle_advanced(&mut self) {
-        match (self.advanced, self.extras_page) {
-            (false, _) => {
-                self.advanced = true;
-                self.extras_page = None;
-                self.advanced_page = 0;
-            }
-            (true, None) => {
-                self.extras_page = Some(0);
-                self.advanced_page = 0;
-            }
-            (true, Some(_)) => {
-                self.advanced = false;
-                self.extras_page = None;
-                self.advanced_page = 0;
-            }
+    /// Show tab `tab`. Returns whether the tab on show changed; the note of
+    /// the last tool goes with the old tab.
+    pub fn select_tab(&mut self, tab: RandomMapTab) -> bool {
+        if self.tab == tab {
+            return false;
         }
+        self.tab = tab;
         self.extras_note = None;
-    }
-
-    /// Scroll the Advanced sliders by arrow-button steps, clamped to the
-    /// seven-row window. Returns whether the visible rows changed. The
-    /// Advanced scrollbar widget steps through [`Self::set_advanced_scroll`].
-    #[cfg(test)]
-    pub fn scroll_advanced(&mut self, delta: i32) -> bool {
-        let next = (i32::try_from(self.advanced_page).unwrap_or(i32::MAX) + delta)
-            .clamp(0, AdvancedField::PAGE_COUNT as i32 - 1) as usize;
-        if next == self.advanced_page {
-            return false;
-        }
-        self.advanced_page = next;
-        true
-    }
-
-    /// Set the scroll offset from a track press or a thumb drag.
-    pub fn set_advanced_scroll(&mut self, page: usize) -> bool {
-        let page = page.min(AdvancedField::PAGE_COUNT - 1);
-        if page == self.advanced_page {
-            return false;
-        }
-        self.advanced_page = page;
         true
     }
 
@@ -961,27 +918,45 @@ mod tests {
         )
     }
 
-    /// VERA: the Advanced scrollbar moves the seven-row window over all
-    /// thirteen sliders, stops at both ends, and lets go when the view changes.
+    /// VERA: a tab shows its own rows, none past the seven the dialog
+    /// holds, and every slider and choice is on exactly one tab.
     #[test]
-    fn the_advanced_scrollbar_steps_and_clamps_the_visible_rows() {
+    fn every_option_is_on_one_tab_of_at_most_seven_rows() {
+        use super::super::random_map_tabs::TabRow;
         let mut dialog = opened();
-        dialog.toggle_advanced();
-        assert!(!dialog.scroll_advanced(-1));
-        assert_eq!(dialog.advanced_page, 0);
-        assert!(dialog.scroll_advanced(1));
-        assert_eq!(dialog.advanced_page, 1);
-        assert!(!dialog.scroll_advanced(1), "the last page clamps");
-        assert!(dialog.set_advanced_scroll(0));
-        assert_eq!(dialog.advanced_page, 0);
-        assert!(dialog.set_advanced_scroll(99));
-        assert_eq!(dialog.advanced_page, AdvancedField::PAGE_COUNT - 1);
-        assert!(
-            !dialog.set_advanced_scroll(99),
-            "no change at the last page"
+        assert_eq!(dialog.tab, RandomMapTab::Map);
+        assert!(!dialog.select_tab(RandomMapTab::Map));
+        assert!(dialog.select_tab(RandomMapTab::Land));
+        assert_eq!(
+            dialog.tab_row(0),
+            Some(TabRow::Slider(AdvancedField::Water))
         );
-        dialog.toggle_advanced();
-        assert_eq!(dialog.advanced_page, 0);
+        let mut sliders = Vec::new();
+        let mut choices = Vec::new();
+        for tab in RandomMapTab::ALL {
+            assert!(tab.rows().len() <= AdvancedField::PAGE_SIZE, "{tab:?}");
+            for row in tab.rows() {
+                match *row {
+                    TabRow::Slider(field) => sliders.push(field),
+                    TabRow::Entry(entry) => choices.push(entry),
+                }
+            }
+        }
+        for field in AdvancedField::ALL {
+            assert_eq!(
+                sliders.iter().filter(|f| **f == field).count(),
+                1,
+                "{field:?}"
+            );
+        }
+        for extra in crate::map::rmg::extras::Extra::ALL {
+            let entry = super::super::ExtrasRow::Choice(extra);
+            assert_eq!(
+                choices.iter().filter(|e| **e == entry).count(),
+                1,
+                "{extra:?}"
+            );
+        }
     }
 
     #[test]
