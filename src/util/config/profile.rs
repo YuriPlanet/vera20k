@@ -180,6 +180,22 @@ impl<'a> StartupIni<'a> {
             profile: ProfileConfig {
                 name: self.get("VERA", "PlayerName")?.map(str::to_owned),
             },
+            replay: ReplayConfig {
+                compress: self.flag("VERA", "CompressReplays", true)?,
+                keep_segments: self
+                    .get("VERA", "ReplayKeepSegments")?
+                    .map(str::parse)
+                    .transpose()
+                    .context("[VERA] ReplayKeepSegments must be a whole number")?
+                    .unwrap_or(20),
+                keep_plain_segments: self
+                    .get("VERA", "ReplayKeepPlain")?
+                    .map(str::parse)
+                    .transpose()
+                    .context("[VERA] ReplayKeepPlain must be a whole number")?
+                    .unwrap_or(5),
+            }
+            .normalized(),
         })
     }
 }

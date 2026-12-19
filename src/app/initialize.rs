@@ -1293,6 +1293,10 @@ impl App {
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 let config = config.with_profile_lock(profile_lock);
                 let high_terrain_lift = config.high_terrain_building_lift();
+                let replay_retention = config.replay_config();
+                let mut match_diagnostics =
+                    crate::app::match_diagnostics::MatchDiagnosticsState::default();
+                match_diagnostics.set_replay_retention(replay_retention);
                 let mut state = AppState {
                     platform: PlatformState::new(
                         window,
@@ -1341,7 +1345,7 @@ impl App {
                             ),
                         menus: Default::default(),
                         match_audio: Default::default(),
-                        match_diagnostics: Default::default(),
+                        match_diagnostics,
                         network_quality: Default::default(),
                         #[cfg(feature = "telemetry-dashboard")]
                         telemetry_timing: Default::default(),

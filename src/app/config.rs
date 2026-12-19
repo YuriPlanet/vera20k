@@ -86,6 +86,16 @@ impl Config {
             .as_ref()
             .is_some_and(|config| config.gameplay.pause_on_focus_loss)
     }
+
+    /// Replay segment retention policy (`[VERA] CompressReplays`,
+    /// `ReplayKeepSegments`, `ReplayKeepPlain`). Without a config the
+    /// compatibility default applies (compress on, 20/5).
+    pub fn replay_config(&self) -> crate::util::config::ReplayConfig {
+        self.game_config
+            .as_ref()
+            .map(|config| config.replay)
+            .unwrap_or_default()
+    }
 }
 
 /// The game folder map lookups start from: the configured one, else the
