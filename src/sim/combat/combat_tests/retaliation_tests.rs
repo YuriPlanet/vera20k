@@ -551,12 +551,13 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[InfantryTypes]\n[VehicleTypes]\n0=SOURCE\n1=MTNK\n2=HOTMTNK\n[AircraftTypes]\n\
          [BuildingTypes]\n[Warheads]\n0=HitWH\n[Particles]\n0=GreySmoke\n1=HotSmoke\n\
-         [ParticleSystems]\n0=SmallGreySSys\n1=HotSys\n\
+         [ParticleSystems]\n0=SmallGreySSys\n1=HotSys\n2=GreyAlt\n\
          [SOURCE]\nStrength=200\nArmor=heavy\n\
-         [MTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=SmallGreySSys\n\
+         [MTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=SmallGreySSys,GreyAlt\n\
          [HOTMTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=HotSys\n\
          [HitWH]\nCellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [SmallGreySSys]\nBehavesLike=Smoke\nHoldsWhat=GreySmoke\n\
+         [GreyAlt]\nBehavesLike=Smoke\nHoldsWhat=GreySmoke\n\
          [GreySmoke]\nBehavesLike=Smoke\n{particle_keys}\
          [HotSys]\nBehavesLike=Smoke\nHoldsWhat=HotSmoke\n\
          [HotSmoke]\nBehavesLike=Smoke\nDamage=5\n\
@@ -687,7 +688,21 @@ fn a_player_load_rebuilds_a_presentation_smoke_without_another_hit() {
         loaded.substrate.particle_systems.retire_presented(smoke);
         let hash = loaded.state_hash();
         let rng = crate::util::save_codec::serialize(&loaded.scenario_rng).expect("rng bytes");
+        let visual_rng = loaded
+            .substrate
+            .particle_systems
+            .presented_rng()
+            .logical_state();
         loaded.restore_presented_damage_smoke_after_load(&rules);
+        assert_ne!(
+            loaded
+                .substrate
+                .particle_systems
+                .presented_rng()
+                .logical_state(),
+            visual_rng,
+            "choosing between two smoke systems draws from the presentation stream"
+        );
         assert!(
             loaded
                 .particle_systems()
@@ -706,6 +721,54 @@ fn a_player_load_rebuilds_a_presentation_smoke_without_another_hit() {
             "{label}: presentation smoke draws from its own RNG stream"
         );
     }
+}
+
+#[test]
+fn a_visual_link_cannot_suppress_damaging_smoke_after_type_conversion() {
+    let run = |rebuild: bool| {
+        let (rules, mut sim, source, victim) = smoke_receiver("");
+        // Landing exactly at half health does not cross the damage threshold.
+        smoke_hit(&rules, &mut sim, source, victim, 30);
+        if rebuild {
+            sim.restore_presented_damage_smoke_after_load(&rules);
+        }
+        assert_eq!(
+            sim.particle_systems()
+                .presented_damage_smoke(victim)
+                .is_some(),
+            rebuild
+        );
+        let target = crate::rules::superweapon_type::DeliveryType {
+            category: crate::rules::object_type::ObjectCategory::Vehicle,
+            id: "HOTMTNK".to_owned(),
+        };
+        assert!(sim.convert_techno_type(
+            victim,
+            &target,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        smoke_hit(&rules, &mut sim, source, victim, 90);
+        let shared = sim
+            .entities()
+            .get(victim)
+            .unwrap()
+            .seldom
+            .damage_smoke_system_id
+            .system()
+            .expect("damaging smoke uses the shared slot");
+        assert_eq!(sim.particle_systems().presented_damage_smoke(victim), None);
+        assert_eq!(
+            sim.particle_systems().get(shared).unwrap().owner_entity(),
+            Some(victim)
+        );
+        let hash = sim.state_hash();
+        sim.restore_presented_damage_smoke_after_load(&rules);
+        assert_eq!(sim.particle_systems().presented_damage_smoke(victim), None);
+        assert_eq!(sim.state_hash(), hash);
+        (shared, hash, sim.scenario_rng.logical_state())
+    };
+    assert_eq!(run(false), run(true));
 }
 
 #[test]

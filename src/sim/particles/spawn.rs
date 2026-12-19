@@ -977,11 +977,9 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     let Some((entity, core)) = substrate.entities.get_with_core(stable_id) else {
         return;
     };
-    let smoking = entity.seldom.damage_smoke_system_id.system().is_some()
-        || substrate
-            .particle_systems
-            .presented_damage_smoke(stable_id)
-            .is_some();
+    let shared = entity.seldom.damage_smoke_system_id.system().is_some();
+    let visual = substrate.particle_systems.presented_damage_smoke(stable_id);
+    let smoking = shared || visual.is_some();
     let yellow_or_red = matches!(
         state,
         crate::sim::combat::damage::DamageState::Yellow
@@ -1005,7 +1003,7 @@ pub(crate) fn maintain_damage_smoke_after_receive(
         return;
     }
 
-    if smoking || !yellow_or_red {
+    if shared || !yellow_or_red {
         return;
     }
 
@@ -1021,6 +1019,18 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     if system_types.is_empty() {
         return;
     }
+    // Conversion preserves the owner id. A visual from its former type can
+    // prevent a second visual, but must never suppress gameplay smoke.
+    let presentation_only = effect_anims_presented(effect_anims)
+        && system_types
+            .iter()
+            .all(|&kind| rules.particle_system_presentation_only(kind));
+    if presentation_only && visual.is_some() {
+        return;
+    }
+    let _dummy = presentation_only.then(|| {
+        effective_shared_cell_dummy(resolved_terrain.as_ref(), shared_cell_dummy).detach()
+    });
 
     // Original702952..70295F queries height only after the existing-slot,
     // damage-result and nonempty-type-list gates. Strictly greater than-10;
@@ -1043,11 +1053,7 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     // the pick from its own stream, ends the smoke's emission on a heal as
     // `retire_attached_damage_smoke` does a shared one's, and is rebuilt
     // after a player load by `Simulation::restore_presented_damage_smoke_after_load`.
-    if effect_anims_presented(effect_anims)
-        && system_types
-            .iter()
-            .all(|&kind| rules.particle_system_presentation_only(kind))
-    {
+    if presentation_only {
         spawn_presented_damage_smoke(
             substrate,
             interner,
@@ -1087,6 +1093,9 @@ pub(crate) fn maintain_damage_smoke_after_receive(
     ) else {
         return;
     };
+    if let Some(old) = visual {
+        substrate.particle_systems.retire_presented(old);
+    }
     if let Some(entity) = substrate.entities.get_mut(stable_id) {
         // A name the pointer-expiry index reads.
         let _ = entity.note_names();
@@ -1377,7 +1386,7 @@ pub(crate) fn construct_destroy_smoke(
                 {
                     return None;
                 }
-                let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+        let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let offset = object.destroy_smoke_offset;
         let coords = IVec3::new(
             location.x.wrapping_add(offset.x),
