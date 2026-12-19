@@ -60,6 +60,15 @@ fn pack_dir() -> Option<PathBuf> {
     super::hd_art::pack_subdir("terrain")
 }
 
+/// Whether a 2x terrain/overlay HD twin (`RgbaTwin`) can be created and bound
+/// on `device`: requires an installed HD pack with a `terrain/` folder and a
+/// non-WebGL2 device (`hd_art::twins_on` is always false on WebGL2 fallback).
+pub fn twin_available(device: &wgpu::Device) -> bool {
+    !super::gpu::webgl_fallback(device)
+        && super::hd_art::pack_available()
+        && pack_dir().is_some_and(|dir| dir.is_dir())
+}
+
 /// Write every tile of `images` the pack lacks as `<hash>.rgba` into the
 /// `VERA20K_HD_DUMP_TERRAIN` folder. Nothing when it is unset.
 pub fn dump_tiles<'a>(images: impl IntoIterator<Item = &'a crate::map::theater::TileImage>) {
