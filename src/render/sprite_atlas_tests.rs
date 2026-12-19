@@ -1109,6 +1109,8 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
             "CELL.SHP",
             "AMK.SHP",
             "BMK.SHP",
+            "PAD.SHP",
+            "DOOR.SHP",
             "WRECK.SHP",
         ] {
             std::fs::write(directory.0.join(name), &shp).unwrap();
@@ -1123,8 +1125,11 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
         }
         let assets = AssetManager::from_loose_root_for_test(&directory.0);
         let art = IniFile::from_str(
-            "[FIRST]\nPalette=first\nImage=A\nBuildup=AMK\n[EMPTY]\nImage=A\nBuildup=AMK\n\
-         [B]\nPalette=second\nBuildup=BMK\n[MISS]\nPalette=absent\n[CELL]\nPalette=second\nTerrainPalette=yes\n[WRECK]\nEnd=2\n",
+            "[FIRST]\nPalette=first\nImage=A\nBuildup=AMK\n\
+             [EMPTY]\nImage=A\nBuildup=AMK\nBibShape=PAD\nDeployingAnim=DOOR\n\
+             [B]\nPalette=second\nBuildup=BMK\nBibShape=PAD\nUnderDoorAnim=DOOR\n\
+             [MISS]\nPalette=absent\nBibShape=PAD\n\
+             [CELL]\nPalette=second\nTerrainPalette=yes\nBibShape=PAD\n[WRECK]\nEnd=2\n",
         );
         let mut layers = RulesLayerStack::new(IniFile::from_str(
             "[BuildingTypes]\n0=A\n1=B\n2=MISS\n3=CELL\n[A]\nImage=FIRST\nStrength=10\nDestroyAnim=WRECK\n[B]\nStrength=10\nDestroyAnim=WRECK\n[MISS]\nStrength=10\n[CELL]\nStrength=10\n[Animations]\n0=WRECK\n",
@@ -1279,6 +1284,32 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
             gpu.finish(encoder, &[read], size).remove(0)
         };
         let high_pixels = draw(&atlas, &high);
+        // The very same pad and door pixels belong to different buildings.
+        // Each part must still match its own body after the second load.
+        for owner in ["A", "B", "MISS", "CELL"] {
+            let object = rules.object(owner).unwrap();
+            let art = rules
+                .art()
+                .resolve_metadata_entry(owner, &object.image)
+                .unwrap();
+            let context = building_art_palette_context(art, Some(&rules), owner);
+            let body = atlas.get(&key(owner)).unwrap();
+            for part in art
+                .bib_shape
+                .as_deref()
+                .into_iter()
+                .chain(art.factory_door.names())
+            {
+                let entry = atlas
+                    .get(&ShpSpriteKey {
+                        palette_context: context,
+                        ..key(part)
+                    })
+                    .unwrap();
+                assert_eq!(entry.source_palette, body.source_palette, "{owner} {part}");
+                assert_eq!(draw(&atlas, entry), draw(&atlas, body), "{owner} {part}");
+            }
+        }
         let b_pixels = draw(&atlas, atlas.get(&key("B")).unwrap());
         assert_eq!(
             high_pixels,

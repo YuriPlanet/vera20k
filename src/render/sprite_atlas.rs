@@ -391,6 +391,9 @@ pub enum ShpPaletteContext {
     /// AnimClass `+0xD4` holding a house's scheme from this frozen palette
     /// name. The interner and atlas both have scenario lifetime.
     ExtraScheme(crate::sim::intern::InternedId),
+    /// Building parts can share an image but draw in different palettes.
+    /// Keep the palette owner separate from the file and frame identity.
+    BuildingScheme(crate::rules::ruleset::TypeHandle),
 }
 
 /// One remapped AnimClass palette variant: the anim type, its remap's atlas
@@ -412,7 +415,9 @@ impl ShpPaletteContext {
             | Self::ExtraScheme(_) => ShpImageKind::Animation,
             Self::Particle => ShpImageKind::Particle,
             Self::BulletDefault | Self::BulletAnim | Self::BulletFirer => ShpImageKind::Projectile,
-            Self::Legacy | Self::SelectedScheme | Self::Cell => ShpImageKind::Object,
+            Self::Legacy | Self::SelectedScheme | Self::Cell | Self::BuildingScheme(_) => {
+                ShpImageKind::Object
+            }
         }
     }
 }
@@ -583,9 +588,21 @@ pub fn frozen_anim_palette_context(
     }
 }
 
-pub fn building_art_palette_context(art: &art_data::ArtEntry) -> ShpPaletteContext {
+pub fn building_art_palette_context(
+    art: &art_data::ArtEntry,
+    rules: Option<&RuleSet>,
+    type_id: &str,
+) -> ShpPaletteContext {
     if art.terrain_palette {
         ShpPaletteContext::Cell
+    } else if let Some(rules) = rules
+        && let Some(owner) = rules.type_handle(type_id)
+        && rules
+            .object_by_handle(owner)
+            .custom_palette_name()
+            .is_some()
+    {
+        ShpPaletteContext::BuildingScheme(owner)
     } else {
         ShpPaletteContext::SelectedScheme
     }
@@ -2063,10 +2080,9 @@ fn fogged_sprite_keys<'a>(
                         continue;
                     };
                     let art = rules.art().resolve_metadata_entry(name, &object.image);
-                    let context = art.map_or(
-                        ShpPaletteContext::SelectedScheme,
-                        building_art_palette_context,
-                    );
+                    let context = art.map_or(ShpPaletteContext::SelectedScheme, |art| {
+                        building_art_palette_context(art, Some(rules), name)
+                    });
                     if let Some(bib) = art.and_then(|art| art.bib_shape.as_deref()) {
                         keys.insert(ShpSpriteKey {
                             palette_context: context,
@@ -2596,12 +2612,15 @@ fn sprite_palette_for_key(
                 SpritePaletteChoice::Anim
             }
         }
-        ShpPaletteContext::ExtraScheme(_) if extra_palette_type_ids.is_some() => {
+        ShpPaletteContext::ExtraScheme(_) | ShpPaletteContext::BuildingScheme(_)
+            if extra_palette_type_ids.is_some() =>
+        {
             SpritePaletteChoice::ExtraBuilding
         }
-        // Production creates this context only for a successfully bound name.
-        // An unavailable diagnostic resource keeps the ordinary house scheme.
-        ShpPaletteContext::ExtraScheme(_) => SpritePaletteChoice::Unit,
+        // A missing palette keeps the ordinary house scheme.
+        ShpPaletteContext::ExtraScheme(_) | ShpPaletteContext::BuildingScheme(_) => {
+            SpritePaletteChoice::Unit
+        }
         ShpPaletteContext::Legacy => {
             let upper = key.type_id.to_ascii_uppercase();
             if !cell_palette_type_ids.contains(&upper)

@@ -103,8 +103,11 @@ impl ProcessedRulesLayers {
     pub(crate) fn ares_super_weapon_cursor_states(
         &self,
     ) -> impl Iterator<Item = (&str, crate::rules::ares_mouse_cursor::SuperWeaponCursors)> {
-        self.member_states(RulesTypeFamily::SuperWeapon, |member| {
-            member.ares_super_weapon_cursors
+        let cursors = self.ares_mouse_cursors();
+        self.member_states(RulesTypeFamily::SuperWeapon, move |member| {
+            member
+                .ares_super_weapon_cursors
+                .resolved(&member.body, cursors)
         })
     }
 

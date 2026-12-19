@@ -282,7 +282,7 @@ fn frozen_building_pieces(
     };
     let body_key = ShpSpriteKey {
         palette_context: art.map_or(ShpPaletteContext::SelectedScheme, |art| {
-            crate::render::sprite_atlas::building_art_palette_context(art)
+            crate::render::sprite_atlas::building_art_palette_context(art, Some(input.rules), name)
         }),
         type_id: name.into(),
         facing: 0,
@@ -361,7 +361,7 @@ fn frozen_building_pieces(
         && let Some(bib) = art.bib_shape.as_deref()
     {
         let key = ShpSpriteKey {
-            palette_context: crate::render::sprite_atlas::building_art_palette_context(art),
+            palette_context: body_key.palette_context,
             type_id: bib.to_ascii_uppercase_smolstr(),
             facing: 0,
             frame,
@@ -489,13 +489,18 @@ mod tests {
 
     #[test]
     fn saved_draw_records_keep_body_shadow_bib_and_anim_without_a_live_building() {
+        check_saved_building("");
+        check_saved_building("Palette=brick");
+    }
+
+    fn check_saved_building(palette: &str) {
         let mut interner = StringInterner::new();
         let owner = interner.intern("A");
         let building = interner.intern("TEST");
         let anim = interner.intern("FLAME");
-        let art = IniFile::from_str(
-            "[TEST]\nFoundation=1x1\nBibShape=PAD\nNormalZAdjust=9\n[FLAME]\nStart=4\nXDrawOffset=-7\nYDrawOffset=42\nShadow=yes\nTranslucency=50\nAltPalette=yes\n",
-        );
+        let art = IniFile::from_str(&format!(
+            "[TEST]\n{palette}\nFoundation=1x1\nBibShape=PAD\nNormalZAdjust=9\n[FLAME]\nStart=4\nXDrawOffset=-7\nYDrawOffset=42\nShadow=yes\nTranslucency=50\nAltPalette=yes\n",
+        ));
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
             &IniFile::from_str("[BuildingTypes]\n0=TEST\n[TEST]\nStrength=100\nNoShadow=yes\n[Animations]\n0=FLAME\n"),
             &art,
@@ -530,11 +535,16 @@ mod tests {
                 },
             ],
         };
+        let scheme = if palette.is_empty() {
+            ShpPaletteContext::SelectedScheme
+        } else {
+            ShpPaletteContext::BuildingScheme(rules.type_handle("TEST").unwrap())
+        };
         let mut entries = std::collections::HashMap::new();
         for (type_id, frame, palette_context, page) in [
-            ("TEST", 2, ShpPaletteContext::SelectedScheme, 0),
-            ("TEST", 6, ShpPaletteContext::SelectedScheme, 1),
-            ("PAD", 2, ShpPaletteContext::SelectedScheme, 2),
+            ("TEST", 2, scheme, 0),
+            ("TEST", 6, scheme, 1),
+            ("PAD", 2, scheme, 2),
             ("FLAME", 7, ShpPaletteContext::AnimScheme, 3),
             // The snapshot never switches to a buildup image or re-adds Start.
             ("TEST_MAKE", 2, ShpPaletteContext::Legacy, 4),
