@@ -215,6 +215,19 @@ fn fs_main(input: VertexOutput) -> FragOutput {
                 lin = mix(lin, lin1, blend);
             }
             color = vec4f(srgb_encode(lin), base.a);
+        } else if (max_lod > 0.0 && is_one_to_one && is_fractional_zoom_in(camera.zoom)) {
+            // Fractional zoom-in (e.g. 119%-195%): sharp-bilinear sample level-0
+            // dilated sRGB `t_mip` in linear light so texel interiors stay crisp
+            // while 1-screen-pixel texel seams avoid uneven pixel widths/crawl.
+            let sharp_uv = sharp_bilinear_uv(
+                tile_origin_px + local_world,
+                vec2f(camera.zoom),
+                tile_min_px,
+                tile_max_px,
+                depth_dims,
+            );
+            let lin = textureSampleLevel(t_mip, s_sprite, sharp_uv, 0.0).rgb;
+            color = vec4f(srgb_encode(lin), base.a);
         } else {
             color = base;
         }

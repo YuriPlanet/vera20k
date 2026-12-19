@@ -107,6 +107,12 @@ fn rgba_mip_sample(uv: vec2f, source_rect: vec4f, span: f32) -> vec4f {
         }
         return vec4f(srgb_encode(lin), base.a);
     }
+    if is_fractional_zoom_in(camera.zoom) && max_lod > 0.0 && span < 1.0 - 1e-3 {
+        let scale = vec2f(1.0 / max(span, 1e-6));
+        let sharp_uv = sharp_bilinear_uv(uv * sprite_dims, scale, min_px, max_px, sprite_dims);
+        let lin = textureSampleLevel(source_house, s_sprite, sharp_uv, 0.0).rgb;
+        return vec4f(srgb_encode(lin), base.a);
+    }
     return rgba_source_color(base);
 }
 
@@ -255,6 +261,83 @@ fn source_color_rect_fast(uv: vec2f, source_rect: vec4f, index: u32, source_pale
     return source_color_at(uv, index, source_palette);
 }
 
+// Sharp-bilinear linear-light filtering for palette-indexed SHP sprites at
+// fractional zoom-in (`is_fractional_zoom_in` and `span < 1.0`): keeps texel
+// interiors on the zero-cost 1-tap path and blends only covered opaque taps
+// strictly inside `source_rect`. When `split_emissive` is enabled, keeps
+// emissive (`240..=254`) and ambient-lit texels from blending across seams
+// before RGB565 lighting so glowing windows do not shift on dark/tinted maps.
+fn indexed_sharp_bilinear_lit(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    center: vec4f,
+    source_palette: u32,
+    span_xy: vec2f,
+    split_emissive: bool,
+) -> FilteredSource {
+    let dims = vec2f(textureDimensions(source_indices));
+    let rect_min = min(source_rect.xy, source_rect.xy + source_rect.zw);
+    let rect_size = abs(source_rect.zw);
+    let min_px = clamp(round(rect_min * dims), vec2f(0.0), dims - vec2f(1.0));
+    let size_px = max(round(rect_size * dims), vec2f(1.0));
+    let max_px = clamp(min_px + size_px - vec2f(1.0), min_px, dims - vec2f(1.0));
+    let p = clamp(uv * dims, min_px, max_px + vec2f(1.0));
+    let shifted = p - vec2f(0.5);
+    let base = floor(shifted);
+    let frac = shifted - base;
+    let scale = vec2f(1.0) / max(span_xy, vec2f(1e-6));
+    let t = clamp((frac - vec2f(0.5)) * scale + vec2f(0.5), vec2f(0.0), vec2f(1.0));
+
+    // Texel interior fast path: single active texel equals `center` exactly.
+    if (t.x <= 1e-4 || t.x >= 1.0 - 1e-4) && (t.y <= 1e-4 || t.y >= 1.0 - 1e-4) {
+        return plain_filtered_source(center);
+    }
+
+    let min_px_i = vec2i(min_px);
+    let max_px_i = vec2i(max_px);
+    let b = vec2i(base);
+    let row = i32(source_palette) - 1;
+    let center_emissive = index >= 240u && index <= 254u;
+
+    var lin_sum = vec3f(0.0);
+    var weight_sum = 0.0;
+
+    for (var dy = 0; dy < 2; dy++) {
+        let wy = select(1.0 - t.y, t.y, dy == 1);
+        if wy <= 1e-4 {
+            continue;
+        }
+        let py = clamp(b.y + dy, min_px_i.y, max_px_i.y);
+        for (var dx = 0; dx < 2; dx++) {
+            let wx = select(1.0 - t.x, t.x, dx == 1);
+            if wx <= 1e-4 {
+                continue;
+            }
+            let px = clamp(b.x + dx, min_px_i.x, max_px_i.x);
+            let s_idx = textureLoad(source_indices, vec2i(px, py), 0).r;
+            if s_idx == 0u {
+                continue;
+            }
+            if split_emissive && ((s_idx >= 240u && s_idx <= 254u) != center_emissive) {
+                continue;
+            }
+            let rgba = textureLoad(t_sprite, vec2i(i32(s_idx), row), 0);
+            if rgba.a < 0.01 {
+                continue;
+            }
+            let w = wx * wy;
+            lin_sum += srgb_decode_fast(rgba.rgb) * w;
+            weight_sum += w;
+        }
+    }
+
+    if weight_sum <= 0.0 {
+        return plain_filtered_source(center);
+    }
+    return plain_filtered_source(vec4f(srgb_encode(lin_sum / weight_sum), center.a));
+}
+
 // 4-tap rotated-grid linear-light filter for translucent indexed SHP replay.
 // Exact 2x2 average at 50% zoom and balanced 2/2 parity on 1-px stripes and
 // checkerboards at 25% zoom while capping work to at most 4 index/palette pairs.
@@ -268,6 +351,17 @@ fn indexed_mip_sample_4tap(
     let center = indexed_color(index, source_palette);
     if index == 0u || center.a < 0.01 {
         return center;
+    }
+    if is_fractional_zoom_in(camera.zoom) && max(span_xy.x, span_xy.y) < 1.0 - 1e-3 {
+        return indexed_sharp_bilinear_lit(
+            uv,
+            source_rect,
+            index,
+            center,
+            source_palette,
+            span_xy,
+            false,
+        ).color;
     }
     if camera.zoom >= SPRITE_ZOOM_EXACT_MIN
         || (span_xy.x <= 1.0 + 1e-4 && span_xy.y <= 1.0 + 1e-4)
@@ -350,6 +444,17 @@ fn indexed_mip_lit(
     if index == 0u || center.a < 0.01 {
         return plain_filtered_source(center);
     }
+    if is_fractional_zoom_in(camera.zoom) && max(span_xy.x, span_xy.y) < 1.0 - 1e-3 {
+        return indexed_sharp_bilinear_lit(
+            uv,
+            source_rect,
+            index,
+            center,
+            source_palette,
+            span_xy,
+            split_emissive,
+        );
+    }
     if camera.zoom >= SPRITE_ZOOM_EXACT_MIN
         || (span_xy.x <= 1.0 + 1e-4 && span_xy.y <= 1.0 + 1e-4)
     {
@@ -375,6 +480,7 @@ fn indexed_mip_lit(
 
     let row = i32(source_palette) - 1;
     let split = split_emissive && center.a >= 1.0;
+    let house_boost = select(1.0, deep_zoom_house_boost(camera.zoom), split_emissive);
     let min_px_i = vec2i(min_px);
     let max_px_i = vec2i(max_px);
     let base = vec2i(floor(box_min));
@@ -406,7 +512,8 @@ fn indexed_mip_lit(
                 if rgba.a < 0.01 {
                     continue;
                 }
-                let w = wx * wy;
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let w = wx * wy * boost;
                 let lin = srgb_decode_fast(rgba.rgb) * w;
                 if split && s_idx >= 240u && s_idx <= 254u {
                     fb_lin_sum += lin;
@@ -438,7 +545,8 @@ fn indexed_mip_lit(
                 if rgba.a < 0.01 {
                     continue;
                 }
-                let w = wx * wy;
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let w = wx * wy * boost;
                 let lin = srgb_decode_fast(rgba.rgb) * w;
                 if split && s_idx >= 240u && s_idx <= 254u {
                     fb_lin_sum += lin;
@@ -467,13 +575,14 @@ fn indexed_mip_lit(
                 if rgba.a < 0.01 {
                     continue;
                 }
-                let lin = srgb_decode_fast(rgba.rgb);
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let lin = srgb_decode_fast(rgba.rgb) * boost;
                 if split && s_idx >= 240u && s_idx <= 254u {
                     fb_lin_sum += lin;
-                    fb_weight_sum += 1.0;
+                    fb_weight_sum += boost;
                 } else {
                     lin_sum += lin;
-                    weight_sum += 1.0;
+                    weight_sum += boost;
                 }
             }
         }

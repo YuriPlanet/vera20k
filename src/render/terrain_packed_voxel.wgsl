@@ -17,14 +17,21 @@ fn fs_packed(input: VertexOutput) -> PackedSource {
     if selector == 1u {
         rgb = voxel_source_rgb(index, input.remap_row, input.source_palette);
     } else {
-        rgb = voxel_mip_rgb(
+        // `smooth_packed_word` resolves a single index, so guard emissive
+        // seams at fractional zoom-in without splitting emissives out of
+        // `.color` when downsampling below 100% zoom.
+        let split_emissive = (input.palette_light.y >> 31u) != 0u
+            && (is_smooth_light(input.palette_light) || !palette_has_colour_word(input.palette_light))
+            && is_fractional_zoom_in(camera.zoom);
+        rgb = voxel_mip_lit(
             input.atlas_uv,
             input.source_rect,
             index,
             input.remap_row,
             input.source_palette,
             span_xy,
-        );
+            split_emissive,
+        ).color;
     }
     let apply_cw = (selector & 6u) == 0u;
     let word = smooth_packed_word(rgb, input.palette_light, index,

@@ -3326,7 +3326,8 @@ mod tests {
                 assert_eq!(px[24 * 48 + 25][0], dark[0]);
             }
 
-            // 2. 200% zoom stays pixel-exact 2x2 blocks.
+            // 2. 200% zoom stays pixel-exact 2x2 blocks, while fractional 150%
+            // zoom applies sharp bilinear cleanly with zero neighbor bleed.
             let px_200 = render_overlay_instances(
                 &device,
                 &queue,
@@ -3340,6 +3341,32 @@ mod tests {
             assert_eq!(px_200[48 * 96 + 48][0], bright[0]);
             assert_eq!(px_200[48 * 96 + 49][0], bright[0]);
             assert_eq!(px_200[48 * 96 + 50][0], dark[0]);
+
+            let px_150 = render_overlay_instances(
+                &device,
+                &queue,
+                &mut batch,
+                &atlas.texture,
+                &[inst_100],
+                [72, 72],
+                1.5,
+                use_zsprite,
+            );
+            assert_eq!(px_150[0], [0, 0, 0, 255], "zsprite={use_zsprite} 1.5x cutout");
+            let mut saw_seam_blend = false;
+            for p in &px_150 {
+                assert!(
+                    p[0].abs_diff(p[1]) <= 2 && p[1].abs_diff(p[2]) <= 2,
+                    "zsprite={use_zsprite} 1.5x bleed into neutral checker: {p:?}"
+                );
+                if p[0] > dark[0] + 20 && p[0] < bright[0] - 20 {
+                    saw_seam_blend = true;
+                }
+            }
+            assert!(
+                saw_seam_blend,
+                "zsprite={use_zsprite} 1.5x sharp bilinear should blend 1px seams"
+            );
 
             // 3. 50% and 25% zoom smoothly filter checkerboard with steady linear brightness.
             for (zoom, out_size, center) in [
