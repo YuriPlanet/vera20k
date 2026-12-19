@@ -1135,8 +1135,8 @@ impl FogState {
         })
     }
 
-    /// Viewer-scoped first RegrowFog4ACBC0 pass: resolves `viewer`'s plane once
-    /// for the whole cell walk instead of probing `by_owner` per cell.
+    /// Mark initialized cells under fog, looking up the viewer once. An
+    /// empty walk must leave an absent viewer's visibility plane unallocated.
     pub fn mark_pending_fog_cells(
         &mut self,
         viewer: InternedId,
@@ -1159,8 +1159,8 @@ impl FogState {
         }
     }
 
-    /// Viewer-scoped second RegrowFog pass: resolves `viewer`'s plane once,
-    /// clears `pending_fog` in walk order, and returns the cells that were pending.
+    /// Clear pending flags after the shroud refresh and return those cells
+    /// in walk order for fog regrowth.
     pub fn take_pending_fog_cells(
         &mut self,
         viewer: InternedId,
