@@ -270,6 +270,38 @@ fn tactical_a_smooth_at(position: vec2f) -> f32 {
     return fog_lifted_a_f(a, tactical_a_source.fog_strength);
 }
 
+// True when zoomed in to a non-integer scale (e.g. 119%, 125%, 141%, 150%,
+// 168%). Exact 100% and integer zooms (200%, 300%, 400%) stay pixel-exact.
+fn is_fractional_zoom_in(zoom: f32) -> bool {
+    return zoom > 1.0 + 1e-3 && abs(zoom - round(zoom)) > 1e-3;
+}
+
+// Compute the slot-clamped sharp-bilinear UV for continuous texel coordinate
+// `p` magnified by `scale` (> 1.0): keeps texel interiors razor-sharp while
+// blending linearly across the 1-screen-pixel seam between adjacent texels so
+// fractional zoom-in avoids uneven pixel widths and panning crawl.
+fn sharp_bilinear_uv(
+    p: vec2f,
+    scale: vec2f,
+    min_px: vec2f,
+    max_px: vec2f,
+    dims: vec2f,
+) -> vec2f {
+    let shifted = p - vec2f(0.5);
+    let base = floor(shifted);
+    let frac = shifted - base;
+    let t = clamp((frac - vec2f(0.5)) * scale + vec2f(0.5), vec2f(0.0), vec2f(1.0));
+    let sample_px = clamp(base + vec2f(0.5) + t, min_px + vec2f(0.5), max_px + vec2f(0.5));
+    return sample_px / dims;
+}
+
+// Subtle house-colour weight multiplier at deep zoom-out (`< 40%`, ramping up
+// to `1.35x` at `<= 15%`) so thin faction-colour accents remain readable over
+// dark hulls/structures without shifting solid areas or >= 40% zoom brightness.
+fn deep_zoom_house_boost(zoom: f32) -> f32 {
+    return 1.0 + 0.35 * clamp((0.40 - zoom) / 0.25, 0.0, 1.0);
+}
+
 // Zoomed-out palette resolver at an explicit continuous tactical A sample `a_f`:
 // integrates footprint-separated full-bright emissives with both the smooth
 // sub-cell lightmap and the classic continuous float lighting path.
@@ -324,8 +356,9 @@ fn resolve_world_palette_zoom_out(
 }
 
 // World-blitter palette resolver: exact smooth/classic lighting + nearest
-// tactical A at >= 100% zoom; continuous band-free lighting + bilinear tactical
-// A + footprint emissive blending below 100% zoom.
+// tactical A at 100% and zoomed-in scales (`>= LIGHT_ZOOM_EXACT_MIN`);
+// continuous band-free lighting + bilinear tactical A + footprint emissive
+// blending below 100% zoom.
 fn resolve_world_palette(
     encoded: vec3f,
     emissive: vec3f,

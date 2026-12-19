@@ -153,7 +153,19 @@ fn vs_stroke_block(@builtin(vertex_index) index: u32, piece: Piece) -> Store {
         corner = vec2f(1.0, 1.0);
     }
     let block = floor(vec2f(walked.pixel) - camera.camera_pos + vec2f(0.5));
-    out.position = target_clip(world_block_corner(block + corner));
+    var screen_pos: vec2f;
+    if camera.zoom < LIGHT_ZOOM_EXACT_MIN {
+        // Guarantee every walked pixel covers one whole screen pixel so rally
+        // lines, move/attack target lines, psychic links and range rings stay
+        // continuous instead of dropping out into subpixel specks when zoomed out.
+        let center = (block + vec2f(0.5)) * camera.zoom
+            + vec2f(ZOOM_BLOCK_SHIFT)
+            + camera.subpixel_offset;
+        screen_pos = floor(center) + corner;
+    } else {
+        screen_pos = world_block_corner(block + corner);
+    }
+    out.position = target_clip(screen_pos);
     return out;
 }
 

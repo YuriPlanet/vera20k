@@ -1649,6 +1649,247 @@ fn zoomed_out_continuous_lighting_removes_rgb565_banding_and_preserves_emissives
     }
 }
 
+/// Fractional zoom-in (`1.5x`) applies sharp bilinear filtering to indexed SHP
+/// and 1x voxel units with crisp texel interiors, smooth linear-light seams,
+/// zero atlas-slot bleed, and exact `2.0x` nearest parity. Deep zoom-out
+/// (`< 40%`) subtly boosts house-colour indices (`16..=31`) under
+/// `color_scheme = true` without shifting `50%`, `color_scheme = false`, or
+/// solid house-colour patches.
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn fractional_zoom_in_sharp_bilinear_and_deep_zoom_house_color_readability() {
+    use super::atlas_mips::{linear_to_srgb_u8, srgb_decode_channel};
+    use super::palette_light::PaletteLight;
+
+    let gpu = Gpu::new();
+
+    // 1. Fractional 1.5x sharp bilinear on SHP and 1x Voxel inside an interior
+    // atlas slot surrounded by magenta neighbors.
+    const ATLAS_W: u32 = 64;
+    const ATLAS_H: u32 = 32;
+    const SLOT_X: u32 = 16;
+    const SLOT_W: u32 = 32;
+    const SLOT_H: u32 = 32;
+    const DARK_IDX: u8 = 1;
+    const BRIGHT_IDX: u8 = 2;
+    const MAGENTA_IDX: u8 = 3;
+    const STEEL_IDX: u8 = 33;
+    const HOUSE_IDX: u8 = 20;
+    const EMISSIVE_IDX: u8 = 240;
+
+    let mut pal = vec![0u8; 256 * 4];
+    pal[usize::from(DARK_IDX) * 4..usize::from(DARK_IDX) * 4 + 4]
+        .copy_from_slice(&[40, 40, 40, 255]);
+    pal[usize::from(BRIGHT_IDX) * 4..usize::from(BRIGHT_IDX) * 4 + 4]
+        .copy_from_slice(&[220, 220, 220, 255]);
+    pal[usize::from(MAGENTA_IDX) * 4..usize::from(MAGENTA_IDX) * 4 + 4]
+        .copy_from_slice(&[255, 0, 255, 255]);
+    pal[usize::from(STEEL_IDX) * 4..usize::from(STEEL_IDX) * 4 + 4]
+        .copy_from_slice(&[40, 40, 40, 255]);
+    pal[usize::from(HOUSE_IDX) * 4..usize::from(HOUSE_IDX) * 4 + 4]
+        .copy_from_slice(&[255, 0, 0, 255]);
+    pal[usize::from(EMISSIVE_IDX) * 4..usize::from(EMISSIVE_IDX) * 4 + 4]
+        .copy_from_slice(&[255, 255, 0, 255]);
+
+    let mut stripe_indices = vec![MAGENTA_IDX; (ATLAS_W * ATLAS_H) as usize];
+    for y in 0..SLOT_H {
+        for x in 0..SLOT_W {
+            stripe_indices[(y * ATLAS_W + SLOT_X + x) as usize] =
+                if x % 2 == 0 { BRIGHT_IDX } else { DARK_IDX };
+        }
+    }
+    let expected_mid = linear_to_srgb_u8(
+        0.5 * (srgb_decode_channel(220.0 / 255.0) + srgb_decode_channel(40.0 / 255.0)),
+    );
+
+    for shader in [Shader::SpriteWrite, Shader::Voxel] {
+        let mut layer = Layer::solid(shader, RED, 0.0);
+        layer.indices = stripe_indices.clone();
+        layer.z_bytes = vec![0; (ATLAS_W * ATLAS_H) as usize];
+        layer.source_size = [ATLAS_W, ATLAS_H];
+        layer.instance.uv_origin = [SLOT_X as f32 / ATLAS_W as f32, 0.0];
+        layer.instance.uv_size = [SLOT_W as f32 / ATLAS_W as f32, 1.0];
+        layer.instance.size = [SLOT_W as f32, SLOT_H as f32];
+        if matches!(shader, Shader::SpriteWrite) {
+            layer.palette_rows = Some(pal.clone());
+            layer.instance.source_palette = 1;
+        } else {
+            layer.palette_override = Some(pal.clone());
+        }
+
+        // At 1.5x zoom (48x48): interiors stay exact (220 / 40), 1px seam blends
+        // to ~164 in linear light, and zero magenta bleeds across slot edges.
+        let out_150 = gpu.render_sized_zoom(&[layer.clone()], [48, 48], 1.5);
+        for px in &out_150 {
+            assert!(
+                px[0].abs_diff(px[1]) <= 2 && px[1].abs_diff(px[2]) <= 2,
+                "{shader:?} 1.5x leaked magenta neighbor: {px:?}"
+            );
+        }
+        let row = 24 * 48;
+        for k in 1..15usize {
+            let p0 = out_150[row + k * 3];
+            let p1 = out_150[row + k * 3 + 1];
+            let p2 = out_150[row + k * 3 + 2];
+            assert!(p0[0].abs_diff(220) <= 2, "{shader:?} 1.5x bright interior {p0:?}");
+            assert!(
+                p1[0].abs_diff(expected_mid) <= 6,
+                "{shader:?} 1.5x seam expected ~{expected_mid}, got {p1:?}"
+            );
+            assert!(p2[0].abs_diff(40) <= 2, "{shader:?} 1.5x dark interior {p2:?}");
+        }
+
+        // At exact integer 2.0x zoom (64x64): bit-exact 2px nearest stripes.
+        let out_200 = gpu.render_sized_zoom(&[layer], [64, 64], 2.0);
+        let row2 = 32 * 64;
+        assert_eq!(out_200[row2 + 4][0], 220);
+        assert_eq!(out_200[row2 + 5][0], 220);
+        assert_eq!(out_200[row2 + 6][0], 40);
+        assert_eq!(out_200[row2 + 7][0], 40);
+    }
+
+    // 2. Fractional 1.5x sharp bilinear across an emissive (`240..=254`) vs
+    // ambient-lit seam under dark night ambient lighting (`color_scheme = true`)
+    // must keep glowing windows full-bright and adjacent walls dark without
+    // cross-class lighting jumps.
+    let mut night_window = vec![DARK_IDX; (SLOT_W * SLOT_H) as usize];
+    for y in 0..SLOT_H {
+        for x in (SLOT_W / 2 - 1)..(SLOT_W / 2 + 1) {
+            night_window[(y * SLOT_W + x) as usize] = EMISSIVE_IDX;
+        }
+    }
+    let night_light = PaletteLight::color_scheme([250, 250, 350], 1000);
+    for shader in [Shader::SpriteWrite, Shader::Voxel] {
+        let mut layer = Layer::solid(shader, RED, 0.0);
+        layer.indices = night_window.clone();
+        layer.z_bytes = vec![0; (SLOT_W * SLOT_H) as usize];
+        layer.source_size = [SLOT_W, SLOT_H];
+        layer.instance.size = [SLOT_W as f32, SLOT_H as f32];
+        layer.instance.palette_light = night_light;
+        if matches!(shader, Shader::SpriteWrite) {
+            layer.palette_rows = Some(pal.clone());
+            layer.instance.source_palette = 1;
+        } else {
+            layer.palette_override = Some(pal.clone());
+            layer.instance.draw_state.remap_row = 1;
+            layer.instance.source_palette = 0;
+        }
+        let out_night = gpu.render_sized_zoom(&[layer], [48, 48], 1.5);
+        let row = 24 * 48;
+        let mut saw_emissive = 0usize;
+        let mut saw_wall = 0usize;
+        for x in 12..36usize {
+            let px = out_night[row + x];
+            let is_pure_emissive = px[0] >= 248 && px[1] >= 248 && px[2] <= 8;
+            let is_dark_wall = px[0] <= 24 && px[1] <= 24 && px[2] <= 32;
+            assert!(
+                is_pure_emissive || is_dark_wall,
+                "{shader:?} 1.5x night emissive seam leaked across lighting classes at x={x}: {px:?}"
+            );
+            if is_pure_emissive {
+                saw_emissive += 1;
+            } else {
+                saw_wall += 1;
+            }
+        }
+        assert!(
+            saw_emissive >= 2 && saw_wall >= 10,
+            "{shader:?} 1.5x night test missed emissive ({saw_emissive}) or wall ({saw_wall}) pixels"
+        );
+    }
+
+    // 3. Deep-zoom subtle house-colour readability boost (`< 40%` zoom) on
+    // `color_scheme = true` SHP and remapped Voxel (`remap_row != 0`) sprites
+    // with alternating steel (33) and house pixels (20); `NO_REMAP` voxels
+    // (`remap_row == 0`) stay unbiased.
+    let mut house_mix = vec![0u8; (SLOT_W * SLOT_H) as usize];
+    for y in 0..SLOT_H {
+        for x in 0..SLOT_W {
+            house_mix[(y * SLOT_W + x) as usize] =
+                if (x + y).is_multiple_of(2) { STEEL_IDX } else { HOUSE_IDX };
+        }
+    }
+    let solid_house = vec![HOUSE_IDX; (SLOT_W * SLOT_H) as usize];
+    let scheme_light = PaletteLight::color_scheme([1000; 3], 1000);
+    let plain_light = PaletteLight::new([1000; 3], 53, 1000, false);
+
+    for shader in [Shader::SpriteWrite, Shader::Voxel] {
+        let make_layer = |indices: Vec<u8>, pl: PaletteLight, remap_row: u32| {
+            let mut layer = Layer::solid(shader, RED, 0.0);
+            layer.indices = indices;
+            layer.z_bytes = vec![0; (SLOT_W * SLOT_H) as usize];
+            layer.source_size = [SLOT_W, SLOT_H];
+            layer.instance.size = [SLOT_W as f32, SLOT_H as f32];
+            layer.instance.palette_light = pl;
+            if matches!(shader, Shader::SpriteWrite) {
+                layer.palette_rows = Some(pal.clone());
+                layer.instance.source_palette = 1;
+            } else {
+                // `palette_override` mirrors indices 16..32 into house_ramp rows 0 and 1.
+                layer.palette_override = Some(pal.clone());
+                layer.instance.draw_state.remap_row = remap_row;
+                layer.instance.source_palette = 0;
+            }
+            layer
+        };
+
+        let at_50 = gpu.render_sized_zoom(
+            &[make_layer(house_mix.clone(), scheme_light, 1)],
+            [SLOT_W / 2, SLOT_H / 2],
+            0.5,
+        )[8 * 16 + 8];
+        let at_25 = gpu.render_sized_zoom(
+            &[make_layer(house_mix.clone(), scheme_light, 1)],
+            [SLOT_W / 4, SLOT_H / 4],
+            0.25,
+        )[4 * 8 + 4];
+        let at_125 = gpu.render_sized_zoom(
+            &[make_layer(house_mix.clone(), scheme_light, 1)],
+            [SLOT_W / 8, SLOT_H / 8],
+            0.125,
+        )[2 * 4 + 2];
+        let plain_125 = gpu.render_sized_zoom(
+            &[make_layer(house_mix.clone(), plain_light, 1)],
+            [SLOT_W / 8, SLOT_H / 8],
+            0.125,
+        )[2 * 4 + 2];
+        let solid_125 = gpu.render_sized_zoom(
+            &[make_layer(solid_house.clone(), scheme_light, 1)],
+            [SLOT_W / 8, SLOT_H / 8],
+            0.125,
+        )[2 * 4 + 2];
+
+        assert!(
+            at_25[0] > at_50[0] + 4 && at_125[0] >= at_25[0],
+            "{shader:?} expected deep-zoom house red boost: 50%={at_50:?}, 25%={at_25:?}, 12.5%={at_125:?}"
+        );
+        assert!(
+            at_125[0] > plain_125[0] + 5,
+            "{shader:?} non-color_scheme should stay unbiased: scheme={at_125:?}, plain={plain_125:?}"
+        );
+        assert!(
+            solid_125[0] >= 250 && solid_125[1] <= 2 && solid_125[2] <= 2,
+            "{shader:?} solid house patch must stay exact pure red: {solid_125:?}"
+        );
+        if matches!(shader, Shader::Voxel) {
+            let no_remap_50 = gpu.render_sized_zoom(
+                &[make_layer(house_mix.clone(), scheme_light, 0)],
+                [SLOT_W / 2, SLOT_H / 2],
+                0.5,
+            )[8 * 16 + 8];
+            let no_remap_125 = gpu.render_sized_zoom(
+                &[make_layer(house_mix.clone(), scheme_light, 0)],
+                [SLOT_W / 8, SLOT_H / 8],
+                0.125,
+            )[2 * 4 + 2];
+            assert!(
+                no_remap_125[0].abs_diff(no_remap_50[0]) <= 3,
+                "NO_REMAP (remap_row=0) voxel should stay unbiased at 12.5%: 50%={no_remap_50:?}, 12.5%={no_remap_125:?}"
+            );
+        }
+    }
+}
+
 /// Offscreen consumer seam for app-layer tests of production lighting inputs.
 /// Uses the ordinary terrain WGSL and real TMP pixels; no CPU color substitute.
 pub fn render_terrain_lighting_probe(

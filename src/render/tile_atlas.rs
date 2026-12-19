@@ -1493,4 +1493,110 @@ mod tests {
             assert!(covered > 0, "zoom={zoom} drew no slope pixels");
         }
     }
+
+    /// Fractional zoom-in (`1.5x`) applies sharp bilinear filtering via
+    /// level-0 dilated sRGB `t_mip`: texel interiors stay crisp, 1-screen-pixel
+    /// seams blend in linear light (no uneven 1px/2px stripes), diamond cutouts
+    /// and neighbor isolation stay exact, while integer `2.0x` stays nearest.
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn gpu_fractional_zoom_in_sharp_bilinear_keeps_interiors_crisp_and_seams_smooth() {
+        let (device, queue) = test_gpu();
+        let mut batch = BatchRenderer::new_with_device(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+        );
+        let stripe_key = TileKey {
+            tile_id: 0,
+            sub_tile: 0,
+            variant: 0,
+        };
+        let neighbor_key = TileKey {
+            tile_id: 1,
+            sub_tile: 0,
+            variant: 0,
+        };
+        let dark = [40u8, 40, 40];
+        let bright = [220u8, 220, 220];
+        // Vertical 1-px stripes inside the 60x30 diamond surrounded by magenta
+        // transparent corners and a saturated magenta neighbor tile.
+        let stripe = diamond_tile(
+            60,
+            30,
+            |x, _| if x % 2 == 0 { bright } else { dark },
+            [255, 0, 255],
+        );
+        let neighbor = diamond_tile(60, 30, |_, _| [255, 0, 255], [255, 0, 255]);
+        let atlas = build_atlas(
+            &device,
+            &queue,
+            &batch,
+            &HashMap::from([(stripe_key, stripe), (neighbor_key, neighbor)]),
+        );
+        let light = crate::render::palette_light::PaletteLight::default();
+        let inst = tile_instance(&atlas, stripe_key, [0.0, 0.0], -30.0, light);
+
+        // At 1.5x zoom (90x45 output), every 2 source texels span 3 screen pixels:
+        // pixel 3k is bright interior (220), pixel 3k+1 is the linear-light seam
+        // (~164), and pixel 3k+2 is dark interior (40).
+        let px_150 = render_tile_instances(
+            &device,
+            &queue,
+            &mut batch,
+            &atlas,
+            &[inst],
+            [90, 45],
+            [0.0, 0.0],
+            1.5,
+        );
+        assert_eq!(px_150[0], [0, 0, 0, 255], "1.5x cutout corner must stay black");
+        let expected_mid = linear_to_srgb_u8(
+            0.5 * (srgb_decode_channel(bright[0] as f32 / 255.0)
+                + srgb_decode_channel(dark[0] as f32 / 255.0)),
+        );
+        // Sample center row y=22 across interior x in 36..54 (aligned to 3px period).
+        let row = 22 * 90;
+        for k in 12..18usize {
+            let p0 = px_150[row + k * 3];
+            let p1 = px_150[row + k * 3 + 1];
+            let p2 = px_150[row + k * 3 + 2];
+            assert!(
+                p0[0].abs_diff(bright[0]) <= 2 && p0[0] == p0[1] && p0[1] == p0[2],
+                "1.5x bright interior k={k}: got {p0:?}"
+            );
+            assert!(
+                p1[0].abs_diff(expected_mid) <= 6 && p1[0].abs_diff(p1[1]) <= 2,
+                "1.5x linear seam k={k}: expected ~{expected_mid}, got {p1:?}"
+            );
+            assert!(
+                p2[0].abs_diff(dark[0]) <= 2 && p2[0] == p2[1] && p2[1] == p2[2],
+                "1.5x dark interior k={k}: got {p2:?}"
+            );
+        }
+        // Every drawn pixel stays neutral grey (zero magenta corner/neighbor bleed).
+        for px in &px_150 {
+            assert!(
+                px[0].abs_diff(px[1]) <= 2 && px[1].abs_diff(px[2]) <= 2,
+                "1.5x magenta bleed detected: {px:?}"
+            );
+        }
+
+        // Exact integer 2.0x zoom remains bit-exact 2px nearest stripes.
+        let px_200 = render_tile_instances(
+            &device,
+            &queue,
+            &mut batch,
+            &atlas,
+            &[inst],
+            [120, 60],
+            [0.0, 0.0],
+            2.0,
+        );
+        let row2 = 28 * 120;
+        assert_eq!(px_200[row2 + 56][0], bright[0]);
+        assert_eq!(px_200[row2 + 57][0], bright[0]);
+        assert_eq!(px_200[row2 + 58][0], dark[0]);
+        assert_eq!(px_200[row2 + 59][0], dark[0]);
+    }
 }
