@@ -110,6 +110,8 @@ const TIBERIUM_IMAGE_PREFIX: &str = "__tiberium::";
 
 const WALL_REMAP_PREFIX: &str = "__wall_remap::";
 
+const TERRAIN_SHADOW_PREFIX: &str = "__terrain_shadow::";
+
 /// Palette index range reserved for house-colour remapping (`16..32`).
 const WALL_HOUSE_REMAP_START: u8 = 16;
 const WALL_HOUSE_REMAP_END: u8 = 32;
@@ -164,7 +166,7 @@ pub fn terrain_body_key(name: &str, frame: i32) -> OverlaySpriteKey {
 /// Separate source identity for Terrain DrawIt's paired second-half stencil.
 pub fn terrain_shadow_key(name: &str, frame: i32) -> OverlaySpriteKey {
     OverlaySpriteKey {
-        name: format!("__terrain_shadow::{}", name.to_uppercase()),
+        name: format!("{TERRAIN_SHADOW_PREFIX}{}", name.to_uppercase()),
         frame,
     }
 }
@@ -1250,7 +1252,7 @@ pub fn build_overlay_atlas_on_device(
 /// (`VERA20K_HD_DUMP_TERRAIN`). Excludes terrain shadow stencils and per-house
 /// remapped wall variants so only unremapped base theater art is dumped.
 fn include_in_hd_dump(key: &OverlaySpriteKey) -> bool {
-    !key.name.starts_with("__terrain_shadow::") && !key.name.starts_with(WALL_REMAP_PREFIX)
+    !key.name.starts_with(TERRAIN_SHADOW_PREFIX) && !key.name.starts_with(WALL_REMAP_PREFIX)
 }
 
 /// The HD art manifest's category of an atlas key: `terrain` for a
@@ -2059,6 +2061,7 @@ fn pack_overlay_sprites(
     batch: &BatchRenderer,
     sprites: &[RenderedOverlay],
 ) -> OverlayAtlas {
+    let preserve_hd_headroom = crate::render::hd_terrain::twin_available(device);
     let PackedOverlaySprites {
         rgba,
         mip_chain_rgba,
@@ -2068,7 +2071,11 @@ fn pack_overlay_sprites(
         width: atlas_width,
         height: atlas_height,
         mip_levels,
-    } = pack_overlay_pixels(sprites, device.limits().max_texture_dimension_2d);
+    } = pack_overlay_pixels_with_options(
+        sprites,
+        device.limits().max_texture_dimension_2d,
+        preserve_hd_headroom,
+    );
     let total_bytes = rgba.len() + mip_chain_rgba.len() + source_indices.len();
     log::info!(
         "Overlay atlas: {}x{} px ({:.1} MB, {} mip levels), {} sprites",
@@ -2099,9 +2106,9 @@ fn pack_overlay_sprites(
             Some(&source_indices),
         )
     };
-    drop(mip_chain_rgba);
+    drop((mip_chain_rgba, source_indices));
     // The HD twin is made from the unmodified level-0 page (`hd_terrain::RgbaTwin`).
-    let hd = crate::render::hd_art::pack_available()
+    let hd = preserve_hd_headroom
         .then(|| {
             crate::render::hd_terrain::RgbaTwin::new(
                 "overlay atlas",
@@ -2134,8 +2141,18 @@ struct PackedOverlaySprites {
     mip_levels: u32,
 }
 
-/// One placement/copy owner for all atlas planes, used by the real GPU upload.
+/// One placement/copy owner for all atlas planes (unconstrained helper for tests).
+#[cfg(all(test, tests_render_a_r))]
 fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> PackedOverlaySprites {
+    pack_overlay_pixels_with_options(sprites, max_texture_dim, false)
+}
+
+/// One placement/copy owner for all atlas planes, used by the real GPU upload.
+fn pack_overlay_pixels_with_options(
+    sprites: &[RenderedOverlay],
+    max_texture_dim: u32,
+    preserve_hd_headroom: bool,
+) -> PackedOverlaySprites {
     // The shelf plan preserves input order for equal heights. Break those
     // ties consistently so fractional zoom samples the same texel even when
     // a sprite lands very close to a pixel boundary.
@@ -2150,12 +2167,22 @@ fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> Pac
         .iter()
         .map(|sprite| [sprite.width, sprite.height])
         .collect();
-    let layout = atlas_mips::plan_aligned_atlas_layout(
+    // Terrain shadow stencils are consumed only via level-0 `source_indices`
+    // in the shadow pass, so pack them tightly below the mipped body band.
+    let needs_mips: Vec<bool> = sprites
+        .iter()
+        .map(|sprite| !sprite.key.name.starts_with(TERRAIN_SHADOW_PREFIX))
+        .collect();
+    let layout = atlas_mips::plan_atlas_layout(
         &sizes,
-        atlas_growth::SPRITE_PADDING,
-        MAX_MIP_LEVELS,
-        max_texture_dim,
-        "Overlay atlas",
+        atlas_mips::AtlasLayoutOptions {
+            padding: atlas_growth::SPRITE_PADDING,
+            max_mip_levels: MAX_MIP_LEVELS,
+            max_texture_dim,
+            preserve_hd_headroom,
+            needs_mips: Some(&needs_mips),
+            log_label: "Overlay atlas",
+        },
     );
     let atlas_width = layout.width;
     let atlas_height = layout.height;
@@ -2212,7 +2239,9 @@ fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> Pac
             }
         }
 
-        if let Some(tables) = &srgb_tables {
+        if needs_mips[placed.index]
+            && let Some(tables) = &srgb_tables
+        {
             scratch.build_slot_mips(
                 SlotMipSource {
                     width: w,
@@ -2989,6 +3018,56 @@ mod tests {
         assert_eq!(fallback.entries.len(), 1);
         assert_eq!(fallback.mip_levels, 1);
         assert!(fallback.mip_chain_rgba.is_empty());
+
+        // With preserve_hd_headroom=true at max_dim=512 (hd_limit=256), the
+        // same 36 sprites step down to 5 mip levels so the 2x HD twin stays <= 512.
+        let hd_stepped = pack_overlay_pixels_with_options(&sprites, 512, true);
+        assert_eq!(hd_stepped.entries.len(), 36);
+        assert_eq!(hd_stepped.mip_levels, 5);
+        assert!(hd_stepped.width * 2 <= 512 && hd_stepped.height * 2 <= 512);
+
+        // Terrain shadow stencils pack tightly below mipped body sprites while
+        // preserving exact level-0 indices and shrinking total atlas area.
+        let mut mixed = vec![test_overlay_sprite(
+            "ORE01",
+            0,
+            60,
+            30,
+            |_, _| Some([210, 175, 45]),
+            [0; 3],
+        )];
+        for i in 0..80i32 {
+            mixed.push(RenderedOverlay {
+                key: terrain_shadow_key("TREE", i),
+                rgba: [0, 0, 0, 255].repeat(8 * 8),
+                source_indices: vec![1; 8 * 8],
+                width: 8,
+                height: 8,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                draw_point_offset: [0; 2],
+                extended: false,
+                source: None,
+            });
+        }
+        let packed_mixed = pack_overlay_pixels(&mixed, 4096);
+        assert_eq!(packed_mixed.mip_levels, MAX_MIP_LEVELS);
+        assert_eq!(packed_mixed.entries.len(), mixed.len());
+        let mixed_area = u64::from(packed_mixed.width) * u64::from(packed_mixed.height);
+        // Uniform 32x32 alignment for 80 shadows alone would exceed 80 * 1024 = 81_920 px^2.
+        assert!(
+            mixed_area < 25_000,
+            "expected compact two-band overlay atlas, got {}x{} ({mixed_area})",
+            packed_mixed.width,
+            packed_mixed.height
+        );
+        let shadow_entry = &packed_mixed.entries[&terrain_shadow_key("TREE", 0)];
+        let sx = (shadow_entry.uv_origin[0] * packed_mixed.width as f32).round() as usize;
+        let sy = (shadow_entry.uv_origin[1] * packed_mixed.height as f32).round() as usize;
+        assert_eq!(
+            packed_mixed.source_indices[sy * packed_mixed.width as usize + sx],
+            1
+        );
     }
 
     fn overlay_test_gpu() -> (wgpu::Device, wgpu::Queue) {
@@ -3176,6 +3255,20 @@ mod tests {
                 [255, 0, 255],
             ),
             test_overlay_sprite("D_BLUE", 0, 48, 48, |_, _| Some([0, 0, 255]), [255, 255, 0]),
+            // Include non-mipped terrain shadows alongside mipped bodies to exercise
+            // two-band packing and verify zero cross-band bleed on the GPU.
+            RenderedOverlay {
+                key: terrain_shadow_key("TREE01", 0),
+                rgba: [255, 0, 255, 255].repeat(16 * 16),
+                source_indices: vec![1; 16 * 16],
+                width: 16,
+                height: 16,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                draw_point_offset: [0; 2],
+                extended: false,
+                source: None,
+            },
         ];
         let atlas = pack_overlay_sprites(&device, &queue, &batch, &sprites);
         assert_eq!(atlas.mip_level_count(), MAX_MIP_LEVELS);
@@ -3233,7 +3326,8 @@ mod tests {
                 assert_eq!(px[24 * 48 + 25][0], dark[0]);
             }
 
-            // 2. 200% zoom stays pixel-exact 2x2 blocks.
+            // 2. 200% zoom stays pixel-exact 2x2 blocks, while fractional 150%
+            // zoom applies sharp bilinear cleanly with zero neighbor bleed.
             let px_200 = render_overlay_instances(
                 &device,
                 &queue,
@@ -3247,6 +3341,32 @@ mod tests {
             assert_eq!(px_200[48 * 96 + 48][0], bright[0]);
             assert_eq!(px_200[48 * 96 + 49][0], bright[0]);
             assert_eq!(px_200[48 * 96 + 50][0], dark[0]);
+
+            let px_150 = render_overlay_instances(
+                &device,
+                &queue,
+                &mut batch,
+                &atlas.texture,
+                &[inst_100],
+                [72, 72],
+                1.5,
+                use_zsprite,
+            );
+            assert_eq!(px_150[0], [0, 0, 0, 255], "zsprite={use_zsprite} 1.5x cutout");
+            let mut saw_seam_blend = false;
+            for p in &px_150 {
+                assert!(
+                    p[0].abs_diff(p[1]) <= 2 && p[1].abs_diff(p[2]) <= 2,
+                    "zsprite={use_zsprite} 1.5x bleed into neutral checker: {p:?}"
+                );
+                if p[0] > dark[0] + 20 && p[0] < bright[0] - 20 {
+                    saw_seam_blend = true;
+                }
+            }
+            assert!(
+                saw_seam_blend,
+                "zsprite={use_zsprite} 1.5x sharp bilinear should blend 1px seams"
+            );
 
             // 3. 50% and 25% zoom smoothly filter checkerboard with steady linear brightness.
             for (zoom, out_size, center) in [

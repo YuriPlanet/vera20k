@@ -31,24 +31,55 @@ fn added_between(older: u32, newer: u32) -> Vec<String> {
 }
 
 /// Fails when the saved layout changes and the history does not. The message
-/// is the entry to add.
+/// is the entry to add. After a merge it follows every branch and adds nothing,
+/// since the branches' own entries list what they added.
 #[test]
 fn the_history_ends_at_the_layout_this_build_writes() {
     let saved = snapshot_layout();
+    let after: Vec<_> = ends().into_iter().map(spelled).collect();
+    let (comment, adds) = if after.len() > 1 {
+        ("What this merges.", "")
+    } else {
+        (
+            "What the new state is, and what an older save reads in its place.",
+            "Fields(\"Owner\", &[\"field\"])",
+        )
+    };
     assert!(
         saved == CURRENT,
         "the saved layout is now {saved:#010X}, and the history ends at {CURRENT:#010X}. \
          Add this entry at the end of HISTORY in src/sim/snapshot/migration/history.rs, \
-         with every saved field and enum variant the change added:\n\n    \
-         // What the new state is, and what an older save reads in its place.\n    \
+         with every saved field and enum variant that no entry lists yet:\n\n    \
+         // {comment}\n    \
          Writer {{\n        layout: {},\n        after: &[{}],\n        \
-         adds: &[Fields(\"Owner\", &[\"field\"])],\n    }},\n\n\
+         adds: &[{adds}],\n    }},\n\n\
          Then write the layout's frozen save as tools/save_compatibility/fixtures/README.md \
          says.\n",
         spelled(saved),
-        spelled(CURRENT),
+        after.join(", "),
     );
     assert!(previous_layout(saved).is_none());
+}
+
+/// The last entry follows every other one, directly or through others. One that
+/// names a single branch of a merge has its own saves read as lacking what the
+/// other branch added, and that shows only once another entry follows it.
+#[test]
+fn the_last_entry_follows_every_branch() {
+    let forgotten: Vec<_> = ends()
+        .into_iter()
+        .filter(|&layout| layout != CURRENT)
+        .map(spelled)
+        .collect();
+    assert!(
+        forgotten.is_empty(),
+        "no later entry of HISTORY in src/sim/snapshot/migration/history.rs follows {}. The \
+         last entry must, directly or through others: if it is a merge, name every branch \
+         in its `after`. If the merge has no entry yet, \
+         `the_history_ends_at_the_layout_this_build_writes` prints it. If a branch ended \
+         unmerged, leave it out in `ends`, like the column writers' branch.",
+        forgotten.join(" or "),
+    );
 }
 
 /// The oldest layout whose id the history can be checked against. Its writer

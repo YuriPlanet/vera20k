@@ -12,6 +12,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::util::native_x87::MaskedX87Ordering::Greater;
+pub use vera20k_sim_world::sim::building_art_state::firestorm_body_frames;
 
 pub(crate) use vera20k_sim_world::sim::building_art_state::BUILDING_ANIM_SLOTS;
 pub use vera20k_sim_world::sim::building_art_state::{BuildingArt, BuildingTintSample};
@@ -2476,19 +2477,6 @@ fn firestorm_body_frame(
     } else {
         object.firestorm_wall.then_some(0)
     }
-}
-
-/// Every frame [`firestorm_body_frame`] can answer for `object` beyond the
-/// ordinary ones, for a consumer that must hold an image before DrawBody
-/// asks for it: an Ares `Firestorm.Wall` section's connection frames. A
-/// stock `FirestormWall=` type keeps frame 0.
-pub fn firestorm_body_frames(object: &ObjectType, rules: &RuleSet) -> impl Iterator<Item = u16> {
-    rules
-        .ares_form()
-        .then(|| crate::sim::ares_firestorm::firewall_body_frames(object))
-        .flatten()
-        .into_iter()
-        .flatten()
 }
 
 /// Current `BuildingClass::GetCurrentFrame @ 0x0043EF90`, shared by live

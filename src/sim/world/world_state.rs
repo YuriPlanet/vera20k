@@ -10,3 +10,12 @@ pub enum CommandQueueRoute {
     SinglePlayer,
     Multiplayer,
 }
+
+/// What the Simulation's `take_looks` reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedLooks {
+    /// Entities stored since, or given a new owner, type or disguise.
+    pub entities: crate::sim::touch_log::Touched,
+    /// Anims stored since, or given a new colour remap or type.
+    pub anims: crate::sim::touch_log::Touched,
+}

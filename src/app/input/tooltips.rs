@@ -1429,6 +1429,7 @@ pub(crate) fn size_tip_box(
 #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
+    use crate::sim::vision_fixtures::FogStateFixtures;
 
     /// Retail English `TXT_MONEY_FORMAT_2`.
     const RETAIL_MONEY_FORMAT_2: &str = "%s $%d";

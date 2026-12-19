@@ -53,6 +53,8 @@ pub struct TileUV {
     /// Draw offset from the standard diamond origin (in pixels).
     /// A cliff tile with extra data above the diamond has draw_offset[1] < 0.
     pub draw_offset: [f32; 2],
+    /// Whether this tile carries per-pixel TMP Z-depth bytes (`z_byte`).
+    pub has_z_data: bool,
 }
 
 /// A GPU texture atlas containing all terrain tiles for the current map.
@@ -153,49 +155,56 @@ pub fn build_atlas(
     }
 
     let max_texture_dim: u32 = device.limits().max_texture_dimension_2d;
-    let built = build_atlas_cpu(tiles, max_texture_dim);
+    let preserve_hd_headroom = crate::render::hd_terrain::twin_available(device);
+    let BuiltAtlasCpu {
+        width,
+        height,
+        mip_levels,
+        base_rgba,
+        mip_chain_rgba,
+        depth_buf,
+        uv_map,
+        pictures,
+        left_out,
+    } = build_atlas_cpu_with_options(tiles, max_texture_dim, preserve_hd_headroom);
+    let total_gpu_bytes = base_rgba.len() + mip_chain_rgba.len();
 
     log::info!(
         "Tile atlas: {}x{} px ({:.1} MB, {} mip levels), {} tiles (shelf-packed)",
-        built.width,
-        built.height,
-        (built.total_gpu_bytes() as f64) / (1024.0 * 1024.0),
-        built.mip_levels,
-        built.uv_map.len()
+        width,
+        height,
+        (total_gpu_bytes as f64) / (1024.0 * 1024.0),
+        mip_levels,
+        uv_map.len()
     );
 
-    let (texture, srgb_mip_view) = if built.mip_levels > 1 {
+    let (texture, srgb_mip_view) = if mip_levels > 1 {
         let (tex, mip_view) = batch.create_encoded_mip_texture_on_device(
             device,
             queue,
-            &built.base_rgba,
-            &built.mip_chain_rgba,
-            [built.width, built.height],
-            built.mip_levels,
+            &base_rgba,
+            &mip_chain_rgba,
+            [width, height],
+            mip_levels,
         );
         (tex, Some(mip_view))
     } else {
-        let tex = batch.create_encoded_texture_on_device(
-            device,
-            queue,
-            &built.base_rgba,
-            built.width,
-            built.height,
-        );
+        let tex = batch.create_encoded_texture_on_device(device, queue, &base_rgba, width, height);
         (tex, None)
     };
+    drop(mip_chain_rgba);
 
-    if built.left_out > 0 {
+    if left_out > 0 {
         log::error!(
             "Tile atlas: {} tiles past the {}x{} px page this GPU allows are left out",
-            built.left_out,
-            built.width,
-            built.height
+            left_out,
+            width,
+            height
         );
     }
 
-    let depth_texture_view =
-        create_r8_texture(device, queue, &built.depth_buf, built.width, built.height);
+    let depth_texture_view = create_r8_texture(device, queue, &depth_buf, width, height);
+    drop(depth_buf);
     let zdepth_bind_group = match &srgb_mip_view {
         Some(mip_view) => batch.create_zdepth_mip_bind_group_on_device(
             device,
@@ -210,19 +219,19 @@ pub fn build_atlas(
 
     log::info!(
         "Tile depth atlas: {}x{} R8 ({:.1} KB)",
-        built.width,
-        built.height,
-        (built.width as u64 * built.height as u64) as f64 / 1024.0,
+        width,
+        height,
+        (width as u64 * height as u64) as f64 / 1024.0,
     );
 
     // The HD twin hashes unmodified 1x tile bytes (`hd_terrain::RgbaTwin`).
-    let hd = crate::render::hd_art::pack_available()
+    let hd = preserve_hd_headroom
         .then(|| {
             crate::render::hd_terrain::RgbaTwin::new(
                 "tile atlas",
-                built.base_rgba,
-                [built.width, built.height],
-                built.pictures,
+                base_rgba,
+                [width, height],
+                pictures,
                 [255, 0, 255],
             )
         })
@@ -232,8 +241,8 @@ pub fn build_atlas(
         texture,
         depth_texture_view,
         zdepth_bind_group,
-        mip_levels: built.mip_levels,
-        uv_map: built.uv_map,
+        mip_levels,
+        uv_map,
         hd,
     }
 }
@@ -255,31 +264,41 @@ struct BuiltAtlasCpu {
     left_out: usize,
 }
 
+#[cfg(all(test, tests_render_s_z))]
 impl BuiltAtlasCpu {
-    fn total_gpu_bytes(&self) -> usize {
-        self.base_rgba.len() + self.mip_chain_rgba.len()
-    }
-
-    #[cfg(all(test, tests_render_s_z))]
     fn mip_level(&self, level: u32) -> &[u8] {
         atlas_mips::mip_level_slice(&self.mip_chain_rgba, self.width, self.height, level)
     }
 }
 
+/// Build all CPU-side atlas buffers without HD-twin headroom constraints.
+#[cfg(all(test, tests_render_s_z))]
+fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) -> BuiltAtlasCpu {
+    build_atlas_cpu_with_options(tiles, max_texture_dim, false)
+}
+
 /// Build all CPU-side atlas buffers: unmodified level-0 RGBA, multi-level
 /// dilated sRGB mip chain, depth plane, and UV map.
-fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) -> BuiltAtlasCpu {
+fn build_atlas_cpu_with_options(
+    tiles: &HashMap<TileKey, TileImage>,
+    max_texture_dim: u32,
+    preserve_hd_headroom: bool,
+) -> BuiltAtlasCpu {
     let sorted_keys = packing_order(tiles.keys().copied());
     let sizes: Vec<[u32; 2]> = sorted_keys
         .iter()
         .map(|key| [tiles[key].width, tiles[key].height])
         .collect();
-    let layout = atlas_mips::plan_aligned_atlas_layout(
+    let layout = atlas_mips::plan_atlas_layout(
         &sizes,
-        TILE_PADDING,
-        MAX_MIP_LEVELS,
-        max_texture_dim,
-        "Tile atlas",
+        atlas_mips::AtlasLayoutOptions {
+            padding: TILE_PADDING,
+            max_mip_levels: MAX_MIP_LEVELS,
+            max_texture_dim,
+            preserve_hd_headroom,
+            needs_mips: None,
+            log_label: "Tile atlas",
+        },
     );
     let atlas_width = layout.width;
     let atlas_height = layout.height;
@@ -346,6 +365,7 @@ fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) ->
                 uv_size: [tile.width as f32 / aw, tile.height as f32 / ah],
                 pixel_size: [tile.width as f32, tile.height as f32],
                 draw_offset: [tile.offset_x as f32, tile.offset_y as f32],
+                has_z_data: tile.depth.iter().any(|&b| b != 0),
             },
         );
     }
@@ -738,6 +758,14 @@ mod tests {
         let align = 1u32 << (built.mip_levels - 1);
         assert_eq!(built.width % align, 0);
         assert_eq!(built.height % align, 0);
+
+        // With preserve_hd_headroom=true at max_dim=512 (hd_limit=256), the
+        // same 36 tiles step down to 5 mip levels so the 2x HD twin stays <= 512.
+        let hd_built = build_atlas_cpu_with_options(&tiles, 512, true);
+        assert_eq!(hd_built.left_out, 0);
+        assert_eq!(hd_built.uv_map.len(), 36);
+        assert_eq!(hd_built.mip_levels, 5);
+        assert!(hd_built.width * 2 <= 512 && hd_built.height * 2 <= 512);
     }
 
     /// When even 2-level alignment cannot fit inside `max_texture_dim`, the
@@ -1464,5 +1492,111 @@ mod tests {
             }
             assert!(covered > 0, "zoom={zoom} drew no slope pixels");
         }
+    }
+
+    /// Fractional zoom-in (`1.5x`) applies sharp bilinear filtering via
+    /// level-0 dilated sRGB `t_mip`: texel interiors stay crisp, 1-screen-pixel
+    /// seams blend in linear light (no uneven 1px/2px stripes), diamond cutouts
+    /// and neighbor isolation stay exact, while integer `2.0x` stays nearest.
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn gpu_fractional_zoom_in_sharp_bilinear_keeps_interiors_crisp_and_seams_smooth() {
+        let (device, queue) = test_gpu();
+        let mut batch = BatchRenderer::new_with_device(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+        );
+        let stripe_key = TileKey {
+            tile_id: 0,
+            sub_tile: 0,
+            variant: 0,
+        };
+        let neighbor_key = TileKey {
+            tile_id: 1,
+            sub_tile: 0,
+            variant: 0,
+        };
+        let dark = [40u8, 40, 40];
+        let bright = [220u8, 220, 220];
+        // Vertical 1-px stripes inside the 60x30 diamond surrounded by magenta
+        // transparent corners and a saturated magenta neighbor tile.
+        let stripe = diamond_tile(
+            60,
+            30,
+            |x, _| if x % 2 == 0 { bright } else { dark },
+            [255, 0, 255],
+        );
+        let neighbor = diamond_tile(60, 30, |_, _| [255, 0, 255], [255, 0, 255]);
+        let atlas = build_atlas(
+            &device,
+            &queue,
+            &batch,
+            &HashMap::from([(stripe_key, stripe), (neighbor_key, neighbor)]),
+        );
+        let light = crate::render::palette_light::PaletteLight::default();
+        let inst = tile_instance(&atlas, stripe_key, [0.0, 0.0], -30.0, light);
+
+        // At 1.5x zoom (90x45 output), every 2 source texels span 3 screen pixels:
+        // pixel 3k is bright interior (220), pixel 3k+1 is the linear-light seam
+        // (~164), and pixel 3k+2 is dark interior (40).
+        let px_150 = render_tile_instances(
+            &device,
+            &queue,
+            &mut batch,
+            &atlas,
+            &[inst],
+            [90, 45],
+            [0.0, 0.0],
+            1.5,
+        );
+        assert_eq!(px_150[0], [0, 0, 0, 255], "1.5x cutout corner must stay black");
+        let expected_mid = linear_to_srgb_u8(
+            0.5 * (srgb_decode_channel(bright[0] as f32 / 255.0)
+                + srgb_decode_channel(dark[0] as f32 / 255.0)),
+        );
+        // Sample center row y=22 across interior x in 36..54 (aligned to 3px period).
+        let row = 22 * 90;
+        for k in 12..18usize {
+            let p0 = px_150[row + k * 3];
+            let p1 = px_150[row + k * 3 + 1];
+            let p2 = px_150[row + k * 3 + 2];
+            assert!(
+                p0[0].abs_diff(bright[0]) <= 2 && p0[0] == p0[1] && p0[1] == p0[2],
+                "1.5x bright interior k={k}: got {p0:?}"
+            );
+            assert!(
+                p1[0].abs_diff(expected_mid) <= 6 && p1[0].abs_diff(p1[1]) <= 2,
+                "1.5x linear seam k={k}: expected ~{expected_mid}, got {p1:?}"
+            );
+            assert!(
+                p2[0].abs_diff(dark[0]) <= 2 && p2[0] == p2[1] && p2[1] == p2[2],
+                "1.5x dark interior k={k}: got {p2:?}"
+            );
+        }
+        // Every drawn pixel stays neutral grey (zero magenta corner/neighbor bleed).
+        for px in &px_150 {
+            assert!(
+                px[0].abs_diff(px[1]) <= 2 && px[1].abs_diff(px[2]) <= 2,
+                "1.5x magenta bleed detected: {px:?}"
+            );
+        }
+
+        // Exact integer 2.0x zoom remains bit-exact 2px nearest stripes.
+        let px_200 = render_tile_instances(
+            &device,
+            &queue,
+            &mut batch,
+            &atlas,
+            &[inst],
+            [120, 60],
+            [0.0, 0.0],
+            2.0,
+        );
+        let row2 = 28 * 120;
+        assert_eq!(px_200[row2 + 56][0], bright[0]);
+        assert_eq!(px_200[row2 + 57][0], bright[0]);
+        assert_eq!(px_200[row2 + 58][0], dark[0]);
+        assert_eq!(px_200[row2 + 59][0], dark[0]);
     }
 }

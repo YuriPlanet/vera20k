@@ -8,6 +8,7 @@ use crate::app::input::cursor::{capability_cursor_for_hover, cursor_id_for_feedb
 use crate::app::types::CursorId;
 use crate::rules::retail_ini_fixture::RetailBattleRules;
 use crate::rules::{overlay_types::OverlayTypeRegistry, ruleset::RuleSet};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 fn scene(rules: &RuleSet, selected_target: bool) -> (Simulation, u64, u64) {

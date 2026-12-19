@@ -372,9 +372,22 @@ pub(crate) fn build_shp_instances_from_inputs(
 /// Building bodies write their own per-pixel Z in the Ground pass, which is
 /// what the post-shroud selection-bracket redraw tests against; no separate
 /// depth stamp exists any more.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn shp_visitor<'a>(
     input: &'a ShpInputs<'a>,
     ground_order: &'a NativeDisplayOrder,
+) -> impl FnMut(
+    &mut crate::app::renderer_state::UnitFrameCaches,
+    ShpDraw<'_>,
+    &crate::app::presentation::frame::ObjectRecord,
+) + 'a {
+    shp_visitor_with_smooth(input, ground_order, false)
+}
+
+pub(crate) fn shp_visitor_with_smooth<'a>(
+    input: &'a ShpInputs<'a>,
+    ground_order: &'a NativeDisplayOrder,
+    smooth_lighting: bool,
 ) -> impl FnMut(
     &mut crate::app::renderer_state::UnitFrameCaches,
     ShpDraw<'_>,
@@ -706,6 +719,7 @@ pub(crate) fn shp_visitor<'a>(
                     cells.as_ref(),
                     ground_order,
                     ground_objects,
+                    smooth_lighting,
                 );
             }
             return;
@@ -853,7 +867,7 @@ pub(crate) fn shp_visitor<'a>(
             && !is_building_down)
             .then(|| rules.zip(art_entry))
             .flatten()
-            .and_then(|(rules, art)| factory_unload_art(sim, rules, entity, art));
+            .and_then(|(rules, art)| factory_unload_art(sim, rules, entity, art, type_str));
         // A loaded `DeployingAnim=` replaces the body image and its
         // NormalZAdjust; its frame is GetCurrentFrame, at most half the
         // image's frame count (`0x0043D7A7..0x0043D7F0`).
@@ -1000,11 +1014,39 @@ pub(crate) fn shp_visitor<'a>(
         let tint = shp_body_tint(input.lighting, light_cell, entity.category(), extra_light);
         // Asked only where it is used: a building's body takes its own
         // light below, so only a voxel turret reads this one.
+        let non_additive_effect = crate::app::presentation::lighting::has_non_additive_effect_light(
+            entity,
+            sim,
+            rules,
+            disable_tint,
+            false,
+        );
+        let smooth_lift = (smooth_lighting && !non_additive_effect).then(|| {
+            if carrier.is_some() {
+                let z_leptons = carried_light_at.map_or(entity.hud.location.z, |c| c.z);
+                let drop = if entity.on_carryall {
+                    super::units::CARRIED_DROP_PIXELS as i32
+                } else {
+                    0
+                };
+                crate::util::native_x87::adjust_for_z_standard(z_leptons)
+                    + i32::from(entity.ion_blast_lift_pixels())
+                    - drop
+            } else if entity.category() == EntityCategory::Structure {
+                lift_px
+            } else {
+                placement.as_ref().map_or(
+                    lift_px + i32::from(entity.ion_blast_lift_pixels()),
+                    |p| p.lift_px,
+                )
+            }
+        });
         let selected_palette_light = || {
-            crate::app::presentation::lighting::body_palette_light(
+            crate::app::presentation::lighting::body_palette_light_with_smooth(
                 input.lighting,
                 light_cell,
                 extra_light,
+                smooth_lift,
             )
         };
         let palette_light = if entity.category() == EntityCategory::Structure {
@@ -1013,12 +1055,13 @@ pub(crate) fn shp_visitor<'a>(
                 crate::util::lepton::lepton_to_cell(x) as u16,
                 crate::util::lepton::lepton_to_cell(y) as u16,
             );
-            crate::app::presentation::lighting::building_palette_light(
+            crate::app::presentation::lighting::building_palette_light_with_smooth(
                 input.lighting,
                 (pos.rx(), pos.ry()),
                 coords_cell,
                 structure_entry,
                 gate_open_frame.is_some(),
+                smooth_lift,
             )
         } else {
             selected_palette_light()
@@ -1442,6 +1485,7 @@ pub(crate) fn shp_visitor<'a>(
                     structure_entry,
                     BibDraw {
                         entity,
+                        rules,
                         decision: draw_decision,
                         frame: current_frame.map_or(0, |frame| u16::try_from(frame).unwrap_or(0)),
                     },
@@ -2202,6 +2246,7 @@ fn factory_unload_art<'a>(
     rules: &crate::rules::ruleset::RuleSet,
     entity: &crate::app::presentation::frame::ObjectRecord,
     art: &'a crate::rules::art_data::ArtEntry,
+    type_id: &str,
 ) -> Option<FactoryUnloadArt<'a>> {
     // VERA: a Wasm module's `DoorOpen` write holds the door drawn open or
     // shut (`ext_modules::held`), whatever the mission.
@@ -2241,7 +2286,7 @@ fn factory_unload_art<'a>(
     Some(FactoryUnloadArt {
         body,
         under_door,
-        palette: building_art_palette_context(art),
+        palette: building_art_palette_context(art, Some(rules), type_id),
     })
 }
 
@@ -2327,6 +2372,7 @@ fn emit_factory_under_door(
 /// The live building's inputs to its bib draw.
 struct BibDraw<'a> {
     entity: &'a crate::app::presentation::frame::ObjectRecord,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
     decision: crate::render::draw_state::DrawDecision,
     /// GetCurrentFrame43EF90, the frame DrawBody passes at `0x0043D8D4`.
     frame: u16,
@@ -2364,7 +2410,11 @@ fn emit_building_bib(
         None => return,
     };
     let bib_key: ShpSpriteKey = ShpSpriteKey {
-        palette_context: building_art_palette_context(art_entry),
+        palette_context: building_art_palette_context(
+            art_entry,
+            draw.rules,
+            object.map_or("", |object| &object.id),
+        ),
         type_id: bib_name.to_uppercase_smolstr(),
         facing: 0,
         frame: draw.frame,
@@ -2469,12 +2519,14 @@ fn building_slot_window(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_building_anim_instances(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     admission: super::helpers::LocalTacticalView,
+    smooth_lighting: bool,
     objects: &mut PlannedObjects,
     order: &NativeDisplayOrder,
 ) {
@@ -2574,8 +2626,15 @@ pub(crate) fn build_building_anim_instances(
             sim,
             cells.as_ref(),
         );
-        let selected_palette =
-            crate::app::presentation::lighting::body_palette_light(grid, cell, extra_light);
+        let building_lift = smooth_lighting.then(|| {
+            crate::render::locomotor_visual::screen_lift_px(building, frame.high_terrain_lift())
+        });
+        let selected_palette = crate::app::presentation::lighting::body_palette_light_with_smooth(
+            grid,
+            cell,
+            extra_light,
+            building_lift,
+        );
         emit_building_anims(
             objects,
             order,
@@ -2816,12 +2875,13 @@ fn emit_building_anims(
         // armed (`lighting::building_anim_light`).
         let (anim_tint, palette_light) = if cell_drawer {
             if runtime_config.use_normal_light {
-                (tint, attached_palette.with_brightness(1000))
+                (tint, attached_palette.without_smooth().with_brightness(1000))
             } else {
                 crate::app::presentation::lighting::building_anim_light(
                     building,
                     tint,
                     attached_palette,
+                    light_grid,
                     sim,
                     rules,
                 )
@@ -2830,7 +2890,7 @@ fn emit_building_anims(
             let custom_intensity = rules.map_or(0, |rules| {
                 crate::app::presentation::lighting::custom_tint(building, sim, rules).1
             });
-            let light = crate::app::presentation::lighting::anim_palette_light(
+            let light = crate::app::presentation::lighting::anim_palette_light_with_smooth(
                 light_grid,
                 cell,
                 config,
@@ -2838,6 +2898,9 @@ fn emit_building_anims(
                 instance.remap().as_ref(),
                 1000,
                 phobos,
+                attached_palette
+                    .is_smooth()
+                    .then(|| attached_palette.smooth_lift_px()),
             );
             (
                 tint,
@@ -2976,6 +3039,7 @@ fn anim_colour_word(
 /// Unit73C5F0 remains the body owner when its image is a TerrainType. Only
 /// the source texture and Cell Convert differ: no Terrain object, placement,
 /// sorting key, or Terrain71C1B0 draw constants are introduced.
+#[allow(clippy::too_many_arguments)]
 fn emit_unit_terrain_body(
     input: &ShpInputs<'_>,
     entity: &crate::app::presentation::frame::ObjectRecord,
@@ -2987,6 +3051,7 @@ fn emit_unit_terrain_body(
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     order: &NativeDisplayOrder,
     output: &mut PlannedObjects,
+    smooth_lighting: bool,
 ) {
     use crate::render::terrain_draw::TerrainPiece;
     let draw_state = decision.state;
@@ -3017,7 +3082,33 @@ fn emit_unit_terrain_body(
     ));
     let cell = (cell.0 as u16, cell.1 as u16);
     // Techno7060CC..70610A uses Cell+34 and the common/ground light+10C.
-    let palette_light = crate::render::palette_light::PaletteLight::cell(grid, cell, false);
+    let unit_lift_px = placement.map_or_else(
+        || {
+            crate::render::locomotor_visual::screen_lift_px(
+                entity,
+                input.frame.high_terrain_lift(),
+            )
+        },
+        |p| p.lift_px,
+    );
+    let palette_light = if smooth_lighting
+        && !crate::app::presentation::lighting::has_non_additive_effect_light(
+            entity,
+            sim,
+            Some(&runtime.resources.rules),
+            false,
+            false,
+        )
+    {
+        crate::render::palette_light::PaletteLight::cell_smooth(
+            grid,
+            cell,
+            unit_lift_px,
+            crate::render::palette_light::SMOOTH_MODE_LIFT,
+        )
+    } else {
+        crate::render::palette_light::PaletteLight::cell(grid, cell, false)
+    };
     let tint = grid.terrain_object_tint_for_type(cell, false);
     let (tint, palette_light) = crate::app::presentation::lighting::techno_effect_light(
         entity,

@@ -486,6 +486,7 @@ pub(super) fn dispatch_draw_passes<S>(
             a_plane: atlases
                 .shroud_buffer()
                 .map_or(0, |shroud| shroud.generation()),
+            smooth_light: renderer.smooth_lightmap.generation(),
             tactical: [tac_x, tac_y, tac_w, tac_h],
             fogged_sources: fogged_sources(presentation, batch, &data.fogged_objects.runs),
             atlases: [
@@ -805,11 +806,7 @@ pub(super) fn dispatch_draw_passes<S>(
         if layer == 2 {
             // Tactical6D9427 admits this BuildingClass::Array sweep only
             // after Ground2, before Air3/Top4 and the late Extras sweep.
-            // Its producer projects each anchor by the wheel zoom into frame
-            // pixels: at the original's zoom it draws through the surface
-            // camera, and in a zoomed frame (`docs/en/zoom-one-pass.md`), whose
-            // world camera would scale it by the wheel zoom again, through
-            // the UI camera, which scales frame pixels by the Options zoom.
+            // The backing and glyphs share the label camera at every zoom.
             super::object_extras::draw_building_status_text(
                 encoder,
                 view,
@@ -821,11 +818,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 pool.get("building_status_text").map(|(buffer, _)| buffer),
                 Some(renderer.bit_font.atlas()),
                 &data.building_status_text.runs,
-                if renderer.batch_renderer.camera_uniform().zoom == 1.0 {
-                    renderer.batch_renderer.surface_camera_bind_group()
-                } else {
-                    renderer.batch_renderer.ui_camera_bind_group()
-                },
+                renderer.batch_renderer.surface_camera_bind_group(),
             );
         }
     }
@@ -1010,9 +1003,10 @@ pub(super) fn dispatch_draw_passes<S>(
     if crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
         .is_some_and(|rules| rules.ares())
     {
-        draw_pooled_ui_passthrough(
+        draw_pooled_passthrough(
             &mut pass,
             &renderer.batch_renderer,
+            renderer.batch_renderer.surface_camera_bind_group(),
             pool,
             Some(renderer.bit_font.atlas()),
             "bounty_text",
@@ -1047,7 +1041,14 @@ pub(super) fn dispatch_draw_passes<S>(
         (beacon_label_solid, "beacon_label_outline"),
         (Some(renderer.bit_font.atlas()), "beacon_label_text"),
     ] {
-        draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, key);
+        draw_pooled_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            renderer.batch_renderer.surface_camera_bind_group(),
+            pool,
+            texture,
+            key,
+        );
     }
     // BandBox6DA180 is between the two rally passes (native6D46BD), in
     // frame pixels through the UI camera at every zoom
@@ -1171,10 +1172,8 @@ pub(super) fn dispatch_draw_passes<S>(
         );
     }
 
-    // Every world/depth/destination operation is done. The frame's
-    // screen-fixed layers follow, drawn over the battlefield at the
-    // composition's pixels with the UI camera, which scales frame pixels by
-    // the Options zoom (`docs/en/zoom-one-pass.md`).
+    // Finish the world passes before drawing deferred health strips, the
+    // map border, and the screen controls over the battlefield.
     drop(pass);
     let frame_depth = renderer.depth_target.view();
     let health_cameras = data
@@ -1266,8 +1265,16 @@ pub(super) fn dispatch_draw_passes<S>(
             .ui_modules
             .as_ref()
             .and_then(|ui| ui.picture_texture());
+        let field_camera = renderer.batch_renderer.surface_camera_bind_group();
         for (texture, key) in [(white, "module_field_fill"), (pictures, "module_field_art")] {
-            draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, key);
+            draw_pooled_passthrough(
+                &mut pass,
+                &renderer.batch_renderer,
+                field_camera,
+                pool,
+                texture,
+                key,
+            );
         }
         // The picture files, each run from its sheet.
         draw_module_field_sheets(
@@ -1277,9 +1284,10 @@ pub(super) fn dispatch_draw_passes<S>(
             pool,
             data.module_field_sheets,
         );
-        draw_pooled_ui_passthrough(
+        draw_pooled_passthrough(
             &mut pass,
             &renderer.batch_renderer,
+            field_camera,
             pool,
             Some(renderer.bit_font.atlas()),
             "module_field_text",
@@ -1371,6 +1379,49 @@ pub(super) fn dispatch_draw_passes<S>(
     let pool: &InstanceBufferPool = &renderer.instance_pool;
     let mut pass = begin_main_load_pass(encoder, view, frame_depth);
 
+    let (target_width, target_height) = renderer.composition_size(screen);
+    // Rolling numbers stay over the battlefield effects and under the
+    // fixed controls, tooltips and surrender dialog.
+    let kratos = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .is_some_and(|rules| rules.kratos());
+    if kratos
+        && let Some([x, y, w, h]) =
+            crate::app::presentation::kratos_damage_text::damage_text_scissor(
+                [tac_x, tac_y, tac_w, tac_h],
+                target_height,
+                renderer.frame_scale(screen),
+            )
+    {
+        pass.set_scissor_rect(x, y, w, h);
+        let overlay = match_state.match_presentation.atlases().selection_overlay();
+        if let Some(overlay) = overlay {
+            for (name, buffer, count) in pool.named_buffers() {
+                if let Some(shape) = overlay.damage_text_shape(name) {
+                    renderer.batch_renderer.draw_passthrough_range_bound(
+                        &mut pass,
+                        shape.texture(),
+                        buffer,
+                        renderer.batch_renderer.surface_camera_bind_group(),
+                        0,
+                        count,
+                    );
+                }
+            }
+        }
+        draw_pooled_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            renderer.batch_renderer.surface_camera_bind_group(),
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "damage_text",
+        );
+    }
+
     // --- Screen-fixed UI: sidebar, messages, tooltips, cursor — UI camera (zoom=1.0) ---
     // Chrome owns the whole window: the sidebar column, the message list that
     // starts at the tactical origin, tooltips, and the cursor, which the native
@@ -1381,7 +1432,6 @@ pub(super) fn dispatch_draw_passes<S>(
     // before this pass (`draw_sidebar_surface`), goes to the right-hand
     // column and the bar's to the strip left of it, scaled by the Sidebar
     // size. The copies scissor themselves.
-    let (target_width, target_height) = renderer.composition_size(screen);
     // A whole-map picture is battlefield only: a subscribed viewer draws the
     // battlefield alone (`telemetry_map_view`). The sidebar is anchored to
     // window coordinates, which land in the middle of the spectator's
@@ -1622,8 +1672,8 @@ pub(super) fn dispatch_draw_passes<S>(
     }
     // VERA `PerFactoryQueues=yes`: the bottom production bar over the
     // command bar, in painter's order: fills, the plate's tab art, cameos,
-    // overlays and text, then the hover card. Screen-fixed, without the depth
-    // test, so the battlefield's depth never cuts it.
+    // overlays and text, then the hover card. Only the number tags over
+    // factories share the battlefield projection.
     {
         let presentation = &match_state.match_presentation;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
@@ -1643,6 +1693,15 @@ pub(super) fn dispatch_draw_passes<S>(
             .sidebar_cameo_atlas()
             .map(|atlas| &atlas.texture);
         let font = Some(renderer.bit_font.atlas());
+        let batch = &renderer.batch_renderer;
+        if pool.get("per_factory_tag_fill").is_some() {
+            // A close-up of a factory near the edge must not cover controls.
+            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+            let world = batch.surface_camera_bind_group();
+            draw_pooled_passthrough(&mut pass, batch, world, pool, solid, "per_factory_tag_fill");
+            draw_pooled_passthrough(&mut pass, batch, world, pool, font, "per_factory_tag_text");
+            pass.set_scissor_rect(0, 0, target_width, target_height);
+        }
         for (lane, texture) in [
             ("per_factory_fill", solid),
             ("per_factory_art", chrome.map(|atlas| &atlas.texture)),
@@ -1653,7 +1712,7 @@ pub(super) fn dispatch_draw_passes<S>(
             ("per_factory_card_cameo", cameos),
             ("per_factory_card_text", font),
         ] {
-            draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, lane);
+            draw_pooled_ui_passthrough(&mut pass, batch, pool, texture, lane);
         }
     }
     // The message rows' black boxes: native rows render through the shared
@@ -1769,46 +1828,6 @@ pub(super) fn dispatch_draw_passes<S>(
     }
     // Tournament surrender confirmation over the live battlefield.
     draw_surrender(&surrender_overlay, &mut pass, renderer, shell_art, screen);
-    let kratos = crate::app::shell_rules::active_rules(
-        rules_source,
-        shell_rules,
-        match_state.sim_runtime.rules(),
-    )
-    .is_some_and(|rules| rules.kratos());
-    let clip_height = if kratos {
-        crate::app::presentation::kratos_damage_text::damage_text_scissor_height(
-            target_height,
-            renderer.frame_scale(screen),
-        )
-    } else {
-        target_height
-    };
-    if kratos && clip_height > 0 {
-        pass.set_scissor_rect(0, 0, target_width, clip_height);
-        let overlay = match_state.match_presentation.atlases().selection_overlay();
-        if let Some(overlay) = overlay {
-            for (name, buffer, count) in pool.named_buffers() {
-                if let Some(shape) = overlay.damage_text_shape(name) {
-                    renderer.batch_renderer.draw_with_buffer_ui_passthrough(
-                        &mut pass,
-                        shape.texture(),
-                        buffer,
-                        count,
-                    );
-                }
-            }
-        }
-        draw_pooled_ui_passthrough(
-            &mut pass,
-            &renderer.batch_renderer,
-            pool,
-            Some(renderer.bit_font.atlas()),
-            "damage_text",
-        );
-    } else {
-        pass.set_scissor_rect(0, 0, target_width, target_height);
-    }
-
     // Active YR ScreenCaptureCommandClass::Execute (0x00537BC0) hides
     // WWMouse while copying the already-presented client. This frame keeps
     // every completed UI/sidebar surface and no cursor: the cursor goes over
@@ -2060,11 +2079,24 @@ fn draw_module_field_sheets<'a>(
                 pass,
                 texture,
                 buffer,
-                batch.ui_camera_bind_group(),
+                batch.surface_camera_bind_group(),
                 run.start,
                 run.len() as u32,
             );
         }
+    }
+}
+
+fn draw_pooled_passthrough<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    batch: &'a BatchRenderer,
+    camera: &'a wgpu::BindGroup,
+    pool: &'a InstanceBufferPool,
+    tex: Option<&'a BatchTexture>,
+    key: &'static str,
+) {
+    if let (Some(t), Some((buf, count))) = (tex, pool.get(key)) {
+        batch.draw_passthrough_range_bound(pass, t, buf, camera, 0, count);
     }
 }
 
@@ -2075,9 +2107,7 @@ fn draw_pooled_ui_passthrough<'a>(
     tex: Option<&'a BatchTexture>,
     key: &'static str,
 ) {
-    if let (Some(t), Some((buf, count))) = (tex, pool.get(key)) {
-        batch.draw_with_buffer_ui_passthrough(pass, t, buf, count);
-    }
+    draw_pooled_passthrough(pass, batch, batch.ui_camera_bind_group(), pool, tex, key);
 }
 
 /// Adjacent runs of equal draws preserve the sweep exactly; grouping every
@@ -2270,6 +2300,7 @@ mod tests {
         let outcome_shape = source_offset("\"outcome_shape\"");
         let outcome_text = source_offset("\"outcome_text\"");
         let chrono_capture = source_offset(".draw_tactical(");
+        let rolling_damage = source_offset("\"damage_text\"");
         let screen_fixed = source_offset("// --- Screen-fixed UI:");
         let sidebar_blit = source_offset("surface.composite(");
         let full_window_scissor =
@@ -2305,7 +2336,7 @@ mod tests {
         assert!(outcome_start < outcome_shape);
         assert!(outcome_shape < outcome_text);
         assert!(outcome_text < chrono_capture);
-        assert!(chrono_capture < screen_fixed);
+        assert!(chrono_capture < rolling_damage && rolling_damage < screen_fixed);
         // The sidebar blits scissor to the column and strip; the rest of the
         // chrome owns the whole frame.
         assert!(screen_fixed < sidebar_blit);

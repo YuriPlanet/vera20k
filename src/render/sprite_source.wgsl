@@ -107,6 +107,12 @@ fn rgba_mip_sample(uv: vec2f, source_rect: vec4f, span: f32) -> vec4f {
         }
         return vec4f(srgb_encode(lin), base.a);
     }
+    if is_fractional_zoom_in(camera.zoom) && max_lod > 0.0 && span < 1.0 - 1e-3 {
+        let scale = vec2f(1.0 / max(span, 1e-6));
+        let sharp_uv = sharp_bilinear_uv(uv * sprite_dims, scale, min_px, max_px, sprite_dims);
+        let lin = textureSampleLevel(source_house, s_sprite, sharp_uv, 0.0).rgb;
+        return vec4f(srgb_encode(lin), base.a);
+    }
     return rgba_source_color(base);
 }
 
@@ -203,18 +209,41 @@ fn source_color_at(uv: vec2f, index: u32, source_palette: u32) -> vec4f {
     return loaded_source_color(source_texel(uv), twin_texel, index, source_palette);
 }
 
+// Filtered sprite source output carrying optional separated full-bright
+// (indices 240..=254) colour and coverage weight (`emissive_weight < 0.0`
+// denotes single-index / RGBA paths without footprint emissive separation).
+struct FilteredSource {
+    color: vec4f,
+    emissive: vec3f,
+    emissive_weight: f32,
+};
+
+fn plain_filtered_source(color: vec4f) -> FilteredSource {
+    return FilteredSource(color, vec3f(0.0), -1.0);
+}
+
 // `source_color_at` with per-sprite `source_rect` for post-discard blitters
 // (`terrain_edit.wgsl`, `terrain_packed_shp.wgsl`). Uses `1 / camera.zoom` for
 // mip/filter footprint so no screen-space derivatives are needed.
-fn source_color_rect(uv: vec2f, source_rect: vec4f, index: u32, source_palette: u32) -> vec4f {
+fn source_lit_rect(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    source_palette: u32,
+    split_emissive: bool,
+) -> FilteredSource {
     if source_palette != 0u && !picture_house(source_palette) && !source_shp_hd_for(source_palette) {
         let span = 1.0 / max(camera.zoom, 1e-6);
-        return indexed_mip_sample(uv, source_rect, index, source_palette, vec2f(span, span));
+        return indexed_mip_lit(uv, source_rect, index, source_palette, vec2f(span, span), split_emissive);
     }
     if source_rgba_mip(source_palette) {
-        return rgba_mip_sample(uv, source_rect, 1.0 / max(camera.zoom, 1e-6));
+        return plain_filtered_source(rgba_mip_sample(uv, source_rect, 1.0 / max(camera.zoom, 1e-6)));
     }
-    return source_color_at(uv, index, source_palette);
+    return plain_filtered_source(source_color_at(uv, index, source_palette));
+}
+
+fn source_color_rect(uv: vec2f, source_rect: vec4f, index: u32, source_palette: u32) -> vec4f {
+    return source_lit_rect(uv, source_rect, index, source_palette, false).color;
 }
 
 // Bounded-cost variant of `source_color_rect` for windowed translucent replay
@@ -232,6 +261,83 @@ fn source_color_rect_fast(uv: vec2f, source_rect: vec4f, index: u32, source_pale
     return source_color_at(uv, index, source_palette);
 }
 
+// Sharp-bilinear linear-light filtering for palette-indexed SHP sprites at
+// fractional zoom-in (`is_fractional_zoom_in` and `span < 1.0`): keeps texel
+// interiors on the zero-cost 1-tap path and blends only covered opaque taps
+// strictly inside `source_rect`. When `split_emissive` is enabled, keeps
+// emissive (`240..=254`) and ambient-lit texels from blending across seams
+// before RGB565 lighting so glowing windows do not shift on dark/tinted maps.
+fn indexed_sharp_bilinear_lit(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    center: vec4f,
+    source_palette: u32,
+    span_xy: vec2f,
+    split_emissive: bool,
+) -> FilteredSource {
+    let dims = vec2f(textureDimensions(source_indices));
+    let rect_min = min(source_rect.xy, source_rect.xy + source_rect.zw);
+    let rect_size = abs(source_rect.zw);
+    let min_px = clamp(round(rect_min * dims), vec2f(0.0), dims - vec2f(1.0));
+    let size_px = max(round(rect_size * dims), vec2f(1.0));
+    let max_px = clamp(min_px + size_px - vec2f(1.0), min_px, dims - vec2f(1.0));
+    let p = clamp(uv * dims, min_px, max_px + vec2f(1.0));
+    let shifted = p - vec2f(0.5);
+    let base = floor(shifted);
+    let frac = shifted - base;
+    let scale = vec2f(1.0) / max(span_xy, vec2f(1e-6));
+    let t = clamp((frac - vec2f(0.5)) * scale + vec2f(0.5), vec2f(0.0), vec2f(1.0));
+
+    // Texel interior fast path: single active texel equals `center` exactly.
+    if (t.x <= 1e-4 || t.x >= 1.0 - 1e-4) && (t.y <= 1e-4 || t.y >= 1.0 - 1e-4) {
+        return plain_filtered_source(center);
+    }
+
+    let min_px_i = vec2i(min_px);
+    let max_px_i = vec2i(max_px);
+    let b = vec2i(base);
+    let row = i32(source_palette) - 1;
+    let center_emissive = index >= 240u && index <= 254u;
+
+    var lin_sum = vec3f(0.0);
+    var weight_sum = 0.0;
+
+    for (var dy = 0; dy < 2; dy++) {
+        let wy = select(1.0 - t.y, t.y, dy == 1);
+        if wy <= 1e-4 {
+            continue;
+        }
+        let py = clamp(b.y + dy, min_px_i.y, max_px_i.y);
+        for (var dx = 0; dx < 2; dx++) {
+            let wx = select(1.0 - t.x, t.x, dx == 1);
+            if wx <= 1e-4 {
+                continue;
+            }
+            let px = clamp(b.x + dx, min_px_i.x, max_px_i.x);
+            let s_idx = textureLoad(source_indices, vec2i(px, py), 0).r;
+            if s_idx == 0u {
+                continue;
+            }
+            if split_emissive && ((s_idx >= 240u && s_idx <= 254u) != center_emissive) {
+                continue;
+            }
+            let rgba = textureLoad(t_sprite, vec2i(i32(s_idx), row), 0);
+            if rgba.a < 0.01 {
+                continue;
+            }
+            let w = wx * wy;
+            lin_sum += srgb_decode_fast(rgba.rgb) * w;
+            weight_sum += w;
+        }
+    }
+
+    if weight_sum <= 0.0 {
+        return plain_filtered_source(center);
+    }
+    return plain_filtered_source(vec4f(srgb_encode(lin_sum / weight_sum), center.a));
+}
+
 // 4-tap rotated-grid linear-light filter for translucent indexed SHP replay.
 // Exact 2x2 average at 50% zoom and balanced 2/2 parity on 1-px stripes and
 // checkerboards at 25% zoom while capping work to at most 4 index/palette pairs.
@@ -245,6 +351,17 @@ fn indexed_mip_sample_4tap(
     let center = indexed_color(index, source_palette);
     if index == 0u || center.a < 0.01 {
         return center;
+    }
+    if is_fractional_zoom_in(camera.zoom) && max(span_xy.x, span_xy.y) < 1.0 - 1e-3 {
+        return indexed_sharp_bilinear_lit(
+            uv,
+            source_rect,
+            index,
+            center,
+            source_palette,
+            span_xy,
+            false,
+        ).color;
     }
     if camera.zoom >= SPRITE_ZOOM_EXACT_MIN
         || (span_xy.x <= 1.0 + 1e-4 && span_xy.y <= 1.0 + 1e-4)
@@ -294,7 +411,7 @@ fn indexed_mip_sample_4tap(
         if rgba.a < 0.01 {
             continue;
         }
-        lin_sum += srgb_decode(rgba.rgb);
+        lin_sum += srgb_decode_fast(rgba.rgb);
         weight_sum += 1.0;
     }
     if weight_sum <= 0.0 {
@@ -315,21 +432,33 @@ fn indexed_mip_sample_4tap(
 //   use exact 2D box-overlap weights for continuous filtering without
 //   transition pops; deeper zoom-outs use a 16-tap rotated orthogonal 4x4 grid
 //   to avoid axis and checkerboard parity aliasing while capping tap count.
-fn indexed_mip_sample(
+fn indexed_mip_lit(
     uv: vec2f,
     source_rect: vec4f,
     index: u32,
     source_palette: u32,
     span_xy: vec2f,
-) -> vec4f {
+    split_emissive: bool,
+) -> FilteredSource {
     let center = indexed_color(index, source_palette);
     if index == 0u || center.a < 0.01 {
-        return center;
+        return plain_filtered_source(center);
+    }
+    if is_fractional_zoom_in(camera.zoom) && max(span_xy.x, span_xy.y) < 1.0 - 1e-3 {
+        return indexed_sharp_bilinear_lit(
+            uv,
+            source_rect,
+            index,
+            center,
+            source_palette,
+            span_xy,
+            split_emissive,
+        );
     }
     if camera.zoom >= SPRITE_ZOOM_EXACT_MIN
         || (span_xy.x <= 1.0 + 1e-4 && span_xy.y <= 1.0 + 1e-4)
     {
-        return center;
+        return plain_filtered_source(center);
     }
 
     let dims = vec2f(textureDimensions(source_indices));
@@ -346,10 +475,12 @@ fn indexed_mip_sample(
     let box_max = clamp(pos + half_span, min_px, slot_max);
     let box_size = box_max - box_min;
     if box_size.x <= 1e-5 || box_size.y <= 1e-5 {
-        return center;
+        return plain_filtered_source(center);
     }
 
     let row = i32(source_palette) - 1;
+    let split = split_emissive && center.a >= 1.0;
+    let house_boost = select(1.0, deep_zoom_house_boost(camera.zoom), split_emissive);
     let min_px_i = vec2i(min_px);
     let max_px_i = vec2i(max_px);
     let base = vec2i(floor(box_min));
@@ -357,6 +488,8 @@ fn indexed_mip_sample(
     let span_texels = last - base + vec2i(1);
     var lin_sum = vec3f(0.0);
     var weight_sum = 0.0;
+    var fb_lin_sum = vec3f(0.0);
+    var fb_weight_sum = 0.0;
 
     if span_texels.x <= 3 && span_texels.y <= 3 {
         for (var dy = 0; dy < 3; dy++) {
@@ -379,9 +512,16 @@ fn indexed_mip_sample(
                 if rgba.a < 0.01 {
                     continue;
                 }
-                let w = wx * wy;
-                lin_sum += srgb_decode(rgba.rgb) * w;
-                weight_sum += w;
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let w = wx * wy * boost;
+                let lin = srgb_decode_fast(rgba.rgb) * w;
+                if split && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += w;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += w;
+                }
             }
         }
     } else if span_texels.x <= 5 && span_texels.y <= 5 {
@@ -405,9 +545,16 @@ fn indexed_mip_sample(
                 if rgba.a < 0.01 {
                     continue;
                 }
-                let w = wx * wy;
-                lin_sum += srgb_decode(rgba.rgb) * w;
-                weight_sum += w;
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let w = wx * wy * boost;
+                let lin = srgb_decode_fast(rgba.rgb) * w;
+                if split && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += w;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += w;
+                }
             }
         }
     } else {
@@ -428,16 +575,33 @@ fn indexed_mip_sample(
                 if rgba.a < 0.01 {
                     continue;
                 }
-                lin_sum += srgb_decode(rgba.rgb);
-                weight_sum += 1.0;
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let lin = srgb_decode_fast(rgba.rgb) * boost;
+                if split && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += boost;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += boost;
+                }
             }
         }
     }
 
-    if weight_sum <= 0.0 {
-        return center;
+    let total_weight = weight_sum + fb_weight_sum;
+    if total_weight <= 0.0 {
+        return plain_filtered_source(center);
     }
-    return vec4f(srgb_encode(lin_sum / weight_sum), center.a);
+    if !split || fb_weight_sum <= 0.0 {
+        let norm_enc = srgb_encode(lin_sum / max(weight_sum, 1e-6));
+        return FilteredSource(vec4f(norm_enc, center.a), vec3f(0.0), select(0.0, -1.0, !split));
+    }
+    let fb_enc = srgb_encode(fb_lin_sum / fb_weight_sum);
+    if weight_sum <= 0.0 {
+        return FilteredSource(vec4f(fb_enc, center.a), fb_enc, 1.0);
+    }
+    let norm_enc = srgb_encode(lin_sum / weight_sum);
+    return FilteredSource(vec4f(norm_enc, center.a), fb_enc, fb_weight_sum / total_weight);
 }
 
 // `source_color` with the index plane's `texel` and an HD twin's `twin_texel`.
@@ -473,13 +637,23 @@ fn rgba_source_color(color: vec4f) -> vec4f {
 // pages (`OverlayAtlas`, `BridgeAtlas`) sample their linear-light mip chain
 // below 100%; HD pages (`source_hd`, `source_shp_hd_for`) sample at
 // `twin_lod`. Derivatives are taken first in uniform control flow.
-fn sampled_source_color_rect(uv: vec2f, source_rect: vec4f, index: u32, source_palette: u32) -> vec4f {
+fn sampled_source_lit_rect(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    source_palette: u32,
+    split_emissive: bool,
+) -> FilteredSource {
     let uv_dx = dpdx(uv);
     let uv_dy = dpdy(uv);
     if source_palette != 0u && !picture_house(source_palette) {
         if source_shp_hd_for(source_palette) {
             let lod = twin_lod(textureDimensions(source_house), uv_dx, uv_dy);
-            return shp_hd_color(textureSampleLevel(source_house, s_sprite, uv, lod), index, source_palette);
+            return plain_filtered_source(shp_hd_color(
+                textureSampleLevel(source_house, s_sprite, uv, lod),
+                index,
+                source_palette,
+            ));
         }
         let dims = vec2f(textureDimensions(source_indices));
         let inv_zoom = 1.0 / max(camera.zoom, 1e-6);
@@ -495,21 +669,25 @@ fn sampled_source_color_rect(uv: vec2f, source_rect: vec4f, index: u32, source_p
             vec2f(inv_zoom, inv_zoom),
             abs(raw_span - vec2f(inv_zoom)) <= tol,
         );
-        return indexed_mip_sample(uv, source_rect, index, source_palette, span_xy);
+        return indexed_mip_lit(uv, source_rect, index, source_palette, span_xy, split_emissive);
     }
     if source_hd() {
         let lod = twin_lod(textureDimensions(t_sprite), uv_dx, uv_dy);
-        return hd_source_color(
+        return plain_filtered_source(hd_source_color(
             textureSampleLevel(t_sprite, s_sprite, uv, lod),
             textureSampleLevel(source_house, s_sprite, uv, lod),
             index,
             source_palette,
-        );
+        ));
     }
     if source_rgba_mip(source_palette) {
         let dims = vec2f(textureDimensions(t_sprite));
         let span = max(length(uv_dx * dims), length(uv_dy * dims));
-        return rgba_mip_sample(uv, source_rect, span);
+        return plain_filtered_source(rgba_mip_sample(uv, source_rect, span));
     }
-    return rgba_source_color(textureSampleLevel(t_sprite, s_sprite, uv, 0.0));
+    return plain_filtered_source(rgba_source_color(textureSampleLevel(t_sprite, s_sprite, uv, 0.0)));
+}
+
+fn sampled_source_color_rect(uv: vec2f, source_rect: vec4f, index: u32, source_palette: u32) -> vec4f {
+    return sampled_source_lit_rect(uv, source_rect, index, source_palette, false).color;
 }

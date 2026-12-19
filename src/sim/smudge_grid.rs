@@ -22,7 +22,7 @@ use std::hash::Hash;
 /// Full native6B4A50/6B4BE0/6B4FA0 comparison:
 /// tools/spatial_oracle/building_death_anims_joined_stock_smudges.json.
 #[derive(Debug, Clone, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SmudgeObject {
+pub struct SmudgeObject {
     stable_id: u64,
     native_unique_id: i32,
     type_id: u16,
@@ -32,28 +32,28 @@ pub(crate) struct SmudgeObject {
 }
 
 impl SmudgeObject {
-    pub(crate) fn stable_id(&self) -> u64 {
+    pub fn stable_id(&self) -> u64 {
         self.stable_id
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn native_unique_id(&self) -> i32 {
+    pub fn native_unique_id(&self) -> i32 {
         self.native_unique_id
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn type_id(&self) -> u16 {
+    pub fn type_id(&self) -> u16 {
         self.type_id
     }
-    pub(crate) fn location(&self) -> SimCoord {
+    pub fn location(&self) -> SimCoord {
         self.location
     }
-    pub(crate) fn object_alive(&self) -> bool {
+    pub fn object_alive(&self) -> bool {
         self.object_alive
     }
-    pub(crate) fn in_limbo(&self) -> bool {
+    pub fn in_limbo(&self) -> bool {
         self.in_limbo
     }
     // ObjectCtor5F3900's Health255 is unchanged by Smudge Mark/UnInit/dtor.
-    pub(crate) fn health(&self) -> i32 {
+    pub fn health(&self) -> i32 {
         255
     }
 }
@@ -63,19 +63,19 @@ impl SmudgeObject {
 /// one Smudge. Simulation then runs the common UnInit callbacks at once
 /// (`commit_smudge_request_inline`), or, for an anim's Middle, after the
 /// anim's turn ([`crate::sim::anim_class::AnimFollowUp::RetireSmudge`]).
-pub(crate) struct SmudgeConstruction<'a> {
-    stable_ids: &'a mut crate::sim::world::StableIdCursor,
+pub struct SmudgeConstruction<'a> {
+    stable_ids: &'a mut crate::sim::world::substrate_state::StableIdCursor,
     entities: &'a crate::sim::entity_store::EntityStore,
-    native_ids: &'a mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    native_ids: &'a mut Option<crate::sim::native_identity_state::NativeUniqueIdCursor>,
     scenario_init_priority: bool,
     constructed_id: Option<u64>,
 }
 
 impl<'a> SmudgeConstruction<'a> {
-    pub(crate) fn new(
-        stable_ids: &'a mut crate::sim::world::StableIdCursor,
+    pub fn new(
+        stable_ids: &'a mut crate::sim::world::substrate_state::StableIdCursor,
         entities: &'a crate::sim::entity_store::EntityStore,
-        native_ids: &'a mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+        native_ids: &'a mut Option<crate::sim::native_identity_state::NativeUniqueIdCursor>,
         scenario_init_priority: bool,
     ) -> Self {
         Self {
@@ -87,7 +87,7 @@ impl<'a> SmudgeConstruction<'a> {
         }
     }
 
-    pub(crate) fn constructed_id(&self) -> Option<u64> {
+    pub fn constructed_id(&self) -> Option<u64> {
         self.constructed_id
     }
 
@@ -98,7 +98,9 @@ impl<'a> SmudgeConstruction<'a> {
         );
         let stable_id = self.stable_ids.allocate(self.entities);
         let native_unique_id =
-            crate::sim::native_identity::NativeUniqueIdCursor::assign_runtime(self.native_ids);
+            crate::sim::native_identity_state::NativeUniqueIdCursor::assign_runtime(
+                self.native_ids,
+            );
         let previous = grid.objects.insert(
             stable_id,
             SmudgeObject {
@@ -171,12 +173,12 @@ impl SmudgeGrid {
         self.height
     }
 
-    pub(crate) fn objects(&self) -> impl Iterator<Item = (u64, &SmudgeObject)> {
+    pub fn objects(&self) -> impl Iterator<Item = (u64, &SmudgeObject)> {
         self.objects.iter().map(|(&id, object)| (id, object))
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn insert_object_for_test(
+    pub fn insert_object_for_test(
         &mut self,
         stable_id: u64,
         type_id: u16,
@@ -196,28 +198,28 @@ impl SmudgeGrid {
         stable_id
     }
 
-    pub(crate) fn object(&self, id: u64) -> Option<&SmudgeObject> {
+    pub fn object(&self, id: u64) -> Option<&SmudgeObject> {
         self.objects.get(&id)
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_count(&self) -> usize {
+    pub fn object_count(&self) -> usize {
         self.objects.len()
     }
 
     /// ObjectUnInit5F65F0/Conceal5F4D20 writes these only after both expiry
     /// broadcasts. The already-written cell footprint remains unchanged.
-    pub(crate) fn finish_uninit(&mut self, id: u64) {
+    pub fn finish_uninit(&mut self, id: u64) {
         let object = self.objects.get_mut(&id).expect("Smudge UnInit identity");
         object.in_limbo = true;
         object.object_alive = false;
     }
 
-    pub(crate) fn finalize_remove(&mut self, id: u64) -> Option<SmudgeObject> {
+    pub fn finalize_remove(&mut self, id: u64) -> Option<SmudgeObject> {
         self.objects.remove(&id)
     }
 
-    pub(crate) fn fold_objects(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn fold_objects(&self, hasher: &mut impl std::hash::Hasher) {
         if !self.objects.is_empty() {
             b"runtime-smudge-objects-v1".hash(hasher);
             self.objects.hash(hasher);
@@ -240,7 +242,7 @@ impl SmudgeGrid {
     }
 
     /// Whether [`Self::drain_dirty`] would return any cell.
-    pub(crate) fn has_dirty(&self) -> bool {
+    pub fn has_dirty(&self) -> bool {
         !self.dirty_cells.is_empty()
     }
 
@@ -250,7 +252,7 @@ impl SmudgeGrid {
 
     /// Raw CellClass Mark(1) writer: clear only this cell's native smudge slot
     /// and data byte, without decoding a surrounding footprint.
-    pub(crate) fn clear_cell_slot(&mut self, rx: u16, ry: u16) -> bool {
+    pub fn clear_cell_slot(&mut self, rx: u16, ry: u16) -> bool {
         let Some(index) = self.index_of(rx, ry) else {
             return false;
         };
@@ -266,7 +268,7 @@ impl SmudgeGrid {
     /// native Cell+11F / Type.Width, not from Rust's cached footprint origin.
     /// Each target clears only Cell+48; data and SmudgeClass lifetime survive.
     /// Original Execute1186E2C20 calls this in allocated578350/578290 order.
-    pub(crate) fn clear_footprint_identity_at(
+    pub fn clear_footprint_identity_at(
         &mut self,
         source: (i16, i16),
         registry: &SmudgeTypeRegistry,
@@ -577,7 +579,7 @@ impl SmudgeGrid {
     /// reduces tiberium before its crater attempt, even on placement failure;
     /// direct `BuildingClass::DestructionEffects @ 0x004415F0` and
     /// `BuildingClass::SpawnSurvivors @ 0x00442D90` callers do not.
-    pub(crate) fn try_place(
+    pub fn try_place(
         &mut self,
         kind: SmudgeKind,
         coord: SimCoord,
@@ -667,7 +669,7 @@ impl SmudgeGrid {
 ///
 /// Native execution: `tools/spatial_oracle/anim_middle.py` and
 /// `smudge_can_place.py` (`placer`, `centre_mark`).
-pub(crate) fn pick_smudge_candidate(
+pub fn pick_smudge_candidate(
     placeable: &[(u16, i32, i32)],
     width: i32,
     height: i32,
@@ -956,7 +958,7 @@ pub mod oracle_fixture {
 impl SmudgeGrid {
     /// Bring `mirror`, the presentation copy of the world's grid, up to
     /// this one (docs/en/sim-thread.md).
-    pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
+    pub fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             width,
             height,
@@ -972,7 +974,7 @@ impl SmudgeGrid {
     }
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::map::resolved_terrain::ResolvedTerrainCell;

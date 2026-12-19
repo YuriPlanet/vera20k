@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::runtime::SimRuntime;
 
 use super::helpers::{
     OverlayClassification, current_cell_radar_source, minimap_overlay_datum,
@@ -44,15 +43,6 @@ impl<'a> CurrentRadarCellAuthority<'a> {
 
     pub fn resolved_terrain(&self) -> Option<&'a ResolvedTerrainGrid> {
         self.resolved_terrain
-    }
-
-    /// Production presentation wiring after the restored simulation commits.
-    pub fn from_runtime(runtime: &'a SimRuntime) -> Self {
-        Self::new(
-            runtime.simulation.resolved_terrain(),
-            runtime.simulation.overlay_grid(),
-            Some(&runtime.resources.rules),
-        )
     }
 
     /// Current tile branch of `CellClass::GetRadarColor @ 0x0047C060`.

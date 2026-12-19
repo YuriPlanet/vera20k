@@ -83,10 +83,11 @@ pub struct TerrainInputs {
     /// The generation of each of [`TERRAIN_STREAMS`].
     pub streams: [u64; 4],
     pub camera: CameraUniform,
-    /// Group 0 of the world pipelines, and the generation of the A plane it
-    /// samples.
+    /// Group 0 of the world pipelines, and the generation of the A plane and
+    /// smooth lightmap it samples.
     pub camera_group: wgpu::BindGroup,
     pub a_plane: u64,
+    pub smooth_light: u64,
     pub tactical: [u32; 4],
     /// The z-shape and atlas pages the remembered buildings' runs draw
     /// through.
@@ -365,6 +366,7 @@ struct KeptGround {
     depth_binding: wgpu::BindGroup,
     camera: CameraUniform,
     camera_group: wgpu::BindGroup,
+    smooth_light: u64,
     tactical: [u32; 4],
     atlases: [Option<wgpu::BindGroup>; 4],
     twin_art: [u64; 2],
@@ -377,6 +379,7 @@ impl KeptGround {
     fn record(&mut self, inputs: &TerrainInputs, ground: GroundFrame<'_>) {
         self.camera = inputs.camera;
         self.camera_group.clone_from(&inputs.camera_group);
+        self.smooth_light = inputs.smooth_light;
         self.tactical = inputs.tactical;
         self.atlases.clone_from(&inputs.atlases);
         self.twin_art = inputs.twin_art;
@@ -397,6 +400,7 @@ impl KeptGround {
     /// copy still shows is what it was.
     fn shift_for(&self, inputs: &TerrainInputs, ground: GroundFrame<'_>) -> Option<GroundShift> {
         if inputs.camera_group != self.camera_group
+            || inputs.smooth_light != self.smooth_light
             || inputs.tactical != self.tactical
             || inputs.atlases != self.atlases
             || inputs.twin_art != self.twin_art
@@ -544,6 +548,7 @@ impl TerrainPicture {
                     tactical: inputs.tactical,
                     atlases: inputs.atlases.clone(),
                     twin_art: inputs.twin_art,
+                    smooth_light: inputs.smooth_light,
                     terrain: Vec::new(),
                     smudge: Vec::new(),
                     a_plane: None,
@@ -854,6 +859,7 @@ mod tests {
             },
             camera_group: group.clone(),
             a_plane: 0,
+            smooth_light: 0,
             tactical: [0, 0, SIDE, SIDE],
             fogged_sources: Vec::new(),
             atlases: [None, None, None, None],
@@ -1055,6 +1061,7 @@ mod tests {
             camera: CameraUniform::zeroed(),
             camera_group: group.clone(),
             a_plane: 0,
+            smooth_light: 0,
             tactical: [0, 0, 4, 4],
             fogged_sources: Vec::new(),
             atlases: [None, None, None, None],

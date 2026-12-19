@@ -462,6 +462,21 @@ pub fn render_game<S>(
     if let Some(sprites) = atlases.sprite_atlas_slot_mut().as_mut() {
         sprites.stream_pictures(device, state.renderer.gpu.queue(), batch, world_camera.zoom);
     }
+    // Every battlefield, including a captured frame, uses the same lighting.
+    // Prepare it before the instance builders choose their palette inputs.
+    {
+        let lighting = state.match_state.match_presentation.effects().lighting();
+        state.renderer.smooth_lightmap.sync(
+            state.renderer.gpu.device(),
+            state.renderer.gpu.queue(),
+            lighting.lightmap_dimensions(),
+            lighting.scenario_rgb_f32(),
+            lighting.scheme_rgb_f32(),
+            lighting.smooth_override_active(),
+            lighting.source_revision(),
+            || lighting.active_point_lights(),
+        );
+    }
     let mut world = build_instances::build_world_instances(
         state.platform,
         state.config,
@@ -486,8 +501,18 @@ pub fn render_game<S>(
         .unit_frame
         .zshape_skips()
         .upload(&state.renderer.batch_renderer, state.renderer.gpu.queue());
+    let tile_pips = state
+        .match_state
+        .match_presentation
+        .atlases()
+        .selection_overlay()
+        .and_then(|overlay| overlay.pips())
+        .is_some_and(|pips| pips.is_native_sheet());
     for layer in &mut world.object_layers {
-        object_extras::defer_health_to_frame(layer, world_camera.camera_pos, z);
+        object_extras::defer_health_to_frame(layer, world_camera, z);
+        if tile_pips {
+            object_extras::tile_health_pips(layer);
+        }
         object_extras::prepare_status_batches(
             layer,
             world_camera,
@@ -586,6 +611,14 @@ pub fn render_game<S>(
         .renderer
         .batch_renderer
         .bind_shroud(state.renderer.gpu.device(), shroud);
+    state.renderer.batch_renderer.bind_smooth_lightmap(
+        state.renderer.gpu.device(),
+        Some(&state.renderer.smooth_lightmap),
+    );
+    state
+        .renderer
+        .terrain_draw_renderer
+        .set_smooth_lighting(state.renderer.smooth_lightmap.is_enabled());
     state
         .renderer
         .terrain_draw_renderer
@@ -1838,7 +1871,7 @@ fn upload_to_gpu(
             }
         };
 
-    // BeaconClass::Draw's label boxes (`beacon_labels`), in frame pixels.
+    // Beacon label boxes share the map label camera with their glyphs.
     let rules = crate::app::shell_rules::active_rules(
         rules_source,
         state.shell_rules,
@@ -2079,6 +2112,8 @@ fn upload_to_gpu(
     pool.upload_following("per_factory_cameo", &bar.cameo, ui_camera);
     pool.upload_following("per_factory_over", &bar.over, ui_camera);
     pool.upload_following("per_factory_text", &bar.text, ui_camera);
+    pool.upload("per_factory_tag_fill", &bar.tag_fill);
+    pool.upload("per_factory_tag_text", &bar.tag_text);
     pool.upload_following("per_factory_card_fill", &bar.card_fill, ui_camera);
     pool.upload_following("per_factory_card_cameo", &bar.card_cameo, ui_camera);
     pool.upload_following("per_factory_card_text", &bar.card_text, ui_camera);

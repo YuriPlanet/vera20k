@@ -13,6 +13,7 @@ use crate::sim::components::DriveCoord;
 use crate::util::fixed_math::SimFixed;
 #[cfg(test)]
 use crate::util::native_x87::NativeF64Bits;
+pub use vera20k_sim_world::sim::movement::air_movement_state::object_flight_predicate;
 
 pub use vera20k_sim_world::sim::movement::state::{
     FlySlowFacts, FlySpeedFacts, MIN_CREEP_SPEED, current_fly_speed, fly_may_slow,
@@ -340,15 +341,6 @@ pub(crate) fn flight_predicate_with(
         return moving == high;
     }
     object_flight_predicate(status.cell_marked(), height, high)
-}
-
-/// Shared Object virtual+50/+54 (5F6B60/5F6B90), after class overrides.
-/// Callers with a read-only terrain snapshot can supply its height without
-/// stamping the simulation's shared fallback Cell (presentation does this).
-pub fn object_flight_predicate(marked: bool, height: impl FnOnce() -> i32, high: bool) -> bool {
-    // The original short-circuits before GetHeight; a map query can stamp the
-    // shared fallback cell even when its numeric result would be discarded.
-    marked && (height() >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32) == high
 }
 
 fn missile_flight_override(

@@ -260,6 +260,7 @@ pub(super) fn build_world_instances(
     cursor: &crate::app::input::cursor::CursorTargets,
 ) -> WorldInstances {
     let hover = cursor.hover;
+    let smooth_lighting = renderer.smooth_lightmap.is_enabled();
     let terrain_started = Instant::now();
     // The draw before hands its tile list back (`render_game`).
     let terrain_buffer = match_state
@@ -269,9 +270,11 @@ pub(super) fn build_world_instances(
     // Terrain tiles use the selected TMP owner exactly. A sparse/null cell in
     // a positive suffix remains absent instead of borrowing pristine UVs.
     let uv_fn_closure;
-    let uv_fn: Option<&dyn Fn(u16, u8, u8) -> Option<TilePlacement>> = if let Some(atlas) =
-        match_state.match_presentation.atlases().tile_atlas()
-    {
+    let z_data_fn_closure;
+    let (uv_fn, has_z_data_fn): (
+        Option<&dyn Fn(u16, u8, u8) -> Option<TilePlacement>>,
+        Option<&dyn Fn(u16, u8, u8) -> bool>,
+    ) = if let Some(atlas) = match_state.match_presentation.atlases().tile_atlas() {
         uv_fn_closure = |tile_id: u16, sub_tile: u8, variant: u8| -> Option<TilePlacement> {
             let uv =
                 lookup_exact_terrain_variant(tile_id, sub_tile, variant, |key| atlas.get_uv(key))?;
@@ -282,15 +285,19 @@ pub(super) fn build_world_instances(
                 draw_offset: uv.draw_offset,
             })
         };
-        Some(&uv_fn_closure)
+        z_data_fn_closure = |tile_id: u16, sub_tile: u8, variant: u8| -> bool {
+            lookup_exact_terrain_variant(tile_id, sub_tile, variant, |key| atlas.get_uv(key))
+                .is_some_and(|uv| uv.has_z_data)
+        };
+        (Some(&uv_fn_closure), Some(&z_data_fn_closure))
     } else {
-        None
+        (None, None)
     };
     let terrain = if let Some(grid) = match_state.match_presentation.map_view().terrain_draw_grid() {
         // Terrain draws regardless of shroud — the native tile walk has no
         // explored gate (`CellOverlay_TileDraw @ 0x00480350`); the flat shroud
         // curtain blacks out unexplored ground in the multiply pass.
-        crate::render::terrain_instances::build_visible_instances(
+        crate::render::terrain_instances::build_visible_instances_with_smooth(
             grid,
             Some(match_state.match_presentation.effects().lighting().grid()),
             match_state.input.camera_x(),
@@ -303,6 +310,8 @@ pub(super) fn build_world_instances(
                 .presentation()
                 .and_then(|rt| rt.view().resolved_terrain()),
             terrain_buffer,
+            smooth_lighting,
+            has_z_data_fn,
         )
     } else {
         Default::default()
@@ -346,13 +355,20 @@ pub(super) fn build_world_instances(
         crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
         sw,
         sh,
+        smooth_lighting,
         &mut bodies,
         &mut planned_objects,
         display_order,
     );
     // High-bridge bodies read live CellClass bridge fields post-tick (NOT
     // OverlayGrid), then join the ordinary bodies in one native sweep.
-    instances::bridges::build_bridge_body_instances(match_state.as_view(), sw, sh, &mut bodies);
+    instances::bridges::build_bridge_body_instances(
+        match_state.as_view(),
+        sw,
+        sh,
+        smooth_lighting,
+        &mut bodies,
+    );
     let mut cell_bodies: Vec<SpriteInstance> = match_state
         .match_presentation
         .huds_mut()
@@ -382,6 +398,7 @@ pub(super) fn build_world_instances(
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         sw,
         sh,
+        smooth_lighting,
     );
     let smudge_cuts = smudges.cuts(&terrain.walk);
     let smudge = smudges.instances;
@@ -441,9 +458,9 @@ pub(super) fn build_world_instances(
             settings,
             display_order,
         );
-        let mut shp = shp_inputs
-            .as_ref()
-            .map(|input| instances::shp_visitor(input, display_order));
+        let mut shp = shp_inputs.as_ref().map(|input| {
+            instances::shp_visitor_with_smooth(input, display_order, smooth_lighting)
+        });
         let mut bullets = instances::projectile_visitor(
             platform,
             config,
@@ -599,6 +616,7 @@ pub(super) fn build_world_instances(
                 match_state.sim_runtime.rules(),
             ),
             input.tactical_admission(),
+            smooth_lighting,
             &mut prepared_building_anims,
             display_order,
         );
@@ -612,12 +630,13 @@ pub(super) fn build_world_instances(
             &planned_objects,
             &mut prepared_building_anims,
         );
-        particle_draws = instances::build_display_effect_instances_with_stats(
+        particle_draws = instances::build_display_effect_instances_with_smooth(
             input,
             &mut planned_objects,
             display_order,
             prepared_building_anims,
             stats,
+            smooth_lighting,
         );
     }
 
@@ -762,7 +781,6 @@ pub(super) fn build_world_instances(
                     crate::app::presentation::ui_overlays::StatusViewport {
                         camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                         size: [sw, sh],
-                        zoom: match_state.input.zoom_level(),
                         ignore_visibility: match_state.sandbox_full_visibility(),
                     },
                     settings.health_bars(),
@@ -883,7 +901,6 @@ pub(super) fn build_world_instances(
                             crate::app::presentation::ui_overlays::StatusViewport {
                                 camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                                 size: [sw, sh],
-                                zoom: match_state.input.zoom_level(),
                                 ignore_visibility: match_state.sandbox_full_visibility(),
                             },
                             true,
@@ -921,7 +938,6 @@ pub(super) fn build_world_instances(
                         crate::app::presentation::ui_overlays::StatusViewport {
                             camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                             size: [sw, sh],
-                            zoom: match_state.input.zoom_level(),
                             ignore_visibility: match_state.sandbox_full_visibility(),
                         },
                     )
@@ -1160,7 +1176,6 @@ pub(super) fn build_world_instances(
                 viewport: crate::app::presentation::ui_overlays::StatusViewport {
                     camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                     size: [sw, sh],
-                    zoom: match_state.input.zoom_level(),
                     ignore_visibility: match_state.sandbox_full_visibility(),
                 },
             };
@@ -1265,6 +1280,7 @@ fn build_smudge_instances(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     sw: f32,
     sh: f32,
+    smooth_lighting: bool,
 ) -> crate::render::smudge::VisibleSmudges {
     let (sim, rules) = match (
         match_state
@@ -1311,7 +1327,7 @@ fn build_smudge_instances(
                 })
             })
     };
-    crate::render::smudge::build_visible_instances(
+    crate::render::smudge::build_visible_instances_with_smooth(
         grid,
         &rules.smudge_types,
         resolved_terrain,
@@ -1322,6 +1338,7 @@ fn build_smudge_instances(
         match_state.input.camera_y(),
         sw,
         sh,
+        smooth_lighting,
     )
 }
 

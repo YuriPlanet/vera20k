@@ -55,6 +55,29 @@ fn lan_desync_pair_writes_real_prefixes_without_online_credentials() {
 }
 
 #[test]
+fn random_map_tabs_keep_their_identity_in_wide_captures() {
+    let mut values = valid_args(&new_output_path("random-map-tabs"));
+    for (i, n) in [(3, "1600"), (5, "900"), (7, "800"), (9, "450")] {
+        values[i] = n.into();
+    }
+    values.push("--wide-main-menu".into());
+    for tab in 0..RandomMapSetupLayout::TABS.len() {
+        let name = format!("skirmish-0x105-tab-{tab}");
+        values[1] = name.clone().into();
+        let AppLaunchMode::ShellCapture(request) = parse_launch_args(values.clone()).unwrap()
+        else {
+            panic!("expected a capture");
+        };
+        assert_eq!(
+            request.checkpoint(),
+            ShellCaptureCheckpoint::Skirmish0x105Tab(tab)
+        );
+        assert_eq!(request.checkpoint().as_str(), name);
+    }
+    assert!(ShellCaptureCheckpoint::parse("skirmish-0x105-tab-6").is_err());
+}
+
+#[test]
 fn skirmish_in_game_menu_checkpoints_round_trip_with_the_game_budget() {
     for (name, target) in SKIRMISH_IN_GAME_MENU_CHECKPOINTS {
         let checkpoint = ShellCaptureCheckpoint::parse(name).expect("in-game menu checkpoint");

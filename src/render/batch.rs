@@ -968,9 +968,8 @@ pub struct BatchRenderer {
     /// depth write OFF. Overlays draw unconditionally over terrain because
     /// tiles without Z-data skip Z-testing entirely.
     overlay_passthrough_pipeline: wgpu::RenderPipeline,
-    /// The same direct store with quads on the frame's own pixel lattice
-    /// (`vs_frame`), for the frame health strips a zoomed frame draws after
-    /// its world (`object_extras::defer_health_to_frame`).
+    /// Deferred health strips. Preserve fractional geometry and filter
+    /// the original artwork between whole pixel scales.
     frame_passthrough_pipeline: wgpu::RenderPipeline,
     /// The same direct store through VERA's smooth client (`fs_shell_smooth`).
     smooth_chrome_pipeline: wgpu::RenderPipeline,
@@ -1050,13 +1049,18 @@ pub struct BatchRenderer {
     surface_camera_bind_group: wgpu::BindGroup,
     /// Derived bind-group cache key. The ShroudBuffer view changes on resize
     /// or replacement; camera movement updates its existing source uniform.
-    bound_shroud_view: Option<wgpu::TextureView>,
+    bound_shroud: Option<(wgpu::TextureView, wgpu::Buffer)>,
+    /// Derived bind-group cache for the smooth sub-cell lepton lightmap.
+    bound_smooth_light: Option<(wgpu::TextureView, wgpu::Sampler, wgpu::Buffer, u64)>,
     /// UI camera uniform buffer — always zoom=1.0 for screen-fixed elements.
     ui_camera_buffer: wgpu::Buffer,
     /// UI camera bind group — always zoom=1.0.
     ui_camera_bind_group: wgpu::BindGroup,
     /// Neutral A, for the camera groups that sample no shroud.
     neutral_a: (wgpu::TextureView, wgpu::Buffer),
+    /// Neutral 1×1 smooth lightmap (`enabled = 0.0`) for UI/surface cameras and
+    /// classic lighting mode.
+    neutral_smooth_light: crate::render::smooth_lightmap::NeutralSmoothLight,
     /// The colour format every pipeline here draws into.
     surface_format: wgpu::TextureFormat,
 }
@@ -1107,6 +1111,32 @@ impl BatchRenderer {
                     },
                     wgpu::BindGroupLayoutEntry {
                         binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Uniform,
@@ -1243,12 +1273,17 @@ impl BatchRenderer {
 
         let (neutral_a, neutral_a_uniform) =
             crate::render::shroud_buffer::neutral_gpu_source(device, queue);
+        let neutral_smooth_light =
+            crate::render::smooth_lightmap::neutral_gpu_source(device, queue);
         let surface_camera_bind_group = camera_group(
             device,
             &camera_bind_group_layout,
             &camera_buffer,
             &neutral_a,
             &neutral_a_uniform,
+            &neutral_smooth_light.view,
+            &neutral_smooth_light.sampler,
+            &neutral_smooth_light.uniform,
         );
         let camera_bind_group = surface_camera_bind_group.clone();
 
@@ -1268,6 +1303,9 @@ impl BatchRenderer {
             &ui_camera_buffer,
             &neutral_a,
             &neutral_a_uniform,
+            &neutral_smooth_light.view,
+            &neutral_smooth_light.sampler,
+            &neutral_smooth_light.uniform,
         );
 
         // Instance buffer vertex layout: SPRITE_INSTANCE_ATTRIBUTES, one
@@ -1373,7 +1411,7 @@ impl BatchRenderer {
         let overlay_passthrough_pipeline =
             passthrough("Batch Pipeline (Overlay Passthrough)", "vs_main", "fs_main");
         let frame_passthrough_pipeline =
-            passthrough("Batch Pipeline (Frame Passthrough)", "vs_frame", "fs_main");
+            passthrough("Batch Pipeline (Frame Passthrough)", "vs_frame", "fs_frame");
         let smooth_chrome_pipeline = passthrough(
             "Batch Pipeline (Smooth Chrome)",
             "vs_main",
@@ -1972,10 +2010,12 @@ impl BatchRenderer {
             }),
             camera_bind_group,
             surface_camera_bind_group,
-            bound_shroud_view: None,
+            bound_shroud: None,
+            bound_smooth_light: None,
             ui_camera_buffer,
             ui_camera_bind_group,
             neutral_a: (neutral_a, neutral_a_uniform),
+            neutral_smooth_light,
             surface_format,
         }
     }
@@ -2657,21 +2697,61 @@ impl BatchRenderer {
         source: Option<&crate::render::shroud_buffer::ShroudBuffer>,
     ) {
         let source = source.map(|source| source.gpu_source());
-        if self.bound_shroud_view.as_ref() == source.map(|(view, _)| view) {
+        if self.bound_shroud.as_ref().map(|(v, _)| v) == source.map(|(view, _)| view) {
             return;
         }
-        self.camera_bind_group = if let Some((view, uniform)) = source {
-            camera_group(
-                device,
-                &self.camera_bind_group_layout,
-                &self.camera_buffer,
-                view,
-                uniform,
-            )
-        } else {
-            self.surface_camera_bind_group.clone()
-        };
-        self.bound_shroud_view = source.map(|(view, _)| view.clone());
+        self.bound_shroud = source.map(|(view, uniform)| (view.clone(), uniform.clone()));
+        self.rebuild_camera_bind_group(device);
+    }
+
+    /// Select the smooth sub-cell lepton lightmap on the world camera bind
+    /// group, independently of shroud binding so full-visibility/sandbox views
+    /// still sample live smooth lighting.
+    pub fn bind_smooth_lightmap(
+        &mut self,
+        device: &wgpu::Device,
+        source: Option<&crate::render::smooth_lightmap::SmoothLightmap>,
+    ) {
+        let next_id = source
+            .filter(|lm| lm.is_enabled())
+            .map(|lm| lm.view_id());
+        if self.bound_smooth_light.as_ref().map(|(_, _, _, id)| *id) == next_id {
+            return;
+        }
+        self.bound_smooth_light = source.filter(|lm| lm.is_enabled()).map(|lm| {
+            let (view, sampler, uniform, id) = lm.gpu_source();
+            (view.clone(), sampler.clone(), uniform.clone(), id)
+        });
+        self.rebuild_camera_bind_group(device);
+    }
+
+    fn rebuild_camera_bind_group(&mut self, device: &wgpu::Device) {
+        if self.bound_shroud.is_none() && self.bound_smooth_light.is_none() {
+            self.camera_bind_group = self.surface_camera_bind_group.clone();
+            return;
+        }
+        let (a_view, a_uniform) = self
+            .bound_shroud
+            .as_ref()
+            .map_or((&self.neutral_a.0, &self.neutral_a.1), |(v, u)| (v, u));
+        let (lm_view, lm_sampler, lm_uniform) = self.bound_smooth_light.as_ref().map_or(
+            (
+                &self.neutral_smooth_light.view,
+                &self.neutral_smooth_light.sampler,
+                &self.neutral_smooth_light.uniform,
+            ),
+            |(v, s, u, _)| (v, s, u),
+        );
+        self.camera_bind_group = camera_group(
+            device,
+            &self.camera_bind_group_layout,
+            &self.camera_buffer,
+            a_view,
+            a_uniform,
+            lm_view,
+            lm_sampler,
+            lm_uniform,
+        );
     }
 
     /// Update the camera uniform with current viewport size and scroll position.
@@ -2830,13 +2910,16 @@ impl BatchRenderer {
             &buffer,
             &self.neutral_a.0,
             &self.neutral_a.1,
+            &self.neutral_smooth_light.view,
+            &self.neutral_smooth_light.sampler,
+            &self.neutral_smooth_light.uniform,
         );
         (buffer, group)
     }
 
     /// A world projection at `zoom` (the world camera's) for the zoomed
-    /// frame's health strips (`docs/en/zoom-one-pass.md`), already placed on the
-    /// frame's pixel lattice; they draw through `vs_frame`, unsnapped.
+    /// frame's health strips (`docs/en/zoom-one-pass.md`). Their common
+    /// origin is already aligned, so `vs_frame` preserves local offsets.
     /// Separate bindings keep E00's live A lookup and 600's neutral A; queue
     /// writes must not change the camera used by already encoded passes. Bind
     /// groups retain their uniform buffer.
@@ -2862,6 +2945,9 @@ impl BatchRenderer {
             &buffer,
             &self.neutral_a.0,
             &self.neutral_a.1,
+            &self.neutral_smooth_light.view,
+            &self.neutral_smooth_light.sampler,
+            &self.neutral_smooth_light.uniform,
         );
         let world = if let Some(shroud) = shroud {
             let (view, source) = shroud.gpu_source();
@@ -2871,6 +2957,9 @@ impl BatchRenderer {
                 &buffer,
                 view,
                 source,
+                &self.neutral_smooth_light.view,
+                &self.neutral_smooth_light.sampler,
+                &self.neutral_smooth_light.uniform,
             )
         } else {
             neutral.clone()
@@ -3925,15 +4014,19 @@ fn stroke_pipeline(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn camera_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     camera: &wgpu::Buffer,
     a: &wgpu::TextureView,
     source: &wgpu::Buffer,
+    smooth_lightmap: &wgpu::TextureView,
+    smooth_sampler: &wgpu::Sampler,
+    smooth_params: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Camera and tactical A source"),
+        label: Some("Camera, tactical A, and smooth lightmap"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
@@ -3947,6 +4040,18 @@ fn camera_group(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: source.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(smooth_lightmap),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(smooth_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: smooth_params.as_entire_binding(),
             },
         ],
     })

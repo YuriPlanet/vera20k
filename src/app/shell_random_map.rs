@@ -1629,10 +1629,10 @@ pub fn handle_random_map_setup_mouse_up(
         Control::Randomize0x621 => {
             modal.randomize_options(&settings, &mut main, &description);
         }
-        Control::AdvancedToggle => {
-            modal.toggle_advanced();
+        Control::Tab(tab) => {
+            modal.select_tab(tab);
         }
-        Control::Advanced(_) | Control::AdvancedScrollbar => {}
+        Control::Advanced(_) => {}
         Control::ExportMap => export_requested = modal.is_enabled(Control::ExportMap),
         Control::FairStartsToggle => modal.toggle_fair_starts(),
         Control::PresetCycle => modal.cycle_preset(),

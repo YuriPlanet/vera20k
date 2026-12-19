@@ -624,6 +624,7 @@ impl VehicleGeometry {
 /// body reads both at `drawn`, where it is drawn
 /// ([`VehicleGeometry::drawn_point`]), and a carried one where its Carryall
 /// is drawn; an unsmoothed one at `own_cell`, the cell it stands in.
+#[cfg(any(test, feature = "test-support"))]
 fn voxel_body_light(
     grid: &lighting::CellLightGrid,
     entity: &ObjectRecord,
@@ -633,12 +634,31 @@ fn voxel_body_light(
     sim: &crate::sim::world::Simulation,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
+    voxel_body_light_with_smooth(grid, entity, own_cell, drawn, rules, sim, cells, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn voxel_body_light_with_smooth(
+    grid: &lighting::CellLightGrid,
+    entity: &ObjectRecord,
+    own_cell: (u16, u16),
+    drawn: Option<crate::sim::components::DriveCoord>,
+    rules: &crate::rules::ruleset::RuleSet,
+    sim: &crate::sim::world::Simulation,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    smooth_lift_px: Option<i32>,
+) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
     let cell = crate::app::presentation::lighting::body_light_cell(own_cell, drawn);
     let extra_light =
         crate::app::presentation::lighting::body_extra_light_at(entity, drawn, rules, sim, cells);
     (
         vxl_body_tint(grid, cell, entity.category(), extra_light),
-        crate::app::presentation::lighting::body_palette_light(grid, cell, extra_light),
+        crate::app::presentation::lighting::body_palette_light_with_smooth(
+            grid,
+            cell,
+            extra_light,
+            smooth_lift_px,
+        ),
     )
 }
 
@@ -748,6 +768,7 @@ pub(crate) fn unit_visitor<'a>(
     let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
     let ignore_visibility = match_state.sandbox_full_visibility();
+    let smooth_lighting = renderer.smooth_lightmap.is_enabled();
     let art_reg: Option<&crate::rules::art_data::ArtRegistry> = rules.map(|rules| rules.art());
     // VERA-only, experimental (docs/en/picture-model-art.md): the rules when a
     // type declares a model, else None and no draw looks for one.
@@ -998,7 +1019,28 @@ pub(crate) fn unit_visitor<'a>(
                 // where its Carryall is drawn.
                 let light_at =
                     carried.map_or_else(|| geometry.drawn_point(), |carried| carried.light_at);
-                let (tint, palette_light) = voxel_body_light(
+                let non_additive_effect =
+                    crate::app::presentation::lighting::has_non_additive_effect_light(
+                        entity, sim, rules, false, true,
+                    );
+                let smooth_lift = (smooth_lighting && !non_additive_effect).then(|| {
+                    let z_leptons = light_at.map_or(geometry.xyz[2], |c| c.z);
+                    let drop = if carried.is_some() && entity.on_carryall {
+                        CARRIED_DROP_PIXELS as i32
+                    } else {
+                        0
+                    };
+                    let ion_lift = if carried.is_some() {
+                        i32::from(entity.ion_blast_lift_pixels())
+                    } else {
+                        0
+                    };
+                    crate::util::native_x87::adjust_for_z_standard(z_leptons)
+                        + render_pose.visual_lift.round() as i32
+                        + ion_lift
+                        - drop
+                });
+                let (tint, palette_light) = voxel_body_light_with_smooth(
                     match_state.match_presentation.effects().lighting().grid(),
                     entity,
                     (pos.rx(), pos.ry()),
@@ -1006,6 +1048,7 @@ pub(crate) fn unit_visitor<'a>(
                     &runtime.resources.rules,
                     sim,
                     cells.as_ref(),
+                    smooth_lift,
                 );
                 // UnitClass::DrawVoxelBody's curtain arm (`0x0073BF9C..0x0073BFB8`):
                 // the intensity of the hull, turret and barrel composite, whose blit
@@ -1189,7 +1232,7 @@ pub(crate) fn unit_visitor<'a>(
                         },
                         pos.z(),
                         tint,
-                        palette_light.brightness(),
+                        palette_light,
                         geometry.depth_xyz,
                     )
                 {

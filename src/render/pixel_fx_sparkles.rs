@@ -404,6 +404,7 @@ impl PixelFxCells {
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+    use crate::sim_runtime::vision_fixtures::FogStateFixtures;
 
     #[test]
     fn the_walk_reaches_every_cell_centred_in_a_view_away_from_the_map_corner() {

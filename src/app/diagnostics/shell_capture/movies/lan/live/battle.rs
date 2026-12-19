@@ -4423,6 +4423,7 @@ mod identity_tests {
     use super::*;
     use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
     use crate::sim::house_state::HouseState;
+    use crate::sim::vision_fixtures::FogStateFixtures;
 
     #[test]
     fn latency_waypoints_stay_anchored_and_do_not_wrap_at_map_edges() {

@@ -299,12 +299,15 @@ pub fn prepare_sprite_atlas(
                 }
             }
             // BibShape: ground-level pad SHP (e.g., refinery dock GAREFNBB).
-            // Use bib name directly as atlas key so render can look it up.
+            // The bib supplies the pixels. The building owns their palette.
+            let Some(bib) = &entry.bib_shape else {
+                continue;
+            };
+            let palette_context = building_art_palette_context(entry, rules, type_id);
             // VERA-only, experimental (docs/en/picture-model-art.md): a bib named
             // beside a declared Picture= counts its picture's frames; its SHP
             // is never opened.
-            if let Some(ref bib) = entry.bib_shape
-                && let Some(routes) = picture_routes.as_mut()
+            if let Some(routes) = picture_routes.as_mut()
                 && let Some(source) = routes.bibs.get(&bib.to_ascii_uppercase()).cloned()
             {
                 let name = bib.to_ascii_uppercase();
@@ -316,7 +319,7 @@ pub fn prepare_sprite_atlas(
                     object_shp_frame_counts.insert(name.clone(), count);
                     for frame in 0..count {
                         needed.insert(ShpSpriteKey {
-                            palette_context: building_art_palette_context(entry),
+                            palette_context,
                             type_id: name.as_str().into(),
                             facing: 0,
                             frame,
@@ -324,7 +327,7 @@ pub fn prepare_sprite_atlas(
                         });
                     }
                 }
-            } else if let Some(ref bib) = entry.bib_shape {
+            } else {
                 let name = bib.to_ascii_uppercase();
                 let source = object_sources
                     .entry((ShpImageKind::Object, name.clone()))
@@ -351,7 +354,7 @@ pub fn prepare_sprite_atlas(
                     object_shp_frame_counts.insert(name.clone(), count);
                     for frame in 0..count {
                         needed.insert(ShpSpriteKey {
-                            palette_context: building_art_palette_context(entry),
+                            palette_context,
                             type_id: name.as_str().into(),
                             facing: 0,
                             frame,
@@ -488,9 +491,6 @@ pub fn prepare_sprite_atlas(
     // 0x0043D290` draws it through the building's own DrawSHP, like the bib.
     if let Some(art_reg) = art {
         for (type_id, color) in &new_objects {
-            if type_id.contains('_') {
-                continue;
-            }
             let rules_image: String = rules
                 .and_then(|r| r.object(type_id))
                 .map(|o| o.image.clone())
@@ -498,11 +498,7 @@ pub fn prepare_sprite_atlas(
             let Some(entry) = art_reg.resolve_metadata_entry(type_id, &rules_image) else {
                 continue;
             };
-            let palette_context = if entry.terrain_palette {
-                ShpPaletteContext::Cell
-            } else {
-                ShpPaletteContext::SelectedScheme
-            };
+            let palette_context = building_art_palette_context(entry, rules, type_id);
             for name in entry.factory_door.names() {
                 let upper = name.to_ascii_uppercase();
                 // VERA-only, experimental (docs/en/picture-model-art.md): a door
@@ -972,12 +968,18 @@ pub fn prepare_sprite_atlas(
             }
         }
     }
-    // DestroyAnim outlives its source. Its own retained group, rather than
-    // any currently visible building or singleton, supplies the palette key.
+    // A building part can be registered independently of its body. Destroy
+    // animations can even outlive it and carry their own frozen group.
+    let explicit_palette = |context| match context {
+        ShpPaletteContext::ExtraScheme(palette) => Some(interner?.resolve(palette)),
+        ShpPaletteContext::BuildingScheme(owner) => rules?
+            .object_list
+            .get(owner.0 as usize)?
+            .custom_palette_name(),
+        _ => None,
+    };
     for key in &new_keys {
-        if let ShpPaletteContext::ExtraScheme(palette) = key.palette_context
-            && let Some(name) = interner.map(|interner| interner.resolve(palette))
-        {
+        if let Some(name) = explicit_palette(key.palette_context) {
             extra_palettes.entry(name).or_insert_with(|| {
                 rules?
                     .load_extra_building_palette(asset_manager, theater_ext, Some(name))
@@ -1003,9 +1005,11 @@ pub fn prepare_sprite_atlas(
         .iter()
         .map(|key| {
             let extra_available = match key.palette_context {
-                ShpPaletteContext::ExtraScheme(palette) => interner
-                    .and_then(|interner| extra_palettes.get(interner.resolve(palette)))
-                    .is_some_and(Option::is_some),
+                ShpPaletteContext::ExtraScheme(_) | ShpPaletteContext::BuildingScheme(_) => {
+                    explicit_palette(key.palette_context)
+                        .and_then(|name| extra_palettes.get(name))
+                        .is_some_and(Option::is_some)
+                }
                 _ => !extra_palette_type_ids.is_empty(),
             };
             sprite_palette_for_key(
@@ -1331,12 +1335,9 @@ pub fn prepare_sprite_atlas(
                 "",
             ),
             SpritePaletteChoice::ExtraBuilding => {
-                let name = match key.palette_context {
-                    ShpPaletteContext::ExtraScheme(palette) => interner
-                        .expect("custom animation palette was resolved through the interner")
-                        .resolve(palette),
-                    _ => extra_palette_names[key.type_id.to_ascii_uppercase().as_str()],
-                };
+                let name = explicit_palette(key.palette_context).unwrap_or_else(|| {
+                    extra_palette_names[key.type_id.to_ascii_uppercase().as_str()]
+                });
                 let palette = extra_palettes[name]
                     .as_ref()
                     .expect("chosen only when loaded");

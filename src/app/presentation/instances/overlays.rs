@@ -499,12 +499,31 @@ pub(crate) fn build_display_effect_instances(
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn build_display_effect_instances_with_stats(
     input: &DisplayEffectInputs<'_>,
     ground_objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     ground_order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
     prepared_building_anims: crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
+    particle_stats: Option<&mut super::particles::ParticleBuildStats>,
+) -> Option<Vec<super::particles::ParticleDrawObservation>> {
+    build_display_effect_instances_with_smooth(
+        input,
+        ground_objects,
+        ground_order,
+        prepared_building_anims,
+        particle_stats,
+        false,
+    )
+}
+
+pub(crate) fn build_display_effect_instances_with_smooth(
+    input: &DisplayEffectInputs<'_>,
+    ground_objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
+    ground_order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
+    prepared_building_anims: crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     mut particle_stats: Option<&mut super::particles::ParticleBuildStats>,
+    smooth_lighting: bool,
 ) -> Option<Vec<super::particles::ParticleDrawObservation>> {
     // The building slot anims planned ahead, each taken at its own encounter.
     let (prepared, prepared_sprites) = prepared_building_anims.into_parts();
@@ -684,7 +703,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
                 Some(input.rules),
             )
         };
-        let palette_light = crate::app::presentation::lighting::anim_palette_light(
+        let palette_light = crate::app::presentation::lighting::anim_palette_light_with_smooth(
             input.lighting,
             (rx, ry),
             config,
@@ -696,6 +715,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
                 .copied()
                 .unwrap_or(1000),
             phobos,
+            smooth_lighting.then_some(lift_px),
         );
         let key = ShpSpriteKey {
             palette_context: if cell_drawer {
@@ -1106,20 +1126,36 @@ fn ordinary_overlay_palette_light(
     flags: Option<&OverlayTypeFlags>,
     light_grid: &crate::map::lighting::CellLightGrid,
     cell: (u16, u16),
+    smooth_lift_px: Option<i32>,
 ) -> crate::render::palette_light::PaletteLight {
-    use crate::render::palette_light::PaletteLight;
+    use crate::render::palette_light::{PaletteLight, SMOOTH_MODE_LIFT};
     match flags {
         Some(f) if f.tiberium => PaletteLight::plain(53, 1000),
-        Some(f) if f.wall => {
-            crate::app::presentation::lighting::body_palette_light(light_grid, cell, 0)
-        }
-        _ if overlay_id == 0x7E => PaletteLight::plain(
-            53,
-            light_grid
-                .cell_light_at(cell)
-                .map_or(1000, |l| l.common_scalar),
+        Some(f) if f.wall => crate::app::presentation::lighting::body_palette_light_with_smooth(
+            light_grid,
+            cell,
+            0,
+            smooth_lift_px,
         ),
-        _ => PaletteLight::cell(light_grid, cell, false),
+        _ if overlay_id == 0x7E => match smooth_lift_px {
+            Some(lift_px) => PaletteLight::plain(
+                53,
+                light_grid
+                    .cell_light_at(cell)
+                    .map_or(1000, |l| l.base_top_no_lights()),
+            )
+            .with_smooth(lift_px, SMOOTH_MODE_LIFT),
+            None => PaletteLight::plain(
+                53,
+                light_grid
+                    .cell_light_at(cell)
+                    .map_or(1000, |l| l.common_scalar),
+            ),
+        },
+        _ => match smooth_lift_px {
+            Some(lift_px) => PaletteLight::cell_smooth(light_grid, cell, lift_px, SMOOTH_MODE_LIFT),
+            None => PaletteLight::cell(light_grid, cell, false),
+        },
     }
 }
 
@@ -1152,6 +1188,7 @@ struct CellOverlayInputs<'a> {
     fallback_house_colors: Option<&'a crate::map::houses::HouseColorMap>,
     fog: Option<&'a crate::sim::vision::FogState>,
     fog_of_war: bool,
+    smooth_lighting: bool,
 }
 
 /// House colour index used to remap a wall overlay's house-colour pixels.
@@ -1424,6 +1461,7 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
             overlay_flags,
             input.lighting,
             (entry.rx, entry.ry),
+            input.smooth_lighting.then_some(i32::from(depth_z as i8) * 15),
         );
         let mut instance = SpriteInstance {
             position: [
@@ -1528,6 +1566,7 @@ fn terrain_object_window(
 ///
 /// High-bridge bodies and every overlay shadow come from `instances::bridges`.
 /// Low bridges (LOBRDG*) are ordinary bodies on the regular overlay atlas.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_overlay_instances(
     config: &crate::app::config::Config,
     match_state: PresentationMatch<'_>,
@@ -1535,6 +1574,7 @@ pub(crate) fn build_overlay_instances(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     sw: f32,
     sh: f32,
+    smooth_lighting: bool,
     bodies: &mut Vec<super::CellBody>,
     ground_objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     ground_order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
@@ -1609,6 +1649,7 @@ pub(crate) fn build_overlay_instances(
         fallback_house_colors: Some(match_state.match_presentation.house_color_map()),
         fog,
         fog_of_war,
+        smooth_lighting,
     };
     build_cell_overlay_bodies(&input, bodies);
     if cfg!(debug_assertions) && window != crate::render::cell_window::CellWindow::Whole {
@@ -1794,11 +1835,28 @@ pub(crate) fn build_overlay_instances(
         // global ordinary Convert/top; ordinary trees select cell Convert/common.
         let light_grid = match_state.match_presentation.effects().lighting().grid();
         let palette_light = if spawns_tiberium {
-            crate::render::palette_light::PaletteLight::plain(
-                53,
-                light_grid
-                    .cell_light_at(obj.cell())
-                    .map_or(1000, |l| l.top_scalar),
+            if smooth_lighting {
+                crate::render::palette_light::PaletteLight::plain(
+                    53,
+                    light_grid
+                        .cell_light_at(obj.cell())
+                        .map_or(1000, |l| l.base_top_no_lights()),
+                )
+                .with_smooth(lift_px, crate::render::palette_light::SMOOTH_MODE_LIFT)
+            } else {
+                crate::render::palette_light::PaletteLight::plain(
+                    53,
+                    light_grid
+                        .cell_light_at(obj.cell())
+                        .map_or(1000, |l| l.top_scalar),
+                )
+            }
+        } else if smooth_lighting {
+            crate::render::palette_light::PaletteLight::cell_smooth(
+                light_grid,
+                obj.cell(),
+                lift_px,
+                crate::render::palette_light::SMOOTH_MODE_LIFT,
             )
         } else {
             crate::render::palette_light::PaletteLight::cell(light_grid, obj.cell(), false)

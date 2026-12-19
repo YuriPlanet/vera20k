@@ -86,6 +86,9 @@ struct VertexOutput {
     @location(10) @interpolate(flat) z_gradient: u32,
     @location(11) @interpolate(flat) palette_light: vec4u,
     @location(12) @interpolate(flat) source_palette: u32,
+    // The voxel sprite's UV rectangle (uv_origin, uv_size) for per-slot
+    // zoom-out filtering clamping.
+    @location(13) @interpolate(flat) source_rect: vec4f,
 };
 
 @vertex
@@ -134,6 +137,7 @@ fn vs_main(
     out.z_gradient = instance.z_gradient;
     out.palette_light = instance.palette_light;
     out.source_palette = instance.source_palette;
+    out.source_rect = vec4f(instance.uv_origin, instance.uv_size);
     return out;
 }
 
@@ -196,6 +200,301 @@ fn voxel_byte_at(uv: vec2f) -> u32 {
     return select(byte, hd, hd != 0u);
 }
 
+// True when `atlas_hd` actually supplies an HD voxel index at `uv` (checking
+// per pixel rather than per page so pre-existing 1x poses sharing a page with
+// newer HD poses still receive sharp bilinear at fractional zoom-in).
+fn voxel_has_hd(uv: vec2f) -> bool {
+    let hd_size = textureDimensions(atlas_hd);
+    if hd_size.x <= 1u {
+        return false;
+    }
+    let hd_coord = vec2i(clamp(uv * vec2f(hd_size), vec2f(0.0), vec2f(hd_size) - 1.0));
+    return textureLoad(atlas_hd, hd_coord, 0).r != 0u;
+}
+
+// Slack below 100% zoom so wheel notches in and back out that land a rounding
+// error short of 1.0 stay on the pixel-exact path (matches sprite_source.wgsl).
+const VOXEL_ZOOM_EXACT_MIN: f32 = 1.0 - 1e-4;
+
+// Screen-space footprint in voxel atlas texels, computed in uniform control
+// flow before any fragment discards. Snaps 1:1 world quads back to
+// `1 / camera.zoom` when subpixel vertex snapping nudges non-dyadic
+// derivatives slightly past 2.0 or 4.0.
+fn voxel_uv_span(uv: vec2f) -> vec2f {
+    let uv_dx = dpdx(uv);
+    let uv_dy = dpdy(uv);
+    let dims = vec2f(textureDimensions(atlas));
+    let inv_zoom = 1.0 / max(camera.zoom, 1e-6);
+    let raw_span = vec2f(
+        length(vec2f(uv_dx.x, uv_dy.x)),
+        length(vec2f(uv_dx.y, uv_dy.y)),
+    ) * dims;
+    let tol = vec2f(max(0.05 * inv_zoom, 0.05));
+    return select(
+        raw_span,
+        vec2f(inv_zoom, inv_zoom),
+        abs(raw_span - vec2f(inv_zoom)) <= tol,
+    );
+}
+
+// Downsample a palette-indexed voxel unit pose across its pixel footprint
+// below 100% zoom, resolving each covered opaque index through `house_ramp` or
+// `palette` in linear light so tanks, harvesters, ships and aircraft filter
+// smoothly with zero extra VRAM or atlas bleed.
+//
+// - At >= 100% zoom (or footprints <= 1 texel), returns the single level-0
+//   `voxel_source_rgb` for bit-for-bit parity (and preserves >100% HD voxels).
+// - Level-0 `index` owns the crisp cutout and Z-depth silhouette at every zoom.
+// - Footprints covering up to 3x3 / 5x5 integer texels (down to 50% / 25% zoom)
+//   use exact 2D box-overlap weights; deeper zoom-outs use a 16-tap rotated
+//   orthogonal 4x4 grid to avoid axis and checkerboard parity aliasing.
+struct VoxelFiltered {
+    color: vec3f,
+    emissive: vec3f,
+    emissive_weight: f32,
+};
+
+// Sharp-bilinear linear-light filtering for 1x voxel units at fractional
+// zoom-in (`is_fractional_zoom_in`, no HD texel at `uv`, and `span < 1.0`):
+// keeps texel interiors on the zero-cost 1-tap path and blends only covered
+// opaque taps strictly inside `source_rect`. When `split_emissive` is enabled,
+// avoids blending across emissive (`240..=254`) vs ambient-lit seams before
+// RGB565 lighting.
+fn voxel_sharp_bilinear_lit(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    remap_row: u32,
+    source_palette: u32,
+    span_xy: vec2f,
+    split_emissive: bool,
+) -> VoxelFiltered {
+    let dims = vec2f(textureDimensions(atlas));
+    let rect_min = min(source_rect.xy, source_rect.xy + source_rect.zw);
+    let rect_size = abs(source_rect.zw);
+    let min_px = clamp(round(rect_min * dims), vec2f(0.0), dims - vec2f(1.0));
+    let size_px = max(round(rect_size * dims), vec2f(1.0));
+    let max_px = clamp(min_px + size_px - vec2f(1.0), min_px, dims - vec2f(1.0));
+    let p = clamp(uv * dims, min_px, max_px + vec2f(1.0));
+    let shifted = p - vec2f(0.5);
+    let base = floor(shifted);
+    let frac = shifted - base;
+    let scale = vec2f(1.0) / max(span_xy, vec2f(1e-6));
+    let t = clamp((frac - vec2f(0.5)) * scale + vec2f(0.5), vec2f(0.0), vec2f(1.0));
+
+    if (t.x <= 1e-4 || t.x >= 1.0 - 1e-4) && (t.y <= 1e-4 || t.y >= 1.0 - 1e-4) {
+        return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
+    }
+
+    let min_px_i = vec2i(min_px);
+    let max_px_i = vec2i(max_px);
+    let b = vec2i(base);
+    let center_emissive = index >= 240u && index <= 254u;
+    var lin_sum = vec3f(0.0);
+    var weight_sum = 0.0;
+
+    for (var dy = 0; dy < 2; dy++) {
+        let wy = select(1.0 - t.y, t.y, dy == 1);
+        if wy <= 1e-4 {
+            continue;
+        }
+        let py = clamp(b.y + dy, min_px_i.y, max_px_i.y);
+        for (var dx = 0; dx < 2; dx++) {
+            let wx = select(1.0 - t.x, t.x, dx == 1);
+            if wx <= 1e-4 {
+                continue;
+            }
+            let px = clamp(b.x + dx, min_px_i.x, max_px_i.x);
+            let s_idx = textureLoad(atlas, vec2i(px, py), 0).r;
+            if s_idx == 0u {
+                continue;
+            }
+            if split_emissive && ((s_idx >= 240u && s_idx <= 254u) != center_emissive) {
+                continue;
+            }
+            let w = wx * wy;
+            lin_sum += srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette)) * w;
+            weight_sum += w;
+        }
+    }
+
+    if weight_sum <= 0.0 {
+        return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
+    }
+    return VoxelFiltered(srgb_encode(lin_sum / weight_sum), vec3f(0.0), -1.0);
+}
+
+fn voxel_mip_lit(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    remap_row: u32,
+    source_palette: u32,
+    span_xy: vec2f,
+    split_emissive: bool,
+) -> VoxelFiltered {
+    if index == 0u {
+        return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
+    }
+    if is_fractional_zoom_in(camera.zoom)
+        && !voxel_has_hd(uv)
+        && max(span_xy.x, span_xy.y) < 1.0 - 1e-3
+    {
+        return voxel_sharp_bilinear_lit(
+            uv,
+            source_rect,
+            index,
+            remap_row,
+            source_palette,
+            span_xy,
+            split_emissive,
+        );
+    }
+    if camera.zoom >= VOXEL_ZOOM_EXACT_MIN
+        || (span_xy.x <= 1.0 + 1e-4 && span_xy.y <= 1.0 + 1e-4)
+    {
+        return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
+    }
+
+    let dims = vec2f(textureDimensions(atlas));
+    let rect_min = min(source_rect.xy, source_rect.xy + source_rect.zw);
+    let rect_size = abs(source_rect.zw);
+    let min_px = clamp(round(rect_min * dims), vec2f(0.0), dims - vec2f(1.0));
+    let size_px = max(round(rect_size * dims), vec2f(1.0));
+    let max_px = clamp(min_px + size_px - vec2f(1.0), min_px, dims - vec2f(1.0));
+    let slot_max = max_px + vec2f(1.0);
+
+    let pos = clamp(uv * dims, min_px, slot_max);
+    let half_span = max(span_xy, vec2f(1.0)) * 0.5;
+    let box_min = clamp(pos - half_span, min_px, slot_max);
+    let box_max = clamp(pos + half_span, min_px, slot_max);
+    let box_size = box_max - box_min;
+    if box_size.x <= 1e-5 || box_size.y <= 1e-5 {
+        return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
+    }
+
+    let min_px_i = vec2i(min_px);
+    let max_px_i = vec2i(max_px);
+    let base = vec2i(floor(box_min));
+    let last = min(vec2i(floor(max(box_max - vec2f(1e-4), box_min))), max_px_i);
+    let span_texels = last - base + vec2i(1);
+    let house_boost = select(
+        1.0,
+        deep_zoom_house_boost(camera.zoom),
+        source_palette == 0u && split_emissive && remap_row != 0u,
+    );
+    var lin_sum = vec3f(0.0);
+    var weight_sum = 0.0;
+    var fb_lin_sum = vec3f(0.0);
+    var fb_weight_sum = 0.0;
+
+    if span_texels.x <= 3 && span_texels.y <= 3 {
+        for (var dy = 0; dy < 3; dy++) {
+            let py = base.y + dy;
+            let wy = min(box_max.y, f32(py + 1)) - max(box_min.y, f32(py));
+            if wy <= 0.0 || py > max_px_i.y {
+                continue;
+            }
+            for (var dx = 0; dx < 3; dx++) {
+                let px = base.x + dx;
+                let wx = min(box_max.x, f32(px + 1)) - max(box_min.x, f32(px));
+                if wx <= 0.0 || px > max_px_i.x {
+                    continue;
+                }
+                let s_idx = textureLoad(atlas, vec2i(px, py), 0).r;
+                if s_idx == 0u {
+                    continue;
+                }
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let w = wx * wy * boost;
+                let lin = srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette)) * w;
+                if split_emissive && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += w;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += w;
+                }
+            }
+        }
+    } else if span_texels.x <= 5 && span_texels.y <= 5 {
+        for (var dy = 0; dy < 5; dy++) {
+            let py = base.y + dy;
+            let wy = min(box_max.y, f32(py + 1)) - max(box_min.y, f32(py));
+            if wy <= 0.0 || py > max_px_i.y {
+                continue;
+            }
+            for (var dx = 0; dx < 5; dx++) {
+                let px = base.x + dx;
+                let wx = min(box_max.x, f32(px + 1)) - max(box_min.x, f32(px));
+                if wx <= 0.0 || px > max_px_i.x {
+                    continue;
+                }
+                let s_idx = textureLoad(atlas, vec2i(px, py), 0).r;
+                if s_idx == 0u {
+                    continue;
+                }
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let w = wx * wy * boost;
+                let lin = srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette)) * w;
+                if split_emissive && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += w;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += w;
+                }
+            }
+        }
+    } else {
+        for (var iy = 0; iy < 4; iy++) {
+            for (var ix = 0; ix < 4; ix++) {
+                let fx = (f32(ix) + (f32(iy) + 0.5) * 0.25) * 0.25;
+                let fy = (f32(iy) + (3.5 - f32(ix)) * 0.25) * 0.25;
+                let sample_px = clamp(
+                    vec2i(floor(box_min + vec2f(fx, fy) * box_size)),
+                    min_px_i,
+                    max_px_i,
+                );
+                let s_idx = textureLoad(atlas, sample_px, 0).r;
+                if s_idx == 0u {
+                    continue;
+                }
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let lin = srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette)) * boost;
+                if split_emissive && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += boost;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += boost;
+                }
+            }
+        }
+    }
+
+    let total_weight = weight_sum + fb_weight_sum;
+    if total_weight <= 0.0 {
+        return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
+    }
+    if !split_emissive || fb_weight_sum <= 0.0 {
+        return VoxelFiltered(
+            srgb_encode(lin_sum / max(weight_sum, 1e-6)),
+            vec3f(0.0),
+            select(0.0, -1.0, !split_emissive),
+        );
+    }
+    let fb_enc = srgb_encode(fb_lin_sum / fb_weight_sum);
+    if weight_sum <= 0.0 {
+        return VoxelFiltered(fb_enc, fb_enc, 1.0);
+    }
+    return VoxelFiltered(
+        srgb_encode(lin_sum / weight_sum),
+        fb_enc,
+        fb_weight_sum / total_weight,
+    );
+}
+
 fn apply_fx(color: vec4f, _flags: u32, params: vec4f) -> vec4f {
     // Original location: `RA2-GAME.EXE-IDB` canon,
     // `rendering.drawStateEffects.ra2yr.json`; the same branch exists in the
@@ -237,6 +536,7 @@ fn voxel_byte(in: VertexOutput) -> u32 {
 // through the signed manual compare (`voxel_needs_manual_depth`).
 @fragment
 fn fs_main(in: VertexOutput) -> FragOutput {
+    let span_xy = voxel_uv_span(in.atlas_uv);
     // Sinking naval units intersect their clip rectangle with the retained
     // waterline before blitting. Discard pixels at or below the waterline here
     // and clamp the bottom clip row inside native_candidate so bottom-seeded
@@ -253,12 +553,13 @@ fn fs_main(in: VertexOutput) -> FragOutput {
     if (z > 65535) {
         discard;
     }
-    return voxel_pixel(in, byte, max(z, 0));
+    return voxel_pixel(in, byte, max(z, 0), span_xy);
 }
 
 // The colour/A-only pipeline (compare Always): no Z decision to make.
 @fragment
 fn fs_unread(in: VertexOutput) -> FragOutput {
+    let span_xy = voxel_uv_span(in.atlas_uv);
     if ((in.fx_flags & 128u) != 0u && in.world_pos.y >= in.sinking_row) {
         discard;
     }
@@ -266,10 +567,10 @@ fn fs_unread(in: VertexOutput) -> FragOutput {
     if (byte == 0u) {
         discard;
     }
-    return voxel_pixel(in, byte, native_candidate(in));
+    return voxel_pixel(in, byte, native_candidate(in), span_xy);
 }
 
-fn voxel_pixel(in: VertexOutput, byte: u32, z: i32) -> FragOutput {
+fn voxel_pixel(in: VertexOutput, byte: u32, z: i32, span_xy: vec2f) -> FragOutput {
     var out: FragOutput;
     out.depth = stored_native_depth(z);
 
@@ -284,12 +585,34 @@ fn voxel_pixel(in: VertexOutput, byte: u32, z: i32) -> FragOutput {
         return out;
     }
 
-    let rgb = voxel_source_rgb(byte, in.remap_row, in.source_palette);
-
     // The waterline changes geometry admission only. It must not opt an
     // otherwise opaque body out of the native packed-palette conversion.
     let color_flags = in.fx_flags & ~128u;
-    var color: vec4f = vec4f(resolve_palette(rgb, in.tint, opaque_palette(in.palette_light, in.alpha, color_flags), byte, tactical_a_at(in.clip_position.xy)), in.alpha);
+    let light = opaque_palette(in.palette_light, in.alpha, color_flags);
+    let split_emissive =
+        (light.y >> 31u) != 0u && (is_smooth_light(light) || !palette_has_colour_word(light));
+    let src = voxel_mip_lit(
+        in.atlas_uv,
+        in.source_rect,
+        byte,
+        in.remap_row,
+        in.source_palette,
+        span_xy,
+        split_emissive,
+    );
+    var color: vec4f = vec4f(
+        resolve_world_palette(
+            src.color,
+            src.emissive,
+            src.emissive_weight,
+            in.tint,
+            light,
+            byte,
+            in.clip_position.xy,
+            0.0,
+        ),
+        in.alpha,
+    );
     color = apply_fx(color, in.fx_flags, in.fx_params);
     out.color = color;
     if (camera.pad1 > 0.5) {

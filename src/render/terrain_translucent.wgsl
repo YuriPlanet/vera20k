@@ -110,19 +110,7 @@ fn translucent_z(
 }
 
 fn blend_packed_word(source: u32, destination: u32, selector_bits: u32) -> u32 {
-    let selector = selector_bits & 6u;
-    if selector == 0u {
-        if (selector_bits & 1u) != 0u {
-            return native_half_word(destination);
-        }
-        return source;
-    }
-    if selector == 4u {
-        return (native_half_word(source) + native_half_word(destination)) & 0xffffu;
-    }
-    let s = (source >> 2u) & 0x39e7u;
-    let d = (destination >> 2u) & 0x39e7u;
-    return select(s + d * 3u, s * 3u + d, selector == 2u) & 0xffffu;
+    return blend_word(source, destination, selector_bits);
 }
 
 fn in_packed_rect(p: vec2u, rect_packed: vec2u) -> bool {
@@ -173,8 +161,7 @@ fn apply_replayed(
         }
     }
     let color = source_color_rect_fast(uv, rec.uv, index, rec.params.z);
-    let rgb = vec3u(round(color.rgb * 255.0));
-    let src = native_palette_word(rgb, index, rec.light, a);
+    let src = smooth_packed_word(color.rgb, rec.light, index, a, position, false);
     return blend_packed_word(src, dst, rec.params.w & 7u);
 }
 
@@ -214,10 +201,9 @@ fn translucent_finish(
     if earlier.z != 0u { word = replay_mask(earlier.z, 64u, input.position.xy, old_z, a, word); }
     if earlier.w != 0u { word = replay_mask(earlier.w, 96u, input.position.xy, old_z, a, word); }
     let own_color = source_color_rect_fast(input.uv, rec.uv, index, rec.params.z);
-    let own_rgb = vec3u(round(own_color.rgb * 255.0));
-    let own_word = native_palette_word(own_rgb, index, rec.light, a);
+    let own_word = smooth_packed_word(own_color.rgb, rec.light, index, a, input.position.xy, false);
     word = blend_packed_word(own_word, word, rec.params.w & 7u);
-    return vec4f(retail_linear(word), 1.0);
+    return vec4f(word_linear(word), 1.0);
 }
 
 // Keep all discards at top level of the fragment entry point: nesting a
