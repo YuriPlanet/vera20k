@@ -10,6 +10,7 @@ use crate::util::lookup_hash::{LookupMap, LookupSet};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::sim::production_types::BuildTypeId;
+pub use crate::sim::production_types::CameoKey;
 
 /// A retained entry keeps the type array selected by its factory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,109 +104,6 @@ pub struct Cameo {
     pub tab: SidebarTab,
     pub available: bool,
     pub key: CameoKey,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum CameoKey {
-    SuperWeapon {
-        recharge_frames: i32,
-        name: String,
-    },
-    Techno {
-        own_side: bool,
-        /// These flags apply only to UnitType/AircraftType (RTTI 40/3).
-        considered_aircraft: bool,
-        naval: bool,
-        tech_level: i32,
-        cost: i32,
-        name: String,
-    },
-}
-
-impl CameoKey {
-    pub fn name(&self) -> &str {
-        match self {
-            Self::SuperWeapon { name, .. } | Self::Techno { name, .. } => name,
-        }
-    }
-
-    /// Native returns true on an equal name, so this is an insertion
-    /// predicate, not a Rust sorting comparator. Both vehicle flags being
-    /// set also makes the relation non-strict before the numeric keys.
-    pub fn inserts_before(&self, other: &Self) -> bool {
-        let (left_name, right_name) = match (self, other) {
-            (
-                Self::SuperWeapon {
-                    recharge_frames: a,
-                    name: an,
-                },
-                Self::SuperWeapon {
-                    recharge_frames: b,
-                    name: bn,
-                },
-            ) => {
-                if a != b {
-                    return a < b;
-                }
-                (an, bn)
-            }
-            (Self::SuperWeapon { .. }, Self::Techno { .. }) => return true,
-            (Self::Techno { .. }, Self::SuperWeapon { .. }) => return false,
-            (
-                Self::Techno {
-                    own_side: a_side,
-                    considered_aircraft: a_air,
-                    naval: a_naval,
-                    tech_level: a_level,
-                    cost: a_cost,
-                    name: an,
-                },
-                Self::Techno {
-                    own_side: b_side,
-                    considered_aircraft: b_air,
-                    naval: b_naval,
-                    tech_level: b_level,
-                    cost: b_cost,
-                    name: bn,
-                },
-            ) => {
-                if a_side != b_side {
-                    return *a_side;
-                }
-                let a_ground = !a_air && !a_naval;
-                let b_ground = !b_air && !b_naval;
-                if a_ground {
-                    if *b_air {
-                        return true;
-                    }
-                } else if *a_air {
-                    if b_ground {
-                        return false;
-                    }
-                } else if *a_naval && (b_ground || *b_air) {
-                    return false;
-                }
-                if (a_ground || *a_air) && *b_naval {
-                    return true;
-                }
-                if a_level != b_level {
-                    return a_level < b_level;
-                }
-                if a_cost != b_cost {
-                    return a_cost < b_cost;
-                }
-                (an, bn)
-            }
-        };
-        // CRT wcscmp 7CA5D3 compares Windows UTF-16 code units, stopping at
-        // the first NUL. Unicode scalar-value / UTF-8 order differs for
-        // supplementary characters versus BMP characters above D7FF.
-        left_name
-            .encode_utf16()
-            .take_while(|unit| *unit != 0)
-            .cmp(right_name.encode_utf16().take_while(|unit| *unit != 0))
-            != std::cmp::Ordering::Greater
-    }
 }
 
 /// The single retained order of the four sidebar strips. Rules/admission

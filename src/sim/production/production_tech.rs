@@ -270,62 +270,77 @@ pub(super) fn build_option_for_owner(
 }
 
 impl Simulation {
+    /// A displayed button uses the player's translated name. Without a
+    /// display, the rules label serves as the same final tie-breaker.
+    pub fn production_cameo_key(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        object: &ObjectType,
+        cost: i32,
+        name: String,
+    ) -> CameoKey {
+        let side = self
+            .houses
+            .get(&owner)
+            .and_then(|house| {
+                rules.country_side_index(self.interner.resolve(house.house_type_id()))
+            })
+            .map(|side| i32::from(side.0));
+        let vehicle = matches!(
+            object.category,
+            ObjectCategory::Vehicle | ObjectCategory::Aircraft
+        );
+        CameoKey::Techno {
+            own_side: side == Some(object.ai_base_planning_side),
+            considered_aircraft: vehicle && object.considered_aircraft,
+            naval: vehicle && object.naval,
+            tech_level: self.object_tech_level(object),
+            cost,
+            name,
+        }
+    }
+
     pub(super) fn strip_keeps(&self, rules: &RuleSet, owner: InternedId, obj: &ObjectType) -> bool {
-        strip_keeps(
+        self.strip_filter(rules, owner)(obj)
+    }
+
+    /// Share the roster across a whole recheck. A retained button needs
+    /// both an eligible factory and permission to build the type.
+    pub(super) fn strip_filter<'a>(
+        &'a self,
+        rules: &'a RuleSet,
+        owner: InternedId,
+    ) -> impl Fn(&ObjectType) -> bool + 'a {
+        let factories = FactoryRoster::of(
             &self.substrate.entities,
             &self.interner,
-            &self.type_tech_levels,
-            &self.production,
-            &self.session,
-            &self.debug_tools,
             &self.houses,
-            &self.trigger_runtime,
-            &self.ext_modules,
             rules,
             owner,
-            obj,
-        )
+        );
+        move |obj| {
+            strip_refusal_among(
+                &self.substrate.entities,
+                &self.interner,
+                &self.type_tech_levels,
+                &self.production,
+                &self.session,
+                &self.debug_tools,
+                &self.houses,
+                &self.trigger_runtime,
+                &self.ext_modules,
+                rules,
+                owner,
+                factories.as_ref(),
+                obj,
+            )
+            .is_none()
+        }
     }
 }
 
-/// Whether the player's strip keeps a cameo of `obj` (`StripClass::Recalculate
-/// @ 0x006AA600`, `0x006AA74D..0x006AA78C`): a building of the house could
-/// build it (`FindFactory(1, 0, 0)`) and that building's house may
-/// (`HouseClass::CanBuild(type, 0, 1)` is not 0). `BuildingClass::
-/// UpdateConstructionOptions @ 0x004456D0` adds the cameos with the same
-/// CanBuild call.
-fn strip_keeps(
-    entities: &EntityStore,
-    interner: &crate::sim::intern::StringInterner,
-    type_tech_levels: &TypeTechLevels,
-    production: &ProductionState,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    houses: &Houses,
-    triggers: &TriggerRuntime,
-    ext_modules: &ExtModules,
-    rules: &RuleSet,
-    owner: InternedId,
-    obj: &ObjectType,
-) -> bool {
-    strip_refusal(
-        entities,
-        interner,
-        type_tech_levels,
-        production,
-        session,
-        debug_tools,
-        houses,
-        triggers,
-        ext_modules,
-        rules,
-        owner,
-        obj,
-    )
-    .is_none()
-}
-
-/// Which of [`strip_keeps`]'s two tests drops `obj` from the strip.
+#[cfg(all(test, tests_sim_production))]
 fn strip_refusal(
     entities: &EntityStore,
     interner: &crate::sim::intern::StringInterner,
@@ -358,8 +373,6 @@ fn strip_refusal(
     )
 }
 
-/// [`strip_refusal`] with `owner`'s roster in hand; a house-less owner has
-/// none, and so no factory.
 fn strip_refusal_among(
     entities: &EntityStore,
     interner: &crate::sim::intern::StringInterner,
@@ -421,7 +434,7 @@ fn strip_refusal_among(
     }
 }
 
-/// Whether the sidebar lists `obj` for `owner` ([`strip_keeps`]), and, if it
+/// Whether the sidebar lists `obj` for `owner` ([`Simulation::strip_keeps`]), and, if it
 /// does, the unlinked cameo's unavailable drawing input at the moment of the
 /// query: `StripClass::Draw @ 0x006A9540` (`0x006A97A8..0x006A97F9`) darkens
 /// it while no online factory may build it (`FindFactory(1, 1, 1)`), or while
@@ -513,7 +526,7 @@ fn sidebar_state(
 /// no online factory may build it (`FindFactory(1, 1, 1)`), or while it is at
 /// its limit.
 ///
-/// Draw asks only these two queries. `strip_refusal` belongs to
+/// Draw asks only these two queries. `strip_refusal_among` belongs to
 /// `StripClass::Recalculate @ 0x006AA600`, which drops the entry instead, so a
 /// cameo whose `CanBuild(type, 0, 1)` just turned zero keeps its brightness
 /// until that membership pass removes it. Both answers are live queries inside
