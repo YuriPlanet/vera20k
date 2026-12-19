@@ -4,7 +4,7 @@
 //! Original numeric/geometry controls: procedural_drawing_oracle/rad_beam.
 
 use super::surface_line::{SurfaceLine, SurfaceLineBlend, SurfaceLineViewport};
-use crate::sim::combat::radiation_beam::RadiationBeamBirth;
+use crate::sim::combat::radiation_beam_state::RadiationBeamBirth;
 use crate::sim::projectile::ProjectileCoord;
 use crate::util::native_x87::{
     MaskedX87Chop53 as M, MaskedX87Value, NativeF64Bits, X87Chop53 as X,
@@ -77,7 +77,7 @@ impl BeamGeometry {
     /// segments0..count (none when count <= 0). `spacing` is the
     /// constructor's, which kind2 never rewrites. 659EE0 re-derives the length, count and step from
     /// the endpoint delta after adding its travel offset, which is always zero
-    /// (see [`crate::sim::combat::radiation_beam::erupted`]), so this
+    /// (see the runtime's `combat::radiation_beam::erupted`), so this
     /// first-draw geometry (659E30) is what it re-derives.
     pub fn eruption_lines(
         self,

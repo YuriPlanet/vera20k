@@ -14,7 +14,7 @@ use crate::map::terrain::{self, TILE_HEIGHT, TILE_WIDTH};
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::gpu::GpuContext;
 use crate::render::interface_picture::PictureSizes;
-use crate::sim::production::{BuildingPlacementCell, BuildingPlacementPreview};
+use crate::sim::production::production_types::{BuildingPlacementCell, BuildingPlacementPreview};
 
 /// Drag rectangle color — white.
 /// RESIDUAL: `Tactical::DrawBandBoxRect @ 0x006DA180` draws colour 15 of the

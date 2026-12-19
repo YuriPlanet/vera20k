@@ -4,6 +4,7 @@ use crate::app::input::context_order::OrderModifier;
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 fn arena(rules: &RuleSet) -> Simulation {

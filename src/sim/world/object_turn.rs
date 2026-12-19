@@ -2520,7 +2520,10 @@ impl Simulation {
                 }
             }
         }
-        self.fog.settle_plane_writes();
+        {
+            let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::VISION);
+            self.fog.settle_plane_writes();
+        }
         self.reveal_viewers.end();
         // A module that claimed a house during the pass seats it now, with
         // its sight (`ext_modules::claims`).

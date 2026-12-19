@@ -24,6 +24,7 @@
 //! - `sim_navigation_rebuild.rs` — post-load caches, path/zone grids, wall damage
 //! - `sim_frame_upkeep.rs` — vision and fog, building-down visits, wakes, hash cadence
 
+pub use vera20k_sim_world::sim::world::world_state::ChangedLooks;
 pub use vera20k_sim_world::sim::world::world_state::CommandQueueRoute;
 pub(crate) mod authored_load_host;
 mod replay_hooks;
@@ -114,6 +115,7 @@ pub(crate) use sinking::{LivingSinkTrigger, begin_ice_sinking};
 pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresPrismForwarding;
 #[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::world::sinking_state::SinkingState;
+mod atlas_world;
 pub mod edge_cell;
 mod gap_generator;
 pub(crate) use gap_generator::{GapGeneratorRuntime, create_building_gap_on_grand_opening};
@@ -398,15 +400,6 @@ pub struct TickResult {
     /// their synchronous reader boundary; the frame finalizer also rebuilds
     /// the projection before committing the frame for subsequent ticks.
     pub bridge_state_changed: bool,
-}
-
-/// What [`Simulation::take_looks`] reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChangedLooks {
-    /// Entities stored since, or given a new owner, type or disguise.
-    pub entities: crate::sim::Touched,
-    /// Anims stored since, or given a new colour remap or type.
-    pub anims: crate::sim::Touched,
 }
 
 /// The master spine retains its admitted command batch for the live recorder.

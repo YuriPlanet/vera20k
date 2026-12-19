@@ -358,7 +358,13 @@ pub(crate) fn build_minimap(
                 renderer.gpu.queue(),
                 &renderer.batch_renderer,
                 grid,
-                runtime,
+                runtime.map(|runtime| {
+                    crate::render::radar::current_cell::CurrentRadarCellAuthority::new(
+                        runtime.simulation.resolved_terrain(),
+                        runtime.simulation.overlay_grid(),
+                        Some(&runtime.resources.rules),
+                    )
+                }),
                 &overlay_data,
                 map_view.overlay_radar_colors(),
                 map_view.theater_name(),

@@ -2,6 +2,7 @@
 //! owners. The drawing oracle separately executes the original pip consumer.
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 const OWNER: &str = "Americans";

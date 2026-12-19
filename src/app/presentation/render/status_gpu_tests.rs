@@ -14,6 +14,7 @@ use crate::render::shroud_buffer::ShroudBuffer;
 use crate::render::tactical_draw_plan::SpriteEncoding;
 use crate::render::terrain_draw::TerrainDrawRenderer;
 use crate::render::terrain_draw_gpu_tests::{Gpu, camera, clear, encoded};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::{
     combat::Health, components::DriveCoord, game_entity::GameEntity, world::Simulation,
 };
