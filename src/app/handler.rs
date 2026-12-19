@@ -3329,6 +3329,51 @@ impl ApplicationHandler for App {
                     );
                     state.match_state.input.touch_mapper_mut().set_touch_hud(hud);
                 }
+                #[cfg(target_os = "android")]
+                {
+                    // Camera Stick off ⇒ one-finger pan. Stay on left-button
+                    // Drag for minimap scrub, placement/superweapon aim, and
+                    // overlays that are not MatchMenus (cheat panel, layout edit).
+                    let mut one_finger = in_game && state.settings.touch_one_finger_pan();
+                    if one_finger {
+                        if state.match_state.input.targeting_mode().is_some()
+                            || state.match_state.cheat_panel().is_open()
+                            || crate::app::input::layout_edit::active(
+                                &state.match_state.match_presentation,
+                            )
+                        {
+                            one_finger = false;
+                        } else {
+                            let rules = crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
+                                ),
+                                &state.shell_rules,
+                                state.match_state.sim_runtime.rules(),
+                            );
+                            let over_minimap =
+                                crate::app::presentation::sidebar_render::is_cursor_over_minimap(
+                                    &state.platform,
+                                    &state.renderer,
+                                    state.frontend.chrome.screen(),
+                                    &state.match_state.sim_runtime,
+                                    &state.match_state.input,
+                                    &state.match_state.match_presentation,
+                                    rules,
+                                    &state.settings,
+                                );
+                            if over_minimap {
+                                one_finger = false;
+                            }
+                        }
+                    }
+                    state
+                        .match_state
+                        .input
+                        .touch_mapper_mut()
+                        .set_one_finger_pan(one_finger);
+                }
                 let output = state.match_state.input.touch_mapper_mut().translate(
                     touch,
                     Instant::now(),
