@@ -1177,8 +1177,7 @@ struct CellOverlayInputs<'a> {
     viewport: [f32; 2],
     origin_y: f32,
     world_height: f32,
-    /// Translucent fog: walls are objects, so they leave the draw plan when the
-    /// local viewer does not see their cell.
+    /// Local viewer for translucent fog, absent under full visibility.
     viewer: Option<crate::sim::intern::InternedId>,
     /// Unfiltered local player house used for wall colour remapping.
     local_house: Option<crate::sim::intern::InternedId>,
@@ -1189,6 +1188,22 @@ struct CellOverlayInputs<'a> {
     fog: Option<&'a crate::sim::vision::FogState>,
     fog_of_war: bool,
     smooth_lighting: bool,
+}
+
+/// Both the body and shadow can give away an unseen crate or wall. Other
+/// overlays, including ore, stay visible through translucent fog.
+pub(super) fn translucent_fog_conceals_overlay(
+    flags: Option<&OverlayTypeFlags>,
+    cell: (u16, u16),
+    viewer: Option<crate::sim::intern::InternedId>,
+    fog: Option<&crate::sim::vision::FogState>,
+    fog_of_war: bool,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> bool {
+    flags.is_some_and(|f| f.wall || f.crate_type)
+        && super::helpers::translucent_fog_conceals_cell(
+            viewer, fog, cell.0, cell.1, fog_of_war, terrain,
+        )
 }
 
 /// House colour index used to remap a wall overlay's house-colour pixels.
@@ -1300,18 +1315,14 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         }
         let overlay_registry = input.registry;
         let overlay_flags = overlay_registry.and_then(|reg| reg.flags(live_overlay_id));
-        // Walls are owned objects, not scenery: translucent fog keeps terrain,
-        // ore and trees visible but must not expose unseen wall lines.
-        if overlay_flags.is_some_and(|flags| flags.wall)
-            && super::helpers::translucent_fog_conceals_cell(
-                input.viewer,
-                input.fog,
-                entry.rx,
-                entry.ry,
-                input.fog_of_war,
-                input.terrain,
-            )
-        {
+        if translucent_fog_conceals_overlay(
+            overlay_flags,
+            (entry.rx, entry.ry),
+            input.viewer,
+            input.fog,
+            input.fog_of_war,
+            input.terrain,
+        ) {
             continue;
         }
         let slope_type = input
@@ -2201,6 +2212,47 @@ mod tests {
     use crate::sim::terrain_object::{
         TerrainObjectLifecycle, TerrainObjectState, TerrainObjectStore,
     };
+
+    #[test]
+    fn translucent_fog_hides_unseen_crates_and_walls_but_keeps_ore() {
+        use crate::rules::overlay_types::OverlayTypeRegistry;
+        use crate::sim::vision::FogState;
+
+        let ini = IniFile::from_str(
+            "[OverlayTypes]\n0=CRATE\n1=WCRATE\n2=FENCE\n3=ORE\n\
+             [CRATE]\nCrate=yes\n[WCRATE]\nCrate=yes\nLand=Water\n\
+             [FENCE]\nWall=yes\n[ORE]\nTiberium=yes\n",
+        );
+        let registry = OverlayTypeRegistry::from_ini(&ini, None);
+        let owner = crate::sim::intern::test_intern("Americans");
+        let viewer = Some(owner);
+        let hidden = |name, viewer, fog: &FogState, fog_of_war| {
+            let flags = registry.flags_by_name(name).unwrap();
+            super::translucent_fog_conceals_overlay(
+                Some(flags),
+                (3, 4),
+                viewer,
+                Some(fog),
+                fog_of_war,
+                None,
+            )
+        };
+        let mut fog = FogState::new(8, 8);
+        assert!(hidden("CRATE", viewer, &fog, false));
+        assert!(hidden("WCRATE", viewer, &fog, true));
+        assert!(hidden("FENCE", viewer, &fog, true));
+        assert!(!hidden("ORE", viewer, &fog, true));
+        assert!(!hidden("CRATE", None, &fog, true));
+
+        fog.mark_visible_for_owner(owner, 3, 4);
+        assert!(!hidden("CRATE", viewer, &fog, true));
+        fog.by_owner_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .clear_all_visible();
+        assert!(!hidden("CRATE", viewer, &fog, false));
+        assert!(hidden("CRATE", viewer, &fog, true));
+    }
 
     #[test]
     fn gsi_04_10_render_visibility_distinguishes_unregistered_live_and_destroyed() {
