@@ -403,6 +403,15 @@ later player's Ready: the others wait until that player leaves, which cancels
 the start, or for up to 3 minutes, then start without it (a match on several
 relays is cancelled instead).
 Deploying the relay change is separate from publishing a new game build.
+On one relay, a multiplayer start needs at least two remaining sources.
+If one of the final two stops sending for 60 seconds or never finishes
+loading within the relay's three-minute limit, the relay cancels the start.
+The single-source mode for watching AI is unaffected.
+Before the clock is scheduled, a player missing ordering status for three
+seconds retries the relay handshake. After a minute spent listening without
+status the game reports a connection failure. Status replies keep the wait
+open for a slow loader. Rejoining and playing keep their existing recovery
+windows.
 A relay keeps a startup closed for 24 hours after it was cancelled before any Ready
 reached that relay, or after the relay cleaned up its match, even once its room is
 gone: a player who arrives later gets the cancelled-start message (0.2.7 and 0.2.8,

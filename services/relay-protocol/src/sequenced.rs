@@ -38,8 +38,8 @@ const MAX_SOURCE_PENDING: usize = 8;
 /// times as many. Games size their frame buffers from both, so raising either
 /// raises `OLDEST_ADMITTED` (tools/relay_compat.py).
 pub const MAX_FRAME_BATCHES: usize = 32;
-// A loading source that sends nothing this long departs in the first frame,
-// and the others start without it.
+// A loading source that sends nothing this long times out. A multiplayer
+// room cannot start if the timeout leaves only one source.
 const LOADING_SILENCE_MS: u64 = 60_000;
 // Even a loading source that still answers departs once the room is this old.
 const LOADING_LIMIT_MS: u64 = 180_000;
@@ -1733,6 +1733,11 @@ impl ClosedStartups {
     }
 }
 
+enum StartTimeout {
+    Silence,
+    Loading,
+}
+
 pub(super) struct OrderingRoom {
     certificate: OrderingCertificate,
     agreement: [u8; 32],
@@ -1757,6 +1762,7 @@ pub(super) struct OrderingRoom {
     agreement_mismatch: bool,
     // That refusal, until the server counts it for its journal report.
     mismatch_uncounted: bool,
+    start_timeout_uncounted: Option<StartTimeout>,
     next_seq: u64,
     history: VecDeque<Stored>,
     history_bytes: usize,
@@ -1821,6 +1827,7 @@ impl OrderingRoom {
             cancel_requested: false,
             agreement_mismatch: false,
             mismatch_uncounted: false,
+            start_timeout_uncounted: None,
             next_seq: 1,
             history: VecDeque::new(),
             history_bytes: 0,
@@ -1845,6 +1852,11 @@ impl OrderingRoom {
         self.pace.count_changes(counts);
         counts.desyncs += u64::from(std::mem::take(&mut self.desyncs));
         counts.start_mismatches += u64::from(std::mem::take(&mut self.mismatch_uncounted));
+        match self.start_timeout_uncounted.take() {
+            Some(StartTimeout::Silence) => counts.start_silence += 1,
+            Some(StartTimeout::Loading) => counts.start_loading_limit += 1,
+            None => {}
+        }
     }
 
     /// Any packet that passed authentication and the rate limits keeps a
@@ -2548,21 +2560,47 @@ impl OrderingRoom {
         }
     }
 
-    /// Starts once every remaining source is ready. A federated start belongs
-    /// to the coordinator relay.
+    /// A final Ready and a timer tick can arrive in either order. Recheck
+    /// all seats here, including those that sent Ready before losing contact.
     fn start_when_ready(&mut self, now_ms: u64) {
-        if !self.federated()
-            && self.starts_at.is_none()
-            && self.active != 0
-            && self.ready == self.active
-        {
+        if self.federated() || self.starts_at.is_some() || self.active == 0 {
+            return;
+        }
+        let mut connected = self.sources.iter().enumerate().filter(|(i, source)| {
+            self.active & (1 << i) != 0
+                && now_ms.saturating_sub(source.heard_ms) < LOADING_SILENCE_MS
+        });
+        if self.certificate.sources_mask.count_ones() > 1 && connected.nth(1).is_none() {
+            self.cancel_loading(now_ms, StartTimeout::Silence);
+        } else if self.ready == self.active {
             self.starts_at = Some(now_ms.saturating_add(START_DELAY_MS));
         }
     }
 
-    /// Silence ends one of this relay's own places only past these limits:
-    /// before the start for a source that never became ready, after it for
-    /// any source. A federated startup cannot drop a source alone, so a
+    fn cancel_loading(&mut self, now_ms: u64, reason: StartTimeout) {
+        self.start_timeout_uncounted = Some(reason);
+        self.cancel(now_ms);
+    }
+
+    /// A single relay can let the remaining players start together. With
+    /// only one left, close the attempt just like a Leave before the start.
+    fn loading_timeout(&mut self, source: u8, silent: u64, now_ms: u64) {
+        if self.federated() {
+            self.cancel_requested = true;
+        } else if self.active.count_ones() <= 2 {
+            let reason = if silent >= LOADING_SILENCE_MS {
+                StartTimeout::Silence
+            } else {
+                StartTimeout::Loading
+            };
+            self.cancel_loading(now_ms, reason);
+        } else {
+            self.retire(source, true, now_ms);
+        }
+    }
+
+    /// Drop an unready source past its loading limit or a silent player
+    /// during play. A federated startup cannot drop a source alone, so a
     /// loading source past its limit asks the coordinator to cancel.
     fn retire_absent(&mut self, now_ms: u64) {
         for source in 0..MAX_PEERS {
@@ -2579,11 +2617,7 @@ impl OrderingRoom {
                 && (silent >= LOADING_SILENCE_MS
                     || now_ms.saturating_sub(self.created_ms) >= LOADING_LIMIT_MS)
             {
-                if self.federated() {
-                    self.cancel_requested = true;
-                } else {
-                    self.retire(source, true, now_ms);
-                }
+                self.loading_timeout(source, silent, now_ms);
             }
         }
         self.start_when_ready(now_ms);
@@ -3745,6 +3779,15 @@ impl RelayServer {
                         ordering.ready
                     }
                 };
+                if ordering.active == 0 {
+                    return self.ordering_reply(
+                        message.ticket,
+                        error(OrderError::Inactive, 0),
+                        now,
+                        now_ms,
+                        crate::link::SEND_OTHER,
+                    );
+                }
                 let mut ready = vec![READY_EVENT];
                 ready.extend_from_slice(&ready_mask.to_le_bytes());
                 ready.extend_from_slice(&ordering.certificate.sources_mask.to_le_bytes());

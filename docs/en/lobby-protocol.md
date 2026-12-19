@@ -429,6 +429,9 @@ An HTTP reply alone never establishes a UDP peer connection. Each client sends
 `relay_ready` only after the authenticated UDP admission completes. The server emits
 `start_confirmed` after every admitted member has acknowledged that same match.
 Clients then measure actual peer round trips through their reliable UDP owner.
+If an unanswered measurement expires, a client can try that peer twice more
+within the original 30-second deadline. Each replacement has its own sequence
+and send time. Replies from earlier attempts cannot complete it.
 Every `latency_ready` report contains each other canonical source exactly once;
 the service sends the same per-source maxima in `timing_confirmed` to everyone.
 For one human playing against AI, there are no remote peers: the latency report
@@ -619,7 +622,10 @@ is `{mean,max,samples}` or null, `tick_ms_p50`, `tick_ms_p99`, `fps_p50`, `fps_p
 `platform` is a coarse OS/CPU tag such as `windows-x64`, `macos-arm64`, `linux-x64`,
 `android-arm64` or `wasm`; `game_speed` is the active simulation tick rate in frames per second.
 `started` says the relay's clock for the match started. `failure` is null, or names the
-error that ended the match on this game: `agreement_mismatch`, `start_cancelled`, `modified_retry`,
+error that ended the match on this game: `agreement_mismatch`, `start_cancelled`,
+`start_send_failed` (no readiness request could be sent), `start_no_reply`
+(readiness sent but no ordering status received), `start_reply_lost`
+(status replies stopped before the start), `modified_retry`,
 `invalid_cursor`, `refused`, `history_expired`, `invalid_timeline`, `desync`, `unavailable`,
 `federation_lost` (a marked game ended after its relays lost contact),
 `absent` (no answer from the relay for ten minutes), `queue_full`, `newer_client_required` or
