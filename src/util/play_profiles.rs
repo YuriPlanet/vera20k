@@ -1679,16 +1679,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: None,
     },
     SettingSpec {
-        key: "SmoothLighting",
-        label_key: "VERA:SmoothLighting",
-        help_key: "VERA:SmoothLightingHelp",
-        category: SettingCategory::Visuals,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
         key: "HdMapPreviews",
         label_key: "VERA:HdMapPreviews",
         help_key: "VERA:HdMapPreviewsHelp",

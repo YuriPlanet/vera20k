@@ -71,9 +71,8 @@ fn normalized_house_laser_rgb(rgb: [u8; 3]) -> [u8; 3] {
     normalize(channels).0.map(|channel| channel as u8)
 }
 
-/// Bit 23 of `PaletteLight.0[0]`: selects smooth sub-cell lepton lightmap
-/// evaluation in world shaders when smooth lighting is enabled at runtime.
-/// Always zero in classic retail lighting mode.
+/// Bit 23 of `PaletteLight.0[0]` marks a world draw that samples the lightmap.
+/// UI and effects with their own lighting leave it clear.
 pub const SMOOTH_LIGHT_BIT: u32 = 1 << 23;
 
 /// Smooth lighting coordinate mode 0: reconstruct the ground projection row

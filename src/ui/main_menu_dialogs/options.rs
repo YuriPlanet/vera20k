@@ -1236,8 +1236,6 @@ pub enum LauncherCheckboxId {
     SmoothSidebar,
     /// The online client's enlarged art draws lightly smoothed.
     SmoothOnlineMenus,
-    /// Point lights evaluate through a smooth sub-cell lepton lightmap.
-    SmoothLighting,
     /// The main menu, Single Player, Movies & Credits, Skirmish and Options
     /// fill a wide window.
     WideMainMenu,
@@ -1579,7 +1577,6 @@ pub const ROWS: &[Row] = {
             "RenderInterpolation"
         ),
         row!(General, Checkbox(SmoothOnlineMenus), "SmoothOnlineMenus"),
-        row!(General, Checkbox(SmoothLighting), "SmoothLighting"),
         row!(General, Checkbox(WideMainMenu), "WideMainMenu"),
         row!(General, Checkbox(HdMapPreviews), "HdMapPreviews"),
         row!(General, Checkbox(VeraIcon), "VeraIcon"),

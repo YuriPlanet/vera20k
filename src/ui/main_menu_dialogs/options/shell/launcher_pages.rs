@@ -294,11 +294,9 @@ pub(super) fn controls(
             // Enhancements' heading place, with its rows 28 pixels under it.
             heading(&mut row, "VERA:ExperimentalHeading", 46);
             let top = 74;
-            let pitch = if cfg!(target_os = "android") { 21 } else { 24 };
             for (i, id) in [
                 Check::SmoothSidebar,
                 Check::SmoothOnlineMenus,
-                Check::SmoothLighting,
                 Check::ShowStringKeys,
                 Check::PerformanceStats,
                 #[cfg(target_os = "android")]
@@ -309,7 +307,7 @@ pub(super) fn controls(
             .filter(|&id| preference_visible(plan, id))
             .enumerate()
             {
-                check(&mut row, id, x, top + i as i32 * pitch);
+                check(&mut row, id, x, top + i as i32 * 24);
             }
             check(&mut row, Check::SkipIntro, right, top);
             check(&mut row, Check::VeraIcon, right, top + 24);

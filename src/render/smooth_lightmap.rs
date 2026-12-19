@@ -4,12 +4,11 @@
 //! dark posts, and radiation sites) onto a fixed world-space `Rgba16Float`
 //! grid indexed directly by lepton coordinates. Each texel stores the signed
 //! additive `(delta_r, delta_g, delta_b, delta_intensity)` sum in `1.0 == 1000`
-//! milli-units so bilinear sampling in world shaders produces continuous,
-//! zoom- and pan-invariant light pools free of 53/27-row and RGB565 banding.
+//! milli-units. The world shader mixes 97% per-pixel lighting with 3% from
+//! the cell centre so the original diamonds stay faintly visible.
 //!
-//! When smooth lighting is disabled (the retail default), no map-sized texture
-//! is allocated and the GPU binds a 1×1 neutral zero fallback with
-//! `enabled = 0.0`.
+//! The battlefield always uses this lightmap. UI and surface cameras bind
+//! a neutral 1×1 texture and retain their original palette conversion.
 //!
 //! ## Dependency rules
 //! - Part of render/ — reads `PointLight` from map/lighting and constants from
@@ -76,8 +75,7 @@ impl Default for SmoothLightParams {
     }
 }
 
-/// Owned 1×1 zero `Rgba16Float` fallback used when smooth lighting is off and
-/// on UI / surface camera bind groups.
+/// Owned 1×1 zero `Rgba16Float` fallback for cameras without a battlefield.
 pub struct NeutralSmoothLight {
     pub view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
@@ -598,17 +596,13 @@ impl SmoothLightmap {
         (&self.view, &self.sampler, &self.uniform, self.view_id)
     }
 
-    /// Synchronize GPU texture and parameters with current lighting state.
-    ///
-    /// Does zero allocation and zero rasterization work when `enabled` is
-    /// false, and zero texture uploads on steady/panning frames when
-    /// `source_revision` has not changed.
+    /// Synchronize the battlefield lightmap. A steady or panning frame with
+    /// the same source revision needs no texture upload.
     #[allow(clippy::too_many_arguments)]
     pub fn sync<'a, I>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        enabled: bool,
         map_cells: [u16; 2],
         scenario_rgb: [f32; 3],
         scheme_rgb: [f32; 3],
@@ -618,16 +612,6 @@ impl SmoothLightmap {
     ) where
         I: IntoIterator<Item = &'a PointLight>,
     {
-        if !enabled {
-            let next_params = SmoothLightParams::default();
-            if self.params != next_params {
-                self.params = next_params;
-                queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.params));
-                self.generation = self.generation.wrapping_add(1);
-            }
-            return;
-        }
-
         let max_dim = device.limits().max_texture_dimension_2d;
         let needs_alloc = self
             .grid
@@ -635,6 +619,8 @@ impl SmoothLightmap {
             .is_none_or(|g| g.map_cells() != map_cells);
         let mut full_upload = false;
         if needs_alloc {
+            // Release the previous map's staging capacity when its size changes.
+            self.upload_scratch = Vec::new();
             let grid = SmoothLightmapGrid::new(map_cells, max_dim);
             let tex_size = grid.tex_size();
             let zero_bytes = vec![0u8; (tex_size[0] as usize) * (tex_size[1] as usize) * 8];

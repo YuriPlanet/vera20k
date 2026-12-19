@@ -260,7 +260,7 @@ pub(super) fn build_world_instances(
     cursor: &crate::app::input::cursor::CursorTargets,
 ) -> WorldInstances {
     let hover = cursor.hover;
-    let smooth_lighting = settings.draws_smooth_lighting(platform.capture.choices());
+    let smooth_lighting = renderer.smooth_lightmap.is_enabled();
     let terrain_started = Instant::now();
     // The draw before hands its tile list back (`render_game`).
     let terrain_buffer = match_state

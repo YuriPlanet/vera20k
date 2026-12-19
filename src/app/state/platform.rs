@@ -84,7 +84,6 @@ pub struct CapturePresentation {
     pub sidebar: crate::ui::main_menu_dialogs::options::SidebarSize,
     pub hd_radar: bool,
     pub smooth_sidebar: bool,
-    pub smooth_lighting: bool,
     /// A map picture (`app::map_picture`) draws the battlefield alone,
     /// without the build description over it, and its camera goes past the
     /// playable area's edges.
@@ -98,7 +97,6 @@ impl Default for CapturePresentation {
             sidebar: crate::ui::main_menu_dialogs::options::SidebarSize::Normal,
             hd_radar: false,
             smooth_sidebar: false,
-            smooth_lighting: false,
             map_picture: false,
         }
     }

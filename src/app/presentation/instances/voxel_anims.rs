@@ -204,7 +204,7 @@ pub(crate) fn voxel_anim_visitor<'a>(
         axis: super::helpers::depth_axis(&match_state.match_presentation),
     };
     let presentation = match_state.match_presentation;
-    let smooth_lighting = settings.draws_smooth_lighting(platform.capture.choices());
+    let smooth_lighting = renderer.smooth_lightmap.is_enabled();
     Some(
         move |caches: &mut crate::app::renderer_state::UnitFrameCaches,
               objects: &mut PlannedObjects,

@@ -768,7 +768,7 @@ pub(crate) fn unit_visitor<'a>(
     let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
     let ignore_visibility = match_state.sandbox_full_visibility();
-    let smooth_lighting = settings.draws_smooth_lighting(platform.capture.choices());
+    let smooth_lighting = renderer.smooth_lightmap.is_enabled();
     let art_reg: Option<&crate::rules::art_data::ArtRegistry> = rules.map(|rules| rules.art());
     // VERA-only, experimental (docs/en/picture-model-art.md): the rules when a
     // type declares a model, else None and no draw looks for one.

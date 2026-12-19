@@ -251,10 +251,6 @@ pub struct RetailOptionsProfile {
     /// art through the smooth shader (`BatchRenderer::draw_chrome`). Off by
     /// default; presentation only.
     smooth_online_menus: bool,
-    /// `[VERA] SmoothLighting=`: evaluate point lights through the smooth
-    /// sub-cell lepton lightmap free of palette and RGB565 banding. Off by
-    /// default so classic retail lighting stays exact.
-    smooth_lighting: bool,
     /// `[VERA] WideMainMenu=`: the main menu, Single Player, Movies & Credits, the offline
     /// Skirmish page and Options fill a window wide enough for each (their
     /// `wide` layouts).
@@ -653,7 +649,6 @@ impl Default for RetailOptionsProfile {
             hd_radar: false,
             smooth_sidebar: false,
             smooth_online_menus: false,
-            smooth_lighting: false,
             wide_main_menu: false,
             campaign_wide_layout: false,
             campaign_faction_colors: false,
@@ -739,7 +734,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 89 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 88 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1030,7 +1025,6 @@ impl RetailOptionsProfile {
             self.smooth_sidebar = vera.read_bool("SmoothSidebar", self.smooth_sidebar);
             self.smooth_online_menus =
                 vera.read_bool("SmoothOnlineMenus", self.smooth_online_menus);
-            self.smooth_lighting = vera.read_bool("SmoothLighting", self.smooth_lighting);
             self.wide_main_menu = vera.read_bool("WideMainMenu", self.wide_main_menu);
             self.campaign_wide_layout =
                 vera.read_bool("CampaignWideLayout", self.campaign_wide_layout);
@@ -1384,10 +1378,6 @@ impl RetailOptionsProfile {
                     "SmoothOnlineMenus",
                     format_bool(self.smooth_online_menus).to_string(),
                 ),
-                (
-                    "SmoothLighting",
-                    format_bool(self.smooth_lighting).to_string(),
-                ),
                 ("WideMainMenu", format_bool(self.wide_main_menu).to_string()),
                 (
                     "CampaignWideLayout",
@@ -1584,6 +1574,7 @@ impl RetailOptionsProfile {
             &[
                 "MenuLevel",
                 "RA2Look",
+                "SmoothLighting",
                 "SoundDefaultsApplied",
                 "SkipStartupLogo",
                 "WindowX",
@@ -2225,12 +2216,6 @@ impl RetailOptionsProfile {
     pub fn draws_smooth_online_menus(&self, native_shell_ui: bool) -> bool {
         self.smooth_online_menus && !native_shell_ui
     }
-
-    /// Whether tactical world lighting uses the smooth sub-cell lepton lightmap
-    /// (`[VERA] SmoothLighting=`, off by default for exact classic lighting).
-    pub fn draws_smooth_lighting(&self, capture: Option<&CapturePresentation>) -> bool {
-        capture.map_or(self.smooth_lighting, |capture| capture.smooth_lighting)
-    }
 }
 
 /// The profile value behind an Options page box, borrowed with `$borrow`
@@ -2268,7 +2253,6 @@ macro_rules! stored_box {
             C::HdRadar => $($borrow)+ $profile.hd_radar,
             C::SmoothSidebar => $($borrow)+ $profile.smooth_sidebar,
             C::SmoothOnlineMenus => $($borrow)+ $profile.smooth_online_menus,
-            C::SmoothLighting => $($borrow)+ $profile.smooth_lighting,
             C::WideMainMenu => $($borrow)+ $profile.wide_main_menu,
             C::VSync => $($borrow)+ $profile.vsync,
             C::RenderInterpolation => $($borrow)+ $profile.render_interpolation,
@@ -3734,7 +3718,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         );
         for style in [false, true] {
             let input = format!(
-                "[VERA]\nYROriginalStyle={}\nRenderInterpolation={}\nRA2Look=yes\nWolTestService=yes\nUnowned=keep\n",
+                "[VERA]\nYROriginalStyle={}\nRenderInterpolation={}\nRA2Look=yes\nSmoothLighting=no\nWolTestService=yes\nUnowned=keep\n",
                 format_bool(style),
                 format_bool(!style),
             );
@@ -3743,6 +3727,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             let written = profile.transform_settings(input.as_bytes());
             let text = String::from_utf8_lossy(&written);
             assert!(!text.contains("RA2Look="));
+            assert!(!text.contains("SmoothLighting="));
             assert_eq!(profile.render_interpolation, !style);
             assert!(!text.contains("WolTestService="), "{text}");
             assert!(text.contains("Unowned=keep"));
@@ -4231,39 +4216,5 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
         let bad_ini = read(b"[VERA]\nCopilot=../escape.wasm\n");
         assert!(bad_ini.copilot().is_empty());
-    }
-
-    #[test]
-    fn smooth_lighting_defaults_off_and_round_trips_through_the_vera_section() {
-        let startup = RetailStartupOptions::default();
-        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
-
-        let defaults = read(b"");
-        assert!(!defaults.smooth_lighting);
-        assert!(!defaults.draws_smooth_lighting(None));
-
-        let capture_on = CapturePresentation {
-            smooth_lighting: true,
-            ..CapturePresentation::default()
-        };
-        assert!(defaults.draws_smooth_lighting(Some(&capture_on)));
-
-        let mut profile = read(b"[VERA]\nSmoothLighting=yes\n");
-        assert!(profile.smooth_lighting);
-        assert!(profile.draws_smooth_lighting(None));
-        let capture_off = CapturePresentation {
-            smooth_lighting: false,
-            ..CapturePresentation::default()
-        };
-        assert!(!profile.draws_smooth_lighting(Some(&capture_off)));
-
-        let reloaded = read(&profile.transform_settings(b""));
-        assert!(reloaded.smooth_lighting);
-
-        assert!(profile.box_ticked(LauncherCheckboxId::SmoothLighting));
-        profile.tick_box(LauncherCheckboxId::SmoothLighting, false);
-        assert!(!profile.box_ticked(LauncherCheckboxId::SmoothLighting));
-        let reloaded_off = read(&profile.transform_settings(b""));
-        assert!(!reloaded_off.smooth_lighting);
     }
 }

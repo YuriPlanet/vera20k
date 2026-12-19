@@ -218,7 +218,6 @@ fn render_smooth_quad(
     lightmap.sync(
         &gpu.device,
         &gpu.queue,
-        true,
         [64, 64],
         scenario_rgb,
         scenario_rgb,
@@ -631,24 +630,27 @@ fn all_four_point_light_types_produce_smooth_band_free_pools() {
 }
 
 #[test]
-#[ignore = "requires a GPU; verifies classic lighting is bit-exact when smooth lighting is disabled"]
-fn classic_mode_matches_retail_palette_bit_for_bit_when_disabled() {
+#[ignore = "requires a GPU; verifies unbound draws retain their exact palette colours"]
+fn draws_without_a_world_lightmap_keep_the_original_palette() {
     let gpu = Gpu::new();
     let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
     let mut lightmap = SmoothLightmap::new(&gpu.device, &gpu.queue);
 
-    // Keep smooth lightmap disabled (neutral binding).
+    // An empty battlefield still uses smooth ambient lighting. A surface
+    // camera without a lightmap must keep its neutral binding.
+    assert!(!lightmap.is_enabled());
     lightmap.sync(
         &gpu.device,
         &gpu.queue,
-        false,
-        [32, 32],
+        [1, 1],
         [1.0; 3],
         [1.0; 3],
         false,
         1,
         || std::iter::empty::<&PointLight>(),
     );
+    assert!(lightmap.is_enabled());
+    batch.bind_smooth_lightmap(&gpu.device, Some(&lightmap));
     batch.bind_smooth_lightmap(&gpu.device, None);
 
     let size = [64u32, 64u32];
@@ -836,7 +838,6 @@ fn elevation_wrapping_aligns_terrain_z_ramps_cliffs_bridges_buildings_and_units(
     lightmap.sync(
         &gpu.device,
         &gpu.queue,
-        true,
         [32, 32],
         [0.8, 0.8, 0.9],
         [0.8, 0.8, 0.9],
@@ -1211,7 +1212,6 @@ fn smooth_shadow_halving_avoids_rgb565_banding() {
     lightmap.sync(
         &gpu.device,
         &gpu.queue,
-        true,
         [64, 64],
         [0.8, 0.85, 1.0],
         [0.8, 0.85, 1.0],
@@ -1401,7 +1401,6 @@ fn override_retint_neutral_alt_palette_and_se_border() {
     lightmap.sync(
         &gpu.device,
         &gpu.queue,
-        true,
         [32, 32],
         [0.8, 0.8, 0.9],
         ion_rgb,
@@ -1556,7 +1555,6 @@ fn override_retint_neutral_alt_palette_and_se_border() {
     lightmap.sync(
         &gpu.device,
         &gpu.queue,
-        true,
         [32, 32],
         [1.0; 3],
         [1.0; 3],

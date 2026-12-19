@@ -76,7 +76,7 @@ pub(crate) fn build_fogged_instances(
         .camera[0],
         detail_level: presentation.in_game_options().detail_level as i32,
         high_terrain,
-        smooth_lighting: settings.draws_smooth_lighting(platform.capture.choices()),
+        smooth_lighting: renderer.smooth_lightmap.is_enabled(),
     };
     // A saved picture far off the view puts no pixel on it: its cell passes
     // it by before its pieces are built and uploaded. DrawAll4D1890's order

@@ -550,10 +550,10 @@ def _profile_extensions(profile: Mapping[str, Any], *, production_commands: bool
     if 'allow_load_segments' in profile and type(profile['allow_load_segments']) is not bool:
         raise ValidationError('profile.allow_load_segments must be a boolean')
     if 'presentation' in profile:
-        # The `[VERA]` Zoom/Sidebar/HdRadar/SmoothSidebar/SmoothLighting values
-        # and the wheel's view distance; Rust owns their effect on the frame.
+        # The `[VERA]` Zoom/Sidebar/HdRadar/SmoothSidebar values and the wheel's
+        # view distance; Rust owns their effect on the frame.
         presentation = require_object(profile['presentation'], 'profile.presentation')
-        optional = tuple(key for key in ('hd_radar', 'smooth_sidebar', 'smooth_lighting', 'wheel_zoom')
+        optional = tuple(key for key in ('hd_radar', 'smooth_sidebar', 'wheel_zoom')
                          if key in presentation)
         require_exact_keys(presentation, ('zoom', 'sidebar') + optional, 'profile.presentation')
         if 'wheel_zoom' in presentation and not wheel_zoom_in_range(presentation['wheel_zoom']):

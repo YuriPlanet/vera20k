@@ -1613,8 +1613,14 @@ impl MatchLighting {
         &self.grid
     }
 
-    pub fn dimensions(&self) -> [u16; 2] {
-        self.dimensions
+    /// Ambient light still uses the world shader on maps without point lights.
+    /// A single empty cell is enough until a lamp or radiation site appears.
+    pub fn lightmap_dimensions(&self) -> [u16; 2] {
+        if self.buildings.is_empty() && self.radiation.is_empty() {
+            [1, 1]
+        } else {
+            self.dimensions
+        }
     }
 
     pub fn source_revision(&self) -> u64 {
@@ -2202,6 +2208,41 @@ mod palette_producer_tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
     use crate::sim::scenario_session::ScenarioLightingState;
+
+    #[test]
+    fn lightmap_covers_the_field_from_the_first_source_until_the_last_is_gone() {
+        let terrain = crate::map::resolved_terrain::test_grid(
+            8,
+            5,
+            crate::map::resolved_terrain::test_flat_cell,
+        );
+        let mut lighting = MatchLighting {
+            dimensions: [terrain.width(), terrain.height()],
+            ..Default::default()
+        };
+        let lamp = PointLight {
+            center_x: 6 * 256 + 128,
+            center_y: 3 * 256 + 128,
+            radius_leptons: 512,
+            intensity: 200,
+            tint: [50, 50, 10],
+            active: true,
+            detail: true,
+        };
+        let building = |source| LightingEvent::Building { id: 1, source };
+        let radiation = |source| LightingEvent::Radiation {
+            site: RadSiteId::default(),
+            center: (6, 3),
+            source,
+        };
+        assert_eq!(lighting.lightmap_dimensions(), [1, 1]);
+        lighting.apply_events(&terrain, &[building(Some(lamp.clone()))]);
+        assert_eq!(lighting.lightmap_dimensions(), [8, 5]);
+        lighting.apply_events(&terrain, &[radiation(Some(lamp)), building(None)]);
+        assert_eq!(lighting.lightmap_dimensions(), [8, 5]);
+        lighting.apply_events(&terrain, &[radiation(None)]);
+        assert_eq!(lighting.lightmap_dimensions(), [1, 1]);
+    }
 
     #[test]
     fn palette_producers_preserve_normalized_common_from_real_map_grid() {

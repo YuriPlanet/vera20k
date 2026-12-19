@@ -35,9 +35,6 @@ pub(super) struct MapPresentationProfile {
     /// `SmoothSidebar=`: optional, off when absent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) smooth_sidebar: bool,
-    /// `SmoothLighting=`: optional, off when absent.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) smooth_lighting: bool,
     /// Optional mouse-wheel view distance (`MouseWheelZoom=`), as the
     /// multiple of the stock view the battlefield shows: any value whose
     /// camera zoom (1 / `wheel_zoom`) lies in the wheel's range
@@ -150,7 +147,6 @@ impl MapPresentationProfile {
                 sidebar: SidebarSize::from_ini_value(self.sidebar),
                 hd_radar: self.hd_radar,
                 smooth_sidebar: self.smooth_sidebar,
-                smooth_lighting: self.smooth_lighting,
                 map_picture: false,
             });
         crate::app::renderer_state::sync_zoom_pass(platform, renderer, options_profile);
@@ -1099,21 +1095,5 @@ impl MapCaptureProfile {
             }
         }
         Ok(())
-    }
-}
-
-#[cfg(all(test, tests_app_tactical_capture))]
-mod smooth_lighting_profile_tests {
-    use super::MapPresentationProfile;
-
-    #[test]
-    fn smooth_lighting_defaults_off_and_parses_when_enabled() {
-        let classic: MapPresentationProfile =
-            serde_json::from_str(r#"{"zoom": 100, "sidebar": 100}"#).unwrap();
-        assert!(!classic.smooth_lighting);
-        let smooth: MapPresentationProfile =
-            serde_json::from_str(r#"{"zoom": 100, "sidebar": 100, "smooth_lighting": true}"#)
-                .unwrap();
-        assert!(smooth.smooth_lighting);
     }
 }
