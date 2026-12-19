@@ -97,6 +97,9 @@ pub struct PlanningState {
     // Only present while expanding a single planning record. A Connect
     // can add members inside that record, so key by node and member count.
     pub(super) unarmed_in_batch: Option<BTreeSet<(u64, usize)>>,
+    // Only while expanding a formation. Each selected unit supplies its
+    // own order for the shared node, even after another group waypoint.
+    pub(super) formation_batch: bool,
     // AC4B48: PlanMgr's independent event copies, made inline by 6385C0 at
     // 638633..6386B5 (the identical 6375B0 has no callers), published by 637550.
     // Detach/capture changes the path, never these already-generated orders.
@@ -176,6 +179,7 @@ impl<'de> Deserialize<'de> for PlanningState {
             house_charges: stored.house_charges,
             select_expanding: false,
             unarmed_in_batch: None,
+            formation_batch: false,
             pending_publication: stored.pending_publication,
         };
         state.restore_index().map_err(serde::de::Error::custom)?;
@@ -1487,6 +1491,20 @@ fn planning_delete_record_for_node(
 }
 
 impl Simulation {
+    /// Use the last assigned move cell for the next formation match.
+    /// The shared waypoint marker can be far from this member's place.
+    pub fn planning_move_destination(&self, actor: u64) -> Option<(i16, i16)> {
+        let order = planning_tail_node(&self.planning, actor)?.order(actor)?;
+        match MegaMissionRecord::decode_planned(order)?.0.order {
+            MegaMissionOrder::Move { target_x, target_y } => Some((target_x, target_y)),
+            MegaMissionOrder::AttackMove {
+                destination: MegaMissionTarget::Cell { x, y },
+                ..
+            } => Some((x, y)),
+            _ => None,
+        }
+    }
+
     pub fn planning_paths(&self, owner: InternedId) -> Vec<PlanningPathView> {
         planning_paths(
             &self.substrate.entities,
@@ -3327,14 +3345,13 @@ fn planning_append(
     {
         return PlanningAppend::Joined;
     }
-    // Append fans out over the live tail membership. Refuse before any
-    // token, charge or node grows when one of those actors is outside
-    // this source's scope.
+    // Keep the whole tail in scope even when a formation supplies each
+    // member separately. A uniform node needs just one live owner check.
     if let PlanningAuthority::Source(_) = authority
         && planning_tail_node(&*planning, actor).is_some_and(|node| {
-            node.live_members
-                .values()
-                .any(|&member| !authority.permits(entities, interner, session, houses, member))
+            !planning_can_edit_node(
+                entities, interner, session, houses, planning, node.id, authority,
+            )
         })
     {
         return PlanningAppend::Refused;
@@ -3415,8 +3432,11 @@ fn planning_append(
         return refuse(lifecycle_outputs, PlanningAppendMessage::NodeMaximum);
     }
     // 0x00636EB0 reads the actor's tail before the new node joins it.
-    let tail_members: Vec<u64> = planning_tail_node(&*planning, actor)
-        .map(|node| node.live_members.values().copied().collect())
+    // Formation batches enumerate the members explicitly. Copying the
+    // first destination to the whole tail would discard every later dot.
+    let tail_members = planning_tail_node(&*planning, actor)
+        .filter(|_| !planning.formation_batch)
+        .map(|node| node.live_members.values().copied().collect::<Vec<_>>())
         .unwrap_or_default();
     let id = if let Some(id) = shared {
         id
@@ -3488,6 +3508,9 @@ fn planning_append(
     }
     if shared.is_none() {
         planning.index_node(id);
+    } else if planning.formation_batch {
+        // Only the first member of a drawn waypoint plays the add sound.
+        return PlanningAppend::Joined;
     }
     PlanningAppend::Added
 }

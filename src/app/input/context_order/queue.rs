@@ -1691,7 +1691,9 @@ fn queue_context_order(
                 consumed_attack_action = true;
             }
             if attack_target.is_none() && force_move_target.is_none() {
-                planning_cell = Some((target_rx, target_ry));
+                planning_cell = Some(crate::app::input::planning_mode::PlanningCell::Click((
+                    target_rx, target_ry,
+                )));
             }
             // VERA formation lock: a ground move, queued and forced ones
             // too, sends each locked unit to its own place around the
