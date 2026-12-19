@@ -1891,3 +1891,25 @@ fn ap020_gui_pending_input_step_matches_two_call_path() {
         }
     }
 }
+
+
+#[test]
+fn ap022_native_dispatch_receipt_distinguishes_admission_from_execution() {
+    use crate::sim::command_feedback::ExecutionStatus;
+    let (mut sim,rules)=synthetic_arena(0xA022);
+    let owner=american(&mut sim);
+    let payload=Command::Stop{entity_id:u64::MAX-1};
+    let (status,receipts)=sim.issue_tracked_local_commands(
+        &[CommandEnvelope::new(owner,sim.session().tick(),payload.clone())],7);
+    assert_eq!(format!("{status:?}"),"Accepted");
+    assert_eq!(receipts.len(),1);
+    assert!(sim.command_feedback.drain(owner).is_empty());
+    sim.advance_tick(&[],Some(&rules),None,None,33);
+    let rows=sim.command_feedback.drain(owner);
+    assert_eq!(rows.len(),1);
+    assert_eq!(rows[0].attempt,receipts[0].attempt);
+    assert_eq!(rows[0].command,payload);
+    assert_eq!(rows[0].status,ExecutionStatus::Refused);
+    assert!(rows[0].product.is_none());
+    assert!(sim.command_feedback.drain(owner).is_empty());
+}

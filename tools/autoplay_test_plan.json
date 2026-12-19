@@ -1,5 +1,5 @@
 {
-  "candidate": "AP-021",
+  "candidate": "AP-022",
   "expected_test_names": [
     "ap003_only_screen_requests_the_engineer_handoff",
     "ap003_visible_garrison_without_authored_gun_blocks_capture",
@@ -182,7 +182,12 @@
     "ap021_query_budget_never_spends_partial_cost_or_underflows",
     "ap021_typed_house_intent_reports_budget_wait_without_ghost_deduplication",
     "ap021_typed_placement_receipts_preserve_candidate_on_wait_and_reject_stale_evidence",
-    "ap021_weapon_capability_scans_past_eight_and_counts_elite_alternatives"
+    "ap021_weapon_capability_scans_past_eight_and_counts_elite_alternatives",
+    "ap022_batch_distinct_delivery_and_lost_holder_conserve_quantity",
+    "ap022_conversion_is_bound_to_exact_attempt_owner_and_native_source",
+    "ap022_corridor_hidden_boundary_and_budget_stay_unknown",
+    "ap022_cross_operation_target_change_retires_old_attempt",
+    "ap022_native_dispatch_receipt_distinguishes_admission_from_execution"
   ],
   "required_client_tests": [
     "autoplay_v4_borrowed_cameo_ids_match_saved_order",

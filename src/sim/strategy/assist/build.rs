@@ -183,6 +183,7 @@ pub(super) struct SiteJob {
     exit_next:Option<usize>,
     exhausted_since:Option<u64>,
     product_entity:Option<u64>,
+    attempt_id:Option<crate::sim::command_feedback::AttemptId>,
 }
 
 impl SiteJob {
@@ -191,6 +192,7 @@ impl SiteJob {
     }
 
     fn propose_placement(&mut self, cell: (u16, u16), now: u64) {
+        self.attempt_id = None;
         self.phase = SitePhase::PlacementProposed { cell, tick: now };
         self.retry_at = now.saturating_add(SITE_PLACEMENT_SETTLE_FRAMES);
     }
@@ -217,7 +219,28 @@ impl SiteJob {
         self.retry_at = tick.saturating_add(SITE_PLACEMENT_SETTLE_FRAMES);
     }
 
+    pub(super) fn bind_attempt(&mut self, cell: (u16,u16), attempt: crate::sim::command_feedback::Attempt) {
+        if self.phase == (SitePhase::AwaitingPlacement { cell })
+            && self.retry_at == attempt.issued_at.saturating_add(SITE_PLACEMENT_SETTLE_FRAMES)
+        { self.attempt_id = Some(attempt.id); }
+    }
+
+    pub(super) fn native_execution(&mut self, receipt: &crate::sim::command_feedback::Execution) {
+        use crate::sim::command_feedback::ExecutionStatus;
+        if self.attempt_id != Some(receipt.attempt.id) { return; }
+        self.attempt_id = None;
+        let exact_product = self.product_entity.is_some() && receipt.product == self.product_entity;
+        log::info!("auto play: skylyn_placement tick={} attempt={} applied={} product={:?} exact={exact_product}",
+            receipt.tick, receipt.attempt.id.0, receipt.status == ExecutionStatus::Applied, receipt.product);
+        if receipt.status == ExecutionStatus::Refused {
+            // Keep the paid product. Retry through the same candidate owner,
+            // with its existing settle interval rather than a new purchase.
+            self.phase = SitePhase::Search;
+        }
+    }
+
     fn advance(&mut self, now: u64) {
+        self.attempt_id = None;
         self.attempt = (self.attempt + 1) % PLACEMENT_ATTEMPTS;
         self.phase = SitePhase::Search;
         self.retry_at = if self.attempt == 0 {
@@ -603,6 +626,10 @@ pub(super) fn spend(
     }
     // A legal, justified economic investment can displace optional research
     // rather than waiting until a superweapon reservation has expired.
+    if continuity_support(brain,rules,obs,budget,out) {
+        queue_defense_in_parallel(brain,rules,obs,budget,out);
+        return;
+    }
     if income_investment(brain,rules,obs,budget,out){
         brain.expansion_bank.interrupt(obs.tick());
         queue_defense_in_parallel(brain,rules,obs,budget,out);
@@ -2431,6 +2458,53 @@ fn two_strip_budget_admits(free: i32, committed: i32, price: i32) -> bool {
 /// than all of it: a house that is saving for a maker is exactly a house whose
 /// wallet has not reached one, so asking the whole predicate would never
 /// reserve anything.
+/// Fund a missing, legally buildable MCV prerequisite in a mature single-yard
+/// base without requiring distant ore. This is prospective resilience, not
+/// an emergency reserve. No action below the real economic and armour floors.
+fn continuity_support(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,
+    budget:&Budget,out:&mut Outbox)->bool {
+    if !obs.production_enabled() || !obs.forces_enabled()
+        || brain.census.yards!=1 || brain.census.refineries==0 || brain.census.harvesters==0
+        || brain.director.under_attack_now() || brain.board.core_at_risk()
+        || brain.director.recovery_spending() || brain.mobilization.active()
+        || obs.power_balance()<0 || obs.power_blackout_active()
+        || super::expand::owns_yard_maker(&brain.census)
+        || brain.census.line(ProductionCategory::Building).busy()
+        || brain.census.available_fighters()<8 || brain.quality_reserve>0
+        || !brain.operations.support_due(obs.tick()) {return false;}
+    let free=budget.after_commitment(plan::proposed_cost(rules,obs,out));
+    let reserve=super::economy::line_vehicle_floor(rules,obs).unwrap_or(900).saturating_mul(2);
+    // One damaged sole builder is a concrete continuity risk even between
+    // raids. Only surplus cash and a preflighted safely reachable home plot
+    // can fund an actual backup maker; do not save indefinitely for one.
+    if brain.census.units.iter().any(|u|u.traits.yard && u.health_permille<700)
+        && !brain.operations.backup_pending()
+        && !brain.census.line(ProductionCategory::Vehicle).busy()
+        && !plan::line_proposed(rules,obs,out,ProductionCategory::Vehicle)
+        && let Some((maker,id))=super::expand::yard_maker(rules,obs)
+        && obs.can_build(rules,maker,true)==CanBuild::Yes && obs.has_producer(rules,maker)
+        && free.free>=obs.cost_of(rules,maker).saturating_add(reserve)
+        && super::expand::continuity_site_available(brain,rules,obs,maker)
+    {
+        let mut funds=free;
+        if super::composition::queue_unit(rules,obs,&mut funds,out,Some((maker,id))) {
+            brain.operations.reserve_backup(obs.tick(),id);
+            log::info!("auto play: skylyn_backup_proposed tick={} type={} reserve={reserve}",obs.tick(),maker.id);
+            return true;
+        }
+    }
+    let Some((ty,id))=super::expand::yard_maker_support(rules,obs,&brain.census) else {return false;};
+    if obs.cost_of(rules,ty)<=0 || free.free<obs.cost_of(rules,ty).saturating_add(reserve)
+        || plan::power_deficit(rules,obs,&brain.census,ty.power.min(0))>0
+        || !available_structure(brain,rules,obs,ty,id) {return false;}
+    build_next(brain,rules,obs,&free,out,Some(plan::Chosen{step:None,item:Item::Support,ty,type_id:id}));
+    let proposed=plan::line_proposed(rules,obs,out,ProductionCategory::Building);
+    if proposed {
+        log::info!("auto play: skylyn_continuity_support tick={} type={} reserve={reserve}",obs.tick(),ty.id);
+    }
+    proposed
+}
+
 fn invest_second_base(brain:&mut AssistBrain,rules:&RuleSet,
     obs:&Observation<'_>,budget:&Budget,out:&mut Outbox)->bool {
     let now=obs.tick();

@@ -16,6 +16,10 @@ use crate::sim::production::CanBuild;
 pub struct Stamp {
     pub viewer: InternedId,
     pub tick: u64,
+    /// Cheap source identity for per-snapshot diagnostics. Full processed
+    /// rules identity is checked explicitly by describe(), not recomputed
+    /// inside every hot query.
+    pub rule_source_hash: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +146,43 @@ pub struct InfiltrationQuote {
     pub distance_cells: u16,
 }
 
+/// A visible-only, conservative terrain corridor, not an actor pathfinder.
+/// No occupancy, diagonal clearance, bridge deck, zone or special locomotor
+/// capability is certified by this model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CorridorSurface { Ground, Water, Air }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CorridorQuote {
+    pub distance_cells: u16,
+    pub inspected_cells: usize,
+}
+
+fn observed_corridor(
+    budget: &mut QueryBudget, from: (u16,u16), to: (u16,u16),
+    mut sample: impl FnMut((u16,u16))->Option<bool>,
+) -> (Coverage, Option<CorridorQuote>) {
+    use std::collections::{BTreeSet,VecDeque};
+    let mut seen=BTreeSet::new();
+    let mut queue=VecDeque::from([(from,0u16)]);
+    seen.insert(from);
+    let mut inspected=0;
+    while let Some((cell,distance))=queue.pop_front() {
+        if !budget.take(1) {return (Coverage::BudgetExhausted,None);}
+        inspected+=1;
+        if sample(cell)!=Some(true) {continue;}
+        if cell==to {return (Coverage::Partial,Some(CorridorQuote{distance_cells:distance,inspected_cells:inspected}));}
+        for (dx,dy) in [(0i32,-1),(1,0),(0,1),(-1,0)] {
+            let (Ok(x),Ok(y))=(u16::try_from(i32::from(cell.0)+dx),u16::try_from(i32::from(cell.1)+dy))
+                else {continue;};
+            if seen.insert((x,y)) {queue.push_back(((x,y),distance.saturating_add(1)));}
+        }
+    }
+    // Even a fully observed failed search cannot certify native unreachability:
+    // a wall may be destroyed or a special locomotor may cross this surface.
+    (Coverage::Unknown,None)
+}
+
 pub struct Query<'a, 'world> {
     obs: &'a Observation<'world>,
     rules: &'a RuleSet,
@@ -153,7 +194,7 @@ impl<'a, 'world> Query<'a, 'world> {
         Self { obs, rules, budget }
     }
     pub fn stamp(&self) -> Stamp {
-        Stamp { viewer: self.obs.house(), tick: self.obs.tick() }
+        Stamp { viewer: self.obs.house(), tick: self.obs.tick(), rule_source_hash: self.rules.source_ini_hash() }
     }
     pub fn remaining(&self) -> usize { self.budget.remaining() }
     fn answer<T>(&self, evidence: Evidence, coverage: Coverage, value: Option<T>) -> Answer<T> {
@@ -304,6 +345,30 @@ impl<'a, 'world> Query<'a, 'world> {
             Some(quote))
     }
 
+    /// Traverse only currently visible cells. Unknown boundaries do not
+    /// reveal the live path projection, and failure is never an admission.
+    pub fn corridor(&mut self, surface: CorridorSurface, from:(u16,u16), to:(u16,u16))
+        -> Answer<CorridorQuote> {
+        let evidence=Evidence::Model;
+        if surface==CorridorSurface::Air {
+            if !self.budget.take(2) {return self.answer(evidence,Coverage::BudgetExhausted,None);}
+            if ![from,to].into_iter().all(|(x,y)|self.obs.is_cell_in_playfield(x,y)
+                &&self.obs.is_cell_visible(x,y)) {return self.answer(evidence,Coverage::Unknown,None);}
+            return self.answer(evidence,Coverage::Partial,Some(CorridorQuote{
+                distance_cells:from.0.abs_diff(to.0).max(from.1.abs_diff(to.1)),inspected_cells:2}));
+        }
+        if surface==CorridorSurface::Ground && !self.obs.has_ground_grid() {
+            return self.answer(evidence,Coverage::Unknown,None);
+        }
+        let obs=self.obs;
+        let (coverage,value)=observed_corridor(&mut self.budget,from,to,|(x,y)|{
+            if !obs.is_cell_in_playfield(x,y) || !obs.is_cell_visible(x,y) {return None;}
+            Some(match surface {CorridorSurface::Ground=>obs.is_ground_walkable(x,y),
+                CorridorSurface::Water=>obs.known_water_cell(x,y),CorridorSurface::Air=>false})
+        });
+        self.answer(evidence,coverage,value)
+    }
+
     /// Search explicit candidate cells; do not call the native placement
     /// predicate on a hidden footprint. The caller chooses strategic ranking.
     pub fn sites(&mut self, type_id: InternedId, candidates: &[(u16, u16)], offset: usize)
@@ -380,6 +445,22 @@ impl<'a, 'world> Query<'a, 'world> {
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ap022_corridor_hidden_boundary_and_budget_stay_unknown() {
+        let mut budget=QueryBudget::new(64);
+        let (coverage,quote)=observed_corridor(&mut budget,(0,0),(2,0),|(x,y)|
+            (y==0 && x<2).then_some(true));
+        assert_eq!(coverage,Coverage::Unknown);
+        assert!(quote.is_none());
+        let mut budget=QueryBudget::new(32);
+        let (coverage,quote)=observed_corridor(&mut budget,(0,0),(2,0),|(x,y)|
+            (y==0 && x<=2).then_some(true));
+        assert_eq!(coverage,Coverage::Partial);
+        assert_eq!(quote.unwrap().distance_cells,2);
+        let mut budget=QueryBudget::new(1);
+        assert_eq!(observed_corridor(&mut budget,(0,0),(2,0),|_|Some(true)).0,Coverage::BudgetExhausted);
+    }
 
     #[test]
     fn ap021_hidden_worlds_do_not_reveal_live_contact_or_fire() {

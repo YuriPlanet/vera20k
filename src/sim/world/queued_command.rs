@@ -10,7 +10,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::command_schedule::command_dispatch_mode;
 use crate::sim::world::world_commands::decode_native_command_record;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum QueuedCommand {
     Native {
         record: CommandRecord,
@@ -21,10 +21,39 @@ pub enum QueuedCommand {
     Semantic {
         envelope: CommandEnvelope,
         processed: bool,
+        #[serde(skip)]
+        attempt: Option<crate::sim::command_feedback::Attempt>,
     },
 }
 
+// Evidence is not queue identity, replay equality or saved state.
+impl PartialEq for QueuedCommand {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Native { record:a, diagnostic_issue_tick:x },
+             Self::Native { record:b, diagnostic_issue_tick:y }) => a == b && x == y,
+            (Self::Semantic { envelope:a, processed:x, .. },
+             Self::Semantic { envelope:b, processed:y, .. }) => a == b && x == y,
+            _ => false,
+        }
+    }
+}
+impl Eq for QueuedCommand {}
+
 impl QueuedCommand {
+    pub(super) fn set_attempt(&mut self, tag: crate::sim::command_feedback::Attempt) -> bool {
+        match self {
+            Self::Semantic { attempt, .. } => { *attempt = Some(tag); true }
+            Self::Native { .. } => false,
+        }
+    }
+    pub(super) fn attempt(&self) -> Option<crate::sim::command_feedback::Attempt> {
+        match self {
+            Self::Semantic { attempt, .. } => *attempt,
+            Self::Native { .. } => None,
+        }
+    }
+
     /// Unwrap the compatibility carrier before inspecting its outer owner or
     /// tick. They must never replace any part of the native EventClass header.
     pub(super) fn from_envelope(envelope: CommandEnvelope) -> Self {
@@ -40,6 +69,7 @@ impl QueuedCommand {
             envelope => Self::Semantic {
                 envelope,
                 processed: false,
+                attempt: None,
             },
         }
     }

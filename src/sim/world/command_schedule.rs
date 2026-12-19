@@ -118,11 +118,6 @@ pub(crate) enum LocalCommandAdmission {
 }
 
 impl Simulation {
-    pub(crate) fn issue_local_command_receipt(&mut self, command: CommandEnvelope)
-        -> LocalCommandAdmission {
-        self.issue_local_commands_receipt([command])
-    }
-
     /// Same native preparation and capacity check as the UI batch API,
     /// but preserve the reason for a cooperative L2 client's wait.
     pub(crate) fn issue_local_commands_receipt(&mut self,
@@ -137,7 +132,36 @@ impl Simulation {
             &mut self.frame_command_admissions,
             self.replaying_recorded_commands,
             commands,
+            None,
         )
+    }
+
+    /// Offline automation may correlate semantic queue entries, without
+    /// changing their order, capacity, authority or native application.
+    pub(crate) fn issue_tracked_local_commands(
+        &mut self, commands: &[CommandEnvelope], authority: u64,
+    ) -> (LocalCommandAdmission, Vec<crate::sim::command_feedback::Admission>) {
+        use crate::sim::command_feedback::Admission;
+        if self.session.execution_topology().is_lockstep() {
+            return (self.issue_local_commands_receipt(commands.iter().cloned()), Vec::new());
+        }
+        let tags: Vec<_> = commands.iter().map(|c|
+            self.command_feedback.allocate(c.owner, c.execute_tick, authority)).collect();
+        let status = issue_local_commands_receipt(
+            &self.substrate.entities, &self.session, &self.houses,
+            &mut self.pending_commands, &mut self.local_commands,
+            &self.dispatch_reserved_slots, &mut self.frame_command_admissions,
+            self.replaying_recorded_commands, commands.iter().cloned(), Some(&tags),
+        );
+        // These are admission IDs, not effect proof. The expanded commands
+        // below lack exact semantic queue provenance and get no tag/receipt.
+        let admissions = if status == LocalCommandAdmission::Accepted {
+            commands.iter().zip(tags).filter(|(c, _)| !matches!(&c.payload,
+                Command::SetRally { .. } | Command::ArchiveObject { .. }
+                | Command::SynchronizedRecord { .. }) && !c.payload.uses_frame_ingress())
+                .map(|(c, attempt)| Admission { attempt, command: c.payload.clone() }).collect()
+        } else { Vec::new() };
+        (status, admissions)
     }
 
     /// Submit a freshly produced local command. Native events share the local
@@ -236,7 +260,7 @@ pub fn issue_local_commands(
     issue_local_commands_receipt(
         entities, session, houses, pending_commands, local_commands,
         dispatch_reserved_slots, frame_command_admissions,
-        replaying_recorded_commands, commands,
+        replaying_recorded_commands, commands, None,
     ) == LocalCommandAdmission::Accepted
 }
 
@@ -256,6 +280,7 @@ fn issue_local_commands_receipt(
     frame_command_admissions: &mut Vec<CommandEnvelope>,
     replaying_recorded_commands: bool,
     commands: impl IntoIterator<Item = CommandEnvelope>,
+    attempts: Option<&[crate::sim::command_feedback::Attempt]>,
 ) -> LocalCommandAdmission {
     if replaying_recorded_commands {
         return LocalCommandAdmission::Rejected;
@@ -263,8 +288,16 @@ fn issue_local_commands_receipt(
     let network = session.execution_topology().is_lockstep();
     let mut prepared = Vec::new();
     let mut valid = true;
-    for command in commands {
+    for (index, command) in commands.into_iter().enumerate() {
+        let before = prepared.len();
         valid &= prepare_local_command(entities, session, houses, command, &mut prepared);
+        // Only an exact one-to-one semantic command is attributable. Commands
+        // expanded into native packet records keep the legacy admission port.
+        if !network && prepared.len() == before + 1 && !prepared[before].1
+            && let Some(tag) = attempts.and_then(|tags| tags.get(index)).copied()
+        {
+            prepared[before].0.set_attempt(tag);
+        }
     }
     let native = prepared
         .iter()
@@ -1520,6 +1553,53 @@ impl Simulation {
         commands
     }
 
+    /// Capture the exact held native product before a queue/placement click.
+    /// No attribution is attempted for MOD per-factory demands, existing
+    /// orders on the strip, or a product without an allocated stable ID.
+    fn feedback_product_before(&self, cmd: &CommandEnvelope, rules: &RuleSet)
+        -> Option<(crate::sim::production::ProductionCategory, Option<u64>)>
+    {
+        use crate::sim::production::category_for_object;
+        if rules.general.per_factory_queues { return None; }
+        let category = match cmd.payload {
+            Command::QueueProduction { type_id } | Command::PlaceReadyBuilding { type_id, .. } =>
+                category_for_object(self.object_type(type_id, rules)?),
+            Command::PlaceProducedMobile { category } => category,
+            _ => return None,
+        };
+        let view = self.production().factories().view(cmd.owner, category);
+        if matches!(cmd.payload, Command::QueueProduction { .. }) {
+            return view.is_none_or(|v| v.object.is_none() && v.queue.is_empty())
+                .then_some((category, None));
+        }
+        let product = view?.complete_object()?;
+        if let Command::PlaceReadyBuilding { type_id, .. } = cmd.payload
+            && type_id != product.type_id { return None; }
+        Some((category, Some(product.entity_id?)))
+    }
+
+    fn feedback_product_after(&self, cmd: &CommandEnvelope, _rules: &RuleSet,
+        before: Option<(crate::sim::production::ProductionCategory, Option<u64>)>) -> Option<u64>
+    {
+        let (category, held) = before?;
+        let view = self.production().factories().view(cmd.owner, category);
+        match cmd.payload {
+            Command::QueueProduction { type_id } => {
+                let p = view?.object?;
+                (p.type_id == type_id).then_some(p.entity_id).flatten()
+            }
+            Command::PlaceReadyBuilding { .. } | Command::PlaceProducedMobile { .. } => {
+                let id = held?;
+                // The native holder relinquished precisely this product.
+                if view.and_then(|v| v.object).is_some_and(|p| p.entity_id == Some(id)) {
+                    return None;
+                }
+                self.entities().get(id).filter(|e| e.owner() == cmd.owner).map(|_| id)
+            }
+            _ => None,
+        }
+    }
+
     /// VERA-only: one command and its spawn-refresh report: a Deploy whose MCV left
     /// the store or carries the `TerminalLifetime` dying mark counts as a spawn.
     ///
@@ -1607,6 +1687,7 @@ impl Simulation {
     ) -> bool {
         let envelope = CommandEnvelope::new(owner, self.session.tick(), payload);
         self.ext_modules.begin_command_group();
+        self.command_feedback.before_dispatch(&envelope.payload,None,self.session.tick());
         self.apply_one_due_command(
             CommandSender::HouseOrder,
             &envelope,
@@ -1790,6 +1871,7 @@ impl Simulation {
                 None => {}
             }
             for command in &order {
+                self.command_feedback.before_dispatch(&command.payload,None,self.session.tick());
                 spawned |= self
                     .apply_one_due_command(
                         CommandSender::HouseOrder,
@@ -2040,6 +2122,14 @@ impl WorldCommandHost<'_, '_, '_> {
             QueuedCommand::Semantic { envelope, .. } => Some(envelope.clone()),
         };
         if let Some(command) = command {
+            use crate::sim::command_feedback::{Execution, ExecutionStatus};
+            let tag = entry.attempt();
+            let now = self.execute_tick;
+            self.sim.command_feedback.before_dispatch(&command.payload, tag, now);
+            // A known held product's identity is captured before native
+            // dispatch. A new queue request can bind only an empty line.
+            let product_before = tag.and_then(|_| self.sim.feedback_product_before(
+                &command, self.rules));
             let (applied, spawned) = self.sim.apply_one_due_command(
                 CommandSender::Player(entry.record().map(|record| record.house_id())),
                 &command,
@@ -2050,6 +2140,16 @@ impl WorldCommandHost<'_, '_, '_> {
             if let Some(record) = entry.record() {
                 self.frame_effects
                     .command_applied(self.sim, record, applied);
+            }
+            if let Some(attempt) = tag {
+                let product = if applied {
+                    self.sim.feedback_product_after(&command, self.rules, product_before)
+                } else { None };
+                self.sim.command_feedback.record_execution(Execution {
+                    attempt, tick: now, command: command.payload,
+                    status: if applied { ExecutionStatus::Applied } else { ExecutionStatus::Refused },
+                    product,
+                });
             }
             self.spawned |= spawned;
         }

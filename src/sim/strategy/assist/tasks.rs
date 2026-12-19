@@ -171,8 +171,7 @@ struct TargetAudit {
     adds:u64, removes:u64, cap_drops:u64, cap_rearms:u64,
 }
 
-/// A Deploy proposal is not a conversion receipt. Record the exact
-/// requested plot/type and all already-owned matching ids at that boundary.
+/// Task-bound native deploy request; only a native conversion can prove lineage.
 #[derive(Debug)]
 struct YardWitness {
     task: TaskId,
@@ -180,9 +179,10 @@ struct YardWitness {
     at:u64,
     site:(u16,u16),
     expected:InternedId,
-    before:BTreeSet<u64>,
+    attempt:Option<crate::sim::command_feedback::AttemptId>,
 }
 
+#[cfg(all(test, tests_sim_p_s))]
 fn unique_new_yard(before:&BTreeSet<u64>,candidates:impl Iterator<Item=u64>)->Option<u64> {
     let mut new=candidates.filter(|id|!before.contains(id));
     let first=new.next()?;
@@ -202,13 +202,11 @@ fn observed_yard_result(obs:&Observation<'_>,actor:u64,job:&Job,
     if !yard_witness_matches(job,witness,now)
         ||obs.owns_object(actor)||obs.observed_object_cell(actor).is_some()
     {return None;}
-    // This is a unique fresh observed building near the requested native
-    // plot, not an engine conversion token or proof of newly unlocked tech.
-    unique_new_yard(&witness.before,obs.own_entities().filter(|e|
-        e.type_id==witness.expected&&e.health>0
-        &&squared_distance(witness.site,e.cell)<=4*4
-        &&obs.observed_object_cell(e.entity_id).is_some())
-        .map(|e|e.entity_id))
+    let id = obs.conversion_result(witness.attempt?, actor,
+        crate::sim::command_feedback::ConversionKind::Deploy)?;
+    obs.own_entities().find(|e| e.entity_id == id && e.type_id == witness.expected
+        && e.health > 0 && squared_distance(witness.site, e.cell) <= 4 * 4)
+        .map(|e| e.entity_id)
 }
 
 #[derive(Debug)]
@@ -498,12 +496,21 @@ impl TaskLedger {
         let Some(job)=self.jobs.get(&actor)else{return;};
         if job.kind!=JobKind::Yard||job.phase!=Phase::AwaitingResult{return;}
         let (Some(site),Some(expected))=(job.cell,job.expected_building)else{return;};
-        let before=obs.own_entities().filter(|e|e.type_id==expected)
-            .map(|e|e.entity_id).chain(obs.visible_map_structures()
-                .filter(|e|e.type_id==expected).map(|e|e.entity_id)).collect();
+        // The board later binds the exact semantic native request. Do not
+        // snapshot unrelated nearby objects or guess lineage from a type.
+        let _ = obs;
         self.yard_witnesses.insert(actor, YardWitness {
-            task: job.id, queued: false, at: now, site, expected, before,
+            task: job.id, queued: false, at: now, site, expected, attempt: None,
         });
+    }
+
+    pub(super) fn bind_yard_attempt(&mut self, actor: u64,
+        attempt: crate::sim::command_feedback::Attempt)
+    {
+        if let Some(w) = self.yard_witnesses.get_mut(&actor)
+            && w.queued && w.at == attempt.issued_at
+            && self.jobs.get(&actor).is_some_and(|j| j.id == w.task)
+        { w.attempt = Some(attempt.id); }
     }
 
     pub(super) fn yard_queue_admitted(&mut self, now: u64, actor: u64) {
@@ -1047,7 +1054,7 @@ mod tests {
         l.yard_requested(20,actor);
         l.yard_witnesses.insert(actor,YardWitness{
             task: l.jobs[&actor].id, queued: false,
-            at:20,site:(30,30),expected:ty,before:BTreeSet::from([11])});
+            at:20,site:(30,30),expected:ty,attempt:None});
         let matches=|l:&TaskLedger,now:u64|yard_witness_matches(
             l.jobs.get(&actor).unwrap(),l.yard_witnesses.get(&actor).unwrap(),now);
         assert!(!matches(&l,20));
@@ -1061,7 +1068,7 @@ mod tests {
         l.yard_requested(25,actor);
         l.yard_witnesses.insert(actor,YardWitness{
             task: l.jobs[&actor].id, queued: false,
-            at:25,site:(30,30),expected:ty,before:BTreeSet::new()});
+            at:25,site:(30,30),expected:ty,attempt:None});
         l.yard_queue_admitted(25, actor);
         assert!(l.settle_request(25,actor,Goal::Deploy,true));
         assert!(matches(&l,26));

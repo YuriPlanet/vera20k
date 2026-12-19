@@ -23,34 +23,12 @@ struct Route {
     producer: u64,
     at: u64,
     admitted: bool,
+    attempt: Option<crate::sim::command_feedback::AttemptId>,
+    product: Option<u64>,
     progress: DeliveryProgress,
 }
 
-/// Quantity accounting for a persistent output commitment. Only a product
-/// identity taken from the native holder can advance delivery. Losing an
-/// undelivered holder does not undo earlier deliveries.
-#[derive(Debug)]
-struct DeliveryProgress {
-    requested: usize,
-    held: BTreeSet<u64>,
-    delivered: BTreeSet<u64>,
-}
-
-impl DeliveryProgress {
-    fn new(requested: usize) -> Self {
-        Self { requested, held: BTreeSet::new(), delivered: BTreeSet::new() }
-    }
-    fn remaining(&self) -> usize { self.requested.saturating_sub(self.delivered.len()) }
-    fn observe_holder(&mut self, actor: u64) -> bool {
-        if self.held.len() >= self.remaining() || self.delivered.contains(&actor) { return false; }
-        self.held.insert(actor)
-    }
-    fn lose_holder(&mut self, actor: u64) { self.held.remove(&actor); }
-    fn observe_delivery(&mut self, actor: u64) -> bool {
-        if !self.held.remove(&actor) { return false; }
-        self.delivered.insert(actor)
-    }
-}
+use super::operations::DeliveryProgress;
 
 #[derive(Debug,Default)]
 pub(super) struct Director {
@@ -213,6 +191,28 @@ pub(super) fn settle_admission(brain: &mut AssistBrain, type_id: InternedId, tic
     }
 }
 
+pub(super) fn bind_attempt(brain: &mut AssistBrain, type_id: InternedId,
+    attempt: crate::sim::command_feedback::Attempt)
+{
+    for route in brain.regional_production.queued_routes.values_mut() {
+        if route.admitted && route.type_id == type_id && route.at == attempt.issued_at {
+            route.attempt = Some(attempt.id);
+        }
+    }
+}
+
+pub(super) fn native_execution(brain: &mut AssistBrain, receipt: &crate::sim::command_feedback::Execution) {
+    use crate::sim::command_feedback::ExecutionStatus;
+    brain.regional_production.queued_routes.retain(|_, route| {
+        if route.attempt != Some(receipt.attempt.id) { return true; }
+        route.product = receipt.product;
+        let bound = receipt.status == ExecutionStatus::Applied && route.product.is_some();
+        log::info!("auto play: skylyn_production_receipt tick={} attempt={} producer={} bound={bound} product={:?}",
+            receipt.tick, receipt.attempt.id.0, route.producer, route.product);
+        bound
+    });
+}
+
 /// Bind only the real native factory product, and wait for physical
 /// handoff before passing the front hint to the existing ordinary planner.
 pub(super) fn observe_deliveries(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>){
@@ -226,8 +226,7 @@ pub(super) fn observe_deliveries(brain:&mut AssistBrain,rules:&RuleSet,obs:&Obse
         if !route.admitted || !obs.owns_object(route.producer) || obs.owned_by_hand(route.producer) {
             continue;
         }
-        if let Some(id)=obs.factory_line(line).filter(|f|f.product==Some(route.type_id))
-            .and_then(|f|f.product_entity) {
+        if let Some(id) = route.product.filter(|&id| obs.owns_object(id)) {
             if !route.progress.observe_holder(id) { continue; }
             log::debug!("auto play: stable_u19_product_bound tick={now} actor={id} target={} producer={}",route.target,route.producer);
             brain.regional_production.deliveries.insert(id,route);
@@ -251,7 +250,7 @@ pub(super) fn observe_deliveries(brain:&mut AssistBrain,rules:&RuleSet,obs:&Obse
         let Some(ty)=obs.object_type(rules,unit.type_id)else{continue;};
         if unit.type_id != route.type_id || !route.progress.observe_delivery(actor) { continue; }
         log::info!("auto play: skylyn_delivery tick={now} actor={actor} type={} delivered={} remaining={}",
-            route.type_id, route.progress.delivered.len(), route.progress.remaining());
+            route.type_id, route.progress.delivered(), route.progress.remaining());
         if !brain.census.main_available(&unit)
             ||brain.tracked.tasks.get(actor).is_some()||obs.attack_target(actor).is_some()
             ||!ordinary::search_ready(brain,actor)||!obs.visible_enemy_contains(route.target)
@@ -320,7 +319,7 @@ pub(super) fn route_queues(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observatio
         if !obs.can_switch_own_primary(rules,producer){continue;}
         out.primary_after_queue(producer,type_id);
         if let Some((_,target))=combat{
-            brain.regional_production.queued_routes.insert(line,Route { type_id, target, producer, at: now, admitted: false,
+            brain.regional_production.queued_routes.insert(line,Route { type_id, target, producer, at: now, admitted: false, attempt: None, product: None,
                 progress: DeliveryProgress::new(1) });
         }
         brain.regional_production.pending.insert(line,Request{type_id,producer,at:now});

@@ -492,9 +492,19 @@ pub(super) fn fill_lines(
     // Same valuable-asset selector for both game modes. Scenario cover
     // repair and other native engineer tasks remain the fallback, not
     // a competing strategic purchase policy.
-    let capture_purchase=if capture_line_open && engineering_allowed
+    // Escape a missing native construction/income chain with one real, safe
+    // capture operation. No ordinary engineer spending is enabled by this.
+    let recovery_capture = capture_line_open && obs.forces_enabled()
+        && !brain.director.under_attack_now() && !brain.board.core_at_risk()
+        && ((maker_needed && replacement.is_none())
+            || (brain.director.recovering_income() && independent_recovery))
+        && brain.operations.capture_due(obs.tick());
+    let capture_purchase=if recovery_capture {
+        asset_engineer_choice(brain,rules,obs,budget.free,true,true)
+            .map(|(ty,id,site)|{capture_target=Some(site);(ty,id)})
+    } else if capture_line_open && engineering_allowed
         && !brain.director.recovering_income() {
-        asset_engineer_choice(brain,rules,obs,capture_free,true)
+        asset_engineer_choice(brain,rules,obs,capture_free,true,false)
             .map(|(ty,id,site)|{capture_target=Some(site);(ty,id)})
     }else{None};
     let capture_purchase=capture_purchase.or_else(||{
@@ -580,6 +590,7 @@ pub(super) fn fill_lines(
         }
     }
     let cross_target=cross_region_target(brain,rules,obs);
+    brain.operations.sync_cross(cross_target,obs.tick());
     if cross_target.is_none()&&brain.cross_region.save_until>obs.tick(){
         brain.cross_region.save_until=0;
         brain.cross_region.save_after=brain.cross_region.save_after.max(obs.tick().saturating_add(CROSS_SAVE_REST));
@@ -588,8 +599,7 @@ pub(super) fn fill_lines(
         // Try the existing route-aware owners, not a speculative generic
         // ship or aircraft purchase. Actual native production gates still
         // decide. At most one request per review interval.
-        if obs.tick()>=brain.cross_region.purchase_after{
-            brain.cross_region.purchase_after=obs.tick().saturating_add(CROSS_SAMPLE_TERM);
+        if brain.operations.cross_due(obs.tick()){
             for category in [ProductionCategory::Ship,ProductionCategory::Aircraft,ProductionCategory::Vehicle]{
                 if brain.census.line(category).busy()
                     ||super::plan::line_proposed(rules,obs,out,category)
@@ -599,10 +609,14 @@ pub(super) fn fill_lines(
                 let wanted=if category==ProductionCategory::Ship&&has_naval_factory(rules,obs){
                     naval_combat(brain,rules,obs,budget.free)
                         .or_else(||expedition_carrier(brain,rules,obs,category,budget.free))
+                }else if category==ProductionCategory::Aircraft {
+                    expedition_carrier(brain,rules,obs,category,budget.free)
+                        .or_else(||cross_aircraft(brain,rules,obs,target,budget.free))
                 }else if category!=ProductionCategory::Ship{
                     expedition_carrier(brain,rules,obs,category,budget.free)
                 }else{None};
                 if queue_unit(rules,obs,&mut budget,out,wanted){
+                    if let Some((_,id))=wanted {brain.operations.propose(obs.tick(),category,id);}
                     air_claimed.push(category);
                     vehicle_claimed|=category==ProductionCategory::Vehicle;
                     brain.cross_region.save_until=0;
@@ -1782,12 +1796,12 @@ fn engineering_demand<'r>(brain:&mut AssistBrain,rules:&'r RuleSet,
 /// not consult shrouded neutral structures to plan spending or navigation.
 fn asset_engineer_choice<'r>(
     brain: &AssistBrain, rules: &'r RuleSet, obs: &Observation<'_>, free: i32,
-    regional:bool,
+    regional:bool, recovery_only:bool,
 ) -> Option<(&'r ObjectType, InternedId, crate::sim::control::observation::EnemyEntity)> {
-    if brain.director.under_attack_now() || brain.director.recovering_income()
+    if brain.director.under_attack_now() || (!recovery_only && brain.director.recovering_income())
         || !brain.engineers.may_buy(obs.tick()) { return None; }
     let (field,_)=capture_engineer_stock(brain,obs);
-    if field>=4 {return None;}
+    if field >= (if recovery_only {1} else {4}) {return None;}
     // A just-completed product is not an idle engineer, but it is already
     // paid for. Wait for native delivery before buying another one.
     if brain.census.units.iter().any(|u|u.traits.engineer && !u.hand && !u.orderable
@@ -1809,6 +1823,14 @@ fn asset_engineer_choice<'r>(
             .filter_map(|(site,repair)|(!repair).then_some(site)) {
             let Some(ty)=obs.object_type(rules,site.type_id) else {continue;};
             let target=site.entity_id;
+            if recovery_only {
+                let restores_yard=!super::expand::yard_stands(&brain.census)
+                    && (ty.construction_yard || ty.build_const_eligible());
+                let restores_income=brain.director.recovering_income()
+                    && (ty.refinery || ty.produce_cash_amount>0);
+                if !(restores_yard || restores_income)
+                    || !obs.is_cell_visible(site.cell.0,site.cell.1) {continue;}
+            }
             let repairable=if rules.ares() {
                 ty.building_type_ext().engineer_repairable(ty.repairable)
             }else{ty.repairable};
@@ -1894,7 +1916,7 @@ fn initial_map_engineer<'r>(
 fn neutral_asset_engineer<'r>(
     brain: &AssistBrain, rules: &'r RuleSet, obs: &Observation<'_>, free: i32,
 ) -> Option<(&'r ObjectType, InternedId)> {
-    asset_engineer_choice(brain,rules,obs,free,false).map(|(ty,id,_)|(ty,id))
+    asset_engineer_choice(brain,rules,obs,free,false,false).map(|(ty,id,_)|(ty,id))
 }
 
 /// Field count includes a fresh product still awaiting its factory handoff;
@@ -1930,7 +1952,7 @@ fn urgent_engineer<'r>(
     let target_count = if free >= 3_500 { 2 } else { 1 };
     if !brain.engineers.siege_retry_ready(obs.tick()){return None;}
     if live<target_count {
-        if let Some((ty,id,_))=asset_engineer_choice(brain,rules,obs,free,false){
+        if let Some((ty,id,_))=asset_engineer_choice(brain,rules,obs,free,false,false){
             return Some((ty,id));
         }
     }
@@ -2020,7 +2042,6 @@ pub(super) struct CrossRegion {
     yard_quote:Option<(InternedId,i32)>,
     save_until:u64,
     save_after:u64,
-    purchase_after:u64,
 }
 
 fn cross_idle_mass(total:usize,idle:usize)->bool {
@@ -2169,6 +2190,42 @@ pub(super) fn cross_region_target(brain:&AssistBrain,rules:&RuleSet,obs:&Observa
     let (cell,type_id)=obs.object_cell_and_type(id)?;
     let e=crate::sim::control::observation::EnemyEntity{entity_id:id,cell,type_id};
     cross_visible_target(brain,rules,obs,e).then_some(id)
+}
+
+/// A currently visible hostile building with confirmed cross-region demand
+/// may justify a small direct-air alternative. Existing air controllers own
+/// refit, target selection and sorties; this does not invent a flight order.
+fn cross_aircraft<'r>(brain:&AssistBrain,rules:&'r RuleSet,obs:&Observation<'_>,
+    target:u64,free:i32)->Option<(&'r ObjectType,InternedId)> {
+    use crate::rules::combat_capability::{WeaponMatch,weapon_match};
+    use crate::sim::control::knowledge_query::{Contact,CorridorSurface,Query,QueryBudget};
+    let mut query=Query::new(obs,rules,QueryBudget::new(16));
+    let Contact::Current(contact)=query.contact(None,target).value? else {return None;};
+    if contact.own || !obs.is_hostile(target) {return None;}
+    let enemy=obs.object_type(rules,contact.type_id)?;
+    let reserve=super::economy::line_vehicle_floor(rules,obs).unwrap_or(900).saturating_mul(2);
+    build::class_types(rules,obs,ObjectCategory::Aircraft)
+        .filter(|(ty,id)|!ty.spawned && super::orders::is_combat_unit(rules,ty)
+            && super::orders::ferry_mode(rules,ty).is_none()
+            && brain.census.type_count(*id)<2
+            && air_stock_allows(rules,obs,ty)
+            && obs.can_build(rules,ty,true)==CanBuild::Yes && obs.has_producer(rules,ty)
+            && obs.cost_of(rules,ty)>0 && obs.cost_of(rules,ty).saturating_add(reserve)<=free)
+        .filter_map(|(ty,id)|{
+            let producer=obs.current_producer(rules,ty)?;
+            let from=obs.observed_object_cell(producer)?;
+            // The corridor is only a conditional geometry lower bound.
+            // Revalidate actual production and sortie authority separately.
+            let mut route=Query::new(obs,rules,QueryBudget::new(2));
+            route.corridor(CorridorSurface::Air,from,contact.cell).value?;
+            let output=(0..ty.weapon_record_count()).filter_map(|slot|rules.weapon(ty.weapon_at(slot)?))
+                .filter_map(|w| match weapon_match(rules,w,enemy,false) {
+                    WeaponMatch::Direct(fire)=>Some(fire.output90()), _=>None,
+                }).max()?;
+            (output>0).then_some((ty,id,output))
+        }).max_by(|(a,aid,x),(b,bid,y)|x.cmp(y)
+            .then_with(||obs.cost_of(rules,b).cmp(&obs.cost_of(rules,a))).then_with(||bid.cmp(aid)))
+        .map(|(ty,id,_)|(ty,id))
 }
 
 fn cross_funding_window(now:u64,until:u64,after:u64)->(bool,u64,u64){

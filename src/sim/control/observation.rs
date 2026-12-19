@@ -2599,6 +2599,17 @@ impl<'a> Observation<'a> {
             .min_by_key(|(id,at)|(from.0.abs_diff(at.0).max(from.1.abs_diff(at.1)),*id))
     }
 
+    /// Exact native conversion lineage for this seat and admitted attempt.
+    /// The destination must still be a current own contact; never reveal
+    /// a captured, hidden or destroyed conversion result through the journal.
+    pub(crate) fn conversion_result(&self, attempt: crate::sim::command_feedback::AttemptId,
+        source: u64, kind: crate::sim::command_feedback::ConversionKind) -> Option<u64>
+    {
+        let c = self.sim.command_feedback.find_conversion(self.house, attempt, source, kind, self.tick())?;
+        (self.owns_object(c.result) && self.observed_object_cell(c.result).is_some())
+            .then_some(c.result)
+    }
+
     /// Current object position only if owned or presently visible. In
     /// particular a retained native target pointer is not a scout report.
     pub fn observed_object_cell(&self, actor: u64) -> Option<(u16,u16)> {

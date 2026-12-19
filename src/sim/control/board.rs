@@ -282,6 +282,11 @@ pub struct ControlBoard {
     /// House requests the brain asked for recently, and the tick each was
     /// asked on. See [`INTENT_ISSUE_COOLDOWN`].
     recent_intents: Vec<(Intent, u64)>,
+    authority_generation: u64,
+    accepted_attempts: Vec<crate::sim::command_feedback::Admission>,
+    native_applied: u64,
+    native_refused: u64,
+    native_stale: u64,
 }
 
 /// How long the same house request is held before the board lets it through
@@ -412,6 +417,11 @@ impl ControlBoard {
             budget_waits: 0,
             recent_intents: Vec::new(),
             recent_orders: Vec::new(),
+            authority_generation: 0,
+            accepted_attempts: Vec::new(),
+            native_applied: 0,
+            native_refused: 0,
+            native_stale: 0,
             managed_window: [0; 6],
             managed_tick: 0,
             move_window: BTreeMap::new(),
@@ -433,8 +443,13 @@ impl ControlBoard {
     /// longer in scope, so a paused retreat cannot fire after the user takes
     /// the unit back or changes the control-group filter.
     pub fn set_domains(&mut self, domains: AutoPlayDomains) {
-        let changed = self.domains.grouped_only != domains.grouped_only;
+        let old = self.domains;
+        let changed = old.grouped_only != domains.grouped_only;
         self.domains = domains;
+        if old != domains {
+            self.authority_generation = self.authority_generation.saturating_add(1);
+            self.brain.work_scope_changed(domains.production, domains.forces, domains.abilities);
+        }
         self.retain_managed_scope();
         if changed {
             self.actor_scope_changed();
@@ -452,6 +467,7 @@ impl ControlBoard {
     pub fn take_back(&mut self, groups: BTreeSet<u64>) {
         if self.player_groups != groups {
             self.player_groups = groups;
+            self.authority_generation = self.authority_generation.saturating_add(1);
             self.retain_managed_scope();
             self.actor_scope_changed();
         }
@@ -497,6 +513,9 @@ impl ControlBoard {
 
     fn notify_new_manual_holds(&mut self, before: &BTreeSet<u64>) {
         let handed: Vec<_> = self.player_authority.active().difference(before).copied().collect();
+        if self.player_authority.active() != before {
+            self.authority_generation = self.authority_generation.saturating_add(1);
+        }
         if !handed.is_empty() { self.brain.actors_handed_to_player(&handed); }
     }
 
@@ -623,6 +642,24 @@ impl ControlBoard {
     fn step_with_current_authority(
         &mut self, sim: &mut Simulation, rules: &RuleSet,
     ) -> Vec<Command> {
+        // Reconcile real dispatches even while the policy is paused. This
+        // cannot submit anything or reauthorize a withdrawn task.
+        let mut executed = sim.command_feedback.drain(self.owner);
+        // Facts remain in the engine, but an older authority generation may
+        // not advance a withdrawn policy commitment.
+        let total=executed.len();
+        executed.retain(|receipt| receipt.attempt.authority == self.authority_generation);
+        self.native_stale=self.native_stale.saturating_add((total-executed.len()) as u64);
+        for receipt in &executed {
+            match receipt.status {
+                crate::sim::command_feedback::ExecutionStatus::Applied =>
+                    self.native_applied=self.native_applied.saturating_add(1),
+                crate::sim::command_feedback::ExecutionStatus::Refused =>
+                    self.native_refused=self.native_refused.saturating_add(1),
+            }
+        }
+        if !executed.is_empty() { self.brain.native_executions(&executed); }
+        debug_assert!(self.accepted_attempts.is_empty());
         let effective = self.effective_domains();
         if sim.session().input_locked() || !effective.any() {
             return Vec::new();
@@ -924,11 +961,17 @@ impl ControlBoard {
             self.step_managed(sim, rules, &owner_name, &mut issued);
         }
 
+        if !self.accepted_attempts.is_empty() {
+            self.brain.native_admissions(&self.accepted_attempts);
+            self.accepted_attempts.clear();
+        }
         let execute_tick = sim.session().tick();
         // One line every ten seconds in the log the client already writes:
         // "the brain does nothing" and "the brain is refused" look the same
         // from the screen, and only these four counts tell them apart.
         if execute_tick % 600 == 0 {
+            log::info!("auto play: skylyn_native_receipts tick={execute_tick} applied={} refused={} stale={}",
+                self.native_applied,self.native_refused,self.native_stale);
             // A replay has commands but not the module that originated them.
             // This aggregates only *accepted* moves and names their source;
             // no per-frame spam is emitted for ordinary long navigation.
@@ -1186,7 +1229,9 @@ impl ControlBoard {
         let envelopes=commands.iter().cloned()
             .map(|command|CommandEnvelope::new(self.owner,sim.session().tick(),command))
             .collect::<Vec<_>>();
-        match sim.issue_local_commands_receipt(envelopes){
+        let (status, admissions) = sim.issue_tracked_local_commands(&envelopes, self.authority_generation);
+        self.accepted_attempts.extend(admissions);
+        match status {
             LocalCommandAdmission::Accepted=>{
                 // No intervening budget consumer between check and commit.
                 let committed=self.budget.try_commands(commands.len());
@@ -1410,7 +1455,9 @@ impl ControlBoard {
             return AdmissionStatus::Deferred(AdmissionDelay::BoardBudget);
         }
         let envelope = CommandEnvelope::new(self.owner, sim.session().tick(), command.clone());
-        match sim.issue_local_command_receipt(envelope) {
+        let (status, admissions) = sim.issue_tracked_local_commands(&[envelope], self.authority_generation);
+        self.accepted_attempts.extend(admissions);
+        match status {
             LocalCommandAdmission::Accepted=>{
                 crate::sim::production::trace::board(sim,self.owner,&command,"queued");
                 issued.push(command);

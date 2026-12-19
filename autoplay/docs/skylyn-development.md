@@ -119,3 +119,6 @@ Never remove failed tests or suppress warnings as a substitute for migration.
   effect attribution and practical behavioral regressions before merge.
 - Maintain a concise current handoff outside this document, not an appended
   per-round status diary.
+
+The current AP-022 candidate implementation and verification boundaries are
+documented in [SkyLyn Native AP-022 candidate](skylyn-ap022-native.md).

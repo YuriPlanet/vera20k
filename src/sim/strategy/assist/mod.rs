@@ -317,6 +317,7 @@ pub(super) mod recon;
 mod readiness;
 mod factory_handoff;
 mod regional_production;
+mod operations;
 mod super_ops;
 mod site_risk;
 mod capture_access;
@@ -690,6 +691,7 @@ pub struct AssistBrain {
     pub(super) naval_demand:bool,
     pub(super) naval_demand_at:Option<u64>,
     pub(super) cross_region:composition::CrossRegion,
+    pub(super) operations:operations::Director,
     /// Spy purchases are independent of engineer captures; one infiltration
     /// expedition must not be starved by unsuccessful engineer rushes.
     pub(super) next_spy_purchase: u64,
@@ -957,6 +959,7 @@ impl AssistBrain {
             naval_demand:false,
             naval_demand_at:None,
             cross_region:composition::CrossRegion::default(),
+            operations:operations::Director::default(),
             next_spy_purchase: 0,
             garrison_release_after: BTreeMap::new(),
             next_garrison_purchase_scan:0,
@@ -1189,6 +1192,7 @@ impl AssistBrain {
     }
 
     fn release_actor_to_player(&mut self, actor: u64) {
+        self.operations.release_actor(actor);
         self.expansion_deploy_attempt.remove(&actor);
         self.specialist_shuttles.retain(|carrier, task|
             *carrier != actor && !task.has_passenger(actor));
@@ -1390,6 +1394,7 @@ impl Brain for AssistBrain {
         signals.core_at_risk=self.board.core_at_risk();
         let new_core=signals.core_at_risk&&!self.director.core_at_risk();
         let change=self.director.observe(obs.tick(), signals);
+        operations::observe(self,rules,obs);
         // Invalidate promises on a new core alarm even if an ordinary raid
         // already put the director in HoldBase. Never cancel paid queues.
         if new_core || change.is_some_and(|(_,to)|matches!(to,
@@ -2006,6 +2011,7 @@ impl Brain for AssistBrain {
         // must not survive into a later replay: otherwise command hotspots
         // can be attributed to the wrong branch during acceptance.
         if obs.tick()%600==0 {
+            log::info!("auto play: skylyn_revision tick={} candidate=AP-022 parent=AP-021 contract=1",obs.tick());
             log::info!("auto play: ap020_revision tick={} revision=AP-020 parent=AP-019 batch=R5f uca={} sbe={} barracks_first={}",obs.tick(),tactics::uca_enabled(),sbe_enabled(),barracks_first_enabled());
         }
         if obs.tick() % 600 == 0 {
@@ -2161,6 +2167,37 @@ impl Brain for AssistBrain {
         }
     }
 
+    fn native_admissions(&mut self, receipts: &[crate::sim::command_feedback::Admission]) {
+        use crate::sim::command::Command;
+        for receipt in receipts {
+            self.operations.admitted(receipt);
+            let attempt = receipt.attempt;
+            match receipt.command {
+                Command::DeployMcv { entity_id } => self.tracked.tasks.bind_yard_attempt(entity_id, attempt),
+                Command::UndeployBuilding { entity_id } => asset_recovery::bind_pack_attempt(self, entity_id, attempt),
+                Command::QueueProduction { type_id } => regional_production::bind_attempt(self, type_id, attempt),
+                Command::PlaceReadyBuilding { type_id, rx, ry } => {
+                    if let Some(job) = self.site_jobs.get_mut(&type_id) { job.bind_attempt((rx,ry), attempt); }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn native_executions(&mut self, receipts: &[crate::sim::command_feedback::Execution]) {
+        use crate::sim::command::Command;
+        for receipt in receipts {
+            self.operations.executed(receipt);
+            match receipt.command {
+                Command::QueueProduction { .. } => regional_production::native_execution(self, receipt),
+                Command::PlaceReadyBuilding { type_id, .. } => {
+                    if let Some(job) = self.site_jobs.get_mut(&type_id) { job.native_execution(receipt); }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn managed_fallback(&mut self, actor: u64,
         kind: crate::sim::control::MicroKind,
         reason: crate::sim::control::FallbackReason, tick: u64) {
@@ -2173,6 +2210,10 @@ impl Brain for AssistBrain {
         let until = tick.saturating_add(900);
         self.managed_retreat_retry_after.insert(actor, until);
         log::info!("auto play: u28_retreat_release tick={tick} actor={actor} reason={} retry_at={until}", reason.describe());
+    }
+
+    fn work_scope_changed(&mut self, production: bool, forces: bool, _abilities: bool) {
+        self.operations.scope_changed(self.last_tick,production,forces);
     }
 
     fn actor_scope_changed(&mut self, grouped_only: bool, groups: &BTreeSet<u64>) {

@@ -76,6 +76,7 @@ pub mod cheats;
 pub mod cloak_disguise;
 pub use vera20k_sim_world::sim::command;
 pub use vera20k_sim_world::sim::command_queue;
+pub mod command_feedback;
 pub use vera20k_sim_world::sim::components;
 pub mod control_authority;
 pub(crate) mod conversion_health;

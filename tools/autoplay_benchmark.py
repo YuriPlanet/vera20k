@@ -204,6 +204,34 @@ def cell(case: dict) -> str:
     return f"{case['seed']}:{case['map']}:{case['local']}:{case['opponent']}"
 
 
+SKYLYN_FIELDS = ("skylyn_candidate", "skylyn_candidate_observed", "skylyn_operation_opens",
+                 "skylyn_operation_withdrawals", "skylyn_operation_deliveries",
+                 "skylyn_operation_unconfirmed", "skylyn_backup_proposals",
+                 "skylyn_backup_bound", "skylyn_exact_placements")
+
+
+def skylyn_diagnostics(text: str) -> dict:
+    """An explicit candidate stamp is distinct from historical strategy tags."""
+    revisions = sorted(set(re.findall(
+        r"auto play: skylyn_revision tick=\d+ candidate=(AP-\d+)\b", text)))
+    if not revisions:
+        return dict.fromkeys(SKYLYN_FIELDS)
+    operation_states = re.findall(r"auto play: skylyn_operation tick=\d+ [^\n]*?state=(\w+)", text)
+    deliveries = set(re.findall(
+        r"auto play: skylyn_operation_delivery tick=\d+ id=(\d+) actor=(\d+)", text))
+    return dict(skylyn_candidate=revisions[0] if len(revisions) == 1 else None,
+                skylyn_candidate_observed=",".join(revisions),
+                skylyn_operation_opens=operation_states.count("open"),
+                skylyn_operation_withdrawals=operation_states.count("withdrawn"),
+                skylyn_operation_deliveries=len(deliveries),
+                skylyn_operation_unconfirmed=sum(operation_states.count(k) for k in
+                    ("unconfirmed", "receipt_expired", "holder_lost")),
+                skylyn_backup_proposals=text.count("auto play: skylyn_backup_proposed tick="),
+                skylyn_backup_bound=text.count("auto play: skylyn_backup_bound tick="),
+                skylyn_exact_placements=len(re.findall(
+                    r"auto play: skylyn_placement tick=\d+ [^\n]*?applied=true [^\n]*?exact=true\b", text)))
+
+
 def diagnostics(text: str) -> dict:
     rows = [tuple(map(int, row)) for row in CENSUS.findall(text)]
     samples = [tuple(map(int, row)) for row in STATUS.findall(text)]
@@ -225,7 +253,7 @@ def diagnostics(text: str) -> dict:
     feedback_observed = bool(feedback) or "auto play: combat_feedback tick=" in text
     policy_observed = "auto play: p3_standoff_policy enabled=" in text
     standoff = [int(v) for v in re.findall(r"auto play: p3_standoff_sample tick=\d+ eligible_pairs=(\d+)", text)]
-    return dict(**continuity_diagnostics(text), **core_diagnostics(text), **asset_diagnostics(text), **endgame_diagnostics(text), **transport_diagnostics(text), **economy_diagnostics(text), **recovery_diagnostics(text),
+    return dict(**skylyn_diagnostics(text), **continuity_diagnostics(text), **core_diagnostics(text), **asset_diagnostics(text), **endgame_diagnostics(text), **transport_diagnostics(text), **economy_diagnostics(text), **recovery_diagnostics(text),
                 p3_standoff_samples=len(standoff) if policy_observed else None,
                 p3_standoff_peak_pairs=max(standoff, default=0) if policy_observed else None,
                 psychic_escape_requests=text.count("auto play: stable_u20_psychic_escape tick=") if safety_observed or policy_observed else None,
@@ -567,7 +595,8 @@ def classify(text: str, case: dict, config: dict, exit_code: int | None, timed_o
 
 def run_case(binary: Path, ra2: Path, case: dict, config: dict, run_dir: Path,
              run_id: str, stop: threading.Event, ai_profile: str | None = None,
-             required_recovery_revision: str | None = None) -> dict | None:
+             required_recovery_revision: str | None = None,
+             required_candidate: str | None = None) -> dict | None:
     if stop.is_set():
         return None
     seed = case["seed"]
@@ -629,6 +658,8 @@ def run_case(binary: Path, ra2: Path, case: dict, config: dict, run_dir: Path,
         row["error"] = "native AI profile or P3 policy receipt missing/mismatched"
     if required_recovery_revision is not None and row["p3_recovery_revision"] != required_recovery_revision and row["outcome"] in OUTCOMES[:4]:
         row.update(outcome="protocol_error", error="recovery revision receipt missing or mismatched")
+    if required_candidate is not None and row["skylyn_candidate"] != required_candidate and row["outcome"] in OUTCOMES[:4]:
+        row.update(outcome="protocol_error", error="SkyLyn candidate receipt missing, mixed or mismatched")
     if error:
         row.update(outcome="launch_error", error=error)
     row.update({k: case[k] for k in ("seed", "map", "local", "opponent")},
@@ -675,7 +706,7 @@ def load_receipts(run_dir: Path, cases: list[dict], run_id: str) -> dict:
     return rows
 
 
-CSV_FIELDS = ("seed", "map", "local", "opponent", "outcome", "tick", "tick_source", "seconds", "exit_code", "opening_matches", "last_sample_tick", "own", "enemy", "credits", "power", "peak_pts", "last_yards", "negative_power_samples", "wall_warnings", "site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_FIELDS, *CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *P3_ECONOMY_FIELDS, *RECOVERY_FIELDS, "p3_recovery_revision", "p3_economy_revision", "p3_economy_observed", "p3_economy_verified", "p3_transport_observed", "p3_transport_verified", "p3_endgame_observed", "p3_endgame_verified", "p3_asset_observed", "p3_asset_verified", "p3_core_observed", "p3_core_verified", "p3_continuity_observed", "p3_continuity_verified", "ai_profile_requested", "ai_profile_observed", "profile_rules_hash", "profile_verified", "p3_policy_observed", "p3_policy_verified", "run_id", "log", "log_sha256", "p3_integration_observed", "p3_integration_verified")
+CSV_FIELDS = ("seed", "map", "local", "opponent", "outcome", "tick", "tick_source", "seconds", "exit_code", "opening_matches", "last_sample_tick", "own", "enemy", "credits", "power", "peak_pts", "last_yards", "negative_power_samples", "wall_warnings", "site_release_requests", "recovery_entries", "recovery_ready_exits", "recovery_timeout_exits", "wall_product_departures", *MOBILIZATION_FIELDS, *SAFETY_FIELDS, *READINESS_FIELDS, *CONVERGENCE_FIELDS, *FACTORY_FIELDS, *ASSAULT_FIELDS, *ECONOMY_FIELDS, *FEEDBACK_FIELDS, *P3_FIELDS, *CONTINUITY_FIELDS, *CORE_FIELDS, *ASSET_FIELDS, *ENDGAME_FIELDS, *TRANSPORT_FIELDS, *P3_ECONOMY_FIELDS, *RECOVERY_FIELDS, *SKYLYN_FIELDS, "p3_recovery_revision", "p3_economy_revision", "p3_economy_observed", "p3_economy_verified", "p3_transport_observed", "p3_transport_verified", "p3_endgame_observed", "p3_endgame_verified", "p3_asset_observed", "p3_asset_verified", "p3_core_observed", "p3_core_verified", "p3_continuity_observed", "p3_continuity_verified", "ai_profile_requested", "ai_profile_observed", "profile_rules_hash", "profile_verified", "p3_policy_observed", "p3_policy_verified", "run_id", "log", "log_sha256", "p3_integration_observed", "p3_integration_verified")
 
 
 def export_csv(path: Path, rows: dict) -> None:
@@ -698,6 +729,9 @@ def execute(args) -> int:
     stage_cases = select_stage_cases(args.manifest, cases, args.stage, custom_seeds)
     stage = "selected seeds" if custom_seeds is not None else args.stage or args.suite
     stage_seeds = {c["seed"] for c in stage_cases}
+    required_candidate = getattr(args, "require_candidate", None)
+    if required_candidate is not None and not re.fullmatch(r"AP-\d{3}", required_candidate):
+        raise ValueError("invalid SkyLyn candidate revision")
     required_revision = getattr(args, "require_recovery_revision", None)
     if required_revision not in (None, "preflight_v1"):
         raise ValueError("unsupported required recovery revision")
@@ -735,6 +769,8 @@ def execute(args) -> int:
                              "AUTOPLAY_P1_RESUME_INDEX", "AUTOPLAY_P1_MISSION_CONTINUITY", "AUTOPLAY_P2_KNOWN_ENEMY_RANGE", "AUTOPLAY_P2_TASK_TARGET_INDEX", "AUTOPLAY_P2_SQUAD_SELECTION", "AUTOPLAY_P2_FRONT_DISTANCE")})
         if required_revision is not None:
             identity["required_recovery_revision"] = required_revision
+        if required_candidate is not None:
+            identity["required_candidate"] = required_candidate
         meta = run_dir / "run.json"
         if meta.exists():
             old = json.loads(meta.read_text(encoding="utf-8"))
@@ -754,7 +790,9 @@ def execute(args) -> int:
         stop = threading.Event()
         pool = ThreadPoolExecutor(max_workers=args.jobs)
         try:
-            futures = [pool.submit(run_case, binary, ra2, c, data["config"], run_dir, run_id, stop, ai_profile, required_revision) for c in remaining]
+            options = {"required_candidate": required_candidate} if required_candidate is not None else {}
+            futures = [pool.submit(run_case, binary, ra2, c, data["config"], run_dir, run_id, stop,
+                                   ai_profile, required_revision, **options) for c in remaining]
             for future in as_completed(futures):
                 row = future.result()
                 if row is None:
@@ -969,6 +1007,8 @@ def main(argv=None):
                                 help="run only this subset of the fixed target suite; later stages reuse receipts")
             stages.add_argument("--stage-seeds", nargs="+", type=int,
                                 help="run these unique seeds within the fixed target suite; reuse receipts later")
+            p.add_argument("--require-candidate", metavar="AP-022",
+                           help="reject missing, mixed or mismatched explicit SkyLyn candidate receipts")
             p.add_argument("--require-recovery-revision", choices=("preflight_v1",),
                            help="reject missing or mismatched native recovery revision receipts")
             p.add_argument("--binary", type=Path, required=True, help="explicit freshly built autoplay-match executable")

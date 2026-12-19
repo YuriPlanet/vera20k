@@ -1455,6 +1455,9 @@ pub struct Simulation {
     /// only gameplay authority and a restored snapshot starts a new receipt.
     #[serde(skip)]
     frame_command_admissions: Vec<CommandEnvelope>,
+    /// Offline automation evidence, not gameplay or save state.
+    #[serde(skip)]
+    pub(crate) command_feedback: crate::sim::command_feedback::Feedback,
     /// The one suspended frame cursor: a House Vox wait or post-Logic
     /// network service. Restore and resume its suffix without replaying work.
     #[serde(default)]

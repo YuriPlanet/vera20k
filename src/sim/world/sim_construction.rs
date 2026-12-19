@@ -388,6 +388,7 @@ impl Simulation {
             local_commands: Default::default(),
             dispatch_reserved_slots: Default::default(),
             frame_command_admissions: Vec::new(),
+            command_feedback: Default::default(),
             frame_continuation: None,
             planning: planning::PlanningState::default(),
             replaying_recorded_commands: false,

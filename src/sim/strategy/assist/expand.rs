@@ -267,6 +267,7 @@ pub(super) fn deploy_yard_maker(
     brain.blocked_expansion_sites.retain(|_,until|*until>obs.tick());
     let returning:Vec<_>=makers.iter().filter(|(id,_,_)|
         brain.foreign_ready_makers.contains(id)||brain.retrieve_makers.contains(id)
+            || brain.operations.backup_actor(*id)
             || super::asset_recovery::recovering(brain,*id)).copied().collect();
     let pool=if returning.is_empty(){&makers}else{&returning};
     let picked=if pool.is_empty(){None}else{
@@ -370,7 +371,8 @@ pub(super) fn deploy_yard_maker(
         // arrives, becomes unsafe or has actually stalled.
         let foreign=super::build::foreign_yard(rules,obs,yard);
         let recovering=super::asset_recovery::recovering(brain,entity_id);
-        if recovering && !brain.foreign_ready_makers.contains(&entity_id) {
+        if (recovering || brain.operations.backup_actor(entity_id))
+            && !brain.foreign_ready_makers.contains(&entity_id) {
             brain.retrieve_makers.insert(entity_id);
         }
         if brain.foreign_ready_makers.contains(&entity_id)
@@ -831,6 +833,38 @@ pub(super) fn wants_a_maker(
     // difference back (`yard_reserve`) the moment the precondition above
     // answers true, so the wallet fills instead of being spent by the lines.
     budget.free >= expansion_price(rules, obs)
+}
+
+/// A backup home yard does not require remote ore. Preflight a bounded ring
+/// of actual visible plots, a real producer and a safe native approach.
+pub(super) fn continuity_site_available(brain:&AssistBrain,rules:&RuleSet,
+    obs:&Observation<'_>,maker:&ObjectType)->bool {
+    let Some(yard)=maker.deploys_into.as_deref().and_then(|name|rules.object(name))else{return false;};
+    let Some(home)=brain.census.base_cell else{return false;};
+    let (w,h)=yard.foundation.dimensions();
+    if !obs.has_zone_grid() || !yard.foundation.valid()
+        || usize::from(w).saturating_mul(usize::from(h))>64 {return false;}
+    let Some(factory)=obs.current_producer(rules,maker) else{return false;};
+    let Some(origin)=obs.observed_object_cell(factory) else{return false;};
+    let Some(from)=super::census::rally_near(obs,origin,&brain.census.home_cells) else{return false;};
+    if !obs.is_cell_visible(from.0,from.1) {return false;}
+    let risk=super::site_risk::YardSurvey::read(rules,obs,yard,None);
+    let visible_footprint=|site|{
+        let (x,y)=crate::sim::world::deploy_origin(site,yard);
+        let bib=(0..w).filter(|_|yard.bib).map(|dx|(dx as i16,h as i16));
+        yard.foundation.cell_offsets().chain(bib).all(|(dx,dy)|{
+            let (Ok(rx),Ok(ry))=(u16::try_from(i32::from(x)+i32::from(dx)),
+                u16::try_from(i32::from(y)+i32::from(dy)))else{return false;};
+            obs.is_cell_visible(rx,ry) && obs.is_cell_in_playfield(rx,ry)
+        })
+    };
+    rings_to(home,12).take(625).any(|site|cell_distance(home,site)>=5
+        &&obs.is_cell_visible(site.0,site.1)
+        &&!brain.blocked_expansion_sites.contains_key(&site)
+        &&visible_footprint(site)
+        &&obs.clear_for_deploy(rules,yard,site)
+        &&obs.can_reach(maker.movement_zone,from,site)
+        &&risk.settled_site(&brain.census,Some(from),site,4))
 }
 
 /// Whether a second base is wanted at all, ignoring the wallet.

@@ -26,6 +26,7 @@ struct Pack {
     post:Cell,
     before:BTreeSet<u64>,
     at:u64,
+    attempt:Option<crate::sim::command_feedback::AttemptId>,
 }
 
 #[derive(Debug,Default)]
@@ -84,6 +85,14 @@ pub(super) fn reconcile_pack_proposal(brain:&mut AssistBrain,now:u64,out:&Outbox
             log::info!("auto play: p3_asset_pack_unconfirmed tick={now} yard={} reason=not_submitted",p.yard);
         }
     }
+}
+
+pub(super) fn bind_pack_attempt(brain: &mut AssistBrain, actor: u64,
+    attempt: crate::sim::command_feedback::Attempt)
+{
+    if let Some(pack) = brain.asset_recovery.pending.as_mut()
+        && pack.yard == actor && pack.at == attempt.issued_at
+    { pack.attempt = Some(attempt.id); }
 }
 
 pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>) {
@@ -153,28 +162,22 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
         // its owner's control or stop being orderable during selling.
         let gone=!obs.owns_object(pack.yard)&&obs.observed_object_cell(pack.yard).is_none();
         let strict=super::p3_asset_enabled();
-        let mut ambiguous=false;
         let mut terminal=false;
         let maker=if strict {
-            // Require visibility of the origin, and never resolve a once
-            // ambiguous conversion by waiting for a candidate to leave.
+            // Require the originating native attempt and a visible origin.
+            // An unrelated maker cannot satisfy this conversion.
             if (obs.owns_object(pack.yard)&&obs.owned_by_hand(pack.yard))
                 ||(!obs.owns_object(pack.yard)&&obs.observed_object_cell(pack.yard).is_some()){
                 terminal=true;
                 None
             }else if gone&&obs.is_cell_visible(pack.origin.0,pack.origin.1)
                 &&now>pack.at&&now.saturating_sub(pack.at)<600 {
-                match match_new_maker(brain.census.units.iter().filter(|u|
-                    u.traits.yard_maker&&u.type_id==pack.maker_type
-                    &&!pack.before.contains(&u.entity_id)
-                    &&u.health_permille>0&&cell_distance(u.cell,pack.origin)<=2
-                    &&obs.observed_object_cell(u.entity_id).is_some()).map(|u|u.entity_id)){
-                    MakerMatch::Unique(id) if brain.census.unit(id).is_some_and(|u|
-                        u.orderable&&!u.hand&&!brain.census.factory_handoffs.contains_key(&id))=>Some(id),
-                    MakerMatch::Unique(_)=>{terminal=true;None},
-                    MakerMatch::Ambiguous=>{ambiguous=true;terminal=true;None},
-                    MakerMatch::Missing=>None,
-                }
+                pack.attempt.and_then(|id| obs.conversion_result(id, pack.yard,
+                    crate::sim::command_feedback::ConversionKind::Undeploy))
+                    .filter(|&id| brain.census.unit(id).is_some_and(|u|
+                        u.traits.yard_maker && u.type_id == pack.maker_type
+                        && u.health_permille > 0 && u.orderable && !u.hand
+                        && !brain.census.factory_handoffs.contains_key(&id)))
             }else{None}
         }else if gone{
             unique_new_maker(brain.census.units.iter().filter(|u|
@@ -205,7 +208,7 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
             ||((!strict||obs.owns_object(pack.yard))&&obs.owned_by_hand(pack.yard)) {
             state.retry.insert(pack.yard,now.saturating_add(450));
             if strict {
-                let reason=if ambiguous{"ambiguous"}else if terminal{"ownership_or_scope"}else{"timeout"};
+                let reason=if terminal{"ownership_or_scope"}else{"timeout"};
                 log::info!("auto play: p3_asset_pack_unconfirmed tick={now} yard={} reason={reason}",pack.yard);
             }
             log::debug!("auto play: stable_u11_pack_unconfirmed tick={now} yard={} disappeared={gone}",pack.yard);
@@ -216,7 +219,7 @@ pub(super) fn observe(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>
 }
 
 pub(super) fn pack(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,out:&mut Outbox) {
-    // Serialize only the ambiguous identity conversion, not concurrent
+    // Serialize only the pending native conversion, not concurrent
     // already-confirmed return journeys. Never pack the last yard.
     if brain.asset_recovery.pending.is_some()||brain.census.yards<=1{return;}
     let now=obs.tick();
@@ -278,7 +281,7 @@ pub(super) fn pack(brain:&mut AssistBrain,rules:&RuleSet,obs:&Observation<'_>,ou
     brain.yard_commit.insert(yard,now);
     let before=obs.own_entities().map(|e|e.entity_id).collect();
     let captured=brain.captured_assets.contains_key(&yard);
-    brain.asset_recovery.pending=Some(Pack{yard,captured,origin,maker_type,home,post,before,at:now});
+    brain.asset_recovery.pending=Some(Pack{yard,captured,origin,maker_type,home,post,before,at:now,attempt:None});
     out.command(Command::UndeployBuilding{entity_id:yard});
     log::info!("auto play: stable_u11_pack_requested tick={now} yard={yard} origin={origin:?} home={:?}",home.cell);
 }

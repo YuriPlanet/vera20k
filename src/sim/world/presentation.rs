@@ -163,6 +163,7 @@ impl Simulation {
                 local_commands: self.local_commands.clone(),
                 dispatch_reserved_slots: self.dispatch_reserved_slots.clone(),
                 frame_command_admissions: self.frame_command_admissions.clone(),
+                command_feedback: Default::default(),
                 frame_continuation: self.frame_continuation.clone(),
                 planning: self.planning.clone(),
                 replaying_recorded_commands: self.replaying_recorded_commands,

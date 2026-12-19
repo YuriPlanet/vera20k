@@ -60,6 +60,18 @@ class ManifestTests(unittest.TestCase):
 
 
 class ClassificationTests(unittest.TestCase):
+    def test_skylyn_candidate_and_distinct_delivery_receipt(self):
+        old = "auto play: ap020_revision tick=0 revision=AP-020"
+        self.assertIsNone(b.skylyn_diagnostics(old)["skylyn_candidate"])
+        stamp = "auto play: skylyn_revision tick=0 candidate=AP-022 parent=AP-021 contract=1\n"
+        delivery = "auto play: skylyn_operation_delivery tick=100 id=1 actor=9 delivered=1 remaining=1\n"
+        row = b.skylyn_diagnostics(stamp + delivery + delivery)
+        self.assertEqual(row["skylyn_candidate"], "AP-022")
+        self.assertEqual(row["skylyn_operation_deliveries"], 1)
+        mixed = b.skylyn_diagnostics(stamp + stamp.replace("AP-022", "AP-023"))
+        self.assertIsNone(mixed["skylyn_candidate"])
+        self.assertEqual(mixed["skylyn_candidate_observed"], "AP-022,AP-023")
+
     def test_terminal_requires_clean_exit_and_exact_header(self):
         c = case()
         self.assertEqual(b.classify(log(c), c, b.CONFIG, 0, False)['outcome'], 'won')
@@ -190,6 +202,17 @@ class ClassificationTests(unittest.TestCase):
 
 
 class ProcessTests(unittest.TestCase):
+    def test_required_candidate_fails_closed_without_losing_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            c = case()
+            with patch.object(b, 'command', return_value=fake_command(c, log(c))):
+                row = b.run_case(Path(sys.executable), root, c, b.CONFIG, root, 'test',
+                                 threading.Event(), required_candidate="AP-022")
+            self.assertEqual(row["outcome"], "protocol_error")
+            self.assertTrue((root / row["log"]).is_file())
+            self.assertEqual(row["reported_terminal"], ("won", "2000"))
+
     def test_real_child_timeout_and_durable_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

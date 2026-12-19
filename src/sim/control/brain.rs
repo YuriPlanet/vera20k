@@ -559,6 +559,13 @@ pub trait Brain {
         }
     }
 
+    /// Exact semantic queue provenance, including direct and managed requests.
+    /// Admission and dispatch are distinct; unsupported native packet expansion
+    /// is deliberately absent from these ports. Neither port grants authority.
+    fn native_admissions(&mut self, _receipts: &[crate::sim::command_feedback::Admission]) {}
+    fn native_executions(&mut self, _receipts: &[crate::sim::command_feedback::Execution]) {}
+    fn work_scope_changed(&mut self, _production: bool, _forces: bool, _abilities: bool) {}
+
     /// Explicit actor-scope revision, even if the next frame is paused.
     /// Implementations must not restore withdrawn proposals.
     fn actor_scope_changed(&mut self, _grouped_only: bool, _groups: &std::collections::BTreeSet<u64>) {}
