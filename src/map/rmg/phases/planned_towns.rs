@@ -582,7 +582,8 @@ fn build_town(
             .iter()
             .min_by(|a, b| {
                 let d = |&(i, j): &(i32, i32)| {
-                    (f64::from(i) - mx).powi(2) + (f64::from(j) - my).powi(2)
+                    let (dx, dy) = (f64::from(i) - mx, f64::from(j) - my);
+                    dx * dx + dy * dy
                 };
                 d(a).total_cmp(&d(b))
             })
