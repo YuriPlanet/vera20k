@@ -10,6 +10,9 @@
 
 use crate::util::native_x87::adjust_for_z_standard;
 
+#[path = "foot_depth_gpu.rs"]
+pub mod gpu;
+
 pub type CellCoord = [i16; 2];
 
 /// Values read by the native depth helpers. `coord` is the resolved CellClass's

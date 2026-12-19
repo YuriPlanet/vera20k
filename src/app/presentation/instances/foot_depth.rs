@@ -118,6 +118,8 @@ pub(crate) struct DepthWorld<'a> {
 pub(super) struct UnitDepth {
     pub z_adjust: i32,
     pub split: bool,
+    /// Nonzero when the voxel shader adds the terrain term to `z_adjust`.
+    pub terrain_bits: u32,
 }
 
 fn navigating_to_factory(runtime: &crate::sim::runtime::SimRuntime, entity: &ObjectRecord) -> bool {
@@ -271,20 +273,25 @@ pub(super) fn unit_depth(
     unloading_body: bool,
     draw_coord: Option<[i32; 3]>,
 ) -> UnitDepth {
-    resolve_depth(world, entity, unloading_body, draw_coord, None)
+    resolve_depth(world, entity, unloading_body, draw_coord, None, None)
 }
 
 /// Keep the tile cache inside the visitor that borrows this picture.
 pub(super) fn voxel_depths<'a>(
     runtime: &'a crate::sim::runtime::SimRuntime,
     frame: &'a PresentationFrame,
-) -> impl FnMut(&ObjectRecord, [i32; 3]) -> UnitDepth + 'a {
+) -> impl FnMut(
+    &ObjectRecord,
+    [i32; 3],
+    Option<&mut crate::render::foot_depth::gpu::DepthPages>,
+) -> UnitDepth
++ 'a {
     let world = DepthWorld {
         runtime: Some(runtime),
         frame: Some(frame),
     };
     let mut grid = crate::render::foot_depth::DepthGrid::default();
-    move |entity, xyz| resolve_depth(world, entity, true, Some(xyz), Some(&mut grid))
+    move |entity, xyz, pages| resolve_depth(world, entity, true, Some(xyz), Some(&mut grid), pages)
 }
 
 fn resolve_depth(
@@ -293,6 +300,7 @@ fn resolve_depth(
     unloading_body: bool,
     draw_coord: Option<[i32; 3]>,
     grid: Option<&mut crate::render::foot_depth::DepthGrid>,
+    pages: Option<&mut crate::render::foot_depth::gpu::DepthPages>,
 ) -> UnitDepth {
     // Shadows and bodies query the cell under the displayed world position.
     let [x, y, world_z] = draw_coord.unwrap_or_else(|| {
@@ -305,6 +313,7 @@ fn resolve_depth(
     let height_only = |split| UnitDepth {
         z_adjust: adjust_for_z_standard(world_z).wrapping_neg(),
         split,
+        terrain_bits: 0,
     };
     if !matches!(
         entity.category(),
@@ -381,12 +390,31 @@ fn resolve_depth(
     let registry = Some(runtime.resources.rules.overlay_registry());
     let lookup = |requested| depth_cell(terrain, overlays, registry, requested);
     let coeff = coefficients(object);
+    // Ordinary units can send one terrain address for the body and its
+    // shadows. The page rejects bridges, tunnels, map edges and aliases.
+    if let Some(pages) = pages
+        && entity.category() == EntityCategory::Unit
+        && !factory
+        && !context.on_bridge
+        && context.locomotor_z == 0
+        && special.is_none()
+        && coeff.cliff == 10
+    {
+        let mut depth = height_only(false);
+        if depth.z_adjust.unsigned_abs() <= crate::render::foot_depth::gpu::MAX_ADJUST as u32 {
+            depth.terrain_bits = pages.gradient(coord, body_facing_now, lookup);
+            if depth.terrain_bits != 0 {
+                return depth;
+            }
+        }
+    }
     let terms = match grid {
         Some(grid) => grid.terms(context, coeff, lookup),
         None => crate::render::foot_depth::foot_depth_terms(context, coeff, lookup),
     };
     UnitDepth {
         z_adjust: terms.z_adjust,
+        terrain_bits: 0,
         split: factory || (too_big && terms.near_bridge && terms.column_score == 0),
     }
 }

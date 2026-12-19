@@ -86,7 +86,11 @@ pub(super) fn prepare_ground_unit_shadow(
 /// A real StartCloaking703799/+224=0 is still character0; presentation FX
 /// therefore cannot supply this decision. This owner serves cache and emit.
 /// Native caller references: tools/procedural_drawing_oracle/translucent_blitter_a.md.
-fn unit_shadow_admitted(entity: &ObjectRecord, no_shadow: bool, band: EntityDrawBand) -> bool {
+pub(super) fn unit_shadow_admitted(
+    entity: &ObjectRecord,
+    no_shadow: bool,
+    band: EntityDrawBand,
+) -> bool {
     entity.category() == EntityCategory::Unit
         && !entity.sinking
         && (band == EntityDrawBand::Ground || has_lifted_unit_shadow(entity))
@@ -232,7 +236,7 @@ impl GroundShadowDraw<'_> {
             return;
         };
         if matches!(shadow, GroundUnitShadow::UnmaskedFallback) {
-            self.emit_body(images, *shadow, key, pieces);
+            let _ = self.emit_body(images, *shadow, key, pieces);
         }
         let Some(guns) = guns else {
             return;
@@ -270,12 +274,14 @@ impl GroundShadowDraw<'_> {
         &self,
         images: &mut VoxelImageCache,
         pieces: &mut Vec<ObjectPieceInstance>,
-    ) {
-        if let Some((mask @ (GroundUnitShadow::Retained | GroundUnitShadow::PoseMasked(_)), key)) =
-            &self.shadow
-        {
-            self.emit_body(images, *mask, key, pieces);
-        }
+    ) -> Option<UnitSpriteEntry> {
+        let (mask @ (GroundUnitShadow::Retained | GroundUnitShadow::PoseMasked(_)), key) =
+            self.shadow.as_ref()?
+        else {
+            return None;
+        };
+        self.emit_body(images, *mask, key, pieces)
+            .filter(|_| matches!(mask, GroundUnitShadow::Retained))
     }
 
     fn emit_body(
@@ -284,7 +290,7 @@ impl GroundShadowDraw<'_> {
         shadow: GroundUnitShadow,
         key: &UnitSpriteKey,
         pieces: &mut Vec<ObjectPieceInstance>,
-    ) {
+    ) -> Option<UnitSpriteEntry> {
         let lookup_key =
             shadow_lookup_key(key.clone(), matches!(shadow, GroundUnitShadow::Retained));
         let (drawn, entry, source) = match shadow {
@@ -292,12 +298,9 @@ impl GroundShadowDraw<'_> {
                 (key, entry, UnitTextureSource::Pose(entry.page))
             }
             GroundUnitShadow::Retained | GroundUnitShadow::UnmaskedFallback => {
-                let Some((drawn, entry)) = [&lookup_key, key]
+                let (drawn, entry) = [&lookup_key, key]
                     .into_iter()
-                    .find_map(|drawn| self.atlas.get(drawn).map(|entry| (drawn, entry)))
-                else {
-                    return;
-                };
+                    .find_map(|drawn| self.atlas.get(drawn).map(|entry| (drawn, entry)))?;
                 (drawn, entry, UnitTextureSource::Stable(entry.page))
             }
         };
@@ -336,6 +339,7 @@ impl GroundShadowDraw<'_> {
             1.0,
             pieces,
         );
+        Some(entry)
     }
 }
 
@@ -419,6 +423,15 @@ pub(super) fn lifted_unit_shadow_pose(
     terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
     geometry: &VehicleGeometry,
 ) -> Option<crate::render::unit_shadow::UnitShadowPose> {
+    lifted_shadow_at(entity, terrain, geometry, None)
+}
+
+fn lifted_shadow_at(
+    entity: &ObjectRecord,
+    terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
+    geometry: &VehicleGeometry,
+    flat_level: Option<i8>,
+) -> Option<crate::render::unit_shadow::UnitShadowPose> {
     let primary_facing = geometry
         .sample
         .map_or(entity.primary_facing, |_| geometry.pose.body);
@@ -429,7 +442,14 @@ pub(super) fn lifted_unit_shadow_pose(
             marked: entity.lifecycle.cell_marked(),
             primary_facing,
         },
-        |coord| foot_depth::depth_cell(terrain, None, None, coord),
+        |coord| match flat_level {
+            Some(level) => crate::render::foot_depth::DepthCell {
+                coord,
+                level,
+                ..Default::default()
+            },
+            None => foot_depth::depth_cell(terrain, None, None, coord),
+        },
     )?;
     geometry.align_shadow(&mut shadow.anchor);
     shadow.anchor[1] -= f32::from(entity.ion_blast_lift_pixels());
@@ -515,6 +535,27 @@ fn lifted_shadow_mask_parts(
         }))
 }
 
+/// Resolve admission, the live ground anchor and mask once. A grouped
+/// flight and an individual stencil must make identical decisions here.
+pub(super) fn admitted_lifted_shadow(
+    scene: &UnitScene<'_>,
+    entity: &ObjectRecord,
+    geometry: &VehicleGeometry,
+    no_shadow: bool,
+    band: EntityDrawBand,
+    flat_level: Option<i8>,
+) -> Option<crate::render::unit_shadow::UnitShadowPose> {
+    if !has_lifted_unit_shadow(entity) || !unit_shadow_admitted(entity, no_shadow, band) {
+        return None;
+    }
+    lifted_shadow_at(
+        entity,
+        scene.runtime.view().resolved_terrain()?,
+        geometry,
+        flat_level,
+    )
+}
+
 /// The original Unit suffix follows stable, split-gun and posed bodies alike.
 /// Its composed mask reads those exact pieces; a high-flight stencil is
 /// unmasked, and positive low flight uses the existing frame-local pages.
@@ -531,29 +572,15 @@ pub(super) fn emit_lifted_unit_shadow(
     geometry: &VehicleGeometry,
     z_adjust: i32,
     slope_state: UnitRenderSlopeState,
-    no_shadow: bool,
+    pose: crate::render::unit_shadow::UnitShadowPose,
     draw_state: DrawState,
-    band: EntityDrawBand,
     pieces: &mut Vec<ObjectPieceInstance>,
     picture_shadow_parts: LiftedShadowParts,
 ) {
     let rules = scene.rules;
     let atlas = scene.atlas;
     use crate::render::unit_shadow::UnitShadowMask;
-    if !has_lifted_unit_shadow(entity)
-        || !unit_shadow_admitted(entity, no_shadow, band)
-        || pieces.is_empty()
-    {
-        return;
-    }
-    let runtime = scene.runtime;
-    let view = runtime.view();
-    let Some(terrain) = view.resolved_terrain() else {
-        return;
-    };
-    let Some(pose) = lifted_unit_shadow_pose(entity, terrain, geometry) else {
-        return;
-    };
+    let view = scene.runtime.view();
     let key = pose.key(type_id);
     // `0x0073C21E..0x0073C287`, `0x0073C43F..0x0073C472`: a BalloonHover or
     // Track/Wheel type keys its grounded mask apart and its low flight -1;

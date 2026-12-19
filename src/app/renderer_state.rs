@@ -138,6 +138,8 @@ pub struct UnitFrameCaches {
     /// All voxel draws, including bullets and shadows, use the same depth map,
     /// image records, pool cursor and UseBuffer flag in display order.
     images: VoxelImageCache,
+    /// Temporary data addressed by this picture's voxel instances.
+    pub voxel_tables: crate::render::voxel_groups::VoxelTables,
     /// Building bodies and fog snapshots share the picture's skip table.
     zshape_skips: ZShapeSkips,
     /// VERA-only, experimental: this frame's declared models
@@ -212,6 +214,7 @@ impl UnitFrameCaches {
     pub fn reset_world_art(&mut self) {
         self.poses = Default::default();
         self.models = Default::default();
+        self.voxel_tables = Default::default();
         self.zshape_skips.forget_frames();
     }
 

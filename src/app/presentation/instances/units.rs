@@ -3,10 +3,13 @@
 //! One visitor resolves the pose and atlas data shared by the body,
 //! gun parts, shadows and harvesting overlay.
 
+#[path = "unit_groups.rs"]
+mod grouped;
 #[path = "unit_harvest.rs"]
 mod harvest;
 #[path = "unit_shadows.rs"]
 mod shadows;
+use grouped::{GroupKey, GroupShape};
 
 use harvest::{emit_harvest_overlay, harvest_arm_screen_position, harvest_overlay};
 use shadows::{
@@ -205,19 +208,23 @@ struct ResolvedPart {
 }
 
 impl FrameParts {
-    fn slot(&mut self, key: &UnitSpriteKey) -> &mut Option<ResolvedPart> {
-        use crate::render::vxl_raster::{UNIT_FACING_STEP, VOXEL_FACING_STEPS};
-        const STEPS: usize = VOXEL_FACING_STEPS as usize;
-        let layer = match key.layer {
+    const STEPS: usize = crate::render::vxl_raster::VOXEL_FACING_STEPS as usize;
+
+    fn index(layer: VxlLayer, facing: u8) -> usize {
+        let row = match layer {
             VxlLayer::Turret => 1,
             VxlLayer::Barrel => 2,
             VxlLayer::Shadow => 3,
             _ => 0,
         };
+        row * Self::STEPS + usize::from(facing / crate::render::vxl_raster::UNIT_FACING_STEP)
+    }
+
+    fn slot(&mut self, key: &UnitSpriteKey) -> &mut Option<ResolvedPart> {
         if self.slots.is_empty() {
-            self.slots.resize_with(4 * STEPS, || None);
+            self.slots.resize_with(4 * Self::STEPS, || None);
         }
-        &mut self.slots[layer * STEPS + usize::from(key.facing / UNIT_FACING_STEP)]
+        &mut self.slots[Self::index(key.layer, key.facing)]
     }
 
     fn stable(
@@ -751,6 +758,36 @@ fn voxel_body_light_with_smooth(
     )
 }
 
+/// The page has already excluded bridges and side tiles. Use its cell
+/// only when the light and depth probes address the same map position.
+#[allow(clippy::too_many_arguments)]
+fn page_body_light(
+    pages: &mut crate::render::foot_depth::gpu::DepthPages,
+    depth: &mut UnitDepth,
+    light: crate::render::palette_light::PaletteLight,
+    grid: &lighting::CellLightGrid,
+    own_cell: (u16, u16),
+    drawn: Option<crate::sim::components::DriveCoord>,
+    [x, y]: [i32; 2],
+    lift: Option<i32>,
+) -> Option<crate::render::palette_light::PaletteLight> {
+    use crate::app::presentation::lighting::{body_cell_light, body_light_cell};
+    use crate::render::palette_light::SMOOTH_MODE_LIFT;
+    let cell = body_light_cell(own_cell, drawn);
+    if (i32::from(cell.0), i32::from(cell.1)) != (x / 256, y / 256)
+        || !pages.set_light(depth.terrain_bits, || {
+            body_cell_light(grid, cell, lift.is_some())
+        })
+    {
+        return None;
+    }
+    depth.terrain_bits |= crate::render::foot_depth::gpu::CELL_LIGHT;
+    Some(match lift {
+        Some(lift) => light.with_smooth(lift, SMOOTH_MODE_LIFT),
+        None => light,
+    })
+}
+
 /// Depth key for one voxel body, from the screen row it was drawn at.
 ///
 /// The entity's height comes off the sort key. Bridge depth treatment belongs
@@ -805,6 +842,7 @@ pub fn build_unit_instances(
         process_assets,
         settings,
         display_order,
+        Default::default(),
     ) else {
         return;
     };
@@ -828,6 +866,7 @@ pub(crate) fn unit_visitor<'a>(
     process_assets: &'a ProcessAssets,
     settings: &'a RetailOptionsProfile,
     display_order: &'a NativeDisplayOrder,
+    tables: crate::render::voxel_groups::VoxelInputs<'a>,
 ) -> Option<
     impl FnMut(
         &mut crate::app::renderer_state::UnitFrameCaches,
@@ -906,6 +945,21 @@ pub(crate) fn unit_visitor<'a>(
     let mut pieces = Vec::new();
     let mut cargo_pieces = Vec::new();
     let mut parts = FrameParts::default();
+    let mut depth_pages = tables.depth;
+    let mut groups = tables.groups;
+    let mut templates = crate::util::lookup_hash::LookupMap::<GroupKey, GroupShape>::default();
+    let grid = match_state.match_presentation.effects().lighting().grid();
+    // The vertex shader can supply just the cell term for a stock,
+    // additive body. All such bodies share the same palette and offset.
+    let page_light = depth_pages
+        .as_ref()
+        .filter(|_| same_rules && !runtime.resources.rules.phobos())
+        .map(|_| {
+            crate::render::palette_light::PaletteLight::color_scheme(
+                grid.color_scheme_rgb(),
+                runtime.resources.rules.general.extra_unit_light,
+            )
+        });
     let scene = UnitScene {
         presentation: match_state.match_presentation,
         runtime,
@@ -1134,47 +1188,6 @@ pub(crate) fn unit_visitor<'a>(
                         + ion_lift
                         - drop
                 });
-                let (tint, palette_light) = voxel_body_light_with_smooth(
-                    match_state.match_presentation.effects().lighting().grid(),
-                    entity,
-                    (pos.rx(), pos.ry()),
-                    light_at,
-                    &runtime.resources.rules,
-                    sim,
-                    cells.as_ref(),
-                    smooth_lift,
-                );
-                // UnitClass::DrawVoxelBody's curtain arm (`0x0073BF9C..0x0073BFB8`):
-                // the intensity of the hull, turret and barrel composite, whose blit
-                // (vt+0x55C, `0x0073C1A5`) picks its LightConvert row from it. The
-                // parts are drawn into the composite's 8-bit surface (`0x0073B547`; a
-                // 256x256 surface of one byte per pixel, `0x007473FA..0x0074741C`),
-                // where TechnoClass::Draw's own arm lights nothing. The harvest
-                // overlay keeps the unscaled light: UnitClass::Draw blits it with its
-                // own intensity (`0x0073D283`). Every other voxel body, such as an
-                // aircraft's, takes TechnoClass::Draw's arm (`0x0070678D..
-                // 0x007067E2`), the same scale.
-                // Unit's remaining colour/deactivation phase is shared by all
-                // stable and posed hull/turret/barrel consumers below. The harvest
-                // overlay continues to receive the original light.
-                let (body_tint, body_light) =
-                    crate::app::presentation::lighting::techno_effect_light(
-                        entity,
-                        tint,
-                        palette_light,
-                        sim,
-                        rules,
-                        crate::app::presentation::lighting::TechnoDraw::Voxel,
-                    );
-                let (body_tint, body_light) =
-                    crate::app::presentation::lighting::unit_voxel_effect_light(
-                        entity,
-                        body_tint,
-                        body_light,
-                        rules,
-                        sim,
-                        sim.session().binary_frame(),
-                    );
                 let [center_x, center_y] = match carried {
                     Some(carried) => carried_body_point(carried.point, entity),
                     None => [sx, sy],
@@ -1227,6 +1240,12 @@ pub(crate) fn unit_visitor<'a>(
                         atlas.animation_counts(type_str, turret_index);
                     let voxel = hd_voxels.and_then(|_| rules?.loaded_voxel_model(type_str));
                     ModelFacts {
+                        fixed_gun: groups.is_some()
+                            && turret_index == 0
+                            && turret_offset == [0; 3]
+                            && rules
+                                .and_then(|rules| rules.loaded_voxel_model(type_str))
+                                .is_some_and(|m| m.auxiliary().is_some() && m.indexed_count() == 0),
                         body_frames,
                         turret_frames,
                         turret_offset,
@@ -1301,10 +1320,72 @@ pub(crate) fn unit_visitor<'a>(
                     crate::render::vxl_raster::voxel_facing_step(body_facing),
                     anim_frame,
                 );
+                // A declared model or replacement picture can use an SHP
+                // shader. Only the voxel vertex path reads terrain pages.
+                let pages = if declared_model.is_none() && body_picture.is_none() {
+                    depth_pages.as_deref_mut()
+                } else {
+                    None
+                };
+                let mut unit_depth = depth(entity, geometry.depth_xyz, pages);
+                let (tint, palette_light) = if unit_depth.terrain_bits != 0
+                    && let Some(light) = page_light
+                    && !non_additive_effect
+                    && !entity.place.airstrike_tint_active
+                    && carried.is_none()
+                    && entity.miner.is_none()
+                    && draw_state.fx_flags == 0
+                    && draw_state.native_selector_bits() == 0
+                    && let Some(pages) = depth_pages.as_deref_mut()
+                    && let Some(light) = page_body_light(
+                        pages,
+                        &mut unit_depth,
+                        light,
+                        grid,
+                        (pos.rx(), pos.ry()),
+                        light_at,
+                        [drawn_x, drawn_y],
+                        smooth_lift,
+                    ) {
+                    // A palette draw ignores the compatibility RGB tint.
+                    ([1.; 3], light)
+                } else {
+                    voxel_body_light_with_smooth(
+                        grid,
+                        entity,
+                        (pos.rx(), pos.ry()),
+                        light_at,
+                        &runtime.resources.rules,
+                        sim,
+                        cells.as_ref(),
+                        smooth_lift,
+                    )
+                };
+                // Apply flash, curtain and deactivation once to the whole
+                // body. The gathering overlay keeps the original light.
+                let (body_tint, body_light) =
+                    crate::app::presentation::lighting::techno_effect_light(
+                        entity,
+                        tint,
+                        palette_light,
+                        sim,
+                        rules,
+                        crate::app::presentation::lighting::TechnoDraw::Voxel,
+                    );
+                let (body_tint, body_light) =
+                    crate::app::presentation::lighting::unit_voxel_effect_light(
+                        entity,
+                        body_tint,
+                        body_light,
+                        rules,
+                        sim,
+                        sim.session().binary_frame(),
+                    );
                 // OREGATH is drawn before the harvester's body and shadow,
                 // with hardcoded opaque Z-read-only flags so the harvester
                 // hull paints over overlapping gathering pixels.
                 if carried.is_none()
+                    && entity.miner.is_some()
                     && let Some(overlay) = harvest_overlay(rules, sim, entity)
                     && let Some((page, instance)) = emit_harvest_overlay(
                         scene,
@@ -1330,8 +1411,89 @@ pub(crate) fn unit_visitor<'a>(
                     });
                 }
                 let body_pieces_start = pieces.len();
-                let unit_depth = depth(entity, geometry.depth_xyz);
 
+                let lifted = if declared_model.is_none() {
+                    let flat_level = depth_pages
+                        .as_ref()
+                        .and_then(|pages| pages.flat_level(unit_depth.terrain_bits));
+                    shadows::admitted_lifted_shadow(
+                        scene, entity, &geometry, no_shadow, band, flat_level,
+                    )
+                } else {
+                    None
+                };
+                let visible = |p: [f32; 2], rect: [f32; 2]| {
+                    in_view(
+                        p[0], p[1], rect[0], rect[1], corner[0], corner[1], size[0], size[1], 0.0,
+                    )
+                };
+                let drawn = |seen| DrawnBody {
+                    render_pose,
+                    sample: geometry.sample.filter(|_| seen),
+                    body_point,
+                    committed_body_point: [
+                        entity.pose.screen[0],
+                        entity.pose.screen[1] - entity.pose.visual_lift
+                            + geometry.committed_body_offset_y,
+                    ],
+                    band,
+                    light_at,
+                };
+                let group = |record: &GroupShape, shadow| {
+                    record.piece(
+                        [center_x, center_y],
+                        shadow,
+                        draw_state,
+                        body_tint,
+                        body_light,
+                        unit_depth,
+                        visible,
+                    )
+                };
+                // The first occurrence must fill the real image cache,
+                // including the retained stencil. Only a subsequent draw
+                // with the same identity can bypass the part lookups.
+                let to_learn = if groups.is_some()
+                    && declared_model.is_none()
+                    && same_rules
+                    && model.fixed_gun
+                    && level
+                    && matches!(body, BodyDraw::Turret { .. })
+                    && turret_images_cached(entity, slope_state)
+                    && body_picture.is_none()
+                    && body_pieces_start == 0
+                    && entity.type_ref() == drawer_type
+                    && sim.interner().resolve(drawer_type) == type_str
+                    && grouped::can_group(scene, entity, drawer, draw_state, unit_depth)
+                    && grouped::stable_shadow(
+                        entity,
+                        lifted.as_ref(),
+                        band,
+                        no_shadow,
+                        shadow_slope,
+                        slope_state,
+                        render_pose.angles,
+                        rules,
+                    ) {
+                    let key = GroupKey::new(
+                        images.generation(),
+                        drawer_type,
+                        (anim_frame, turret_frame),
+                        body_facing,
+                        render_pose.turret,
+                        lifted.as_ref(),
+                    );
+                    let anchor = lifted.as_ref().map_or([center_x, center_y], |s| s.anchor);
+                    if let Some(record) = templates.get(&key) {
+                        let (piece, seen) = group(record, anchor);
+                        pieces.push(piece);
+                        return Some(drawn(seen));
+                    }
+                    Some((key, anchor))
+                } else {
+                    None
+                };
+                let mut ground_stencil = None;
                 let mut picture_shadow_parts = LiftedShadowParts::default();
                 if let Some(declared) = declared_model {
                     let (turret_facing, barrel_elevation) = match body {
@@ -1443,7 +1605,7 @@ pub(crate) fn unit_visitor<'a>(
                         super::hd_units::turret_pictures(body_picture, model.gun_pictures, |gun| {
                             picture(Some(gun), gun_step, turret_frame)
                         });
-                    emit_turret_unit_sprites(
+                    ground_stencil = emit_turret_unit_sprites(
                         scene,
                         &mut parts,
                         poses,
@@ -1605,12 +1767,14 @@ pub(crate) fn unit_visitor<'a>(
                             }
                             None => push_unit_sprite(texture_source, sprite, pieces),
                         }
-                        shadow.after_body(images, pieces);
+                        let _ = shadow.after_body(images, pieces);
                     }
                 }
 
                 // A declared model draws its own shadow (`model_units`).
-                if declared_model.is_none() && pieces.len() > body_pieces_start {
+                if let Some(shadow) = lifted
+                    && pieces.len() > body_pieces_start
+                {
                     let (poses, images) = caches.voxels();
                     emit_lifted_unit_shadow(
                         scene,
@@ -1624,26 +1788,45 @@ pub(crate) fn unit_visitor<'a>(
                         &geometry,
                         unit_depth.z_adjust,
                         slope_state,
-                        no_shadow,
+                        shadow,
                         draw_state,
-                        band,
                         pieces,
                         picture_shadow_parts,
                     );
                 }
 
-                Some(DrawnBody {
-                    render_pose,
-                    sample: geometry.sample,
-                    body_point,
-                    committed_body_point: [
-                        entity.pose.screen[0],
-                        entity.pose.screen[1] - entity.pose.visual_lift
-                            + geometry.committed_body_offset_y,
-                    ],
-                    band,
-                    light_at,
-                })
+                if unit_depth.terrain_bits != 0 {
+                    for piece in &mut pieces[body_pieces_start..] {
+                        debug_assert!(matches!(
+                            piece.target,
+                            ObjectTexture::UnitAtlasPage(_) | ObjectTexture::UnitPosePage(_)
+                        ));
+                        piece.instance.z_gradient |= unit_depth.terrain_bits;
+                    }
+                }
+                if let Some((key, anchor)) = to_learn
+                    && caches.voxels().1.generation() == key.generation
+                    && let Some(table) = groups.as_deref_mut()
+                    && let Some(record) = GroupShape::learn(
+                        table,
+                        &parts,
+                        key,
+                        &pieces[body_pieces_start..],
+                        ground_stencil,
+                    )
+                {
+                    let (piece, seen) = group(&record, anchor);
+                    templates.insert(key, record);
+                    pieces.truncate(body_pieces_start);
+                    pieces.push(piece);
+                    return Some(drawn(seen));
+                }
+                Some(drawn(
+                    geometry.sample.is_some()
+                        && pieces
+                            .iter()
+                            .any(|p| visible(p.instance.position, p.instance.size)),
+                ))
             };
             pieces.clear();
             cargo_pieces.clear();
@@ -1688,22 +1871,7 @@ pub(crate) fn unit_visitor<'a>(
                     crate::render::tactical_draw_plan::SpriteEncoding::Voxel,
                 );
                 if let Some(parent) = parent {
-                    if let Some(sample) = drawn.sample
-                        && pieces.iter().any(|p| {
-                            let instance = &p.instance;
-                            in_view(
-                                instance.position[0],
-                                instance.position[1],
-                                instance.size[0],
-                                instance.size[1],
-                                corner[0],
-                                corner[1],
-                                size[0],
-                                size[1],
-                                0.0,
-                            )
-                        })
-                    {
+                    if let Some(sample) = drawn.sample {
                         match_state
                             .match_presentation
                             .effects().unit_motion()
@@ -1822,6 +1990,8 @@ struct ModelFacts {
     body_frames: u32,
     turret_frames: Option<u32>,
     turret_offset: [i32; 3],
+    /// One fixed-pivot turret with an optional barrel.
+    fixed_gun: bool,
     /// HD art's pictures of its body, and of its turret and barrel
     /// (`hd_units`).
     body_pictures: Option<usize>,
@@ -2737,7 +2907,7 @@ fn emit_turret_unit_sprites(
     mut ground_pose: Option<crate::render::vxl_raster::GroundPose>,
     pieces: &mut Vec<ObjectPieceInstance>,
     picture_shadow_parts: &mut LiftedShadowParts,
-) {
+) -> Option<UnitSpriteEntry> {
     let rules = scene.rules;
     let atlas = scene.atlas;
     let slope_type = stable_slope_for_key(slope_state);
@@ -2958,7 +3128,7 @@ fn emit_turret_unit_sprites(
             push_unit_sprite(texture_source, sprite, pieces);
         }
     }
-    shadow.after_body(images, pieces);
+    shadow.after_body(images, pieces)
 }
 
 /// Native VXL blits walk entry 2 with the Foot adjustment supplied by the

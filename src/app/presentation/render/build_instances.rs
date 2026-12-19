@@ -409,6 +409,20 @@ pub(super) fn build_world_instances(
     #[cfg(feature = "perf")]
     let before_objects = planned_objects.iter().len();
     let objects_started = Instant::now();
+    let view_height = crate::app::input::camera::tactical_view_height(
+        platform,
+        renderer,
+        screen,
+        match_state.input,
+        match_state.match_presentation.sidebar_layout_spec(),
+        settings,
+    );
+    let mut tables = std::mem::take(&mut renderer.unit_frame.voxel_tables);
+    let mut visible_voxels = 0;
+    let use_tables = tables.begin(
+        view_height,
+        renderer.batch_renderer.camera_uniform().native_z_pan,
+    );
     renderer.unit_frame.begin_poses();
     // Every voxel render shares the renderer's buffers and the UseBuffer
     // latch (`crate::render::voxel_image_cache`), so the objects draw in
@@ -451,6 +465,7 @@ pub(super) fn build_world_instances(
             process_assets,
             settings,
             display_order,
+            use_tables,
         );
         let mut debris = instances::voxel_anim_visitor(
             platform,
@@ -542,6 +557,7 @@ pub(super) fn build_world_instances(
             if let Some(visit) = units.as_mut()
                 && visit(caches, objects, entity, band, shp_cargo(&mut shp))
             {
+                visible_voxels += 1;
                 continue;
             }
             if let Some(visit) = shp.as_mut() {
@@ -549,6 +565,8 @@ pub(super) fn build_world_instances(
             }
         }
     }
+    tables.visible_units = visible_voxels;
+    renderer.unit_frame.voxel_tables = tables;
     #[cfg(feature = "perf")]
     let object_plans = planned_objects.iter().len().saturating_sub(before_objects);
     let objects_span = objects_started.elapsed();
@@ -889,24 +907,34 @@ pub(super) fn build_world_instances(
         let digital_shift = crate::app::presentation::health_templates::family(
             crate::app::presentation::health_templates::Mark::DigitalDisplay,
         );
+        let viewport = crate::app::presentation::ui_overlays::StatusViewport {
+            camera: [match_state.input.camera_x(), match_state.input.camera_y()],
+            size: [sw, sh],
+            ignore_visibility: match_state.sandbox_full_visibility(),
+        };
+        let status_rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let kratos_rules = status_rules.filter(|rules| rules.kratos());
+        let digital_rules = status_rules.filter(|rules| {
+            rules.phobos()
+                && match_state
+                    .match_presentation
+                    .toggles()
+                    .digital_display_enabled()
+        });
         let mut status = |id| {
-            frame.object(id).map(|entity| {
+            frame.object(id).and_then(|entity| {
                 let mut status = crate::app::presentation::ui_overlays::techno_extras_for_parent(
                     sim,
                     entity,
-                    crate::app::shell_rules::active_rules(
-                        rules_source,
-                        shell_rules,
-                        match_state.sim_runtime.rules(),
-                    ),
+                    status_rules,
                     overlay,
                     hovered,
                     local_owner.as_deref(),
-                    crate::app::presentation::ui_overlays::StatusViewport {
-                        camera: [match_state.input.camera_x(), match_state.input.camera_y()],
-                        size: [sw, sh],
-                        ignore_visibility: match_state.sandbox_full_visibility(),
-                    },
+                    viewport,
                     settings.health_bars(),
                 );
                 status.group = group_labels.remove(&id).unwrap_or_default();
@@ -920,7 +948,7 @@ pub(super) fn build_world_instances(
                         sim,
                         entity,
                         local_owner.as_deref(),
-                        match_state.sandbox_full_visibility(),
+                        viewport.ignore_visibility,
                     )
                 {
                     let coord = entity.hud.center();
@@ -1005,12 +1033,7 @@ pub(super) fn build_world_instances(
                 // Phobos DigitalDisplay: built here because the GAME.FNT atlas
                 // lives on the renderer; the value/position owner is
                 // presentation::digital_display.
-                if match_state.match_presentation.toggles().digital_display_enabled()
-                    && let Some(rules) = crate::app::shell_rules::active_rules(
-                        rules_source,
-                        shell_rules,
-                        match_state.sim_runtime.rules(),
-                    )
+                if let Some(rules) = digital_rules
                     && let Some(offset) = digital_shift
                 {
                     let digital =
@@ -1022,11 +1045,7 @@ pub(super) fn build_world_instances(
                             &renderer.bit_font,
                             hovered,
                             local_owner.as_deref(),
-                            crate::app::presentation::ui_overlays::StatusViewport {
-                                camera: [match_state.input.camera_x(), match_state.input.camera_y()],
-                                size: [sw, sh],
-                                ignore_visibility: match_state.sandbox_full_visibility(),
-                            },
+                            viewport,
                             true,
                         );
                     let mut digital = digital;
@@ -1046,25 +1065,18 @@ pub(super) fn build_world_instances(
                 // Kratos HealthText: anchored on the stock health bar and
                 // drawn with the status strip; built here because the GAME.FNT
                 // atlas lives on the renderer.
-                if let Some(rules) = crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ) && let Some(health_text) =
-                    crate::app::presentation::kratos_health_text::health_text_instances(
-                        sim,
-                        entity,
-                        rules,
-                        overlay,
-                        &renderer.bit_font,
-                        hovered,
-                        local_owner.as_deref(),
-                        crate::app::presentation::ui_overlays::StatusViewport {
-                            camera: [match_state.input.camera_x(), match_state.input.camera_y()],
-                            size: [sw, sh],
-                            ignore_visibility: match_state.sandbox_full_visibility(),
-                        },
-                    )
+                if let Some(rules) = kratos_rules
+                    && let Some(health_text) =
+                        crate::app::presentation::kratos_health_text::health_text_instances(
+                            sim,
+                            entity,
+                            rules,
+                            overlay,
+                            &renderer.bit_font,
+                            hovered,
+                            local_owner.as_deref(),
+                            viewport,
+                        )
                 {
                     status.health_text = health_text.text;
                     status.health_text_shapes = health_text.shapes;
@@ -1095,6 +1107,11 @@ pub(super) fn build_world_instances(
                     }
                 }
                 status.hide_families(hidden_native);
+                // Sparse crowds often have no marks. Avoid projecting an
+                // owner's sampled pose again and moving an empty strip.
+                if status.is_empty() {
+                    return None;
+                }
                 status.shift_owner(
                     match_state
                         .match_presentation
@@ -1102,7 +1119,7 @@ pub(super) fn build_world_instances(
                         .unit_motion()
                         .offset(entity.stable_id()),
                 );
-                status
+                Some(status)
             })
         };
         super::draw_plan_lowering::lower_object_instances_with_status(
@@ -1130,14 +1147,6 @@ pub(super) fn build_world_instances(
     // Bit_Blit seeds a raw frame, and a Unit composite, from its rect clipped
     // to the view (`native_z::Z_GRADIENT_RAW_FRAME_FLAG`,
     // `native_z::unit_composite`), which ends this far down.
-    let view_height = crate::app::input::camera::tactical_view_height(
-        platform,
-        renderer,
-        screen,
-        match_state.input,
-        match_state.match_presentation.sidebar_layout_spec(),
-        settings,
-    );
     for instance in object_layers
         .iter_mut()
         .flat_map(|layer| &mut layer.instances)
