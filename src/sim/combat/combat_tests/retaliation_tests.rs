@@ -565,6 +565,10 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
     .expect("damage-Smoke receiver fixture");
     let mut sim = crate::sim::world::Simulation::new();
     present_effect_anims(&mut sim.effect_anims);
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(16, 16));
+    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_flat_ground_grid(
+        16,
+    ));
     let source = sim
         .spawn_object("SOURCE", "SourceHouse", 6, 5, 0, &rules)
         .unwrap();
@@ -573,6 +577,8 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
         .unwrap();
     let owners = [source, victim].map(|id| sim.substrate.entities.get(id).unwrap().owner());
     register_computer_houses(&mut sim.houses, &owners);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
     *sim.substrate.entities.health_mut_for_test(victim).unwrap() = Health::new(180);
     (rules, sim, source, victim)
 }
@@ -602,38 +608,92 @@ fn smoke_hit(
     );
 }
 
-/// A save keeps no presentation smoke (docs/en/scale-benchmark.md): the loaded
-/// world has neither the smoke nor its link. A hit makes a smoke only when it
-/// takes the object into yellow or red (the result of
-/// `ObjectClass::ReceiveDamage @ 0x005F5390`), so the yellow tank smokes again
-/// from the hit that makes it red, not from one that keeps it yellow.
+/// A save keeps no presentation smoke (docs/en/scale-benchmark.md), but a
+/// player load rebuilds it from the loaded health: a yellow or red object
+/// smokes again without another hit. The rebuilt system stays presentation
+/// only, so the simulation hash and the Scenario RNG stream do not change.
 #[test]
-fn a_load_drops_a_presentation_smoke_until_a_hit_makes_it_red() {
-    use crate::sim::snapshot::GameSnapshot;
-    let (rules, mut sim, source, victim) = smoke_receiver("");
-    smoke_hit(&rules, &mut sim, source, victim, 60);
-    assert!(
-        sim.particle_systems()
+fn a_player_load_rebuilds_a_presentation_smoke_without_another_hit() {
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+    for (damage, label) in [(60, "yellow"), (110, "red")] {
+        let (rules, mut sim, source, victim) = smoke_receiver("");
+        smoke_hit(&rules, &mut sim, source, victim, damage);
+        assert_eq!(
+            sim.entities().health(victim).unwrap().current(),
+            180 - damage,
+            "{label}"
+        );
+        assert!(
+            sim.particle_systems()
+                .presented_damage_smoke(victim)
+                .is_some(),
+            "{label}: the hit starts presentation smoke"
+        );
+
+        let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
+        let terrain = sim.map.resolved_terrain.as_ref().expect("terrain").clone();
+        let mut loaded = GameSnapshot::load(&bytes)
+            .expect("load")
+            .restore_player_world(
+                crate::sim::world::SnapshotProcessState::Live(&sim),
+                &rules,
+                terrain,
+                Default::default(),
+                PlayerSaveCells::FixtureBaseline,
+            )
+            .expect("player world restores")
+            .0;
+        let systems = loaded.particle_systems();
+        assert!(
+            systems.is_empty(),
+            "{label}: the save keeps no shared smoke"
+        );
+        assert_eq!(
+            systems.presented_systems().count(),
+            1,
+            "{label}: the load rebuilds one presentation smoke"
+        );
+        let smoke = systems
             .presented_damage_smoke(victim)
-            .is_some()
-    );
+            .unwrap_or_else(|| panic!("{label}: the loaded object smokes without a hit"));
+        assert_eq!(systems.get(smoke).unwrap().owner_entity(), Some(victim));
+        assert_eq!(
+            loaded
+                .substrate
+                .entities
+                .get(victim)
+                .unwrap()
+                .seldom
+                .damage_smoke_system_id
+                .system(),
+            None,
+            "{label}: the shared slot stays empty"
+        );
 
-    let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
-    let mut sim = GameSnapshot::load(&bytes).expect("load").sim;
-    let systems = sim.particle_systems();
-    assert_eq!(systems.presented_systems().count(), 0, "a save keeps none");
-    assert_eq!(systems.presented_damage_smoke(victim), None);
-    assert!(systems.is_empty());
-
-    smoke_hit(&rules, &mut sim, source, victim, 1);
-    assert_eq!(sim.particle_systems().presented_systems().count(), 0);
-    // 119 to 69 of 300, under ConditionRed's 75.
-    smoke_hit(&rules, &mut sim, source, victim, 50);
-    let systems = sim.particle_systems();
-    let smoke = systems
-        .presented_damage_smoke(victim)
-        .expect("the hit that makes it red smokes");
-    assert_eq!(systems.get(smoke).unwrap().owner_entity(), Some(victim));
+        // Retire the rebuilt picture and rebuild it again to show the
+        // construction itself changes neither the hash nor the Scenario RNG.
+        loaded.substrate.particle_systems.retire_presented(smoke);
+        let hash = loaded.state_hash();
+        let rng = crate::util::save_codec::serialize(&loaded.scenario_rng).expect("rng bytes");
+        loaded.restore_presented_damage_smoke_after_load(&rules);
+        assert!(
+            loaded
+                .particle_systems()
+                .presented_damage_smoke(victim)
+                .is_some(),
+            "{label}: the rebuild is repeatable"
+        );
+        assert_eq!(
+            loaded.state_hash(),
+            hash,
+            "{label}: presentation smoke is not hashed"
+        );
+        assert_eq!(
+            crate::util::save_codec::serialize(&loaded.scenario_rng).expect("rng bytes"),
+            rng,
+            "{label}: presentation smoke draws from its own RNG stream"
+        );
+    }
 }
 
 #[test]
