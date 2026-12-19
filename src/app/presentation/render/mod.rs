@@ -462,6 +462,21 @@ pub fn render_game<S>(
     if let Some(sprites) = atlases.sprite_atlas_slot_mut().as_mut() {
         sprites.stream_pictures(device, state.renderer.gpu.queue(), batch, world_camera.zoom);
     }
+    // Every battlefield, including a captured frame, uses the same lighting.
+    // Prepare it before the instance builders choose their palette inputs.
+    {
+        let lighting = state.match_state.match_presentation.effects().lighting();
+        state.renderer.smooth_lightmap.sync(
+            state.renderer.gpu.device(),
+            state.renderer.gpu.queue(),
+            lighting.lightmap_dimensions(),
+            lighting.scenario_rgb_f32(),
+            lighting.scheme_rgb_f32(),
+            lighting.smooth_override_active(),
+            lighting.source_revision(),
+            || lighting.active_point_lights(),
+        );
+    }
     let mut world = build_instances::build_world_instances(
         state.platform,
         state.config,
@@ -596,6 +611,14 @@ pub fn render_game<S>(
         .renderer
         .batch_renderer
         .bind_shroud(state.renderer.gpu.device(), shroud);
+    state.renderer.batch_renderer.bind_smooth_lightmap(
+        state.renderer.gpu.device(),
+        Some(&state.renderer.smooth_lightmap),
+    );
+    state
+        .renderer
+        .terrain_draw_renderer
+        .set_smooth_lighting(state.renderer.smooth_lightmap.is_enabled());
     state
         .renderer
         .terrain_draw_renderer

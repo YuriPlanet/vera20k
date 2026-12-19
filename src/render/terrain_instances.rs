@@ -128,7 +128,39 @@ pub fn build_visible_instances(
     screen_height: f32,
     uv_fn: UvLookupFn<'_>,
     live_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    instances: TerrainInstances,
+) -> TerrainInstances {
+    build_visible_instances_with_smooth(
+        terrain,
+        lighting_grid,
+        camera_x,
+        camera_y,
+        screen_width,
+        screen_height,
+        uv_fn,
+        live_terrain,
+        instances,
+        false,
+        None,
+    )
+}
+
+/// [`build_visible_instances`] with optional smooth sub-cell lepton lightmap
+/// tagging. When `smooth_lighting` is `false`, output is bit-for-bit identical
+/// to classic retail lighting.
+#[allow(clippy::too_many_arguments)]
+pub fn build_visible_instances_with_smooth(
+    terrain: &TerrainDrawGrid,
+    lighting_grid: Option<&CellLightGrid>,
+    camera_x: f32,
+    camera_y: f32,
+    screen_width: f32,
+    screen_height: f32,
+    uv_fn: UvLookupFn<'_>,
+    live_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     mut instances: TerrainInstances,
+    smooth_lighting: bool,
+    has_z_data: Option<&dyn Fn(u16, u8, u8) -> bool>,
 ) -> TerrainInstances {
     let view_left: f32 = camera_x - CULL_MARGIN;
     let view_right: f32 = camera_x + screen_width + CULL_MARGIN;
@@ -160,11 +192,19 @@ pub fn build_visible_instances(
         };
         let live = live_terrain.and_then(|terrain| {
             let (key, level) = terrain.tactical_draw_tile(cell.rx, cell.ry)?;
-            Some((place(key.tile_id, key.sub_tile, key.variant)?, level))
+            Some((
+                place(key.tile_id, key.sub_tile, key.variant)?,
+                level,
+                (key.tile_id, key.sub_tile, key.variant),
+            ))
         });
-        let Some((p, level)) =
-            live.or_else(|| Some((place(cell.tile_id, cell.sub_tile, cell.variant)?, cell.z)))
-        else {
+        let Some((p, level, tile_key)) = live.or_else(|| {
+            Some((
+                place(cell.tile_id, cell.sub_tile, cell.variant)?,
+                cell.z,
+                (cell.tile_id, cell.sub_tile, cell.variant),
+            ))
+        }) else {
             continue;
         };
         let level = i32::from(level as i8);
@@ -184,7 +224,23 @@ pub fn build_visible_instances(
             - ((native_z::TILE_HEIGHT_ROWS * level) / 2) as f32;
 
         let (tint, palette_light) = if let Some(lights) = lighting_grid {
-            PaletteLight::cell_with_tint(lights, (cell.rx, cell.ry), |light| light.common_scalar)
+            if smooth_lighting {
+                let lift_px = level * (native_z::TILE_HEIGHT_ROWS / 2);
+                let mode = if has_z_data.is_some_and(|f| f(tile_key.0, tile_key.1, tile_key.2)) {
+                    crate::render::palette_light::SMOOTH_MODE_TERRAIN_Z
+                } else {
+                    crate::render::palette_light::SMOOTH_MODE_LIFT
+                };
+                PaletteLight::cell_smooth_with_tint(
+                    lights,
+                    (cell.rx, cell.ry),
+                    crate::map::lighting::CellLight::base_top_no_lights,
+                    lift_px,
+                    mode,
+                )
+            } else {
+                PaletteLight::cell_with_tint(lights, (cell.rx, cell.ry), |light| light.common_scalar)
+            }
         } else {
             (cell.tint, PaletteLight::default())
         };

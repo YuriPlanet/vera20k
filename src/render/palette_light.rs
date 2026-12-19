@@ -71,11 +71,32 @@ fn normalized_house_laser_rgb(rgb: [u8; 3]) -> [u8; 3] {
     normalize(channels).0.map(|channel| channel as u8)
 }
 
+/// Bit 23 of `PaletteLight.0[0]` marks a world draw that samples the lightmap.
+/// UI and effects with their own lighting leave it clear.
+pub const SMOOTH_LIGHT_BIT: u32 = 1 << 23;
+
+/// Smooth lighting coordinate mode 0: reconstruct the ground projection row
+/// from the snapped world pixel plus the packed signed `lift_px` offset
+/// (`ground_row = snapped.y + lift_px`).
+pub const SMOOTH_MODE_LIFT: u32 = 0;
+
+/// Smooth lighting coordinate mode 1: terrain TMP depth-atlas mode, using the
+/// per-pixel tile depth byte (`ground_row = canvas_top - (z_adjust + z_byte) - 0.5`)
+/// so point lights wrap over sloped ramps and vertical cliff faces.
+pub const SMOOTH_MODE_TERRAIN_Z: u32 = 1;
+
+/// Minimum signed pixel lift packable in `PaletteLight`'s 13-bit smooth field.
+pub const SMOOTH_LIFT_MIN: i32 = -4096;
+
+/// Maximum signed pixel lift packable in `PaletteLight`'s 13-bit smooth field.
+pub const SMOOTH_LIFT_MAX: i32 = 4095;
+
 /// RGB scale uses bits 0..17; red's high byte stores N, green bit 30 the
 /// plain-Convert flag and bit 31 the ColorScheme mask. Bits 18.. of each
 /// channel word carry that channel's part of the colour word
-/// ([`Self::with_colour_word`]). The fourth word retains the signed brightness
-/// argument.
+/// ([`Self::with_colour_word`]). Unused red bit 23, green bits 24..30 and
+/// blue bits 23..32 carry optional smooth-lightmap metadata when enabled.
+/// The fourth word retains the signed brightness argument.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct PaletteLight(pub [u32; 4]);
@@ -113,6 +134,28 @@ impl PaletteLight {
         (tint, Self::from_cell_light(grid, light, brightness))
     }
 
+    /// Cell palette light tagged for smooth sub-cell lightmap evaluation using
+    /// the cell's point-light-free base top scalar and pixel lift.
+    pub fn cell_smooth(grid: &CellLightGrid, cell: (u16, u16), lift_px: i32, mode: u32) -> Self {
+        Self::from_cell_light(grid, grid.cell_light_at(cell), CellLight::base_top_no_lights)
+            .with_smooth(lift_px, mode)
+    }
+
+    /// Sample once for both the common tint and a smooth sub-cell palette light.
+    pub fn cell_smooth_with_tint(
+        grid: &CellLightGrid,
+        cell: (u16, u16),
+        brightness: impl FnOnce(&CellLight) -> i32,
+        lift_px: i32,
+        mode: u32,
+    ) -> ([f32; 3], Self) {
+        let (light, tint) = grid.light_and_tint_at(cell);
+        (
+            tint,
+            Self::from_cell_light(grid, light, brightness).with_smooth(lift_px, mode),
+        )
+    }
+
     fn from_cell_light(
         grid: &CellLightGrid,
         light: Option<&CellLight>,
@@ -147,9 +190,58 @@ impl PaletteLight {
         ])
     }
 
+    /// An attached animation uses its own palette but shares its parent's
+    /// brightness and, when present, its world lightmap coordinates.
+    pub fn as_plain_light(self, rows: u32) -> Self {
+        let plain = Self::plain(rows, self.brightness());
+        if self.is_smooth() {
+            plain.with_smooth(self.smooth_lift_px(), self.smooth_mode())
+        } else {
+            plain
+        }
+    }
+
     pub fn with_brightness(mut self, brightness: i32) -> Self {
         self.0[3] = brightness as u32;
         self
+    }
+
+    /// Tag this palette light for smooth sub-cell lepton lightmap evaluation,
+    /// packing a signed 13-bit world-pixel lift (`-4096..=4095`) and 2-bit mode
+    /// into unused metadata bits without affecting any classic bit fields.
+    pub fn with_smooth(mut self, lift_px: i32, mode: u32) -> Self {
+        let clamped = lift_px.clamp(SMOOTH_LIFT_MIN, SMOOTH_LIFT_MAX);
+        let bits = (clamped as u32) & 0x1FFF;
+        let lo6 = bits & 0x3F;
+        let hi7 = (bits >> 6) & 0x7F;
+        self.0[0] |= SMOOTH_LIGHT_BIT;
+        self.0[1] = (self.0[1] & !(0x3F << 24)) | (lo6 << 24);
+        self.0[2] = (self.0[2] & !(0x1FF << 23)) | (hi7 << 23) | ((mode & 0x3) << 30);
+        self
+    }
+
+    /// Clear the smooth sub-cell lightmap metadata bits.
+    pub fn without_smooth(mut self) -> Self {
+        self.0[0] &= !SMOOTH_LIGHT_BIT;
+        self.0[1] &= !(0x3F << 24);
+        self.0[2] &= !(0x1FF << 23);
+        self
+    }
+
+    /// Whether this light is tagged for smooth sub-cell lightmap evaluation.
+    pub fn is_smooth(self) -> bool {
+        (self.0[0] & SMOOTH_LIGHT_BIT) != 0
+    }
+
+    /// Unpack the signed 13-bit pixel lift stored by [`Self::with_smooth`].
+    pub fn smooth_lift_px(self) -> i32 {
+        let bits = ((self.0[1] >> 24) & 0x3F) | (((self.0[2] >> 23) & 0x7F) << 6);
+        ((bits << 19) as i32) >> 19
+    }
+
+    /// Unpack the 2-bit smooth coordinate mode stored by [`Self::with_smooth`].
+    pub fn smooth_mode(self) -> u32 {
+        self.0[2] >> 30
     }
 
     /// The colour word the blit ORs into each pixel it draws, after the
@@ -511,5 +603,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn smooth_metadata_round_trips_without_disturbing_classic_fields() {
+        let base = PaletteLight::color_scheme([850, 920, 1000], 640).with_colour_word(0xF81F);
+        assert!(!base.is_smooth());
+        assert_eq!(base.smooth_lift_px(), 0);
+        assert_eq!(base.smooth_mode(), 0);
+
+        for (lift, expected_lift) in [
+            (0, 0),
+            (15, 15),
+            (60, 60),
+            (-15, -15),
+            (-4096, -4096),
+            (4095, 4095),
+            (-9999, -4096),
+            (9999, 4095),
+        ] {
+            for mode in 0..=3 {
+                let tagged = base.with_smooth(lift, mode);
+                assert!(tagged.is_smooth());
+                assert_eq!(tagged.smooth_lift_px(), expected_lift);
+                assert_eq!(tagged.smooth_mode(), mode);
+                assert_eq!(tagged.rows(), base.rows());
+                assert_eq!(tagged.brightness(), base.brightness());
+                assert_eq!(tagged.colour_word(), base.colour_word());
+                assert_eq!(tagged.0[0] & 0x3FFFF, base.0[0] & 0x3FFFF);
+                assert_eq!(tagged.0[1] & 0x3FFFF, base.0[1] & 0x3FFFF);
+                assert_eq!(tagged.0[2] & 0x3FFFF, base.0[2] & 0x3FFFF);
+                assert_eq!(tagged.0[1] >> 30, base.0[1] >> 30);
+                assert_eq!(tagged.without_smooth(), base);
+            }
+        }
+
+        // Plain and cell constructors keep smooth metadata cleared by default.
+        assert!(!PaletteLight::plain(53, 1000).is_smooth());
+        assert!(!PaletteLight::new([1000; 3], 27, 750, false).is_smooth());
     }
 }

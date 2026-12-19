@@ -254,7 +254,7 @@ fn shade_color(input: VertexOutput, color: vec4f, index: u32, a: u32) -> vec4f {
     // Map lighting happens before the shared DrawState effect branch, matching
     // the voxel fragment path. Alpha 1.0 = opaque; no draw state changes order.
     return apply_fx(
-        vec4f(resolve_palette(color.rgb, input.tint, opaque_palette(input.palette_light, color.a * input.alpha, input.fx_flags), index, a), color.a * input.alpha),
+        vec4f(resolve_palette_smooth(color.rgb, input.tint, opaque_palette(input.palette_light, color.a * input.alpha, input.fx_flags), index, a, input.position.xy, 0.0), color.a * input.alpha),
         input.fx_flags,
         input.fx_params,
     );

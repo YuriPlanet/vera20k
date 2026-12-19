@@ -53,6 +53,8 @@ pub struct TileUV {
     /// Draw offset from the standard diamond origin (in pixels).
     /// A cliff tile with extra data above the diamond has draw_offset[1] < 0.
     pub draw_offset: [f32; 2],
+    /// Whether this tile carries per-pixel TMP Z-depth bytes (`z_byte`).
+    pub has_z_data: bool,
 }
 
 /// A GPU texture atlas containing all terrain tiles for the current map.
@@ -346,6 +348,7 @@ fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) ->
                 uv_size: [tile.width as f32 / aw, tile.height as f32 / ah],
                 pixel_size: [tile.width as f32, tile.height as f32],
                 draw_offset: [tile.offset_x as f32, tile.offset_y as f32],
+                has_z_data: tile.depth.iter().any(|&b| b != 0),
             },
         );
     }

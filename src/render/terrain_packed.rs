@@ -151,7 +151,7 @@ impl PackedSpriteGpu {
         let source_targets = [
             target(wgpu::TextureFormat::R32Uint),
             target(wgpu::TextureFormat::R32Uint),
-            kept(wgpu::TextureFormat::R16Uint),
+            kept(wgpu::TextureFormat::R32Uint),
             kept(wgpu::TextureFormat::R32Uint),
         ];
         let source_targets = &source_targets[..if webgl { 2 } else { 4 }];
@@ -908,7 +908,8 @@ impl TerrainDrawRenderer {
             attachment(&targets.words),
             attachment(&targets.depth),
         ];
-        match &self.packed_snapshot_pipeline {
+        let is_ui_surface = surface.is_some();
+        match self.active_packed_snapshot_pipeline(is_ui_surface) {
             // The snapshot writes only the destination scratch (attachments 2
             // and 3) from the live attachments, the stencil draws only the
             // stencil (0 and 1), so they share one pass.
@@ -920,10 +921,12 @@ impl TerrainDrawRenderer {
             }
             None => {
                 let label = "Packed destination snapshot";
-                snapshot(
-                    &mut scratch_pass(encoder, label, &scratch[2..]),
-                    &self.snapshot_pipeline,
-                );
+                let snap = if is_ui_surface {
+                    &self.snapshot_pipeline
+                } else {
+                    self.tactical_snapshot_pipeline()
+                };
+                snapshot(&mut scratch_pass(encoder, label, &scratch[2..]), snap);
                 let label = "Whole composite admitted source";
                 source(&mut scratch_pass(encoder, label, &scratch[..2]));
             }
