@@ -404,14 +404,12 @@ pub struct BrainTuning {
     /// construction yards. Off in the stable profile; on for the selectable
     /// VERA AI (`vera_ai_adaptive.ini`).
     pub refinery_needs_ore: bool,
-    /// With `expand_bases`: it packs up its construction yard for the shore
-    /// only when no way by land to the enemy can be opened (a wall, or a
-    /// broken bridge that a repair hut on its side can mend), waits 3000
-    /// frames after a pack-up order that did not take effect before ordering
-    /// it again, and takes a shore site only by water that reaches the enemy.
-    /// Off in the stable profile; on for the selectable VERA AI
-    /// (`vera_ai_adaptive.ini`).
-    pub shore_pack_check: bool,
+    /// With `expand_bases`: it builds an MCV for the shore only when no way
+    /// by land to the enemy can be opened (a wall, or a broken bridge that a
+    /// repair hut on its side can mend), and takes a shore site only by water
+    /// that reaches the enemy. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub shore_check: bool,
     /// A tech building it builds (one that neither makes units nor
     /// defends, nor gathers, nor serves units: radar, battle lab, ore
     /// purifier, industrial plant, spy satellite, superweapons, a reactor
@@ -599,7 +597,7 @@ impl Default for BrainTuning {
             mcv_prerequisites: false,
             refineries_per_field: false,
             refinery_needs_ore: false,
-            shore_pack_check: false,
+            shore_check: false,
             tech_siting: false,
             tech_walls: false,
             harvester_route: false,
@@ -712,7 +710,7 @@ impl BrainTuning {
             refineries_per_field: section
                 .read_bool("RefineriesPerField", default.refineries_per_field),
             refinery_needs_ore: section.read_bool("RefineryNeedsOre", default.refinery_needs_ore),
-            shore_pack_check: section.read_bool("ShorePackCheck", default.shore_pack_check),
+            shore_check: section.read_bool("ShoreCheck", default.shore_check),
             tech_siting: section.read_bool("TechSiting", default.tech_siting),
             tech_walls: section.read_bool("TechWalls", default.tech_walls),
             harvester_route: section.read_bool("HarvesterRoute", default.harvester_route),
@@ -1215,16 +1213,16 @@ mod tests {
         );
     }
 
-    /// The shore pack-up check is VERA AI's: the historical commanders keep
-    /// packing up as before, so their replays and saves stay as they were.
+    /// The shore check is VERA AI's: the historical commanders keep going
+    /// for the shore as before, so their replays and saves stay as they were.
     #[test]
-    fn shore_pack_check_is_on_for_vera_ai_only() {
-        assert!(!BrainTuning::default().shore_pack_check);
-        assert!(!VeraAiRules::built_in().brain_tuning().shore_pack_check);
+    fn shore_check_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().shore_check);
+        assert!(!VeraAiRules::built_in().brain_tuning().shore_check);
         assert!(
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
-                .shore_pack_check
+                .shore_check
         );
     }
 

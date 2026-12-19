@@ -265,18 +265,17 @@ In a LAN game, turns between command frames run at the next one.
   to the enemy, a naval yard, then a radar and a battle lab without waiting for
   money to spare. With `ExpandBases=yes`, it expands and relocates with MCVs:
   on water/island starts where no standing Construction Yard can reach water
-  for a Naval Yard, it steers an MCV (or packs up a safely established single
-  Construction Yard) to the nearest deployable shoreline and re-opens naval
-  production; on land maps when home ore runs low and its army and credits are
-  healthy, it builds a second MCV, deploys beside a safe remote ore field, and
-  places subsequent Refineries near the ore-rich yard. With
-  `ShorePackCheck=yes` (on only in `vera_ai_adaptive.ini`), it packs up its
-  Construction Yard for the shore only when no way by land to the enemy can
-  be opened. It stays if the army can break through a wall or an engineer
-  can reach a hut that repairs a broken bridge. After a pack-up order
-  that did not take effect it waits 3000 frames before ordering that yard
-  again, and it goes only to water that comes within 14 cells of the
-  enemy's base. VERA AI first builds
+  for a Naval Yard, it builds a second MCV and steers it to the nearest
+  deployable shoreline and re-opens naval production (it never packs up a
+  Construction Yard: the game lets only a human's yard pack up); on land maps
+  when home ore runs low and its army and credits are healthy, it builds a
+  second MCV, deploys beside a safe remote ore field, and places subsequent
+  Refineries near the ore-rich yard. With `ShoreCheck=yes` (on only in
+  `vera_ai_adaptive.ini`), it builds the MCV for the shore only when no way by
+  land to the enemy can be opened: not while the army can break through a
+  wall or an engineer can reach a hut that repairs a broken bridge; and it
+  goes only to water that comes within 14 cells of the enemy's base. VERA AI
+  first builds
   the building its MCV's `Prerequisite=` lacks, such as the service depot the
   retail MCVs need and the original AI's base plan leaves out
   (`McvPrerequisites=`). Where the original AI's search

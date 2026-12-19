@@ -1234,7 +1234,7 @@ fn think_with_cache(
                 slave_miner_economy,
                 money,
                 own_army_value,
-                tuning.shore_pack_check,
+                tuning,
             ));
     // An MCV its player may not build yet: the building it lacks, such as
     // the service depot the retail MCVs need and the original AI's base plan

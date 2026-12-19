@@ -4,7 +4,7 @@
 use super::{
     ATTACK, ATTACK_MOVE, ArmyState, CAPTURE, DEPLOY, DEPLOY_MCV, ENTER, FIRE_CELL, GUARD_AREA,
     LastOrder, MOVE, Own, PLANT_C4, Reach, STRIKE_ATTACK, STRIKE_MOVE, Seen, StructureAvoidance,
-    TEAM_RELIEF, UNDEPLOY_BUILDING, WATCH_MOVE, cell_key, decode_cell_key, distance_sq,
+    TEAM_RELIEF, WATCH_MOVE, cell_key, decode_cell_key, distance_sq,
 };
 use crate::rules::mission_data::MissionType;
 use crate::sim::combat::TargetKind;
@@ -369,11 +369,7 @@ impl<'a> Orders<'a> {
                 frame: self.frame,
             },
         );
-        self.push([if kind == UNDEPLOY_BUILDING {
-            Command::UndeployBuilding { entity_id }
-        } else {
-            Command::DeployMcv { entity_id }
-        }]);
+        self.push([Command::DeployMcv { entity_id }]);
         true
     }
 
@@ -400,12 +396,6 @@ impl<'a> Orders<'a> {
 
     pub(crate) fn deploy_mcv(&mut self, state: &mut ArmyState, unit: &Own) {
         self.deployment(state, unit.id, DEPLOY_MCV, cell_key(unit.cell));
-    }
-
-    /// Construction Yard `building` packs up into an MCV (throttled per
-    /// building so an active pack-up animation is not re-issued every think).
-    pub(crate) fn undeploy_building(&mut self, state: &mut ArmyState, building: &Own) {
-        self.deployment(state, building.id, UNDEPLOY_BUILDING, building.id);
     }
 
     pub(crate) fn capture(&mut self, state: &mut ArmyState, unit: &Own, target: u64) {
