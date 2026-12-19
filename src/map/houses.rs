@@ -150,18 +150,21 @@ impl HouseRoster {
     /// The first occurrence of a case-folded stored name keeps that name.
     /// Repeated entries, including ASCII case variants, get
     /// `\0HOUSE:{index}:{name}` so every House-array entry has its own owner
-    /// identity. The NUL namespace cannot collide with a native stored name,
-    /// matching [`crate::rules::native_processing::anim_type_runtime_keys`].
-    /// Name lookups still use [`HouseDefinition::name`] and return the first
+    /// identity. Duplicate detection uses [`normalize_house_name`], the ally
+    /// graph's key, so distinct keys never fold together there. The NUL
+    /// namespace cannot collide with a native stored name, matching
+    /// [`crate::rules::native_processing::anim_type_runtime_keys`]. Name
+    /// lookups still use [`HouseDefinition::name`] and return the first
     /// byte-exact match through [`find_house_index`].
     pub fn house_key(&self, index: usize) -> Option<Cow<'_, str>> {
         let house = self.houses.get(index)?;
+        let normalized = normalize_house_name(&house.name);
         Some(
             if self
                 .houses
                 .iter()
                 .take(index)
-                .any(|prior| prior.name.eq_ignore_ascii_case(&house.name))
+                .any(|prior| normalize_house_name(&prior.name) == normalized)
             {
                 Cow::Owned(format!("\0HOUSE:{index}:{}", house.name))
             } else {
