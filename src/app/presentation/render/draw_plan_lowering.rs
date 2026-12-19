@@ -431,7 +431,7 @@ pub(crate) enum ObjectExtrasRun {
     },
 }
 
-/// One parent's fixed-pixel health draw after wheel resampling.
+/// One parent's health strip drawn above the zoomed battlefield.
 pub(crate) struct FrameHealthBar {
     pub background: Option<u32>,
     pub shield_background: Option<u32>,

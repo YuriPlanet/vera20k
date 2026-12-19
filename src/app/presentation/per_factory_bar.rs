@@ -185,6 +185,7 @@ struct BarHuds {
     art: PictureHud,
     cameo: PictureHud,
     over: TextHud,
+    tags: TextHud,
     card: TextHud,
     card_cameo: PictureHud,
 }
@@ -1062,6 +1063,7 @@ pub(crate) fn build_instances(
     huds.art.begin();
     huds.cameo.begin();
     huds.over.begin();
+    huds.tags.begin();
     huds.card.begin();
     huds.card_cameo.begin();
     let layout = &parts.presentation.sidebar().per_factory_bar().layout;
@@ -1169,13 +1171,32 @@ pub(crate) fn build_instances(
     }
     huds.base.finish(&renderer.bit_font);
     huds.over.finish(&renderer.bit_font);
+    huds.tags.finish(&renderer.bit_font);
     huds.card.finish(&renderer.bit_font);
+    // Only the tags travel with the map. The bar, tab badge and hover
+    // card stay in their original frame coordinates.
+    let camera = renderer.batch_renderer.ui_camera_uniform().camera_pos;
+    let tags = crate::render::bit_font::TextRaster {
+        scale: parts.input.zoom_level().min(1.0),
+        origin: camera,
+        camera,
+    };
     let instances = PerFactoryBarInstances {
         fill: huds.base.boxes().copied().collect(),
         art: huds.art.finish().to_vec(),
         cameo: huds.cameo.finish().to_vec(),
-        over: huds.over.boxes().copied().collect(),
-        text: huds.over.glyphs().copied().collect(),
+        over: huds
+            .over
+            .boxes()
+            .copied()
+            .chain(huds.tags.boxes().map(|q| tags.quad(*q)))
+            .collect(),
+        text: huds
+            .over
+            .glyphs()
+            .copied()
+            .chain(huds.tags.glyphs().map(|q| tags.quad(*q)))
+            .collect(),
         card_fill: huds.card.boxes().copied().collect(),
         card_cameo: huds.card_cameo.finish().to_vec(),
         card_text: huds.card.glyphs().copied().collect(),
@@ -2072,7 +2093,7 @@ fn draw_map_tag(
         false,
     );
     let (x, y) = crate::util::lepton::absolute_leptons_to_screen(render.x, render.y, render.z);
-    let zoom = input.zoom_level();
+    let zoom = super::ui_overlays::OverlayZoom::new(input.zoom_level()).layout();
     let cx = ((x - input.camera_x()) * zoom).round();
     let cy = ((y - input.camera_y()) * zoom).round();
     // Above the foundation's top corner: a w×h foundation's diamond rises
@@ -2108,10 +2129,10 @@ fn draw_map_tag(
         w: num_w + stat_w,
         h,
     };
-    draw_box(&mut huds.over, plate, camera, BLACK, 0.78);
+    draw_box(&mut huds.tags, plate, camera, BLACK, 0.78);
     let num = Rect { w: num_w, ..plate };
     draw_box(
-        &mut huds.over,
+        &mut huds.tags,
         num,
         camera,
         if hovered || tile.selected {
@@ -2122,7 +2143,7 @@ fn draw_map_tag(
         1.0,
     );
     draw_text(
-        &mut huds.over,
+        &mut huds.tags,
         paint,
         num,
         &number,
@@ -2145,9 +2166,9 @@ fn draw_map_tag(
                 h: thin * 3.0,
                 ..stat
             };
-            draw_box(&mut huds.over, bar, camera, [0.15; 3], 1.0);
+            draw_box(&mut huds.tags, bar, camera, [0.15; 3], 1.0);
             draw_box(
-                &mut huds.over,
+                &mut huds.tags,
                 Rect {
                     w: (bar.w * tile.progress.clamp(0.0, 1.0)).round(),
                     ..bar
@@ -2163,7 +2184,7 @@ fn draw_map_tag(
         }
         FactoryStatus::Idle => {
             draw_text(
-                &mut huds.over,
+                &mut huds.tags,
                 paint,
                 stat,
                 &label("VERA:PfqIdle", "Idle"),
@@ -2172,11 +2193,11 @@ fn draw_map_tag(
             );
         }
         FactoryStatus::Blocked => {
-            draw_text(&mut huds.over, paint, stat, "!", RED, Align::Centre);
+            draw_text(&mut huds.tags, paint, stat, "!", RED, Align::Centre);
         }
         FactoryStatus::Ready => {
             draw_text(
-                &mut huds.over,
+                &mut huds.tags,
                 paint,
                 stat,
                 paint.ready,
@@ -2186,7 +2207,7 @@ fn draw_map_tag(
         }
         FactoryStatus::Off => {
             draw_text(
-                &mut huds.over,
+                &mut huds.tags,
                 paint,
                 stat,
                 &label("VERA:PfqOff", "Off"),
@@ -2196,7 +2217,7 @@ fn draw_map_tag(
         }
     }
     draw_border(
-        &mut huds.over,
+        &mut huds.tags,
         plate,
         camera,
         edge,
@@ -2213,7 +2234,7 @@ fn draw_map_tag(
             paint.line * 0.6
         },
     };
-    draw_box(&mut huds.over, stem, camera, edge, 0.9);
+    draw_box(&mut huds.tags, stem, camera, edge, 0.9);
     if hovered {
         let mark = Rect {
             x: cx - thin * 4.0,
@@ -2221,8 +2242,8 @@ fn draw_map_tag(
             w: thin * 8.0,
             h: thin * 8.0,
         };
-        draw_box(&mut huds.over, grow(mark, thin), camera, BLACK, 0.6);
-        draw_box(&mut huds.over, mark, camera, GOLD, 1.0);
+        draw_box(&mut huds.tags, grow(mark, thin), camera, BLACK, 0.6);
+        draw_box(&mut huds.tags, mark, camera, GOLD, 1.0);
     }
 }
 

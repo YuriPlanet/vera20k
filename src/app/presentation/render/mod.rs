@@ -487,7 +487,7 @@ pub fn render_game<S>(
         .zshape_skips()
         .upload(&state.renderer.batch_renderer, state.renderer.gpu.queue());
     for layer in &mut world.object_layers {
-        object_extras::defer_health_to_frame(layer, world_camera.camera_pos, z);
+        object_extras::defer_health_to_frame(layer, world_camera, z);
         object_extras::prepare_status_batches(
             layer,
             world_camera,
@@ -1838,7 +1838,7 @@ fn upload_to_gpu(
             }
         };
 
-    // BeaconClass::Draw's label boxes (`beacon_labels`), in frame pixels.
+    // Beacon label boxes share the map label camera with their glyphs.
     let rules = crate::app::shell_rules::active_rules(
         rules_source,
         state.shell_rules,

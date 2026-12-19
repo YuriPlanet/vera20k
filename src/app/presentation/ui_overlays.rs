@@ -1265,6 +1265,47 @@ pub(crate) fn build_control_group_status_instances(
     )
 }
 
+/// Map labels use the world camera on zoom-out. Lay them out at native
+/// size there so the camera scales the anchor, spacing, art and text once.
+/// On zoom-in the UI camera keeps the existing frame-sized labels.
+#[derive(Clone, Copy)]
+pub(crate) struct OverlayZoom(f32);
+
+impl OverlayZoom {
+    pub(crate) fn new(zoom: f32) -> Self {
+        Self(if zoom.is_finite() && zoom > 0.0 {
+            zoom
+        } else {
+            1.0
+        })
+    }
+
+    pub(crate) fn layout(self) -> f32 {
+        self.0.max(1.0)
+    }
+
+    pub(crate) fn camera(self, batch: &crate::render::batch::BatchRenderer) -> &wgpu::BindGroup {
+        if self.0 < 1.0 {
+            batch.surface_camera_bind_group()
+        } else {
+            batch.ui_camera_bind_group()
+        }
+    }
+
+    /// Convert the frame scissor to layout pixels. Round outwards so the
+    /// last partly visible glyph reaches the scissor.
+    pub(crate) fn clip(self, [x, y, w, h]: [i32; 4]) -> [i32; 4] {
+        if self.0 >= 1.0 {
+            return [x, y, w, h];
+        }
+        let left = (x as f32 / self.0).floor() as i32;
+        let top = (y as f32 / self.0).floor() as i32;
+        let right = ((x + w) as f32 / self.0).ceil() as i32;
+        let bottom = ((y + h) as f32 / self.0).ceil() as i32;
+        [left, top, right - left, bottom - top]
+    }
+}
+
 /// Building43E7B0 -> Techno70AA60 Power/Drain and PRIMARY, called from
 /// Tactical6D957A after Ground2. The caller supplies this frame's native +99 body
 /// opportunities; successful glyph/body pixels are not the admission fact.
@@ -1288,6 +1329,9 @@ pub(crate) fn build_building_status_render_instances(
     superweapon_building_timers: bool,
     convenience_help: bool,
 ) -> BuildingStatusTextInstances {
+    let zoom = OverlayZoom::new(zoom);
+    let tactical_clip = zoom.clip(tactical_clip);
+    let zoom = zoom.layout();
     let mut labels = BuildingStatusTextInstances::default();
     // Each family's built-in template (`health_templates`) may hide or move it.
     let super_shift = health_templates::family(Mark::SuperLabel);
@@ -1889,7 +1933,7 @@ pub(crate) struct TechnoExtras {
 
 impl TechnoExtras {
     /// Move the status strip as a unit, preserving its chosen native mark
-    /// offsets and its fixed-pixel sizing under wheel zoom.
+    /// offsets and the spacing of every pip and label.
     pub(super) fn shift_owner(&mut self, offset: [f32; 2]) {
         if offset == [0.0; 2] {
             return;
@@ -1955,9 +1999,8 @@ impl TechnoExtras {
         }
     }
 
-    /// Wheel zoom changes health geometry after SHP instance creation. Cull
-    /// only the final world rectangles, so fixed-pixel pips can reach in from
-    /// an anchor outside the viewport. Native zoom uses the same 48px margin.
+    /// Cull the final world rectangles, including pips reaching in from
+    /// an anchor outside the viewport.
     fn cull_health_to_viewport(&mut self, viewport: StatusViewport) {
         self.background = self.background.take().filter(|pip| viewport.contains(pip));
         self.shield_background = self
@@ -1970,48 +2013,32 @@ impl TechnoExtras {
     }
 }
 
-fn keep_health_pips_screen_size<'a>(
-    instances: impl IntoIterator<Item = &'a mut crate::render::batch::SpriteInstance>,
-    anchor: (f32, f32),
+/// On zoom-in, grow a mobile strip in whole pixel steps around its centre.
+/// On zoom-out keep all native pieces in world pixels, exactly like the unit.
+fn scale_unit_strip(
+    strip: &mut TechnoExtras,
+    first_pip: usize,
+    pips: u32,
     zoom: f32,
+    fallback: (f32, f32),
 ) {
-    let zoom = if zoom.is_finite() && zoom > 0.0 {
-        zoom
-    } else {
-        1.0
-    };
-    for instance in instances {
-        instance.position[0] = anchor.0 + (instance.position[0] - anchor.0) / zoom;
-        instance.position[1] = anchor.1 + (instance.position[1] - anchor.1) / zoom;
-        instance.size[0] /= zoom;
-        instance.size[1] /= zoom;
+    if !zoom.is_finite() || zoom <= 1.0 {
+        return;
     }
-}
-
-/// Keeps the strip's pictures at their pixel size under `zoom`: each moves
-/// toward `anchor` by it, so `anchor` alone stays where the world puts it. A
-/// building's is its first pip on the roof, a unit's the middle of its pip
-/// row ([`unit_strip_middle`]).
-fn keep_health_strip_screen_size(strip: &mut TechnoExtras, anchor: (f32, f32), zoom: f32) {
-    keep_health_pips_screen_size(
-        strip
-            .background
-            .iter_mut()
-            .chain(strip.shield_background.iter_mut())
-            .chain(strip.fills.iter_mut()),
-        anchor,
-        zoom,
-    );
-}
-
-/// The part of the wheel zoom a unit's health strip keeps its pixels
-/// against. It grows with the battlefield by whole steps only (twice its
-/// pixels from 200%, HD art's start zoom), so its one-pixel border and pips
-/// stay sharp and even (issue 3097); zoomed out it keeps its pixels.
-fn unit_strip_pixel_zoom(zoom: f32) -> f32 {
-    // Within 1/64 below a step counts as that step: four wheel notches from
-    // 100% reach 200% only to f32 precision.
-    zoom / (zoom + 1.0 / 64.0).floor().max(1.0)
+    let (x, y) = unit_strip_middle(strip, first_pip, pips).unwrap_or(fallback);
+    // Within 1/64 below a step counts as that step, allowing for wheel rounding.
+    let compensation = zoom / (zoom + 1.0 / 64.0).floor();
+    for piece in strip
+        .background
+        .iter_mut()
+        .chain(&mut strip.shield_background)
+        .chain(&mut strip.fills)
+    {
+        piece.position[0] = x + (piece.position[0] - x) / compensation;
+        piece.position[1] = y + (piece.position[1] - y) / compensation;
+        piece.size[0] /= compensation;
+        piece.size[1] /= compensation;
+    }
 }
 
 /// The point of a unit's health strip that wheel zoom keeps where the world
@@ -2853,17 +2880,8 @@ pub(crate) fn techno_extras_for_parent(
         if num_pips <= 0 {
             return strip;
         }
-        // Wheel zoom is a presentation extension, not native6F64A0 behavior.
-        // Below 1:1, shorten the row instead of downsampling the PIPS artwork:
-        // its one-pixel outline would otherwise disappear or join its neighbors.
-        // The first pip still follows the roof's world anchor. Each displayed
-        // pip represents an equal share of HP, through the existing ratio owner.
-        let pip_zoom = viewport.zoom.clamp(f32::MIN_POSITIVE, 1.0);
-        let num_pips = if pip_zoom < 1.0 {
-            (((num_pips - 1) as f32 * pip_zoom).floor() as i32) + 1
-        } else {
-            num_pips
-        };
+        // Keep every pip, including empty ones. The whole roof row and
+        // shield follow the same projection as the building.
         // Phobos `TechnoClass_DrawHealthBar_Buildings 0x6F65D1` ->
         // `DrawShieldBar_Building(length, bound)`, before the native health
         // fill. The building bracket is the Top anchor minus (6,3).
@@ -2906,11 +2924,6 @@ pub(crate) fn techno_extras_for_parent(
                 },
             );
         }
-        if pip_zoom < 1.0 {
-            keep_health_strip_screen_size(&mut strip, start, pip_zoom);
-        }
-        // Zooming in retains world dimensions; zooming out uses fewer native
-        // pixel pips. Cargo/garrison rows retain their existing world geometry.
         //6F659E projects the foundation edge at Z=0;6F682C passes it to
         //the shared709A90 owner. Building rows use PIPS, (+6,-1), step(4,2).
         //Garrison and passenger arms restart at that origin independently.
@@ -2958,8 +2971,8 @@ pub(crate) fn techno_extras_for_parent(
         });
     }
     let (Some(rules), Some(object), Some(shape)) = (rules, object, overlay.pips()) else {
-        let middle = unit_strip_middle(&strip, strip.fills.len(), num_pips).unwrap_or((sx, sy));
-        keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
+        let first_pip = strip.fills.len();
+        scale_unit_strip(&mut strip, first_pip, num_pips, viewport.zoom, (sx, sy));
         strip.cull_health_to_viewport(viewport);
         return strip;
     };
@@ -3087,11 +3100,7 @@ pub(crate) fn techno_extras_for_parent(
             }
         }
     }
-    // Only health is deferred to the final frame. PIPS2 scale and both
-    // self-heal materials (including destination-halving601) rasterize on
-    // the native world lattice and scale once with the completed scene.
-    let middle = unit_strip_middle(&strip, first_pip, num_pips).unwrap_or((sx, sy));
-    keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
+    scale_unit_strip(&mut strip, first_pip, num_pips, viewport.zoom, (sx, sy));
     strip.cull_health_to_viewport(viewport);
     strip
 }
@@ -4037,6 +4046,50 @@ mod mind_control_pip_tests;
 
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
+    #[test]
+    fn battlefield_labels_use_world_spacing_and_outward_clipping_on_zoom_out() {
+        let clip = [3, 5, 640, 480];
+        for zoom in [0.125, 0.25, 0.5, 0.75, 0.99] {
+            let projection = OverlayZoom::new(zoom);
+            assert_eq!(projection.layout(), 1.0);
+            let [left, top, width, height] = projection.clip(clip);
+            assert!((left as f32 * zoom - 3.0).abs() < 1.0);
+            assert!(top as f32 * zoom <= 5.0);
+            assert!((left + width) as f32 * zoom >= 643.0);
+            assert!((top + height) as f32 * zoom >= 485.0);
+        }
+        for zoom in [1.0, 1.5, 2.0] {
+            let projection = OverlayZoom::new(zoom);
+            assert_eq!(projection.layout(), zoom);
+            assert_eq!(projection.clip(clip), clip);
+        }
+    }
+
+    #[test]
+    fn zoom_out_preserves_mobile_health_and_shield_artwork() {
+        let piece = |x, y| SpriteInstance {
+            position: [x, y],
+            size: [2.0, 2.0],
+            ..Default::default()
+        };
+        let mut strip = TechnoExtras {
+            background: Some(piece(10.0, 10.0)),
+            shield_background: Some(piece(10.0, 5.0)),
+            fills: vec![piece(12.0, 6.0), piece(12.0, 11.0), piece(14.0, 11.0)],
+            ..Default::default()
+        };
+        for zoom in [1.0, 0.73, 0.5, 0.25, 0.0625] {
+            scale_unit_strip(&mut strip, 1, 16, zoom, (0.0, 0.0));
+            assert_eq!(strip.background.unwrap().position, [10.0, 10.0]);
+            assert_eq!(strip.shield_background.unwrap().position, [10.0, 5.0]);
+            assert_eq!(strip.fills[0].position, [12.0, 6.0]);
+            assert_eq!(strip.fills[2].position, [14.0, 11.0]);
+            assert_eq!(strip.fills[1].size, [2.0, 2.0]);
+        }
+        scale_unit_strip(&mut strip, 1, 16, 1.5, (0.0, 0.0));
+        assert_eq!(strip.fills[1].size[0] * 1.5, 2.0);
+    }
+
     #[test]
     fn empty_passenger_slots_keep_the_gunner_gap_and_the_configured_spacing() {
         let row = super::EmptyPassengerSlots {

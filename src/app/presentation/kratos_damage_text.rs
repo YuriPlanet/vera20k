@@ -258,7 +258,7 @@ impl KratosDamageText {
         self.next_cache_sequence = 0;
     }
 
-    /// Build screen-fixed text and SHP instances for the final UI pass. The
+    /// Build map-attached text and SHP instances for the final pass. The
     /// returned SHP groups are keyed by normalised file name and drawn from
     /// their `CenteredShapeStrip`. `upload_camera` is the UI camera offset.
     pub fn build_instances(
@@ -271,6 +271,7 @@ impl KratosDamageText {
         upload_camera: [f32; 2],
     ) -> DamageTextInstances {
         let mut out = DamageTextInstances::default();
+        let layout = super::ui_overlays::OverlayZoom::new(zoom).layout();
         let corpus_font = font_size(font);
         for label in &self.labels {
             let (x, y) = crate::util::lepton::absolute_leptons_to_screen(
@@ -282,6 +283,9 @@ impl KratosDamageText {
             if !in_damage_text_bound(sx, sy, bound) {
                 continue;
             }
+            // Visibility above is in frame pixels, just like the lifetime
+            // check. Glyphs and rolling offsets share the map label camera.
+            let (sx, sy) = ((x - camera[0]) * layout, (y - camera[1]) * layout);
             let print = &label.print;
             let uppercase = label.text.to_ascii_uppercase();
             let long_text = long_text_kind(&uppercase);
@@ -561,6 +565,14 @@ mod tests {
         let bound = [-10_000.0, -10_000.0, 20_000.0, 20_000.0];
         let built = text.build_instances(&font, None, [0.0, 0.0], 1.0, bound, [0.0, 0.0]);
         assert_eq!(built.text.len(), 3, "minus and two digits with shadow off");
+        let small = text.build_instances(&font, None, [0.0, 0.0], 0.5, bound, [0.0, 0.0]);
+        assert_eq!(small.text.len(), built.text.len());
+        for (glyph, native) in small.text.iter().zip(&built.text) {
+            assert_eq!(
+                glyph.position, native.position,
+                "zoom is applied by the camera"
+            );
+        }
     }
 
     #[test]

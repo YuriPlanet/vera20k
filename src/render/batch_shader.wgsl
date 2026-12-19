@@ -80,11 +80,20 @@ fn vertex_impl(
     // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md); at zoom 1
     // this is the plain rounding to target pixels.
     let world_rel: vec2f = instance.position + local * instance.size - camera.camera_pos;
-    let pixel_pos: vec2f = select(
+    var pixel_pos: vec2f = select(
         world_block_corner(world_rel),
         world_rel * camera.zoom + camera.subpixel_offset,
         on_frame,
     );
+    var uv = instance.uv_origin + quad_uv[idx] * instance.uv_size;
+    if on_frame && camera.zoom < SPRITE_ZOOM_EXACT_MIN {
+        // Cover every pixel touched by the original artwork, even when a
+        // pip is narrower than one pixel. Extrapolate its UV by the same
+        // half pixel so its actual scale and the texture bounds stay exact.
+        let edge = local - vec2f(0.5);
+        pixel_pos += edge;
+        uv += edge * instance.uv_size / (instance.size * camera.zoom);
+    }
 
     // Convert pixel coordinates to clip space.
     // Screen: (0,0) = top-left, (screen_size) = bottom-right.
@@ -94,7 +103,7 @@ fn vertex_impl(
 
     var output: VertexOutput;
     output.position = vec4f(clip_x, clip_y, instance.depth, 1.0);
-    output.uv = instance.uv_origin + quad_uv[idx] * instance.uv_size;
+    output.uv = uv;
     output.source_rect = vec4f(instance.uv_origin, instance.uv_size);
     output.tint = instance.tint;
     output.alpha = instance.alpha;
@@ -110,9 +119,8 @@ fn vs_main(@builtin(vertex_index) idx: u32, instance: Instance) -> VertexOutput 
     return vertex_impl(idx, instance, false);
 }
 
-// Frame health strips (`object_extras::defer_health_to_frame`): their
-// producer puts every corner on a whole target pixel under a zoomed world
-// camera, which the world-pixel snap would move.
+// Deferred health strips keep their world geometry when shrinking and
+// arrive snapped to the frame by the producer when enlarging.
 @vertex
 fn vs_frame(@builtin(vertex_index) idx: u32, instance: Instance) -> VertexOutput {
     return vertex_impl(idx, instance, true);
@@ -148,6 +156,53 @@ fn apply_fx(color: vec4f, _flags: u32, params: vec4f) -> vec4f {
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4f {
     return shade(input, tactical_a_at(input.position.xy));
+}
+
+// Health strips are made of many tiny adjacent sprites. Average the actual
+// colours and transparent holes under this pixel in linear light. Only this
+// frame's part of the sheet contributes, including at fractional zoom.
+@fragment
+fn fs_frame(input: VertexOutput) -> @location(0) vec4f {
+    let a = tactical_a_at(input.position.xy);
+    if camera.zoom >= SPRITE_ZOOM_EXACT_MIN {
+        return shade(input, a);
+    }
+    if source_hd() {
+        // Replacement pictures already have their own filtered mip chain.
+        let color = shade(input, a);
+        let offset = input.uv - input.source_rect.xy;
+        if any(offset < vec2f(0.0)) || any(offset >= input.source_rect.zw) { discard; }
+        return color;
+    }
+    let dims = vec2f(textureDimensions(t_sprite));
+    let rect = round(input.source_rect * dims.xyxy);
+    let center = input.uv * dims;
+    let reach = vec2f(0.5 / camera.zoom);
+    let lo = max(center - reach, rect.xy);
+    let hi = min(center + reach, rect.xy + rect.zw);
+    if any(hi <= lo) { discard; }
+    let start = floor(lo);
+    // Exact through quarter zoom, bounded work on very large maps.
+    let stride = max(ceil((hi - start) / 5.0), vec2f(1.0));
+    var sum = vec4f(0.0);
+    for (var y = start.y; y < hi.y; y += stride.y) {
+        for (var x = start.x; x < hi.x; x += stride.x) {
+            let cell_lo = max(lo, vec2f(x, y));
+            let cell_hi = min(hi, vec2f(x, y) + stride);
+            let texel = vec2i(floor((cell_lo + cell_hi) * 0.5));
+            let sample = textureLoad(t_sprite, texel, 0);
+            if sample.a > 0.0 {
+                let index = textureLoad(source_indices, texel, 0).r;
+                let color = resolve_palette(srgb_encode(sample.rgb), input.tint,
+                    input.palette_light, index, a);
+                let span = cell_hi - cell_lo;
+                sum += vec4f(color, 1.0) * (span.x * span.y * sample.a);
+            }
+        }
+    }
+    if sum.a <= 0.0 { discard; }
+    let coverage = saturate(sum.a * camera.zoom * camera.zoom);
+    return apply_fx(vec4f(sum.rgb / sum.a, coverage * input.alpha), input.fx_flags, input.fx_params);
 }
 
 // Surface stores at neutral A (the ground marks). The stored color reads no

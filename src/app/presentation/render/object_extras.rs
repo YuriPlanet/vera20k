@@ -12,20 +12,21 @@ use crate::render::terrain_draw::{
     PackedCompositePiece, PackedSpriteKind, StageTileGrid, TerrainDrawRenderer,
 };
 
-/// Wheel zoom has no stock YR equivalent. Zoomed health strips draw after the
-/// world, on the frame's pixel lattice: mobile strips grow by whole steps and
-/// keep their pixel size for the rest, their middle where the world puts it
-/// (`ui_overlays::unit_strip_pixel_zoom`); building strips follow the
-/// projected roof. Keep retained parent order and
-/// one upload; removing these ranges also suppresses the initial Building
-/// Extras visit. At wheel zoom 1 the original interleaved Display replay
-/// stays authoritative (an Options zoom scales it with the world camera).
-/// The strips are placed on the frame's lattice here, which the world
-/// blitters' whole-world-pixel snap would undo, so they draw through
-/// `vs_frame` with a camera at the world camera's zoom
-/// (`docs/en/zoom-one-pass.md`).
-pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2], zoom: f32) {
-    if zoom == 1.0 {
+/// Keep zoomed bars above the battlefield in parent order. Below 100% the
+/// camera projects their original artwork, including subpixel pip spacing.
+/// Snap one common origin, rounding local offsets only when zooming in.
+/// At 100% the normal interleaved status draw owns the bars.
+pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, world: CameraUniform, zoom: f32) {
+    if !zoom.is_finite() || zoom <= 0.0 || zoom == 1.0 {
+        return;
+    }
+    let camera = world.camera_pos;
+    // On zoom-out align the first pip to the physical pixel grid, accounting
+    // for Options scale. A two-pixel row at half zoom then covers one full
+    // pixel instead of fading across two half-covered rows.
+    let shrinking = zoom < 1.0;
+    let grid = if shrinking { world.zoom } else { zoom };
+    if !grid.is_finite() || grid <= 0.0 {
         return;
     }
     for run in &mut layer.extras_runs {
@@ -46,13 +47,19 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2
             shield_background: shield_background.take(),
             fills: std::mem::replace(fills, fills.start..fills.start),
         };
-        let first = health
-            .background
-            .or(health.shield_background)
-            .unwrap_or(health.fills.start);
+        let first = if shrinking && !health.fills.is_empty() {
+            health.fills.start
+        } else {
+            health
+                .background
+                .or(health.shield_background)
+                .unwrap_or(health.fills.start)
+        };
         let origin = layer.extras_instances[first as usize].position;
         let frame_origin: [f32; 2] =
-            std::array::from_fn(|axis| ((origin[axis] - camera[axis]) * zoom + 0.5).floor());
+            std::array::from_fn(|axis| ((origin[axis] - camera[axis]) * grid + 0.5).floor());
+        let shift: [f32; 2] =
+            std::array::from_fn(|axis| frame_origin[axis] / grid - (origin[axis] - camera[axis]));
         for index in health
             .background
             .into_iter()
@@ -60,13 +67,14 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2
             .chain(health.fills.clone())
         {
             let instance = &mut layer.extras_instances[index as usize];
-            // The producer keeps mobile pips at their pixels times a whole
-            // step and zoomed-out building health at its pixels; other
-            // building rows retain world dimensions.
-            // Snap on the FINAL lattice, never on the native world target.
-            // Quantize one common origin and the integer local offsets:
-            // independently rounding large world coordinates at a half-pixel
-            // tie gives adjacent pips different results after f32 cancellation.
+            if shrinking {
+                // Never round a pip's own width or offset. That would erase
+                // narrow pips or alter the artwork's internal spacing.
+                instance.position[0] += shift[0];
+                instance.position[1] += shift[1];
+                continue;
+            }
+            // Use one origin to keep adjacent pips together at half-pixel ties.
             for axis in 0..2 {
                 let offset = ((instance.position[axis] - origin[axis]) * zoom).round();
                 instance.position[axis] = camera[axis] + (frame_origin[axis] + offset) / zoom;

@@ -10,9 +10,8 @@
 //!
 //! An object counts when [`ui_overlays::module_status_anchor`] gives it an
 //! anchor: drawn, not in a transport and seen by the local player (the
-//! fog's current sight under `FogOfWar`, not disguised to it). Each
-//! command's offset from its anchor is divided by the zoom, as the health
-//! strip keeps its pixel size.
+//! fog's current sight under `FogOfWar`, not disguised to it). Status
+//! templates and decorations shrink with the object below native zoom.
 //!
 //! A decoration draws at its object's anchor moved by its `X`, `Y`: its
 //! `Art` from there, then its `Number` and `Label` on one line under the
@@ -117,7 +116,7 @@ pub(crate) fn build(ui: &UiModules, view: &FieldView<'_>, font: &BitFont) -> Fie
     if !ui.status.has_templates() {
         return out;
     }
-    let zoom = zoom_of(view);
+    let zoom = ui_overlays::OverlayZoom::new(view.viewport.zoom).layout();
     let objects = status_objects(view);
     let mut values: Vec<[Option<Amount>; SLOTS]> = Vec::new();
     let mut cmds: Vec<WorldCmd> = Vec::new();
@@ -201,12 +200,9 @@ pub(crate) fn build(ui: &UiModules, view: &FieldView<'_>, font: &BitFont) -> Fie
 fn status_objects<'f>(view: &FieldView<'f>) -> Vec<StatusObject<'f>> {
     let camera = view.viewport.camera;
     let size = view.viewport.size;
-    let zoom = view.viewport.zoom.max(f32::MIN_POSITIVE);
+    // StatusViewport already measures the visible area in world pixels.
     let (left, top) = (camera[0] - MARGIN, camera[1] - MARGIN);
-    let (right, bottom) = (
-        camera[0] + size[0] / zoom + MARGIN,
-        camera[1] + size[1] / zoom + MARGIN,
-    );
+    let (right, bottom) = (camera[0] + size[0] + MARGIN, camera[1] + size[1] + MARGIN);
     let sim = view.sim;
     view.frame
         .objects()
@@ -300,15 +296,6 @@ fn shield(
     }
 }
 
-/// Zoom as the view gives it, 1.0 where it gives none.
-fn zoom_of(view: &FieldView<'_>) -> f32 {
-    if view.viewport.zoom.is_finite() && view.viewport.zoom > 0.0 {
-        view.viewport.zoom
-    } else {
-        1.0
-    }
-}
-
 /// A seen object's anchor ([`ui_overlays::module_status_anchor`]).
 fn object_anchor(view: &FieldView<'_>, id: u64) -> Option<((f32, f32), (u16, u16))> {
     let entity = view.frame.object(id)?;
@@ -343,14 +330,14 @@ fn attached_instances(
     attached: &[(bool, super::tree::Attached)],
     out: &mut FieldInstances,
 ) {
-    let zoom = zoom_of(view);
+    let zoom = ui_overlays::OverlayZoom::new(view.viewport.zoom).layout();
     let camera = view.viewport.camera;
     let size = view.viewport.size;
     let shown = |(x, y): (f32, f32)| {
         x >= camera[0] - MARGIN
             && y >= camera[1] - MARGIN
-            && x <= camera[0] + size[0] / zoom + MARGIN
-            && y <= camera[1] + size[1] / zoom + MARGIN
+            && x <= camera[0] + size[0] + MARGIN
+            && y <= camera[1] + size[1] + MARGIN
     };
     let dot = |out: &mut FieldInstances, (x, y): (f32, f32), side: f32, tint: [f32; 3]| {
         if shown((x, y)) {

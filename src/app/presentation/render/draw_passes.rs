@@ -410,6 +410,8 @@ pub(super) fn dispatch_draw_passes<S>(
         &GameScreen,
     ),
 ) {
+    let overlay_zoom =
+        crate::app::presentation::ui_overlays::OverlayZoom::new(match_state.input.zoom_level());
     #[cfg(feature = "video")]
     let replay_hide_ui = renderer.video.hides_ui();
     #[cfg(not(feature = "video"))]
@@ -805,11 +807,7 @@ pub(super) fn dispatch_draw_passes<S>(
         if layer == 2 {
             // Tactical6D9427 admits this BuildingClass::Array sweep only
             // after Ground2, before Air3/Top4 and the late Extras sweep.
-            // Its producer projects each anchor by the wheel zoom into frame
-            // pixels: at the original's zoom it draws through the surface
-            // camera, and in a zoomed frame (`docs/en/zoom-one-pass.md`), whose
-            // world camera would scale it by the wheel zoom again, through
-            // the UI camera, which scales frame pixels by the Options zoom.
+            // The backing and glyphs share the label camera at every zoom.
             super::object_extras::draw_building_status_text(
                 encoder,
                 view,
@@ -821,11 +819,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 pool.get("building_status_text").map(|(buffer, _)| buffer),
                 Some(renderer.bit_font.atlas()),
                 &data.building_status_text.runs,
-                if renderer.batch_renderer.camera_uniform().zoom == 1.0 {
-                    renderer.batch_renderer.surface_camera_bind_group()
-                } else {
-                    renderer.batch_renderer.ui_camera_bind_group()
-                },
+                overlay_zoom.camera(&renderer.batch_renderer),
             );
         }
     }
@@ -1010,9 +1004,10 @@ pub(super) fn dispatch_draw_passes<S>(
     if crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
         .is_some_and(|rules| rules.ares())
     {
-        draw_pooled_ui_passthrough(
+        draw_pooled_passthrough(
             &mut pass,
             &renderer.batch_renderer,
+            overlay_zoom.camera(&renderer.batch_renderer),
             pool,
             Some(renderer.bit_font.atlas()),
             "bounty_text",
@@ -1047,7 +1042,14 @@ pub(super) fn dispatch_draw_passes<S>(
         (beacon_label_solid, "beacon_label_outline"),
         (Some(renderer.bit_font.atlas()), "beacon_label_text"),
     ] {
-        draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, key);
+        draw_pooled_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            overlay_zoom.camera(&renderer.batch_renderer),
+            pool,
+            texture,
+            key,
+        );
     }
     // BandBox6DA180 is between the two rally passes (native6D46BD), in
     // frame pixels through the UI camera at every zoom
@@ -1171,10 +1173,8 @@ pub(super) fn dispatch_draw_passes<S>(
         );
     }
 
-    // Every world/depth/destination operation is done. The frame's
-    // screen-fixed layers follow, drawn over the battlefield at the
-    // composition's pixels with the UI camera, which scales frame pixels by
-    // the Options zoom (`docs/en/zoom-one-pass.md`).
+    // Finish the world passes before drawing deferred health strips, the
+    // map border, and the screen controls over the battlefield.
     drop(pass);
     let frame_depth = renderer.depth_target.view();
     let health_cameras = data
@@ -1266,8 +1266,16 @@ pub(super) fn dispatch_draw_passes<S>(
             .ui_modules
             .as_ref()
             .and_then(|ui| ui.picture_texture());
+        let field_camera = renderer.batch_renderer.surface_camera_bind_group();
         for (texture, key) in [(white, "module_field_fill"), (pictures, "module_field_art")] {
-            draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, key);
+            draw_pooled_passthrough(
+                &mut pass,
+                &renderer.batch_renderer,
+                field_camera,
+                pool,
+                texture,
+                key,
+            );
         }
         // The picture files, each run from its sheet.
         draw_module_field_sheets(
@@ -1277,9 +1285,10 @@ pub(super) fn dispatch_draw_passes<S>(
             pool,
             data.module_field_sheets,
         );
-        draw_pooled_ui_passthrough(
+        draw_pooled_passthrough(
             &mut pass,
             &renderer.batch_renderer,
+            field_camera,
             pool,
             Some(renderer.bit_font.atlas()),
             "module_field_text",
@@ -1789,18 +1798,21 @@ pub(super) fn dispatch_draw_passes<S>(
         if let Some(overlay) = overlay {
             for (name, buffer, count) in pool.named_buffers() {
                 if let Some(shape) = overlay.damage_text_shape(name) {
-                    renderer.batch_renderer.draw_with_buffer_ui_passthrough(
+                    renderer.batch_renderer.draw_passthrough_range_bound(
                         &mut pass,
                         shape.texture(),
                         buffer,
+                        overlay_zoom.camera(&renderer.batch_renderer),
+                        0,
                         count,
                     );
                 }
             }
         }
-        draw_pooled_ui_passthrough(
+        draw_pooled_passthrough(
             &mut pass,
             &renderer.batch_renderer,
+            overlay_zoom.camera(&renderer.batch_renderer),
             pool,
             Some(renderer.bit_font.atlas()),
             "damage_text",
@@ -2060,11 +2072,24 @@ fn draw_module_field_sheets<'a>(
                 pass,
                 texture,
                 buffer,
-                batch.ui_camera_bind_group(),
+                batch.surface_camera_bind_group(),
                 run.start,
                 run.len() as u32,
             );
         }
+    }
+}
+
+fn draw_pooled_passthrough<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    batch: &'a BatchRenderer,
+    camera: &'a wgpu::BindGroup,
+    pool: &'a InstanceBufferPool,
+    tex: Option<&'a BatchTexture>,
+    key: &'static str,
+) {
+    if let (Some(t), Some((buf, count))) = (tex, pool.get(key)) {
+        batch.draw_passthrough_range_bound(pass, t, buf, camera, 0, count);
     }
 }
 
@@ -2075,9 +2100,7 @@ fn draw_pooled_ui_passthrough<'a>(
     tex: Option<&'a BatchTexture>,
     key: &'static str,
 ) {
-    if let (Some(t), Some((buf, count))) = (tex, pool.get(key)) {
-        batch.draw_with_buffer_ui_passthrough(pass, t, buf, count);
-    }
+    draw_pooled_passthrough(pass, batch, batch.ui_camera_bind_group(), pool, tex, key);
 }
 
 /// Adjacent runs of equal draws preserve the sweep exactly; grouping every

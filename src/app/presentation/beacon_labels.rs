@@ -96,7 +96,7 @@ fn quad(rect: [i32; 4], tint: [f32; 3], camera: [f32; 2]) -> SpriteInstance {
 }
 
 /// Every visible labelled beacon's fill, outline and text quads, in the
-/// frame's pixels plus the world camera the UI pass subtracts.
+/// same layout pixels as the beacon's anchor and the tactical clip.
 pub(crate) fn instances(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -124,7 +124,7 @@ pub(crate) fn instances(
     let now_ms = crate::app::input::tooltips::now_ms(diag, match_state);
     let font = &renderer.bit_font;
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
-    let zoom = match_state.input.zoom_level();
+    let zoom = super::ui_overlays::OverlayZoom::new(match_state.input.zoom_level());
     let (left, top, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
@@ -132,7 +132,8 @@ pub(crate) fn instances(
         match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
-    let bounds = [left as i32, top as i32, width as i32, height as i32];
+    let bounds = zoom.clip([left as i32, top as i32, width as i32, height as i32]);
+    let zoom = zoom.layout();
     let rgb565 = crate::render::native_surface_format::RGB565;
     for (house, _, beacon) in presentation.beacons().iter() {
         // 0x004302FB..0x00430309: a record with no label draws no box.

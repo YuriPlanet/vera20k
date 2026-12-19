@@ -1455,21 +1455,37 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     sim.begin_ship_sinking(id);
                     sim.apply_call_follow_ups_for_test(rules);
                 }
-                let mut strip = techno_extras_for_parent(
-                    &sim,
-                    &ObjectRecord::of_test_sim(&sim, rules, id),
-                    Some(rules),
-                    &overlay,
-                    actor["hovered"].as_bool().unwrap_or(false).then_some(id),
-                    Some("Owner"),
-                    StatusViewport {
-                        camera: cam.camera_pos,
-                        size: size.map(|x| x as f32),
-                        zoom: 1.0,
-                        ignore_visibility: false,
-                    },
-                    HealthBarMode::Vanilla,
-                );
+                let record = ObjectRecord::of_test_sim(&sim, rules, id);
+                let build_strip = |zoom| {
+                    techno_extras_for_parent(
+                        &sim,
+                        &record,
+                        Some(rules),
+                        &overlay,
+                        actor["hovered"].as_bool().unwrap_or(false).then_some(id),
+                        Some("Owner"),
+                        StatusViewport {
+                            camera: cam.camera_pos,
+                            size: size.map(|x| x as f32),
+                            zoom,
+                            ignore_visibility: false,
+                        },
+                        HealthBarMode::Vanilla,
+                    )
+                };
+                let mut strip = build_strip(1.0);
+                if !strip.fills.is_empty() {
+                    // A smaller view must keep the native frames, offsets and
+                    // number of pips, including partially filled roof rows.
+                    let small = build_strip(0.25);
+                    assert_eq!(small.fills.len(), strip.fills.len());
+                    for (piece, original) in small.fills.iter().zip(&strip.fills) {
+                        assert_eq!(piece.position, original.position);
+                        assert_eq!(piece.size, original.size);
+                        assert_eq!(piece.uv_origin, original.uv_origin);
+                        assert_eq!(piece.uv_size, original.uv_size);
+                    }
+                }
                 if input["entry_boundary"] == "extras_prefix" {
                     // The original component stops6F534E before rank/health.
                     // Consume only that produced prefix, keeping complete
@@ -2359,12 +2375,16 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
             .entities_mut_for_test()
             .get_mut_with_status_for_test(id)
             .unwrap();
+        // A held constructor leaves every unit at the origin. Give the
+        // bars their distinct positions and the one intended overlap.
+        entity.position.put_location(DriveCoord::cell(cx, cy, 0));
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         entity
             .seldom
             .discovery
             .set_owned_by_current_house_for_test(true);
         sim.set_object_health(id, i64::from(hp), &retail.rules);
+        assert_eq!(sim.entities().health(id).unwrap().current(), hp);
         sim.entities_mut_for_test().set_selected_for_test(id, true);
         sim.resubmit_entity_display_for_test(id);
         if center_cam.is_none() {
@@ -2390,7 +2410,7 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
     batch.write_camera(&gpu.queue, cam);
 
     let display = NativeDisplayOrder::new(&ids);
-    let build_layer = || {
+    let build_layer = |zoom| {
         let mut parents = Vec::new();
         for &id in &ids {
             let record = ObjectRecord::of_test_sim(&sim, &retail.rules, id);
@@ -2404,11 +2424,12 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
                 StatusViewport {
                     camera: cam.camera_pos,
                     size: size.map(|n| n as f32),
-                    zoom: 1.0,
+                    zoom,
                     ignore_visibility: true,
                 },
                 HealthBarMode::Vanilla,
             );
+            assert!(!strip.fills.is_empty(), "no pips for {id} at {zoom}");
             let mut parent = OwnedPlannedObject::object(
                 display.object_draw(id, SpriteEncoding::Plain).unwrap(),
                 vec![],
@@ -2471,8 +2492,8 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
     };
 
     // 1. Unzoomed status waves vs unbatched per-parent replay.
-    let unbatched = build_layer();
-    let mut batched = build_layer();
+    let unbatched = build_layer(1.0);
+    let mut batched = build_layer(1.0);
     let mut grid = crate::render::terrain_draw::StageTileGrid::default();
     super::object_extras::prepare_status_batches(&mut batched, cam, &mut grid);
     assert!(!batched.extras_batches.is_empty());
@@ -2481,21 +2502,43 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
     assert!(expected.chunks_exact(4).any(|p| p[..3] != [0; 3]));
     assert_eq!(actual, expected, "batched status waves must match unbatched pixels");
 
-    // 2. Zoomed deferred frame health waves vs unbatched per-bar replay.
-    let mut unbatched_zoom = build_layer();
-    super::object_extras::defer_health_to_frame(&mut unbatched_zoom, cam.camera_pos, 1.5);
-    let mut batched_zoom = build_layer();
-    super::object_extras::defer_health_to_frame(&mut batched_zoom, cam.camera_pos, 1.5);
-    let mut zoom_cam = cam;
-    zoom_cam.zoom = 1.5;
-    batch.write_camera(&gpu.queue, zoom_cam);
-    super::object_extras::prepare_status_batches(&mut batched_zoom, zoom_cam, &mut grid);
-    assert!(!batched_zoom.frame_health_batches.is_empty());
-    let expected_zoom = render_layer(&unbatched_zoom, true);
-    let actual_zoom = render_layer(&batched_zoom, true);
-    assert!(expected_zoom.chunks_exact(4).any(|p| p[..3] != [0; 3]));
-    assert_eq!(
-        actual_zoom, expected_zoom,
-        "batched zoomed frame health bars must match unbatched pixels"
-    );
+    // 2. Deferred bars at a fractional zoom and at scales where individual
+    // pips are a pixel or less must retain their colour and parent order.
+    for zoom in [1.5, 0.73, 0.5, 0.25, 0.125] {
+        let zoom_cam = crate::render::batch::CameraUniform { zoom, ..cam };
+        batch.write_camera(&gpu.queue, zoom_cam);
+        let mut single = build_layer(zoom);
+        let mut waves = build_layer(zoom);
+        super::object_extras::defer_health_to_frame(&mut single, zoom_cam, zoom);
+        super::object_extras::defer_health_to_frame(&mut waves, zoom_cam, zoom);
+        super::object_extras::prepare_status_batches(&mut waves, zoom_cam, &mut grid);
+        assert!(!waves.frame_health_batches.is_empty());
+        let expected = render_layer(&single, true);
+        let actual = render_layer(&waves, true);
+        assert!(
+            expected.chunks_exact(4).any(|p| p[1] > p[0] && p[1] > p[2]),
+            "no green health pixels at {zoom}"
+        );
+        assert!(actual == expected, "batched health pixels at {zoom}");
+
+        if zoom < 1.0 {
+            let bar = &single.frame_health[0];
+            let first = bar.fills.start as usize;
+            let pos = single.extras_instances[first].position;
+            for axis in 0..2 {
+                let at = (pos[axis] - cam.camera_pos[axis]) * zoom;
+                assert!((at.round() - at).abs() < 0.001);
+            }
+            for i in bar.background.into_iter().chain(bar.fills.clone()) {
+                let original = unbatched.extras_instances[i as usize];
+                let piece = single.extras_instances[i as usize];
+                assert_eq!(piece.size, original.size);
+                for axis in 0..2 {
+                    let offset =
+                        original.position[axis] - unbatched.extras_instances[first].position[axis];
+                    assert!((piece.position[axis] - pos[axis] - offset).abs() < 0.001);
+                }
+            }
+        }
+    }
 }

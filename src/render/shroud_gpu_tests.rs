@@ -484,9 +484,22 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
             };
             // Every iteration replaces the source view, even at identical size.
             batch.bind_shroud(&gpu.device, Some(&source));
+            // Cover the entire target even when the zoomed camera shifts
+            // the first world pixel past a sample centre. Keep one texel
+            // per world pixel for the filtered health strip.
+            let [w, h] = virtual_size.map(|v| v + 2);
+            let pixels = (w * h) as usize;
+            let strip = batch.create_texture_on_device(
+                &gpu.device,
+                &gpu.queue,
+                &[200, 100, 50, 255].repeat(pixels),
+                w,
+                h,
+                Some(&vec![1; pixels]),
+            );
             let instance = SpriteInstance {
-                position: cam.camera_pos,
-                size: virtual_size.map(|v| v as f32),
+                position: cam.camera_pos.map(|v| v - 1.0),
+                size: [w as f32, h as f32],
                 uv_size: [1.0; 2],
                 tint: [1.0; 3],
                 alpha: 1.0,
@@ -495,8 +508,10 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
             };
             let data = buffer(&gpu, &[instance]);
             for disabled in [false, true] {
-                batch.bind_shroud(&gpu.device, if disabled { None } else { Some(&source) });
-                for route in ["batch", "tmp", "voxel"] {
+                let shroud = (!disabled).then_some(&source);
+                batch.bind_shroud(&gpu.device, shroud);
+                let cameras = batch.create_frame_world_cameras(&gpu.device, zoom, shroud);
+                for route in ["batch", "health", "tmp", "voxel"] {
                     let mut encoder = gpu.device.create_command_encoder(&Default::default());
                     clear(
                         &mut encoder,
@@ -511,6 +526,13 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
                             "batch" => {
                                 batch.draw_passthrough_range(&mut pass, &texture, &data, 0, 1)
                             }
+                            "health" => batch.draw_frame_passthrough_range(
+                                &mut pass,
+                                &strip,
+                                &data,
+                                &cameras[0],
+                                0..1,
+                            ),
                             "tmp" => batch.draw_with_buffer_zdepth(&mut pass, &tmp, &data, 1),
                             "voxel" => batch.draw_voxel_sprites_range(
                                 &mut pass,
@@ -537,10 +559,11 @@ fn production_world_a_sampling_matches_cpu_source_at_fractional_scroll_and_zoom(
                             let a = if disabled {
                                 127
                             } else {
-                                cpu_a([
-                                    (x as f32 + 0.5 - block_shift) / zoom + cam.camera_pos[0],
-                                    (y as f32 + 0.5 - block_shift) / zoom + cam.camera_pos[1],
-                                ])
+                                cpu_a(std::array::from_fn(|axis| {
+                                    let sample = [x, y][axis] as f32 + 0.5;
+                                    (sample - cam.subpixel_offset[axis] - block_shift) / zoom
+                                        + cam.camera_pos[axis]
+                                }))
                             };
                             let offset = ((y * size[0] + x) * 4) as usize;
                             // The elective style has no native color golden.
