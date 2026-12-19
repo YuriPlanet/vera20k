@@ -2801,14 +2801,15 @@ fn emit_building_anims(
             crate::render::sprite_atlas::building_anim_cell_drawer(Some(runtime_config), phobos);
         let scheme_drawer =
             crate::render::sprite_atlas::building_anim_scheme_drawer(Some(runtime_config));
-        // `0x423130` reads `HouseClass::Player` (`0xA83D4C`), the local player
-        // house, not the building's owner. Shared with the free-anim
-        // `IsVeins=yes` arm.
-        let player_house_color = crate::render::sprite_atlas::local_player_scheme(
-            local_owner_id,
-            sim.interner(),
-            house_colors,
-        );
+        let player_house_color = if runtime_config.is_veins && !runtime_config.tiled {
+            crate::render::sprite_atlas::local_player_scheme(
+                local_owner_id,
+                sim.interner(),
+                house_colors,
+            )
+        } else {
+            HouseColorIndex(0)
+        };
         let (context, key_house_color) = crate::render::sprite_atlas::building_anim_palette_key(
             Some(runtime_config),
             phobos,
@@ -2866,7 +2867,7 @@ fn emit_building_anims(
         let Some(coord) = presented.anim_coord(anim_id) else {
             continue;
         };
-        let (screen_x, mut screen_y, _, _, _, mut lift_px) =
+        let (screen_x, mut screen_y, anim_rx, anim_ry, _, mut lift_px) =
             super::overlays::anim_world_render_coords(coord);
         let correction = crate::render::locomotor_visual::building_terrain_correction(
             i32::from(building.position.z() as i8),
@@ -2892,31 +2893,19 @@ fn emit_building_anims(
         // comes first (`0x423122`): the local player's scheme convert with the
         // cell's common shade, skipped for `UseNormalLight` (`0x42314F`).
         // Tiled does not change the palette arm's intensity (`[esp+0x38]`).
-        let smooth_lift = attached_palette
-            .is_smooth()
-            .then(|| attached_palette.smooth_lift_px());
-        let (anim_tint, palette_light) = if runtime_config.is_veins {
-            (
-                tint,
-                crate::app::presentation::lighting::anim_veins_light_with_smooth(
-                    light_grid,
-                    cell,
-                    runtime_config,
-                    smooth_lift,
-                ),
-            )
-        } else if cell_palette {
+        // Art offsets can put the animation on a different tile from its building.
+        let (anim_tint, palette_light) = if runtime_config.is_veins || cell_palette {
             (
                 tint,
                 crate::app::presentation::lighting::anim_palette_light_with_smooth(
                     light_grid,
-                    cell,
+                    (anim_rx, anim_ry),
                     config,
-                    true,
+                    cell_palette,
                     None,
                     1000,
                     phobos,
-                    smooth_lift,
+                    attached_palette.is_smooth().then_some(lift_px),
                 ),
             )
         } else if scheme_drawer {
@@ -2947,7 +2936,9 @@ fn emit_building_anims(
                 instance.remap().as_ref(),
                 1000,
                 phobos,
-                smooth_lift,
+                attached_palette
+                    .is_smooth()
+                    .then(|| attached_palette.smooth_lift_px()),
             );
             (
                 tint,

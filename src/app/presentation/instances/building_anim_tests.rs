@@ -684,8 +684,8 @@ fn phobos_slot_fixture_with_normal_light(
 ) -> (Simulation, RuleSet, u64, u64) {
     let normal_light = if use_normal_light { "yes" } else { "no" };
     let rules_ini = IniFile::from_str(&format!(
-        "[General]\nPhobos=yes\n{extra_rules}\
-         [BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=100\nTurret=yes\nTurretAnim=GUN\n\
+        "[General]\nPhobos=yes\n\
+         [BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=100\nTurret=yes\nTurretAnim=GUN\n{extra_rules}\
          [Animations]\n0=GUN\n"
     ));
     let art_ini = IniFile::from_str(&format!(
@@ -1187,8 +1187,10 @@ fn tiled_building_slot_uses_anim_palette_and_keeps_palette_arm_brightness() {
         "[Lighting]\nAmbient=1\nGround=0\nLevel=0\nRed=.24\nGreen=.48\nBlue=.80\n",
     ))
     .normal;
+    // Offset the turret by one tile and light only its draw cell. The building stays at (64, 60).
+    let offsets = "TurretAnimX=30\nTurretAnimY=15\n";
     let grid = crate::map::lighting::build_cell_light_grid_from_heights_and_units(
-        [((64, 60), 0)],
+        [((65, 60), 0)],
         profile,
     );
     for (keys, use_normal_light, expected_brightness) in [
@@ -1200,8 +1202,10 @@ fn tiled_building_slot_uses_anim_palette_and_keeps_palette_arm_brightness() {
             1000,
         ),
     ] {
-        let (mut sim, rules, building, _) =
-            phobos_slot_fixture_with_normal_light(keys, "", use_normal_light);
+        let (mut sim, rules, building, anim) =
+            phobos_slot_fixture_with_normal_light(keys, offsets, use_normal_light);
+        let (rx, ry, ..) = sim.anim_absolute_coord(anim).unwrap().to_cell_sub_z();
+        assert_eq!((rx, ry), (65, 60));
         let player = sim.intern("Player");
         let order = NativeDisplayOrder::from_world(&sim, None);
         let planned = emit_admitted_in_view(
