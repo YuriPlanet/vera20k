@@ -25,8 +25,7 @@ pub trait AtlasWorld {
     type Anim: AnimLook;
 
     fn interner(&self) -> &StringInterner;
-    /// `HouseClass::Player` — the match's current local player house, read
-    /// read-only for palette selection (`IsVeins`).
+    /// The local player's house for coloring `IsVeins` animations.
     fn current_house(&self) -> Option<InternedId>;
     fn entities(&self) -> &EntityStore;
     fn fog(&self) -> &FogState;

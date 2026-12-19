@@ -443,16 +443,9 @@ pub(crate) fn building_palette_light_with_smooth(
     }
 }
 
-/// `AnimClass::DrawIt`'s IsVeins arm (`0x423122..0x42317E`): before the
-/// `UseCellLightConvert` byte, an `IsVeins=yes` animation selects
-/// `ColorScheme::Array[HouseClass::Player->ColorSchemeIndex]`'s
-/// `LightConvert` (`0xA83D4C -> House+0x16054 -> 0xB054D4[] + 0x30C`), the
-/// local player's 53-row scheme, and jumps past `+0xD4` and AltPalette.
-/// `UseNormalLight=yes` (`AnimTypeClass+0x35D`, `0x42314F`) skips the cell
-/// shade; otherwise the shade is the draw cell's common scalar (`0x423170`,
-/// the same `Cell+0x10C` that the cell drawer reads). Shared by free and
-/// building-slot Anim draws; Tiled keeps the brightness after `0x4236F0`
-/// replaces the Convert.
+/// Both free animations and building slots with `IsVeins=yes` use the local
+/// player's 53-row scheme and the common shade at the draw cell. Normal
+/// light skips that shade. Tiled animations retain the resulting brightness.
 pub(crate) fn anim_veins_light_with_smooth(
     grid: &CellLightGrid,
     cell: (u16, u16),
@@ -476,20 +469,10 @@ pub(crate) fn anim_veins_light_with_smooth(
     }
 }
 
-/// AnimClass DrawIt 00423280..00423354: an instance Convert at `+0xD4` draws
-/// and returns before the `AltPalette` override, so that flag cannot narrow the
-/// draw to one row; an explicit cell drawer selects cell common; otherwise the
-/// global ANIM Convert selects top. Stock AltPalette selects ColorScheme 0's
-/// one-row N1 Convert. With Phobos active, the `AltPalette_ApplyLighting` hook
-/// at `0x004232E2` selects the owner/invoker/default scheme, and the
-/// `GenerateColorSpread_ShadeCountSet` hook at `0x0068C4C4` raises that N1
-/// Convert to the full 53 rows so it follows cell brightness/shroud like N53;
-/// `AltPalette.ApplyLighting` selects the `+1` (N53) parity, which after that
-/// hook is the same 53-row Convert (VERA maps the lit flag to the grid RGB
-/// profile, neutral otherwise, both 53 rows).
-/// `IsVeins=yes` (`0x423122`) is tested ahead of every arm here and uses
-/// [`anim_veins_light_with_smooth`] (its own scheme Convert, common shade
-/// unless `UseNormalLight=yes`), for free anims as well as building slots.
+/// `IsVeins` has first priority. Cell palettes use the common shade and an
+/// explicit remap keeps its stored intensity. Other animations take the top
+/// shade. Stock `AltPalette` has a single row. Phobos uses 53 rows and
+/// `AltPalette.ApplyLighting` selects the map colour profile.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn anim_palette_light(
     grid: &CellLightGrid,

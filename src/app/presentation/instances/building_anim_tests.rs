@@ -696,6 +696,8 @@ fn phobos_slot_fixture_with_normal_light(
     art.bind_anim_frame_count_for_test("GUN", 20);
     rules.install_art_data(art);
     let mut sim = Simulation::with_seed(31);
+    // A first-seen spelling from another section can differ from the atlas key.
+    sim.intern("Gun");
     let building = sim.substrate_mut_for_test().allocate_stable_id();
     let mut entity = GameEntity::test_default_of_category(
         building,
@@ -801,9 +803,7 @@ fn slot9_translucency_keyframes_use_anim_own_frame_not_turret_draw_frame() {
         .unwrap()
         .building_art
         .set_turret_anim_draw_frame_for_test(Some(0));
-    // An omitted `TheaterPalette=` under Phobos leaves the slot's stock
-    // `ShouldUseCellDrawer=` scheme palette (PlayAnim 0x451A76 -> +0xD4), so
-    // the prepared key is AnimScheme with the building house colour.
+    // Phobos keeps the building's scheme when `TheaterPalette` is omitted.
     let atlas = slot9_atlas(0, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
     let order = NativeDisplayOrder::from_world(&sim, None);
     let planned = emit_admitted(
@@ -924,13 +924,8 @@ fn building_slot_alt_palette_uses_default_scheme_before_and_after_capture() {
     assert_eq!(after[0].pieces.len(), 1);
 }
 
-/// `AnimClass::DrawIt` tests `UseCellLightConvert` (`0x4231FB`) before the
-/// slot's `AnimClass+0xD4` scheme convert (`0x4232A3`). Phobos writes that
-/// byte from `TheaterPalette=` (`0x4226F6`, default `no`) without clearing
-/// `+0xD4` (`PlayAnim` `0x451A76`), so a stock slot (`ShouldUseCellDrawer=`
-/// default `yes`) keeps its scheme key and light when the key is omitted or
-/// `no`; only an explicit `TheaterPalette=yes` moves it to the cell palette
-/// (`AnimCell`, house 0) and the cell light.
+/// Only an explicit `TheaterPalette=yes` under Phobos switches this slot
+/// from the building's scheme and lighting to the draw cell's palette and light.
 #[test]
 fn phobos_building_slot_theater_palette_keeps_scheme_unless_explicitly_yes() {
     let scheme_key = ShpSpriteKey {
@@ -1007,12 +1002,7 @@ fn slot9_anim_key(
     }
 }
 
-/// `AnimClass::DrawIt` tests `IsVeins` (`AnimTypeClass+0x355`) at `0x423122`
-/// before `UseCellLightConvert` (`0x4231FB`), `+0xD4` (`0x4232A3`) and
-/// `AltPalette` (`0x4232E2`). The arm reads `HouseClass::Player->ColorSchemeIndex`
-/// (`0xA83D4C -> +0x16054 -> ColorScheme::Array[]->LightConvert +0x30C`), so a
-/// building-slot `IsVeins=yes` animation uses the local player's scheme, not
-/// the building's, regardless of Phobos' `TheaterPalette=` or `AltPalette=`.
+/// `IsVeins` uses the local player's scheme even on another player's building.
 #[test]
 fn is_veins_building_slot_uses_local_player_scheme_ahead_of_theater_and_alt_palette() {
     let scheme_building = slot9_anim_key(ShpPaletteContext::AnimScheme, HouseColorIndex(2));
@@ -1076,9 +1066,7 @@ fn is_veins_building_slot_uses_local_player_scheme_ahead_of_theater_and_alt_pale
     }
 }
 
-/// Without `UseNormalLight=yes`, the `IsVeins` arm's intensity is the draw
-/// cell's common scalar (`0x423170`, `Cell+0x10C`, shared with the cell
-/// drawer), not the top scalar the global/AltPalette arms read at `0x42334D`.
+/// `IsVeins` uses the common brightness at the draw cell, unless full light is requested.
 #[test]
 fn is_veins_building_slot_dims_with_cell_common_unless_use_normal_light() {
     let scheme_player = slot9_anim_key(ShpPaletteContext::AnimScheme, HouseColorIndex(1));
@@ -1143,12 +1131,8 @@ fn is_veins_building_slot_dims_with_cell_common_unless_use_normal_light() {
     }
 }
 
-/// `AnimClass::DrawIt` tests `Tiled` (`AnimTypeClass+0x35B`) at `0x423636`,
-/// after palette selection, and its blit loads the literal `ANIM.PAL` Convert
-/// (`[0x87F6C0]`) at `0x4236F0` for every tile. `TheaterPalette=yes` and
-/// `IsVeins=yes` therefore cannot change a Tiled slot's baked palette at the
-/// atlas key, but the palette selection arm's intensity (`[esp+0x38]`) still
-/// reaches the Tiled draw as `TintColor`.
+/// Tiled slots draw with `ANIM.PAL` and retain the brightness selected
+/// by `TheaterPalette` or `IsVeins` at the animation's position.
 #[test]
 fn tiled_building_slot_uses_anim_palette_and_keeps_palette_arm_brightness() {
     let tiled_key = ShpSpriteKey {

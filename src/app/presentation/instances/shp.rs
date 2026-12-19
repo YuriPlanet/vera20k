@@ -2790,13 +2790,8 @@ fn emit_building_anims(
             continue;
         }
         let phobos = rules.is_some_and(|rules| rules.phobos());
-        // Only an explicit Phobos `TheaterPalette=yes` moves the slot onto
-        // DrawIt's cell-palette arm (`0x4231FB`); an omitted or `no` key
-        // leaves the slot's `ShouldUseCellDrawer=` scheme convert (`0x451A8A`
-        // -> `+0xD4`) in place. `IsVeins=yes` is tested before that flag
-        // (`0x423122`) and takes the local player's scheme, and Tiled's Convert
-        // is always `ANIM.PAL` (`0x4236F0`). The shared context also matches
-        // the atlas pre-registration for every arm.
+        // An explicit Phobos terrain palette can override a building's scheme.
+        // Use the atlas rules for `IsVeins` and tiled variants too.
         let cell_palette =
             crate::render::sprite_atlas::building_anim_cell_drawer(Some(runtime_config), phobos);
         let scheme_drawer =
@@ -2854,7 +2849,7 @@ fn emit_building_anims(
         };
         let anim_key: ShpSpriteKey = ShpSpriteKey {
             palette_context: context,
-            type_id: anim_name.into(),
+            type_id: anim_name.to_ascii_uppercase_smolstr(),
             facing: 0,
             frame,
             house_color: key_house_color,
@@ -2885,15 +2880,9 @@ fn emit_building_anims(
         );
 
         let config = Some(runtime_config);
-        // Building mark 0043F9A6..0043FA68 supplies explicit selected Convert/top
-        // only when ShouldUseCellDrawer, at the light UpdateAnimation keeps
-        // armed (`lighting::building_anim_light`). An explicit Phobos
-        // `TheaterPalette=yes` instead selects the cell's LightConvert and
-        // shade (`0x423201`), which UseNormalLight also skips. `IsVeins=yes`
-        // comes first (`0x423122`): the local player's scheme convert with the
-        // cell's common shade, skipped for `UseNormalLight` (`0x42314F`).
-        // Tiled does not change the palette arm's intensity (`[esp+0x38]`).
-        // Art offsets can put the animation on a different tile from its building.
+        // `IsVeins` and terrain palettes use the light where the animation draws.
+        // Art offsets can put it on a different tile from its building. Tiling
+        // changes the palette but keeps this brightness.
         let (anim_tint, palette_light) = if runtime_config.is_veins || cell_palette {
             (
                 tint,

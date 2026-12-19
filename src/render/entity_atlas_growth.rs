@@ -83,8 +83,8 @@ pub struct EntityAtlasCheck {
     fogged_through: u64,
     /// The colours of the last check; `None` before the first.
     house_colors: Option<HouseColorMap>,
-    /// `HouseClass::Player` (`0xA83D4C`) of the last check; outer `None`
-    /// before the first. A change can change an `IsVeins=yes` Anim key.
+    /// Local player when we last checked `IsVeins` keys. The outer option
+    /// is empty until the first check.
     local_player: Option<Option<crate::sim::intern::InternedId>>,
 }
 

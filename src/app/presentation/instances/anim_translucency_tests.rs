@@ -779,11 +779,8 @@ fn a_free_tiled_anim_draws_its_start_frame_column_through_anim_pal() {
     }
 }
 
-/// `AnimClass::DrawIt` tests `IsVeins` at `0x423122` before
-/// `UseCellLightConvert` (`0x4231FB`), `AltPalette` (`0x4232E2`) and any
-/// explicit `AnimRemap`; a free `IsVeins=yes` anim therefore uses the local
-/// player's `AnimScheme` (`HouseClass::Player` `0xA83D4C`) and its indexed
-/// native material, not the old remap/cell/global arms.
+/// A free `IsVeins=yes` animation uses the local player's indexed scheme
+/// ahead of cell palettes, explicit remaps and `AltPalette`.
 #[test]
 fn free_anim_is_veins_uses_local_player_scheme_ahead_of_remap_theater_and_alt_palette() {
     use crate::render::palette_light::PaletteLight;
@@ -885,9 +882,8 @@ fn free_anim_is_veins_uses_local_player_scheme_ahead_of_remap_theater_and_alt_pa
     assert_eq!(fallback[0].pieces[0].instance.source_palette, 12);
 }
 
-/// Without `UseNormalLight=yes`, the free `IsVeins` arm's intensity is the
-/// draw cell's common scalar (`0x423170`, `Cell+0x10C`); `UseNormalLight=yes`
-/// keeps 1000. Both differ from the global/AltPalette top scalar.
+/// Free `IsVeins` animations take the draw cell's common brightness unless
+/// `UseNormalLight=yes` fixes the intensity at 1000.
 #[test]
 fn free_anim_is_veins_dims_with_cell_common_unless_use_normal_light() {
     use crate::map::lighting::{
@@ -978,10 +974,8 @@ fn free_anim_is_veins_dims_with_cell_common_unless_use_normal_light() {
     }
 }
 
-/// `Tiled=yes` is tested after every palette arm (`0x423636`) and its blit
-/// reloads `ANIM.PAL`/Phobos `CustomPalette=` at `0x4236F0`, so a free
-/// `IsVeins=yes` Tiled anim draws `AnimPalette` while keeping the IsVeins
-/// arm's brightness (`[esp+0x38]` -> `TintColor`).
+/// A tiled animation uses `ANIM.PAL` or its Phobos custom palette and
+/// retains the brightness selected by `IsVeins`.
 #[test]
 fn free_anim_is_veins_tiled_uses_anim_palette_and_keeps_palette_arm_brightness() {
     use crate::map::lighting::{
@@ -1070,7 +1064,7 @@ fn free_anim_is_veins_tiled_uses_anim_palette_and_keeps_palette_arm_brightness()
             assert_eq!(tile.target, ObjectTexture::ShpPage(4), "[{keys}]");
             assert_eq!(
                 tile.instance.source_palette, 9,
-                "[{keys}] Tiled 0x4236F0 overrides the IsVeins Convert with AnimPalette/0"
+                "[{keys}] Tiled uses AnimPalette with house colour 0"
             );
             assert_eq!(
                 tile.instance.palette_light,

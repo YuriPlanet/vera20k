@@ -637,21 +637,86 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
 }
 
 #[test]
+fn phobos_active_anim_keeps_all_frames_and_follows_next_in_the_building_scheme() {
+    use crate::rules::ini_parser::IniFile;
+
+    let directory = StoredFrameTestDirectory::new();
+    for name in ["GLOW", "TAIL"] {
+        std::fs::write(
+            directory.0.join(format!("{name}.SHP")),
+            raw_shp(&[([2, 2], 1); 4]),
+        )
+        .expect("write four body frames");
+    }
+    std::fs::write(directory.0.join("PLANT.SHP"), raw_shp(&[([2, 2], 2)]))
+        .expect("write building body");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=100\n\
+         [Animations]\n0=GLOW\n1=TAIL\n",
+    );
+    // Neither animation has a shadow or LoopEnd. Only Glow is named by
+    // the building. Next reaches the other animation and then cycles back.
+    let art_ini = IniFile::from_str(
+        "[PLANT]\nHeight=2\nActiveAnim=Glow\n[GLOW]\nLayer=ground\nNext=TAIL\n\
+         [TAIL]\nLayer=ground\nNext=GLOW\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).expect("rules");
+    let mut art = ArtRegistry::from_ini(&art_ini);
+    for name in ["GLOW", "TAIL"] {
+        art.bind_anim_frame_count_for_test(name, 4);
+    }
+    rules.install_art_data(art);
+    assert!(rules.phobos());
+    let owner = HouseColorIndex(2);
+    let prepared = prepare_sprite_atlas(
+        8192,
+        &crate::sim::entity_store::EntityStore::new(),
+        false,
+        &assets,
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &HouseColorMap::from([("Americans".to_owned(), owner)]),
+        &["PLANT"],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        None,
+    );
+    let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
+        panic!("the building must produce an atlas raster");
+    };
+    let (rendered, _, _) = upload.drawn(work.render()).expect("a drawn refresh");
+    for name in ["GLOW", "TAIL"] {
+        for frame in 0..4 {
+            let key = ShpSpriteKey {
+                palette_context: ShpPaletteContext::AnimScheme,
+                type_id: name.into(),
+                facing: 0,
+                frame,
+                house_color: owner,
+            };
+            assert!(
+                rendered.iter().any(|sprite| sprite.key == key),
+                "missing {key:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
     let directory = StoredFrameTestDirectory::new();
     std::fs::write(directory.0.join("YGTEST.SHP"), raw_shp(&[([2, 2], 1); 4]))
         .expect("write four physical animation frames");
     let assets = AssetManager::from_loose_root_for_test(&directory.0);
-    // Native palette order for a building slot (AnimClass::DrawIt):
-    // IsVeins (0x423122) -> UseCellLightConvert (0x4231FB) -> AnimClass+0xD4
-    // (0x4232A3, set by PlayAnim 0x451A76 when ShouldUseCellDrawer=) ->
-    // AltPalette (0x4232E2) -> ANIM.PAL, while Tiled (0x423636) loads
-    // ANIM.PAL at 0x4236F0 after all of them. Phobos only writes
-    // UseCellLightConvert from TheaterPalette (0x4226F6, default false), so an
-    // omitted or `no` TheaterPalette= leaves a stock slot on its
-    // ShouldUseCellDrawer= scheme palette instead of falling to ANIM.PAL.
-    // IsVeins selects the local player's scheme (HouseClass::Player 0xA83D4C),
-    // represented here by player colour 1 against the building's colour 2.
+    // The local player uses colour 1 and the building owner uses colour 2.
+    // The cases below distinguish both schemes from terrain and tiled art.
     let house_colors = HouseColorMap::from([("Player".to_owned(), HouseColorIndex(1))]);
     for (keys, phobos, expected_context, expected_house) in [
         (
@@ -757,8 +822,7 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
             HouseColorIndex(0),
         ),
         (
-            // Stock building slot with Phobos on and no TheaterPalette=: the
-            // PlayAnim +0xD4 scheme palette stays in place instead of ANIM.PAL.
+            // Omitting `TheaterPalette` preserves the building's scheme.
             "ShouldUseCellDrawer=yes\n",
             true,
             ShpPaletteContext::AnimScheme,
@@ -877,7 +941,7 @@ fn is_veins_building_slot_registers_every_house_color_for_player_scheme() {
     );
 }
 
-/// A live free AnimClass in a synthetic world for palette-key coverage tests.
+/// A live free animation in a synthetic world for palette-key tests.
 fn spawn_free_anim_fixture(
     name: &str,
     art_keys: &str,
@@ -917,11 +981,8 @@ fn spawn_free_anim_fixture(
     (sim, rules, id)
 }
 
-/// `AnimClass::DrawIt` tests `IsVeins` at `0x423122` ahead of
-/// `UseCellLightConvert` (`0x4231FB`), `AltPalette` (`0x4232E2`) and any
-/// explicit `AnimRemap`; the free-anim key helper must choose the local
-/// player's `AnimScheme` just as the building-slot helper does. `Tiled=yes`
-/// still overrides Convert at `0x4236F0`, so it needs no scheme variant.
+/// A free `IsVeins` animation uses the same player scheme as a building
+/// slot, except that a tiled draw never needs a scheme variant.
 #[test]
 fn free_anim_is_veins_key_precedes_remap_alt_palette_theater_and_tiled() {
     use crate::sim::anim_class::AnimRemap;
@@ -1002,7 +1063,7 @@ fn free_anim_is_veins_key_precedes_remap_alt_palette_theater_and_tiled() {
             HouseColorIndex(1),
         ),
         None,
-        "Tiled overrides Convert at 0x4236F0 and draws AnimPalette/0"
+        "Tiled uses AnimPalette with house colour 0"
     );
     assert!(
         !collect_anim_palette_keys(&sim_tiled, &rules_tiled, &colors)
@@ -1012,8 +1073,7 @@ fn free_anim_is_veins_key_precedes_remap_alt_palette_theater_and_tiled() {
     );
 }
 
-/// Free `IsVeins=yes` coverage and the incremental atlas check follow
-/// `HouseClass::Player` (`0xA83D4C`), not the animation's owner.
+/// The atlas tracks the local player's colour for free `IsVeins` animations.
 #[test]
 fn free_anim_is_veins_coverage_follows_house_class_player() {
     let (mut sim, rules, _) = spawn_free_anim_fixture(
@@ -1087,9 +1147,8 @@ fn free_anim_is_veins_coverage_follows_house_class_player() {
     );
 }
 
-/// Changing `HouseClass::Player` asks the lightweight look check for a full
-/// atlas check even when no entity or Anim look changed. `checked` records the
-/// player after that full check so the same state does not ask again.
+/// A change of local player requires one full atlas check even when no
+/// object changed. The next check can use the cached player again.
 #[test]
 fn local_player_change_triggers_full_entity_atlas_check() {
     use crate::render::entity_atlas_growth::EntityAtlasCheck;

@@ -553,9 +553,7 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         .atlas
         .map(|atlas| AnimTypeArts::new(input.rules, atlas));
     let phobos = input.rules.phobos();
-    // Native `AnimClass::DrawIt` reads `HouseClass::Player` (`0xA83D4C`) for
-    // the IsVeins arm (`0x423122`), not the animation's owner or the
-    // observer-gated display visibility.
+    // `IsVeins` uses the local player's scheme even when visibility is unrestricted.
     let player_house_color = crate::render::sprite_atlas::local_player_scheme(
         sim.session().current_house(),
         sim.interner(),
@@ -692,18 +690,11 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         let Ok(frame) = u16::try_from(anim.runtime().current_frame.wrapping_add(start)) else {
             continue;
         };
-        // Phobos `TheaterPalette=` overrides the runtime cell-drawer choice
-        // (terrain tile anims default true, other anims false), except that
-        // `IsVeins=yes` (`0x423122`) takes native precedence over the cell
-        // arm and `anim_cell_drawer` returns false for it.
+        // `IsVeins` takes priority over terrain defaults and Phobos overrides.
         let cell_drawer =
             crate::render::sprite_atlas::anim_cell_drawer(config, anim.use_cell_drawer(), phobos);
-        // Native `UseCellLightConvert` (`0x4231FB`) precedes AltPalette
-        // (`0x4232E2`): a cell-drawn anim keeps its cell palette and never
-        // selects or reports an AltPalette/remap house colour. The shared
-        // key helper applies IsVeins (`AnimScheme` + local player colour,
-        // ahead of explicit remaps and AltPalette) and returns no scheme key
-        // for a Tiled IsVeins anim, whose body still draws `AnimPalette`/0.
+        // Cell colours take priority over explicit remaps and `AltPalette`.
+        // Other animations use the same scheme selection as the atlas.
         let palette_key = if cell_drawer {
             None
         } else {
