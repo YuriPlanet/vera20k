@@ -9,8 +9,6 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 
-pub(crate) use vera20k_sim_world::sim::world::playfield_membership_state::PlayfieldMembership;
-
 /// FootAI4DA63B..670, after Techno/radiation and before Process: an
 /// unadmitted BalloonHover Foot enters when its physical Cell is inside.
 /// GetCell+1BC is Object5F6960 on all three Foot class tables; reuse its

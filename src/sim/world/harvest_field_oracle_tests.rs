@@ -31,6 +31,7 @@ use crate::sim::miner::MinerState;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::rng::SimRng;
 use crate::sim::tiberium::test_support;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use serde_json::Value;
 
 /// Rows whose supplied answers the Rust scene does not reproduce.

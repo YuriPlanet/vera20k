@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::sim::anim_class::present_effect_anims;
+use crate::sim::game_entity::GameEntityFixtures;
 
 /// One hit from `source` (an unarmed tank `source_cells` west of the victim)
 /// on a VICTIM tank, through the production receiver. Returns whether the

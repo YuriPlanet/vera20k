@@ -432,6 +432,7 @@ pub fn camera(size: [u32; 2]) -> CameraUniform {
         _pad: 0.0,
         native_z_origin_y: 0.0,
         native_z_pan: 0.0,
+        subpixel_offset: [0.0; 2],
     }
 }
 pub fn encoded(word: u16, format: wgpu::TextureFormat) -> [u8; 4] {

@@ -57,9 +57,12 @@ fn opaque_rect(
     a_offset: Option<[i32; 2]>,
     viewport: SurfaceLineViewport,
     size: [u32; 2],
+    subpixel_offset: [f32; 2],
     emit: &mut impl FnMut(&[([i32; 2], Operation)]),
 ) {
-    let logical = size.map(|v| (v as f32 / viewport.zoom).ceil() as i32);
+    let logical: [i32; 2] = std::array::from_fn(|axis| {
+        ((size[axis] as f32 - subpixel_offset[axis]).max(0.0) / viewport.zoom).ceil() as i32
+    });
     let [x, y, w, h] = crate::util::rect::clip_rect(rect, [0, 0, logical[0], logical[1]]);
     for py in y..y + h {
         for px in x..x + w {
@@ -84,12 +87,23 @@ fn raster_draw(
     draw: SurfaceDraw,
     viewport: SurfaceLineViewport,
     size: [u32; 2],
+    subpixel_offset: [f32; 2],
     emit: &mut impl FnMut(&[([i32; 2], Operation)]),
 ) -> Result<(), crate::render::wave_geometry::WaveRasterError> {
     use crate::render::surface_line::{antialiased_line, ellipse, rasterize_z_clipped};
+    let target_sample = |point: [i32; 2]| -> [i32; 2] {
+        std::array::from_fn(|axis| {
+            let max = (size[axis] as i32 - 1).max(0);
+            (((point[axis] as f32 + 0.5) * viewport.zoom + subpixel_offset[axis]).floor() as i32)
+                .clamp(0, max)
+        })
+    };
+    let logical_size: [i32; 2] = std::array::from_fn(|axis| {
+        ((size[axis] as f32 - subpixel_offset[axis]).max(0.0) / viewport.zoom).ceil() as i32
+    });
     let line = match draw {
         SurfaceDraw::OpaqueRect { rect, word } => {
-            opaque_rect(rect, word, None, viewport, size, emit);
+            opaque_rect(rect, word, None, viewport, size, subpixel_offset, emit);
             return Ok(());
         }
         SurfaceDraw::GatedOpaqueRect {
@@ -97,12 +111,19 @@ fn raster_draw(
             word,
             a_offset,
         } => {
-            opaque_rect(rect, word, Some(a_offset), viewport, size, emit);
+            opaque_rect(
+                rect,
+                word,
+                Some(a_offset),
+                viewport,
+                size,
+                subpixel_offset,
+                emit,
+            );
             return Ok(());
         }
 
         SurfaceDraw::Wave(wave) => {
-            let logical_size = size.map(|v| (v as f32 / viewport.zoom).ceil() as i32);
             // Native exactness is zoom1. Other zooms expand the same logical
             // pixels and sample the corresponding logical pixel's center.
             wave.rasterize(
@@ -114,9 +135,7 @@ fn raster_draw(
                 viewport.z_origin_y.wrapping_sub(viewport.clip[1]),
                 |pixel| {
                     use crate::render::wave_geometry::{WaveBlend, WavePolygon};
-                    let source = pixel
-                        .source
-                        .map(|v| ((v as f32 + 0.5) * viewport.zoom).floor() as i32);
+                    let source = target_sample(pixel.source);
                     let sonic = matches!(wave.polygon, WavePolygon::Sonic(_));
                     let operation = Operation {
                         z: u32::from(pixel.candidate_z),
@@ -207,7 +226,7 @@ fn raster_draw(
             line.z_adjust[0],
             intensity,
             viewport.clip,
-            size.map(|v| (v as f32 / viewport.zoom).ceil() as i32),
+            logical_size,
             viewport.z_origin_y,
             |pair| {
                 // Both stores read the primary's A, and skip together on 0.
@@ -215,13 +234,9 @@ fn raster_draw(
                 // A pair must use the SAME primary depth sample. Sample the
                 // logical primary's center after presentation zoom, never the
                 // secondary output's depth. Native parity is zoom1.
-                let gate = pair[0]
-                    .primary
-                    .map(|v| ((v as f32 + 0.5) * viewport.zoom).floor() as i32);
+                let gate = target_sample(pair[0].primary);
                 let operations = pair.map(|pixel| {
-                    let source = pixel
-                        .destination_source
-                        .map(|v| ((v as f32 + 0.5) * viewport.zoom).floor() as i32);
+                    let source = target_sample(pixel.destination_source);
                     (
                         pixel.point,
                         Operation {
@@ -493,6 +508,11 @@ pub(super) struct SurfaceLineGpu {
     operations: Vec<Operation>,
     instances: Vec<PixelInstance>,
     cover: SnapshotCover,
+    /// Target-pixel shift aligning floored logical line coordinates with the
+    /// zoomed world camera's sub-world-pixel offset (may be fractional at
+    /// fractional zoom when floored and rounded camera origins differ). Zero
+    /// at zoom <= 1.
+    subpixel_offset: [f32; 2],
 }
 
 fn a_binding(
@@ -628,6 +648,7 @@ impl SurfaceLineGpu {
             operations: Vec::new(),
             instances: Vec::new(),
             cover: SnapshotCover::default(),
+            subpixel_offset: [0.0; 2],
         }
     }
 
@@ -652,8 +673,8 @@ impl SurfaceLineGpu {
             }
             self.operations
                 .extend(self.work[start..end].iter().map(|(_, op)| *op));
-            let x = point[0] as f32 * zoom;
-            let y = point[1] as f32 * zoom;
+            let x = point[0] as f32 * zoom + self.subpixel_offset[0];
+            let y = point[1] as f32 * zoom + self.subpixel_offset[1];
             self.instances.push(PixelInstance {
                 rect: [
                     x / size[0] as f32 * 2.0 - 1.0,
@@ -829,6 +850,14 @@ impl TerrainDrawRenderer {
         self.surface_lines.active = 0;
         self.surface_lines.work.clear();
         self.surface_lines.written.clear();
+        self.surface_lines.subpixel_offset = [0.0; 2];
+    }
+
+    /// Set the target-pixel shift applied to surface-line quads and their
+    /// target-pixel depth/source samples for this composite (may be fractional
+    /// at fractional zoom when aligning floored and rounded camera origins).
+    pub fn set_surface_line_subpixel_offset(&mut self, offset: [f32; 2]) {
+        self.surface_lines.subpixel_offset = offset;
     }
 
     /// Prepare only actual raster operations; empty frames allocate/upload nothing.
@@ -914,9 +943,12 @@ impl TerrainDrawRenderer {
                 gpu.upload(device, queue, viewport.zoom, size);
             }
             let first = gpu.active;
-            if let Err(error) = raster_draw(draw, viewport, size, &mut |operations| {
-                store(gpu, operations)
-            }) {
+            let subpixel_offset = gpu.subpixel_offset;
+            if let Err(error) =
+                raster_draw(draw, viewport, size, subpixel_offset, &mut |operations| {
+                    store(gpu, operations)
+                })
+            {
                 // Roll back this whole Wave, including any size-driven
                 //uploads. Unsupported raw native memory domains are an
                 //explicit residual, not a clamp, partial beam or game crash.
@@ -1004,24 +1036,21 @@ impl TerrainDrawRenderer {
         color: &wgpu::TextureView,
         ranges: &[SurfaceLineBatch],
     ) {
-        let Some(targets) = &self.targets else {
+        if self.targets.is_none() {
             return;
-        };
-        let chunks = &self.surface_lines.batches;
+        }
         let mut longest = 0;
         for range in ranges {
             assert!(range.end <= self.surface_lines.active);
             longest = longest.max(range.end - range.start);
         }
+        let target_size = self.target_size();
         for chunk in 0..longest {
-            let drawn = || {
-                ranges
-                    .iter()
-                    .filter_map(move |range| chunks[range.start..range.end].get(chunk))
-                    .filter(|chunk| chunk.scissor[2] != 0 && chunk.scissor[3] != 0)
-            };
-            let Some([x, y, w, h]) = drawn()
-                .map(|chunk| chunk.scissor)
+            let Some([x, y, w, h]) = ranges
+                .iter()
+                .filter_map(|range| self.surface_lines.batches[range.start..range.end].get(chunk))
+                .filter(|c| c.scissor[2] != 0 && c.scissor[3] != 0)
+                .map(|c| c.scissor)
                 .reduce(super::packed::union)
             else {
                 continue;
@@ -1037,7 +1066,32 @@ impl TerrainDrawRenderer {
                     },
                 })
             };
-            {
+            self.rect_scratch.clear();
+            for range in ranges {
+                if let Some(c) = self.surface_lines.batches[range.start..range.end]
+                    .get(chunk)
+                    .filter(|c| c.scissor[2] != 0 && c.scissor[3] != 0)
+                {
+                    self.rect_scratch.extend(
+                        c.snapshot
+                            .iter()
+                            .map(|&rect| super::pixel_rect_ndc(rect, target_size)),
+                    );
+                }
+            }
+            let (rect_chunk, rect_range) = self.rects.push(&self.rect_scratch);
+            let targets = self
+                .targets
+                .as_ref()
+                .expect("surface line draw after prepare");
+            let chunks = &self.surface_lines.batches;
+            let drawn = || {
+                ranges
+                    .iter()
+                    .filter_map(move |range| chunks[range.start..range.end].get(chunk))
+                    .filter(|c| c.scissor[2] != 0 && c.scissor[3] != 0)
+            };
+            if !rect_range.is_empty() {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Surface line shared color/Z snapshot"),
                     color_attachments: &[attachment(&targets.words), attachment(&targets.depth)],
@@ -1046,15 +1100,10 @@ impl TerrainDrawRenderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                pass.set_pipeline(&self.snapshot_pipeline);
+                pass.set_pipeline(self.tactical_snapshot_pipeline());
                 pass.set_bind_group(0, &targets.source, &[]);
-                // Only the tiles each chunk's blends read (`SnapshotCover`).
-                for chunk in drawn() {
-                    for &[x, y, w, h] in &chunk.snapshot {
-                        pass.set_scissor_rect(x, y, w, h);
-                        pass.draw(0..3, 0..1);
-                    }
-                }
+                pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
+                pass.draw(0..6, rect_range.clone());
             }
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1076,7 +1125,8 @@ impl TerrainDrawRenderer {
                     pass.draw(0..6, 0..chunk.count);
                 }
             }
-            self.submission.note_closed_passes(encoder, 2);
+            self.submission
+                .note_closed_passes(encoder, 1 + usize::from(!rect_range.is_empty()));
         }
     }
 }

@@ -11,11 +11,11 @@ use crate::map::entities::EntityCategory;
 impl EntityStore {
     /// Advance the body animation once, resolving a stale hint by identity.
     #[inline]
-    pub(crate) fn advance_body_frame_at(&mut self, slot: EntitySlot, id: u64) {
+    pub fn advance_body_frame_at(&mut self, slot: EntitySlot, id: u64) {
         if let Some(slot) = self.resolve_slot(Some(slot), id) {
             let idx = slot.index();
             self.cols.rest.wake_preserving_steady(idx);
-            crate::sim::animation::tick_foot_body_frame_counter(
+            crate::sim::animation_state::tick_foot_body_frame_counter(
                 self.cols.hot.body_frame_counter_mut(idx),
                 true,
             );
@@ -23,7 +23,7 @@ impl EntityStore {
     }
 
     #[inline]
-    pub(crate) fn update_move_sound_countdown_at(&mut self, slot: EntitySlot, id: u64, count: i32) {
+    pub fn update_move_sound_countdown_at(&mut self, slot: EntitySlot, id: u64, count: i32) {
         if let Some(slot) = self.resolve_slot(Some(slot), id) {
             let idx = slot.index();
             self.cols.rest.wake_preserving_steady(idx);
@@ -35,7 +35,7 @@ impl EntityStore {
     /// The estimate affects later target scoring. It cannot invalidate a
     /// turn that another actor has already planned against this one.
     #[inline]
-    pub(crate) fn recover_estimated_health(
+    pub fn recover_estimated_health(
         &mut self,
         stable_id: u64,
         hint: Option<EntitySlot>,
@@ -61,7 +61,7 @@ impl EntityStore {
     /// target choice reads the estimate, never a fire decision against the
     /// object, so a shot leaves standing the decisions other shooters are
     /// offered against it (`combat::parallel_fire::FireAnswers`).
-    pub(in crate::sim) fn debit_estimated_health(&mut self, stable_id: u64, estimate: i32) {
+    pub fn debit_estimated_health(&mut self, stable_id: u64, estimate: i32) {
         let Some(slot) = self.slot(stable_id) else {
             return;
         };
@@ -72,7 +72,7 @@ impl EntityStore {
     /// A planned scan changes only its own timer and the pending retarget
     /// latch. Neither changes mission eligibility or the steady summary.
     #[inline]
-    pub(crate) fn complete_steady_scan(
+    pub fn complete_steady_scan(
         &mut self,
         slot: EntitySlot,
         id: u64,
@@ -99,7 +99,7 @@ impl EntityStore {
 
     /// Direct-slot `+0x148` turret animation counter advance (`0x007370D5`).
     #[inline]
-    pub(crate) fn advance_turret_anim_frame_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+    pub fn advance_turret_anim_frame_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         if self.slot_matches(slot) {
             let idx = slot.index();
             debug_assert_eq!(self.cols.slots.ids()[idx], stable_id);
@@ -116,11 +116,11 @@ impl EntityStore {
     /// exact wake and touch-log semantics of [`crate::sim::world::unit_post::apply_unit_facing`]
     /// while retaining the resting marks, which are independent of facing.
     #[inline]
-    pub(crate) fn apply_pure_unit_facing_at_slot(
+    pub fn apply_pure_unit_facing_at_slot(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
-        write: crate::sim::world::unit_post::PureFacingWrite,
+        write: crate::sim::world::unit_post_state::PureFacingWrite,
     ) {
         let Some(slot) = self.resolve_slot(Some(slot), stable_id) else {
             return;
@@ -150,7 +150,7 @@ impl EntityStore {
     /// stage restart) directly at `slot` in one cold-record touch, preserving
     /// the resting marks, which are independent of these fields.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn apply_pure_infantry_turn_at_slot(
+    pub fn apply_pure_infantry_turn_at_slot(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
@@ -179,7 +179,7 @@ impl EntityStore {
             entity.mission_leaf.set_foot_firing_sequence(0);
         }
         if let Some(facing) = snap_facing {
-            crate::sim::animation::snap_completion_facing(
+            crate::sim::animation_state::snap_completion_facing(
                 self.cols.hot.body_facing_mut(idx),
                 facing,
                 binary_frame,
@@ -200,7 +200,7 @@ impl EntityStore {
 
     /// `TechnoClass::Flash @ 0x006F9DD0` for a building or aircraft: starts the
     /// flash countdown unless disguised.
-    pub(crate) fn flash_base(&mut self, stable_id: u64, frames: i32) {
+    pub fn flash_base(&mut self, stable_id: u64, frames: i32) {
         let hidden = self
             .get(stable_id)
             .is_none_or(|entity| entity.active_disguise().is_some());
@@ -211,7 +211,7 @@ impl EntityStore {
 
     /// Start a class action/control stage without altering independent FC/110 state.
     #[inline]
-    pub(crate) fn restart_native_stage(&mut self, stable_id: u64, value: i32, now: i32, rate: i32) {
+    pub fn restart_native_stage(&mut self, stable_id: u64, value: i32, now: i32, rate: i32) {
         if let Some(stage) = self.stage_mut(stable_id) {
             stage.restart(value, now, rate);
         }
@@ -219,16 +219,16 @@ impl EntityStore {
 
     /// Set the current `StageClass` value (`+0xF8`) without restarting its clock.
     #[inline]
-    pub(crate) fn set_native_stage_value(&mut self, stable_id: u64, value: i32) {
+    pub fn set_native_stage_value(&mut self, stable_id: u64, value: i32) {
         if let Some(stage) = self.stage_mut(stable_id) {
             stage.set_value(value);
         }
     }
 
     /// Advance `stable_id`'s `StageClass` clock directly in the dense column.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub(crate) fn tick_native_stage(&mut self, stable_id: u64, now: i32) -> bool {
+    pub fn tick_native_stage(&mut self, stable_id: u64, now: i32) -> bool {
         let Some(idx) = self.slot(stable_id) else {
             return false;
         };
@@ -240,7 +240,7 @@ impl EntityStore {
     /// and it is not a Structure, preserving `stage_step` wake semantics
     /// without touching the cold `GameEntity` or stamping `written`.
     #[inline]
-    pub(crate) fn tick_non_building_stage_if_due(&mut self, stable_id: u64, now: i32) {
+    pub fn tick_non_building_stage_if_due(&mut self, stable_id: u64, now: i32) {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
@@ -255,7 +255,7 @@ impl EntityStore {
 
     /// Begin a building body animation mode directly against `stable_id`'s
     /// `BuildingBody` and dense `StageClass`/`MissionCom` columns.
-    pub(crate) fn begin_building_body(
+    pub fn begin_building_body(
         &mut self,
         stable_id: u64,
         mode: crate::sim::building_construction::BuildingBodyMode,
@@ -269,7 +269,7 @@ impl EntityStore {
 
     /// Initialize a building's idle body directly against `stable_id`'s
     /// `BuildingBody` and dense `StageClass`.
-    pub(crate) fn initialize_building_idle_body(&mut self, stable_id: u64, now: i32) {
+    pub fn initialize_building_idle_body(&mut self, stable_id: u64, now: i32) {
         if let Some((entity, stage)) = self.get_mut_with_stage(stable_id) {
             entity.initialize_building_idle_body(stage, now);
         }
@@ -277,7 +277,7 @@ impl EntityStore {
 
     /// A steady dispatch updates the mission without invalidating the resting marks.
     #[inline]
-    pub(crate) fn write_steady_dispatch_epilogue_at_slot(
+    pub fn write_steady_dispatch_epilogue_at_slot(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
@@ -296,7 +296,7 @@ impl EntityStore {
             .write_dispatch_epilogue(now, delay);
     }
 
-    pub(crate) fn undo_probe_visit(&mut self, stable_id: u64) {
+    pub fn undo_probe_visit(&mut self, stable_id: u64) {
         if let Some(slot) = self.slot(stable_id) {
             self.cols.hot.mission_mut(slot).undo_probe_visit();
         }
@@ -311,20 +311,20 @@ impl EntityStore {
     /// No other actor reads this clock. Updating it leaves sleep, write
     /// stamps and the changed-entity lists alone.
     #[inline]
-    pub(crate) fn count_mission_ai_visit(&mut self, stable_id: u64) {
+    pub fn count_mission_ai_visit(&mut self, stable_id: u64) {
         if let Some(slot) = self.slot(stable_id) {
             self.cols.hot.mission_mut(slot).count_ai_visit();
         }
     }
 
     #[inline]
-    pub(crate) fn count_mission_ai_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
+    pub fn count_mission_ai_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         self.count_visit_and_tick_stage_at_slot(slot, stable_id, None);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub(crate) fn tick_native_stage_at_slot(&mut self, slot: EntitySlot, stable_id: u64, now: i32) {
+    pub fn tick_native_stage_at_slot(&mut self, slot: EntitySlot, stable_id: u64, now: i32) {
         let Some(actual) = self.resolve_slot(Some(slot), stable_id) else {
             return;
         };
@@ -340,7 +340,7 @@ impl EntityStore {
     /// serial Phase 1 visit solely because its target counted a visit or
     /// ticked its own stage clock.
     #[inline]
-    pub(crate) fn count_visit_and_tick_stage_at_slot(
+    pub fn count_visit_and_tick_stage_at_slot(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
@@ -364,7 +364,7 @@ impl EntityStore {
     /// without a note in the touch logs: every building relights every
     /// frame, and no product derived from the logs reads the sample. No-op
     /// for an absent entity or one that is not a building.
-    pub(crate) fn capture_building_tint_sample(
+    pub fn capture_building_tint_sample(
         &mut self,
         stable_id: u64,
         frame: u32,

@@ -1014,7 +1014,7 @@ fn compute_pure_unit(
     let reload_writes = if locomotor_rests {
         entity.reload_unit_ammo_writes_when_locomotor_rests(obj, now)
     } else {
-        entity.reload_unit_ammo_writes(obj, now)
+        entity.reload_unit_ammo_writes(obj, now, crate::sim::movement::motion_query::is_moving)
     };
     if reload_writes || queued_mission_commences_after_move(view, mission, stable_id) {
         return PostTurnPlan::Deferred;
@@ -3768,7 +3768,11 @@ mod tests {
             crate::sim::movement::motion_query::is_moving(entity),
             Some(true)
         );
-        assert!(entity.reload_unit_ammo_writes(obj, now));
+        assert!(entity.reload_unit_ammo_writes(
+            obj,
+            now,
+            crate::sim::movement::motion_query::is_moving
+        ));
 
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
@@ -4241,15 +4245,40 @@ ArmorMultiplier=0.5
         };
         assert!(answer.target_unchanged(&sim.substrate.entities));
         let warhead = sim.interner.intern("HIT");
-        sim.apply_warhead_attach_effects(
+        let detonations = crate::sim::attach_effect::apply_warhead_attach_effects(
             target,
             warhead,
             None,
             None,
             &rules,
-            &mut crate::sim::world::FrameEffects::empty(),
-            None,
+            &mut crate::sim::attach_effect::AttachEffectAnimOwners {
+                object_placement_scope_depth: sim.object_placement_scope_depth(),
+                substrate: &mut sim.substrate,
+                interner: &mut sim.interner,
+                building_upgrade_art_names: &sim.building_upgrade_art_names,
+                terrain_objects: &mut sim.terrain_objects,
+                ore_growth_config: &sim.ore_growth_config,
+                ore_growth_state: &mut sim.ore_growth_state,
+                houses: &sim.houses,
+                session: &sim.session,
+                rng: &mut sim.scenario_rng,
+                native_unique_ids: &mut sim.native_unique_ids,
+                fog: &mut sim.fog,
+                lifecycle_test_events: &mut sim.lifecycle_test_events,
+                sounds: &mut sim.sound_events,
+                projectiles: &mut sim.projectiles,
+                waves: &mut sim.waves,
+                expiry_listeners: &mut sim.expiry_listeners,
+                resolved_terrain: &mut sim.map.resolved_terrain,
+                shared_cell_dummy: &sim.map.shared_cell_dummy,
+                overlay_grid: &mut sim.map.overlay_grid,
+                smudge_grid_slot: &mut sim.map.smudge_grid,
+                dirty_cells: &mut sim.dirty_cells,
+                power_states: &sim.power_states,
+                alpha_shapes: &mut sim.alpha_shapes,
+            },
         );
+        assert!(detonations.is_empty());
         let entity = sim.substrate.entities.get(target).expect("target");
         assert!(
             !entity.has_attachments(),

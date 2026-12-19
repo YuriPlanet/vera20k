@@ -131,8 +131,6 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
-pub(crate) use vera20k_sim_world::sim::docking::building_dock_state::PendingEntry;
-
 ///Type+ED4: original45C300 startup's22 terminated rows at89D368+id*78.
 ///The row order is native data, including refinery/special foundations that
 ///are not rectangular rings. Both depot exit scanning and factory Unload use

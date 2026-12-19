@@ -696,7 +696,7 @@ impl OpeningCapture {
 
     /// Save before ALL01's first authored lock and again after its unlock,
     /// replay the opening from the first save, then load the unlocked save the
-    /// way the Esc menu's Load does (`apply_saved_game_outcome`: open B5, load,
+    /// way the Esc menu's Load does (`apply_outcome`: open B5, load,
     /// close the menu) while the replayed lock holds.
     fn drive_load_while_locked(&mut self, host: &mut dyn ShellCaptureHost) -> Result<()> {
         use crate::ui::pause_menu::InGameMenuState;

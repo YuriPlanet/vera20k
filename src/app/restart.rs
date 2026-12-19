@@ -23,11 +23,31 @@ pub enum Restart {
     /// The Mods page kept a new mod choice.
     Mod,
     /// The main menu switched the game edition: use the saved edition
-    /// instead of repeating a launch's `-ra2` override.
-    Edition,
+    /// instead of repeating a launch's `-ra2` override. `encrypted` is true
+    /// when the active mod that stays selected across the edition switch uses
+    /// encrypted content.
+    Edition { encrypted: bool },
     /// The startup error card's Try Again: the app bundle or the AppImage
     /// looks for the game again, as this copy started.
     GameFolder,
+}
+
+impl Restart {
+    /// Whether the restarted child keeps the same encrypted launch context and
+    /// should receive the launcher's content decoder handoff.
+    fn should_pass_decoder(self) -> bool {
+        match self {
+            // Switching to a different mod on the Mods page must never forward
+            // the current launcher session's decoder or keys to another mod.
+            Self::Mod => false,
+            // Edition switch keeps the same active mod (`--mod` / `[Paths] Mod`);
+            // forward the decoder only when that active mod uses encrypted content.
+            Self::Edition { encrypted } => encrypted,
+            // Startup error "Try Again" retries the same launcher-started launch
+            // with all original switches intact once the game folder is located.
+            Self::GameFolder => true,
+        }
+    }
 }
 
 /// The last act of a copy that shut down in the ordinary way and asked for
@@ -46,13 +66,23 @@ pub fn start_again(restart: Restart) {
             .as_ref()
             .is_some_and(|bundle| bundle.extension().is_some_and(|kind| kind == "app"));
         let mut command = command(restart, std::env::args_os().skip(1).collect(), package, executable);
-        let passing = piped && crate::util::content_crypt::pass_to_child(&mut command);
+        let passing = piped
+            && restart.should_pass_decoder()
+            && crate::util::content_crypt::pass_to_child(&mut command);
         let mut child = command.spawn()?;
         if passing {
             // Exiting immediately would terminate the writer in the middle of the handoff.
-            crate::util::content_crypt::finish_pass_to_child(&mut child)?
-                .recv_timeout(std::time::Duration::from_secs(10))
-                .map_err(std::io::Error::other)??;
+            let handed = crate::util::content_crypt::finish_pass_to_child(&mut child).and_then(
+                |done| match done.recv_timeout(std::time::Duration::from_secs(10)) {
+                    Ok(result) => result,
+                    Err(error) => Err(std::io::Error::other(error)),
+                },
+            );
+            if let Err(error) = handed {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
         }
         Ok(child)
     });
@@ -83,7 +113,7 @@ fn command(
         Restart::Mod => {
             crate::app::mods::take_switch(args).map_or_else(|_| Vec::new(), |(_, rest)| rest)
         }
-        Restart::Edition => args
+        Restart::Edition { .. } => args
             .into_iter()
             .filter(|arg| !arg.eq_ignore_ascii_case("-ra2"))
             .collect(),
@@ -135,7 +165,12 @@ mod tests {
         let args = ["-Ra2", "--mod", "Winter War", "-WIN", "-ra2"]
             .map(Into::into)
             .to_vec();
-        let next = command(Restart::Edition, args, None, "/games/vera20k".into());
+        let next = command(
+            Restart::Edition { encrypted: false },
+            args,
+            None,
+            "/games/vera20k".into(),
+        );
         assert_eq!(
             next.get_args().collect::<Vec<_>>(),
             ["--mod", "Winter War", "-WIN"]
@@ -171,6 +206,14 @@ mod tests {
                 .get_envs()
                 .any(|(name, value)| name == "APPIMAGE" && value.is_none())
         );
+    }
+
+    #[test]
+    fn content_decoder_handoff_is_scoped_to_matching_encrypted_restart_targets() {
+        assert!(!Restart::Mod.should_pass_decoder());
+        assert!(!Restart::Edition { encrypted: false }.should_pass_decoder());
+        assert!(Restart::Edition { encrypted: true }.should_pass_decoder());
+        assert!(Restart::GameFolder.should_pass_decoder());
     }
 
     /// Try Again on the startup error card changes no choice: the next copy

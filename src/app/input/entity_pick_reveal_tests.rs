@@ -3,6 +3,7 @@
 //! or original whole-mission comparison.
 
 use super::*;
+use crate::sim::vision_fixtures::FogStateFixtures;
 
 #[test]
 fn native_click_shroud_controls_match_cursor_and_both_object_pickers() {

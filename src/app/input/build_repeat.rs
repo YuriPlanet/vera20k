@@ -139,12 +139,15 @@ impl BuildRepeat {
     }
 }
 
-/// Whether Ctrl + left click may repeat a type of this strip: the mobile
-/// strips, the same ones Shift-Click Batch Queue fills.
+/// Whether Ctrl + left click may repeat a type of this strip: every mobile
+/// unit strip (infantry, vehicles, naval ships, and aircraft).
 pub fn repeats(category: ProductionCategory) -> bool {
     matches!(
         category,
-        ProductionCategory::Infantry | ProductionCategory::Vehicle | ProductionCategory::Aircraft
+        ProductionCategory::Infantry
+            | ProductionCategory::Vehicle
+            | ProductionCategory::Ship
+            | ProductionCategory::Aircraft
     )
 }
 
@@ -237,14 +240,14 @@ mod tests {
     #[test]
     fn hud_quantity_obeys_limits_and_can_always_stop_an_existing_repeat() {
         use ProductionCategory::*;
-        for category in [Infantry, Vehicle, Aircraft] {
+        for category in [Infantry, Vehicle, Ship, Aircraft] {
             assert!(accepts_hud_quantity(category, true, false, false, false));
             assert!(!accepts_hud_quantity(category, true, true, false, false));
             assert!(!accepts_hud_quantity(category, true, false, true, false));
             assert!(!accepts_hud_quantity(category, false, false, false, false));
             assert!(accepts_hud_quantity(category, false, true, true, true));
         }
-        for category in [Building, Defense, Ship] {
+        for category in [Building, Defense] {
             assert!(!accepts_hud_quantity(category, true, false, false, false));
         }
     }
@@ -397,5 +400,26 @@ mod tests {
         repeat.toggle("E1", ProductionCategory::Infantry, None);
         assert!(repeat.stop("E1", ProductionCategory::Infantry));
         assert!(!repeat.is_repeating("E1", ProductionCategory::Infantry));
+    }
+
+    #[test]
+    fn naval_ship_category_supports_build_repeat() {
+        assert!(repeats(ProductionCategory::Ship));
+        assert!(accepts_hud_quantity(
+            ProductionCategory::Ship,
+            true,
+            false,
+            false,
+            false,
+        ));
+        assert!(!repeats(ProductionCategory::Building));
+
+        let ship = InternedId::from_index(19);
+        let mut repeat = BuildRepeat::default();
+        assert!(repeat.toggle("DEST", ProductionCategory::Ship, None));
+        assert_eq!(
+            repeat.due(1, &[], |name| (name == "DEST").then_some(ship), stock_kept),
+            vec![("DEST".to_string(), ProductionCategory::Ship, None)]
+        );
     }
 }

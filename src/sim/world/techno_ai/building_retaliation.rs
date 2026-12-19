@@ -43,7 +43,7 @@
 //!   which also owns kill credit, ShouldRetaliate and experience.
 //! - The killing blow of a Selling or `Explodes=` building, which keeps
 //!   IsAlive and runs the block natively: the residual at the call in
-//!   `combat::world_receiver::commit_entities`.
+//!   `combat::world_receiver::commit_receiver`.
 //! - A heal with a source and a non-zero result runs the block natively; the
 //!   receiver's healing arm returns before it. Trigger, reachability not
 //!   traced: a repair IFV's RepairBullet (`[Mechanical]`, `Damage=-50`, 100%

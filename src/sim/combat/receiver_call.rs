@@ -254,7 +254,7 @@ pub(super) fn apply_building_receive_prelude(
 
 /// `BuildingClass::ReceiveDamage @ 0x00442230`'s two type gates, which
 /// return 0 after the wrapper's attacker bookkeeping and base response
-/// (already executed by commit_entities) and before the Ares firestorm hook
+/// (already executed by commit_entity) and before the Ares firestorm hook
 /// (`0x004423E7`), the Health0 test and `TechnoClass::ReceiveDamage`.
 /// `0x00442358..0x004423A0`: a `LaserFence=` type (`+0x16BF`,
 /// BuildingTypeClass::ReadINI `0x00460AA9`) without ignoreDefenses (arg5,
@@ -437,7 +437,7 @@ pub(super) fn resolve_receive_damage_with_input(
         return None;
     }
     // Building442230 returns before Techno for Health0, after its wrapper
-    // response (already executed by commit_entities). Infantry/Unit instead
+    // response (already executed by commit_entity). Infantry/Unit instead
     // delegate and can re-enter Techno's fatal tail at zero Health.
     if target_is_building && target_health == 0 {
         return None;
@@ -791,6 +791,7 @@ fn event_arms_ic_isolation(
             })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn near_center_ic_isolation_armed(
     damage_events: &[EntityDamageEvent],
     entities: &EntityStore,

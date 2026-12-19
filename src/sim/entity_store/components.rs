@@ -5,22 +5,27 @@
 use vera20k_sim_storage::sim::slots::Placement;
 
 use crate::map::entities::EntityCategory;
-use crate::sim::animation::{Animation, BodyFrameCounter, UnitDeathCounter, UnitFiringCounter};
-use crate::sim::combat::gattling::TurretAnimCounter;
+use crate::sim::animation_state::{
+    Animation, BodyFrameCounter, UnitDeathCounter, UnitFiringCounter,
+};
+use crate::sim::combat::gattling_state::TurretAnimCounter;
 use crate::sim::combat::rof::RearmTimer;
-use crate::sim::combat::world_fire::LastFireFrame;
+use crate::sim::combat::state::LastFireFrame;
 use crate::sim::combat::{Health, TarCom};
-use crate::sim::credit_income::ProduceCash;
+use crate::sim::credit_income_state::ProduceCash;
 use crate::sim::estimated_health::EstimatedHealth;
-use crate::sim::flashing::Flashing;
-use crate::sim::house_threat::SpatialThreat;
+use crate::sim::flashing_state::Flashing;
+use crate::sim::house_threat_state::SpatialThreat;
 use crate::sim::mission::{MissionCom, MissionId, MissionType};
 use crate::sim::movement::FacingClass;
-use crate::sim::movement::foot_mark::OccupationEnable;
+use crate::sim::movement::state::OccupationEnable;
 use crate::sim::stage::StageClass;
 use crate::sim::superweapon::airstrike_tint::AirstrikeTintState;
-use crate::sim::world::unit_post::TurretRotationLatch;
-use crate::sim::world::{MoveSoundState, MoverFacts, PassiveScan, TurretRotateLatch};
+use crate::sim::world::move_sound_state::MoveSoundState;
+use crate::sim::world::mover_facts_state::MoverFacts;
+use crate::sim::world::passive_scan_state::PassiveScan;
+use crate::sim::world::turret_rotate_state::TurretRotateLatch;
+use crate::sim::world::unit_post_state::TurretRotationLatch;
 
 use super::hot_status::HotStatus;
 use super::{EntitySlot, EntityStore};
@@ -42,7 +47,7 @@ impl HotRow {
     }
 
     /// The replacement can inherit selection before entering the store.
-    pub(in crate::sim) fn inherit_selection(&mut self, selected: bool) {
+    pub fn inherit_selection(&mut self, selected: bool) {
         self.selected = selected;
     }
 
@@ -57,20 +62,20 @@ impl HotRow {
     }
 
     /// Initialize a sprite before inserting the constructed row.
-    pub(in crate::sim) fn install_animation(&mut self, animation: Animation) {
+    pub fn install_animation(&mut self, animation: Animation) {
         self.events.animation = Some(animation);
     }
 
     /// Initial hot component row for a freshly constructed object at
     /// `construction_frame` with admitted `actual_health` and facing 0.
     #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::sim) fn constructed(construction_frame: u32, actual_health: i32) -> Self {
+    pub fn constructed(construction_frame: u32, actual_health: i32) -> Self {
         Self::constructed_with_facing(construction_frame, actual_health, 0)
     }
 
     /// Initial hot component row for a freshly constructed object at
     /// `construction_frame` with admitted `actual_health` and initial 8-bit `facing`.
-    pub(in crate::sim) fn constructed_with_facing(
+    pub fn constructed_with_facing(
         construction_frame: u32,
         actual_health: i32,
         facing: u8,
@@ -113,7 +118,7 @@ impl HotRow {
 
     /// Reconstruct from every wire-decoded component.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::sim) const fn from_parts(
+    pub const fn from_parts(
         body_frame_counter: BodyFrameCounter,
         unit_firing_counter: UnitFiringCounter,
         unit_death_counter: UnitDeathCounter,
@@ -181,17 +186,17 @@ impl HotRow {
     /// `[General]`/TechnoType `DistributeTargetingFrame=` first-scan spread
     /// (`TechnoClass_Init` `0x006F42F7`).
     #[inline]
-    pub(in crate::sim) fn arm_passive_scan_timer(&mut self, start: u32, duration: u32) {
+    pub fn arm_passive_scan_timer(&mut self, start: u32, duration: u32) {
         self.aux.passive_scan.arm_timer(start, duration);
     }
 
     #[inline]
-    pub(crate) const fn cached_spatial_threat(&self) -> SpatialThreat {
+    pub const fn cached_spatial_threat(&self) -> SpatialThreat {
         self.events.cached_spatial_threat
     }
 
     #[inline]
-    pub(crate) const fn foot_occupation_enabled(&self) -> OccupationEnable {
+    pub const fn foot_occupation_enabled(&self) -> OccupationEnable {
         self.core.foot_occupation_enabled
     }
 
@@ -242,19 +247,19 @@ impl HotRow {
 
     /// Borrow the row's packed hot status during construction before insertion.
     #[inline]
-    pub(in crate::sim) fn status_mut(&mut self) -> &mut HotStatus {
+    pub fn status_mut(&mut self) -> &mut HotStatus {
         &mut self.core.status
     }
 
     /// Borrow the row's health during construction before insertion.
     #[inline]
-    pub(in crate::sim) fn health_mut(&mut self) -> &mut Health {
+    pub fn health_mut(&mut self) -> &mut Health {
         &mut self.core.health
     }
 
     /// Borrow the row's mission state during construction before insertion.
     #[inline]
-    pub(in crate::sim) fn mission_mut(&mut self) -> &mut MissionCom {
+    pub fn mission_mut(&mut self) -> &mut MissionCom {
         &mut self.mission
     }
 
@@ -278,17 +283,13 @@ impl HotRow {
 
     /// Borrow the row's body facing during entity construction before insertion.
     #[inline]
-    pub(in crate::sim) fn body_facing_mut(&mut self) -> &mut FacingClass {
+    pub fn body_facing_mut(&mut self) -> &mut FacingClass {
         &mut self.core.body_facing
     }
 
     /// Configure the class constructor's body turn rate on the row before insertion.
     #[inline]
-    pub(in crate::sim) fn configure_body_facing_rot(
-        &mut self,
-        category: EntityCategory,
-        type_rot: i32,
-    ) {
+    pub fn configure_body_facing_rot(&mut self, category: EntityCategory, type_rot: i32) {
         self.core
             .body_facing
             .set_rot(if category == EntityCategory::Infantry {
@@ -299,28 +300,24 @@ impl HotRow {
     }
 
     /// Advance the row's stage clock, as a counted steady visit leaves it.
-    pub(in crate::sim) fn advance_stage(&mut self, now: i32) -> bool {
+    pub fn advance_stage(&mut self, now: i32) -> bool {
         self.aux.stage.advance(now)
     }
 
     /// Construction stamp for `MoverFacts` before insertion into `EntityStore`.
-    pub(in crate::sim) fn stamp_mover_facts(&mut self, facts: MoverFacts) {
+    pub fn stamp_mover_facts(&mut self, facts: MoverFacts) {
         self.core.mover_facts = facts;
     }
 
     /// Re-seed `estimated_health` from `actual_health` right before storing a
     /// newly constructed entity whose pre-store health may have been converted.
-    pub(in crate::sim) fn sync_constructed_estimated_health(&mut self, actual_health: i32) {
+    pub fn sync_constructed_estimated_health(&mut self, actual_health: i32) {
         self.core.estimated_health = EstimatedHealth::from_raw(actual_health);
     }
 
     /// [`EstimatedHealth::recover`] on the row's estimate, as a counted
     /// steady visit leaves it (`world::steady_ai`).
-    pub(in crate::sim) fn recover_estimated_health(
-        &mut self,
-        actual_health: i32,
-        binary_frame: u32,
-    ) {
+    pub fn recover_estimated_health(&mut self, actual_health: i32, binary_frame: u32) {
         self.core
             .estimated_health
             .recover(actual_health, binary_frame);
@@ -388,12 +385,12 @@ impl HotCore {
     }
 
     #[inline]
-    pub(crate) const fn mover_facts(self) -> MoverFacts {
+    pub const fn mover_facts(self) -> MoverFacts {
         self.mover_facts
     }
 
     #[inline]
-    pub(crate) const fn foot_occupation_enabled(self) -> OccupationEnable {
+    pub const fn foot_occupation_enabled(self) -> OccupationEnable {
         self.foot_occupation_enabled
     }
 
@@ -403,7 +400,7 @@ impl HotCore {
     }
 
     #[inline]
-    pub(crate) const fn turret_rotation_latch(self) -> TurretRotationLatch {
+    pub const fn turret_rotation_latch(self) -> TurretRotationLatch {
         self.turret_rotation_latch
     }
 }
@@ -672,12 +669,12 @@ impl HotMut<'_> {
     }
 
     #[inline]
-    pub(crate) fn stage_and_mission_mut(&mut self) -> (&mut StageClass, &mut MissionCom) {
+    pub fn stage_and_mission_mut(&mut self) -> (&mut StageClass, &mut MissionCom) {
         (self.stage, self.mission)
     }
 
     #[inline]
-    pub(crate) fn status_and_health_mut(&mut self) -> (&mut HotStatus, &mut Health) {
+    pub fn status_and_health_mut(&mut self) -> (&mut HotStatus, &mut Health) {
         (&mut self.core.status, &mut self.core.health)
     }
 
@@ -724,23 +721,23 @@ impl HotMut<'_> {
 
 /// Ground movement can change only status and facing. The core stays
 /// private so a movement edit cannot set a target or other expiry name.
-pub(crate) struct MovementHotMut<'a> {
+pub struct MovementHotMut<'a> {
     core: &'a mut HotCore,
 }
 
 impl MovementHotMut<'_> {
     #[inline]
-    pub(crate) fn status(&self) -> HotStatus {
+    pub fn status(&self) -> HotStatus {
         self.core.status
     }
 
     #[inline]
-    pub(crate) fn on_bridge_mut(&mut self) -> &mut crate::sim::movement::movement_bridge::OnBridge {
+    pub fn on_bridge_mut(&mut self) -> &mut crate::sim::movement::movement_bridge::OnBridge {
         self.core.status.on_bridge_mut()
     }
 
     #[inline]
-    pub(crate) fn body_facing_mut(&mut self) -> &mut FacingClass {
+    pub fn body_facing_mut(&mut self) -> &mut FacingClass {
         &mut self.core.body_facing
     }
 }
@@ -782,7 +779,7 @@ macro_rules! component {
 
             $(
                 #[inline]
-                pub(crate) fn $at(&self, slot: EntitySlot) -> $ty {
+                pub fn $at(&self, slot: EntitySlot) -> $ty {
                     self.read_col_at(slot, HotComponents::$field)
                 }
             )?
@@ -795,9 +792,9 @@ component!(pub core.health: Health, health_mut, health_at);
 component!(pub core.body_facing: FacingClass, body_facing_mut, body_facing_at);
 component!(pub core.attack_target: TarCom, attack_target_mut, attack_target_at);
 component!(pub core.rearm_timer: RearmTimer, rearm_timer_mut, rearm_timer_at);
-component!(pub(crate) core.mover_facts: MoverFacts, mover_facts_mut, mover_facts_at);
+component!(pub core.mover_facts: MoverFacts, mover_facts_mut, mover_facts_at);
 component!(pub core.estimated_health: EstimatedHealth, estimated_health_mut, estimated_health_at);
-component!(pub(crate) core.turret_rotation_latch: TurretRotationLatch, turret_rotation_latch_mut, turret_rotation_latch_at);
+component!(pub core.turret_rotation_latch: TurretRotationLatch, turret_rotation_latch_mut, turret_rotation_latch_at);
 
 component!(pub aux.stage: StageClass, stage_mut, stage_at);
 component!(pub aux.passive_scan: PassiveScan, passive_scan_mut, passive_scan_at);
@@ -807,11 +804,11 @@ component!(pub aux.body_frame_counter: BodyFrameCounter, body_frame_counter_mut,
 component!(pub aux.unit_firing_counter: UnitFiringCounter, unit_firing_counter_mut, unit_firing_counter_at);
 component!(pub aux.turret_anim_frame: TurretAnimCounter, turret_anim_frame_mut);
 
-component!(pub(crate) events.produce_cash: ProduceCash, produce_cash_mut);
+component!(pub events.produce_cash: ProduceCash, produce_cash_mut);
 component!(pub events.airstrike_tint: AirstrikeTintState, airstrike_tint_mut, airstrike_tint_at);
 component!(pub events.unit_death_counter: UnitDeathCounter, unit_death_counter_mut, unit_death_counter_at);
 component!(pub events.last_fire_frame: LastFireFrame, last_fire_frame_mut, last_fire_frame_at);
-component!(pub(crate) events.turret_rotate_latch: TurretRotateLatch, turret_rotate_latch_mut, turret_rotate_latch_at);
+component!(pub events.turret_rotate_latch: TurretRotateLatch, turret_rotate_latch_mut, turret_rotate_latch_at);
 
 impl EntityStore {
     /// Selected actors in stable ID order. A client keeps its own ordering
@@ -836,13 +833,13 @@ impl EntityStore {
 
     /// Local input cannot wake an actor or invalidate simulation plans.
     /// Report a change only when the membership bit actually flipped.
-    pub(crate) fn set_selected_without_waking(&mut self, id: u64, selected: bool) -> Option<bool> {
+    pub fn set_selected_without_waking(&mut self, id: u64, selected: bool) -> Option<bool> {
         let slot = self.slot(id)?;
         Some(std::mem::replace(&mut self.cols.hot.selected[slot], selected) != selected)
     }
 
     /// Emit deselections in the same order as the actor store.
-    pub(crate) fn deselect_where_without_waking(
+    pub fn deselect_where_without_waking(
         &mut self,
         mut keep: impl FnMut(u64) -> bool,
         mut on_deselected: impl FnMut(u64),

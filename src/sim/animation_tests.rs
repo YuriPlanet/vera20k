@@ -9,6 +9,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::animation::*;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::game_options::GameOptions;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::SpeedRules;

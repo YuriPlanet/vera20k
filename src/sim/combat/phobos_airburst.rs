@@ -27,7 +27,7 @@
 //! `Splits.UseWeaponTargeting` reads `LegalTarget`, `Verses`,
 //! `CanTargetHouses`, WeaponTypeExt's `CanTarget`,
 //! `CanTarget.MinHealth/MaxHealth`, `CanTargetVeterancy`, the AttachEffect
-//! gates (through the shared `Simulation::weapon_attach_effects_allow`) and the
+//! gates (through the shared `attach_effect::weapon_attach_effects_allow`) and the
 //! split projectile's
 //! `AA`/`AAOnly`. `SkipWeaponPicking` is derived from the weapon's target
 //! filters; when it is set, the individual TechnoType filters are skipped as
@@ -48,9 +48,12 @@
 
 use std::collections::BTreeMap;
 
-use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::cell_index::CellGrid;
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::phobos_airburst::{AffectedVeterancy, PhobosAirburstGlobals};
+use crate::rules::projectile_type::ProjectileType;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::warhead_type::WarheadType;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::combat::inviso_scatter::{RandomDirectionSnap, random_direction_coord};
 use crate::sim::combat::veterancy::VeterancyRank;
@@ -82,6 +85,7 @@ use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::projectile::ProjectileStore;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -89,6 +93,7 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::cell_grid;
 use crate::sim::world::cell_has_bridge_head;
 use crate::sim::world::effective_shared_cell_dummy;
@@ -101,292 +106,117 @@ use crate::sim::world::native_cell_content;
 const DROP_FLAT_SPEED_FACTOR: f64 = -2.44921270764e-16;
 const TAU: f64 = std::f64::consts::TAU;
 
-/// The Phobos airburst/splits emission that replaces the native tail.
+/// The Phobos airburst/splits emission that replaces the native tail: pick
+/// the targets, then fire one child at each, its draws before the next pick.
 pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
-    // The hook reads the still-live Bullet; a receiver-only packet has none.
-    let Some(parent) = world.projectiles.get(detonation.projectile_id) else {
+    let Some(context) = ChildContext::of(
+        &world.projectiles,
+        &world.substrate.entities,
+        &mut world.interner,
+        &world.houses,
+        rules,
+        detonation,
+    ) else {
         return;
     };
-    let parent_position = parent.position();
-    let parent_retained_house = parent.phobos_firer_house();
-    let parent_payload = parent.payload();
-    let Some(parent_type_id) = parent_payload.projectile_type() else {
-        return;
-    };
-    let Some(parent_type) = world.interner.projectile_type(parent_type_id, rules) else {
-        return;
-    };
-    if !(parent_type.airburst || parent_type.splits(rules.phobos())) {
-        return;
-    }
-    let Some(weapon_name) = parent_type.airburst_weapon.as_deref() else {
-        return;
-    };
-    let Some(weapon) = rules.weapon(weapon_name) else {
-        return;
-    };
-    let Some(child_type_name) = weapon.projectile.as_deref() else {
-        return;
-    };
-    let Some(child_type) = rules.weapon_projectile(weapon) else {
-        return;
-    };
-    let Some(warhead_name) = weapon.warhead.as_deref() else {
-        return;
-    };
-    let Some(warhead) = rules.weapon_warhead(weapon) else {
-        return;
-    };
-    let warhead_id = world.interner.intern(warhead_name);
-    let child_type_id = world.interner.intern(child_type_name);
-    let ext = &parent_type.phobos_airburst;
-    let globals = &rules.phobos_airburst;
-
-    // `pSource = pThis->Owner` as the synchronous AreaDamage left it, then
-    // the BulletExt FirerHouse; a missing or defeated house falls back to the
-    // neutral House.
-    let current = world.projectiles.current_detonation(*detonation);
-    let source_id = current.source_id;
-    let source_owner = world
-        .substrate
-        .entities
-        .get(source_id)
-        .map(|source| source.owner())
-        .or(parent_retained_house);
-    let owner_house = source_owner
-        .filter(|house| {
-            !world
-                .houses
-                .get(house)
-                .is_some_and(|state| state.is_defeated())
-        })
-        .or_else(|| neutral_house(&world.interner, &world.houses));
-    let Some(owner_house) = owner_house else {
-        return;
-    };
-
-    // `BulletClass::GetTargetCoords`: the live target's `GetCoords`, or the
-    // Bullet's own coordinate once the target is gone. `AroundTarget.Get(Splits)`
-    // chooses between that and the detonation position.
-    let coords_target = if ext.around_target() {
-        target_get_coords(
-            &world.substrate.entities,
-            &world.substrate.voxel_anims,
-            &world.terrain_objects,
-            world.map.resolved_terrain.as_ref(),
-            &world.map.shared_cell_dummy,
-            current.target,
-        )
-        .unwrap_or(parent_position)
-    } else {
-        parent_position
-    };
-    let original_target = current.target;
-    let center = (
-        lepton_to_cell(coords_target.x) as i16,
-        lepton_to_cell(coords_target.y) as i16,
+    let center = context.target_center(
+        &world.substrate,
+        &world.terrain_objects,
+        world.map.resolved_terrain.as_ref(),
+        &world.map.shared_cell_dummy,
     );
-    let terrain = world.map.resolved_terrain.as_ref();
-    let allow_repeat = ext.allow_repeat_targets(globals);
-    let use_weapon_targeting = ext.use_weapon_targeting(globals);
-    let mut cluster_count = parent_type.cluster;
-    let mut targets: Vec<ProjectileTarget> = Vec::new();
-
-    if !ext.splits {
-        // `CellRangeIterator<CellClass>` around the chosen coordinate.
-        let cells = airburst_cells(terrain, center, ext.airburst_spread);
-        if ext.airburst_use_cluster(globals) {
-            targets = if ext.airburst_random_clusters {
-                select_random_clusters(&mut world.scenario_rng, &cells, cluster_count)
-            } else {
-                select_even_clusters(&cells, cluster_count)
-            };
-        } else {
-            cluster_count = cells.len() as i32;
-            targets = cells;
-        }
-    } else {
-        let cell_spread =
-            f64::from(ext.splits_targeting_distance) / f64::from(LEPTONS_PER_CELL_I32);
-        let technos = cell_spread_technos(
-            &world.substrate.occupancy,
-            &world.substrate.entities,
-            &world.interner,
-            &world.terrain_objects,
-            &world.session,
-            world.map.resolved_terrain.as_ref(),
-            rules,
-            coords_target,
-            cell_spread,
-            ext.targeting_distance_cylindrical(globals),
-        );
-        for techno_id in technos {
-            let Some((techno, core)) = world.substrate.entities.get_with_core(techno_id) else {
-                continue;
-            };
-            let status = core.status();
-            // `IsInPlayfield && IsOnMap && IsAlive && Health > 0 && !InLimbo
-            // && !IsSinking`: a sinking ship keeps Health 1 and IsAlive.
-            if !status.in_playfield()
-                || !status.cell_marked()
-                || !status.is_object_alive()
-                || !core.is_alive()
-                || status.in_limbo()
-                || techno.sinking().is_active()
-            {
-                continue;
-            }
-            if !ext.retarget_self && techno_id == source_id {
-                continue;
-            }
-            if splits_projectile_check(
-                &world.substrate.entities,
-                &world.interner,
-                world.map.resolved_terrain.as_ref(),
-                rules,
-                parent_type.aa,
-                child_type,
-                techno_id,
-                use_weapon_targeting,
-            ) && allowed_splits_target(
-                &world.substrate.occupancy,
-                &world.substrate.entities,
-                &world.interner,
-                &world.terrain_objects,
-                &world.house_alliances,
-                &world.houses,
-                world.map.resolved_terrain.as_ref(),
-                rules,
-                source_id,
-                owner_house,
-                weapon,
-                warhead,
-                techno_id,
-                use_weapon_targeting,
-            ) {
-                targets.push(ProjectileTarget::Entity(techno_id));
-            }
-        }
-
-        // `Splits.TargetCellRange`: fill with cells when repeats are disabled,
-        // or when no Techno target exists at all.
-        let range = ext.splits_target_cell_range;
-        if range >= 0 && (!allow_repeat || targets.is_empty()) {
-            while targets.len() < cluster_count.max(0) as usize {
-                let low = range.saturating_neg();
-                let dx = world.scenario_rng.next_range_i32_inclusive(low, range);
-                let dy = world.scenario_rng.next_range_i32_inclusive(low, range);
-                let rx = center.0.wrapping_add(dx as i16) as u16;
-                let ry = center.1.wrapping_add(dy as i16) as u16;
-                targets.push(ProjectileTarget::looked_up_cell(
-                    world.map.resolved_terrain.as_ref(),
-                    rx,
-                    ry,
-                ));
-            }
-        }
-    }
-
-    let parent_airburst = parent_type.airburst;
-    let retarget_accuracy = ext.retarget_accuracy;
-    let retarget_self_probability = ext.retarget_self_probability;
-    let mut damage = weapon.damage;
-    if ext.apply_firepower_mult(globals) {
-        damage = X::ftol_i32_low_masked(X::mul(
-            X::load_i32(damage),
-            X::load_f64(parent_payload.firepower_multiplier())
-                .expect("captured firepower multiplier is finite"),
-        ));
-    }
-    let weapon_id = world.interner.intern(&weapon.id);
-    let context = ChildContext {
-        weapon,
-        weapon_id,
-        child_type,
-        child_type_id,
-        warhead_id,
-        damage,
-        source_id,
-        owner_house,
-        parent_position,
-        parent_airburst,
-        parent_firepower: parent_payload.firepower_multiplier(),
-        ext,
-        globals,
-    };
+    let candidates = context.splits_technos(
+        &world.substrate,
+        &world.interner,
+        &world.terrain_objects,
+        &world.session,
+        &world.house_alliances,
+        &world.houses,
+        world.map.resolved_terrain.as_ref(),
+        rules,
+        center,
+    );
+    let mut targets = ChildTargets::of(
+        &mut world.scenario_rng,
+        world.map.resolved_terrain.as_ref(),
+        &context,
+        candidates,
+        center,
+    );
     let target_dir = target_direction(
         world.map.resolved_terrain.as_ref(),
-        parent_position,
-        coords_target,
+        context.parent_position,
+        center,
     );
-
-    let mut cycled_target_index = 0usize;
-    if allow_repeat {
-        // Phobos draws `RandomRanged(0, Count - 1)` once, even for an empty
-        // list (where the bounds become 0,-1); the index is unused then.
-        cycled_target_index = if targets.is_empty() {
-            let _ = world.scenario_rng.next_range_i32_inclusive(0, -1);
-            0
-        } else {
-            world
-                .scenario_rng
-                .next_range_i32_inclusive(0, targets.len() as i32 - 1) as usize
-        };
-    }
     let mut radial_fire_counter = 0i32;
-    for index in 0..cluster_count.max(0) as usize {
-        let mut target = original_target;
-        if !ext.splits {
-            target = targets
-                .get(index)
-                .copied()
-                .unwrap_or(ProjectileTarget::None);
-        } else if matches!(target, ProjectileTarget::None)
-            || retarget_accuracy < world.scenario_rng.random_double()
-        {
-            if targets.is_empty() {
-                // Keep rolling each remaining retarget die.
-                continue;
-            }
-            let mut target_index = if allow_repeat {
-                cycled_target_index
-            } else {
-                world
-                    .scenario_rng
-                    .next_range_i32_inclusive(0, targets.len() as i32 - 1) as usize
-            };
-            target = targets[target_index];
-            if source_id != 0
-                && target == ProjectileTarget::Entity(source_id)
-                && world.scenario_rng.random_double() > retarget_self_probability
-            {
-                if allow_repeat {
-                    cycled_target_index = (cycled_target_index + 1) % targets.len();
-                    target_index = cycled_target_index;
-                } else {
-                    target_index = world
-                        .scenario_rng
-                        .next_range_i32_inclusive(0, targets.len() as i32 - 1)
-                        as usize;
-                }
-                target = targets[target_index];
-            }
-            if allow_repeat {
-                cycled_target_index = (cycled_target_index + 1) % targets.len();
-            } else {
-                targets.remove(target_index);
-            }
-        }
-        if target == ProjectileTarget::None {
+    for index in 0..targets.children {
+        let Some(target) = targets.next(&mut world.scenario_rng, &context, index) else {
             continue;
-        }
-        spawn_child(
-            world,
+        };
+        let grid = cell_grid(
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            world.map.resolved_terrain.as_ref(),
+        );
+        let Some(child) = Child::of(
+            &mut world.substrate,
+            &world.interner,
+            &world.terrain_objects,
+            &mut world.scenario_rng,
+            &mut world.native_unique_ids,
+            &world.map,
+            grid,
             rules,
             &context,
             target,
             target_dir,
             &mut radial_fire_counter,
+        ) else {
+            continue;
+        };
+        let bullet_id = child.bullet_id;
+        admit_fired_bullet(world, rules, context.weapon, bullet_id, child.bullet, false);
+        // `SimulatedFiringUnlimbo` sets `BulletExt::FirerHouse = pHouse` for
+        // every child, so a later split keeps the house after the source dies.
+        world
+            .projectiles
+            .set_phobos_firer_house(bullet_id, Some(context.owner_house));
+        // A `FirersPalette` child inherits the fire house for its palette even
+        // when the original Techno is already gone.
+        if context.child_type.firers_palette {
+            world
+                .projectiles
+                .set_firer_house(bullet_id, Some(context.owner_house));
+        }
+        admit_firing_effects(
+            world.object_placement_scope_depth(),
+            &mut world.substrate,
+            &mut world.interner,
+            &mut world.terrain_objects,
+            &world.ore_growth_config,
+            &mut world.ore_growth_state,
+            &world.session,
+            &mut world.scenario_rng,
+            &mut world.main_rng,
+            &mut world.native_unique_ids,
+            &mut world.lifecycle_outputs,
+            &mut world.lifecycle_test_events,
+            &world.receiver_fixture,
+            &mut world.sound_events,
+            &mut world.projectiles,
+            &world.effect_anims,
+            &mut world.map.resolved_terrain,
+            &world.map.shared_cell_dummy,
+            &mut world.map.overlay_grid,
+            &mut world.map.smudge_grid,
+            &mut world.dirty_cells,
+            &mut world.alpha_shapes,
+            rules,
+            &context,
+            child.origin,
+            target,
+            child.target_coords,
+            child.velocity,
         );
     }
 }
@@ -395,174 +225,431 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
 struct ChildContext<'a> {
     weapon: &'a WeaponType,
     weapon_id: InternedId,
-    child_type: &'a crate::rules::projectile_type::ProjectileType,
+    warhead: &'a WarheadType,
+    child_type: &'a ProjectileType,
     child_type_id: InternedId,
     warhead_id: InternedId,
     damage: i32,
     source_id: u64,
     owner_house: InternedId,
+    /// The target the parent still has once the area damage is done.
+    original_target: ProjectileTarget,
+    parent_type: &'a ProjectileType,
     parent_position: ProjectileCoord,
-    parent_airburst: bool,
     parent_firepower: NativeF64Bits,
     ext: &'a crate::rules::phobos_airburst::PhobosAirburstType,
     globals: &'a PhobosAirburstGlobals,
 }
 
-/// `BulletTypeExt::CreateBullet` + `BulletExt::SimulatedFiringUnlimbo` +
-/// `SimulatedFiringEffects`, in Phobos order.
-fn spawn_child(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    context: &ChildContext<'_>,
-    target: ProjectileTarget,
-    target_dir: u16,
-    radial_fire_counter: &mut i32,
-) {
-    let Some(target_coords) = target_coord(
-        &world.substrate.entities,
-        &world.substrate.voxel_anims,
-        &world.terrain_objects,
-        world.map.resolved_terrain.as_ref(),
-        &world.map.shared_cell_dummy,
-        target,
-    ) else {
-        return;
-    };
-    let mut origin = context.parent_position;
-    if context.parent_airburst && context.ext.airburst_target_as_source {
-        // Phobos uses `pTarget->GetCoords()` (virtual +0x48), not the target
-        // virtual +0x58 that supplies the child's flight target.
-        origin = target_get_coords(
-            &world.substrate.entities,
-            &world.substrate.voxel_anims,
-            &world.terrain_objects,
-            world.map.resolved_terrain.as_ref(),
-            &world.map.shared_cell_dummy,
-            target,
-        )
-        .unwrap_or(target_coords);
-        if context.ext.skip_height(context.globals) {
-            origin.z = context.parent_position.z;
+impl<'a> ChildContext<'a> {
+    /// `None` when the detonating bullet splits into nothing.
+    fn of(
+        projectiles: &ProjectileStore,
+        entities: &EntityStore,
+        interner: &mut StringInterner,
+        houses: &Houses,
+        rules: &'a RuleSet,
+        detonation: &ProjectileDetonation,
+    ) -> Option<Self> {
+        // The hook reads the still-live Bullet; a receiver-only packet has none.
+        let parent = projectiles.get(detonation.projectile_id)?;
+        let parent_payload = parent.payload();
+        let parent_type = interner.projectile_type(parent_payload.projectile_type()?, rules)?;
+        if !(parent_type.airburst || parent_type.splits(rules.phobos())) {
+            return None;
+        }
+        let weapon = rules.weapon(parent_type.airburst_weapon.as_deref()?)?;
+        let child_type_name = weapon.projectile.as_deref()?;
+        let child_type = rules.weapon_projectile(weapon)?;
+        let warhead_name = weapon.warhead.as_deref()?;
+        let warhead = rules.weapon_warhead(weapon)?;
+        let warhead_id = interner.intern(warhead_name);
+        let child_type_id = interner.intern(child_type_name);
+        let ext = &parent_type.phobos_airburst;
+        let globals = &rules.phobos_airburst;
+
+        // `pSource = pThis->Owner` as the synchronous AreaDamage left it, then
+        // the BulletExt FirerHouse; a missing or defeated house falls back to the
+        // neutral House.
+        let current = projectiles.current_detonation(*detonation);
+        let source_id = current.source_id;
+        let owner_house = entities
+            .get(source_id)
+            .map(|source| source.owner())
+            .or(parent.phobos_firer_house())
+            .filter(|house| !houses.get(house).is_some_and(|state| state.is_defeated()))
+            .or_else(|| neutral_house(interner, houses))?;
+        let mut damage = weapon.damage;
+        if ext.apply_firepower_mult(globals) {
+            damage = X::ftol_i32_low_masked(X::mul(
+                X::load_i32(damage),
+                X::load_f64(parent_payload.firepower_multiplier())
+                    .expect("captured firepower multiplier is finite"),
+            ));
+        }
+        Some(Self {
+            weapon,
+            weapon_id: interner.intern(&weapon.id),
+            warhead,
+            child_type,
+            child_type_id,
+            warhead_id,
+            damage,
+            source_id,
+            owner_house,
+            original_target: current.target,
+            parent_type,
+            parent_position: parent.position(),
+            parent_firepower: parent_payload.firepower_multiplier(),
+            ext,
+            globals,
+        })
+    }
+
+    /// `BulletClass::GetTargetCoords`: the live target's `GetCoords`, or the
+    /// Bullet's own coordinate once the target is gone. `AroundTarget.Get(Splits)`
+    /// chooses between that and the detonation position.
+    fn target_center(
+        &self,
+        substrate: &ObjectSubstrate,
+        terrain_objects: &TerrainObjectStore,
+        terrain: Option<&ResolvedTerrainGrid>,
+        shared_cell_dummy: &SharedCellDummy,
+    ) -> ProjectileCoord {
+        self.ext
+            .around_target()
+            .then(|| {
+                target_get_coords(
+                    &substrate.entities,
+                    &substrate.voxel_anims,
+                    terrain_objects,
+                    terrain,
+                    shared_cell_dummy,
+                    self.original_target,
+                )
+            })
+            .flatten()
+            .unwrap_or(self.parent_position)
+    }
+
+    /// The Technos around `center` a `Splits` bullet may retarget to; none
+    /// for an airburst.
+    fn splits_technos(
+        &self,
+        substrate: &ObjectSubstrate,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        rules: &RuleSet,
+        center: ProjectileCoord,
+    ) -> Vec<ProjectileTarget> {
+        let ext = self.ext;
+        if !ext.splits {
+            return Vec::new();
+        }
+        let use_weapon_targeting = ext.use_weapon_targeting(self.globals);
+        let cell_spread =
+            f64::from(ext.splits_targeting_distance) / f64::from(LEPTONS_PER_CELL_I32);
+        let mut technos = cell_spread_technos(
+            &substrate.occupancy,
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            session,
+            terrain,
+            rules,
+            center,
+            cell_spread,
+            ext.targeting_distance_cylindrical(self.globals),
+        );
+        technos.retain(|&techno_id| {
+            let Some((techno, core)) = substrate.entities.get_with_core(techno_id) else {
+                return false;
+            };
+            let status = core.status();
+            // `IsInPlayfield && IsOnMap && IsAlive && Health > 0 && !InLimbo
+            // && !IsSinking`: a sinking ship keeps Health 1 and IsAlive.
+            status.in_playfield()
+                && status.cell_marked()
+                && status.is_object_alive()
+                && core.is_alive()
+                && !status.in_limbo()
+                && !techno.sinking().is_active()
+                && (ext.retarget_self || techno_id != self.source_id)
+                && splits_projectile_check(
+                    &substrate.entities,
+                    interner,
+                    terrain,
+                    rules,
+                    self.parent_type.aa,
+                    self.child_type,
+                    techno_id,
+                    use_weapon_targeting,
+                )
+                && allowed_splits_target(
+                    &substrate.occupancy,
+                    &substrate.entities,
+                    interner,
+                    terrain_objects,
+                    alliances,
+                    houses,
+                    terrain,
+                    rules,
+                    self.source_id,
+                    self.owner_house,
+                    self.weapon,
+                    self.warhead,
+                    techno_id,
+                    use_weapon_targeting,
+                )
+        });
+        technos.into_iter().map(ProjectileTarget::Entity).collect()
+    }
+}
+
+/// The targets one detonation's children take.
+struct ChildTargets {
+    list: Vec<ProjectileTarget>,
+    /// How many children are rolled for.
+    children: usize,
+    /// With `Splits.AllowRepeatTargets` the list cycles from a drawn start;
+    /// without it each taken target leaves the list.
+    cycle: Option<usize>,
+}
+
+impl ChildTargets {
+    fn of(
+        rng: &mut SimRng,
+        terrain: Option<&ResolvedTerrainGrid>,
+        context: &ChildContext<'_>,
+        mut list: Vec<ProjectileTarget>,
+        center: ProjectileCoord,
+    ) -> Self {
+        let ext = context.ext;
+        let center = (
+            lepton_to_cell(center.x) as i16,
+            lepton_to_cell(center.y) as i16,
+        );
+        let allow_repeat = ext.allow_repeat_targets(context.globals);
+        let mut children = context.parent_type.cluster;
+        if !ext.splits {
+            // `CellRangeIterator<CellClass>` around the chosen coordinate.
+            let cells = airburst_cells(terrain, center, ext.airburst_spread);
+            if !ext.airburst_use_cluster(context.globals) {
+                children = cells.len() as i32;
+                list = cells;
+            } else if ext.airburst_random_clusters {
+                list = select_random_clusters(rng, &cells, children);
+            } else {
+                list = select_even_clusters(&cells, children);
+            }
+        } else {
+            // `Splits.TargetCellRange`: fill with cells when repeats are disabled,
+            // or when no Techno target exists at all.
+            let range = ext.splits_target_cell_range;
+            if range >= 0 && (!allow_repeat || list.is_empty()) {
+                while list.len() < children.max(0) as usize {
+                    let low = range.saturating_neg();
+                    let dx = rng.next_range_i32_inclusive(low, range);
+                    let dy = rng.next_range_i32_inclusive(low, range);
+                    let rx = center.0.wrapping_add(dx as i16) as u16;
+                    let ry = center.1.wrapping_add(dy as i16) as u16;
+                    list.push(ProjectileTarget::looked_up_cell(terrain, rx, ry));
+                }
+            }
+        }
+        // Phobos draws `RandomRanged(0, Count - 1)` once, even for an empty
+        // list (where the bounds become 0,-1); the index is unused then.
+        let cycle = allow_repeat.then(|| {
+            let start = rng.next_range_i32_inclusive(0, list.len() as i32 - 1);
+            if list.is_empty() { 0 } else { start as usize }
+        });
+        Self {
+            list,
+            children: children.max(0) as usize,
+            cycle,
         }
     }
-    let scatter_min = context.ext.airburst_weapon_source_scatter_min;
-    let scatter_max = context.ext.airburst_weapon_source_scatter_max;
-    if scatter_min > 0 || scatter_max > 0 {
-        let distance = world
-            .scenario_rng
-            .next_range_i32_inclusive(scatter_min, scatter_max);
-        let (x, y) = random_direction_coord(
-            cell_grid(
-                world.playfield_bounds(),
-                world.playfield_size_height(),
-                world.map.resolved_terrain.as_ref(),
-            ),
-            &mut world.scenario_rng,
-            origin.x,
-            origin.y,
-            distance,
-            RandomDirectionSnap::Preserve,
+
+    /// The target of child `index`, or `None` for a child that is not fired.
+    fn next(
+        &mut self,
+        rng: &mut SimRng,
+        context: &ChildContext<'_>,
+        index: usize,
+    ) -> Option<ProjectileTarget> {
+        let placed =
+            |target: ProjectileTarget| (target != ProjectileTarget::None).then_some(target);
+        if !context.ext.splits {
+            return self.list.get(index).copied().and_then(placed);
+        }
+        let original = placed(context.original_target);
+        if original.is_some() && context.ext.retarget_accuracy >= rng.random_double() {
+            return original;
+        }
+        if self.list.is_empty() {
+            // Keep rolling each remaining retarget die.
+            return None;
+        }
+        let mut taken = self.pick(rng);
+        if context.source_id != 0
+            && self.list[taken] == ProjectileTarget::Entity(context.source_id)
+            && rng.random_double() > context.ext.retarget_self_probability
+        {
+            self.advance();
+            taken = self.pick(rng);
+        }
+        let target = self.list[taken];
+        if self.cycle.is_some() {
+            self.advance();
+        } else {
+            self.list.remove(taken);
+        }
+        placed(target)
+    }
+
+    /// The cycle's place, or a drawn one.
+    fn pick(&self, rng: &mut SimRng) -> usize {
+        self.cycle
+            .unwrap_or_else(|| rng.next_range_i32_inclusive(0, self.list.len() as i32 - 1) as usize)
+    }
+
+    fn advance(&mut self) {
+        let len = self.list.len();
+        self.cycle = self.cycle.map(|index| (index + 1) % len);
+    }
+}
+
+/// One child ready to be admitted.
+struct Child {
+    bullet_id: u64,
+    bullet: FiredBullet,
+    origin: ProjectileCoord,
+    target_coords: ProjectileCoord,
+    velocity: ProjectileVelocity,
+}
+
+impl Child {
+    /// `BulletTypeExt::CreateBullet` + `BulletExt::SimulatedFiringUnlimbo`,
+    /// in Phobos order.
+    fn of(
+        substrate: &mut ObjectSubstrate,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        rng: &mut SimRng,
+        native_unique_ids: &mut Option<NativeUniqueIdCursor>,
+        map: &WorldMap,
+        grid: CellGrid,
+        rules: &RuleSet,
+        context: &ChildContext<'_>,
+        target: ProjectileTarget,
+        target_dir: u16,
+        radial_fire_counter: &mut i32,
+    ) -> Option<Self> {
+        let ext = context.ext;
+        let terrain = map.resolved_terrain.as_ref();
+        let target_coords = target_coord(
+            &substrate.entities,
+            &substrate.voxel_anims,
+            terrain_objects,
+            terrain,
+            &map.shared_cell_dummy,
+            target,
+        )?;
+        let mut origin = context.parent_position;
+        if context.parent_type.airburst && ext.airburst_target_as_source {
+            // Phobos uses `pTarget->GetCoords()` (virtual +0x48), not the target
+            // virtual +0x58 that supplies the child's flight target.
+            origin = target_get_coords(
+                &substrate.entities,
+                &substrate.voxel_anims,
+                terrain_objects,
+                terrain,
+                &map.shared_cell_dummy,
+                target,
+            )
+            .unwrap_or(target_coords);
+            if ext.skip_height(context.globals) {
+                origin.z = context.parent_position.z;
+            }
+        }
+        let scatter_min = ext.airburst_weapon_source_scatter_min;
+        let scatter_max = ext.airburst_weapon_source_scatter_max;
+        if scatter_min > 0 || scatter_max > 0 {
+            let distance = rng.next_range_i32_inclusive(scatter_min, scatter_max);
+            (origin.x, origin.y) = random_direction_coord(
+                grid,
+                rng,
+                origin.x,
+                origin.y,
+                distance,
+                RandomDirectionSnap::Preserve,
+            );
+        }
+
+        let mut velocity = simulated_velocity(
+            rng,
+            rules,
+            context.child_type,
+            context.weapon,
+            origin,
+            target_coords,
+            ext.head_to_target(context.globals),
         );
-        origin.x = x;
-        origin.y = y;
-    }
+        let radial_segments = ext.airburst_weapon_radial_fire_segments;
+        if radial_segments > 0 {
+            velocity =
+                radial_fire_warp(velocity, radial_segments, *radial_fire_counter, target_dir);
+            *radial_fire_counter = (*radial_fire_counter + 1) % radial_segments;
+        }
 
-    let mut velocity = simulated_velocity(
-        &mut world.scenario_rng,
-        rules,
-        context.child_type,
-        context.weapon,
-        origin,
-        target_coords,
-        context.ext.head_to_target(context.globals),
-    );
-    let radial_segments = context.ext.airburst_weapon_radial_fire_segments;
-    if radial_segments > 0 {
-        velocity = radial_fire_warp(velocity, radial_segments, *radial_fire_counter, target_dir);
-        *radial_fire_counter = (*radial_fire_counter + 1) % radial_segments;
+        let native_unique_id = next_native_runtime_id(native_unique_ids);
+        let bullet_id = substrate.allocate_stable_id();
+        let payload = ProjectilePayload::new(
+            context.damage,
+            context.warhead_id,
+            Some(context.child_type_id),
+            context.weapon.bright,
+        )
+        .with_installed_weapon(Some(context.weapon_id))
+        .with_firepower_multiplier(context.parent_firepower)
+        // `SimulatedFiringUnlimbo` also copies `ProjectileRange` into Bullet
+        // Range; keep it for a `Ranged` child instead of leaving INT_MAX.
+        .with_ares_range(
+            context
+                .child_type
+                .ranged
+                .then_some(context.weapon.ares_projectile_range),
+        );
+        // Phobos hands the vector to `BulletClass::MoveTo`, the virtual at
+        // `0x00468670` (vtable `0x007E48D4`) that VERA ports as Fire: its
+        // ROT renormalisation and Inviso placement apply as for any shot.
+        let bullet = FiredBullet::launched(
+            &substrate.entities,
+            interner,
+            terrain_objects,
+            terrain,
+            &map.shared_cell_dummy,
+            rules,
+            native_unique_id,
+            context.source_id,
+            target,
+            payload,
+            context.weapon.speed,
+            origin,
+            velocity,
+        )?;
+        Some(Self {
+            bullet_id,
+            bullet,
+            origin,
+            target_coords,
+            velocity,
+        })
     }
-
-    let native_unique_id = next_native_runtime_id(&mut world.native_unique_ids);
-    let bullet_id = world.substrate.allocate_stable_id();
-    let payload = ProjectilePayload::new(
-        context.damage,
-        context.warhead_id,
-        Some(context.child_type_id),
-        context.weapon.bright,
-    )
-    .with_installed_weapon(Some(context.weapon_id))
-    .with_firepower_multiplier(context.parent_firepower)
-    // `SimulatedFiringUnlimbo` also copies `ProjectileRange` into Bullet
-    // Range; keep it for a `Ranged` child instead of leaving INT_MAX.
-    .with_ares_range(
-        context
-            .child_type
-            .ranged
-            .then_some(context.weapon.ares_projectile_range),
-    );
-    // Phobos hands the vector to `BulletClass::MoveTo`, the virtual at
-    // `0x00468670` (vtable `0x007E48D4`) that VERA ports as Fire: its
-    // ROT renormalisation and Inviso placement apply as for any shot.
-    let Some(bullet) = FiredBullet::launched(
-        &world.substrate.entities,
-        &world.interner,
-        &world.terrain_objects,
-        world.map.resolved_terrain.as_ref(),
-        &world.map.shared_cell_dummy,
-        rules,
-        native_unique_id,
-        context.source_id,
-        target,
-        payload,
-        context.weapon.speed,
-        origin,
-        velocity,
-    ) else {
-        return;
-    };
-    admit_fired_bullet(world, rules, context.weapon, bullet_id, bullet);
-    // `SimulatedFiringUnlimbo` sets `BulletExt::FirerHouse = pHouse` for
-    // every child, so a later split keeps the house after the source dies.
-    world
-        .projectiles
-        .set_phobos_firer_house(bullet_id, Some(context.owner_house));
-    // A `FirersPalette` child inherits the fire house for its palette even
-    // when the original Techno is already gone.
-    if context.child_type.firers_palette {
-        world
-            .projectiles
-            .set_firer_house(bullet_id, Some(context.owner_house));
-    }
-    admit_firing_effects(
-        world.object_placement_scope_depth(),
-        &mut world.substrate,
-        &mut world.interner,
-        &mut world.terrain_objects,
-        &world.ore_growth_config,
-        &mut world.ore_growth_state,
-        &world.session,
-        &mut world.scenario_rng,
-        &mut world.main_rng,
-        &mut world.native_unique_ids,
-        &mut world.lifecycle_outputs,
-        &mut world.lifecycle_test_events,
-        &world.receiver_fixture,
-        &mut world.sound_events,
-        &mut world.projectiles,
-        &world.effect_anims,
-        &mut world.map.resolved_terrain,
-        &world.map.shared_cell_dummy,
-        &mut world.map.overlay_grid,
-        &mut world.map.smudge_grid,
-        &mut world.dirty_cells,
-        &mut world.alpha_shapes,
-        rules,
-        context,
-        origin,
-        target,
-        target_coords,
-        velocity,
-    );
 }
 
 /// `BulletExt::SimulatedFiringUnlimbo`'s velocity: Phobos' Arcing solver, a

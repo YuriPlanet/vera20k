@@ -50,6 +50,10 @@ pub struct PlanningInputState {
     /// AC4CB0 set by the right press 0x0063AAC0, holding the hover AC4CCC
     /// that 0x00638E60 then stops updating, until the release 0x0063AB00.
     right_hover: Option<Option<u64>>,
+    /// Node under the cursor when the left button was pressed while in Planning
+    /// Mode: `None` when no press was recorded, `Some(None)` when the press
+    /// landed off any node, `Some(Some(id))` when it latched node `id`.
+    pressed_node: Option<Option<u64>>,
     /// The hover node last found with the world home, which a draw beside
     /// a lent tick reads (docs/en/sim-thread.md): the hover asks the selection,
     /// which reads the live objects. A `RefCell`: the draw asks through
@@ -113,9 +117,10 @@ impl PlanningInputState {
         } else {
             sim.and_then(plan_commit_command)
         };
-        // Planning__EndMode clears AC4CCC and AC4BF0 (0x00637A52..0x00637A5E).
+        // Leaving Planning Mode clears retained highlight, right hover, and press latch.
         if !active {
             self.highlighted_node = None;
+            self.pressed_node = None;
             if let Some(held) = self.right_hover.as_mut() {
                 *held = None;
             }
@@ -134,6 +139,14 @@ impl PlanningInputState {
             sounds.push(GameSoundEvent::UiSound { sound_id });
         }
         commit
+    }
+
+    fn note_left_press(&mut self, node: Option<u64>) {
+        self.pressed_node = Some(node);
+    }
+
+    fn take_pressed_node(&mut self) -> Option<Option<u64>> {
+        self.pressed_node.take()
     }
 
     fn admit_refusal(&mut self) -> bool {
@@ -428,20 +441,15 @@ pub fn append_output(
     }
 }
 
-/// The input tail of PlanMgr_Process_Frame 0x00637270, once per logic
-/// frame: a selection drops the retained highlight (0x0063727B..0x0063728F);
-/// a queued AC4C90 message deselects everything through
-/// Tactical::Unselect_All 0x006DA740 (0x00637463) and posts under the latch
-/// (0x0063746C..0x0063751F); then AC4C08 resets (0x0063753F).
-/// Residual: Tactical::Unselect_All skips the beacon ClearSelection that
-/// VERA's shared unselect owner (0x0048DC90) also runs. Trigger: a selected
-/// beacon when a planned terminal order or fifteenth node executes. Effect:
-/// the beacon is deselected too. Frequency: rare.
+/// Per-logic-frame planning pass: clears the retained highlight once a
+/// selection exists, unselects units (without clearing selected tactical
+/// beacons) when an append message queued a forced unselect, and resets the
+/// per-frame refusal latch.
 pub fn frame_pass(ctx: &mut SelectionCtx<'_>, strings: &Strings, sounds: &mut UiSounds) {
     let empty =
         selected_planning_actors(ctx.input, ctx.bus.sim_runtime, ctx.bus.rules()).is_empty();
     if let Some(message) = ctx.input.planning_mut().begin_frame_pass(empty) {
-        crate::app::input::dispatch::unselect_all(ctx, sounds);
+        crate::app::input::dispatch::unselect_all_keeping_beacons(ctx, sounds);
         refuse_bus(
             ctx.input.planning_mut(),
             &mut ctx.bus,
@@ -865,30 +873,57 @@ fn cursor_native_screen(input: &MatchInputState) -> [i32; 2] {
 }
 
 fn input_native_screen(input: &crate::app::input::state::MatchInputState) -> [i32; 2] {
-    // Match the overlay's rounded camera, using the shared inverse view
+    // Match the overlay's rounded camera and zoomed-in integer target-pixel
+    // subpixel offset (`world_block_corner`), using the shared inverse view
     // transform before quantizing its native hit point. The camera is the
     // world point at the frame's corner, so the cursor's frame pixel needs
     // no battlefield origin.
+    let scale = input.cursor_frame_scale();
+    let zoom = input.zoom_level();
+    let camera = [input.camera_x(), input.camera_y()];
+    let rounded = [camera[0].round() + 0.0, camera[1].round() + 0.0];
+    let [sub_x, sub_y] =
+        crate::render::batch::camera_subpixel_offset(camera, rounded, zoom * scale);
     let point = crate::app::match_runtime::sim_tick::screen_point_to_world_with_camera(
-        (input.cursor_x(), input.cursor_y()),
-        (input.camera_x().round(), input.camera_y().round()),
-        input.zoom_level(),
+        (
+            input.cursor_x() - sub_x / scale,
+            input.cursor_y() - sub_y / scale,
+        ),
+        (rounded[0], rounded[1]),
+        zoom,
     );
     [point.0.floor() as i32, point.1.floor() as i32]
 }
 
-/// PlanMgr 0x0063A8E0 on the left release: connect at an admitted hover
-/// node, or swallow a release over a node the selection may not connect to.
-/// Planning__ConnectSelectionToNode 0x0063AD50 retains the node as AC4BF0
-/// when nothing is selected (0x0063AD79 -> 0x0063B02F) and shows DeleteHelp
-/// once (0x0063B034); otherwise LoopHelp follows any collected actor
-/// (0x0063AFD9..0x0063B008).
-/// Residual: the press-held AC4C38 is not kept, so this connects the hover
-/// node of the release, and a left release during a held right press uses
-/// the live hover, not the AC4CCC 0x0063AAC0 froze. Trigger: a press and
-/// release over different nodes, or a left click while the right button is
-/// held. Effect: the connect or highlight lands on the release's node.
-/// Frequency: rare.
+/// Latch the planning node under the cursor on a tactical left-button press so
+/// the matching release only connects or highlights if it ends on that same node.
+pub fn note_left_press(input: &mut MatchInputState, node: Option<u64>) {
+    input.planning_mut().note_left_press(node);
+}
+
+/// Resolve the target planning node on left-button release against any latched
+/// press node: returns `Ok(node)` to connect/highlight, `Err(true)` when a
+/// press-or-release node mismatch swallows the release without connecting, and
+/// `Err(false)` when neither press nor release touched a connectable node.
+fn resolve_release_node(pressed: Option<Option<u64>>, hit: Option<u64>) -> Result<u64, bool> {
+    match pressed {
+        Some(latched) => {
+            if let Some(node) = latched
+                && hit == Some(node)
+            {
+                Ok(node)
+            } else {
+                Err(latched.is_some() || hit.is_some())
+            }
+        }
+        None => hit.ok_or(false),
+    }
+}
+
+/// Handle a left-button release in Planning Mode: connect or highlight when the
+/// release lands on the same hover node latched at press (honoring any frozen
+/// right-press hover), swallow mismatched node presses/releases without
+/// connecting the wrong node, or swallow a release over an invalid node.
 #[allow(
     clippy::too_many_arguments,
     reason = "disjoint narrow borrows for planning connect"
@@ -905,7 +940,8 @@ pub fn connect_at_cursor(
 ) -> bool {
     let rules = bus.rules();
     let selected = selected_planning_actors(input, bus.sim_runtime, rules);
-    let Some(node) = live_hover_node(
+    let pressed = input.planning_mut().take_pressed_node();
+    let hit = hover_node(
         platform,
         renderer,
         screen,
@@ -914,20 +950,25 @@ pub fn connect_at_cursor(
         sidebar_layout_spec,
         rules,
         settings,
-    ) else {
-        return hover_native_screen(
-            platform,
-            renderer,
-            screen,
-            input,
-            sidebar_layout_spec,
-            settings,
-        )
-        .is_some_and(|point| {
-            bus.sim_runtime
-                .runtime()
-                .is_some_and(|rt| rt.simulation.planning_release_refused(&selected, point))
-        });
+    );
+    let node = match resolve_release_node(pressed, hit) {
+        Ok(node) => node,
+        Err(swallowed) => {
+            return swallowed
+                || hover_native_screen(
+                    platform,
+                    renderer,
+                    screen,
+                    input,
+                    sidebar_layout_spec,
+                    settings,
+                )
+                .is_some_and(|point| {
+                    bus.sim_runtime
+                        .runtime()
+                        .is_some_and(|rt| rt.simulation.planning_release_refused(&selected, point))
+                });
+        }
     };
     if selected.is_empty() {
         let message = input.planning_mut().retain_clicked_node(node);
@@ -1049,7 +1090,7 @@ mod tests {
 
     #[test]
     fn zoomed_planning_node_hit_connect_and_delete_use_drawn_logical_pixels() {
-        for zoom in [0.75, 1.0, 1.25, 2.0] {
+        for zoom in [0.75, 1.0, 1.03, 1.25, 2.0, 3.03] {
             let (mut sim, local) = populated_sim();
             let record = sim
                 .encode_planning_order_record(
@@ -1070,10 +1111,14 @@ mod tests {
             input.set_camera_position(x - 100.25, y - 80.75);
             input.set_zoom_level(zoom);
             // Forward projection mirrors the render viewport, including its
-            // rounded camera.
+            // rounded camera and zoomed-in subpixel offset.
+            let camera = [input.camera_x(), input.camera_y()];
+            let rounded = [camera[0].round() + 0.0, camera[1].round() + 0.0];
+            let [sub_x, sub_y] =
+                crate::render::batch::camera_subpixel_offset(camera, rounded, zoom);
             input.set_cursor_position(
-                (x as i32 - input.camera_x().round() as i32) as f32 * zoom,
-                (y as i32 - input.camera_y().round() as i32) as f32 * zoom,
+                (x as i32 - rounded[0] as i32) as f32 * zoom + sub_x,
+                (y as i32 - rounded[1] as i32) as f32 * zoom + sub_y,
             );
             let point = input_native_screen(&input);
             let node = sim.planning_hover_node(local, &[], point);
@@ -1568,6 +1613,111 @@ mod tests {
         assert!(input.admit_refusal());
         input.restore_active(true);
         assert!(input.admit_refusal());
+    }
+
+    #[test]
+    fn left_press_latch_requires_release_on_same_planning_node() {
+        let mut planning = PlanningInputState::default();
+        planning.note_left_press(Some(11));
+        assert_eq!(resolve_release_node(planning.take_pressed_node(), Some(11)), Ok(11));
+
+        // Pressing node 11 and releasing over node 22 or ground swallows without connecting.
+        planning.note_left_press(Some(11));
+        assert_eq!(
+            resolve_release_node(planning.take_pressed_node(), Some(22)),
+            Err(true)
+        );
+        planning.note_left_press(Some(11));
+        assert_eq!(
+            resolve_release_node(planning.take_pressed_node(), None),
+            Err(true)
+        );
+
+        // Pressing empty ground and releasing over node 22 also swallows without connecting.
+        planning.note_left_press(None);
+        assert_eq!(
+            resolve_release_node(planning.take_pressed_node(), Some(22)),
+            Err(true)
+        );
+        planning.note_left_press(None);
+        assert_eq!(
+            resolve_release_node(planning.take_pressed_node(), None),
+            Err(false)
+        );
+    }
+
+    #[test]
+    fn planning_frame_pass_unselects_units_without_clearing_selected_beacon() {
+        use crate::app::input::commands::CommandBus;
+        use crate::app::input::dispatch::SelectionCtx;
+        use crate::app::input::messages::MessageEnv;
+        use crate::app::presentation::sidebar_surface::MessageLaneView;
+        use crate::app::shell_rules::{RulesSource, ShellRules};
+        use crate::sim::house_state::HouseState;
+        use crate::sim::runtime::SimRuntime;
+        use crate::sim::world::Simulation;
+
+        let mut sim = Simulation::with_seed(29);
+        let owner = sim.intern("Americans");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(owner, 0, None, true, 1000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        let mut sim_host = SimHost::without_drivers_for_test();
+        sim_host.install(Some(SimRuntime::from_simulation(sim)));
+
+        let mut input = MatchInputState::new(Default::default());
+        input.replace_selection_order(vec![42], true);
+        input.planning_mut().restore_active(true);
+        input.planning_mut().frame_pass_message =
+            Some(PlanningAppendMessage::PostTerminatingCommand);
+
+        let mut beacons = crate::app::match_runtime::beacons::BeaconManager::default();
+        let slot = beacons.store(0, [5 * 256, 5 * 256, 0], None).unwrap();
+        beacons.set_selected(0, slot);
+        assert_eq!(beacons.selected_of(0), Some(slot));
+
+        let mut messages = Default::default();
+        let mut match_audio = MatchAudioState::default();
+        let mut sounds = UiSounds::default();
+        let mut ctx = SelectionCtx {
+            input: &mut input,
+            bus: CommandBus {
+                sim_runtime: &mut sim_host,
+                match_diagnostics: &Default::default(),
+                live_network: None,
+                messages: &mut messages,
+                message_env: MessageEnv {
+                    bit_font: &crate::render::bit_font::tests::make_test_font(&[], 4),
+                    rules_source: RulesSource::MatchThenShell,
+                    shell_rules: &ShellRules::new(None),
+                    house_colors: &Default::default(),
+                    now_ms: 0,
+                    replay_playback: false,
+                    lane: MessageLaneView {
+                        x: 0,
+                        y: 0,
+                        width: 640,
+                        typing: false,
+                    },
+                    detailed_eva_text: false,
+                    campaign_faction_colors: false,
+                },
+            },
+            match_audio: &mut match_audio,
+            beacons: &mut beacons,
+            show_flash_on_selecting: false,
+        };
+        frame_pass(&mut ctx, &Strings::new(None), &mut sounds);
+        assert!(
+            ctx.input.selection_order().is_empty(),
+            "planning frame pass must unselect units"
+        );
+        assert_eq!(
+            ctx.beacons.selected_of(0),
+            Some(slot),
+            "planning frame pass must keep selected tactical beacons intact"
+        );
     }
 }
 

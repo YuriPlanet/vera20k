@@ -3189,18 +3189,18 @@ fn popup_action(
                     rt.dialogs,
                     rt.strings,
                     match_id,
-                    password.replace(' ', "_"),
+                    super::live_service::requests::normalize_room_password(&password),
                 );
                 return;
             }
             match channel {
-                // Spaces become '_' (0x00789AB6).
+                // Spaces become '_' across create, join, and watch.
                 Some(channel) => join_channel(
                     owners,
                     rt,
                     effects,
                     channel,
-                    &password.replace(' ', "_"),
+                    &super::live_service::requests::normalize_room_password(&password),
                     true,
                     false,
                 ),

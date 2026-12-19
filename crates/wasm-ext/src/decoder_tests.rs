@@ -80,5 +80,80 @@ fn an_oversized_decoder_log_is_rejected() {
     let noisy = XOR.replace("(i32.const 16) (i32.const 6)", "(i32.const 16) (i32.const 4097)");
     let mut decoder = load(&noisy, &[1]).unwrap();
     assert!(decoder.open(b"hdr").unwrap_err().contains("log line"));
+    assert!(decoder.is_faulted());
     assert!(decoder.take_log().is_empty());
+}
+
+#[test]
+fn normal_error_return_does_not_mark_decoder_faulted() {
+    let mut decoder = load(XOR, &[1]).unwrap();
+    let mut plain = vec![0u8; 40_000];
+    assert!(decoder.decrypt_block(1, 0, &vec![0u8; 40_000], &mut plain).is_err());
+    assert!(!decoder.is_faulted());
+}
+
+#[test]
+fn oversized_table_declarations_are_rejected_at_load() {
+    let small_table = XOR.replace("(memory (export \"memory\") 2)", "(memory (export \"memory\") 2) (table 64 funcref)");
+    assert!(load(&small_table, &[1]).is_ok());
+
+    let huge_initial = XOR.replace(
+        "(memory (export \"memory\") 2)",
+        "(memory (export \"memory\") 2) (table 100000 funcref)",
+    );
+    assert!(matches!(load(&huge_initial, &[1]), Err(LoadError::Invalid(why)) if why.contains("table")));
+
+    let huge_maximum = XOR.replace(
+        "(memory (export \"memory\") 2)",
+        "(memory (export \"memory\") 2) (table 1 100000 funcref)",
+    );
+    assert!(matches!(load(&huge_maximum, &[1]), Err(LoadError::Invalid(why)) if why.contains("table")));
+}
+
+#[cfg(all(
+    not(any(
+        target_os = "wasi",
+        target_os = "horizon",
+        all(target_arch = "wasm32", target_os = "unknown")
+    )),
+    target_has_atomic = "64"
+))]
+#[test]
+fn a_slow_decoder_is_interrupted_by_its_wall_clock_deadline() {
+    // Give the block a large operation budget (~890M ops) and spin on an
+    // expensive integer remainder loop under a tight 50ms deadline so the
+    // epoch interrupt deterministically beats the operation budget.
+    let slow = r#"(module
+  (memory (export "memory") 80)
+  (data (i32.const 8) "\61\00\00\00\00\00\00\00")
+  (func (export "buffer") (param $len i32) (result i32)
+    (if (result i32) (i32.le_u (local.get $len) (i32.const 4500000))
+      (then (i32.const 1024)) (else (i32.const 0))))
+  (func (export "open") (param i32 i32) (result i32) (i32.const 1))
+  (func (export "decrypt_block") (param i32 i64 i32 i32 i32) (result i32)
+    (local $x i64)
+    (local.set $x (i64.const 123456789))
+    (loop $forever
+      (local.set $x
+        (i64.add (i64.rem_u (local.get $x) (i64.load (i32.const 8))) (i64.const 123456789)))
+      (i64.store (i32.const 0) (local.get $x))
+      (br $forever))
+    (i32.const 0))
+  (func (export "close") (param i32)))"#;
+    let mut decoder = load(slow, &[1]).unwrap();
+    decoder.set_deadline(std::time::Duration::from_millis(50));
+    let started = std::time::Instant::now();
+    let sealed = vec![0u8; 2 << 20];
+    let mut plain = vec![0u8; 2 << 20];
+    let err = decoder.decrypt_block(1, 0, &sealed, &mut plain).unwrap_err();
+    let elapsed = started.elapsed();
+    assert!(
+        err.contains("time limit"),
+        "expected wall-clock deadline fault, got: {err}"
+    );
+    assert!(decoder.is_faulted());
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "deadline failed to stop slow decoder promptly: elapsed={elapsed:?}"
+    );
 }

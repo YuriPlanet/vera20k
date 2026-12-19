@@ -28,6 +28,7 @@ use crate::sim::combat::{TargetKind, combat_weapon};
 use crate::sim::command::Command;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_state::ModuleSource;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;

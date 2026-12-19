@@ -73,6 +73,7 @@ fn ares_a_sparky_hit_sets_a_flammable_tree_alight_until_its_fire_anim_ends() {
                 distance_leptons: 0,
                 warhead_ref,
                 near_center_ic_isolation_eligible: false,
+                ignore_defenses: false,
             })
         };
         sim.commit_noncombat_aoe_receivers(

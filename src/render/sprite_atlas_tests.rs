@@ -8,7 +8,7 @@ use crate::util::save_codec;
 /// check asks it of the anims whose look changed.
 fn atlas_covers_anim_remaps(
     atlas: Option<&SpriteAtlas>,
-    sim: &crate::sim::world::Simulation,
+    sim: &crate::sim_runtime::world::Simulation,
     colors: &HouseColorMap,
 ) -> bool {
     let anims: Vec<_> = sim.anims().map(|(_, anim)| anim).collect();
@@ -66,7 +66,7 @@ fn one_object_world(
     crate::sim::intern::StringInterner,
 ) {
     let mut entity =
-        crate::sim::game_entity::GameEntity::test_default(1, type_id, "Americans", 5, 5);
+        crate::sim::game_entity_state::GameEntity::test_default(1, type_id, "Americans", 5, 5);
     entity.set_category_for_test(category);
     entity.set_is_voxel_for_test(false);
     let mut store = crate::sim::entity_store::EntityStore::new();
@@ -370,7 +370,7 @@ fn registered_underscore_building_requests_make_frames_from_buildup_asset() {
     let colors = HouseColorMap::from([("Americans".to_string(), HouseColorIndex(2))]);
     let (mut world, _) = one_object_world("GAGATE_A", EntityCategory::Structure);
     let mut vehicle =
-        crate::sim::game_entity::GameEntity::test_default(2, "YAMOBILE", "Americans", 6, 5);
+        crate::sim::game_entity_state::GameEntity::test_default(2, "YAMOBILE", "Americans", 6, 5);
     vehicle.set_category_for_test(EntityCategory::Unit);
     vehicle.set_is_voxel_for_test(false);
     world.insert(vehicle);
@@ -1312,7 +1312,7 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
         // building or extra-building request remains in the world.
         use crate::sim::anim_class::AnimRemap;
         use crate::sim::components::AnimClassSpawnDescriptor;
-        use crate::sim::world::Simulation;
+        use crate::sim_runtime::world::Simulation;
         use crate::util::fixed_math::SimFixed;
         let mut sim = Simulation::new();
         let house = sim.intern("Americans");
@@ -1662,8 +1662,9 @@ fn a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution() {
 fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
     use crate::rules::art_data::ArtRegistry;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
+    use crate::sim::anim_class::{AnimRuntime, AnimWorldCoord};
     use crate::sim::timer::CdTimer;
+    use crate::sim_runtime::anim_class::AnimObject;
 
     let mut interner = crate::sim::intern::test_interner();
     let wreck = interner.intern("WRECK");

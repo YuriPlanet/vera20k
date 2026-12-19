@@ -1536,7 +1536,7 @@ mod tests {
             trackbars: Vec::new(),
             checks: [false; 5],
             session_checks: [false; 5],
-            room_checks: [false; 11],
+            room_checks: [false; 10],
             row_icons: std::array::from_fn(|row| {
                 (row == 0).then_some(SetupRowIcon {
                     country: None,

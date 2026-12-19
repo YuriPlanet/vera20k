@@ -112,7 +112,8 @@ impl EntityDamageEvent {
     }
 }
 
-/// One captured terrain object receiver in a fixed area-damage transaction.
+/// One terrain object receiver: captured in a fixed area-damage transaction,
+/// or called directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerrainDamageEvent {
     pub stable_id: u64,
@@ -124,5 +125,9 @@ pub struct TerrainDamageEvent {
     /// True when the parent AoE used native binary32 CellSpread <= 0.5.
     /// Terrain cannot arm IC isolation, but an armed transaction skips it.
     pub near_center_ic_isolation_eligible: bool,
+    /// The receiver call's `ignore_defenses` argument. Native bridge fallout
+    /// forces Object damage, while Terrain's Wood/Immune gate still applies;
+    /// an area record never sets it.
+    pub ignore_defenses: bool,
     pub damage_writeback: Option<DamageWriteback>,
 }

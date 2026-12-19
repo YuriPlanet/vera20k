@@ -28,6 +28,7 @@ use crate::sim::movement::DriveLocomotionRuntime;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::track_host::TrackWorldEvent;
 use crate::sim::movement::track_process::{TrackFamily, TrackInvocation};
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::Simulation;
 

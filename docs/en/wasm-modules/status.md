@@ -667,7 +667,7 @@ modules, external modders, freeze), and the later items (peer calls,
 - `Launch` and `ProjectileFrame`, projectile references and properties (7.4),
   per-projectile module data and paths: `src/sim/ext_state/projectiles.rs`;
   `ProjectileStore::reaches_candidate_step`, `ModuleMotion` in
-  `src/sim/projectile.rs`; asked from `combat::projectile_delivery::admit_bullet`
+  `src/sim/projectile.rs`; asked from `combat::projectile_delivery::admit_fired_bullet`
   and `Simulation::visit_logic_bullet`. Tests `ext_modules_flight_tests.rs`.
 - `FatalDamage` decision form, the death plan: `src/sim/combat/death_plan.rs`,
   read at the entry of `world_receiver::handle_death`; tests
@@ -987,17 +987,12 @@ each other while people watch.
 - Tests in `crates/wasm-ext/src/client_tests.rs`, `src/sim/ext_modules/client_reads_tests.rs`,
   and `src/app/ui_modules/mod.rs`.
 
-## Done (Allow Automation UI & Player Co-pilot slot, RFC 0.6.7)
+## Done (AutomationAllowed & Player Co-pilot slot, RFC 0.6.7)
 
-- `AutomationAllowed` UI & profile wiring: `[VERA] AutomationAllowed=` in
+- `AutomationAllowed` backend & INI wiring: `[VERA] AutomationAllowed=` in
   `src/app/persistence/options_profile.rs`, `src/rules/process_owner.rs`,
-  `src/app/process_assets.rs`, `src/util/play_profiles.rs`,
-  `src/app/persistence/play_profiles.rs`, Skirmish Game Options
-  (`src/ui/skirmish_shell/game_options.rs`, `src/app/shell_skirmish.rs`),
-  Multiplayer Room Game Options (`src/ui/multiplayer_setup.rs`,
-  `src/app/shell_network_setup/{actions,teams,view}.rs`), and Options → Extensions
-  (`src/ui/main_menu_dialogs/options{,.rs,/shell.rs,/shell/launcher_pages.rs}`,
-  `src/app/persistence/launcher_apply.rs`). Unhosted `-SPAWN` launches keep
+  `src/app/process_assets.rs`, and `HostRules::automation_allowed` room wiring
+  (`src/app/shell_network_setup/teams.rs`). Unhosted `-SPAWN` launches keep
   `automation_allowed = false` (`src/app/spawn_launch.rs`).
 - Player-installed co-pilot client slot (`Source::Player = 2`):
   `crates/wasm-ext/abi/src/{lib,client}.rs` (`Limits::PLAYER`, `Source::Player`),
@@ -1005,11 +1000,16 @@ each other while people watch.
   `src/skirmish_launch/bot_files.rs` (`list_wasm_files_in_dir`, `read_wasm_in_dir`),
   `src/sim/ext_state/vars.rs` (`lookup_opt`/`find_opt`),
   `src/sim/ext_modules/{rules,client_reads}.rs`,
-  `src/app/ui_modules/{mod,tree,local,status}.rs`, Options → Extensions Co-pilot selector,
-  `src/app/frontend/desktop_options{,.rs,/controls.rs}`, and all 13 `src/i18n/vera20k.*.ini` files.
+  `src/app/ui_modules/{mod,tree,local,status}.rs`, and `[VERA] Copilot=` persistence.
+- UI controls (`Co-pilot` dropdowns and `Allow Automation` checkboxes) are currently
+  hidden across Skirmish, Options, in-game Pause Menu, Play Profiles, Multiplayer Room
+  Game Options, and Desktop Launcher Game Settings while the backend runtime and
+  `VERA.INI` settings remain active.
 - Tests in `src/skirmish_launch/bot_files.rs`, `src/app/persistence/options_profile.rs`,
   `src/app/shell_network_setup/teams.rs`, `src/ui/main_menu_dialogs/options/shell.rs`,
-  `src/app/spawn_probe.rs`, and `src/app/ui_modules/mod.rs`.
+  `src/app/frontend/desktop_options/tests.rs`, `src/ui/skirmish_shell/page.rs`,
+  `src/ui/multiplayer_setup/tests.rs`, `src/app/spawn_probe.rs`, and
+  `src/app/ui_modules/mod.rs`.
 
 ## Residuals
 

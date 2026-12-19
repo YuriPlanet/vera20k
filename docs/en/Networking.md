@@ -1138,10 +1138,12 @@ stock body omits the speed, so neither value acquires a second wire owner.
 
 A network room plays its host's rules (`skirmish_launch::HostRules`): the host's
 Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
-[Building Production Queue](phobos-building-queue.md) and
-[Fix Original Gameplay Bugs](original-bug-fixes.md). They open as the
-host's skirmish Game Options and Options page have them, and the host can change them in
-the room's Game Options. The **VERA20K Pathfinding** checkbox applies to the whole room.
+[Building Production Queue](phobos-building-queue.md),
+[Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance,
+Allow Automation, and `[VERA] WasmBudget=` (read from `VERA.INI`). The room switches
+open as the host's skirmish Game Options and Options page have them (except Allow
+Automation, which opens off in every hosted room so a host opts in per room), and the
+host can change them in the room's Game Options. The **VERA20K Pathfinding** checkbox applies to the whole room.
 Each room starts on VERA20K, independent of the last skirmish.
 These choices travel with the host's options, online as
 `launch.options.host_rules` ([lobby protocol](lobby-protocol.md)) and on LAN as
@@ -1222,8 +1224,12 @@ refused at the build check.
 Unit Rebalance came after that, as `host_rules.unit_rebalance` (`true`, left out while off).
 It merges optional unit balance tweaks onto unmodified retail unit/weapon sections in the
 scenario root (leaving custom mod and map overrides intact), so the network rules digest
-covers it. On refusal from an older lobby, the host drops `unit_rebalance` first and then
-`fix_original_bugs`, so a lobby that supports Retail can keep the selected pathfinder.
+covers it. Allow Automation (`host_rules.automation_allowed`, `true`, left out while off)
+opens off in every hosted room and enters the rules digest when enabled. Both Unit Rebalance
+and Allow Automation make online custom rooms unranked and ineligible for survival scores.
+On refusal from an older lobby, the host drops `automation_allowed` first, then
+`unit_rebalance`, and then `fix_original_bugs`, so a lobby that supports Retail can keep the
+selected pathfinder.
 
 Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
 `[General] AStarCorridor=no` to the scenario root and includes the override in the

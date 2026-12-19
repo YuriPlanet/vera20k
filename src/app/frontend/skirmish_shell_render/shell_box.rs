@@ -16,10 +16,10 @@ use super::{
     SHELL_DROPDOWN_DEPTH, SHELL_DROPDOWN_TEXT_DEPTH, SHELL_MODAL_PANEL_RGB,
 };
 use crate::app::frontend::shell_art::ShellArt;
-use crate::app::types::ImeState;
 use crate::app::maps::Maps;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
+use crate::app::types::ImeState;
 use crate::render::batch::SpriteInstance;
 use crate::render::bit_font::{BitFont, TextRaster};
 use crate::render::hud_paint::{HudPaint, Material};
@@ -479,5 +479,277 @@ mod tests {
         let dialog_left = (raster.origin[0] + parts.dialog.x as f32 * raster.scale).round() as u32;
         assert_eq!(texts.len(), 1 + expected_box_texts);
         assert_eq!(texts[0].scissor.x + texts[0].scissor.w, dialog_left);
+    }
+
+    fn first_line_width(draw: &ModalDraw) -> f32 {
+        let first_y = draw.text[0].instances[0].position[1];
+        let first_line: Vec<_> = draw.text[0]
+            .instances
+            .iter()
+            .filter(|g| (g.position[1] - first_y).abs() < 6.0)
+            .collect();
+        let left = first_line
+            .iter()
+            .map(|g| g.position[0])
+            .fold(f32::INFINITY, f32::min);
+        let right = first_line
+            .iter()
+            .map(|g| g.position[0] + g.size[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        right - left
+    }
+
+    #[test]
+    fn readable_notice_draws_unsqueezed_text() {
+        let vector_font = crate::render::bit_font::tests::make_vector_test_font();
+        let long_body = "Loading Failed\n\nIncludeMissing in rulesmd.ini: Included file 'rules_minimap_terrain_colors.ini' is missing (chain: rulesmd.ini -> rules_minimap_terrain_colors.ini)";
+        let ime = ImeState::default();
+        let shell_art = ShellArt::default();
+        let strings = Strings::new(None);
+        let measure_first_line_w = |shell_box: &ShellBox| -> f32 {
+            let parts = skirmish_parts(shell_box, (800, 600));
+            let mut dialogs = DialogController::default();
+            let root = dialogs
+                .gui_mut()
+                .create(vera20k_gui::NodeKind::Dialog, None)
+                .unwrap();
+            crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, || shell_box.nodes());
+            shell_box.sync(dialogs.gui_mut(), root, &parts);
+            let draw = paint_shell_box(
+                &ime,
+                &vector_font,
+                &shell_art,
+                &dialogs,
+                None,
+                &strings,
+                None,
+                Some((dialogs.gui(), root)),
+                shell_box,
+                &parts,
+                |_| false,
+                BoxLook::new(
+                    None,
+                    ModalDepths {
+                        background: 0.00050,
+                        button: 0.00045,
+                        text: 0.00040,
+                    },
+                ),
+            );
+            first_line_width(&draw)
+        };
+        let retail_w = measure_first_line_w(&ShellBox::notice(long_body.into(), "OK".into()));
+        let natural_w =
+            measure_first_line_w(&ShellBox::readable_notice(long_body.into(), "OK".into()));
+        assert!(
+            natural_w > retail_w * 1.10,
+            "readable_notice heading should stay unsqueezed ({natural_w:.1}px vs retail {retail_w:.1}px)"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a wgpu adapter and RA2_DIR retail assets"]
+    fn readable_notice_gpu_renders_unsqueezed_on_original_art() {
+        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+        use crate::assets::fnt_file::FntFile;
+        use crate::render::batch::{BatchRenderer, DepthAxis};
+        use crate::render::frame_readback::PendingTextureReadback;
+        use crate::render::gpu::GpuContext;
+        use crate::render::shell_text::draw_clipped;
+        use crate::render::skirmish_shell_chrome::build_skirmish_shell_chrome_atlas;
+
+        let retail_dir = std::path::PathBuf::from(
+            std::env::var_os("RA2_DIR").expect("set RA2_DIR to the retail RA2/YR install"),
+        );
+        let mut assets = AssetManager::new(&retail_dir, MediaArchiveMode::STOCK_DIGITAL)
+            .expect("load retail assets");
+        assets
+            .register_neutral_archives()
+            .expect("register neutral shell archives");
+        let _ = assets.register_loading_archives();
+        let gpu =
+            GpuContext::new_offscreen((800, 600), wgpu::Backends::PRIMARY).expect("offscreen GPU");
+        let batch = BatchRenderer::new(&gpu);
+        let atlas =
+            build_skirmish_shell_chrome_atlas(&gpu, &batch, &assets, true, &[], None, false, None)
+                .expect("build skirmish chrome atlas");
+        let fnt = FntFile::from_bytes(assets.get_ref("GAME.FNT").expect("GAME.FNT"))
+            .expect("parse GAME.FNT");
+        let mut bit_font = BitFont::from_fnt(gpu.device(), gpu.queue(), &batch, &fnt);
+        let color_tex = gpu.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("Notice dialog screenshot color"),
+            size: wgpu::Extent3d {
+                width: 800,
+                height: 600,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: gpu.surface_format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_view = gpu.create_depth_texture();
+
+        let depths = ModalDepths {
+            background: 0.00050,
+            button: 0.00045,
+            text: 0.00040,
+        };
+        let background = atlas
+            .ra2_dialog_background
+            .or_else(|| atlas.mode_two_dialog_background(None))
+            .expect("dialog background art");
+        let ime = ImeState::default();
+        let shell_art = ShellArt::default();
+        let strings = Strings::new(None);
+
+        let mut render_case = |name: &str, shell_box: &ShellBox, noto: bool| -> ModalDraw {
+            bit_font.set_noto(noto);
+            bit_font.begin_frame(gpu.device(), &batch);
+            let parts = skirmish_parts(shell_box, (800, 600));
+            let mut dialogs = DialogController::default();
+            let root = dialogs
+                .gui_mut()
+                .create(vera20k_gui::NodeKind::Dialog, None)
+                .unwrap();
+            crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, || shell_box.nodes());
+            shell_box.sync(dialogs.gui_mut(), root, &parts);
+            let draw = paint_shell_box(
+                &ime,
+                &bit_font,
+                &shell_art,
+                &dialogs,
+                None,
+                &strings,
+                Some(&atlas),
+                Some((dialogs.gui(), root)),
+                shell_box,
+                &parts,
+                |_| false,
+                BoxLook::new(Some(background), depths),
+            );
+            batch.update_camera(&gpu, 800.0, 600.0, 0.0, 0.0, 1.0, DepthAxis::NONE);
+            let sprite_buf = batch.create_instance_buffer(&gpu, &draw.sprites);
+            let text_bufs: Vec<_> = draw
+                .text
+                .iter()
+                .map(|t| batch.create_instance_buffer(&gpu, &t.instances))
+                .collect();
+            let mut encoder = gpu
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(name) });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(name),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &color_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 0.04,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 1.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                if let Some((buf, count)) = sprite_buf.as_ref() {
+                    batch.draw_chrome(&mut pass, &atlas.texture, buf, *count, false);
+                }
+                draw_clipped(
+                    &mut pass,
+                    &batch,
+                    bit_font.atlas(),
+                    &draw.text,
+                    &text_bufs,
+                    (800, 600),
+                );
+            }
+            let readback = PendingTextureReadback::encode(
+                gpu.device(),
+                &mut encoder,
+                &color_tex,
+                gpu.surface_format(),
+                800,
+                600,
+            )
+            .expect("encode readback");
+            let submission = gpu.queue().submit([encoder.finish()]);
+            let bgra = readback
+                .finish(gpu.device(), submission, std::time::Duration::from_secs(10))
+                .expect("finish readback");
+            assert_eq!(bgra.len(), 800 * 600 * 4);
+            draw
+        };
+
+        let old_body = "Loading Failed\n\nIncludeMissing in rulesmd.ini: Included file 'rules_minimap_terrain_colors.ini' is missing (chain: rulesmd.ini -> rules_minimap_terrain_colors.ini)";
+        let new_body = "Loading Failed\n\nrulesmd.ini: Included file 'rules_minimap_terrain_colors.ini' is missing";
+
+        let before_classic = render_case(
+            "before_classic",
+            &ShellBox::notice(old_body.into(), "OK".into()),
+            false,
+        );
+        let after_same_classic = render_case(
+            "after_same_classic",
+            &ShellBox::readable_notice(old_body.into(), "OK".into()),
+            false,
+        );
+        let after_classic = render_case(
+            "after_classic",
+            &ShellBox::readable_notice(new_body.into(), "OK".into()),
+            false,
+        );
+        let before_modern = render_case(
+            "before_modern",
+            &ShellBox::notice(old_body.into(), "OK".into()),
+            true,
+        );
+        let after_modern = render_case(
+            "after_modern",
+            &ShellBox::readable_notice(old_body.into(), "OK".into()),
+            true,
+        );
+
+        // No extra scrim/panel sprites: pure original background + OK button.
+        assert_eq!(
+            after_same_classic.sprites.len(),
+            before_classic.sprites.len()
+        );
+        assert_eq!(after_classic.sprites.len(), before_classic.sprites.len());
+        assert_eq!(after_modern.sprites.len(), before_modern.sprites.len());
+
+        // Apples-to-apples width comparison on identical text proves readable_notice avoids squeezing.
+        let before_classic_w = first_line_width(&before_classic);
+        let after_classic_w = first_line_width(&after_same_classic);
+        assert!(
+            after_classic_w > before_classic_w * 1.10,
+            "retail GAME.FNT heading should stay unsqueezed ({after_classic_w:.1}px vs {before_classic_w:.1}px)"
+        );
+        let before_modern_w = first_line_width(&before_modern);
+        let after_modern_w = first_line_width(&after_modern);
+        assert!(
+            after_modern_w > before_modern_w * 1.10,
+            "Modern Noto heading should stay unsqueezed ({after_modern_w:.1}px vs {before_modern_w:.1}px)"
+        );
     }
 }

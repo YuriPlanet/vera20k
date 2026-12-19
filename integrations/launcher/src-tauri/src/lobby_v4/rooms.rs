@@ -176,6 +176,12 @@ pub(super) fn room_probe_error(error: &str) -> String {
 /// What the game reads for a map without a `[Digest]` `1=` entry.
 pub(super) const MAP_WITHOUT_DIGEST: &str = "No digest here mate. Nope.";
 
+/// Normalizes a room password by replacing ASCII spaces with `_`, matching the
+/// engine's room password normalization across `create`, `join`, and `watch`.
+pub(super) fn normalize_room_password(password: &str) -> String {
+    password.replace(' ', "_")
+}
+
 pub(super) fn create_room_payload(
     trimmed_name: &str,
     max_users: u32,
@@ -189,6 +195,7 @@ pub(super) fn create_room_payload(
     } else {
         0
     };
+    let normalized_key = normalize_room_password(password);
     let mut payload = json!({
         "channel": {
             "kind": 41,
@@ -201,13 +208,30 @@ pub(super) fn create_room_payload(
             "name": trimmed_name,
             "ex_info": ROOM_EX_INFO,
         },
-        "key": password,
+        "key": normalized_key,
     });
     // Spec: a ticked Ranked box sends nothing; unticking sends `ranked: false`.
     if !ranked {
         payload["ranked"] = json!(false);
     }
     payload
+}
+
+pub(super) fn join_room_payload(channel: &str, key: &str) -> Value {
+    json!({
+        "channel": channel,
+        "key": normalize_room_password(key),
+    })
+}
+
+pub(super) fn watch_match_payload(match_id: &str, password: Option<&str>) -> Value {
+    match password
+        .map(normalize_room_password)
+        .filter(|p| !p.is_empty())
+    {
+        Some(key) => json!({ "match_id": match_id, "key": key }),
+        None => json!({ "match_id": match_id }),
+    }
 }
 
 /// Prefers `map.digest` reported directly by `vera20k --probe` (which covers both retail MIX/MMX/YRO
@@ -343,10 +367,7 @@ impl LobbyManager {
             }
         }
 
-        let watch_payload = match password.filter(|p| !p.is_empty()) {
-            Some(key) => json!({ "match_id": match_id, "key": key }),
-            None => json!({ "match_id": match_id }),
-        };
+        let watch_payload = watch_match_payload(match_id, password);
         let reply = self
             .send_command(app, "watch", watch_payload)
             .await?;
@@ -536,15 +557,8 @@ impl LobbyManager {
         channel: &str,
         key: &str,
     ) -> Result<LobbyEventsPayload, String> {
-        self.send_command(
-            app,
-            "join",
-            json!({
-                "channel": channel,
-                "key": key,
-            }),
-        )
-        .await
+        self.send_command(app, "join", join_room_payload(channel, key))
+            .await
     }
 
     pub async fn leave_room(&self, app: &AppHandle) -> Result<LobbyEventsPayload, String> {

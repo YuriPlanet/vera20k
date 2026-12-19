@@ -394,34 +394,15 @@ impl ProjectileDelivery {
 /// [`ProjectileStore::fire_inviso`]) with [`FiredBullet::target_on_bridge`].
 ///
 /// [`ProjectileStore::fire_inviso`]: crate::sim::projectile::ProjectileStore::fire_inviso
-pub(crate) fn admit_fired_bullet(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    weapon: &WeaponType,
-    bullet_id: u64,
-    bullet: FiredBullet,
-) {
-    let _ = admit_bullet(world, rules, weapon, bullet_id, bullet, false);
-}
-
-/// [`admit_fired_bullet`] for TechnoClass::Fire's own shot, whose Ares
+///
+/// `techno_fire` marks TechnoClass::Fire's own shot, whose Ares
 /// TechnoClass_Fire_FSW (`10024C00`, hooks `0x6FF008` and `0x6FF860`) runs
 /// between the construction and BulletClass::Fire
-/// ([`Simulation::ares_fire_at_firestorm`]). False when BulletClass::Fire
-/// refuses: a firestorm wall burnt the `Inviso=` bullet (Ares `1001A940`
-/// UnInits it, so Fire answers its cleared IsAlive, `0x00468B5D`), and the
-/// shot resumes as a failed launch (`0x006FF01E`).
-pub(crate) fn admit_techno_fired_bullet(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    weapon: &WeaponType,
-    bullet_id: u64,
-    bullet: FiredBullet,
-) -> bool {
-    admit_bullet(world, rules, weapon, bullet_id, bullet, true)
-}
-
-fn admit_bullet(
+/// ([`ares_fire_at_firestorm`]). False when BulletClass::Fire refuses: a
+/// firestorm wall burnt the `Inviso=` bullet (Ares `1001A940` UnInits it, so
+/// Fire answers its cleared IsAlive, `0x00468B5D`), and FireAt's shot resumes as
+/// a failed launch (`0x006FF01E`).
+pub(crate) fn admit_fired_bullet(
     world: &mut Simulation,
     rules: &RuleSet,
     weapon: &WeaponType,

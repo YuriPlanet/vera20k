@@ -5,8 +5,6 @@ use super::*;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 
-pub(crate) use vera20k_sim_world::sim::house_tracking::phobos_state::PhobosPlacement;
-
 /// Hooks.cpp's Enabled/IsBeingDeleted controls. Only synchronous loading and
 /// UnInit change these; stable save/tick boundaries are enabled at depth zero.
 #[derive(Debug, Clone)]

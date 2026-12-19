@@ -867,6 +867,7 @@ impl App {
             status_screen_fill,
             status_card_glow,
             terrain_draw_renderer,
+            smooth_lightmap,
             combat_light_renderer,
             performance_overlay,
             window_ui,
@@ -1405,6 +1406,7 @@ impl App {
                             status_screen_fill,
                             status_card_glow,
                             terrain_draw_renderer,
+                            smooth_lightmap,
                             combat_light_renderer,
                             performance_overlay,
                             window_ui,
@@ -1472,10 +1474,12 @@ impl App {
                 if process_movies && *state.frontend.chrome.screen() == GameScreen::MainMenu {
                     state.startup.queue_intro(play_intro);
                     if play_startup {
-                        Self::start_fullscreen_movie(
+                        Self::fullscreen_movie(
                             &mut state,
-                            crate::app::frontend::fullscreen_movie::STARTUP_LOGO_MOVIE,
-                            crate::app::shell_driver::MovieReturn::StartupLogo,
+                            crate::app::shell_driver::MovieStep::Start(
+                                crate::app::frontend::fullscreen_movie::STARTUP_LOGO_MOVIE,
+                                crate::app::shell_driver::MovieReturn::StartupLogo,
+                            ),
                         );
                     }
                 }

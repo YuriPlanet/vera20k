@@ -19,6 +19,9 @@ use crate::assets::pal_file::Palette;
 use crate::assets::shp_file::ShpFile;
 use crate::map::overlay::{OverlayEntry, TerrainObject};
 use crate::render::atlas_growth;
+use crate::render::atlas_mips::{
+    self, MAX_MIP_LEVELS, SlotMipScratch, SlotMipSource, SlotMipTarget, SrgbTables,
+};
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::gpu::GpuContext;
 use crate::render::hd_terrain::SpriteSource;
@@ -448,6 +451,8 @@ pub struct OverlaySpriteEntry {
 pub struct OverlayAtlas {
     /// The packed GPU texture.
     pub texture: BatchTexture,
+    /// Number of mip levels built in the overlay atlas (`1..=MAX_MIP_LEVELS`).
+    mip_levels: u32,
     /// Lookup: (name, frame) → UV rectangle + offset data. Every drawn
     /// overlay, terrain object and smudge looks its sprite up here.
     entries: LookupMap<OverlaySpriteKey, OverlaySpriteEntry>,
@@ -518,6 +523,11 @@ impl OverlayAtlas {
     /// Look up the atlas entry for a given (name, frame) pair.
     pub fn get(&self, key: &OverlaySpriteKey) -> Option<&OverlaySpriteEntry> {
         self.entries.get(key)
+    }
+
+    /// Number of mip levels resident in the overlay atlas (`1..=MAX_MIP_LEVELS`).
+    pub fn mip_level_count(&self) -> u32 {
+        self.mip_levels
     }
 
     /// The union of every sprite's rectangle; bounds the cells whose art can
@@ -2041,7 +2051,8 @@ mod tibtre_tests;
 #[path = "overlay_atlas_mirage_tests.rs"]
 mod mirage_tests;
 
-/// Shelf-pack rendered overlay sprites into a GPU texture atlas.
+/// Shelf-pack rendered overlay sprites into a GPU texture atlas with
+/// block-aligned linear-light zoom-out mipmaps.
 fn pack_overlay_sprites(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -2050,29 +2061,46 @@ fn pack_overlay_sprites(
 ) -> OverlayAtlas {
     let PackedOverlaySprites {
         rgba,
+        mip_chain_rgba,
         source_indices,
         entries,
         pictures,
         width: atlas_width,
         height: atlas_height,
+        mip_levels,
     } = pack_overlay_pixels(sprites, device.limits().max_texture_dimension_2d);
+    let total_bytes = rgba.len() + mip_chain_rgba.len() + source_indices.len();
     log::info!(
-        "Overlay atlas: {}x{} px ({:.1} MB), {} sprites",
+        "Overlay atlas: {}x{} px ({:.1} MB, {} mip levels), {} sprites",
         atlas_width,
         atlas_height,
-        (atlas_width as u64 * atlas_height as u64 * 5) as f64 / (1024.0 * 1024.0),
+        total_bytes as f64 / (1024.0 * 1024.0),
+        mip_levels,
         entries.len()
     );
 
-    let texture: BatchTexture = batch.create_texture_on_device(
-        device,
-        queue,
-        &rgba,
-        atlas_width,
-        atlas_height,
-        Some(&source_indices),
-    );
-    // The HD twin is made from the page itself (`hd_terrain::RgbaTwin`).
+    let texture: BatchTexture = if mip_levels > 1 {
+        batch.create_mip_texture_on_device(
+            device,
+            queue,
+            &rgba,
+            &mip_chain_rgba,
+            [atlas_width, atlas_height],
+            mip_levels,
+            Some(&source_indices),
+        )
+    } else {
+        batch.create_texture_on_device(
+            device,
+            queue,
+            &rgba,
+            atlas_width,
+            atlas_height,
+            Some(&source_indices),
+        )
+    };
+    drop(mip_chain_rgba);
+    // The HD twin is made from the unmodified level-0 page (`hd_terrain::RgbaTwin`).
     let hd = crate::render::hd_art::pack_available()
         .then(|| {
             crate::render::hd_terrain::RgbaTwin::new(
@@ -2086,6 +2114,7 @@ fn pack_overlay_sprites(
         .flatten();
     OverlayAtlas {
         texture,
+        mip_levels,
         art_extent: crate::render::cell_window::ArtExtent::of(entries.values()),
         entries,
         zshapes: None,
@@ -2095,15 +2124,17 @@ fn pack_overlay_sprites(
 
 struct PackedOverlaySprites {
     rgba: Vec<u8>,
+    mip_chain_rgba: Vec<u8>,
     source_indices: Vec<u8>,
     entries: LookupMap<OverlaySpriteKey, OverlaySpriteEntry>,
     /// Each sprite's origin and size, for the HD twin.
     pictures: Vec<([u32; 2], [u32; 2])>,
     width: u32,
     height: u32,
+    mip_levels: u32,
 }
 
-/// One placement/copy owner for both atlas planes, used by the real GPU upload.
+/// One placement/copy owner for all atlas planes, used by the real GPU upload.
 fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> PackedOverlaySprites {
     // The shelf plan preserves input order for equal heights. Break those
     // ties consistently so fractional zoom samples the same texel even when
@@ -2119,61 +2150,86 @@ fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> Pac
         .iter()
         .map(|sprite| [sprite.width, sprite.height])
         .collect();
-    let plan = atlas_growth::plan_initial_shelves(
+    let layout = atlas_mips::plan_aligned_atlas_layout(
         &sizes,
-        atlas_growth::InitialShelfPolicy {
-            padding: atlas_growth::SPRITE_PADDING,
-            max_dim: max_texture_dim,
-            split_pages: false,
-        },
+        atlas_growth::SPRITE_PADDING,
+        MAX_MIP_LEVELS,
+        max_texture_dim,
+        "Overlay atlas",
     );
-    let atlas_width = plan.width;
-    let used_height = plan.single_page_height();
-    if used_height > max_texture_dim {
-        log::warn!(
-            "Overlay atlas height {} exceeds GPU limit {} at max width",
-            used_height,
-            max_texture_dim
-        );
-    }
-    // A page of empty frames has no rows; the device wants at least one. A
-    // sprite placed past a clamped page would sample outside it: it is left
-    // out instead, and the log says how many.
-    let atlas_height = used_height.min(max_texture_dim).max(1);
-    let atlas_width = atlas_width.max(1);
+    let atlas_width = layout.width;
+    let atlas_height = layout.height;
+    let mip_levels = layout.mip_levels;
     let mut left_out = 0usize;
 
-    let mut rgba: Vec<u8> = vec![0u8; (atlas_width * atlas_height * 4) as usize];
-    let mut source_indices = vec![0u8; (atlas_width * atlas_height) as usize];
+    let atlas_pixels = (atlas_width as usize) * (atlas_height as usize);
+    let mut rgba: Vec<u8> = vec![0u8; atlas_pixels * 4];
+    let (mut mip_chain_rgba, mip_level_ranges) =
+        atlas_mips::allocate_mip_chain(atlas_width, atlas_height, mip_levels);
+    let mut source_indices = vec![0u8; atlas_pixels];
     let mut entries: LookupMap<OverlaySpriteKey, OverlaySpriteEntry> =
-        LookupMap::with_capacity_and_hasher(plan.placements.len(), Default::default());
+        LookupMap::with_capacity_and_hasher(layout.placements.len(), Default::default());
     let aw: f32 = atlas_width as f32;
     let ah: f32 = atlas_height as f32;
-    let mut pictures = Vec::with_capacity(plan.placements.len());
+    let mut pictures = Vec::with_capacity(layout.placements.len());
+    let srgb_tables = (mip_levels > 1).then(SrgbTables::new);
+    let mut scratch = SlotMipScratch::default();
 
-    for placed in &plan.placements {
+    for placed in &layout.placements {
         let [px, py] = placed.origin;
         let spr = sprites[placed.index];
+        let slot_size = layout.slot_sizes[placed.index];
         let w: u32 = spr.width;
         let h: u32 = spr.height;
         if py.saturating_add(h) > atlas_height || px.saturating_add(w) > atlas_width {
             left_out += 1;
             continue;
         }
-        if spr.rgba.len() == (w * h * 4) as usize {
+        let expected_rgba = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        if spr.rgba.len() == expected_rgba {
             pictures.push(([px, py], [w, h]));
         }
 
-        for y in 0..h {
-            let src_start: usize = (y * w * 4) as usize;
-            let src_end: usize = src_start + (w * 4) as usize;
-            let dst_start: usize = (((py + y) * atlas_width + px) * 4) as usize;
-            let dst_end: usize = dst_start + (w * 4) as usize;
-            if src_end <= spr.rgba.len() && dst_end <= rgba.len() {
+        let w_usize = w as usize;
+        let h_usize = h as usize;
+        let aw_usize = atlas_width as usize;
+        let px_usize = px as usize;
+        let py_usize = py as usize;
+        for y in 0..h_usize {
+            let src_px = y * w_usize;
+            let dst_px = (py_usize + y) * aw_usize + px_usize;
+            let src_start = src_px * 4;
+            let src_end = src_start + w_usize * 4;
+            let dst_start = dst_px * 4;
+            let dst_end = dst_start + w_usize * 4;
+            if src_end <= spr.rgba.len()
+                && dst_end <= rgba.len()
+                && src_px + w_usize <= spr.source_indices.len()
+            {
                 rgba[dst_start..dst_end].copy_from_slice(&spr.rgba[src_start..src_end]);
-                source_indices[dst_start / 4..dst_end / 4]
-                    .copy_from_slice(&spr.source_indices[src_start / 4..src_end / 4]);
+                source_indices[dst_px..dst_px + w_usize]
+                    .copy_from_slice(&spr.source_indices[src_px..src_px + w_usize]);
             }
+        }
+
+        if let Some(tables) = &srgb_tables {
+            scratch.build_slot_mips(
+                SlotMipSource {
+                    width: w,
+                    height: h,
+                    rgba: &spr.rgba,
+                    mip_mask: &[],
+                },
+                SlotMipTarget {
+                    atlas_size: [atlas_width, atlas_height],
+                    origin: [px, py],
+                    slot_size,
+                    mip_levels,
+                },
+                tables,
+                &mut mip_chain_rgba,
+                &mip_level_ranges,
+            );
         }
 
         entries.insert(
@@ -2197,11 +2253,13 @@ fn pack_overlay_pixels(sprites: &[RenderedOverlay], max_texture_dim: u32) -> Pac
     }
     PackedOverlaySprites {
         rgba,
+        mip_chain_rgba,
         source_indices,
         entries,
         pictures,
         width: atlas_width,
         height: atlas_height,
+        mip_levels,
     }
 }
 
@@ -2210,6 +2268,7 @@ impl OverlayAtlas {
     pub fn from_test_texture(texture: BatchTexture) -> Self {
         Self {
             texture,
+            mip_levels: 1,
             entries: LookupMap::default(),
             art_extent: Default::default(),
             zshapes: None,
@@ -2732,5 +2791,521 @@ mod tests {
             Some([12, 34, 56]),
             "MinimapColor must stay active when Phobos is ON"
         );
+    }
+
+    fn test_overlay_sprite(
+        name: &str,
+        frame: u16,
+        width: u32,
+        height: u32,
+        color_at: impl Fn(u32, u32) -> Option<[u8; 3]>,
+        outside_rgb: [u8; 3],
+    ) -> super::RenderedOverlay {
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        let mut source_indices = Vec::with_capacity((width * height) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                if let Some([r, g, b]) = color_at(x, y) {
+                    rgba.extend_from_slice(&[r, g, b, 255]);
+                    source_indices.push(1);
+                } else {
+                    rgba.extend_from_slice(&[outside_rgb[0], outside_rgb[1], outside_rgb[2], 0]);
+                    source_indices.push(0);
+                }
+            }
+        }
+        super::RenderedOverlay {
+            key: super::OverlaySpriteKey {
+                name: name.into(),
+                frame: i32::from(frame),
+            },
+            rgba,
+            source_indices,
+            width,
+            height,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            draw_point_offset: [0; 2],
+            extended: false,
+            source: None,
+        }
+    }
+
+    /// Overlay mipmaps align every sprite slot to `2^(mip_levels - 1)`, isolate
+    /// adjacent contrasting sprites, keep transparent background colors out of
+    /// every mip level, preserve unmodified level-0 RGBA/indices, and average in
+    /// linear light.
+    #[test]
+    fn overlay_mip_chain_is_block_aligned_isolated_and_linear_light() {
+        use super::*;
+        use crate::render::atlas_mips::{linear_to_srgb_u8, mip_level_slice};
+
+        let red = [230u8, 30, 25];
+        let green = [35u8, 195, 55];
+        let blue = [25u8, 60, 225];
+        let in_diamond = |w: u32, h: u32, x: u32, y: u32| {
+            let row_w = if y + 1 >= h {
+                0
+            } else {
+                4 * (y + 1).min(h - 1 - y)
+            };
+            let x0 = w.saturating_sub(row_w) / 2;
+            row_w > 0 && x >= x0 && x < x0 + row_w
+        };
+        let sprites = [
+            test_overlay_sprite(
+                "RED_ORE",
+                0,
+                60,
+                30,
+                |x, y| in_diamond(60, 30, x, y).then_some(red),
+                [255, 0, 255],
+            ),
+            test_overlay_sprite(
+                "GREEN_TREE",
+                0,
+                40,
+                40,
+                |x, y| ((8..32).contains(&x) && (8..32).contains(&y)).then_some(green),
+                [255, 0, 255],
+            ),
+            test_overlay_sprite(
+                "BLUE_GEM",
+                0,
+                60,
+                30,
+                |x, y| in_diamond(60, 30, x, y).then_some(blue),
+                [0, 0, 0],
+            ),
+            test_overlay_sprite(
+                "CHECKER_BRIDGE",
+                0,
+                48,
+                32,
+                |x, y| {
+                    ((4..44).contains(&x) && (4..28).contains(&y)).then_some(if (x + y) % 2 == 0 {
+                        [255, 255, 255]
+                    } else {
+                        [0, 0, 0]
+                    })
+                },
+                [255, 0, 255],
+            ),
+        ];
+
+        let packed = pack_overlay_pixels(&sprites, 4096);
+        assert_eq!(packed.mip_levels, MAX_MIP_LEVELS);
+        let align = 1u32 << (packed.mip_levels - 1);
+        assert_eq!(packed.width % align, 0);
+        assert_eq!(packed.height % align, 0);
+
+        for (spr, expected_solid) in [
+            (&sprites[0], Some(red)),
+            (&sprites[1], Some(green)),
+            (&sprites[2], Some(blue)),
+            (&sprites[3], None),
+        ] {
+            let entry = &packed.entries[&spr.key];
+            let px = (entry.uv_origin[0] * packed.width as f32).round() as u32;
+            let py = (entry.uv_origin[1] * packed.height as f32).round() as u32;
+            assert_eq!(px % align, 0);
+            assert_eq!(py % align, 0);
+            let sw = (spr.width + atlas_growth::SPRITE_PADDING).next_multiple_of(align);
+            let sh = (spr.height + atlas_growth::SPRITE_PADDING).next_multiple_of(align);
+
+            // Base RGBA and source_indices remain exact level-0 copies.
+            for y in 0..spr.height as usize {
+                for x in 0..spr.width as usize {
+                    let src = y * spr.width as usize + x;
+                    let dst = (py as usize + y) * packed.width as usize + (px as usize + x);
+                    assert_eq!(&packed.rgba[dst * 4..dst * 4 + 4], &spr.rgba[src * 4..src * 4 + 4]);
+                    assert_eq!(packed.source_indices[dst], spr.source_indices[src]);
+                }
+            }
+
+            if let Some(rgb) = expected_solid {
+                for level in 0..packed.mip_levels {
+                    let aw = (packed.width >> level) as usize;
+                    let ox = (px >> level) as usize;
+                    let oy = (py >> level) as usize;
+                    let lw = (sw >> level) as usize;
+                    let lh = (sh >> level) as usize;
+                    let buf = mip_level_slice(&packed.mip_chain_rgba, packed.width, packed.height, level);
+                    for y in 0..lh {
+                        for x in 0..lw {
+                            let dst = ((oy + y) * aw + (ox + x)) * 4;
+                            assert_eq!(
+                                &buf[dst..dst + 4],
+                                &[rgb[0], rgb[1], rgb[2], 255],
+                                "sprite={} level={level} ({x},{y})",
+                                spr.key.name
+                            );
+                        }
+                    }
+                }
+            } else {
+                // Linear mean of sRGB 0 and 255 is 0.5 -> sRGB 188 (not 128).
+                let expected = linear_to_srgb_u8(0.5);
+                for level in 1..packed.mip_levels {
+                    let aw = (packed.width >> level) as usize;
+                    let ox = (px >> level) as usize;
+                    let oy = (py >> level) as usize;
+                    let cx = ox + ((sw >> level) as usize) / 2;
+                    let cy = oy + ((sh >> level) as usize) / 2;
+                    let buf = mip_level_slice(&packed.mip_chain_rgba, packed.width, packed.height, level);
+                    let got = buf[(cy * aw + cx) * 4];
+                    assert!(
+                        got.abs_diff(expected) <= 2,
+                        "checker level {level}: expected linear mean ~{expected}, got {got}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Tight GPU texture limits step overlay mip levels down and fall back to
+    /// single-level cleanly without dropping sprites.
+    #[test]
+    fn overlay_mip_steps_down_cleanly_under_constrained_gpu_limit() {
+        use super::*;
+
+        let sprites: Vec<_> = (0..36u16)
+            .map(|i| test_overlay_sprite("SMUDGE", i, 40, 30, |_, _| Some([120, 100, 80]), [0; 3]))
+            .collect();
+        let stepped = pack_overlay_pixels(&sprites, 256);
+        assert_eq!(stepped.entries.len(), 36);
+        assert_eq!(stepped.mip_levels, 5);
+        assert!(stepped.width <= 256 && stepped.height <= 256);
+
+        let single_sprite = [test_overlay_sprite(
+            "BIG",
+            0,
+            64,
+            32,
+            |_, _| Some([90, 140, 200]),
+            [0; 3],
+        )];
+        let fallback = pack_overlay_pixels(&single_sprite, 64);
+        assert_eq!(fallback.entries.len(), 1);
+        assert_eq!(fallback.mip_levels, 1);
+        assert!(fallback.mip_chain_rgba.is_empty());
+    }
+
+    fn overlay_test_gpu() -> (wgpu::Device, wgpu::Queue) {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = crate::render::gpu::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                compatible_surface: None,
+                ..Default::default()
+            },
+        ))
+        .expect("explicit GPU regression test requires a wgpu adapter");
+        crate::render::gpu::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("Overlay atlas mipmap test device"),
+            ..Default::default()
+        }))
+        .expect("request offscreen test device")
+    }
+
+    fn render_overlay_instances(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &mut super::BatchRenderer,
+        texture: &super::BatchTexture,
+        instances: &[crate::render::batch::SpriteInstance],
+        size: [u32; 2],
+        zoom: f32,
+        use_zsprite: bool,
+    ) -> Vec<[u8; 4]> {
+        use std::time::Duration;
+        use wgpu::util::DeviceExt;
+
+        let format = batch.target_format();
+        batch.write_camera(
+            queue,
+            crate::render::batch::CameraUniform {
+                screen_size: [size[0] as f32, size[1] as f32],
+                camera_pos: [0.0, 0.0],
+                zoom,
+                world_origin_y: 0.0,
+                world_height: 512.0,
+                _pad: 0.0,
+                native_z_origin_y: 0.0,
+                native_z_pan: 0.0,
+                subpixel_offset: [0.0; 2],
+            },
+        );
+        let extent = wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        };
+        let color = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("Overlay mip test color"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let depth = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("Overlay mip test depth"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let color_view = color.create_view(&Default::default());
+        let depth_view = depth.create_view(&Default::default());
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Overlay mip test instances"),
+            contents: bytemuck::cast_slice(instances),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Overlay mip test pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(crate::render::native_z::STORED_DEPTH_CLEAR),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if use_zsprite {
+                batch.draw_zsprite_range(
+                    &mut pass,
+                    texture,
+                    batch.default_zshape_bind_group(),
+                    &buffer,
+                    0,
+                    instances.len() as u32,
+                    true,
+                );
+            } else {
+                batch.draw_with_buffer_no_depth(
+                    &mut pass,
+                    texture,
+                    &buffer,
+                    instances.len() as u32,
+                );
+            }
+        }
+        let readback = crate::render::frame_readback::PendingTextureReadback::encode(
+            device, &mut encoder, &color, format, size[0], size[1],
+        )
+        .expect("encode readback");
+        let submission = queue.submit([encoder.finish()]);
+        readback
+            .finish(device, submission, Duration::from_secs(10))
+            .expect("finish readback")
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bgra| [bgra[2], bgra[1], bgra[0], bgra[3]])
+            .collect()
+    }
+
+    /// OverlayAtlas sprites stay pixel-exact at >= 100% zoom (and inside zoom
+    /// slack) across both batch (smudges) and zsprite (overlays/bridges/rubble)
+    /// shaders, and filter smoothly in linear light with crisp cutouts and zero
+    /// bleed from transparent corners or neighboring atlas sprites down to
+    /// deep zoom-out.
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn gpu_overlay_mips_exact_at_100_smooth_steady_brightness_and_bleed_free_below_100() {
+        use super::*;
+        use crate::render::atlas_mips::{linear_to_srgb_u8, srgb_decode_channel};
+
+        let (device, queue) = overlay_test_gpu();
+        let mut batch = BatchRenderer::new_with_device(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+        );
+        let dark = [40u8, 40, 40];
+        let bright = [220u8, 220, 220];
+        let green = [45u8, 185, 65];
+        let sprites = [
+            test_overlay_sprite("A_RED", 0, 48, 48, |_, _| Some([255, 0, 0]), [255, 0, 255]),
+            test_overlay_sprite(
+                "B_CHECKER",
+                0,
+                48,
+                48,
+                |x, y| {
+                    ((8..40).contains(&x) && (8..40).contains(&y)).then_some(if (x + y) % 2 == 0 {
+                        bright
+                    } else {
+                        dark
+                    })
+                },
+                [255, 0, 255],
+            ),
+            test_overlay_sprite(
+                "C_GREEN",
+                0,
+                48,
+                48,
+                |x, y| ((8..40).contains(&x) && (8..40).contains(&y)).then_some(green),
+                [255, 0, 255],
+            ),
+            test_overlay_sprite("D_BLUE", 0, 48, 48, |_, _| Some([0, 0, 255]), [255, 255, 0]),
+        ];
+        let atlas = pack_overlay_sprites(&device, &queue, &batch, &sprites);
+        assert_eq!(atlas.mip_level_count(), MAX_MIP_LEVELS);
+
+        let checker_entry = atlas
+            .get(&OverlaySpriteKey {
+                name: "B_CHECKER".into(),
+                frame: 0,
+            })
+            .expect("checker entry");
+        let green_entry = atlas
+            .get(&OverlaySpriteKey {
+                name: "C_GREEN".into(),
+                frame: 0,
+            })
+            .expect("green entry");
+
+        let make_inst = |entry: &OverlaySpriteEntry, pl| crate::render::batch::SpriteInstance {
+            position: [0.0, 0.0],
+            size: entry.pixel_size,
+            uv_origin: entry.uv_origin,
+            uv_size: entry.uv_size,
+            depth: 0.5,
+            tint: [1.0; 3],
+            alpha: 1.0,
+            z_adjust: -30.0,
+            palette_light: pl,
+            ..Default::default()
+        };
+
+        let light = crate::render::palette_light::PaletteLight::default();
+        let native_light =
+            crate::render::palette_light::PaletteLight::new([1000; 3], 53, 1000, false);
+        let expected_linear = 0.5
+            * (srgb_decode_channel(bright[0] as f32 / 255.0)
+                + srgb_decode_channel(dark[0] as f32 / 255.0));
+        let expected_srgb = linear_to_srgb_u8(expected_linear);
+
+        for use_zsprite in [false, true] {
+            // 1. 100% zoom and slack (1.0 - 5e-5) stay pixel-exact with crisp black cutout.
+            let inst_100 = make_inst(checker_entry, light);
+            for zoom in [1.0f32, 1.0 - 5e-5] {
+                let px = render_overlay_instances(
+                    &device,
+                    &queue,
+                    &mut batch,
+                    &atlas.texture,
+                    &[inst_100],
+                    [48, 48],
+                    zoom,
+                    use_zsprite,
+                );
+                assert_eq!(px[0], [0, 0, 0, 255], "zsprite={use_zsprite} zoom={zoom} cutout");
+                assert_eq!(px[24 * 48 + 24][0], bright[0]);
+                assert_eq!(px[24 * 48 + 25][0], dark[0]);
+            }
+
+            // 2. 200% zoom stays pixel-exact 2x2 blocks.
+            let px_200 = render_overlay_instances(
+                &device,
+                &queue,
+                &mut batch,
+                &atlas.texture,
+                &[inst_100],
+                [96, 96],
+                2.0,
+                use_zsprite,
+            );
+            assert_eq!(px_200[48 * 96 + 48][0], bright[0]);
+            assert_eq!(px_200[48 * 96 + 49][0], bright[0]);
+            assert_eq!(px_200[48 * 96 + 50][0], dark[0]);
+
+            // 3. 50% and 25% zoom smoothly filter checkerboard with steady linear brightness.
+            for (zoom, out_size, center) in [
+                (0.5f32, [24u32, 24], [12u32, 12]),
+                (0.25f32, [12u32, 12], [6u32, 6]),
+            ] {
+                for pl in [light, native_light] {
+                    let inst = make_inst(checker_entry, pl);
+                    let px = render_overlay_instances(
+                        &device,
+                        &queue,
+                        &mut batch,
+                        &atlas.texture,
+                        &[inst],
+                        out_size,
+                        zoom,
+                        use_zsprite,
+                    );
+                    assert_eq!(px[0], [0, 0, 0, 255], "zsprite={use_zsprite} zoom={zoom} cutout");
+                    let c = px[(center[1] * out_size[0] + center[0]) as usize];
+                    let tol = if pl == light { 3 } else { 8 };
+                    assert!(
+                        c[0].abs_diff(expected_srgb) <= tol && c[0].abs_diff(c[1]) <= 2,
+                        "zsprite={use_zsprite} zoom={zoom} pl={pl:?} expected ~{expected_srgb}, got {c:?}"
+                    );
+                }
+            }
+
+            // 4. Solid green sprite surrounded by magenta corners & red/blue neighbors
+            // has zero bleed across deep zoom levels down to 3.125%.
+            let green_inst = make_inst(green_entry, light);
+            for zoom in [0.5f32, 0.25, 0.125, 0.0625, 0.03125] {
+                let out_w = ((48.0 * zoom).ceil() as u32).max(2);
+                let out_h = ((48.0 * zoom).ceil() as u32).max(2);
+                let px = render_overlay_instances(
+                    &device,
+                    &queue,
+                    &mut batch,
+                    &atlas.texture,
+                    &[green_inst],
+                    [out_w, out_h],
+                    zoom,
+                    use_zsprite,
+                );
+                let mut covered = 0usize;
+                for p in &px {
+                    if *p == [0, 0, 0, 255] {
+                        continue;
+                    }
+                    covered += 1;
+                    assert!(
+                        p[0].abs_diff(green[0]) <= 1
+                            && p[1].abs_diff(green[1]) <= 1
+                            && p[2].abs_diff(green[2]) <= 1,
+                        "zsprite={use_zsprite} zoom={zoom} bleed into green sprite: {p:?}"
+                    );
+                }
+                assert!(covered > 0, "zsprite={use_zsprite} zoom={zoom} drew no green pixels");
+            }
+        }
     }
 }

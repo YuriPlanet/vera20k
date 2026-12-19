@@ -441,6 +441,15 @@ impl Simulation {
         &self.projectiles
     }
 
+    /// Object `id`'s experience, for a module's `Rank` and `AddExperience`.
+    pub fn veterancy_mut(
+        &mut self,
+        id: u64,
+    ) -> Option<&mut crate::sim::combat::veterancy::Veterancy> {
+        let entity = self.substrate.entities.get_mut(id)?;
+        Some(&mut entity.veterancy)
+    }
+
     pub fn waves(&self) -> &crate::sim::wave::WaveStore {
         &self.waves
     }

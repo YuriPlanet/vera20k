@@ -8,6 +8,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
 use crate::sim::intern::InternedId;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::planning::encode_planning_order_record;
 use crate::sim::world::planning::planning_draw_graph;
 use crate::sim::world::sim_construction::intern_rule_type_ids;

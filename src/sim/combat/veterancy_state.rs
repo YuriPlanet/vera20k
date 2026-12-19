@@ -104,6 +104,17 @@ impl Veterancy {
         self.raw = NativeF32Bits::POSITIVE_ZERO;
     }
 
+    /// Sets the rank outright, as VeterancyStruct's SetRookie, SetVeteran and
+    /// SetElite do; the next AI_Update sample announces a promotion as it does
+    /// for a crate's.
+    pub fn set_rank(&mut self, rank: VeterancyRank) {
+        match rank {
+            VeterancyRank::Rookie => self.set_rookie(),
+            VeterancyRank::Veteran => self.set_veteran(),
+            VeterancyRank::Elite => self.set_elite(),
+        }
+    }
+
     pub fn sample_promotion(
         &mut self,
         flashing: &mut Flashing,

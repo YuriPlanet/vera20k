@@ -197,6 +197,12 @@ pub struct RetailOptionsProfile {
     /// camera, continuously (`app::input::camera::wheel_zoom`). Off by
     /// default; this is a local camera preference.
     mouse_wheel_zoom: bool,
+    /// `[VERA] WheelZoomStep=`: per-notch wheel zoom percentage (`1..=20`,
+    /// default `4`). Personal camera feel preference; live in-match.
+    wheel_zoom_step: u8,
+    /// `[VERA] WheelZoomSmoothness=`: wheel zoom spring smoothness (`0..=10`,
+    /// `0` = instant, default `6`). Personal camera feel preference; live in-match.
+    wheel_zoom_smoothness: u8,
     /// `[VERA] ScrollWheelQueue=`: let the mouse wheel increment or decrement
     /// a mobile unit's production queue when hovering its cameo
     /// (`app::input::dispatch::sidebar_cameo_wheel`). On by default; turning it
@@ -625,6 +631,9 @@ impl Default for RetailOptionsProfile {
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
+            wheel_zoom_step: crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_STEP_DEFAULT,
+            wheel_zoom_smoothness:
+                crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_SMOOTHNESS_DEFAULT,
             scroll_wheel_queue: false,
             touch_controls: true,
             touch_camera_stick: true,
@@ -725,7 +734,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 86 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 88 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -979,6 +988,16 @@ impl RetailOptionsProfile {
             self.skip_intro = vera.read_bool("SkipIntro", legacy_skip);
             self.show_string_keys = vera.read_bool("ShowStringKeys", self.show_string_keys);
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
+            self.wheel_zoom_step = crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_step(
+                vera.read_int("WheelZoomStep", i32::from(self.wheel_zoom_step)),
+            );
+            self.wheel_zoom_smoothness =
+                crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_smoothness(
+                    vera.read_int(
+                        "WheelZoomSmoothness",
+                        i32::from(self.wheel_zoom_smoothness),
+                    ),
+                );
             self.scroll_wheel_queue = vera.read_bool("ScrollWheelQueue", self.scroll_wheel_queue);
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.touch_camera_stick = vera.read_bool("TouchCameraStick", self.touch_camera_stick);
@@ -1311,6 +1330,11 @@ impl RetailOptionsProfile {
                     "MouseWheelZoom",
                     format_bool(self.mouse_wheel_zoom).to_string(),
                 ),
+                ("WheelZoomStep", self.wheel_zoom_step.to_string()),
+                (
+                    "WheelZoomSmoothness",
+                    self.wheel_zoom_smoothness.to_string(),
+                ),
                 (
                     "ScrollWheelQueue",
                     format_bool(self.scroll_wheel_queue).to_string(),
@@ -1550,6 +1574,7 @@ impl RetailOptionsProfile {
             &[
                 "MenuLevel",
                 "RA2Look",
+                "SmoothLighting",
                 "SoundDefaultsApplied",
                 "SkipStartupLogo",
                 "WindowX",
@@ -1766,6 +1791,12 @@ impl RetailOptionsProfile {
     }
     pub fn mouse_wheel_zoom(&self) -> bool {
         self.mouse_wheel_zoom
+    }
+    pub fn wheel_zoom_step(&self) -> u8 {
+        self.wheel_zoom_step
+    }
+    pub fn wheel_zoom_smoothness(&self) -> u8 {
+        self.wheel_zoom_smoothness
     }
     pub fn scroll_wheel_queue(&self) -> bool {
         self.scroll_wheel_queue
@@ -2340,6 +2371,20 @@ impl RetailOptionsProfile {
     /// The Options page's House Color Strength slider.
     pub fn choose_house_color_strength(&mut self, strength: u8) {
         self.house_color_strength = strength;
+    }
+
+    /// The Options page's Wheel Zoom Step slider (`1..=20%`).
+    pub fn choose_wheel_zoom_step(&mut self, step: u8) {
+        self.wheel_zoom_step =
+            crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_step(i32::from(step));
+    }
+
+    /// The Options page's Wheel Zoom Smoothness slider (`0..=10`).
+    pub fn choose_wheel_zoom_smoothness(&mut self, smoothness: u8) {
+        self.wheel_zoom_smoothness =
+            crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_smoothness(i32::from(
+                smoothness,
+            ));
     }
 
     /// The Experimental page's Left Support Powers layout mode.
@@ -3370,6 +3415,59 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
     }
 
     #[test]
+    fn wheel_zoom_tuning_preferences_default_clamp_and_round_trip() {
+        use crate::ui::main_menu_dialogs::options::{
+            WHEEL_ZOOM_SMOOTHNESS_DEFAULT, WHEEL_ZOOM_SMOOTHNESS_MAX, WHEEL_ZOOM_SMOOTHNESS_MIN,
+            WHEEL_ZOOM_STEP_DEFAULT, WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN,
+        };
+        let startup = RetailStartupOptions::default();
+        let default_profile = load_snapshot(&startup, b"").retained_profile;
+        assert_eq!(default_profile.wheel_zoom_step(), WHEEL_ZOOM_STEP_DEFAULT);
+        assert_eq!(
+            default_profile.wheel_zoom_smoothness(),
+            WHEEL_ZOOM_SMOOTHNESS_DEFAULT
+        );
+
+        let clamped_low = load_snapshot(
+            &startup,
+            b"[VERA]\nWheelZoomStep=-5\nWheelZoomSmoothness=-3\n",
+        )
+        .retained_profile;
+        assert_eq!(clamped_low.wheel_zoom_step(), WHEEL_ZOOM_STEP_MIN);
+        assert_eq!(
+            clamped_low.wheel_zoom_smoothness(),
+            WHEEL_ZOOM_SMOOTHNESS_MIN
+        );
+
+        let clamped_high = load_snapshot(
+            &startup,
+            b"[VERA]\nWheelZoomStep=99\nWheelZoomSmoothness=42\n",
+        )
+        .retained_profile;
+        assert_eq!(clamped_high.wheel_zoom_step(), WHEEL_ZOOM_STEP_MAX);
+        assert_eq!(
+            clamped_high.wheel_zoom_smoothness(),
+            WHEEL_ZOOM_SMOOTHNESS_MAX
+        );
+
+        let input = b"[VERA]\nWheelZoomStep=7\nWheelZoomSmoothness=0\nUnowned=keep\n";
+        let mut profile = load_snapshot(&startup, input).retained_profile;
+        assert_eq!(profile.wheel_zoom_step(), 7);
+        assert_eq!(profile.wheel_zoom_smoothness(), 0);
+        let written = profile.transform_settings(input);
+        let reloaded = load_snapshot(&startup, &written).retained_profile;
+        assert_eq!(reloaded.wheel_zoom_step(), 7);
+        assert_eq!(reloaded.wheel_zoom_smoothness(), 0);
+        assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+        profile.choose_wheel_zoom_step(12);
+        profile.choose_wheel_zoom_smoothness(9);
+        let written = profile.transform_settings(&written);
+        let reloaded = load_snapshot(&startup, &written).retained_profile;
+        assert_eq!(reloaded.wheel_zoom_step(), 12);
+        assert_eq!(reloaded.wheel_zoom_smoothness(), 9);
+    }
+
+    #[test]
     fn scroll_wheel_queue_preference_defaults_off_and_round_trips() {
         let startup = RetailStartupOptions::default();
         assert!(
@@ -3620,7 +3718,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         );
         for style in [false, true] {
             let input = format!(
-                "[VERA]\nYROriginalStyle={}\nRenderInterpolation={}\nRA2Look=yes\nWolTestService=yes\nUnowned=keep\n",
+                "[VERA]\nYROriginalStyle={}\nRenderInterpolation={}\nRA2Look=yes\nSmoothLighting=no\nWolTestService=yes\nUnowned=keep\n",
                 format_bool(style),
                 format_bool(!style),
             );
@@ -3629,6 +3727,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             let written = profile.transform_settings(input.as_bytes());
             let text = String::from_utf8_lossy(&written);
             assert!(!text.contains("RA2Look="));
+            assert!(!text.contains("SmoothLighting="));
             assert_eq!(profile.render_interpolation, !style);
             assert!(!text.contains("WolTestService="), "{text}");
             assert!(text.contains("Unowned=keep"));

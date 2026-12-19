@@ -2882,6 +2882,70 @@ describe('Online Room Studio & protocol parity', () => {
     );
   });
 
+  it('shows a notice instead of falling back to another match or crashing when a watch target disappears', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.watchLiveMatch.mockClear();
+    app.state.online.connected = true;
+    app.state.online.liveChannels = [];
+    app.state.online.liveRunning = [];
+    app.state.online.liveMatches = [
+      {
+        match_id: 'watch-stale',
+        name: 'Stale Showmatch',
+        room_id: 'room-stale',
+        map: 'Heck Freezes Over',
+        mode: 'Battle',
+        players: 2,
+        names: ['P1', 'P2'],
+        watchers: 0,
+        max_watchers: 10,
+        delay_seconds: 0,
+      },
+      {
+        match_id: 'watch-other',
+        name: 'Different Live Match',
+        room_id: 'room-other',
+        map: 'Country Swing',
+        mode: 'Battle',
+        players: 2,
+        names: ['P3', 'P4'],
+        watchers: 1,
+        max_watchers: 10,
+        delay_seconds: 0,
+        keyed: true,
+      },
+    ];
+    app.state.topSection = 'multiplayer';
+    app.state.subTab = 'watch';
+    app.renderAll();
+
+    // Remove the clicked match while another watchable match remains: must NOT fall back to watch-other.
+    const staleBtn = document.querySelector<HTMLButtonElement>('[data-watch-id="watch-stale"]')!;
+    expect(staleBtn).not.toBeNull();
+    app.state.online.liveMatches = app.state.online.liveMatches.filter((m) => m.match_id !== 'watch-stale');
+    staleBtn.click();
+    await flushAsync();
+
+    expect(document.getElementById('wm-form')).toBeNull();
+    expect(document.getElementById('toast-root')?.textContent).toContain(
+      'This match is no longer available to watch.'
+    );
+    expect(mocks.watchLiveMatch).not.toHaveBeenCalled();
+
+    // Remove ALL watchable matches (and clear demo rooms): must NOT throw reading `w.locked`.
+    const prevRooms = app.state.rooms;
+    app.state.online.liveMatches = [];
+    app.state.rooms = [];
+    try {
+      expect(() => staleBtn.click()).not.toThrow();
+      await flushAsync();
+      expect(document.getElementById('wm-form')).toBeNull();
+      expect(mocks.watchLiveMatch).not.toHaveBeenCalled();
+    } finally {
+      app.state.rooms = prevRooms;
+    }
+  });
+
   it('respects auto_ready: false for guests and toggles ready manually via #room-guest-ready-btn', async () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     const sha = 'a'.repeat(64);

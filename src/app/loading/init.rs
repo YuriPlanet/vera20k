@@ -103,6 +103,7 @@ mod map_wall_owner_candidate_tests {
     use crate::rules::terrain_rules::LandType;
     use crate::sim::combat::Health;
     use crate::sim::components::BuildingUp;
+    use crate::sim::game_entity::EntityStoreFixtures;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::overlay_grid::{MapWallOwnerCandidate, OverlayGrid};
     use crate::sim::power_system::PowerState;

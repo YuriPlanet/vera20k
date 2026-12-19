@@ -140,11 +140,12 @@ fn retail_concrete_hut_damage_matches_native_both_huts_and_three_states() {
         for _ in 0..stages {
             // The native witness produces these prerequisites with the same
             // already-admitted primitive, before the measured hut call.
-            crate::sim::world::bridge_orchestrator::BridgeDamageDrivers::new(
-                &mut runtime.simulation,
-                &runtime.resources.rules,
-                crate::sim::world::FrameEffects::default(),
-            )
+            crate::sim::world::bridge_orchestrator::BridgeDamageDrivers {
+                sim: &mut runtime.simulation,
+                rules: &runtime.resources.rules,
+                collapsed: false,
+                frame_effects: crate::sim::world::FrameEffects::default(),
+            }
             .publication()
             .damage_ordinary(
                 (87, 54),

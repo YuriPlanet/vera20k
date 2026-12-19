@@ -1,5 +1,6 @@
 use super::*;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::world::intern_rule_type_ids;
 
 fn effect(duration: i32) -> AttachEffectType {
@@ -389,10 +390,10 @@ fn warhead_removal_boundaries_follow_min_max_counts_and_groups() {
             payload: crate::sim::projectile::ProjectilePayload::new(1, warhead_ref, None, false),
             reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
         };
-        sim.commit_attach_effect_detonations(
-            &[detonation],
+        sim.commit_projectile_detonations(
             &rules,
             None,
+            &[detonation],
             &mut crate::sim::world::FrameEffects::empty(),
         );
     };
@@ -466,10 +467,10 @@ fn a_removed_effect_fires_its_remove_weapon() {
         payload: crate::sim::projectile::ProjectilePayload::new(1, warhead_ref, None, false),
         reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
     };
-    sim.commit_attach_effect_detonations(
-        &[detonation],
+    sim.commit_projectile_detonations(
         &rules,
         None,
+        &[detonation],
         &mut crate::sim::world::FrameEffects::empty(),
     );
     assert_eq!(
@@ -1105,6 +1106,50 @@ fn a_weapon_hit_attaches_its_own_effect_list() {
     );
 }
 
+/// Apply `warhead`'s attach list to `target`, as its detonation does.
+fn attach_by_warhead(
+    sim: &mut Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    target: u64,
+    warhead: crate::sim::intern::InternedId,
+) {
+    let detonations = crate::sim::attach_effect::apply_warhead_attach_effects(
+        target,
+        warhead,
+        None,
+        None,
+        rules,
+        &mut crate::sim::attach_effect::AttachEffectAnimOwners {
+            object_placement_scope_depth: sim.object_placement_scope_depth(),
+            substrate: &mut sim.substrate,
+            interner: &mut sim.interner,
+            building_upgrade_art_names: &sim.building_upgrade_art_names,
+            terrain_objects: &mut sim.terrain_objects,
+            ore_growth_config: &sim.ore_growth_config,
+            ore_growth_state: &mut sim.ore_growth_state,
+            houses: &sim.houses,
+            session: &sim.session,
+            rng: &mut sim.scenario_rng,
+            native_unique_ids: &mut sim.native_unique_ids,
+            fog: &mut sim.fog,
+            lifecycle_test_events: &mut sim.lifecycle_test_events,
+            sounds: &mut sim.sound_events,
+            projectiles: &mut sim.projectiles,
+            waves: &mut sim.waves,
+            expiry_listeners: &mut sim.expiry_listeners,
+            resolved_terrain: &mut sim.map.resolved_terrain,
+            shared_cell_dummy: &sim.map.shared_cell_dummy,
+            overlay_grid: &mut sim.map.overlay_grid,
+            smudge_grid_slot: &mut sim.map.smudge_grid,
+            dirty_cells: &mut sim.dirty_cells,
+            power_states: &sim.power_states,
+            alpha_shapes: &mut sim.alpha_shapes,
+        },
+    );
+    let effects = &mut crate::sim::world::FrameEffects::empty();
+    sim.commit_projectile_detonations(rules, None, &detonations, effects);
+}
+
 /// Phobos `AEAttachInfoTypeClass::GetAttachParams(index, false)` still applies
 /// a warhead's `AttachEffect.InitialDelays`; only `Delays` and
 /// `RecreationDelays` are skipped.
@@ -1121,15 +1166,7 @@ fn a_warhead_initial_delay_reaches_the_instance() {
     );
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     let warhead_ref = sim.interner.intern("HIT");
-    sim.apply_warhead_attach_effects(
-        target,
-        warhead_ref,
-        None,
-        None,
-        &rules,
-        &mut crate::sim::world::FrameEffects::empty(),
-        None,
-    );
+    attach_by_warhead(&mut sim, &rules, target, warhead_ref);
     let instance = &sim
         .entities()
         .get(target)
@@ -1448,15 +1485,7 @@ fn temporal_action_pauses_the_effect_animation() {
     );
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     let warhead = sim.interner.intern("HIT");
-    sim.apply_warhead_attach_effects(
-        target,
-        warhead,
-        None,
-        None,
-        &rules,
-        &mut crate::sim::world::FrameEffects::empty(),
-        None,
-    );
+    attach_by_warhead(&mut sim, &rules, target, warhead);
     sim.update_phobos_attach_effects(target, &rules);
     let anim = sim
         .entities()
@@ -1549,15 +1578,7 @@ fn cumulative_restart_off_changes_the_animation_in_place() {
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     let warhead = sim.interner.intern("HIT");
     let attach = |sim: &mut Simulation| {
-        sim.apply_warhead_attach_effects(
-            target,
-            warhead,
-            None,
-            None,
-            &rules,
-            &mut crate::sim::world::FrameEffects::empty(),
-            None,
-        );
+        attach_by_warhead(sim, &rules, target, warhead);
     };
     attach(&mut sim);
     sim.update_phobos_attach_effects(target, &rules);
@@ -1636,15 +1657,7 @@ fn reset_on_reapply_recreates_the_animation() {
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     let warhead = sim.interner.intern("HIT");
     let attach = |sim: &mut Simulation| {
-        sim.apply_warhead_attach_effects(
-            target,
-            warhead,
-            None,
-            None,
-            &rules,
-            &mut crate::sim::world::FrameEffects::empty(),
-            None,
-        );
+        attach_by_warhead(sim, &rules, target, warhead);
     };
     attach(&mut sim);
     sim.update_phobos_attach_effects(target, &rules);
@@ -1710,15 +1723,7 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
             other, false,
         ));
     let warhead = sim.interner.intern("HIT");
-    sim.apply_warhead_attach_effects(
-        target,
-        warhead,
-        None,
-        None,
-        &rules,
-        &mut crate::sim::world::FrameEffects::empty(),
-        None,
-    );
+    attach_by_warhead(&mut sim, &rules, target, warhead);
     let old_owner = sim.substrate.entities.get(target).unwrap().owner();
     let new_owner = sim.substrate.entities.get(other).unwrap().owner();
     let discarded = |sim: &Simulation| {

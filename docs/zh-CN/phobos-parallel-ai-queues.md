@@ -6,7 +6,7 @@ lang: zh-CN
 
 # 可选的 Phobos 分类 AI 克隆限制
 
-这些键让遭遇战中的电脑阵营并行克隆生产，只排除你指定的类别或科技对象。它们在每个构建中都生效：规则、模式或地图里出现 `ForbidParallelAIQueues` 键，就会为整局打开 Phobos（见 [Phobos 开关](phobos.md#the-phobos-switch)）；没有 Phobos 时这些都不运行。Ares 也会读的 `AllowParallelAIQueues` 本身并不能打开它。
+这些键让遭遇战中的电脑阵营并行克隆生产，只排除你指定的类别或科技对象。它们在每个构建中都生效：在规则、模式或地图里将 `ForbidParallelAIQueues` 键设为开启（`=yes`），就会为整局打开 Phobos（见 [Phobos 开关](phobos.md#the-phobos-switch)），而设为 `=no`（原版默认值）则不会打开 Phobos；没有 Phobos 时这些都不运行。Ares 也会读的 `AllowParallelAIQueues` 本身并不能打开它。
 
 ```ini
 [GlobalControls]

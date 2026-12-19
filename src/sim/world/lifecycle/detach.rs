@@ -433,11 +433,10 @@ impl Simulation {
                         arg6: true,
                     },
                 );
-                let nested = crate::sim::combat::world_receiver::commit_entities(
+                let (nested, _) = crate::sim::combat::world_receiver::commit_receiver(
                     self,
                     run,
-                    &[event],
-                    Some(false),
+                    event.into(),
                     rules,
                     overlay_registry,
                     &mut under_attack_events,

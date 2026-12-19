@@ -60,6 +60,22 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
     load_session(root, "XMP03T4.MAP", 0x1234_5678, launch).expect("stock Battle loads")
 }
 
+#[test]
+fn driverless_stock_scene_runs_teams_dormant_on_purpose() {
+    let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let scene = stock_scene(&root);
+    let teams = scene
+        .sim()
+        .test_parts()
+        .team_script_vm
+        .as_any()
+        .downcast_ref::<crate::sim::teams::DormantTeams>()
+        .expect("driverless scenes keep the dormant team stand-in");
+    assert!(teams.runs_without_scripts_for_test());
+}
+
 fn tank_factory(sim: &Simulation, owner: InternedId) -> &Factory {
     sim.test_parts().production
         .factories()

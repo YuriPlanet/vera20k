@@ -19,8 +19,8 @@
 //! - [`app_state_closures_are_pinned_per_file`]: the closures and callback
 //!   types that hand the whole client to code that runs later only fall: a
 //!   handler or a handler table takes the owners its handlers use, and what
-//!   stays is the deferred continuations (`ShellExitThen`) that rebuild
-//!   several owners at once, which the frame loop runs.
+//!   must happen later is data its caller carries out, as `ShellExitThen`
+//!   names the step after a page's slide-out.
 //! - [`client_cells_are_pinned_per_file_with_a_reason`]: a `RefCell`,
 //!   `Cell`, `OnceCell`, `LazyCell`, `UnsafeCell` or `thread_local!` stays
 //!   only for a stated reason, and [`CELLS_TO_REMOVE`], the cells that only
@@ -44,6 +44,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
+mod pins;
+
+use self::pins::{APP_STATE_CLOSURES, APP_STATE_TAKERS};
 use super::shared_state::std_cell_uses;
 use super::{
     CallKind, ENGINE, FieldDecl, FnSpan, blank_comments_and_literals, call_at, closing,
@@ -182,63 +185,12 @@ fn app_state_takers_are_pinned_per_file() {
          Only an entry point named in the module doc of \
          src/architecture_guards/client_owners.rs may take it.\n\
          Fewer: lower the pin, so the ratchet keeps them out.\n\
-         Lines for APP_STATE_TAKERS (sorted by file):\n{}",
+         Lines for APP_STATE_TAKERS in src/architecture_guards/client_owners/pins.rs \
+         (sorted by file):\n{}",
         changes.join("\n"),
         lines.join("\n")
     );
 }
-
-/// Each client file's count of functions that take AppState.
-#[rustfmt::skip]
-const APP_STATE_TAKERS: &[(&str, usize)] = &[
-    ("app/browser_lifecycle.rs", 2),
-    ("app/campaign_defeat.rs", 3),
-    ("app/campaign_victory.rs", 1),
-    ("app/frame.rs", 6),
-    ("app/graphics_lost.rs", 2),
-    ("app/graphics_recovery.rs", 7),
-    ("app/handler.rs", 24),
-    ("app/headless.rs", 1),
-    ("app/hidden_run.rs", 5),
-    ("app/in_game.rs", 8),
-    ("app/initialize.rs", 1),
-    ("app/input/ime.rs", 14),
-    ("app/input_driver.rs", 15),
-    ("app/lan_service_driver/cooperative.rs", 1),
-    ("app/lan_service_driver/lobby.rs", 3),
-    ("app/lan_service_driver/maps.rs", 4),
-    ("app/lan_service_driver/mod.rs", 7),
-    ("app/lan_service_driver/options.rs", 5),
-    ("app/lan_service_driver/setup_room.rs", 3),
-    ("app/loading/pump.rs", 11),
-    ("app/loading/transitions.rs", 2),
-    ("app/match_hold.rs", 1),
-    ("app/match_runtime/narrative_driver.rs", 3),
-    ("app/match_runtime/network_match_driver.rs", 1),
-    ("app/match_runtime/restore.rs", 1),
-    ("app/match_runtime/sim_tick_driver.rs", 15),
-    ("app/menus_driver.rs", 14),
-    ("app/mod.rs", 6),
-    ("app/network_goodbye.rs", 3),
-    ("app/online_driver/lan.rs", 14),
-    ("app/online_driver/mod.rs", 16),
-    ("app/online_driver/setup.rs", 30),
-    ("app/online_driver/wol.rs", 22),
-    ("app/persistence/commands.rs", 3),
-    ("app/shell_capture_driver.rs", 3),
-    ("app/shell_driver.rs", 64),
-    ("app/shell_wol_driver/live_service.rs", 3),
-    ("app/shell_wol_driver/live_service/events.rs", 1),
-    ("app/shell_wol_driver/live_service/match_start.rs", 7),
-    ("app/shell_wol_driver/live_service/requests.rs", 5),
-    ("app/shell_wol_driver/live_service/responses.rs", 1),
-    ("app/shell_wol_driver/mod.rs", 1),
-    ("app/shell_wol_driver/test_service.rs", 11),
-    ("app/spawn_launch.rs", 8),
-    ("app/telemetry_capture.rs", 3),
-    ("web.rs", 1),
-    ("web/loop_wake.rs", 12),
-];
 
 /// Closures and callback types that hand the whole client to code that runs
 /// later, by file, pinned exactly. What names `AppState` is what names it
@@ -246,13 +198,14 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
 /// holds it. What counts:
 ///
 /// - each `Fn`, `FnMut`, `FnOnce` or `fn` pointer type whose own parameters
-///   name it, wherever it is written: an alias (`type ShellExitThen =
-///   Box<dyn FnOnce(&mut AppState)>`), a parameter (`then: impl FnOnce(&mut
-///   AppState)`), a binding or a closure's parameter;
+///   name it, wherever it is written: an alias (`type Later = Box<dyn
+///   FnOnce(&mut AppState)>`), a field or variant holding one, a
+///   parameter (`then: impl FnOnce(&mut AppState)`), a binding or a
+///   closure's parameter;
 /// - each closure with a parameter typed so (`|state: &mut AppState| ..`);
 /// - each other closure written where such a callback is expected: as the
 ///   argument of a function, method, tuple struct or tuple variant whose
-///   parameter there is one or holds one (`then: ShellExitThen`), or in the
+///   parameter there is one or holds one (`then: Later`), or in the
 ///   value of a `let`, `const` or `static` typed so (a handler table),
 ///   through `Box::new`, `Rc::new`, `Arc::new`, `Some`, `Ok`, `Err`,
 ///   tuples, arrays and blocks. A closure in another closure's body counts
@@ -276,28 +229,14 @@ fn app_state_closures_are_pinned_per_file() {
          {callbacks:?}, by file (pinned -> found [kind:line]):\n{}\n\
          More: new code hands the whole client to code that runs later. Give the handler \
          a callback over the owners or parts it uses, or return what must happen as data \
-         for its caller to apply. Only a deferred continuation that rebuilds several owners \
-         at once, as the module doc of src/architecture_guards/client_owners.rs names them, \
-         may hold it.\n\
+         for its caller to apply, as `ShellExitThen` does for a page's slide-out.\n\
          Fewer: lower the pin, so the ratchet keeps them out.\n\
-         Lines for APP_STATE_CLOSURES (sorted by file):\n{}",
+         Lines for APP_STATE_CLOSURES in src/architecture_guards/client_owners/pins.rs \
+         (sorted by file):\n{}",
         changes.join("\n"),
         lines.join("\n")
     );
 }
-
-/// Each client file's count of closures and callback types over AppState.
-#[rustfmt::skip]
-const APP_STATE_CLOSURES: &[(&str, usize)] = &[
-    ("app/handler.rs", 28),
-    ("app/lan_service_driver/mod.rs", 1),
-    ("app/menus_driver.rs", 2),
-    ("app/online_driver/lan.rs", 2),
-    ("app/online_driver/setup.rs", 2),
-    ("app/online_driver/wol.rs", 1),
-    ("app/shell_capture_driver.rs", 3),
-    ("app/shell_driver.rs", 27),
-];
 
 /// The cell kinds the client keeps only with a reason.
 const CELL_KINDS: [&str; 6] = [

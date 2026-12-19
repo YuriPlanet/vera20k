@@ -14,15 +14,24 @@ use crate::app::diagnostics::shell_capture::host::{
     ShellMoviePlayerView,
 };
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
+use crate::app::frontend::menu_page_render::FamilyPage;
 use crate::app::frontend::shell_transition::{hold_shell_exit_for_capture, shell_exit_kind_wave};
 use crate::app::frontend::state::FrontendState;
+use crate::app::input::keyboard::KeyboardInput;
+use crate::app::input::multiplayer_setup::SetupInput;
 use crate::app::loading::pump::{
     LoadingScreen, NextLoadingFrame, loading_campaign_startup, loading_map_source,
     network_loading_presentation, next_native_loading_frame,
 };
 use crate::app::match_runtime::state::MatchState;
-use crate::app::shell_driver::MovieReturn;
-use crate::app::shell_rules::{RulesSource, active_rules};
+use crate::app::online_driver::setup::wol_room_event;
+use crate::app::online_driver::wol::WolCall;
+use crate::app::online_driver::{lan, setup, wol};
+use crate::app::shell_driver::{CampaignPageInput, MovieReturn, ShellExitThen};
+use crate::app::shell_lan::LanInput;
+use crate::app::shell_network_setup::RoomMemberEvent;
+use crate::app::shell_rules::active_rules;
+use crate::app::shell_wol::leaf::Pointer;
 use crate::app::{App, AppState};
 
 pub(crate) fn shell_frontend_view(frontend: &FrontendState) -> ShellFrontendView<'_> {
@@ -272,10 +281,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::TestServiceMatchbotOptions { host, guest } => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 let rules = active_rules(
                     rules_source,
                     &state.shell_rules,
@@ -293,10 +299,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::HostOptions(Box::new(options)))
             }
             ShellCaptureCommand::UseLanguage(tag) => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 let applied = crate::app::shell_driver::use_language(
                     &mut state.frontend,
                     &mut state.maps,
@@ -335,15 +338,21 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Bool(accepted))
             }
             ShellCaptureCommand::ApplyChooseMapLeave(leave) => {
-                App::apply_choose_map_leave(state, leave);
+                App::choose_map(
+                    state,
+                    crate::app::shell_driver::ChooseMapInput::Leave(leave),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ApplyRandomMapLeave(leave) => {
-                App::apply_random_map_leave(state, leave);
+                App::random_map(state, crate::app::shell_driver::RandomMapStep::Leave(leave));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ApplySavedGameInput(results) => {
-                App::apply_saved_game_input(state, results);
+                App::saved_game_input(
+                    state,
+                    crate::app::shell_saved_games::SavedGameInput::Results(results),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ApplySkirmishLeave(leave) => {
@@ -351,14 +360,11 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::CloseReplays => {
-                App::close_replays(state);
+                App::replays(state, crate::app::shell_driver::ReplaysStep::Close);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::EnterInGameMenuState(next) => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 App::enter_in_game_menu_state(
                     &mut state.platform,
                     &state.config,
@@ -380,19 +386,25 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleCampaignMouseUp => {
-                App::handle_campaign_mouse_up(state);
+                App::campaign_page(state, CampaignPageInput::Pointer(Some(false)));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleCampaignScoreMouse(down) => {
                 App::handle_campaign_score_mouse(state, down);
                 Ok(ShellCaptureReply::Done)
             }
-            ShellCaptureCommand::HandleChooseMapPromptMouseDown => Ok(ShellCaptureReply::Bool(
-                App::handle_choose_map_prompt_mouse_down(state),
-            )),
-            ShellCaptureCommand::HandleChooseMapPromptMouseUp => Ok(ShellCaptureReply::Bool(
-                App::handle_choose_map_prompt_mouse_up(state),
-            )),
+            ShellCaptureCommand::HandleChooseMapPromptMouseDown => {
+                Ok(ShellCaptureReply::Bool(App::choose_map(
+                    state,
+                    crate::app::shell_driver::ChooseMapInput::Pointer(Some(true)),
+                )))
+            }
+            ShellCaptureCommand::HandleChooseMapPromptMouseUp => {
+                Ok(ShellCaptureReply::Bool(App::choose_map(
+                    state,
+                    crate::app::shell_driver::ChooseMapInput::Pointer(Some(false)),
+                )))
+            }
             ShellCaptureCommand::HandleLauncherOptionsMouse(down) => {
                 App::handle_launcher_options_mouse(state, down);
                 Ok(ShellCaptureReply::Done)
@@ -409,7 +421,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleMainMenuShellMouse(down) => {
-                App::handle_main_menu_shell_mouse(state, down);
+                App::handle_family_page_mouse(state, FamilyPage::MainMenu, down);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleModsMouse(down) => {
@@ -421,7 +433,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleReplaysMouse(down) => {
-                App::handle_replays_mouse(state, down);
+                App::replays(state, crate::app::shell_driver::ReplaysStep::Pointer(down));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleScoreShellMouse(down) => {
@@ -441,15 +453,15 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleSkirmishShellMouseDown => {
-                App::handle_skirmish_shell_mouse_down(state);
+                App::skirmish_pointer(state, Some(true));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleSkirmishShellMouseMove => {
-                App::handle_skirmish_shell_mouse_move(state);
+                App::skirmish_pointer(state, None);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleSkirmishShellMouseUp => {
-                App::handle_skirmish_shell_mouse_up(state);
+                App::skirmish_pointer(state, Some(false));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleWolKey {
@@ -457,44 +469,38 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 pressed,
                 text,
             } => {
-                App::handle_wol_key(state, code, pressed, text.as_deref());
+                let text = text.as_deref();
+                wol::route(
+                    state,
+                    WolCall::Key {
+                        code,
+                        pressed,
+                        text,
+                    },
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleWolMouseDown => {
-                App::handle_wol_mouse_down(state);
+                wol::route(state, WolCall::Pointer(Pointer::Down));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleWolMouseMove => {
-                App::handle_wol_mouse_move(state);
+                wol::route(state, WolCall::Pointer(Pointer::Move));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::HandleWolMouseUp => {
-                App::handle_wol_mouse_up(state);
+                wol::route(state, WolCall::Pointer(Pointer::Up));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::LeaveShellDialog { kind, then } => {
-                match then {
-                    LeaveShellThen::MainMenuAction(action) => {
-                        App::leave_shell_dialog(state, kind, move |state| {
-                            App::handle_main_menu_shell_action(state, action);
-                        });
-                    }
+                let then = match then {
+                    LeaveShellThen::MainMenuAction(action) => ShellExitThen::MainMenuAction(action),
                     LeaveShellThen::SinglePlayerAction(action) => {
-                        App::leave_shell_dialog(state, kind, move |state| {
-                            App::handle_single_player_shell_action(state, action);
-                        });
+                        ShellExitThen::SinglePlayerAction(action)
                     }
-                    LeaveShellThen::OpenMoviesCreditsPage => {
-                        App::leave_shell_dialog(state, kind, |state| {
-                            crate::app::shell_movies_credits::open_movies_credits_page(
-                                &mut state.frontend.chrome,
-                                &mut state.frontend.main_menu,
-                                &mut state.movies,
-                                &mut state.dialogs,
-                            );
-                        });
-                    }
-                }
+                    LeaveShellThen::OpenMoviesCreditsPage => ShellExitThen::OpenMoviesCredits,
+                };
+                App::leave_shell_dialog_then(state, kind, then);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ReturnToMainMenu => {
@@ -502,15 +508,24 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ReturnToReplays => {
-                App::return_to_replays(state);
+                App::replays(state, crate::app::shell_driver::ReplaysStep::Return);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::StartCreditsRoll(return_to) => {
-                App::start_credits_roll(state, return_to);
+                App::credits_roll(
+                    state,
+                    crate::app::shell_driver::CreditsStep::Start(return_to),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::StartFullscreenMovie { name } => {
-                App::start_fullscreen_movie(state, &name, MovieReturn::MoviesAndCredits);
+                App::fullscreen_movie(
+                    state,
+                    crate::app::shell_driver::MovieStep::Start(
+                        &name,
+                        MovieReturn::MoviesAndCredits,
+                    ),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::StartSpawnSession(request) => {
@@ -518,10 +533,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ApplySidebarAction(action) => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 crate::app::in_game_dispatch::apply_sidebar_action(
                     &mut state.platform,
                     &state.config,
@@ -567,10 +579,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::ChromeRoute(route))
             }
             ShellCaptureCommand::ChatReceivePacket { name, color, text } => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 let mut sounds = crate::app::ui_sound::UiSounds::default();
                 crate::app::input_driver::chat_receive_packet(
                     &state.platform,
@@ -637,10 +646,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 pressed,
                 repeat,
             } => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 let handled = crate::app::input_driver::watching_key(
                     &state.platform,
                     &mut state.match_state,
@@ -654,10 +660,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Bool(handled))
             }
             ShellCaptureCommand::WatchingMouse { button, pressed } => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 crate::app::input_driver::watching_mouse(
                     &state.platform,
                     &mut state.renderer,
@@ -683,10 +686,7 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::ActivateAbort(button) => {
-                let rules_source = RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
+                let rules_source = state.frontend.chrome.rules_source();
                 crate::app::menus_driver::activate_abort(
                     &mut state.platform,
                     &state.config,
@@ -709,11 +709,14 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::KeyboardCursorMoved => {
-                crate::app::menus_driver::keyboard_cursor_moved(state);
+                crate::app::menus_driver::keyboard_input(state, KeyboardInput::Move);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::KeyboardMouse { button, pressed } => {
-                crate::app::menus_driver::keyboard_mouse(state, button, pressed);
+                crate::app::menus_driver::keyboard_input(
+                    state,
+                    KeyboardInput::Button(button, pressed),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SaveGame {
@@ -740,74 +743,89 @@ impl ShellCaptureHost for EntryShellCaptureHost<'_> {
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::CoopScoreMouse { button, pressed } => {
-                crate::app::online_driver::coop_score_mouse(state, button, pressed);
+                crate::app::online_driver::coop_score_input(
+                    state,
+                    crate::app::input::coop_score::CoopScoreInput::Button(button, pressed),
+                );
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::CoopServiceEvent(event) => {
-                crate::app::online_driver::coop_service_event(state, *event)?;
+                let difficulty = state
+                    .frontend
+                    .multiplayer_shell_runtime
+                    .cooperative_difficulty();
+                let step = state
+                    .match_state
+                    .session
+                    .cooperative_round_event(*event, difficulty)?;
+                crate::app::online_driver::coop_round_step(state, step);
+                state.platform.window.request_redraw();
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::LanApplyStep(step) => {
-                crate::app::online_driver::lan::apply_step(state, *step);
+                lan::apply_step(state, *step);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::LanCursorMoved => {
-                crate::app::online_driver::lan::cursor_moved(state);
+                lan::route(state, LanInput::Move);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::LanKeyPress { code, text } => {
-                crate::app::online_driver::lan::key_press(state, code, text.as_deref());
+                lan::route(state, LanInput::Press(code, text.as_deref()));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::LanMouse { button, pressed } => {
-                crate::app::online_driver::lan::mouse(state, button, pressed);
+                lan::route(state, LanInput::Button(button, pressed));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupApplyAction(action) => {
-                crate::app::online_driver::setup::apply_action(state, *action);
+                setup::apply_action(state, *action);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupCursorMoved => {
-                crate::app::online_driver::setup::cursor_moved(state);
+                setup::route(state, SetupInput::Move);
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupKeyPress { code, text } => {
-                crate::app::online_driver::setup::key_press(state, code, text.as_deref());
+                setup::route(state, SetupInput::Press(code, text.as_deref()));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupMouse { button, pressed } => {
-                crate::app::online_driver::setup::mouse(state, button, pressed);
+                setup::route(state, SetupInput::Button(button, pressed));
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupPrepareLanGuestHandoff => {
-                crate::app::online_driver::setup::prepare_lan_guest_handoff(state)?;
+                setup::prepare_lan_guest_handoff(state)?;
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupServiceEvent(event) => {
-                crate::app::online_driver::setup::service_event(state, *event)?;
+                setup::service_event(state, *event)?;
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupWheel(lines) => Ok(ShellCaptureReply::Bool(
-                crate::app::online_driver::setup::wheel(state, lines),
+                setup::route(state, SetupInput::Wheel(lines)).taken,
             )),
             ShellCaptureCommand::SetupWolMapStatus { name, status } => {
-                crate::app::online_driver::setup::wol_map_status(state, &name, status)?;
+                let name = &name;
+                wol_room_event(state, RoomMemberEvent::MapStatus { name, status })?;
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupWolPlayerReady { name, value } => {
-                crate::app::online_driver::setup::wol_player_ready(state, &name, value)?;
+                let name = &name;
+                wol_room_event(state, RoomMemberEvent::Ready { name, value })?;
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupWolUserJoined(name) => {
-                crate::app::online_driver::setup::wol_user_joined(state, name)?;
+                wol_room_event(state, RoomMemberEvent::Joined(name))?;
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::SetupWolUserLeft { name, operator } => {
-                crate::app::online_driver::setup::wol_user_left(state, &name, operator)?;
+                let name = &name;
+                wol_room_event(state, RoomMemberEvent::Left { name, operator })?;
                 Ok(ShellCaptureReply::Done)
             }
             ShellCaptureCommand::WolServiceEvent(event) => {
-                crate::app::online_driver::wol::service_event(state, *event);
+                wol::route(state, WolCall::Service(*event));
                 Ok(ShellCaptureReply::Done)
             }
         }

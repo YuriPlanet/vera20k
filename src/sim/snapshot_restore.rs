@@ -896,7 +896,9 @@ impl SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]> {
         .map_err(InvalidCustomMapContinuation)?;
         sim.substrate
             .raw_cell_occupation
-            .restore_saved_fallback_cell(self.raw_occupation, &sim.houses)
+            .restore_saved_fallback_cell(self.raw_occupation, |house| {
+                sim.houses.contains_key(house)
+            })
             .map_err(InvalidCustomMapContinuation)?;
         sim.substrate
             .base_reservations

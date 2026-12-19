@@ -70,6 +70,7 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::leave_dead_body;
 use crate::sim::world::object_ai_post_movement_promote_one;
+pub(crate) use vera20k_sim_world::sim::movement::infantry_action_state::doing_owns_sequence;
 
 pub const DO_READY: i32 = 0;
 pub const DO_GUARD: i32 = 1;
@@ -149,11 +150,6 @@ pub(crate) fn remap_water_action(
 /// target (`0x006FCF2D`), and its AI keeps Health 0 in them (`0x0051BC5E`).
 pub fn in_death_sequence(doing: i32) -> bool {
     matches!(doing, 0x0B..=0x0F | 0x14 | 0x15 | 0x22..=0x24)
-}
-
-/// Infantry's Doing/Stage owns its pose and completion for every locomotor.
-pub(crate) fn doing_owns_sequence(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Infantry
 }
 
 /// The native Infantry locomotor-class test, independent of which families
