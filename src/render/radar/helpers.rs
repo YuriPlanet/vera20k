@@ -700,13 +700,3 @@ mod radar_color_tests {
         );
     }
 }
-
-#[cfg(test)]
-pub fn test_radar_session(
-    mode: crate::sim::scenario_session_state::ScenarioGameMode,
-) -> crate::sim_runtime::scenario_session::ScenarioSession {
-    use crate::sim_runtime::scenario_session::{ScenarioDescriptor, ScenarioSession};
-    let mut session = ScenarioSession::from_descriptor(&ScenarioDescriptor::default());
-    session.set_game_mode(mode);
-    session
-}

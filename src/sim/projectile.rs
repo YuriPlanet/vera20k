@@ -146,10 +146,8 @@ impl ProjectileVisualState {
     }
 }
 
-/// CellClass virtual +0x48 @ 0x00486840 of the cell `MapClass::Get_CellClass`
-/// (`0x005657A0`) gives for `(rx, ry)`, through the simulation's lookup
-/// ([`crate::sim::movement::target_cell_coord`]): a cell off the map is the
-/// shared fallback CellClass, which the lookup stamps with the coordinate.
+/// Resolve the ground coordinate with [`crate::sim::movement::navcom_state::target_cell_coord`].
+/// An off-map lookup stamps the requested coordinate on the shared fallback cell.
 pub fn cell_ground_coord(
     terrain: Option<&ResolvedTerrainGrid>,
     rx: u16,
@@ -1177,17 +1175,13 @@ pub struct Projectile {
     /// Owner's House colour scheme for a `FirersPalette=` type
     /// (`0x00466519..0x0046653B`; -1 otherwise), which the draw selects
     /// (`0x004683A1`). VERA keeps that House; the presentation maps it to its
-    /// scheme. Written by [`Simulation::construct_bullet_scheme`].
-    ///
-    /// [`Simulation::construct_bullet_scheme`]: crate::sim::world::Simulation::construct_bullet_scheme
+    /// scheme. The runtime sets this in `Simulation::construct_bullet_scheme`.
     #[serde(default)]
     firer_house: Option<InternedId>,
     /// Phobos `BulletExt::FirerHouse`, set by `BulletExt::InitializeState`
     /// (`0x466556`): the Owner Techno's House at construction, kept after the
     /// owner expires. Independent of the palette-only `firer_house` above.
-    /// Written by [`Simulation::construct_bullet_scheme`].
-    ///
-    /// [`Simulation::construct_bullet_scheme`]: crate::sim::world::Simulation::construct_bullet_scheme
+    /// The runtime sets this in `Simulation::construct_bullet_scheme`.
     #[serde(default)]
     phobos_firer_house: Option<InternedId>,
     /// Ares BulletExt `+0x8` NukeSW: the superweapon type whose nuke this

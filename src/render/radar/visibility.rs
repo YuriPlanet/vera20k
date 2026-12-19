@@ -645,10 +645,8 @@ pub fn build_radar_object_update(
     }
 }
 
-/// `0x0070DB0A..0x0070DB21`: `MapClass::Is_Cell_In_Playfield @ 0x00578540`
-/// (mode 1) on the object's GetCell (vt+0x1C4,
-/// [`crate::sim::movement::ground_pose::entity_navigation_cell_identity`]). Without
-/// the map the object stays off the radar, as it did before this step.
+/// Test the object's [navigation cell](RadarFacts::navigation_cell) against
+/// the height-aware playfield bounds. Without a map the object stays off radar.
 fn radar_edge_cell_in_playfield(
     facts: &RadarFacts,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
