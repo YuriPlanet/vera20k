@@ -131,6 +131,29 @@ impl Houses {
         self.states.get(name)
     }
 
+    /// Name for telemetry, logs and diagnostics. Internal keys of repeated
+    /// `[Houses]` entries (`\0HOUSE:{index}:{name}`) resolve to the House's
+    /// native stored scenario name; ordinary owner keys and every lookup,
+    /// alliance, colour and save identity stay as interned.
+    pub fn display_name<'a>(
+        &'a self,
+        owner: InternedId,
+        interner: &'a crate::sim::intern::StringInterner,
+    ) -> &'a str {
+        let key = interner.resolve(owner);
+        let Some(rest) = key.strip_prefix(crate::map::houses::INTERNAL_HOUSE_KEY_PREFIX) else {
+            return key;
+        };
+        if let Some(name) = self
+            .states
+            .get(&owner)
+            .and_then(HouseState::native_scenario_name)
+        {
+            return name;
+        }
+        rest.split_once(':').map_or(key, |(_, name)| name)
+    }
+
     /// Mobile objects on revealed ground need current sight under Fog of War
     /// unless the viewer has a map-wide reveal. Gap generators can invalidate
     /// the repeat-reveal check without ending that reveal. The caller still

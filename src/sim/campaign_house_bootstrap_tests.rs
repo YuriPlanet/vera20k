@@ -587,7 +587,12 @@ fn fresh_campaign_keeps_repeated_house_names_at_distinct_indices_and_ally_bits()
             sim.houses[&order[index]].native_scenario_name(),
             Some(expected)
         );
+        assert_eq!(sim.house_display_name(order[index]), expected);
     }
+    assert_eq!(sim.interner.resolve(order[0]), "GDI");
+    assert_eq!(sim.interner.resolve(order[1]), "\0HOUSE:1:GDI");
+    assert_eq!(sim.interner.resolve(order[2]), "\0HOUSE:2:gdi");
+    assert_eq!(sim.interner.resolve(order[3]), "Nod");
     assert_eq!(
         Simulation::scenario_house_named(&sim.houses, "GDI"),
         Some(order[0])
@@ -816,6 +821,22 @@ fn construct_authored_campaign(
     start: &AuthoredCampaignStart,
     local_source: Option<i8>,
 ) -> Simulation {
+    construct_authored_campaign_with_map(
+        start,
+        local_source,
+        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+          [Basic]\nPlayer=One\n[Houses]\n0=One\n1=Two\n2=Computer\n\
+          [One]\nCountry=Americans\nCredits=10\nPlayerControl=Yes\n\
+          [Two]\nCountry=Americans\nCredits=10\n\
+          [Computer]\nCountry=Americans\nCredits=10\nPlayerControl=Yes\n",
+    )
+}
+
+fn construct_authored_campaign_with_map(
+    start: &AuthoredCampaignStart,
+    local_source: Option<i8>,
+    map_bytes: &[u8],
+) -> Simulation {
     let root = IniFile::from_str(
         "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
          [Countries]\n0=Americans\n[Americans]\nColor=Gold\n\
@@ -829,14 +850,7 @@ fn construct_authored_campaign(
         Default::default(),
     )
     .unwrap();
-    let map = MapFile::from_bytes(
-        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
-          [Basic]\nPlayer=One\n[Houses]\n0=One\n1=Two\n2=Computer\n\
-          [One]\nCountry=Americans\nCredits=10\nPlayerControl=Yes\n\
-          [Two]\nCountry=Americans\nCredits=10\n\
-          [Computer]\nCountry=Americans\nCredits=10\nPlayerControl=Yes\n",
-    )
-    .unwrap();
+    let map = MapFile::from_bytes(map_bytes).unwrap();
     let (rules, _, _, receipt) = process
         .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
         .unwrap()
@@ -864,6 +878,59 @@ fn construct_authored_campaign(
         )
         .unwrap()
         .0
+}
+
+#[test]
+fn authored_manifest_house_references_stay_case_insensitive_and_take_first_roster_match() {
+    use crate::sim::control_authority::ControlScope;
+
+    // Manifest House references are authored VERA IDs compared without ASCII
+    // case (CampaignStage::validate_house_names and read_grant). When the map
+    // carries both spellings, the first roster entry matching case-insensitively
+    // takes the role and grant; native FromName for live objects stays byte-exact.
+    let manifest = CampaignManifest::read(
+        "campaign.ini",
+        b"[Stage Start]\nMap=first.map\n[Roles Start]\nLead=gdi\nSupport=Nod\n\
+          [Grants Start]\nsupport.GDI=UnitsOnly\n"
+            .as_slice(),
+    )
+    .unwrap();
+    let stage = &manifest.stages[0];
+    stage
+        .validate_house_names(["GDI", "gdi", "Nod"])
+        .unwrap();
+    let start = AuthoredCampaignStart::from_stage(stage, 0, 1, Default::default()).unwrap();
+    let sim = construct_authored_campaign_with_map(
+        &start,
+        Some(0),
+        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+          [Basic]\nPlayer=GDI\n[Houses]\n0=GDI\n1=gdi\n2=Nod\n\
+          [GDI]\nCountry=Americans\nCredits=10\nPlayerControl=Yes\n\
+          [gdi]\nCountry=Americans\nCredits=10\n\
+          [Nod]\nCountry=Americans\nCredits=10\n",
+    );
+    let order = sim.houses.order();
+    assert_eq!(order.len(), 3);
+    assert_eq!(sim.house_display_name(order[0]), "GDI");
+    assert_eq!(sim.house_display_name(order[1]), "gdi");
+    assert_eq!(Simulation::scenario_house_named(&sim.houses, "gdi"), Some(order[1]));
+    assert!(sim.houses[&order[0]].is_human());
+    assert!(sim.houses[&order[2]].is_human());
+    assert!(!sim.houses[&order[1]].is_human());
+    assert_eq!(
+        sim.control_scope_for_source(0, order[0]),
+        ControlScope::OwnFull
+    );
+    assert_eq!(
+        sim.control_scope_for_source(1, order[2]),
+        ControlScope::OwnFull
+    );
+    assert_eq!(
+        sim.control_scope_for_source(1, order[0]),
+        ControlScope::UnitsOnly
+    );
+    assert_eq!(sim.control_scope_for_source(0, order[2]), ControlScope::None);
+    assert_eq!(sim.control_scope_for_source(1, order[1]), ControlScope::None);
 }
 
 #[test]

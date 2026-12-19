@@ -144,6 +144,10 @@ pub fn find_house_index<'a>(
     names.into_iter().position(|name| name == requested)
 }
 
+/// Namespace of interner keys for repeated `[Houses]` entries. Diagnostics
+/// resolve these back to the stored name through `Simulation::house_display_name`.
+pub const INTERNAL_HOUSE_KEY_PREFIX: &str = "\0HOUSE:";
+
 impl HouseRoster {
     /// Internal interner key for roster entry `index`.
     ///
@@ -166,7 +170,10 @@ impl HouseRoster {
                 .take(index)
                 .any(|prior| normalize_house_name(&prior.name) == normalized)
             {
-                Cow::Owned(format!("\0HOUSE:{index}:{}", house.name))
+                Cow::Owned(format!(
+                    "{INTERNAL_HOUSE_KEY_PREFIX}{index}:{}",
+                    house.name
+                ))
             } else {
                 Cow::Borrowed(house.name.as_str())
             },

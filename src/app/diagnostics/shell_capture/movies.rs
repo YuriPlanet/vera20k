@@ -3306,7 +3306,7 @@ fn installed_campaign_runtime_receipt(
         "destinations": {"next": match_state.map_meta.basic().next_scenario,
             "alternate": match_state.map_meta.basic().alt_next_scenario},
         "campaign_difficulty_rows": {"player": player_difficulty as i32, "computer": computer_difficulty as i32},
-        "current_house": {"name": sim.interner().resolve(current), "native_unique_id": current_native_id},
+        "current_house": {"name": sim.house_display_name(current), "native_unique_id": current_native_id},
         "fog": {"enabled": sim.session().game_options().fog_of_war,
             "shroud_growth": {"enabled": rules.general.shroud_grow,
                 "interval": rules.general.shroud_growth_interval_frames(),
@@ -3317,7 +3317,7 @@ fn installed_campaign_runtime_receipt(
             "snapshots": sim.fog().fogged_objects().values().filter_map(|record| {
                 let drawing = record.drawing.as_ref()?;
                 Some(json!({"id": record.id, "viewer": sim.interner().resolve(record.viewer),
-                    "source": record.source_entity_id, "owner": sim.interner().resolve(drawing.owner),
+                    "source": record.source_entity_id, "owner": sim.house_display_name(drawing.owner),
                     "location": drawing.location, "records": drawing.records.iter().map(|row| {
                         json!({"type": sim.interner().resolve(row.type_ref), "frame": row.frame})
                     }).collect::<Vec<_>>()}))

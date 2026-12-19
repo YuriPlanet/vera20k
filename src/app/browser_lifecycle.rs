@@ -67,7 +67,7 @@ impl App {
             json!(
                 sim.and_then(|sim| sim.terminal_score_snapshot().map(|snapshot| {
                     snapshot.rows.iter().map(|row| json!({
-                "house": sim.interner().resolve(row.owner),
+                "house": sim.house_display_name(row.owner),
                 "country": row.country.map(|country| sim.interner().resolve(country)),
                 "survived": row.survived,
                 "kills": row.kills, "losses": row.losses, "built": row.built,

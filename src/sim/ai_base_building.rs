@@ -2303,7 +2303,7 @@ fn exit_building_placement(
             );
             log::info!(
                 "{} placed {} at ({}, {})",
-                sim.interner.resolve(owner),
+                sim.house_display_name(owner),
                 ty.id,
                 site.0,
                 site.1

@@ -297,6 +297,11 @@ impl AuthoredCampaignStart {
             .collect()
     }
 
+    /// Campaign manifest House references are authored VERA IDs compared
+    /// without ASCII case (`CampaignStage::validate_house_names` and
+    /// `read_grant`), unlike the map's byte-exact native
+    /// `HouseClass::FindIndexByName @ 0x0050C170`. Equal folded entries
+    /// resolve to the first roster position.
     fn authored_house_index(roster: &HouseRoster, name: &str) -> anyhow::Result<u8> {
         roster
             .houses

@@ -990,7 +990,7 @@ impl TacticalCaptureSession {
                 let status = hot.status();
                 TacticalEntityObservation {
                     stable_id: id,
-                    owner: sim.interner().resolve(entity.owner()).to_owned(),
+                    owner: sim.house_display_name(entity.owner()).to_owned(),
                     type_id: sim.interner().resolve(entity.type_ref()).to_owned(),
                     cell: (entity.position.rx(), entity.position.ry()),
                     facing: sim

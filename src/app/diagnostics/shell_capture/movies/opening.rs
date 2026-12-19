@@ -1180,7 +1180,7 @@ impl OpeningCapture {
                     let status = hot.status();
                     json!({
                     "id": id, "type": sim.interner().resolve(entity.type_ref()),
-                    "owner": sim.interner().resolve(entity.owner()), "active": status.is_active(),
+                    "owner": sim.house_display_name(entity.owner()), "active": status.is_active(),
                     "limbo": status.in_limbo(),
                     "cell": [entity.position.rx(), entity.position.ry()],
                     "health": hot.health().current(), "mission": format!("{:?}", hot.mission()),
@@ -1271,7 +1271,7 @@ fn opening_observation(
             // frames; this must never substitute a receiver or recalculate power.
             building_receivers.push(json!({
                 "id": entity.stable_id(), "type": name,
-                "owner": sim.interner().resolve(entity.owner()),
+                "owner": sim.house_display_name(entity.owner()),
                 "cell": [entity.position.rx(), entity.position.ry()],
                 "health": core.health().current(),
                 "estimated_health": sim
@@ -1355,12 +1355,12 @@ fn opening_observation(
             settings,
         ),
         "camera_origin": [match_state.input.camera_x(), match_state.input.camera_y()],
-        "fog_viewer": viewer.map(|viewer| sim.interner().resolve(viewer)),
+        "fog_viewer": viewer.map(|viewer| sim.house_display_name(viewer)),
         "active_types": active_types, "flashing": flashing, "no_effects_anims": markers,
         "building_receivers": building_receivers, "aircraft": aircraft,
         "super_timers": rules.map(|rules|
             crate::sim::superweapon::super_timer_views(sim, rules).into_iter().map(|view|
-                json!({"owner": sim.interner().resolve(view.owner()),
+                json!({"owner": sim.house_display_name(view.owner()),
                     "type": sim.interner().resolve(view.sw_type()),
                     "remaining": view.frames_left(), "held": view.on_hold(),
                     "recharge": view.recharge_frames(), "place": view.place()}))
@@ -1686,7 +1686,7 @@ fn trace_houses(sim_runtime: &SimHost) -> Result<Value> {
             EntityCategory::Aircraft => 3,
         };
         houses
-            .entry(sim.interner().resolve(entity.owner()).to_owned())
+            .entry(sim.house_display_name(entity.owner()).to_owned())
             .or_default()[slot] += 1;
     }
     Ok(json!(

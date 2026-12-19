@@ -87,7 +87,7 @@ impl LiveLanCapture {
             .session()
             .current_house()
             .context("viewer has no army")?;
-        let name = sim.interner().resolve(owner);
+        let name = sim.house_display_name(owner);
         let house = sim.houses().index_of(owner).context("missing army")?;
         let local = stage.local_source.context("client has no source")?;
         let me = if self.host() { HOST_NAME } else { GUEST_NAME };

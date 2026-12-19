@@ -136,7 +136,7 @@ impl MapScheduledCommand {
                     (
                         json!(id),
                         json!({"stable_id": id,
-                        "owner": sim.interner().resolve(entity.owner()),
+                        "owner": sim.house_display_name(entity.owner()),
                         "type_id": sim.interner().resolve(entity.type_ref()),
                         "cell": [entity.position.rx(), entity.position.ry()]}),
                     )

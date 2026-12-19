@@ -552,7 +552,7 @@ fn capture_debug(
             ),
             category: category_label(entity.category()).to_string(),
             owner: bounded_text(
-                sim.interner().resolve(entity.owner()),
+                sim.house_display_name(entity.owner()),
                 TELEMETRY_MAX_NAME_BYTES,
             ),
             hp: core.health().current(),
@@ -588,7 +588,7 @@ fn capture_debug(
                     ex,
                     ey,
                     bounded_text(
-                        sim.interner().resolve(entity.owner()),
+                        sim.house_display_name(entity.owner()),
                         TELEMETRY_MAX_NAME_BYTES
                     )
                 ));

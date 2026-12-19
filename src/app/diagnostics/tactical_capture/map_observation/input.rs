@@ -622,7 +622,7 @@ impl MapCommandBarThumbState {
                 control.rect.h,
             ],
             disabled: control.disabled,
-            current_house: owner.map(|owner| sim.interner().resolve(owner).to_owned()),
+            current_house: owner.map(|owner| sim.house_display_name(owner).to_owned()),
             side_index: house.map(|house| house.side_index()),
             local_player_defeated: sim.local_player_defeated(),
             input_locked: sim.session().input_locked(),
