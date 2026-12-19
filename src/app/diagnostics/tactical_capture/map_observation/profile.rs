@@ -128,7 +128,7 @@ impl MapPresentationProfile {
         ensure!(
             camera::zoom_settled(match_state.input) && (zoom - target).abs() <= 1e-6,
             "presentation.wheel_zoom settled at zoom {zoom}, not {target} \
-             (the view stops one notch past the whole battlefield)"
+             (the view stops at the playable map edges)"
         );
         Ok(())
     }

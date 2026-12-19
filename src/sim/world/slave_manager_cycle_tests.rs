@@ -10,7 +10,7 @@ use super::harvest_field_oracle_tests::registry;
 use super::slave_manager_oracle_tests::{SlaveScene, row_scene, row_scene_edited};
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::command::{Command, CommandEnvelope};
-use crate::sim::components::NavTargetRef;
+use crate::sim::components::{FootPathQueue, NavTargetRef};
 use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::mission::MissionType;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -22,6 +22,7 @@ use crate::sim::world::rally_cell_input::factory_rally_cell_input;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::world_commands::can_issue_local_command;
 use crate::sim::world::world_commands::takes_rally_point;
+use crate::util::direction::DIRECTION_DELTAS;
 
 fn frame(s: &mut SlaveScene) {
     let grid = path_grid_snapshot(&s.scene.sim.map.path_grid);
@@ -146,10 +147,56 @@ fn kill(s: &mut SlaveScene, target: u64, attacker: Option<u64>) {
 
 /// The death arm frees the refinery's slaves (`0x006B0AE0`): the two outside
 /// pass to the killer's house, reset to Guard and cheer, and `SlavesFreeSound`
-/// plays at the first; the one reloading inside dies with the refinery. Once
-/// the cheer has played, an order the new owner gave meanwhile commences.
+/// plays at the first; the one reloading inside dies with the refinery. An
+/// order the new owner gives meanwhile walks the slave off at once, and its
+/// mission commences at the first cell the slave reaches or when the cheer
+/// has played, whichever comes first.
 #[test]
 fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
+    freed_slaves_obey_the_killer(true, (18, 17));
+}
+
+/// A step due south is done before the cheer is, whichever routing plans it:
+/// reaching that cell commences the queued Move while the slave still cheers.
+#[test]
+fn a_freed_slave_reaching_a_cell_commences_its_move_while_cheering() {
+    for corridor in [true, false] {
+        let walk = freed_slaves_obey_the_killer(corridor, (16, 17));
+        assert!(
+            walk.reached_a_cell,
+            "corridor {corridor}: route {:?}",
+            walk.route.directions()
+        );
+    }
+}
+
+/// Original routing (`AStarCorridor=no`) walks the same order as the original
+/// game does, its diagonal steps first: all eight steps cost alike but for a
+/// tie-break of thousandths, so the search goes by the straight-line distance
+/// left, and a diagonal step leaves less of it than a step south. That step
+/// outlasts the cheer, so the Move waits for the cheer's end.
+#[test]
+fn a_freed_slave_on_the_original_route_commences_its_move_after_the_cheer() {
+    let walk = freed_slaves_obey_the_killer(false, (18, 17));
+    assert_eq!(
+        walk.route.directions(),
+        [3, 3, 4],
+        "south-east twice, then south"
+    );
+    assert_eq!(walk.route.cursor(), 0, "the first step outlasts the cheer");
+}
+
+/// What the ordered slave's walk showed while the cheer played.
+struct CheerWalk {
+    /// Its route as the cheer ended, one direction per step.
+    route: FootPathQueue,
+    /// Whether it had reached a cell on a frame it still cheered.
+    reached_a_cell: bool,
+}
+
+/// Frees the scene's slaves, orders the one at (16,14) to `target` and plays
+/// the cheer out, under the default planner (`corridor`) or original routing.
+fn freed_slaves_obey_the_killer(corridor: bool, target: (u16, u16)) -> CheerWalk {
     let mut s = row_scene(&serde_json::json!({
         "name": "free",
         "nodes": [
@@ -159,6 +206,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         ],
         "ore": [[17, 12, 0, 0, 5]],
     }));
+    s.scene.rules.general.astar_corridor = corridor;
     s.scene.rules.general.slaves_free_sound = Some("SlavesFreed".to_string());
     // The killer's house has only a tank when it receives the slaves. Keep
     // that house in play through their cheer and the queued Move.
@@ -179,8 +227,8 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
     let ordered = s.slaves[&1];
     let move_order = Command::Move {
         entity_id: ordered,
-        target_rx: 18,
-        target_ry: 17,
+        target_rx: target.0,
+        target_ry: target.1,
     };
     assert!(!can_issue_local_command(
         s.scene.sim.playfield_bounds(),
@@ -249,10 +297,12 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
     )));
 
     // The Cheer cannot be interrupted: a Move order given during it walks the
-    // slave off at once, but its mission waits in the queue
-    // (Ready_To_Commence). The Cheer's end, `InfantryClass::DoType_Sequencer`'s
-    // default arm, forces Ready on a standing slave or Walk on a moving one;
-    // the queued Move then commences.
+    // slave off at once, but its mission waits in the queue. Two things end
+    // the wait. Reaching a cell commences whatever is queued, cheering or
+    // not. And the Cheer's end forces Ready on a standing slave or Walk on a
+    // moving one, either of which lets the queued Move commence. Which comes
+    // first is the route's doing: a step due south is done before the cheer
+    // is, a diagonal one outlasts it.
     let tick = s.scene.sim.session.tick();
     queue_command(
         &s.scene.sim.session,
@@ -285,17 +335,64 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
             .current()
             .known()
     };
+    // A walk uses up one word of its route for each cell it reaches.
+    let route = |s: &SlaveScene| {
+        s.scene
+            .sim
+            .substrate
+            .entities
+            .get(ordered)
+            .unwrap()
+            .navigation
+            .path_replay()
+            .clone()
+    };
+    let cell = |s: &SlaveScene| {
+        let position = &s
+            .scene
+            .sim
+            .substrate
+            .entities
+            .get(ordered)
+            .unwrap()
+            .position;
+        (i32::from(position.rx()), i32::from(position.ry()))
+    };
+    let start = cell(&s);
     let mut cheered = 0;
+    let mut reached_a_cell = false;
     while doing(&s, s.slaves[&0]) == 32 {
         assert!(cheered < 60, "the cheer ends");
         assert_eq!(
+            doing(&s, ordered),
+            32,
+            "the ordered slave cheers on: frame {cheered}"
+        );
+        if !reached_a_cell && route(&s).cursor() > 0 {
+            reached_a_cell = true;
+            let (dx, dy) = DIRECTION_DELTAS[usize::from(route(&s).directions()[0])];
+            assert_eq!(
+                cell(&s),
+                (start.0 + dx, start.1 + dy),
+                "it stands where its first step leads: frame {cheered}"
+            );
+        }
+        assert_eq!(
             mission(&s, ordered),
-            Some(MissionType::Guard),
-            "the Move waits for the cheer"
+            Some(if reached_a_cell {
+                MissionType::Move
+            } else {
+                MissionType::Guard
+            }),
+            "the Move waits for the first cell or the cheer's end: frame {cheered}"
         );
         frame(&mut s);
         cheered += 1;
     }
+    let walk = CheerWalk {
+        route: route(&s),
+        reached_a_cell,
+    };
     assert!(cheered >= 20, "the cheer plays its 8 frames: {cheered}");
     assert_eq!(
         doing(&s, s.slaves[&0]),
@@ -314,6 +411,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         Some(MissionType::Move),
         "the queued Move commences"
     );
+    walk
 }
 
 /// Deploying a Slave Miner (`UnitClass::Deploy`, `deploy_mcv`) and undeploying

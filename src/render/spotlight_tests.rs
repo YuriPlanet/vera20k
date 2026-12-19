@@ -21,6 +21,7 @@ fn spotlight_brightening_uses_original_clipped_three_axis_visits_without_alpha()
                 zoom: 1.,
             },
             [clip[2] as u32, clip[3] as u32],
+            [0.0; 2],
             &mut |ops| {
                 for &(point, op) in ops {
                     // Mode 8 is the GPU's one store that never reads A.

@@ -7,6 +7,7 @@ use crate::sim::movement::track_host::TrackWorldEvent;
 use crate::sim::movement::track_process::{TrackFamily, TrackInvocation};
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::SimFixed;
 

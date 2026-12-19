@@ -1237,6 +1237,24 @@ pub(in crate::sim::snapshot) fn layouts() -> impl Iterator<Item = u32> {
     HISTORY.iter().map(|writer| writer.layout)
 }
 
+/// The layouts that no later one follows: the last entry's alone, or the last of
+/// each branch while their merge has no entry. The column writers' branch ended
+/// unmerged and does not count.
+#[cfg(all(test, tests_sim_snapshot))]
+pub(super) fn ends() -> Vec<u32> {
+    use crate::sim::snapshot::early_columns::LAYOUTS;
+
+    let merged = || {
+        HISTORY
+            .iter()
+            .filter(|writer| !LAYOUTS.contains(&writer.layout))
+    };
+    merged()
+        .map(|writer| writer.layout)
+        .filter(|layout| !merged().any(|later| later.after.contains(layout)))
+        .collect()
+}
+
 /// Whether a save with layout `source` can hold `value`.
 pub(super) fn can_hold(source: u32, value: NewValue) -> bool {
     let at = find(source);

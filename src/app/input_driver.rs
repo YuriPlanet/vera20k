@@ -156,8 +156,32 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
     if !effects.watcher_chats.is_empty()
         && let Some(visit) = state.frontend.wol.as_mut()
     {
+        let mut rate_limited = false;
         for line in effects.watcher_chats {
-            visit.send_watch_chat(&line);
+            if visit.send_watch_chat(&line)
+                == crate::app::shell_wol::live_service::WatchChatSend::RateLimited
+            {
+                rate_limited = true;
+            }
+        }
+        if rate_limited {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
+            );
+            let mut ctx = state.match_state.message_ctx(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+            );
+            crate::app::input::messages::post_silent_grey_notice(
+                &mut ctx,
+                &crate::i18n::tr("VERA:LobbyPleaseWait"),
+            );
         }
     }
 }
@@ -302,8 +326,28 @@ pub(crate) fn watcher_chat_key_edge(
     if !effects.watcher_chats.is_empty()
         && let Some(visit) = frontend.wol.as_mut()
     {
+        let mut rate_limited = false;
         for line in effects.watcher_chats {
-            visit.send_watch_chat(&line);
+            if visit.send_watch_chat(&line)
+                == crate::app::shell_wol::live_service::WatchChatSend::RateLimited
+            {
+                rate_limited = true;
+            }
+        }
+        if rate_limited {
+            let mut ctx = match_state.message_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_silent_grey_notice(
+                &mut ctx,
+                &crate::i18n::tr("VERA:LobbyPleaseWait"),
+            );
         }
     }
     if consumed {
@@ -1383,6 +1427,24 @@ fn should_clear_held_scroll_keys_on_pause(rules: Option<&crate::rules::ruleset::
     rules.is_none_or(|rules| rules.npatch_fixes() || rules.general.clear_held_scroll_keys_on_pause)
 }
 
+fn suppress_key_during_chrono_screen(
+    chrono_screen_active: bool,
+    pressed: bool,
+    physical: winit::keyboard::KeyCode,
+    input: &mut crate::app::input::state::MatchInputState,
+) -> bool {
+    if !chrono_screen_active {
+        return false;
+    }
+    if !pressed {
+        input.release_held_key(physical);
+        if let Some(scroll_key) = hotkeys::physical_scroll_key(physical) {
+            input.release_held_key(scroll_key);
+        }
+    }
+    true
+}
+
 pub(crate) fn in_game_key_edge(
     state: &mut AppState,
     edge: InGameKeyEdge<'_>,
@@ -1510,6 +1572,21 @@ pub(crate) fn in_game_key_edge(
     // Shared pause keeps network chat usable without admitting gameplay keys.
     // Local modal/capture filtering has already happened in the window owner.
     if !hotkeys::input_admitted_while_paused(paused_at_event, edge.logical) {
+        return;
+    }
+    // During the chrono-screen transition, retail suppresses all gameplay key
+    // events, including Escape; still clear held keys on release.
+    let chrono_screen_active = state
+        .match_state
+        .sim_runtime
+        .runtime()
+        .is_some_and(|rt| rt.simulation.session().chrono_screen_active());
+    if suppress_key_during_chrono_screen(
+        chrono_screen_active,
+        edge.state.is_pressed(),
+        edge.physical,
+        &mut state.match_state.input,
+    ) {
         return;
     }
     let is_escape = matches!(edge.logical, Key::Named(NamedKey::Escape));
@@ -2790,7 +2867,7 @@ pub(crate) fn begin_replay_observer_view(
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
-    use super::should_clear_held_scroll_keys_on_pause;
+    use super::{should_clear_held_scroll_keys_on_pause, suppress_key_during_chrono_screen};
 
     #[test]
     fn clear_held_scroll_keys_on_pause_switch_honors_default_no_and_npatch() {
@@ -2811,5 +2888,48 @@ mod tests {
 
         stock_rules.set_npatch_fixes_for_test(true);
         assert!(should_clear_held_scroll_keys_on_pause(Some(&stock_rules)));
+    }
+
+    #[test]
+    fn chrono_screen_suppresses_escape_and_keys_while_releasing_held_keys() {
+        use crate::app::input::state::MatchInputState;
+        use winit::keyboard::KeyCode;
+
+        let mut input = MatchInputState::new(Default::default());
+        assert!(!suppress_key_during_chrono_screen(
+            false,
+            true,
+            KeyCode::Escape,
+            &mut input
+        ));
+
+        input.press_held_key(KeyCode::Escape);
+        input.press_held_key(KeyCode::ArrowUp);
+        assert!(input.is_key_held(KeyCode::Escape));
+        assert!(input.is_key_held(KeyCode::ArrowUp));
+
+        // While chrono screen is active, presses (including Escape) are suppressed
+        // and releases still clear held-key state.
+        assert!(suppress_key_during_chrono_screen(
+            true,
+            true,
+            KeyCode::Escape,
+            &mut input
+        ));
+        assert!(input.is_key_held(KeyCode::Escape));
+        assert!(suppress_key_during_chrono_screen(
+            true,
+            false,
+            KeyCode::Escape,
+            &mut input
+        ));
+        assert!(!input.is_key_held(KeyCode::Escape));
+        assert!(suppress_key_during_chrono_screen(
+            true,
+            false,
+            KeyCode::ArrowUp,
+            &mut input
+        ));
+        assert!(!input.is_key_held(KeyCode::ArrowUp));
     }
 }

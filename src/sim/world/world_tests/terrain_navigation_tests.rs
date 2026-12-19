@@ -543,3 +543,146 @@ fn radar_terrain_dirty_marks_deduplicate_and_clear() {
     sim.dirty_cells.mark_radar([(1, 1)]);
     assert_eq!(sim.dirty_cells.radar(), [(1, 1)]);
 }
+
+#[test]
+fn unit_in_tunnel_tube_runs_death_countdown_before_tube_step() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [VehicleTypes]\n0=TESTUNIT\n\
+         [TESTUNIT]\nSpeed=4\nStrength=100\nArmor=heavy\n",
+    ))
+    .expect("tube unit rules");
+    let mut clear = gsi_04_10_clear_terrain(3, 1);
+    clear.cells_mut_for_test()[0].tube_index = Some(TubeId(0));
+    let terrain = ResolvedTerrainGrid::from_cells_with_tubes(
+        3,
+        1,
+        clear.cells().to_vec(),
+        vec![TubeFact::explicit((0, 0), (1, 0), 2, vec![2])],
+    );
+    let path = PathGrid::from_resolved_terrain(&terrain);
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("Americans");
+    let type_ref = sim.interner.intern("TESTUNIT");
+    let (mut unit, hot) = GameEntity::new_at_frame_zero_for_test(
+        1,
+        1,
+        0,
+        0,
+        0,
+        owner,
+        crate::sim::combat::Health::new(100),
+        type_ref,
+        EntityCategory::Unit,
+        0,
+        5,
+        true,
+    );
+    unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    unit.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
+        TubeId(0),
+        1,
+        DriveCoord {
+            x: 384,
+            y: 128,
+            z: 17,
+        },
+    )));
+    sim.substrate.entities.insert_with_hot_for_test(unit, hot);
+    sim.substrate
+        .entities
+        .status_mut_for_test(1)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    sim.substrate
+        .entities
+        .unit_death_counter_mut(1)
+        .unwrap()
+        .start();
+    sim.set_logic_order_for_test(vec![1]);
+    sim.map.resolved_terrain = Some(terrain);
+
+    sim.advance_tick(&[], Some(&rules), Some(&path), None, 67);
+
+    assert!(
+        sim.substrate.entities.get(1).is_none(),
+        "vehicle inside a map tunnel tube must still run its death-frame countdown and expire"
+    );
+    assert!(
+        !sim.substrate.occupancy.contains_entity(1, 0, 1),
+        "a vehicle killed by its death countdown must not finalize tunnel exit onto cell (1, 0)"
+    );
+}
+
+#[test]
+fn unit_in_tunnel_tube_frozen_by_temporal_warp_does_not_step_tube() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=CLEG\n\
+         [CLEG]\nSpeed=4\nStrength=100\nArmor=heavy\n",
+    ))
+    .expect("tube temporal rules");
+    let mut clear = gsi_04_10_clear_terrain(3, 1);
+    clear.cells_mut_for_test()[0].tube_index = Some(TubeId(0));
+    let terrain = ResolvedTerrainGrid::from_cells_with_tubes(
+        3,
+        1,
+        clear.cells().to_vec(),
+        vec![TubeFact::explicit((0, 0), (1, 0), 2, vec![2])],
+    );
+    let path = PathGrid::from_resolved_terrain(&terrain);
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("Americans");
+    let type_ref = sim.interner.intern("CLEG");
+    let (mut unit, hot) = GameEntity::new_at_frame_zero_for_test(
+        1,
+        1,
+        0,
+        0,
+        0,
+        owner,
+        crate::sim::combat::Health::new(100),
+        type_ref,
+        EntityCategory::Unit,
+        0,
+        5,
+        true,
+    );
+    unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Teleport));
+    unit.seldom.warp_in_extra_delay.keep_until(3);
+    unit.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
+        TubeId(0),
+        1,
+        DriveCoord {
+            x: 384,
+            y: 128,
+            z: 17,
+        },
+    )));
+    sim.substrate.entities.insert_with_hot_for_test(unit, hot);
+    sim.substrate
+        .entities
+        .status_mut_for_test(1)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    sim.set_logic_order_for_test(vec![1]);
+    sim.map.resolved_terrain = Some(terrain);
+
+    sim.advance_tick(&[], Some(&rules), Some(&path), None, 67);
+
+    assert!(
+        sim.substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .low_bridge_tube_state()
+            .is_some(),
+        "temporally frozen unit inside a tunnel tube must not exit the tube while frozen"
+    );
+    assert!(
+        !sim.substrate.occupancy.contains_entity(1, 0, 1),
+        "temporally frozen unit must not finalize tunnel exit onto cell (1, 0)"
+    );
+}

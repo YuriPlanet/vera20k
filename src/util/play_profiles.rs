@@ -1961,29 +1961,62 @@ pub fn unique_copy_name<'a>(
 /// Maximum filename slug length in ASCII bytes.
 const MAX_ID_CHARS: usize = 40;
 
-/// Convert a display name into a safe, lowercase ASCII filename slug.
+/// Convert a display name into a safe, deterministic, lowercase ASCII filename
+/// slug of at most [`MAX_ID_CHARS`] bytes.
+///
+/// Ordinary short ASCII names keep clean human-readable slugs (`"My Profile"` ->
+/// `"my-profile"`). Non-ASCII names, Windows-reserved device stems, names whose
+/// ASCII slug exceeds [`MAX_ID_CHARS`], and punctuation-only names include a
+/// deterministic 32-bit FNV-1a hex suffix so distinct names never collapse onto
+/// the same slug. The function is idempotent on every slug it returns.
 pub fn slugify_id(name: &str) -> String {
-    let mut slug = String::new();
+    let trimmed = name.trim();
+    let mut full_slug = String::new();
     let mut prev_dash = false;
-    for ch in name.trim().chars() {
+    let mut has_non_ascii = false;
+    for ch in trimmed.chars() {
         if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
+            full_slug.push(ch.to_ascii_lowercase());
             prev_dash = false;
-        } else if !prev_dash && !slug.is_empty() {
-            slug.push('-');
-            prev_dash = true;
-        }
-        if slug.len() >= MAX_ID_CHARS {
-            break;
+        } else {
+            if !ch.is_ascii() {
+                has_non_ascii = true;
+            }
+            if !prev_dash && !full_slug.is_empty() {
+                full_slug.push('-');
+                prev_dash = true;
+            }
         }
     }
-    while slug.ends_with('-') {
-        slug.pop();
+    while full_slug.ends_with('-') {
+        full_slug.pop();
     }
-    if slug.is_empty() || is_windows_reserved_stem(&slug) {
+    let truncated = full_slug.len() > MAX_ID_CHARS;
+    let reserved = is_windows_reserved_stem(&full_slug);
+    let empty_non_blank = full_slug.is_empty() && !trimmed.is_empty();
+    if has_non_ascii || truncated || reserved || empty_non_blank {
+        let hash = format!("{:08x}", fnv1a_32(trimmed.to_lowercase().as_bytes()));
+        let base = if full_slug.is_empty() {
+            String::from("profile")
+        } else if reserved {
+            format!("profile-{full_slug}")
+        } else {
+            full_slug
+        };
+        let max_prefix = MAX_ID_CHARS.saturating_sub(hash.len().saturating_add(1));
+        let mut prefix: String = base.chars().take(max_prefix).collect();
+        while prefix.ends_with('-') {
+            prefix.pop();
+        }
+        if prefix.is_empty() {
+            format!("profile-{hash}")
+        } else {
+            format!("{prefix}-{hash}")
+        }
+    } else if full_slug.is_empty() {
         String::from("profile")
     } else {
-        slug
+        full_slug
     }
 }
 
@@ -2795,34 +2828,79 @@ fn fnv1a_32(bytes: &[u8]) -> u32 {
     hash
 }
 
-/// Read a file only when its size is at most `limit` bytes.
+/// Read a regular file only when its plaintext size is at most `limit` bytes.
 /// Returns `Ok(None)` when the file exceeds `limit`, avoiding unbounded allocation.
+/// Rejects symlinks (including dangling links) and non-regular entries.
 pub fn read_bounded_bytes(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
-    let meta = crate::util::file_system::metadata(path)?;
-    if meta.len() > limit as u64 {
-        return Ok(None);
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    let result = {
+        let meta = std::fs::symlink_metadata(path)?;
+        if crate::util::file_system::is_link(&meta) || !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a regular file", path.display()),
+            ));
+        }
+        let file = crate::util::file_system::regular_file(path)?;
+        crate::util::content_crypt::read_file_bounded(file, limit as u64)
+    };
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    let result = crate::util::content_crypt::read_bounded(path, limit as u64);
+    match result {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::FileTooLarge => Ok(None),
+        Err(error) => Err(error),
     }
+}
+
+/// Strip `.veraprofile.json` case-insensitively without altering the UTF-8 stem.
+fn profile_file_stem(file_name: &str) -> Option<&str> {
+    let prefix_len = file_name.len().checked_sub(FILE_EXTENSION.len())?;
+    let tail = file_name.as_bytes().get(prefix_len..)?;
+    if tail.eq_ignore_ascii_case(FILE_EXTENSION.as_bytes()) {
+        file_name.get(..prefix_len)
+    } else {
+        None
+    }
+}
+
+/// Whether a directory entry exists at `path` (including a dangling symlink).
+fn path_entry_exists(path: &Path) -> bool {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {
-        let file = crate::util::file_system::regular_file(path)?;
-        let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(limit));
-        file.take((limit as u64).saturating_add(1))
-            .read_to_end(&mut bytes)?;
-        let bytes = crate::util::content_crypt::decode(bytes, Some(limit as u64))?;
-        if bytes.len() > limit {
-            return Ok(None);
-        }
-        Ok(Some(bytes))
+        std::fs::symlink_metadata(path).is_ok()
     }
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
-        let bytes = crate::util::file_system::read(path)?;
-        let bytes = crate::util::content_crypt::decode(bytes, Some(limit as u64))?;
-        if bytes.len() > limit {
-            return Ok(None);
-        }
-        Ok(Some(bytes))
+        crate::util::file_system::exists(path)
     }
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn is_symlink_dir(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir).is_ok_and(|meta| crate::util::file_system::is_link(&meta))
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+fn is_symlink_dir(_dir: &Path) -> bool {
+    false
+}
+
+/// Ensure `PlayProfiles/` exists as a real directory, refusing a symlinked folder.
+fn ensure_profiles_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if crate::util::file_system::is_link(&meta) || !meta.is_dir() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a directory", dir.display()),
+            ));
+        }
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    crate::util::file_system::create_dir_all(dir)
 }
 
 /// Directory storing saved Play Profiles under `settings_dir`.
@@ -2845,16 +2923,20 @@ pub fn canonical_profile_id(id: &str) -> String {
     }
 }
 
-/// Whether `PlayProfiles/` currently has a saved `.veraprofile.json` matching `id`.
+/// Whether `PlayProfiles/` currently has any `.veraprofile.json` matching `id`
+/// (including non-canonical or unreadable files occupying that slug).
 pub fn profile_exists_on_disk(settings_dir: &Path, id: &str) -> bool {
+    let dir = profiles_dir(settings_dir);
+    if is_symlink_dir(&dir) {
+        return false;
+    }
     let canonical = canonical_profile_id(id);
-    if crate::util::file_system::exists(profile_file_path(settings_dir, &canonical)) {
+    if path_entry_exists(&profile_file_path(settings_dir, &canonical)) {
         return true;
     }
     if is_reserved_id(&canonical) {
         return false;
     }
-    let dir = profiles_dir(settings_dir);
     let Ok(entries) = crate::util::file_system::read_dir(&dir) else {
         return false;
     };
@@ -2863,8 +2945,7 @@ pub fn profile_exists_on_disk(settings_dir: &Path, id: &str) -> bool {
         let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let lower = file_name.to_ascii_lowercase();
-        let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
+        let Some(stem) = profile_file_stem(file_name) else {
             continue;
         };
         if slugify_id(stem) == canonical {
@@ -2875,16 +2956,31 @@ pub fn profile_exists_on_disk(settings_dir: &Path, id: &str) -> bool {
 }
 
 /// Choose a unique custom slug id that collides with neither built-in presets
-/// nor existing saved files.
+/// nor existing saved files (including corrupt, unreadable, or non-canonical files).
 pub fn unique_custom_id(settings_dir: &Path, desired_name: &str) -> String {
     let base = slugify_id(desired_name);
     let existing = list_profiles(settings_dir);
+    let mut disk_ids: BTreeSet<String> = BTreeSet::new();
+    let dir = profiles_dir(settings_dir);
+    if !is_symlink_dir(&dir)
+        && let Ok(entries) = crate::util::file_system::read_dir(&dir)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Some(file_name) = path.file_name().and_then(|n| n.to_str())
+                && let Some(stem) = profile_file_stem(file_name)
+            {
+                disk_ids.insert(slugify_id(stem));
+            }
+        }
+    }
     let taken = |candidate: &str| {
         is_reserved_id(candidate)
             || existing
                 .iter()
                 .any(|p| p.id.eq_ignore_ascii_case(candidate))
-            || crate::util::file_system::exists(profile_file_path(settings_dir, candidate))
+            || disk_ids.contains(candidate)
+            || path_entry_exists(&profile_file_path(settings_dir, candidate))
     };
     if !taken(&base) {
         return base;
@@ -2947,15 +3043,16 @@ pub fn list_profiles_with_mod(
 
     let dir = profiles_dir(settings_dir);
     let mut by_id: BTreeMap<String, (bool, PlayProfile)> = BTreeMap::new();
-    if let Ok(entries) = crate::util::file_system::read_dir(&dir) {
+    if !is_symlink_dir(&dir)
+        && let Ok(entries) = crate::util::file_system::read_dir(&dir)
+    {
         let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
         paths.sort();
         for path in paths {
             let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let lower = file_name.to_ascii_lowercase();
-            let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
+            let Some(stem) = profile_file_stem(file_name) else {
                 continue;
             };
             let id = slugify_id(stem);
@@ -3019,20 +3116,23 @@ pub fn load_exact_profile_with_mod(
 ) -> Option<PlayProfile> {
     let wanted = id.trim();
     if wanted.is_empty() || wanted.eq_ignore_ascii_case(DEFAULT_PROFILE_ID) {
-        let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
-        if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES)
-            && let Ok(mut loaded) = PlayProfile::from_json_bytes(&bytes)
-        {
-            // Preserve explicit overrides from an older writable Default.
-            // A reset or empty file is the same as a fresh Basic profile.
-            if !loaded.visible.is_empty()
-                || !loaded.settings.is_empty()
-                || loaded.superweapon_limits.is_some()
-                || loaded.hud_layout.is_some()
+        let dir = profiles_dir(settings_dir);
+        if !is_symlink_dir(&dir) {
+            let default_path = profile_file_path(settings_dir, DEFAULT_PROFILE_ID);
+            if let Ok(Some(bytes)) = read_bounded_bytes(&default_path, MAX_PROFILE_BYTES)
+                && let Ok(mut loaded) = PlayProfile::from_json_bytes(&bytes)
             {
-                loaded.id = DEFAULT_PROFILE_ID.to_owned();
-                loaded.name = String::from("Basic");
-                return Some(loaded);
+                // Preserve explicit overrides from an older writable Default.
+                // A reset or empty file is the same as a fresh Basic profile.
+                if !loaded.visible.is_empty()
+                    || !loaded.settings.is_empty()
+                    || loaded.superweapon_limits.is_some()
+                    || loaded.hud_layout.is_some()
+                {
+                    loaded.id = DEFAULT_PROFILE_ID.to_owned();
+                    loaded.name = String::from("Basic");
+                    return Some(loaded);
+                }
             }
         }
         return Some(PlayProfile::default_profile());
@@ -3047,6 +3147,10 @@ pub fn load_exact_profile_with_mod(
         return Some(legacy);
     }
 
+    let dir = profiles_dir(settings_dir);
+    if is_symlink_dir(&dir) {
+        return None;
+    }
     let canonical = slugify_id(wanted);
     if is_reserved_id(&canonical) {
         return None;
@@ -3062,7 +3166,6 @@ pub fn load_exact_profile_with_mod(
     }
 
     // Fallback for hand-dropped non-canonical filenames (e.g. `My Profile.veraprofile.json`).
-    let dir = profiles_dir(settings_dir);
     let Ok(entries) = crate::util::file_system::read_dir(&dir) else {
         return None;
     };
@@ -3072,8 +3175,7 @@ pub fn load_exact_profile_with_mod(
         let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let lower = file_name.to_ascii_lowercase();
-        let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
+        let Some(stem) = profile_file_stem(file_name) else {
             continue;
         };
         if slugify_id(stem) != canonical {
@@ -3106,8 +3208,47 @@ pub fn load_profile_with_mod(
         .unwrap_or_else(PlayProfile::default_profile)
 }
 
+/// Find the sole valid non-canonical `.veraprofile.json` in `dir` matching
+/// `canonical` (excluding `canonical_name` and its case-insensitive alias).
+/// Returns `None` if zero or multiple colliding files match, or if the sole
+/// match is not a readable regular valid [`PlayProfile`], so unrelated or
+/// corrupt files are never deleted.
+fn unique_valid_non_canonical_file(dir: &Path, canonical: &str) -> Option<PathBuf> {
+    let entries = crate::util::file_system::read_dir(dir).ok()?;
+    let canonical_name = format!("{canonical}{FILE_EXTENSION}");
+    let case_insensitive = cfg!(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "horizon"
+    ));
+    let mut matches = Vec::new();
+    for entry in entries.flatten() {
+        let entry_path = entry.path();
+        let Some(file_name) = entry_path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(stem) = profile_file_stem(file_name) else {
+            continue;
+        };
+        if slugify_id(stem) != canonical {
+            continue;
+        }
+        if !is_same_profile_file_name(file_name, &canonical_name, case_insensitive) {
+            matches.push(entry_path);
+        }
+    }
+    if matches.len() != 1 {
+        return None;
+    }
+    let only = matches.into_iter().next()?;
+    let bytes = read_bounded_bytes(&only, MAX_PROFILE_BYTES).ok()??;
+    PlayProfile::from_json_bytes(&bytes).ok()?;
+    Some(only)
+}
+
 /// Persist a custom profile (or `"default"`'s overrides) to `<settings_dir>/PlayProfiles/`.
-/// Refuses overwriting read-only built-in starter presets.
+/// Refuses overwriting read-only built-in starter presets, rejects symlinks,
+/// and writes atomically via a staged file.
 pub fn save_profile(settings_dir: &Path, profile: &PlayProfile) -> io::Result<PathBuf> {
     let canonical = canonical_profile_id(&profile.id);
     if profile.built_in_preset || is_built_in_preset_id(&canonical) {
@@ -3120,44 +3261,22 @@ pub fn save_profile(settings_dir: &Path, profile: &PlayProfile) -> io::Result<Pa
         .to_json_pretty()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let dir = profiles_dir(settings_dir);
-    crate::util::file_system::create_dir_all(&dir)?;
+    ensure_profiles_dir(&dir)?;
     let path = profile_file_path(settings_dir, &canonical);
-    crate::util::file_system::write(&path, json.as_bytes())?;
+    let canonical_existed = path_entry_exists(&path);
+    // Only when canonicalizing an unambiguous single hand-dropped file (no
+    // canonical file existed yet, and exactly one valid non-canonical file
+    // maps to `canonical`) remove that predecessor after the write succeeds.
+    let legacy_source = if !is_reserved_id(&canonical) && !canonical_existed {
+        unique_valid_non_canonical_file(&dir, &canonical)
+    } else {
+        None
+    };
 
-    // If a player manually dropped a non-canonical file that slugifies to the
-    // same id (e.g. `My Profile.veraprofile.json`), remove it so editing does
-    // not leave duplicate files behind.
-    if !is_reserved_id(&canonical)
-        && let Ok(entries) = crate::util::file_system::read_dir(&dir)
-    {
-        let canonical_name = format!("{canonical}{FILE_EXTENSION}");
-        for entry in entries.flatten() {
-            let entry_path = entry.path();
-            let Some(file_name) = entry_path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let lower = file_name.to_ascii_lowercase();
-            let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
-                continue;
-            };
-            if slugify_id(stem) != canonical {
-                continue;
-            }
-            // On case-insensitive filesystems (macOS/Windows/Horizon), filenames
-            // differing only in ASCII case refer to the canonical file we just wrote.
-            let same_file = is_same_profile_file_name(
-                file_name,
-                &canonical_name,
-                cfg!(any(
-                    target_os = "macos",
-                    target_os = "windows",
-                    target_os = "horizon"
-                )),
-            );
-            if !same_file {
-                let _ = crate::util::file_system::remove_file(&entry_path);
-            }
-        }
+    crate::util::file_system::write_regular_atomic(&path, json.as_bytes())?;
+
+    if let Some(old_path) = legacy_source {
+        let _ = crate::util::file_system::remove_regular_file(&old_path);
     }
     Ok(path)
 }
@@ -3173,44 +3292,59 @@ fn is_same_profile_file_name(file_name: &str, canonical_name: &str, case_insensi
     }
 }
 
-/// Delete a saved custom profile file (including any non-canonical filename
-/// whose slug matches `id`). Refuses deleting `"default"` or built-in presets.
-pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
+/// Resolve the single deletable regular file for custom profile `id` without
+/// modifying disk. Returns `Ok(None)` when `id` is reserved, missing, or only
+/// matched by ambiguous/corrupt non-canonical colliding files, and `Err` when
+/// `PlayProfiles/` or the canonical target is a symlink or non-regular entry.
+pub fn resolve_deletable_profile_path(
+    settings_dir: &Path,
+    id: &str,
+) -> io::Result<Option<PathBuf>> {
     let canonical = canonical_profile_id(id);
     if is_reserved_id(&canonical) {
-        return Ok(false);
+        return Ok(None);
     }
-    let mut removed = false;
+    let dir = profiles_dir(settings_dir);
+    if is_symlink_dir(&dir) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a directory", dir.display()),
+        ));
+    }
     let path = profile_file_path(settings_dir, &canonical);
-    match crate::util::file_system::remove_file(&path) {
-        Ok(()) => removed = true,
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if crate::util::file_system::is_link(&meta) || !meta.is_file() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a regular file", path.display()),
+            ));
+        }
+        Ok(_) => return Ok(Some(path)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let dir = profiles_dir(settings_dir);
-    if let Ok(entries) = crate::util::file_system::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let entry_path = entry.path();
-            let Some(file_name) = entry_path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let lower = file_name.to_ascii_lowercase();
-            let Some(stem) = lower.strip_suffix(FILE_EXTENSION) else {
-                continue;
-            };
-            if slugify_id(stem) == canonical {
-                match crate::util::file_system::remove_file(&entry_path) {
-                    Ok(()) => removed = true,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error),
-                }
-            }
-        }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    if crate::util::file_system::is_file(&path) {
+        return Ok(Some(path));
     }
-    Ok(removed)
+    Ok(unique_valid_non_canonical_file(&dir, &canonical))
+}
+
+/// Delete a saved custom profile file (only removing the exact canonical file,
+/// or an unambiguous single valid non-canonical file when no canonical file
+/// exists). Refuses deleting `"default"`, built-in presets, symlinks, or
+/// unrelated colliding files.
+pub fn delete_profile(settings_dir: &Path, id: &str) -> io::Result<bool> {
+    let Some(target) = resolve_deletable_profile_path(settings_dir, id)? else {
+        return Ok(false);
+    };
+    crate::util::file_system::remove_regular_file(&target)
 }
 
 const BASELINE_FILE_NAME: &str = "_baseline.json";
+const CORRUPT_BASELINE_BACKUP_NAME: &str = "_baseline.json.corrupt";
+const MAX_CORRUPT_BASELINE_BACKUP_BYTES: usize = 4 * 1024 * 1024;
 
 /// Local pre-override personal setting values and active-context bookkeeping
 /// stored in `<settings_dir>/PlayProfiles/_baseline.json`.
@@ -3236,6 +3370,9 @@ pub struct ProfileBaseline {
     pub vanilla_profile: Option<String>,
     /// Remembered Play Profile id per mod (normalized lowercase folder -> profile id).
     pub mod_profiles: BTreeMap<String, String>,
+    /// Prior `[Skirmish] ShortGame` value captured when a `Bases=false` profile
+    /// forced `ShortGame=no`, so switching back to `Bases=true` restores it.
+    pub saved_short_game: Option<bool>,
 }
 
 impl ProfileBaseline {
@@ -3248,6 +3385,7 @@ impl ProfileBaseline {
             && self.last_mod.is_none()
             && self.vanilla_profile.is_none()
             && self.mod_profiles.is_empty()
+            && self.saved_short_game.is_none()
     }
 }
 
@@ -3273,6 +3411,8 @@ struct WireBaseline {
     vanilla_profile: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     mod_profiles: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_short_game: Option<bool>,
 }
 
 fn sanitize_fingerprint(raw: &str) -> Option<String> {
@@ -3300,15 +3440,148 @@ pub fn baseline_file_path(settings_dir: &Path) -> PathBuf {
     profiles_dir(settings_dir).join(BASELINE_FILE_NAME)
 }
 
-/// Load the local pre-override baseline (returns empty on missing or invalid file).
-pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
+/// Path where `reset_default_profile` backs up a corrupt regular `_baseline.json`
+/// before clearing or replacing it.
+pub fn baseline_corrupt_backup_path(settings_dir: &Path) -> PathBuf {
+    profiles_dir(settings_dir).join(CORRUPT_BASELINE_BACKUP_NAME)
+}
+
+/// Whether `<settings_dir>/PlayProfiles/` is a real directory (not a symlink)
+/// and `_baseline.json` inside it is a regular file (not a symlink or directory).
+pub fn is_regular_baseline_file(settings_dir: &Path) -> bool {
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        let dir = profiles_dir(settings_dir);
+        let dir_ok = std::fs::symlink_metadata(&dir)
+            .is_ok_and(|meta| !crate::util::file_system::is_link(&meta) && meta.is_dir());
+        if !dir_ok {
+            return false;
+        }
+        let path = baseline_file_path(settings_dir);
+        std::fs::symlink_metadata(&path)
+            .is_ok_and(|meta| !crate::util::file_system::is_link(&meta) && meta.is_file())
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        crate::util::file_system::is_file(&baseline_file_path(settings_dir))
+    }
+}
+
+/// Best-effort backup of a corrupt regular `_baseline.json` to
+/// `_baseline.json.corrupt`, refusing symlinks and non-regular destinations.
+pub fn backup_corrupt_baseline(settings_dir: &Path) {
+    if !is_regular_baseline_file(settings_dir) {
+        return;
+    }
+    let src = baseline_file_path(settings_dir);
+    let dst = baseline_corrupt_backup_path(settings_dir);
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        if let Ok(meta) = std::fs::symlink_metadata(&dst)
+            && (crate::util::file_system::is_link(&meta) || !meta.is_file())
+        {
+            log::warn!(
+                "Skipping corrupt Play Profile baseline backup because {} is not a regular file",
+                dst.display()
+            );
+            return;
+        }
+        let file = match crate::util::file_system::regular_file(&src) {
+            Ok(file) => file,
+            Err(error) => {
+                log::warn!(
+                    "Could not open corrupt Play Profile baseline {} for backup: {error}",
+                    src.display()
+                );
+                return;
+            }
+        };
+        let mut bytes = Vec::new();
+        if let Err(error) = file
+            .take(MAX_CORRUPT_BASELINE_BACKUP_BYTES as u64)
+            .read_to_end(&mut bytes)
+        {
+            log::warn!(
+                "Could not read corrupt Play Profile baseline {} for backup: {error}",
+                src.display()
+            );
+            return;
+        }
+        if let Err(error) = crate::util::file_system::write_regular_atomic(&dst, &bytes) {
+            log::warn!(
+                "Could not write corrupt Play Profile baseline backup {}: {error}",
+                dst.display()
+            );
+        }
+    }
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        match crate::util::file_system::read(&src) {
+            Ok(mut bytes) => {
+                bytes.truncate(MAX_CORRUPT_BASELINE_BACKUP_BYTES);
+                if let Err(error) = crate::util::file_system::write_regular_atomic(&dst, &bytes) {
+                    log::warn!(
+                        "Could not write corrupt Play Profile baseline backup {}: {error}",
+                        dst.display()
+                    );
+                }
+            }
+            Err(error) => {
+                log::warn!(
+                    "Could not read corrupt Play Profile baseline {} for backup: {error}",
+                    src.display()
+                );
+            }
+        }
+    }
+}
+
+/// Load the local pre-override baseline, distinguishing a missing file (`Ok(default)`)
+/// from a corrupt, oversized, symlinked, or unreadable `_baseline.json` (`Err`).
+///
+/// Mutating callers must use this instead of [`load_baseline`] so a corrupt
+/// baseline is never silently overwritten or mistaken for empty personal state.
+pub fn try_load_baseline(settings_dir: &Path) -> io::Result<ProfileBaseline> {
+    let dir = profiles_dir(settings_dir);
+    if is_symlink_dir(&dir) {
+        let error = io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a directory", dir.display()),
+        );
+        log::warn!("Refusing symlinked Play Profiles directory {}: {error}", dir.display());
+        return Err(error);
+    }
     let path = baseline_file_path(settings_dir);
-    let Ok(Some(bytes)) = read_bounded_bytes(&path, MAX_PROFILE_BYTES) else {
-        return ProfileBaseline::default();
+    let bytes = match read_bounded_bytes(&path, MAX_PROFILE_BYTES) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            log::warn!(
+                "Ignoring oversized Play Profile baseline {} (limit {MAX_PROFILE_BYTES} bytes)",
+                path.display()
+            );
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("play profile baseline exceeds {MAX_PROFILE_BYTES}-byte limit"),
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(ProfileBaseline::default());
+        }
+        Err(error) => {
+            log::warn!(
+                "Could not read Play Profile baseline {}: {error}",
+                path.display()
+            );
+            return Err(error);
+        }
     };
-    let Ok(wire) = serde_json::from_slice::<WireBaseline>(&bytes) else {
-        return ProfileBaseline::default();
-    };
+    let wire = serde_json::from_slice::<WireBaseline>(&bytes).map_err(|error| {
+        log::warn!(
+            "Corrupt Play Profile baseline {}: {error}",
+            path.display()
+        );
+        io::Error::new(io::ErrorKind::InvalidData, error)
+    })?;
     let mut settings = BTreeMap::new();
     for (raw_key, raw_value) in &wire.settings {
         if let Some(spec) = setting_spec(raw_key)
@@ -3361,7 +3634,7 @@ pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
         .applied_mod_fingerprint
         .as_deref()
         .and_then(sanitize_fingerprint);
-    ProfileBaseline {
+    Ok(ProfileBaseline {
         settings,
         superweapon_limits,
         applied_keys,
@@ -3370,18 +3643,29 @@ pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
         last_mod,
         vanilla_profile,
         mod_profiles,
-    }
+        saved_short_game: wire.saved_short_game,
+    })
 }
 
-/// Persist the local pre-override baseline, removing `_baseline.json` when empty.
+/// Load the local pre-override baseline for read-only display, logging a warning
+/// and returning empty on an unreadable or corrupt file.
+pub fn load_baseline(settings_dir: &Path) -> ProfileBaseline {
+    try_load_baseline(settings_dir).unwrap_or_default()
+}
+
+/// Persist the local pre-override baseline atomically (rejecting symlinks),
+/// removing `_baseline.json` when empty.
 pub fn save_baseline(settings_dir: &Path, baseline: &ProfileBaseline) -> io::Result<()> {
+    let dir = profiles_dir(settings_dir);
     let path = baseline_file_path(settings_dir);
     if baseline.is_empty() {
-        return match crate::util::file_system::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        };
+        if is_symlink_dir(&dir) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a directory", dir.display()),
+            ));
+        }
+        return crate::util::file_system::remove_regular_file(&path).map(|_| ());
     }
     let mut settings = BTreeMap::new();
     for (key, value) in &baseline.settings {
@@ -3436,12 +3720,12 @@ pub fn save_baseline(settings_dir: &Path, baseline: &ProfileBaseline) -> io::Res
         last_mod,
         vanilla_profile,
         mod_profiles,
+        saved_short_game: baseline.saved_short_game,
     };
     let json = serde_json::to_string_pretty(&wire)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-    let dir = profiles_dir(settings_dir);
-    crate::util::file_system::create_dir_all(&dir)?;
-    crate::util::file_system::write(&path, json.as_bytes())
+    ensure_profiles_dir(&dir)?;
+    crate::util::file_system::write_regular_atomic(&path, json.as_bytes())
 }
 
 #[cfg(all(test, tests_util))]
@@ -4099,6 +4383,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            saved_short_game: None,
         };
         save_baseline(&settings_dir, &baseline).unwrap();
         let reloaded = load_baseline(&settings_dir);
@@ -4147,5 +4432,313 @@ mod tests {
         // On case-sensitive volumes (Linux), mixed-case duplicates are distinct files.
         assert!(!is_same_profile_file_name(&mixed_case, &canonical, false));
         assert!(is_same_profile_file_name(&canonical, &canonical, false));
+    }
+
+    #[test]
+    fn non_ascii_reserved_long_and_colliding_profiles_never_delete_unrelated_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera-play-profiles-slug-safety-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(profiles_dir(&dir)).unwrap();
+
+        // Distinct non-ASCII, Windows-reserved, >40-char, and punctuation-only names
+        // must all get distinct, bounded, idempotent slugs.
+        let samples = [
+            "竞技模式",
+            "休闲模式",
+            "玩家1",
+            "地图1",
+            "Русский",
+            "한국어",
+            "con",
+            "aux",
+            "nul",
+            "com1",
+            "lpt9",
+            "Ultra Long Skirmish Profile Name Number FortyEight",
+            "Ultra Long Skirmish Profile Name Number FortyNine",
+            "!!!",
+            "???",
+        ];
+        let mut seen = BTreeSet::new();
+        for sample in samples {
+            let slug = slugify_id(sample);
+            assert!(slug.len() <= MAX_ID_CHARS, "{sample} -> {slug}");
+            assert!(!is_windows_reserved_stem(&slug), "{sample} -> {slug}");
+            assert_eq!(slugify_id(&slug), slug, "non-idempotent slug for {sample}");
+            assert!(
+                seen.insert(slug.clone()),
+                "slug collision for {sample}: {slug}"
+            );
+        }
+        // Unicode and ASCII case variants stay deterministic.
+        assert_eq!(slugify_id("ИГРА"), slugify_id("игра"));
+        assert_eq!(slugify_id("CON"), slugify_id("con"));
+
+        // Hand-dropped Chinese profiles coexist cleanly on list, save, and delete.
+        let cn_a_json = PlayProfile::default_profile()
+            .duplicate_as("竞技模式", "a".to_owned())
+            .to_json_pretty()
+            .unwrap();
+        let cn_b_json = PlayProfile::default_profile()
+            .duplicate_as("休闲模式", "b".to_owned())
+            .to_json_pretty()
+            .unwrap();
+        let cn_a_path = profiles_dir(&dir).join(format!("竞技模式{FILE_EXTENSION}"));
+        let cn_b_path = profiles_dir(&dir).join(format!("休闲模式{FILE_EXTENSION}"));
+        std::fs::write(&cn_a_path, cn_a_json.as_bytes()).unwrap();
+        std::fs::write(&cn_b_path, cn_b_json.as_bytes()).unwrap();
+
+        let listed = list_profiles(&dir);
+        assert!(listed.iter().any(|p| p.name == "竞技模式"));
+        assert!(listed.iter().any(|p| p.name == "休闲模式"));
+
+        let cn_a_id = slugify_id("竞技模式");
+        let cn_b_id = slugify_id("休闲模式");
+        let mut loaded_a = load_exact_profile(&dir, &cn_a_id).unwrap();
+        loaded_a.description = "Edited".to_owned();
+        save_profile(&dir, &loaded_a).unwrap();
+        assert!(cn_b_path.exists(), "saving one Chinese profile must not delete another");
+        assert!(delete_profile(&dir, &cn_a_id).unwrap());
+        assert!(cn_b_path.exists(), "deleting one Chinese profile must not delete another");
+        assert_eq!(load_exact_profile(&dir, &cn_b_id).unwrap().name, "休闲模式");
+
+        // Punctuation variants colliding on the same ASCII slug (`foo-bar`) must
+        // never be silently wiped by save_profile or delete_profile.
+        let p_space = profiles_dir(&dir).join(format!("foo bar{FILE_EXTENSION}"));
+        let p_under = profiles_dir(&dir).join(format!("foo_bar{FILE_EXTENSION}"));
+        std::fs::write(&p_space, cn_a_json.as_bytes()).unwrap();
+        std::fs::write(&p_under, cn_b_json.as_bytes()).unwrap();
+
+        let canonical_foo = PlayProfile::default_profile().duplicate_as("Foo Bar", "foo-bar".into());
+        save_profile(&dir, &canonical_foo).unwrap();
+        assert!(profile_file_path(&dir, "foo-bar").exists());
+        assert!(p_space.exists(), "ambiguous colliding file must survive save");
+        assert!(p_under.exists(), "ambiguous colliding file must survive save");
+
+        assert!(delete_profile(&dir, "foo-bar").unwrap());
+        assert!(!profile_file_path(&dir, "foo-bar").exists());
+        assert!(p_space.exists(), "deleting canonical file must not delete colliding neighbor");
+        assert!(p_under.exists(), "deleting canonical file must not delete colliding neighbor");
+        assert!(!delete_profile(&dir, "foo-bar").unwrap());
+        assert!(p_space.exists() && p_under.exists());
+
+        // `unique_custom_id` avoids corrupt/unreadable files occupying a slug on disk.
+        let corrupt_non_canon = profiles_dir(&dir).join(format!("My Broken{FILE_EXTENSION}"));
+        let corrupt_canon = profiles_dir(&dir).join(format!("broken{FILE_EXTENSION}"));
+        std::fs::write(&corrupt_non_canon, b"{not valid json").unwrap();
+        std::fs::write(&corrupt_canon, b"{not valid json").unwrap();
+        let next_my_broken = unique_custom_id(&dir, "My Broken");
+        assert_ne!(next_my_broken, "my-broken");
+        let next_broken = unique_custom_id(&dir, "Broken");
+        assert_ne!(next_broken, "broken");
+
+        // Saving even directly to `my-broken` must not delete a corrupt neighbor.
+        let direct = PlayProfile::default_profile().duplicate_as("My Broken", "my-broken".into());
+        save_profile(&dir, &direct).unwrap();
+        assert_eq!(std::fs::read(&corrupt_non_canon).unwrap(), b"{not valid json");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn try_load_baseline_distinguishes_missing_corrupt_oversized_and_persists_short_game() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera-play-profiles-baseline-safety-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Missing baseline is clean default.
+        assert_eq!(try_load_baseline(&dir).unwrap(), ProfileBaseline::default());
+
+        // `saved_short_game` round-trips cleanly and keeps baseline non-empty.
+        let baseline = ProfileBaseline {
+            saved_short_game: Some(true),
+            ..Default::default()
+        };
+        assert!(!baseline.is_empty());
+        save_baseline(&dir, &baseline).unwrap();
+        assert_eq!(try_load_baseline(&dir).unwrap(), baseline);
+
+        // Corrupt JSON is rejected with InvalidData rather than silently treated as empty.
+        std::fs::write(baseline_file_path(&dir), b"{truncated").unwrap();
+        assert_eq!(
+            try_load_baseline(&dir).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(load_baseline(&dir), ProfileBaseline::default());
+
+        // Oversized baseline is also rejected with InvalidData.
+        let huge = format!(
+            "{{\"last_mod\":\"{}\"}}",
+            "x".repeat(MAX_PROFILE_BYTES + 64)
+        );
+        std::fs::write(baseline_file_path(&dir), huge.as_bytes()).unwrap();
+        assert_eq!(
+            try_load_baseline(&dir).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn profile_and_baseline_operations_reject_symlinks_without_touching_targets() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!(
+            "vera-play-profiles-symlinks-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(profiles_dir(&dir)).unwrap();
+
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, b"ORIGINAL").unwrap();
+
+        // Symlinked profile target (live and dangling).
+        let profile_link = profile_file_path(&dir, "linked");
+        symlink(&outside, &profile_link).unwrap();
+        let prof = PlayProfile::default_profile().duplicate_as("Linked", "linked".into());
+        assert_eq!(
+            save_profile(&dir, &prof).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(std::fs::read(&outside).unwrap(), b"ORIGINAL");
+        assert_eq!(
+            delete_profile(&dir, "linked").unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(profile_link.symlink_metadata().is_ok());
+
+        let dangling_link = profile_file_path(&dir, "dangling");
+        let missing_target = dir.join("never-create.txt");
+        symlink(&missing_target, &dangling_link).unwrap();
+        let dangling_prof =
+            PlayProfile::default_profile().duplicate_as("Dangling", "dangling".into());
+        assert_eq!(
+            save_profile(&dir, &dangling_prof).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(!missing_target.exists());
+        assert_ne!(unique_custom_id(&dir, "Dangling"), "dangling");
+
+        // Symlinked _baseline.json (live and dangling).
+        let baseline_link = baseline_file_path(&dir);
+        symlink(&outside, &baseline_link).unwrap();
+        let non_empty = ProfileBaseline {
+            last_mod: Some("moda".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            try_load_baseline(&dir).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            save_baseline(&dir, &non_empty).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            save_baseline(&dir, &ProfileBaseline::default())
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(std::fs::read(&outside).unwrap(), b"ORIGINAL");
+        std::fs::remove_file(&baseline_link).unwrap();
+
+        symlink(&missing_target, &baseline_link).unwrap();
+        assert_eq!(
+            try_load_baseline(&dir).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            save_baseline(&dir, &non_empty).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(!missing_target.exists());
+
+        // Symlinked PlayProfiles/ directory itself (including for `"default"` reads).
+        let linked_root = dir.join("linked-root");
+        let outside_dir = dir.join("outside-dir");
+        std::fs::create_dir_all(&linked_root).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let mut outside_default = PlayProfile {
+            built_in_preset: false,
+            ..PlayProfile::default_profile()
+        };
+        outside_default.set_setting("AutoRepair", SettingValue::Bool(true));
+        std::fs::write(
+            outside_dir.join(format!("{DEFAULT_PROFILE_ID}{FILE_EXTENSION}")),
+            outside_default.to_json_pretty().unwrap().as_bytes(),
+        )
+        .unwrap();
+        symlink(&outside_dir, profiles_dir(&linked_root)).unwrap();
+        assert_eq!(
+            load_exact_profile(&linked_root, DEFAULT_PROFILE_ID),
+            Some(PlayProfile::default_profile())
+        );
+        assert_eq!(
+            load_profile(&linked_root, DEFAULT_PROFILE_ID),
+            PlayProfile::default_profile()
+        );
+        assert_eq!(
+            list_profiles(&linked_root),
+            vec![PlayProfile::default_profile(), PlayProfile::advanced_profile()]
+        );
+        assert_eq!(
+            save_profile(&linked_root, &prof).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            save_baseline(&linked_root, &non_empty).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            try_load_baseline(&linked_root).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let outside_entries: Vec<_> = std::fs::read_dir(&outside_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(
+            outside_entries,
+            vec![std::ffi::OsString::from(format!(
+                "{DEFAULT_PROFILE_ID}{FILE_EXTENSION}"
+            ))]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_bounded_bytes_checks_plaintext_size_for_encrypted_files() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+
+        install_xor();
+        let dir = tempfile::tempdir().unwrap();
+        let plain = vec![b'{'; 256];
+        let sealed = seal(&plain, 64, 0x42);
+        assert!(sealed.len() > plain.len());
+
+        let encrypted_path = dir.path().join("profile.veraprofile.json");
+        std::fs::write(&encrypted_path, &sealed).unwrap();
+
+        // Raw encrypted file exceeds 256 bytes due to header/tags, but plaintext fits `limit`.
+        assert_eq!(read_bounded_bytes(&encrypted_path, 256).unwrap(), Some(plain.clone()));
+        // Plaintext exceeding `limit` returns `Ok(None)`, matching unencrypted files.
+        assert_eq!(read_bounded_bytes(&encrypted_path, 255).unwrap(), None);
+
+        let plain_path = dir.path().join("plain.veraprofile.json");
+        std::fs::write(&plain_path, &plain).unwrap();
+        assert_eq!(read_bounded_bytes(&plain_path, 256).unwrap(), Some(plain));
+        assert_eq!(read_bounded_bytes(&plain_path, 255).unwrap(), None);
     }
 }

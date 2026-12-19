@@ -140,7 +140,9 @@ pub mod radio; // RadioMessage / RadioResponse / RadioPayload
 //     special locomotors, drive tracks, turret rotation ---
 pub mod movement;
 pub use vera20k_sim_pathfinding::sim::pathfinding; // A* search, zone connectivity, terrain speed, path smoothing
-pub mod projectile; // serialized BulletClass-style flight state and detonation handoff
+pub use vera20k_sim_world::sim::projectile; // serialized BulletClass-style flight state and detonation handoff
+#[cfg(all(test, tests_sim_p_s))]
+mod projectile_world_tests;
 pub mod psychic_detection;
 pub mod wave; // serialized WaveClass-style display registrations and lifetime
 
@@ -152,9 +154,23 @@ pub mod aircraft;
 
 // --- Vision, fog of war, power ---
 pub mod house_eva; // HouseClass::Update EVA advice timers (funds nag, low power)
+#[path = "power_system_world.rs"]
 pub mod power_system;
+#[cfg(all(test, tests_sim_p_s))]
+mod power_system_world_tests;
 pub mod superweapon;
-pub mod vision;
+pub use vera20k_sim_world::sim::vision;
+#[cfg(all(test, tests_sim_t_z))]
+#[path = "vision/cell_reveal_world_tests.rs"]
+mod vision_cell_reveal_world_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod vision_fixtures;
+#[cfg(all(test, tests_sim_t_z))]
+#[path = "vision/tracked_cells_tests.rs"]
+mod vision_tracked_cells_tests;
+#[cfg(all(test, tests_sim_t_z))]
+#[path = "vision/vision_world_tests.rs"]
+mod vision_world_tests;
 
 // --- Animation, building overlays, bridge state ---
 pub mod animation;
@@ -170,9 +186,18 @@ pub(crate) mod visceroid; // UnitClass::UpdateVisceroid
 
 // --- Persistent cell occupancy ---
 pub mod cell_kernel;
+#[path = "cell_rect_world.rs"]
 pub mod cell_rect;
+#[cfg(all(test, tests_sim_c_g))]
+mod cell_rect_world_tests;
+#[path = "find_nearby_cell_world.rs"]
 pub mod find_nearby_cell;
+#[cfg(all(test, tests_sim_c_g))]
+mod find_nearby_cell_world_tests;
+#[path = "occupancy_world.rs"]
 pub mod occupancy;
+#[cfg(all(test, tests_sim_h_o))]
+mod occupancy_world_tests;
 
 // --- Map/cell substrate (read-only services over the canonical cell store) ---
 pub mod map; // bridge topology service (first member of the map/cell-substrate workstream)
@@ -182,7 +207,7 @@ pub mod cell_neighbors;
 pub(crate) mod overlay_mark_host; // the live Simulation's host of OverlayClass::Mark
 
 // --- Mutable per-cell smudge state (craters, scorches, pre-placed map decals) ---
-pub mod smudge_grid;
+pub use vera20k_sim_world::sim::smudge_grid;
 
 // --- Per-cell radiation field (sites, spread/decay; damage applied by combat) ---
 pub use vera20k_sim_radiation::sim::radiation;

@@ -157,10 +157,20 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
   }
 
   function openWatchLaunchModal(id: string): void {
-    const w =
-      getDisplayLobbies().find((x) => x.id === id) ||
-      getDisplayLobbies().find((x) => x.status === 'watch') ||
-      state.rooms.find((x) => x.status === 'watch')!;
+    const w = getDisplayLobbies().find((x) => x.id === id && x.status === 'watch');
+    if (!w) {
+      showToast(
+        L(
+          'This match is no longer available to watch.',
+          '该对局当前已不可观战。',
+          'Dieses Match kann nicht mehr verfolgt werden.',
+          'แมตช์นี้ไม่พร้อมให้รับชมอีกต่อไป',
+          'Trận đấu này hiện không còn khả dụng để xem.'
+        ),
+        'warning'
+      );
+      return;
+    }
     const needsPassword = Boolean(w.locked);
     const root = openModal(`
       <div class="glass-modal rounded-[4px] w-full max-w-md overflow-hidden">

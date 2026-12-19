@@ -120,13 +120,15 @@ fn look(dir: &Path, parts: Parts, files: &[SharedBytes]) -> Looked {
     Looked { parts, name, found }
 }
 
+const MAX_HD_VOXEL_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Picture `name` in `dir`; None when there is none.
 fn read(dir: &Path, name: &str) -> Result<Option<Found>, String> {
     let file = |stem: &str| -> Option<SharedBytes> {
         ["png", "webp"].iter().find_map(|extension| {
-            let bytes = crate::util::content_crypt::decode(
-                std::fs::read(dir.join(format!("{stem}.{extension}"))).ok()?,
-                None,
+            let bytes = crate::util::content_crypt::read_bounded(
+                &dir.join(format!("{stem}.{extension}")),
+                MAX_HD_VOXEL_FILE_BYTES,
             )
             .ok()?;
             Some(Arc::<[u8]>::from(bytes).into())

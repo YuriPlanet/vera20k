@@ -18,6 +18,8 @@
 //! restarted by a hit (`10014A90`); no detach calls.
 
 use std::collections::BTreeSet;
+use vera20k_sim_world::sim::ares_firestorm_state::ACTIVE_FRAME_OFFSET;
+use vera20k_sim_world::sim::ares_firestorm_state::is_firewall_type;
 
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
@@ -82,8 +84,6 @@ use crate::sim::world::{FrameEffects, Simulation};
 /// (SpecialTwo) the flicker.
 const ACTIVE_ANIM_SLOT: u8 = 10;
 const IDLE_ANIM_SLOT: u8 = 11;
-/// The powered frames follow the 32 unpowered ones.
-const ACTIVE_FRAME_OFFSET: u32 = 32;
 /// The four straight `0x0089F688` directions GetNeighbourCell visits:
 /// north, east, south and west, bit `direction / 2` of the connections.
 const STRAIGHT_DIRECTIONS: [usize; 4] = [0, 2, 4, 6];
@@ -132,11 +132,6 @@ impl FirestormHouses {
     }
 }
 
-/// The section's type: BuildingTypeExt `Firestorm.Wall`.
-fn is_firewall_type(object: &ObjectType) -> bool {
-    object.building_type_ext().firestorm_wall
-}
-
 /// Ares BuildingClass_GetStaticImageFrame (`100149E0`, hook `0x43EFB3`),
 /// replacing the stock `FirestormWall=` test of
 /// `BuildingClass::GetCurrentFrame @ 0x0043EF90` (after its LaserFence one):
@@ -158,16 +153,6 @@ pub(crate) fn ares_static_image_frame(
     } else {
         object.building_type_ext().is_trench.is_some().then_some(0)
     }
-}
-
-/// Every [`FirestormWallFrame`](vera20k_sim_world::sim::ares_firestorm_state::FirestormWallFrame) a section of `object` can show: its four
-/// connections unpowered, then the same powered. `None` for a type that is
-/// not a `Firestorm.Wall`.
-pub(crate) fn firewall_body_frames(object: &ObjectType) -> Option<impl Iterator<Item = u16>> {
-    is_firewall_type(object).then(|| {
-        let powered = ACTIVE_FRAME_OFFSET as u16;
-        (0..=0xF).chain(powered..=powered + 0xF)
-    })
 }
 
 /// `BuildingExt::IsActiveFirestormWall @ 10012770`: while any firestorm is

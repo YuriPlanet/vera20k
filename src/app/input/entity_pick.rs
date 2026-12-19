@@ -91,6 +91,12 @@ pub trait PickSource: Copy {
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         None
     }
+    /// Full runtime selectability check matching simulation selection gates
+    /// (limbo, warp-out, disguise concealment, mission-only, spawned aircraft).
+    /// Bare `EntityStore` fixtures without a simulation leave this open.
+    fn can_select_entity(&self, _stable_id: u64, _rules: &RuleSet) -> bool {
+        true
+    }
     /// `VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`: the monster is
     /// not a Cell occupier, so native scores it in the anchor pass from its
     /// hole cell centre. Return `(Terrain id, projected anchor)`.
@@ -152,6 +158,9 @@ impl PickSource for &crate::sim::world::Simulation {
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         Some(self.control_projection())
+    }
+    fn can_select_entity(&self, stable_id: u64, rules: &RuleSet) -> bool {
+        self.can_select_object(stable_id, rules)
     }
     fn selectable_veinholes(&self) -> Vec<(u64, (f32, f32))> {
         self.terrain_objects()
@@ -242,6 +251,9 @@ impl PickSource for PresentedWorld<'_> {
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
         Some(self.sim.control_projection())
+    }
+    fn can_select_entity(&self, stable_id: u64, rules: &RuleSet) -> bool {
+        self.sim.can_select_object(stable_id, rules)
     }
     fn selectable_veinholes(&self) -> Vec<(u64, (f32, f32))> {
         PickSource::selectable_veinholes(&self.sim)
@@ -598,7 +610,8 @@ pub fn compute_click_selection_snapshot_for_source(
     let object_fog_active = player.is_none_or(|p| source.object_fog_active(p));
     let admitted = (!current_selection.is_empty()
         || !no_selection_refuses_select(picked, fog, player, object_fog_active))
-        && static_selection_gate(picked, picked_core, type_str, rules);
+        && static_selection_gate(picked, picked_core, type_str, rules)
+        && rules.is_none_or(|rules| source.can_select_entity(picked_sid, rules));
     // A shift-click adds when the selection it is joining is the local player's,
     // whatever was clicked. The native toggle-select arm (action 8,
     // `cmp ebx, 8` at 0x004ABD24; the ordinary ACTION_SELECT arm at
@@ -639,9 +652,9 @@ pub fn compute_click_selection_snapshot_for_source(
         first_selected_is_players(source, current_selection, local_owner, interner);
 
     if !additive || current_selection.is_empty() || !selection_is_local {
-        return Some(SelectionMutation {
+        return admitted.then(|| SelectionMutation {
             clear: true,
-            select: admitted.then_some(picked_sid).into_iter().collect(),
+            select: vec![picked_sid],
             ..Default::default()
         });
     }
@@ -1304,9 +1317,15 @@ pub fn compute_type_select_click_mutation(
     interner: Option<&crate::sim::intern::StringInterner>,
     ifv_type_select: bool,
 ) -> SelectionMutation {
-    let Some(clicked) = source.entities().get(clicked_id) else {
+    let Some((clicked, clicked_core)) = source.entities().get_with_core(clicked_id) else {
         return SelectionMutation::default();
     };
+    let clicked_type_str = interner.map_or("", |i| i.resolve(clicked.type_ref()));
+    if !static_selection_gate(clicked, clicked_core, clicked_type_str, rules)
+        || !rules.is_none_or(|rules| source.can_select_entity(clicked_id, rules))
+    {
+        return SelectionMutation::default();
+    }
     let clicked_type = entity_type_selection_seed(clicked, rules, interner, ifv_type_select);
     let control = source.selection_control();
     let additive = additive
@@ -2378,9 +2397,12 @@ mod tests {
                 false,
                 None,
                 Some(&interner),
-            )
-            .unwrap();
-            assert_eq!(!result.select.is_empty(), row["click_action"] == 7, "{row}");
+            );
+            assert_eq!(
+                result.is_some_and(|m| !m.select.is_empty()),
+                row["click_action"] == 7,
+                "{row}"
+            );
         }
     }
 
@@ -2767,5 +2789,78 @@ mod tests {
             ),
             "next/previous object cycling must still reject objects outside the playfield"
         );
+    }
+
+    #[test]
+    fn clicking_unselectable_object_preserves_existing_selection_and_type_select_click() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::world::Simulation;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n[VehicleTypes]\n0=TANK\n1=PROP\n\
+             [TANK]\nStrength=300\nSpeed=6\nSelectable=yes\n\
+             [PROP]\nStrength=300\nSpeed=6\nSelectable=no\n",
+        );
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::empty()).unwrap();
+        let mut sim = Simulation::with_seed(7);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let owner = sim.intern("Americans");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(owner, 0, None, true, 1000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+
+        let tank = sim.spawn_object("TANK", "Americans", 10, 10, 0, &rules).unwrap();
+        let unselectable = sim.spawn_object("PROP", "Americans", 14, 10, 0, &rules).unwrap();
+        let warped = sim.spawn_object("TANK", "Americans", 18, 10, 0, &rules).unwrap();
+        sim.entities_mut_for_test()
+            .status_mut_for_test(warped)
+            .unwrap()
+            .set_warped_out_for_test(true);
+
+        let order = [tank, unselectable, warped];
+        for blocked in [unselectable, warped] {
+            let (wx, wy) = crate::render::locomotor_visual::screen_position(
+                sim.entities().get(blocked).unwrap(),
+                HighTerrainLift::Native,
+            );
+            let click = compute_click_selection_snapshot_for_source(
+                &sim,
+                &order,
+                &[tank],
+                None,
+                Some("Americans"),
+                wx,
+                wy,
+                false,
+                Some(&rules),
+                Some(sim.interner()),
+                sim.resolved_terrain(),
+            );
+            assert_eq!(
+                click, None,
+                "clicking unselectable entity {blocked} must not wipe current selection"
+            );
+
+            let type_click = compute_type_select_click_mutation(
+                &sim,
+                &order,
+                &[tank],
+                blocked,
+                false,
+                Some("Americans"),
+                Some(&rules),
+                Some(sim.interner()),
+                false,
+            );
+            assert_eq!(
+                type_click,
+                SelectionMutation::default(),
+                "type-select click on unselectable entity {blocked} must not wipe current selection"
+            );
+        }
     }
 }

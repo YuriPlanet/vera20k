@@ -284,6 +284,11 @@ pub(super) fn controls(
                 bottom = bottom.max(y);
             }
             check_with_width(&mut row, Check::MixEditionPlaylists, x, bottom, 420);
+            if preference_visible(plan, Check::MouseWheelZoom) {
+                let zoom_y = bottom + 26;
+                slider(&mut row, Slider::WheelZoomStep, x, zoom_y, width);
+                slider(&mut row, Slider::WheelZoomSmoothness, right, zoom_y, width);
+            }
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.
@@ -593,7 +598,10 @@ fn combo(row: &mut impl FnMut(Control, RectPx), id: Combo, x: i32, y: i32) {
 }
 
 pub(super) fn shows_value(id: Slider) -> bool {
-    id == Slider::HouseColorStrength || id.plaque_reserve() != 0
+    matches!(
+        id,
+        Slider::HouseColorStrength | Slider::WheelZoomStep | Slider::WheelZoomSmoothness
+    ) || id.plaque_reserve() != 0
 }
 
 fn slider(row: &mut impl FnMut(Control, RectPx), id: Slider, x: i32, y: i32, width: i32) {

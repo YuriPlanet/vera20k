@@ -1310,16 +1310,11 @@ impl Simulation {
             return outcome;
         }
 
-        // UnitClass::AI / InfantryClass::AI test the object-owned TubeMovement
-        // index before entering the ordinary Foot/mission body.  The active
-        // leaf runs later in this same LogicVector slot (the world host owns
-        // the mutable movement substrates), so this visit must contribute no
-        // mission-counter, queued-mission, cadence, or passive-target work.
-        // A quiet unit holds no tube (`world::quiet_units`).
-        if matches!(
-            entity.category(),
-            EntityCategory::Unit | EntityCategory::Infantry
-        ) && !quiet
+        // Infantry traversing a map tunnel tube skip the temporal prologue and
+        // ordinary mission body; vehicles still run temporal/death-frame checks
+        // before deferring to the tunnel movement step later in the turn.
+        if entity.category() == EntityCategory::Infantry
+            && !quiet
             && entity.active_tube().is_some()
         {
             return outcome;
@@ -1494,6 +1489,16 @@ fn techno_ai_shell(
     // Unit73635B..7363A3: the art `DeathFrames=` count, which may end it.
     if category == EntityCategory::Unit
         && sim.unit_death_count(id, rules, ctx.overlay_registry, &mut ctx.effects)
+    {
+        return;
+    }
+    if category == EntityCategory::Unit
+        && !quiet
+        && sim
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.active_tube().is_some())
     {
         return;
     }

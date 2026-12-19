@@ -344,6 +344,18 @@ impl CellLight {
         }
     }
 
+    /// Point-light-free base top intensity (`Ambient + height*Level - Ground`),
+    /// matching the cell scalar before additive point-light contributions.
+    pub fn base_top_no_lights(&self) -> i32 {
+        self.raw_top_scalar.wrapping_sub(self.additive_intensity)
+    }
+
+    /// Point-light-free base bottom intensity (`Ambient + (height+4)*Level - Ground`),
+    /// used by elevated bridge decks before additive point-light contributions.
+    pub fn base_bottom_no_lights(&self) -> i32 {
+        self.raw_bottom_scalar.wrapping_sub(self.additive_intensity)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn compatibility(
         profile_id: LightProfileId,
@@ -393,6 +405,9 @@ pub struct CellLightGrid {
     /// Detached user-load staging also carries the process ColorScheme normal
     /// cache. It is deliberately absent from the saved file's value history.
     restore_history: Option<LightRgbKey>,
+    /// Whether a global normal-RGB retint (`retint_normal_rgb`) has replaced
+    /// existing cell palettes with a uniform override colour.
+    normal_retinted: bool,
 }
 
 /// Native Cell+104/+108/+10A values in VERA's saved local view.
@@ -412,6 +427,7 @@ impl CellLightGrid {
             detail_level: 2,
             scheme_profile: LightProfile::neutral_scheme(),
             restore_history: None,
+            normal_retinted: false,
         }
     }
 
@@ -423,6 +439,7 @@ impl CellLightGrid {
             detail_level: 2,
             scheme_profile: LightProfile::neutral_scheme(),
             restore_history: None,
+            normal_retinted: false,
         }
     }
 
@@ -433,6 +450,7 @@ impl CellLightGrid {
             detail_level: detail_level.min(2),
             scheme_profile: LightProfile::neutral_scheme(),
             restore_history: None,
+            normal_retinted: false,
         }
     }
 
@@ -531,6 +549,7 @@ impl CellLightGrid {
             profile.normal_rgb_key = rgb;
             profile.use_alternate = false;
         }
+        self.normal_retinted = true;
         self.profiles.by_key.clear();
         //544E94 special-cases neutral RGB to the first Convert regardless
         // of its current tint. The remaining search starts at index1.
@@ -559,6 +578,12 @@ impl CellLightGrid {
         self.scheme_profile.normal_rgb_key
     }
 
+    /// Whether a global alternate palette (Ion Storm / Dominator / Nuke) or
+    /// global normal retint currently overrides per-cell point-light hues.
+    pub fn smooth_override_active(&self) -> bool {
+        self.scheme_profile.use_alternate || self.normal_retinted
+    }
+
     /// Same-theater LoadContent leaves this process cache alive. Post-load
     /// 685120 ->53AB50 ->53C280 selects its mode separately; no saved mode
     /// bit or loaded Scenario normal-RGB field overwrites this cache.
@@ -571,6 +596,7 @@ impl CellLightGrid {
     /// schemes and Anim+FC survive; new Cell Converts use555DA0's current
     /// constructor profile rather than a prior global normal-cache retint.
     pub fn reset_cell_converts(&mut self, constructor_rgb: Option<LightRgbKey>) {
+        self.normal_retinted = false;
         self.profiles = LightProfileCache::new();
         self.set_constructor_alternate_rgb(constructor_rgb);
         if let Some(rgb) = self.profiles.constructor_alternate_rgb {

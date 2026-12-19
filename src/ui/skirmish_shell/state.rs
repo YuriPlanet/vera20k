@@ -507,9 +507,13 @@ impl SkirmishShellState {
         files
     }
 
+    /// Whether player co-pilot UI selectors are currently exposed. Kept off
+    /// while Wasm and `VERA.INI` support remain active.
+    pub const COPILOT_UI_VISIBLE: bool = false;
+
     /// Player co-pilot UI is currently hidden while Wasm and VERA.INI support remain active.
     pub fn shows_copilot_menu(&self) -> bool {
-        false
+        Self::COPILOT_UI_VISIBLE && (!self.copilots.is_empty() || !self.selected_copilot.is_empty())
     }
 
     pub fn menu_plan(&self) -> crate::util::play_profiles::MenuPlan {

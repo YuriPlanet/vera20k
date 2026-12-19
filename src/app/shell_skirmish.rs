@@ -133,7 +133,11 @@ fn apply_skirmish_copilot_selection(
             .iter()
             .any(|candidate| candidate.eq_ignore_ascii_case(&file));
     settings.choose_copilot(file);
-    if is_installed && !settings.copilot().is_empty() && !settings.automation_allowed() {
+    if SkirmishShellState::COPILOT_UI_VISIBLE
+        && is_installed
+        && !settings.copilot().is_empty()
+        && !settings.automation_allowed()
+    {
         settings.set_automation_allowed(true);
         process_assets.set_automation_allowed(true);
     }
@@ -2862,7 +2866,10 @@ mod tests {
             "autoplay_copilot.wasm".into(),
         );
         assert_eq!(settings.copilot(), "autoplay_copilot.wasm");
-        assert!(settings.automation_allowed());
+        assert!(
+            !settings.automation_allowed(),
+            "Hidden AutomationAllowed must not be silently flipped on while co-pilot UI is hidden"
+        );
         assert_eq!(skirmish_shell.selected_copilot(), "autoplay_copilot.wasm");
         assert!(
             !skirmish_shell.shows_copilot_menu(),
@@ -2874,7 +2881,8 @@ mod tests {
         );
         assert!(forked.is_none());
 
-        // Turning the co-pilot off clears the module without clobbering the user's automation flag.
+        // An explicitly configured AutomationAllowed=yes flag is preserved when turning co-pilot off.
+        settings.set_automation_allowed(true);
         apply_skirmish_copilot_selection(
             Some(dir.path()),
             None,

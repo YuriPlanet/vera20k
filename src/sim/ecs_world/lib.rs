@@ -71,6 +71,8 @@ pub mod sim {
     pub mod capture_manager_state;
     pub mod cell_kernel_math;
     pub mod cell_neighbors_state;
+    pub mod cell_rect;
+    pub mod cell_rect_state;
     pub mod cloak_disguise_state;
     pub mod command;
     pub mod command_queue;
@@ -79,6 +81,7 @@ pub mod sim {
     pub mod crew_survival_state;
     pub mod debug_event_log_state;
     pub mod deploy_state;
+    pub mod find_nearby_cell;
     pub mod flashing_state;
     pub mod game_entity_state;
     pub mod gate_runtime_state;
@@ -90,18 +93,25 @@ pub mod sim {
     pub mod limpet_state;
     pub mod locomotor_lift_state;
     pub mod mcv_deploy_state;
+    pub mod native_identity_state;
+    pub mod occupancy;
     pub mod occupancy_buckets;
     pub mod occupancy_state;
     pub mod passenger_state;
+    pub mod power_system;
     pub mod power_system_state;
     pub mod powered_by_state;
     pub mod powered_unit_state;
+    pub mod projectile;
     pub mod projectile_state;
     pub mod radar_jammer_state;
+    pub mod radar_state;
+    pub mod render_view;
     pub mod scenario_session_state;
     pub mod sensor_lifecycle_state;
     pub mod shield_state;
     pub mod slave_manager_state;
+    pub mod smudge_grid;
     pub mod spawn_manager_state;
     pub mod spy_infiltration_state;
     pub mod temporal_state;
@@ -133,6 +143,7 @@ pub mod sim {
         pub mod health_state;
         pub mod inviso_scatter;
         pub mod parasite_state;
+        pub mod radiation_beam_state;
         pub mod rof;
         pub mod state;
         pub mod tar_com;
@@ -206,6 +217,7 @@ pub mod sim {
     }
 
     pub mod movement {
+        pub mod air_movement_state;
         pub mod drive_state;
         pub mod facing_class;
         pub mod fly_height;
@@ -223,6 +235,7 @@ pub mod sim {
         pub mod locomotor;
         pub mod movement_bridge;
         pub mod nav_state;
+        pub mod navcom_state;
         pub mod position;
         pub mod rocket_movement;
         pub mod slope_state;
@@ -271,12 +284,6 @@ pub mod sim {
         pub use state::{AiPlacementTimer, AiSellRepair, RepairByte};
     }
 
-    pub mod projectile {
-        pub mod coord;
-
-        pub use coord::ProjectileCoord;
-    }
-
     pub mod replay {
         pub mod native_format;
 
@@ -308,11 +315,7 @@ pub mod sim {
         pub mod phobos_state;
     }
 
-    pub mod vision {
-        pub mod fog_objects_state;
-        pub mod shroud_knowledge_state;
-        pub mod vision_state;
-    }
+    pub mod vision;
 
     pub mod aircraft {
         pub mod aircraft_state;
@@ -359,6 +362,7 @@ pub mod sim {
     }
 
     pub mod entity_store;
+    pub mod wave_state;
 
     pub mod world {
         pub mod ares_prism_forwarding_state;
@@ -379,6 +383,7 @@ pub mod sim {
         pub mod selection_voice_state;
         pub mod sinking_state;
         pub mod sound_target;
+        pub mod substrate_state;
         pub mod turret_rotate_state;
         pub mod unit_post_state;
         pub mod world_orders_state;

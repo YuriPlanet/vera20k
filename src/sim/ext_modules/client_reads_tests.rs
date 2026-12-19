@@ -11,6 +11,7 @@ use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::ext_modules::cell_ref;
 use crate::sim::house_state::HouseState;
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::intern_rule_type_ids;
 use vera20k_wasm_ext::{Area, MAX_SCAN, NAME_VARIABLE, SCOPE_HOUSES, VarDecl, VarScope};
 

@@ -252,13 +252,28 @@ impl Simulation {
     fn finish_uninit_kind(&mut self, stable_id: u64, kind: ObjectKind, context: UninitContext<'_>) {
         match kind {
             ObjectKind::Spotlight => {
-                self.notify_pointer_expired(stable_id, context);
+                if self
+                    .substrate
+                    .spotlights
+                    .get(stable_id)
+                    .is_some_and(|light| light.alive())
+                {
+                    self.notify_pointer_expired(stable_id, context);
+                }
                 finish_spotlight_retirement(&mut self.substrate, stable_id);
             }
             ObjectKind::Smudge => {
-                // Whole Smudge6B4A50 delegates to Object5F65F0. Its Mark(0)
-                // writes no cell data; preserve its existing fused Conceal tail.
-                self.notify_pointer_expired(stable_id, context);
+                // Smudge retirement omits cell unmarking and performs its
+                // limbo-phase expiry broadcast only while not yet in limbo.
+                if self
+                    .map
+                    .smudge_grid
+                    .as_ref()
+                    .and_then(|grid| grid.object(stable_id))
+                    .is_some_and(|smudge| !smudge.in_limbo())
+                {
+                    self.notify_pointer_expired(stable_id, context);
+                }
                 self.map
                     .smudge_grid
                     .as_mut()

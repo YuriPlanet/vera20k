@@ -590,7 +590,13 @@ impl MatchPresentationState {
             minimap.reconcile_playfield(
                 gpu,
                 grid,
-                runtime,
+                runtime.map(|runtime| {
+                    crate::render::radar::current_cell::CurrentRadarCellAuthority::new(
+                        runtime.simulation.resolved_terrain(),
+                        runtime.simulation.overlay_grid(),
+                        Some(&runtime.resources.rules),
+                    )
+                }),
                 overlay_data,
                 self.map_view.overlay_radar_colors(),
                 self.map_view.theater_name(),

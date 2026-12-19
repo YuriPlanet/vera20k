@@ -358,7 +358,13 @@ pub(crate) fn build_minimap(
                 renderer.gpu.queue(),
                 &renderer.batch_renderer,
                 grid,
-                runtime,
+                runtime.map(|runtime| {
+                    crate::render::radar::current_cell::CurrentRadarCellAuthority::new(
+                        runtime.simulation.resolved_terrain(),
+                        runtime.simulation.overlay_grid(),
+                        Some(&runtime.resources.rules),
+                    )
+                }),
                 &overlay_data,
                 map_view.overlay_radar_colors(),
                 map_view.theater_name(),
@@ -1038,7 +1044,12 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         sfx_player: &mut state.audio.sfx_player,
         settings: &state.settings,
     };
-    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, result.scenario.ui_modules);
+    crate::app::ui_modules::install(
+        &mut ui_ctx,
+        &mod_key,
+        result.scenario.ui_modules,
+        startup.allows_player_copilot(),
+    );
 
     // `Start_Scenario @ 0x00683AB0` after `Read_Scenario`: `[Basic] Theme`
     // resolves through `From_Name` (`0x004758F0`); -1 -> `Stop(fade=1)` of the

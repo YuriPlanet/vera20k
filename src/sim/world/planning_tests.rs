@@ -3601,3 +3601,71 @@ fn building_waypoints_gate_a_structure_selection() {
         "without rules the stock refusal stays"
     );
 }
+
+#[test]
+fn set_building_online_detaches_actor_from_planning_mode() {
+    let enabled = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[General]\nBuildingWaypoints=yes\n\
+         [BuildingTypes]\n0=GUN\n\
+         [GUN]\nStrength=400\nPowered=yes\nPower=-50\n",
+    ))
+    .unwrap();
+    let (mut sim, _rules, owner) = fixture();
+    let target = 3;
+    let building = 4;
+    crate::sim::world::lifecycle_tests::insert_entity(
+        &mut sim,
+        building,
+        crate::map::entities::EntityCategory::Structure,
+    );
+    let gun_type = sim.interner.intern("GUN");
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .set_owner_for_test(owner);
+    sim.substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .set_type_ref_for_test(gun_type);
+    let _ = sim.reveal(building);
+    let record = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::Attack {
+            attacker_id: building,
+            target_id: target,
+        },
+        None,
+    )
+    .unwrap();
+    let envelope = decode_native_command_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &record,
+        sim.session.tick(),
+    )
+    .unwrap();
+    assert!(sim.apply_command("Americans", &envelope.payload, Some(&enabled)));
+    assert!(
+        sim.planning.paths.get(&building).is_some(),
+        "building has an active planning path before toggling power"
+    );
+
+    let _ = sim.apply_command(
+        "Americans",
+        &Command::SetBuildingOnLine {
+            entity_id: building,
+            on: false,
+        },
+        Some(&enabled),
+    );
+    assert!(
+        sim.planning.paths.get(&building).is_none(),
+        "SetBuildingOnLine must detach the building from planning mode"
+    );
+}

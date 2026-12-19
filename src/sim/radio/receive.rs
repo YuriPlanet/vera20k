@@ -1038,9 +1038,9 @@ fn building_docking(
     } else {
         DOCK_PAD_OFFSET
     };
-    // Building43C882/43CB0C..CBC0: Hospital bypasses the general dock's
-    // HELLO/NeedToMove arm. Full contacts may release a finished patient.
-    if object.hospital {
+    // Hospitals and Armories bypass the general dock HELLO/NeedToMove arm.
+    // Full contacts may release a finished patient or trainee.
+    if object.hospital || object.armory() {
         if !building.seldom.radio_contacts.has_free_or(from) {
             let capacity = building.seldom.radio_contacts.capacity();
             for slot in 0..capacity {
@@ -2821,8 +2821,47 @@ fn foot_object_arms(
         RadioMessage::IsOccupied => {
             foot_is_occupied(&substrate.occupancy, &substrate.entities, foot, sender)
         }
-        // 0x11 has no represented sender.
-        RadioMessage::IsUnitLinked => RadioResponse::None,
+        RadioMessage::IsUnitLinked => {
+            let enter = MissionId::from_known(MissionType::Enter);
+            let loading = substrate
+                .entities
+                .mission(foot)
+                .is_some_and(|mission| mission.current() == enter || mission.queued() == enter);
+            if loading {
+                let _ = techno_object_arms(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
+                    foot,
+                    sender,
+                    msg,
+                    rules,
+                );
+                RadioResponse::Roger
+            } else {
+                techno_object_arms(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
+                    foot,
+                    sender,
+                    msg,
+                    rules,
+                )
+            }
+        }
         _ => techno_object_arms(
             substrate,
             interner,

@@ -200,7 +200,7 @@ pub(super) fn new_profile() -> Vec<u8> {
 pub fn publish_profile(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
-    fs::write_staged(dir, bytes, |stage| fs::rename(stage, path))
+    fs::write_regular_atomic(path, bytes)
 }
 
 impl PathsConfig {

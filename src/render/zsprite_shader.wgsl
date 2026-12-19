@@ -24,6 +24,7 @@ struct Camera {
     pad1: f32,
     native_z_origin_y: f32,
     native_z_pan: f32,
+    subpixel_offset: vec2f,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 
@@ -61,6 +62,8 @@ struct VertexOutput {
     @location(2) alpha: f32,
     @location(3) @interpolate(flat) fx_flags: u32,
     @location(4) fx_params: vec4f,
+    // The sprite's UV rectangle (uv_origin, uv_size) for per-slot mip clamping.
+    @location(5) @interpolate(flat) source_rect: vec4f,
     // World-pixel position of this fragment (unpadded quad).
     @location(6) world_pos: vec2f,
     // Blit rect left, top, width and height in world pixels.
@@ -108,6 +111,7 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
     output.alpha = instance.alpha;
     output.fx_flags = instance.fx_flags;
     output.fx_params = instance.fx_params;
+    output.source_rect = vec4f(instance.uv_origin, instance.uv_size);
     output.world_pos = instance.position + local * instance.size;
     output.rect = vec4f(instance.position, instance.size);
     output.z_adjust = instance.z_adjust;
@@ -266,16 +270,35 @@ struct FragOutput {
 
 // Palette and stored-depth mechanisms are supplied by tactical_shader::source.
 
+fn zsprite_split_emissive(input: VertexOutput) -> bool {
+    let light = opaque_palette(input.palette_light, input.alpha, input.fx_flags);
+    return (light.y >> 31u) != 0u && (is_smooth_light(light) || !palette_has_colour_word(light));
+}
+
 // What an admitted source pixel stores. Both discards stay at the depth they
 // have here: one more call level around them makes optimizing FXC stop with an
 // internal error (terrain_depth.wgsl).
-fn zsprite_store(input: VertexOutput, color: vec4f, index: u32, z: i32) -> FragOutput {
+fn zsprite_store(input: VertexOutput, src: FilteredSource, index: u32, z: i32) -> FragOutput {
     // The shared attachment stores the low16 native word, independent of map bounds.
     let frag_depth: f32 = stored_native_depth(z);
 
+    let out_alpha = src.color.a * input.alpha;
+    let light = opaque_palette(input.palette_light, out_alpha, input.fx_flags);
     var output: FragOutput;
     output.color = apply_fx(
-        vec4f(resolve_palette(color.rgb, input.tint, opaque_palette(input.palette_light, color.a * input.alpha, input.fx_flags), index, tactical_a_at(input.position.xy)), color.a * input.alpha),
+        vec4f(
+            resolve_world_palette(
+                src.color.rgb,
+                src.emissive,
+                src.emissive_weight,
+                input.tint,
+                light,
+                index,
+                input.position.xy,
+                0.0,
+            ),
+            out_alpha,
+        ),
         input.fx_flags,
         input.fx_params,
     );
@@ -296,29 +319,41 @@ fn zsprite_store(input: VertexOutput, color: vec4f, index: u32, z: i32) -> FragO
 @fragment
 fn fs_main(input: VertexOutput) -> FragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let color = sampled_source_color(input.uv, index, input.source_palette);
-    if (color.a < 0.01) {
+    let src = sampled_source_lit_rect(
+        input.uv,
+        input.source_rect,
+        index,
+        input.source_palette,
+        zsprite_split_emissive(input),
+    );
+    if (src.color.a < 0.01) {
         discard;
     }
     let z = native_candidate(input);
     if (z > 65535) {
         discard;
     }
-    return zsprite_store(input, color, index, max(z, 0));
+    return zsprite_store(input, src, index, max(z, 0));
 }
 
 @fragment
 fn fs_write(input: VertexOutput) -> FragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let color = sampled_source_color(input.uv, index, input.source_palette);
-    if (color.a < 0.01) {
+    let src = sampled_source_lit_rect(
+        input.uv,
+        input.source_rect,
+        index,
+        input.source_palette,
+        zsprite_split_emissive(input),
+    );
+    if (src.color.a < 0.01) {
         discard;
     }
     let z = native_candidate(input);
     if (z > 65535) {
         discard;
     }
-    return zsprite_store(input, color, index, z);
+    return zsprite_store(input, src, index, z);
 }
 
 // An opaque body inside a depth-tested edit interval (terrain_depth.wgsl): the
@@ -333,15 +368,21 @@ struct CountedFragOutput {
 @fragment
 fn fs_counted(input: VertexOutput) -> CountedFragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let color = sampled_source_color(input.uv, index, input.source_palette);
-    if (color.a < 0.01) {
+    let src = sampled_source_lit_rect(
+        input.uv,
+        input.source_rect,
+        index,
+        input.source_palette,
+        zsprite_split_emissive(input),
+    );
+    if (src.color.a < 0.01) {
         discard;
     }
     let z = native_candidate(input);
     if (z > 65535) {
         discard;
     }
-    let pixel = zsprite_store(input, color, index, max(z, 0));
+    let pixel = zsprite_store(input, src, index, max(z, 0));
     var output: CountedFragOutput;
     output.color = pixel.color;
     output.depth = pixel.depth;
@@ -351,15 +392,21 @@ fn fs_counted(input: VertexOutput) -> CountedFragOutput {
 @fragment
 fn fs_counted_write(input: VertexOutput) -> CountedFragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
-    let color = sampled_source_color(input.uv, index, input.source_palette);
-    if (color.a < 0.01) {
+    let src = sampled_source_lit_rect(
+        input.uv,
+        input.source_rect,
+        index,
+        input.source_palette,
+        zsprite_split_emissive(input),
+    );
+    if (src.color.a < 0.01) {
         discard;
     }
     let z = native_candidate(input);
     if (z > 65535) {
         discard;
     }
-    let pixel = zsprite_store(input, color, index, z);
+    let pixel = zsprite_store(input, src, index, z);
     var output: CountedFragOutput;
     output.color = pixel.color;
     output.depth = pixel.depth;

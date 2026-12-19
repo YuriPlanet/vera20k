@@ -712,8 +712,10 @@ fn display_name_from_basic_or_file(ini: &IniFile, file_name: &str) -> String {
         .unwrap_or_else(|| file_name.to_string())
 }
 
+const MAX_PKT_INI_BYTES: u64 = 16 * 1024 * 1024;
+
 fn read_ini_file(path: &Path) -> Option<IniFile> {
-    crate::util::content_crypt::read(path)
+    crate::util::content_crypt::read_bounded(path, MAX_PKT_INI_BYTES)
         .ok()
         .and_then(|bytes| IniFile::from_bytes(&bytes).ok())
 }

@@ -15,7 +15,7 @@ use crate::app::shell_network_setup::{NetworkSetupEvent, NetworkSetupRequest};
 use crate::app::shell_rules::ShellRules;
 use crate::app::shell_wol::live_service::requests::{
     accepted_choices_match, canonical_options, check_map_capacity, cooperative_campaign,
-    create_payload, local_agreement, local_map_status, request_match,
+    create_payload, join_payload, local_agreement, local_map_status, request_match, watch_payload,
 };
 use crate::app::shell_wol::live_service::responses::decode;
 use crate::app::shell_wol::live_service::sign_in::{
@@ -170,17 +170,12 @@ pub(super) fn request_service(
         }
         WolServiceRequest::Watch { match_id, key } => {
             if lobby::bind_online_request(frontend.wol.as_mut(), service.next_request_id()) {
-                let payload = if key.is_empty() {
-                    json!({"match_id":match_id})
-                } else {
-                    json!({"match_id":match_id,"key":key})
-                };
-                service.command("watch", payload);
+                service.command("watch", watch_payload(&match_id, &key));
             }
         }
         WolServiceRequest::JoinChannel { channel, key } => {
             if lobby::bind_online_request(frontend.wol.as_mut(), service.next_request_id()) {
-                let payload = json!({"channel":channel.name,"key":key});
+                let payload = join_payload(&channel.name, &key);
                 if lobby::switching_room(frontend.wol.as_ref()) {
                     let cmd = service.retrying_command("join", payload, Instant::now());
                     service.set_switching_room(Some(cmd));

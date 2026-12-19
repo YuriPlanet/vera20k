@@ -14,6 +14,7 @@ use crate::render::shroud_buffer::ShroudBuffer;
 use crate::render::tactical_draw_plan::SpriteEncoding;
 use crate::render::terrain_draw::TerrainDrawRenderer;
 use crate::render::terrain_draw_gpu_tests::{Gpu, camera, clear, encoded};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::{
     combat::Health, components::DriveCoord, game_entity::GameEntity, world::Simulation,
 };
@@ -111,7 +112,6 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
         StatusViewport {
             camera: cam.camera_pos,
             size: size.map(|n| n as f32),
-            zoom: 1.0,
             ignore_visibility: true,
         },
         HealthBarMode::Vanilla,
@@ -356,7 +356,6 @@ fn native_self_heal_draw_fault_order() {
             StatusViewport {
                 camera: [-380.0, 400.0],
                 size: [160.0, 120.0],
-                zoom: 1.0,
                 ignore_visibility: true,
             },
             HealthBarMode::Vanilla,
@@ -1455,9 +1454,10 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     sim.begin_ship_sinking(id);
                     sim.apply_call_follow_ups_for_test(rules);
                 }
+                let record = ObjectRecord::of_test_sim(&sim, rules, id);
                 let mut strip = techno_extras_for_parent(
                     &sim,
-                    &ObjectRecord::of_test_sim(&sim, rules, id),
+                    &record,
                     Some(rules),
                     &overlay,
                     actor["hovered"].as_bool().unwrap_or(false).then_some(id),
@@ -1465,7 +1465,6 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     StatusViewport {
                         camera: cam.camera_pos,
                         size: size.map(|x| x as f32),
-                        zoom: 1.0,
                         ignore_visibility: false,
                     },
                     HealthBarMode::Vanilla,
@@ -2304,4 +2303,240 @@ fn retail_gapowr_health_fields_match_original_layered_readers() {
     let expected: [i32; 3] =
         std::array::from_fn(|i| native["readers"]["dimensions"][i].as_i64().unwrap() as i32);
     assert_eq!(dimensions, expected);
+}
+
+#[test]
+#[ignore = "requires retail assets and GPU; batched status waves and zoomed frame health match unbatched pixels"]
+fn batched_status_and_frame_health_match_unbatched_pixels() {
+    let retail = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+        .expect("physical Battle rules");
+    let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
+    let gpu = Gpu::new();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let size = [600, 420];
+    let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+    let overlay = SelectionOverlay::new_on_device(
+        &gpu.device,
+        &gpu.queue,
+        &batch,
+        Some(&assets),
+        crate::render::interface_picture::PictureSizes::None,
+    );
+    let mut sim = Simulation::new();
+    let owner = sim.intern("Americans");
+    sim.houses_mut_for_test()
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 0, 10,
+        ));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(64, 64);
+    sim.fog_mut_for_test().reveal_all_for_owner(owner);
+
+    let placements = [
+        (20, 20, 300),
+        (22, 20, 180),
+        (20, 21, 90),
+        (21, 21, 240),
+        (23, 21, 60),
+        (20, 20, 120), // deliberate overlap on the same cell
+    ];
+    let mut ids = Vec::new();
+    let mut center_cam = None;
+    for &(cx, cy, hp) in &placements {
+        let id = sim
+            .construct_object_limbo_at_height(
+                "MTNK",
+                "Americans",
+                cx,
+                cy,
+                0,
+                0,
+                &retail.rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        let (entity, status) = sim
+            .entities_mut_for_test()
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        // A held constructor leaves every unit at the origin. Give the
+        // bars their distinct positions and the one intended overlap.
+        entity.position.put_location(DriveCoord::cell(cx, cy, 0));
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        entity
+            .seldom
+            .discovery
+            .set_owned_by_current_house_for_test(true);
+        sim.set_object_health(id, i64::from(hp), &retail.rules);
+        assert_eq!(sim.entities().health(id).unwrap().current(), hp);
+        sim.entities_mut_for_test().set_selected_for_test(id, true);
+        sim.resubmit_entity_display_for_test(id);
+        if center_cam.is_none() {
+            let (e, st) = sim.entities().get_with_status(id).unwrap();
+            let coord =
+                crate::sim::movement::ground_pose::object_get_coords(e, st.on_bridge(), None);
+            let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+            center_cam = Some([x - 65.0, y - 60.0]);
+        }
+        ids.push(id);
+    }
+
+    let mut cam = camera(size);
+    cam.camera_pos = center_cam.unwrap();
+    let a = ShroudBuffer::fixture(
+        &gpu.device,
+        &gpu.queue,
+        size,
+        cam.camera_pos,
+        &vec![127; (size[0] * size[1]) as usize],
+    );
+    batch.bind_shroud(&gpu.device, Some(&a));
+    batch.write_camera(&gpu.queue, cam);
+
+    let display = NativeDisplayOrder::new(&ids);
+    let build_layer = || {
+        let mut parents = Vec::new();
+        for &id in &ids {
+            let record = ObjectRecord::of_test_sim(&sim, &retail.rules, id);
+            let strip = techno_extras_for_parent(
+                &sim,
+                &record,
+                Some(&retail.rules),
+                &overlay,
+                None,
+                Some("Americans"),
+                StatusViewport {
+                    camera: cam.camera_pos,
+                    size: size.map(|n| n as f32),
+                    ignore_visibility: true,
+                },
+                HealthBarMode::Vanilla,
+            );
+            assert!(!strip.fills.is_empty(), "no pips for {id}");
+            let mut parent = OwnedPlannedObject::object(
+                display.object_draw(id, SpriteEncoding::Plain).unwrap(),
+                vec![],
+            );
+            parent.status = Some(strip);
+            parents.push(parent);
+        }
+        lower_ground_object_instances(parents)
+    };
+
+    let render_layer = |layer: &super::draw_plan_lowering::ObjectLayerPass, draw_frame: bool| {
+        let mut pool = InstanceBufferPool::new();
+        pool.upload_on_device(
+            &gpu.device,
+            &gpu.queue,
+            "status_parity",
+            &layer.extras_instances,
+        );
+        let color = gpu.target(size, format);
+        let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
+        let cv = color.create_view(&Default::default());
+        let dv = depth.create_view(&Default::default());
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        clear(
+            &mut encoder,
+            &cv,
+            &dv,
+            u16::MAX,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        );
+        let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
+        terrain.prepare(&gpu.device, &color, &dv, cam);
+        if draw_frame {
+            let mut pass =
+                crate::app::presentation::sidebar_render::begin_main_load_pass(&mut encoder, &cv, &dv);
+            super::object_extras::draw_frame_health(
+                &mut pass,
+                &batch,
+                Some(&overlay),
+                pool.get("status_parity").map(|(b, _)| b),
+                layer,
+                [batch.camera_bind_group(), batch.surface_camera_bind_group()],
+            );
+        } else {
+            super::object_extras::draw_object_extras(
+                &mut encoder,
+                &cv,
+                &dv,
+                &mut terrain,
+                [0, 0, size[0], size[1]],
+                &batch,
+                Some(&overlay),
+                pool.get("status_parity").map(|(b, _)| b),
+                None,
+                layer,
+            );
+        }
+        let read = gpu.read(&mut encoder, &color);
+        gpu.finish(encoder, &[read], size).remove(0)
+    };
+
+    // 1. Unzoomed status waves vs unbatched per-parent replay.
+    let unbatched = build_layer();
+    let mut batched = build_layer();
+    let mut grid = crate::render::terrain_draw::StageTileGrid::default();
+    super::object_extras::prepare_status_batches(&mut batched, cam, &mut grid);
+    assert!(!batched.extras_batches.is_empty());
+    let expected = render_layer(&unbatched, false);
+    let actual = render_layer(&batched, false);
+    assert!(expected.chunks_exact(4).any(|p| p[..3] != [0; 3]));
+    assert_eq!(actual, expected, "batched status waves must match unbatched pixels");
+
+    // 2. Check subpixel pips and both sides of the old whole-step jumps.
+    for zoom in [
+        0.125, 0.25, 0.5, 0.73, 0.99, 1.01, 1.25, 1.5, 1.98, 1.99, 2.0, 2.01, 2.98, 3.0, 3.01, 4.0,
+    ] {
+        let zoom_cam = crate::render::batch::CameraUniform { zoom, ..cam };
+        batch.write_camera(&gpu.queue, zoom_cam);
+        let mut single = build_layer();
+        let mut waves = build_layer();
+        super::object_extras::defer_health_to_frame(&mut single, zoom_cam, zoom);
+        super::object_extras::defer_health_to_frame(&mut waves, zoom_cam, zoom);
+        // The common origin can move to the nearest target pixel. No
+        // piece may pick its own integer zoom, size or spacing.
+        for bar in &single.frame_health {
+            let first = bar.fills.start as usize;
+            let pos = single.extras_instances[first].position;
+            for axis in 0..2 {
+                let at = (pos[axis] - cam.camera_pos[axis]) * zoom;
+                assert!((at.round() - at).abs() < 0.001);
+            }
+            for i in bar.background.into_iter().chain(bar.fills.clone()) {
+                let original = unbatched.extras_instances[i as usize];
+                let piece = single.extras_instances[i as usize];
+                assert_eq!(piece.size, original.size);
+                assert_eq!(piece.uv_origin, original.uv_origin);
+                assert_eq!(piece.uv_size, original.uv_size);
+                for axis in 0..2 {
+                    let offset =
+                        original.position[axis] - unbatched.extras_instances[first].position[axis];
+                    assert!((piece.position[axis] - pos[axis] - offset).abs() < 0.001);
+                }
+            }
+        }
+
+        let native = (zoom.fract() == 0.0).then(|| render_layer(&single, true));
+        super::object_extras::tile_health_pips(&mut single);
+        super::object_extras::tile_health_pips(&mut waves);
+        assert!(single.frame_health.iter().any(|bar| {
+            bar.fills.len() == 1 && single.extras_instances[bar.fills.start as usize].size[0] > 2.0
+        }));
+        super::object_extras::prepare_status_batches(&mut waves, zoom_cam, &mut grid);
+        assert!(!waves.frame_health_batches.is_empty());
+        let expected = render_layer(&single, true);
+        let actual = render_layer(&waves, true);
+        assert!(
+            expected.chunks_exact(4).any(|p| p[1] > p[0] && p[1] > p[2]),
+            "no green health pixels at {zoom}"
+        );
+        assert!(actual == expected, "batched health pixels at {zoom}");
+        if let Some(native) = native {
+            assert!(
+                actual == native,
+                "whole zoom must preserve each original pip at {zoom}"
+            );
+        }
+    }
 }
