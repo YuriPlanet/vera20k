@@ -69,6 +69,7 @@ members = [
     "crates/gui",
     "crates/wasm-ext/abi",
     "crates/wasm-ext",
+    "crates/int-infer",
     "services/relay-protocol",
     "services/relay",
     "android/lib_main",

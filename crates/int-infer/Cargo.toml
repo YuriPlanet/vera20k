@@ -1,0 +1,15 @@
+[package]
+name = "vera20k-int-infer"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Deterministic integer inference for VERA20k extension modules: the closed operator set, its loader checks and the scalar reference kernels (no_std)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+
+[lints]
+workspace = true
