@@ -1644,11 +1644,11 @@ impl UdpIo {
             }
         });
         for index in retry {
-            let probe = &mut probes[index];
-            if let Some(sequence) = self
-                .global
-                .send_reliable_batch(&[], &[probe.endpoint])
-                .and_then(|batch| batch.sequences().next())
+            if let Some(probe) = probes.get_mut(index)
+                && let Some(sequence) = self
+                    .global
+                    .send_reliable_batch(&[], &[probe.endpoint])
+                    .and_then(|batch| batch.sequences().next())
             {
                 probe.sequence = sequence;
                 probe.replacements += 1;
