@@ -631,6 +631,7 @@ fn queue_orders_in_sim(
         PlanningCell::Click(cell) | PlanningCell::Formation(cell) => cell,
     });
     let mut encoded = Vec::with_capacity(orders.len());
+    let mut planned_members = 0;
     for order in orders {
         if matches!(
             order.payload,
@@ -659,6 +660,12 @@ fn queue_orders_in_sim(
             continue;
         };
         encoded.push(CommandEnvelope::synchronized(record, order.execute_tick));
+        planned_members += 1;
+    }
+    // A unit that cannot move to its slot (for example, a deployed tank)
+    // must not leave half the selection on a different planning path.
+    if matches!(waypoint, Some(PlanningCell::Formation(_))) && planned_members != selected.len() {
+        return Err(PlanningRefusal::Heterogeneous);
     }
     submit_plan_click(sim, encoded, waypoint)
 }
@@ -673,12 +680,14 @@ fn submit_plan_click(
     if commands.is_empty() {
         return Ok(false);
     }
-    // A relay can stamp several clicks with the same execution frame.
-    // All lockstep edits must use their issue frame for waypoint sharing
-    // and run in submission order, even when the selection size changes.
+    // Raw moves are staged until after batches and commits. Send cell
+    // clicks in the same queue order as drags, even for small offline
+    // selections. Generated moves still spread when their leg starts.
+    // Lockstep batches also retain the issue frame across relay restamps.
     let commands = if matches!(waypoint, Some(PlanningCell::Formation(_))) {
         crate::sim::command::planning_batch::pack_formation(commands)
-    } else if sim.session().execution_topology().is_lockstep()
+    } else if waypoint.is_some()
+        || sim.session().execution_topology().is_lockstep()
         || commands.len() > crate::sim::command_queue::OUT_LIST_CAPACITY
     {
         crate::sim::command::planning_batch::pack(commands)

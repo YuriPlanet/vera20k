@@ -1677,8 +1677,8 @@ fn build_planning_draw_graph(
     };
     // The shared marker is the click target for editing. Each controlled
     // unit's route and green dot use its own assigned cell instead.
-    let formation_slot = |node: &PlanningNode, actor: u64| {
-        if !node.formation || !control.can_order_from(entities.get(actor)?.owner(), viewer) {
+    let formation_slot = |node: &PlanningNode, actor: u64, owner: InternedId| {
+        if !node.formation || !control.can_order_from(owner, viewer) {
             return None;
         }
         let target @ MegaMissionTarget::Cell { .. } =
@@ -1688,8 +1688,8 @@ fn build_planning_draw_graph(
         };
         planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
     };
-    let route_point = |node: &PlanningNode, actor: u64| {
-        formation_slot(node, actor).or_else(|| node.order(actor).and_then(record_coord))
+    let route_point = |node: &PlanningNode, actor: u64, owner| {
+        formation_slot(node, actor, owner).or_else(|| node.order(actor).and_then(record_coord))
     };
     let mut nodes = Vec::new();
     let mut formation_slots = Vec::new();
@@ -1735,7 +1735,7 @@ fn build_planning_draw_graph(
             let Some(owner) = planning_actor_house(entities, session, houses, actor) else {
                 continue;
             };
-            let slot = formation_slot(node, actor);
+            let slot = formation_slot(node, actor, owner);
             if let Some(point) = slot
                 && marked.insert(point)
             {
@@ -1766,13 +1766,13 @@ fn build_planning_draw_graph(
             };
             let previous = path.nodes[(index + path.nodes.len() - 1) % path.nodes.len()];
             if path.nodes.last() != Some(&previous)
-                && let Some(source) = route_point(&planning.nodes[&previous], actor)
+                && let Some(source) = route_point(&planning.nodes[&previous], actor, owner)
             {
                 add_leg(source, path.pending != -1 && index as i32 >= path.pending);
             }
             if path.loop_start == Some(index)
                 && let Some(last) = path.nodes.last().and_then(|id| planning.nodes.get(id))
-                && let Some(source) = route_point(last, actor)
+                && let Some(source) = route_point(last, actor, owner)
             {
                 if node.formation || last.formation {
                     // Closing a formation patrol can take several distinct legs.
@@ -1946,7 +1946,7 @@ fn build_planning_draw_graph(
         let first = path
             .and_then(|path| path.nodes.first())
             .and_then(|id| planning.nodes.get(id));
-        let first_slot = first.and_then(|node| formation_slot(node, actor_id));
+        let first_slot = first.and_then(|node| formation_slot(node, actor_id, owner));
         let (connection, badge) = if let Some(path) = path
             && (first_slot.is_some() || !has_mega_target || current_leg.is_none())
             && let Some(record) = first.and_then(|node| node.order(actor_id))

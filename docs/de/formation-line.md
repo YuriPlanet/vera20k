@@ -44,6 +44,10 @@ folgenden Formation. An einem normalen Wegpunkt laufen die Linien zusammen.
 Jede Formation hat eine gemeinsame Markierung zum Bearbeiten. Löschen Sie
 einen Wegpunkt, verschwinden seine Punkte und die Route wird neu verbunden.
 
+Kann eine ausgewählte Einheit ihren Platz nicht einnehmen, überspringt das
+Spiel die gesamte neue Formation. Die bisherigen Wegpunkte bleiben erhalten.
+Versuchen Sie es erneut, sobald sich alle Einheiten bewegen können.
+
 ## Formationssperre
 
 Wählen Sie zwei oder mehr Einheiten aus und drücken Sie **Formationssperre** (standardmäßig O). Die Einheiten bilden jetzt eine geschlossene Formation: Jede merkt sich, wo sie im Verhältnis zu den anderen steht, und nimmt die Zelle ein, auf die sie zusteuert, wenn sie noch in Bewegung ist. In einer Meldung wird angezeigt, wie viele Einheiten gesperrt waren.

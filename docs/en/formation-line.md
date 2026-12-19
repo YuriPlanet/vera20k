@@ -55,6 +55,10 @@ and then to its own dot in every following formation. An ordinary waypoint
 brings the lines together. Each formation has one shared marker for editing.
 Deleting a waypoint removes its dots and reconnects the remaining route.
 
+If a selected unit cannot take its spot, the game skips the entire new
+formation and keeps the earlier waypoints. Make sure all units can move
+before you try again.
+
 ## Formation lock
 
 Select two or more units and press **Formation Lock** (O by default). The

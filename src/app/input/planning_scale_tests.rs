@@ -245,6 +245,35 @@ fn drive_formation_route(release_z_first: bool) {
         }
         let path = input.formation_line_mut().finish().unwrap();
         assert!(path.is_order());
+        if y == 25 && !release_z_first {
+            // A partial line would leave the next drag with incompatible
+            // paths. Refuse it as a whole, then retry with everyone mobile.
+            bus.sim_runtime
+                .write_sim(SimWrite::Command)
+                .unwrap()
+                .simulation
+                .entity_mut_for_test(ids[1])
+                .unwrap()
+                .set_unit_simple_deploy_for_test(true, false, false);
+            assert!(queue_formation_line(
+                &mut input,
+                &mut bus,
+                &mut audio,
+                &mut Default::default(),
+                &strings,
+                &mut Default::default(),
+                &path,
+            ));
+            let sim = &mut bus
+                .sim_runtime
+                .write_sim(SimWrite::Command)
+                .unwrap()
+                .simulation;
+            assert!(sim.pending_command_snapshot().is_empty());
+            sim.entity_mut_for_test(ids[1])
+                .unwrap()
+                .set_unit_simple_deploy_for_test(false, false, false);
+        }
         assert!(queue_formation_line(
             &mut input,
             &mut bus,
@@ -316,6 +345,91 @@ fn drive_formation_route(release_z_first: bool) {
         [24, 25, 26].map(|x| vec![(x, 25), (x, 26), (x, 27)])
     );
     assert!(sim.planning_paths(owner).is_empty());
+}
+
+fn queue_pair(sim: &mut Simulation, owner: InternedId, ids: &[u64]) {
+    let orders = ids
+        .iter()
+        .zip([23, 25])
+        .map(|(&entity_id, target_rx)| {
+            CommandEnvelope::new(
+                owner,
+                sim.session().tick(),
+                Command::Move {
+                    entity_id,
+                    target_rx,
+                    target_ry: 30,
+                },
+            )
+        })
+        .collect();
+    assert!(
+        queue_orders_in_sim(
+            sim,
+            owner,
+            ids,
+            orders,
+            Some(PlanningCell::Formation((24, 30)))
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn same_tick_offline_clicks_and_formation_keep_input_order_through_release() {
+    let rules = rules();
+    for release in [false, true] {
+        let (mut sim, owner, ids) = army(&rules, 2, false);
+        assert!(click(&mut sim, owner, &ids, (24, 27)).unwrap());
+        queue_pair(&mut sim, owner, &ids);
+        assert!(click(&mut sim, owner, &ids, (24, 33)).unwrap());
+        if release {
+            let commit = plan_commit_command(sim.client_world()).unwrap();
+            assert!(sim.issue_local_command(commit));
+        }
+        advance_formation_frame(&mut sim, &rules);
+        let paths = sim.planning_paths(owner);
+        assert_eq!(paths.len(), 2);
+        for path in paths {
+            assert_eq!(path.editing, !release);
+            if release {
+                // The first waypoint can already be executing.
+                assert!(path.cells.ends_with(&[(24, 30), (24, 33)]));
+            } else {
+                assert_eq!(path.cells, [(24, 27), (24, 30), (24, 33)]);
+            }
+        }
+    }
+}
+
+#[test]
+fn campaign_formation_slots_require_player_control_beyond_alliance() {
+    let rules = rules();
+    let (mut sim, owner, ids) = army(&rules, 2, false);
+    queue_pair(&mut sim, owner, &ids);
+    advance_formation_frame(&mut sim, &rules);
+    let viewer = sim.interner().get("Russians").unwrap();
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Campaign);
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(viewer));
+    sim.house_alliances_mut_for_test()
+        .entry("AMERICANS".into())
+        .or_default()
+        .insert("RUSSIANS".into());
+    for controlled in [true, false] {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_is_human_for_test(false);
+        house.set_player_control_for_test(controlled);
+        let graph = sim.planning_draw_graph(viewer, None, None);
+        assert_eq!(graph.nodes.len(), 1);
+        assert_eq!(graph.formation_slots.len(), if controlled { 2 } else { 0 });
+        for &id in &ids {
+            let actor = graph.actors.iter().find(|a| a.actor_id == id).unwrap();
+            let target = actor.connection.as_ref().unwrap().target;
+            assert_eq!(target == graph.nodes[0].coord, !controlled);
+        }
+    }
 }
 
 #[test]
