@@ -509,27 +509,48 @@ pub fn anim_cell_drawer(
     config.phobos_theater_palette.unwrap_or(runtime_cell_drawer)
 }
 
-/// A building slot's effective cell-drawer choice. Stock uses
-/// `ShouldUseCellDrawer=` (default yes). With Phobos on, the AnimClass
-/// constructor hook (`0x4226F6` inside `0x421EA0`) writes
-/// `UseCellLightConvert = TheaterPalette.Get(false)`, so an omitted
-/// `TheaterPalette=` defaults to false for a non-tile building slot;
-/// `IsVeins=yes` keeps the stock choice ahead of `TheaterPalette`, and terrain
-/// tiles use [`anim_cell_drawer`] with their default true.
+/// Whether a building slot's `AnimClass::DrawIt` takes the cell-palette arm
+/// (`UseCellLightConvert`, `AnimClass+0x196`, tested at `0x4231FB`).
+///
+/// Stock clears that byte in the AnimClass constructor (`0x421FE5`) and sets
+/// it only for terrain tile anims (`0x47DA74`), so a building slot never takes
+/// this arm with Phobos off. Phobos writes
+/// `UseCellLightConvert = TheaterPalette.Get(false)` in its constructor hook
+/// (`0x4226F6` inside `0x421EA0`) and refreshes it at `0x424807`: an omitted
+/// or `no` `TheaterPalette=` leaves the byte clear, and only an explicit
+/// `TheaterPalette=yes` turns the cell palette on. `IsVeins=yes` is checked
+/// before the byte (`0x423122`) and keeps its existing `ShouldUseCellDrawer`
+/// arm.
+///
+/// This is not the slot's `ShouldUseCellDrawer=` choice: `PlayAnim` stores
+/// that arm's building palette in `AnimClass+0xD4` (`0x451A8A`), and the
+/// cell-palette byte never clears `+0xD4`, so an omitted `TheaterPalette=`
+/// leaves the slot on its scheme palette. Terrain tiles use [`anim_cell_drawer`]
+/// with their default true.
 pub fn building_anim_cell_drawer(
     config: Option<&art_data::AnimTypeRuntimeConfig>,
     phobos: bool,
 ) -> bool {
     if !phobos {
-        return config.is_none_or(|config| config.should_use_cell_drawer);
+        return false;
     }
     let Some(config) = config else {
         return false;
     };
     if config.is_veins {
-        return config.should_use_cell_drawer;
+        return false;
     }
-    config.phobos_theater_palette.unwrap_or(false)
+    config.phobos_theater_palette == Some(true)
+}
+
+/// Whether `BuildingClass::PlayAnim` (`0x451A76` inside `0x451890`) gave a
+/// building slot its building-palette Convert in `AnimClass+0xD4`:
+/// `ShouldUseCellDrawer=`, default yes. `DrawIt` selects `+0xD4` at `0x4232AB`
+/// when the cell-palette byte is clear and before `AltPalette` (`0x4232E2`).
+/// Phobos does not change this assignment, so the arm stays available under
+/// Phobos for an omitted or `no` `TheaterPalette=`.
+pub fn building_anim_scheme_drawer(config: Option<&art_data::AnimTypeRuntimeConfig>) -> bool {
+    config.is_none_or(|config| config.should_use_cell_drawer)
 }
 
 /// The palette key context and house-colour component for one building slot
@@ -537,9 +558,14 @@ pub fn building_anim_cell_drawer(
 /// select different keys:
 ///
 /// - `Tiled=yes`: [`ShpPaletteContext::AnimPalette`] with house colour 0.
-/// - Cell drawer: [`ShpPaletteContext::AnimScheme`] with the building house.
-/// - Phobos `AltPalette=yes` (not cell-drawn): `AnimClass::Owner` is null for
-///   building slot anims (constructor `0x421EA0` clears `+0x180`, and
+/// - Cell palette (`UseCellLightConvert`, explicit Phobos `TheaterPalette=yes`):
+///   [`ShpPaletteContext::AnimCell`] with house colour 0. `DrawIt` reads the
+///   cell's LightConvert at `0x423201`, ahead of `+0xD4` and AltPalette.
+/// - `ShouldUseCellDrawer=` (default yes, stored in `AnimClass+0xD4`):
+///   [`ShpPaletteContext::AnimScheme`] with the building house. Phobos leaves
+///   this arm in place when `TheaterPalette=` is omitted or `no`.
+/// - Phobos `AltPalette=yes` (neither drawer arm): `AnimClass::Owner` is null
+///   for building slot anims (constructor `0x421EA0` clears `+0x180`, and
 ///   `0x451890` never calls `SetOwnerHouse 0x424CA0`), and the slot anim has
 ///   no invoker, so hook `0x4232E2` falls to
 ///   `AnimRemapDefaultColorScheme=`: [`ShpPaletteContext::AnimScheme`] with
@@ -555,6 +581,9 @@ pub fn building_anim_palette_key(
         return (ShpPaletteContext::AnimPalette, HouseColorIndex(0));
     }
     if building_anim_cell_drawer(config, phobos) {
+        return (ShpPaletteContext::AnimCell, HouseColorIndex(0));
+    }
+    if building_anim_scheme_drawer(config) {
         return (ShpPaletteContext::AnimScheme, building_house_color);
     }
     if phobos && config.is_some_and(|config| config.alt_palette) {

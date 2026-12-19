@@ -2790,12 +2790,16 @@ fn emit_building_anims(
             continue;
         }
         let phobos = rules.is_some_and(|rules| rules.phobos());
-        // Phobos `TheaterPalette=` overrides the building slot's
-        // `ShouldUseCellDrawer` palette arm (default false for a non-tile
-        // slot); IsVeins keeps native priority. The shared context also
-        // matches the atlas pre-registration for Tiled and AltPalette slots.
-        let cell_drawer =
+        // Only an explicit Phobos `TheaterPalette=yes` moves the slot onto
+        // DrawIt's cell-palette arm (`0x4231FB`); an omitted or `no` key
+        // leaves the slot's `ShouldUseCellDrawer=` scheme convert (`0x451A8A`
+        // -> `+0xD4`) in place, and IsVeins keeps native priority. The shared
+        // context also matches the atlas pre-registration for Tiled and
+        // AltPalette slots.
+        let cell_palette =
             crate::render::sprite_atlas::building_anim_cell_drawer(Some(runtime_config), phobos);
+        let scheme_drawer =
+            crate::render::sprite_atlas::building_anim_scheme_drawer(Some(runtime_config));
         let (context, key_house_color) = crate::render::sprite_atlas::building_anim_palette_key(
             Some(runtime_config),
             phobos,
@@ -2872,8 +2876,17 @@ fn emit_building_anims(
         let config = Some(runtime_config);
         // Building mark 0043F9A6..0043FA68 supplies explicit selected Convert/top
         // only when ShouldUseCellDrawer, at the light UpdateAnimation keeps
-        // armed (`lighting::building_anim_light`).
-        let (anim_tint, palette_light) = if cell_drawer {
+        // armed (`lighting::building_anim_light`). An explicit Phobos
+        // `TheaterPalette=yes` instead selects the cell's LightConvert and
+        // shade (`0x423201`), which UseNormalLight also skips.
+        let (anim_tint, palette_light) = if cell_palette {
+            (
+                tint,
+                crate::app::presentation::lighting::anim_palette_light(
+                    light_grid, cell, config, true, None, 1000, phobos,
+                ),
+            )
+        } else if scheme_drawer {
             if runtime_config.use_normal_light {
                 (tint, attached_palette.without_smooth().with_brightness(1000))
             } else {

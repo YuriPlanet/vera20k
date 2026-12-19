@@ -761,7 +761,10 @@ fn slot9_translucency_keyframes_use_anim_own_frame_not_turret_draw_frame() {
         .unwrap()
         .building_art
         .set_turret_anim_draw_frame_for_test(Some(0));
-    let atlas = slot9_atlas(0, ShpPaletteContext::GlobalAnim, HouseColorIndex(0));
+    // An omitted `TheaterPalette=` under Phobos leaves the slot's stock
+    // `ShouldUseCellDrawer=` scheme palette (PlayAnim 0x451A76 -> +0xD4), so
+    // the prepared key is AnimScheme with the building house colour.
+    let atlas = slot9_atlas(0, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
     let order = NativeDisplayOrder::from_world(&sim, None);
     let planned = emit_admitted(
         &sim,
@@ -777,9 +780,6 @@ fn slot9_translucency_keyframes_use_anim_own_frame_not_turret_draw_frame() {
     );
     assert_eq!(planned.len(), 1);
     let piece = &planned[0].pieces[0].instance;
-    // With the Phobos default `TheaterPalette=no`, the non-cell-drawer
-    // `AnimPalette` light has rows, so translucency rides the indexed
-    // DrawState selector instead of `alpha`; both multiply to the opacity.
     let opacity = piece.alpha * piece.draw_state.fx_params[0];
     assert_eq!(
         opacity, 0.25,
@@ -805,7 +805,7 @@ fn building_slot_cloaked_translucency_uses_building_cloak_state_1_2_not_3() {
             .unwrap()
             .runtime_mut_for_test()
             .current_frame = 10;
-        let atlas = slot9_atlas(10, ShpPaletteContext::GlobalAnim, HouseColorIndex(0));
+        let atlas = slot9_atlas(10, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
         let order = NativeDisplayOrder::from_world(&sim, None);
         let planned = emit_admitted(
             &sim,
@@ -882,4 +882,74 @@ fn building_slot_alt_palette_uses_default_scheme_before_and_after_capture() {
     let after = emit(&sim);
     assert_eq!(after.len(), 1, "after capture: same default scheme key");
     assert_eq!(after[0].pieces.len(), 1);
+}
+
+/// `AnimClass::DrawIt` tests `UseCellLightConvert` (`0x4231FB`) before the
+/// slot's `AnimClass+0xD4` scheme convert (`0x4232A3`). Phobos writes that
+/// byte from `TheaterPalette=` (`0x4226F6`, default `no`) without clearing
+/// `+0xD4` (`PlayAnim` `0x451A76`), so a stock slot (`ShouldUseCellDrawer=`
+/// default `yes`) keeps its scheme key and light when the key is omitted or
+/// `no`; only an explicit `TheaterPalette=yes` moves it to the cell palette
+/// (`AnimCell`, house 0) and the cell light.
+#[test]
+fn phobos_building_slot_theater_palette_keeps_scheme_unless_explicitly_yes() {
+    let scheme_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::AnimScheme,
+        type_id: "GUN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(1),
+    };
+    let cell_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::AnimCell,
+        type_id: "GUN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    let global_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::GlobalAnim,
+        type_id: "GUN".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    let base = slot9_atlas(0, ShpPaletteContext::AnimScheme, HouseColorIndex(1));
+    let base_entry = *base.get(&scheme_key).expect("base slot-9 entry");
+    let entry = |source_palette: u32| ShpSpriteEntry {
+        source_palette,
+        ..base_entry
+    };
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (scheme_key, entry(7)),
+        (cell_key, entry(8)),
+        (global_key, entry(9)),
+    ]));
+    for (keys, marker, expected_rows) in [
+        ("", 7u32, 0u32),
+        ("TheaterPalette=no\n", 7, 0),
+        ("TheaterPalette=yes\n", 8, 53),
+    ] {
+        let (sim, rules, building, _) = phobos_slot_fixture(keys, "");
+        let order = NativeDisplayOrder::from_world(&sim, None);
+        let planned = emit_admitted(
+            &sim,
+            &rules,
+            building,
+            &atlas,
+            &order,
+            PaletteLight::default(),
+            DrawState::default(),
+            HouseColorIndex(1),
+            None,
+            None,
+        );
+        assert_eq!(planned.len(), 1, "{keys}");
+        let piece = &planned[0].pieces[0].instance;
+        assert_eq!(
+            piece.source_palette, marker,
+            "[{keys}] slot must pick its native palette arm, not ANIM.PAL"
+        );
+        assert_eq!(piece.palette_light.rows(), expected_rows, "{keys}");
+    }
 }

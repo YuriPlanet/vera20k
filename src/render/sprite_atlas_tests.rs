@@ -639,18 +639,49 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
     std::fs::write(directory.0.join("YGTEST.SHP"), raw_shp(&[([2, 2], 1); 4]))
         .expect("write four physical animation frames");
     let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    // Native palette order for a building slot (AnimClass::DrawIt):
+    // IsVeins (0x423122) -> UseCellLightConvert (0x4231FB) -> AnimClass+0xD4
+    // (0x4232A3, set by PlayAnim 0x451A76 when ShouldUseCellDrawer=) ->
+    // AltPalette (0x4232E2) -> ANIM.PAL. Phobos only writes UseCellLightConvert
+    // from TheaterPalette (0x4226F6, default false), so an omitted or `no`
+    // TheaterPalette= leaves a stock slot on its ShouldUseCellDrawer= scheme
+    // palette instead of falling to ANIM.PAL.
     for (keys, phobos, expected_context, expected_house) in [
         (
             "ShouldUseCellDrawer=no\nTheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimCell,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=yes\nTheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimCell,
+            HouseColorIndex(0),
+        ),
+        (
+            "TheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimCell,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nTheaterPalette=yes\n",
+            false,
+            ShpPaletteContext::GlobalAnim,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=yes\nTheaterPalette=no\n",
             true,
             ShpPaletteContext::AnimScheme,
             HouseColorIndex(2),
         ),
         (
-            "ShouldUseCellDrawer=yes\nTheaterPalette=no\n",
+            "TheaterPalette=no\n",
             true,
-            ShpPaletteContext::GlobalAnim,
-            HouseColorIndex(0),
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(2),
         ),
         (
             "ShouldUseCellDrawer=yes\nTheaterPalette=no\n",
@@ -660,6 +691,12 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
         ),
         (
             "ShouldUseCellDrawer=yes\nIsVeins=yes\nTheaterPalette=no\n",
+            true,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(2),
+        ),
+        (
+            "IsVeins=yes\nTheaterPalette=yes\n",
             true,
             ShpPaletteContext::AnimScheme,
             HouseColorIndex(2),
@@ -677,12 +714,12 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
             HouseColorIndex(0),
         ),
         (
-            // Phobos ctor hook 0x4226F6 defaults TheaterPalette to false for
-            // non-tile building slots even when ART says ShouldUseCellDrawer=yes.
+            // Stock building slot with Phobos on and no TheaterPalette=: the
+            // PlayAnim +0xD4 scheme palette stays in place instead of ANIM.PAL.
             "ShouldUseCellDrawer=yes\n",
             true,
-            ShpPaletteContext::GlobalAnim,
-            HouseColorIndex(0),
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(2),
         ),
         (
             "ShouldUseCellDrawer=yes\n",

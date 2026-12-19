@@ -76,25 +76,31 @@ prepared key and a drawn key always agree.
 
 ## TheaterPalette
 
-`TheaterPalette=` sets Phobos' `UseCellLightConvert` flag: the animation draws
-its palette through the cell's climate/terrain palette drawer instead of the
-global `ANIM.PAL`/scheme path. Terrain tile animations default to `yes` (the
-Phobos `TileAnimDrawer` hook at `0x47DA74`); non-tile animations default to
-`no` (the constructor hook at `0x4226F6`), including building-slot animations
-whose `ShouldUseCellDrawer=` is `yes`. An explicit `TheaterPalette=yes` or `no`
-overrides the default for that animation type, and the setting is refreshed
-while the animation runs (`0x424807`). With Phobos off, the stock
-`ShouldUseCellDrawer=` choice (default `yes`) still applies. The constructor
-hook runs when `0x421EA0` creates the slot animation; nothing later rewrites
-it when the building changes owner.
+`TheaterPalette=` sets Phobos' `UseCellLightConvert` flag (`AnimClass+0x196`):
+the animation draws its palette through the cell's climate/terrain palette
+drawer instead of the global `ANIM.PAL`/scheme path. Terrain tile animations
+default to `yes` (the Phobos `TileAnimDrawer` hook at `0x47DA74`); non-tile
+animations default to `no` (the constructor hook at `0x4226F6`). An explicit
+`TheaterPalette=yes` or `no` overrides the default for that animation type,
+and the setting is refreshed while the animation runs (`0x424807`). With
+Phobos off, only the stock flags apply: tile animations use the cell drawer
+and other animations keep `ShouldUseCellDrawer=`.
 
-The flag takes precedence over `AltPalette`, explicit remaps and
-`ShouldUseCellDrawer`, except that the native `IsVeins=yes` arm keeps its own
-higher priority (under Phobos it keeps `ShouldUseCellDrawer=`). VERA's existing
-`IsVeins` palette arm remains a documented dormant residual;
-`TheaterPalette` never overrides it. The same effective drawer choice is used
-when the sprite atlas pre-registers keys and when free animations and
-building-slot animations draw, including the combinations
-`ShouldUseCellDrawer=no` with `TheaterPalette=yes` and the reverse. The ART key
-is only read while Phobos is on; an ART-only `TheaterPalette` key turns the
-Phobos switch on, while an explicit `[General] Phobos=no` keeps it dormant.
+A building-slot animation is not cell-attached, and `UseCellLightConvert` is
+not its own palette choice. Stock's `BuildingClass::PlayAnim` (`0x451A76`
+inside `0x451890`) stores the building palette convert in `AnimClass+0xD4`
+when `ShouldUseCellDrawer=` is set (default `yes`), and `AnimClass::DrawIt`
+selects `+0xD4` at `0x4232A3` whenever `UseCellLightConvert` is clear, ahead
+of `AltPalette` (`0x4232E2`). Phobos' constructor hook only writes the flag;
+it never clears `+0xD4`. An omitted or `no` `TheaterPalette=` therefore leaves
+a stock building slot on its building scheme palette (`AnimScheme` with the
+building house colour) instead of `ANIM.PAL`; an explicit `TheaterPalette=yes`
+switches it to the cell's LightConvert palette (`AnimCell` with house colour
+0) and cell light (`0x423201`). `IsVeins=yes` is tested before the flag
+(`0x423122`); VERA's existing `IsVeins` arm keeps `ShouldUseCellDrawer=` and
+remains a documented dormant residual that `TheaterPalette` never overrides.
+Atlas pre-registration and both free-anim and building-slot draws share the
+same effective drawer choice, covering `ShouldUseCellDrawer=no` with
+`TheaterPalette=yes` and the reverse. The ART key is only read while Phobos is
+on; an ART-only `TheaterPalette` key turns the Phobos switch on, while an
+explicit `[General] Phobos=no` keeps it dormant.
