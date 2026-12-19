@@ -1164,7 +1164,7 @@ impl SequencedSession {
             self.failure = Some(Failure::new(error.into()));
             if !self.ever_started && !self.restoring && self.watch.is_none() {
                 log::warn!(
-                    "Online start failed: Ready sent={}, send errors={}, statuses={}, retried route={}",
+                    "Online start failed: Ready sent={}, send errors={}, statuses={}, retry requested since last status={}",
                     self.startup.sent,
                     self.startup.send_errors,
                     self.statuses,

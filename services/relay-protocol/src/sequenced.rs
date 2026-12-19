@@ -2561,17 +2561,16 @@ impl OrderingRoom {
     }
 
     /// A final Ready and a timer tick can arrive in either order. Recheck
-    /// the other seat here even if it sent Ready before losing its route.
+    /// all seats here, including those that sent Ready before losing contact.
     fn start_when_ready(&mut self, now_ms: u64) {
         if self.federated() || self.starts_at.is_some() || self.active == 0 {
             return;
         }
-        if self.active.count_ones() == 2
-            && self.sources.iter().enumerate().any(|(i, source)| {
-                self.active & (1 << i) != 0
-                    && now_ms.saturating_sub(source.heard_ms) >= LOADING_SILENCE_MS
-            })
-        {
+        let mut connected = self.sources.iter().enumerate().filter(|(i, source)| {
+            self.active & (1 << i) != 0
+                && now_ms.saturating_sub(source.heard_ms) < LOADING_SILENCE_MS
+        });
+        if self.certificate.sources_mask.count_ones() > 1 && connected.nth(1).is_none() {
             self.cancel_loading(now_ms, StartTimeout::Silence);
         } else if self.ready == self.active {
             self.starts_at = Some(now_ms.saturating_add(START_DELAY_MS));
@@ -2600,9 +2599,8 @@ impl OrderingRoom {
         }
     }
 
-    /// Silence ends one of this relay's own places only past these limits:
-    /// before the start for a source that never became ready, after it for
-    /// any source. A federated startup cannot drop a source alone, so a
+    /// Drop an unready source past its loading limit or a silent player
+    /// during play. A federated startup cannot drop a source alone, so a
     /// loading source past its limit asks the coordinator to cancel.
     fn retire_absent(&mut self, now_ms: u64) {
         for source in 0..MAX_PEERS {

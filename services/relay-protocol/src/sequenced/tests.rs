@@ -3413,6 +3413,36 @@ fn a_final_ready_can_recover_before_but_not_after_its_peer_goes_silent() {
 }
 
 #[test]
+fn stale_ready_seats_cannot_leave_just_one_connected_player_in_a_larger_room() {
+    let key = SecretKey::new([73; 32]);
+    let cert = certificate(&key, 0b111, 2000);
+    for second_connected in [false, true] {
+        let mut server = RelayServer::new(key.clone(), 2);
+        let mut players: Vec<_> = (0..3).map(|source| client(&key, source)).collect();
+        for player in &mut players {
+            connect(&mut server, player, 0);
+        }
+        configure(&mut server, &mut players[0], &cert, 0);
+        configure(&mut server, &mut players[1], &cert, 0);
+        let mut ping = Vec::new();
+        players[2].probe(&mut ping).unwrap();
+        server
+            .process_at(endpoint(&players[2]), &ping, unix(40_000), 40_000)
+            .unwrap();
+        if second_connected {
+            configure(&mut server, &mut players[1], &cert, 40_000);
+        }
+        configure(&mut server, &mut players[2], &cert, 61_000);
+        server.advance_clock(62_000, unix(62_000));
+        assert_eq!(ordering(&server).head > 0, second_connected);
+        assert_eq!(
+            server.take_ordering_counts().start_silence,
+            u64::from(!second_connected)
+        );
+    }
+}
+
+#[test]
 fn a_connected_loader_can_finish_late_but_cannot_leave_one_player_at_the_limit() {
     let key = SecretKey::new([73; 32]);
     let cert = certificate(&key, 3, 2000);

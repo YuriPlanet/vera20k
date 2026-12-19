@@ -443,10 +443,10 @@ that hears nothing from its relay for that long releases its route, which ends
 the match). Before the start, a source that never sent Ready times out
 after 60 seconds of silence, counted from its last packet even before the
 room existed, or once the room is 3 minutes old. On a single relay, the
-others can start with a departure in frame 1 if at least two remain.
-With two sources left, either going silent for 60 seconds cancels the
-start, including a source that already sent Ready. Both players receive
-the ordinary cancelled-start reply on their next Ready. A signed
+others can start with a departure in frame 1 if at least two remain
+in contact. A player silent for 60 seconds no longer counts toward that
+minimum, even after sending Ready. If fewer than two remain, players
+receive the ordinary cancelled-start reply on their next Ready. A signed
 one-source match can still start alone. A Ready
 whose agreement or signed match settings (including pacing) differ from the
 room's first gets
