@@ -38,10 +38,11 @@ Sie weitere Linien zeichnen. Halten Sie zu Beginn des Ziehens zusätzlich
 Shift für einen Block gedrückt oder lassen Sie F für normale Wegpunkte los.
 Lassen Sie Z los, um die Route zu starten.
 
-Solange Sie Z gedrückt halten, zeigen grüne Punkte die Positionen aller
-geplanten Linien und Blöcke an, auch beim Zeichnen der nächsten Formation.
-Jede Formation hat einen gemeinsamen Wegpunkt. Wenn Sie ihn löschen,
-verschwinden die Punkte dieser Formation.
+Solange Sie Z gedrückt halten, führt eine gestrichelte Linie von jeder
+Einheit zu ihrem ersten grünen Punkt und weiter zu ihrem Platz in jeder
+folgenden Formation. An einem normalen Wegpunkt laufen die Linien zusammen.
+Jede Formation hat eine gemeinsame Markierung zum Bearbeiten. Löschen Sie
+einen Wegpunkt, verschwinden seine Punkte und die Route wird neu verbunden.
 
 ## Formationssperre
 

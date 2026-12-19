@@ -50,9 +50,10 @@ button. Release the mouse to add a waypoint. Keep Z held and draw more lines,
 hold Shift as you start a drag for a block, or release F to add ordinary
 waypoints. Release Z to start the route.
 
-While you hold Z, green dots show the positions for every queued line and
-block, even as you draw the next one. Each formation has one shared waypoint
-marker. Deleting it removes that formation's dots.
+While you hold Z, a dashed line runs from each unit to its first green dot
+and then to its own dot in every following formation. An ordinary waypoint
+brings the lines together. Each formation has one shared marker for editing.
+Deleting a waypoint removes its dots and reconnects the remaining route.
 
 ## Formation lock
 

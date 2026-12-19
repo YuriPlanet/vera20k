@@ -1675,6 +1675,22 @@ fn build_planning_draw_graph(
             planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
         })
     };
+    // The shared marker is the click target for editing. Each controlled
+    // unit's route and green dot use its own assigned cell instead.
+    let formation_slot = |node: &PlanningNode, actor: u64| {
+        if !node.formation || !control.can_order_from(entities.get(actor)?.owner(), viewer) {
+            return None;
+        }
+        let target @ MegaMissionTarget::Cell { .. } =
+            read_target(node.order(actor)?, MEGAMISSION_DESTINATION_VALUE_OFFSET)?
+        else {
+            return None;
+        };
+        planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
+    };
+    let route_point = |node: &PlanningNode, actor: u64| {
+        formation_slot(node, actor).or_else(|| node.order(actor).and_then(record_coord))
+    };
     let mut nodes = Vec::new();
     let mut formation_slots = Vec::new();
     let mut marked = crate::util::lookup_hash::LookupSet::default();
@@ -1704,7 +1720,7 @@ fn build_planning_draw_graph(
         };
         let mut head_index = 0;
         let mut incoming = Vec::<PlanningDrawSegment>::new();
-        let mut groups = BTreeMap::new();
+        let mut groups = LookupMap::default();
         let mut loop_segment: Option<PlanningDrawSegment> = None;
         for &actor in &members {
             let path = &planning.paths[&actor];
@@ -1719,29 +1735,17 @@ fn build_planning_draw_graph(
             let Some(owner) = planning_actor_house(entities, session, houses, actor) else {
                 continue;
             };
-            // The auxiliary cell marks the shared waypoint. The destination
-            // is this member's slot, including its terrain or bridge height.
-            if node.formation
-                && entities
-                    .get(actor)
-                    .is_some_and(|unit| control.can_order_from(unit.owner(), viewer))
-                && let Some(target @ MegaMissionTarget::Cell { x, y }) = node
-                    .order(actor)
-                    .and_then(|order| read_target(order, MEGAMISSION_DESTINATION_VALUE_OFFSET))
-                && marked.insert((x, y))
-                && let Some(point) =
-                    planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
+            let slot = formation_slot(node, actor);
+            if let Some(point) = slot
+                && marked.insert(point)
             {
                 formation_slots.push(point);
             }
-            let previous = path.nodes[(index + path.nodes.len() - 1) % path.nodes.len()];
-            if path.nodes.last() != Some(&previous)
-                && let Some(source) = planning.nodes[&previous]
-                    .order(actor)
-                    .and_then(record_coord)
-            {
-                let key = (source.x, source.y, source.z);
-                let bright = path.pending != -1 && index as i32 >= path.pending;
+            let target = slot.unwrap_or(coord);
+            // Only identical legs can share a stroke. Units can fan out
+            // from one click or converge from different formation slots.
+            let mut add_leg = |source, bright| {
+                let key = (source, target);
                 if let Some(&group) = groups.get(&key) {
                     // 635A40 chooses the first committed member; otherwise
                     // the final eligible member supplies the bright color.
@@ -1754,41 +1758,46 @@ fn build_planning_draw_graph(
                     groups.insert(key, incoming.len());
                     incoming.push(PlanningDrawSegment {
                         source,
-                        target: coord,
+                        target,
                         owner,
                         bright,
                     });
                 }
+            };
+            let previous = path.nodes[(index + path.nodes.len() - 1) % path.nodes.len()];
+            if path.nodes.last() != Some(&previous)
+                && let Some(source) = route_point(&planning.nodes[&previous], actor)
+            {
+                add_leg(source, path.pending != -1 && index as i32 >= path.pending);
             }
-            if path.loop_start == Some(index) {
-                let source = path
-                    .nodes
-                    .last()
-                    .and_then(|last| planning.nodes.get(last))
-                    .and_then(|node| node.order(actor))
-                    .and_then(record_coord);
-                if let Some(source) = source {
-                    if let Some(segment) = &mut loop_segment {
-                        if segment.bright {
-                            segment.owner = owner;
-                            segment.bright = path.loop_changed;
-                        }
-                    } else {
-                        loop_segment = Some(PlanningDrawSegment {
-                            source,
-                            target: coord,
-                            owner,
-                            bright: path.loop_changed,
-                        });
+            if path.loop_start == Some(index)
+                && let Some(last) = path.nodes.last().and_then(|id| planning.nodes.get(id))
+                && let Some(source) = route_point(last, actor)
+            {
+                if node.formation || last.formation {
+                    // Closing a formation patrol can take several distinct legs.
+                    add_leg(source, path.loop_changed);
+                } else if let Some(segment) = &mut loop_segment {
+                    if segment.bright {
+                        segment.owner = owner;
+                        segment.bright = path.loop_changed;
                     }
+                } else {
+                    loop_segment = Some(PlanningDrawSegment {
+                        source,
+                        target,
+                        owner,
+                        bright: path.loop_changed,
+                    });
                 }
             }
         }
         // 6349B0 suppresses a separate loop stroke when an incoming group
         // already resolves to the first looping member's predecessor XYZ.
-        if loop_segment.as_ref().is_some_and(|segment| {
-            groups.contains_key(&(segment.source.x, segment.source.y, segment.source.z))
-        }) {
+        if loop_segment
+            .as_ref()
+            .is_some_and(|segment| groups.contains_key(&(segment.source, segment.target)))
+        {
             loop_segment = None;
         }
         let first_path = &planning.paths[&head];
@@ -1934,17 +1943,20 @@ fn build_planning_draw_graph(
         };
         let mega_badge = (mega_leg.is_some() && entity.seldom.mega_mission.is_attack_move())
             .then_some(PlanningBadgeKind::AttackMove);
-        let (connection, badge) = if has_nodes
-            && (!has_mega_target || current_leg.is_none())
-            && let Some(path) = path
-            && let Some(&node_id) = path.nodes.first()
-            && let Some(record) = planning
-                .nodes
-                .get(&node_id)
-                .and_then(|node| node.order(actor_id))
-            && let Some(target) = record_coord(record)
+        let first = path
+            .and_then(|path| path.nodes.first())
+            .and_then(|id| planning.nodes.get(id));
+        let first_slot = first.and_then(|node| formation_slot(node, actor_id));
+        let (connection, badge) = if let Some(path) = path
+            && (first_slot.is_some() || !has_mega_target || current_leg.is_none())
+            && let Some(record) = first.and_then(|node| node.order(actor_id))
+            && let Some(target) = first_slot.or_else(|| record_coord(record))
         {
-            let planned_source = current_leg.as_ref().map_or(actor_coord, |leg| leg.target);
+            let planned_source = if first_slot.is_some() {
+                actor_coord
+            } else {
+                current_leg.as_ref().map_or(actor_coord, |leg| leg.target)
+            };
             (
                 Some(PlanningDrawSegment {
                     source: planned_source,

@@ -539,7 +539,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn queued_formations_draw_all_remaining_slots_and_drop_deleted_waypoints() {
+    fn queued_formations_link_each_units_own_slots_through_clicks_loops_and_deletions() {
         use crate::app::presentation::frame::PresentationFrame;
         use crate::sim::command::{Command, CommandEnvelope, planning_batch};
         use crate::sim::world::{FrameEffects, TickLane};
@@ -560,8 +560,9 @@ mod tests {
             .game_options_mut_for_test()
             .short_game = false;
         sim.set_input_delay_ticks(0);
-        let ids = [14, 16, 18].map(|x| {
-            sim.spawn_object("TANK", "Americans", x, 10, 0, &rules)
+        let start = [(14, 10), (16, 10), (18, 10)];
+        let ids = start.map(|(x, y)| {
+            sim.spawn_object("TANK", "Americans", x, y, 0, &rules)
                 .unwrap()
         });
         let step = |sim: &mut Simulation| {
@@ -577,8 +578,10 @@ mod tests {
             assert!(out.tick.frame_committed);
         };
         let first = [(14, 14), (16, 14), (18, 14)];
+        let click = [(16, 16); 3];
+        // The two outside units trade sides. Pair by unit, not spatial order.
         let last = [(18, 18), (16, 19), (14, 18)];
-        for (cells, formation) in [(first, true), ([(16, 16); 3], false), (last, true)] {
+        for (cells, formation) in [(first, true), (click, false), (last, true)] {
             let orders = ids
                 .into_iter()
                 .zip(cells)
@@ -602,23 +605,62 @@ mod tests {
             step(&mut sim);
         }
         let view = TacticalViewport {
-            camera: [-180, 400],
-            clip: [0, 0, 400, 260],
+            camera: [-180, 320],
+            clip: [0, 0, 480, 320],
         };
-        let draw = |sim: &Simulation, expected: &[(u16, u16)]| {
+        let draw = |sim: &Simulation, route: &[[(u16, u16); 3]], patrol: bool| {
             let frame = PresentationFrame::of_test(sim, &rules);
             let graph = &frame.scene.planning.as_ref().unwrap().graph;
+            let expected: Vec<_> = route
+                .iter()
+                .filter(|&&row| row != click)
+                .flatten()
+                .copied()
+                .collect();
             assert_eq!(graph.formation_slots.len(), expected.len());
+            assert_eq!(graph.nodes.len(), route.len());
             let mut strokes = Vec::new();
-            emit_graph_strokes(
-                &mut strokes,
-                graph,
-                |_| false,
-                |_, _| [48, 96, 192],
-                None,
-                0,
-                view,
-            );
+            let blue = [48, 96, 192];
+            emit_graph_strokes(&mut strokes, graph, |_| false, |_, _| blue, None, 0, view);
+            let cell = |(x, y)| DriveCoord::cell(x, y, 0);
+            let check_leg = |leg: &PlanningDrawSegment, from, to| {
+                assert_eq!((leg.source, leg.target), (cell(from), cell(to)));
+                let mut dashes = Vec::new();
+                emit_segment(
+                    &mut dashes,
+                    project(cell(from), view),
+                    project(cell(to), view),
+                    blue,
+                    0,
+                    1,
+                    view,
+                );
+                assert_eq!(dashes.len(), 1);
+                assert!(
+                    strokes.contains(&dashes[0]),
+                    "missing dashed stroke {from:?} to {to:?}"
+                );
+            };
+            for (i, id) in ids.iter().enumerate() {
+                let actor = graph
+                    .actors
+                    .iter()
+                    .find(|actor| actor.actor_id == *id)
+                    .unwrap();
+                check_leg(actor.connection.as_ref().unwrap(), start[i], route[0][i]);
+            }
+            for (index, node) in graph.nodes.iter().enumerate() {
+                assert_eq!(node.coord, cell(route[index][1]), "shared edit marker");
+                if index == 0 && !patrol {
+                    assert!(node.incoming.is_empty());
+                    continue;
+                }
+                let previous = route[(index + route.len() - 1) % route.len()];
+                assert_eq!(node.incoming.len(), ids.len());
+                for (i, leg) in node.incoming.iter().enumerate() {
+                    check_leg(leg, previous[i], route[index][i]);
+                }
+            }
             let mut centers = Vec::new();
             for stroke in strokes
                 .iter()
@@ -634,17 +676,36 @@ mod tests {
                 })
                 .collect();
             assert_eq!(centers, points);
-            graph.nodes[0].id
+            graph.nodes.iter().map(|node| node.id).collect::<Vec<_>>()
         };
-        let first_node = draw(&sim, &[first, last].concat());
-        let delete = sim
-            .encode_plan_node_delete_record_for_node(owner, first_node)
-            .unwrap();
-        assert!(
-            sim.issue_local_command(CommandEnvelope::synchronized(delete, sim.session().tick()))
-        );
+        let nodes = draw(&sim, &[first, click, last], false);
+        let connects = ids
+            .into_iter()
+            .map(|actor| {
+                let record = sim
+                    .encode_plan_connect_record(owner, actor, first[1])
+                    .unwrap();
+                CommandEnvelope::synchronized(record, sim.session().tick())
+            })
+            .collect();
+        assert!(sim.issue_local_commands(planning_batch::pack(connects)));
         step(&mut sim);
-        draw(&sim, &last);
+        draw(&sim, &[first, click, last], true);
+        let delete =
+            |sim: &mut Simulation, id| {
+                let record = sim
+                    .encode_plan_node_delete_record_for_node(owner, id)
+                    .unwrap();
+                assert!(sim.issue_local_command(CommandEnvelope::synchronized(
+                    record,
+                    sim.session().tick()
+                )));
+                step(sim);
+            };
+        delete(&mut sim, nodes[1]);
+        draw(&sim, &[first, last], false);
+        delete(&mut sim, nodes[0]);
+        draw(&sim, &[last], false);
     }
 
     #[test]
