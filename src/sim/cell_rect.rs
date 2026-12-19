@@ -989,26 +989,11 @@ mod clamp_tests;
 mod tests {
     use super::*;
     use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
-    use crate::map::map_file::MapHeader;
     use crate::map::resolved_terrain::test_retail_clear_speed_costs;
     use crate::rules::terrain_rules::SpeedCostProfile;
     use crate::sim::occupancy::CellListInsertion;
 
     include!("cell_rect_native_tests.rs");
-
-    fn map_header_with_rects(size: (i32, i32), local: [i32; 4]) -> MapHeader {
-        MapHeader {
-            theater: "TEMPERATE".to_string(),
-            fill: "Clear".to_string(),
-            level: 0,
-            width: size.0 as u32,
-            height: size.1 as u32,
-            local_left: local[0] as u32,
-            local_top: local[1] as u32,
-            local_width: local[2] as u32,
-            local_height: local[3] as u32,
-        }
-    }
 
     fn clear_land() -> CellLand {
         CellLand {
