@@ -492,6 +492,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tab_clicks_preserve_generated_options_at_reference_and_wide_sizes() {
+        use crate::ui::skirmish_shell::layout::{
+            compute_random_map_setup_layout, compute_wide_random_map_setup_layout,
+        };
+
+        for layout in [
+            compute_random_map_setup_layout(800, 600),
+            crate::ui::shell::geom::fit_window(1600, 900, compute_random_map_setup_layout),
+            compute_wide_random_map_setup_layout(1600, 900).unwrap(),
+        ] {
+            let mut ui = DialogController::default();
+            let mut modal = RandomMapSetupModalState::open(Default::default(), None, false);
+            modal.finish_generate(None);
+            let before = modal.options.clone();
+            let mut right = 0;
+            for (id, tab) in TABS.into_iter().zip(RandomMapTab::ALL) {
+                let r = layout.rect(id);
+                assert!(r.w > 0 && r.h > 0 && r.x >= right && r.y >= 0, "{tab:?}");
+                assert!(r.y + r.h <= layout.control_rects[0].y, "{tab:?}");
+                right = r.x + r.w;
+                assert!(right <= layout.screen.w);
+                let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+                pointer(&mut ui, &mut modal, &layout, Pointer::Down, x, y);
+                let (_, press) = pointer(&mut ui, &mut modal, &layout, Pointer::Up, x, y);
+                assert_eq!(press, Some(C::Tab(tab)));
+                modal.select_tab(tab);
+                assert!(modal.generated);
+                assert_eq!(modal.options, before);
+            }
+        }
+    }
+
+    #[test]
     fn completed_fairness_report_fits_above_generate() {
         let layout = crate::ui::skirmish_shell::compute_random_map_setup_layout(800, 600);
         let options = crate::map::rmg::options::RmgOptions {

@@ -2055,12 +2055,16 @@ impl SkirmishCapture {
                     RandomMapTarget::Tab(tab)
                         if !self.hovered && Self::random_map_settled(&host.owners().frontend) =>
                     {
-                        // Press the tab through the dialog's production
-                        // handlers, at its middle on the 800x600 page.
-                        let layout =
-                            crate::ui::skirmish_shell::compute_random_map_setup_layout(800, 600);
+                        // Use the same scaled or wide layout as the pointer handler.
+                        let owners = host.owners();
+                        let layout = crate::app::frontend::shell_layout::random_map_setup_layout(
+                            owners.renderer,
+                            owners.frontend.chrome.screen(),
+                            owners.frontend.chrome.shell_route(),
+                            owners.frontend.skirmish_shell_state,
+                        );
                         let rect = layout.rect(
-                            crate::ui::skirmish_shell::RandomMapSetupLayout::TABS
+                            RandomMapSetupLayout::TABS
                                 .get(tab)
                                 .copied()
                                 .ok_or_else(|| anyhow::anyhow!("no tab {tab}"))?,
@@ -2069,6 +2073,14 @@ impl SkirmishCapture {
                         Self::set_pointer(host.owners_mut().match_state.input, point);
                         entry::handle_skirmish_shell_mouse_move(host);
                         Self::press_random_map_setup(host);
+                        ensure!(
+                            host.owners()
+                                .frontend
+                                .skirmish_shell_state
+                                .random_map_setup_modal()
+                                .is_some_and(|modal| modal.tab.index() == tab),
+                            "Generate Map did not select tab {tab}"
+                        );
                         let rest = self.rest_point();
                         Self::set_pointer(host.owners_mut().match_state.input, rest);
                         entry::handle_skirmish_shell_mouse_move(host);
