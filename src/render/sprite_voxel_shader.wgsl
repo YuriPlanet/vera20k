@@ -236,19 +236,26 @@ fn voxel_uv_span(uv: vec2f) -> vec2f {
 // - Footprints covering up to 3x3 / 5x5 integer texels (down to 50% / 25% zoom)
 //   use exact 2D box-overlap weights; deeper zoom-outs use a 16-tap rotated
 //   orthogonal 4x4 grid to avoid axis and checkerboard parity aliasing.
-fn voxel_mip_rgb(
+struct VoxelFiltered {
+    color: vec3f,
+    emissive: vec3f,
+    emissive_weight: f32,
+};
+
+fn voxel_mip_lit(
     uv: vec2f,
     source_rect: vec4f,
     index: u32,
     remap_row: u32,
     source_palette: u32,
     span_xy: vec2f,
-) -> vec3f {
+    split_emissive: bool,
+) -> VoxelFiltered {
     if index == 0u
         || camera.zoom >= VOXEL_ZOOM_EXACT_MIN
         || (span_xy.x <= 1.0 + 1e-4 && span_xy.y <= 1.0 + 1e-4)
     {
-        return voxel_source_rgb(index, remap_row, source_palette);
+        return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
     }
 
     let dims = vec2f(textureDimensions(atlas));
@@ -265,7 +272,7 @@ fn voxel_mip_rgb(
     let box_max = clamp(pos + half_span, min_px, slot_max);
     let box_size = box_max - box_min;
     if box_size.x <= 1e-5 || box_size.y <= 1e-5 {
-        return voxel_source_rgb(index, remap_row, source_palette);
+        return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
     }
 
     let min_px_i = vec2i(min_px);
@@ -275,6 +282,8 @@ fn voxel_mip_rgb(
     let span_texels = last - base + vec2i(1);
     var lin_sum = vec3f(0.0);
     var weight_sum = 0.0;
+    var fb_lin_sum = vec3f(0.0);
+    var fb_weight_sum = 0.0;
 
     if span_texels.x <= 3 && span_texels.y <= 3 {
         for (var dy = 0; dy < 3; dy++) {
@@ -294,8 +303,14 @@ fn voxel_mip_rgb(
                     continue;
                 }
                 let w = wx * wy;
-                lin_sum += srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette)) * w;
-                weight_sum += w;
+                let lin = srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette)) * w;
+                if split_emissive && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += w;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += w;
+                }
             }
         }
     } else if span_texels.x <= 5 && span_texels.y <= 5 {
@@ -316,8 +331,14 @@ fn voxel_mip_rgb(
                     continue;
                 }
                 let w = wx * wy;
-                lin_sum += srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette)) * w;
-                weight_sum += w;
+                let lin = srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette)) * w;
+                if split_emissive && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += w;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += w;
+                }
             }
         }
     } else {
@@ -334,16 +355,49 @@ fn voxel_mip_rgb(
                 if s_idx == 0u {
                     continue;
                 }
-                lin_sum += srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette));
-                weight_sum += 1.0;
+                let lin = srgb_decode_fast(voxel_source_rgb(s_idx, remap_row, source_palette));
+                if split_emissive && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += 1.0;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += 1.0;
+                }
             }
         }
     }
 
-    if weight_sum <= 0.0 {
-        return voxel_source_rgb(index, remap_row, source_palette);
+    let total_weight = weight_sum + fb_weight_sum;
+    if total_weight <= 0.0 {
+        return VoxelFiltered(voxel_source_rgb(index, remap_row, source_palette), vec3f(0.0), -1.0);
     }
-    return srgb_encode(lin_sum / weight_sum);
+    if !split_emissive || fb_weight_sum <= 0.0 {
+        return VoxelFiltered(
+            srgb_encode(lin_sum / max(weight_sum, 1e-6)),
+            vec3f(0.0),
+            select(0.0, -1.0, !split_emissive),
+        );
+    }
+    let fb_enc = srgb_encode(fb_lin_sum / fb_weight_sum);
+    if weight_sum <= 0.0 {
+        return VoxelFiltered(fb_enc, fb_enc, 1.0);
+    }
+    return VoxelFiltered(
+        srgb_encode(lin_sum / weight_sum),
+        fb_enc,
+        fb_weight_sum / total_weight,
+    );
+}
+
+fn voxel_mip_rgb(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    remap_row: u32,
+    source_palette: u32,
+    span_xy: vec2f,
+) -> vec3f {
+    return voxel_mip_lit(uv, source_rect, index, remap_row, source_palette, span_xy, false).color;
 }
 
 fn apply_fx(color: vec4f, _flags: u32, params: vec4f) -> vec4f {
@@ -436,12 +490,34 @@ fn voxel_pixel(in: VertexOutput, byte: u32, z: i32, span_xy: vec2f) -> FragOutpu
         return out;
     }
 
-    let rgb = voxel_mip_rgb(in.atlas_uv, in.source_rect, byte, in.remap_row, in.source_palette, span_xy);
-
     // The waterline changes geometry admission only. It must not opt an
     // otherwise opaque body out of the native packed-palette conversion.
     let color_flags = in.fx_flags & ~128u;
-    var color: vec4f = vec4f(resolve_palette_smooth(rgb, in.tint, opaque_palette(in.palette_light, in.alpha, color_flags), byte, tactical_a_at(in.clip_position.xy), in.clip_position.xy, 0.0), in.alpha);
+    let light = opaque_palette(in.palette_light, in.alpha, color_flags);
+    let split_emissive =
+        (light.y >> 31u) != 0u && (is_smooth_light(light) || !palette_has_colour_word(light));
+    let src = voxel_mip_lit(
+        in.atlas_uv,
+        in.source_rect,
+        byte,
+        in.remap_row,
+        in.source_palette,
+        span_xy,
+        split_emissive,
+    );
+    var color: vec4f = vec4f(
+        resolve_world_palette(
+            src.color,
+            src.emissive,
+            src.emissive_weight,
+            in.tint,
+            light,
+            byte,
+            in.clip_position.xy,
+            0.0,
+        ),
+        in.alpha,
+    );
     color = apply_fx(color, in.fx_flags, in.fx_params);
     out.color = color;
     if (camera.pad1 > 0.5) {

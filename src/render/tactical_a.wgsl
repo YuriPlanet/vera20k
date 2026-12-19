@@ -126,7 +126,7 @@ fn smooth_lit_encoded(
     encoded: vec3f,
     light: vec4u,
     index: u32,
-    a: u32,
+    a_f: f32,
     position: vec2f,
     terrain_ground_row: f32,
     apply_colour_word: bool,
@@ -142,7 +142,7 @@ fn smooth_lit_encoded(
     let delta = sample_smooth_lightmap(leptons);
     let base_intensity = f32(bitcast<i32>(light.w)) / 1000.0;
     let raw_intensity = clamp(base_intensity + delta.a, 0.0, 2.0);
-    let a_factor = f32(a) / 127.0;
+    let a_factor = a_f / 127.0;
     let is_scheme = (light.y >> 31u) != 0u;
     let is_plain = (light.y & 0x40000000u) != 0u;
     let n = light.x >> 24u;
@@ -213,7 +213,7 @@ fn resolve_palette_smooth(
     terrain_ground_row: f32,
 ) -> vec3f {
     if light.x >> 24u != 0u && is_smooth_light(light) {
-        return srgb_decode(smooth_lit_encoded(encoded, light, index, a, position, terrain_ground_row, true));
+        return srgb_decode(smooth_lit_encoded(encoded, light, index, f32(a), position, terrain_ground_row, true));
     }
     return resolve_palette(encoded, tint, light, index, a);
 }
@@ -227,7 +227,7 @@ fn smooth_packed_word(
     apply_colour_word: bool,
 ) -> u32 {
     if light.x >> 24u != 0u && is_smooth_light(light) {
-        let lit = smooth_lit_encoded(encoded, light, index, a, position, 0.0, apply_colour_word);
+        let lit = smooth_lit_encoded(encoded, light, index, f32(a), position, 0.0, apply_colour_word);
         return pack_smooth_word(vec3u(round(lit * 255.0)));
     }
     let rgb = vec3u(round(clamp(encoded, vec3f(0.0), vec3f(1.0)) * 255.0));
@@ -236,4 +236,126 @@ fn smooth_packed_word(
         word = native_colour_word(word, index, light);
     }
     return word;
+}
+
+// Smooth tactical A sample for zoomed-out continuous lighting: bilinearly
+// interpolates the 4 clamped world texels when the A plane is at 1:1 world
+// scale (`0.5 <= zoom < 1.0`), or reads the exact composed screen texel when
+// the plane is already at screen resolution (`zoom < 0.5`). Clamping in-plane
+// neighbor taps to the plane bounds prevents out-of-bounds neutral 127 from
+// leaking onto shrouded viewport edges.
+fn tactical_a_smooth_at(position: vec2f) -> f32 {
+    if tactical_a_source.scale == 0.0 { return 127.0; }
+    let dims = vec2i(textureDimensions(tactical_a));
+    if tactical_a_source.scale == 1.0 {
+        let sample = block_world(position) + camera.camera_pos - tactical_a_source.origin;
+        let center = vec2i(floor(sample));
+        if any(center < vec2i(0)) || any(center >= dims) { return 127.0; }
+        let world = sample - vec2f(0.5);
+        let p0 = vec2i(floor(world));
+        let f = world - vec2f(p0);
+        let hi = dims - vec2i(1);
+        let c0 = clamp(p0, vec2i(0), hi);
+        let c1 = clamp(p0 + vec2i(1), vec2i(0), hi);
+        let a00 = round(textureLoad(tactical_a, c0, 0).r * 255.0);
+        let a10 = round(textureLoad(tactical_a, vec2i(c1.x, c0.y), 0).r * 255.0);
+        let a01 = round(textureLoad(tactical_a, vec2i(c0.x, c1.y), 0).r * 255.0);
+        let a11 = round(textureLoad(tactical_a, c1, 0).r * 255.0);
+        let a = mix(mix(a00, a10, f.x), mix(a01, a11, f.x), f.y);
+        return fog_lifted_a_f(a, tactical_a_source.fog_strength);
+    }
+    let pixel = vec2i(floor(position));
+    if any(pixel < vec2i(0)) || any(pixel >= dims) { return 127.0; }
+    let a = round(textureLoad(tactical_a, pixel, 0).r * 255.0);
+    return fog_lifted_a_f(a, tactical_a_source.fog_strength);
+}
+
+// Zoomed-out palette resolver at an explicit continuous tactical A sample `a_f`:
+// integrates footprint-separated full-bright emissives with both the smooth
+// sub-cell lightmap and the classic continuous float lighting path.
+fn resolve_world_palette_zoom_out(
+    encoded: vec3f,
+    emissive: vec3f,
+    emissive_weight: f32,
+    tint: vec3f,
+    light: vec4u,
+    index: u32,
+    a_f: f32,
+    position: vec2f,
+    terrain_ground_row: f32,
+) -> vec3f {
+    if light.x >> 24u != 0u && is_smooth_light(light) {
+        if index == 0u {
+            return vec3f(0.0);
+        }
+        let a_eff = select(a_f, max(a_f - 2.0, 0.0) * (127.0 / 125.0), a_f < 127.0);
+        let color_scheme = (light.y >> 31u) != 0u;
+        if color_scheme && emissive_weight >= 0.0 {
+            let fb_w = clamp(emissive_weight, 0.0, 1.0);
+            if fb_w <= 0.0 {
+                return srgb_decode(smooth_lit_encoded(
+                    encoded, light, 1u, a_eff, position, terrain_ground_row, true,
+                ));
+            }
+            let fb_lit = srgb_decode(smooth_lit_encoded(
+                emissive, light, 240u, a_eff, position, terrain_ground_row, true,
+            ));
+            if fb_w >= 1.0 {
+                return fb_lit;
+            }
+            let norm_lit = srgb_decode(smooth_lit_encoded(
+                encoded, light, 1u, a_eff, position, terrain_ground_row, true,
+            ));
+            return mix(norm_lit, fb_lit, fb_w);
+        }
+        return srgb_decode(smooth_lit_encoded(
+            encoded, light, index, a_eff, position, terrain_ground_row, true,
+        ));
+    }
+    return resolve_palette_zoom_out(
+        encoded,
+        emissive,
+        emissive_weight,
+        tint,
+        light,
+        index,
+        a_f,
+    );
+}
+
+// World-blitter palette resolver: exact smooth/classic lighting + nearest
+// tactical A at >= 100% zoom; continuous band-free lighting + bilinear tactical
+// A + footprint emissive blending below 100% zoom.
+fn resolve_world_palette(
+    encoded: vec3f,
+    emissive: vec3f,
+    emissive_weight: f32,
+    tint: vec3f,
+    light: vec4u,
+    index: u32,
+    position: vec2f,
+    terrain_ground_row: f32,
+) -> vec3f {
+    if camera.zoom < LIGHT_ZOOM_EXACT_MIN {
+        return resolve_world_palette_zoom_out(
+            encoded,
+            emissive,
+            emissive_weight,
+            tint,
+            light,
+            index,
+            tactical_a_smooth_at(position),
+            position,
+            terrain_ground_row,
+        );
+    }
+    return resolve_palette_smooth(
+        encoded,
+        tint,
+        light,
+        index,
+        tactical_a_at(position),
+        position,
+        terrain_ground_row,
+    );
 }
