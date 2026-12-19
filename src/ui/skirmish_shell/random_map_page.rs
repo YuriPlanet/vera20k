@@ -503,7 +503,11 @@ mod tests {
             compute_wide_random_map_setup_layout(1600, 900).unwrap(),
         ] {
             let mut ui = DialogController::default();
-            let mut modal = RandomMapSetupModalState::open(Default::default(), None, false);
+            let options = crate::map::rmg::options::RmgOptions {
+                seed: 1,
+                ..Default::default()
+            };
+            let mut modal = RandomMapSetupModalState::open(options, None, false);
             modal.finish_generate(None);
             let before = modal.options.clone();
             let mut right = 0;
@@ -514,6 +518,7 @@ mod tests {
                 right = r.x + r.w;
                 assert!(right <= layout.screen.w);
                 let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+                pointer(&mut ui, &mut modal, &layout, Pointer::Move, x, y);
                 pointer(&mut ui, &mut modal, &layout, Pointer::Down, x, y);
                 let (_, press) = pointer(&mut ui, &mut modal, &layout, Pointer::Up, x, y);
                 assert_eq!(press, Some(C::Tab(tab)));
