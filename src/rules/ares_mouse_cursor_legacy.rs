@@ -87,29 +87,36 @@ impl SuperWeaponCursors {
             interval: 5,
             ..VANILLA[index::ATTACK as usize].1
         };
-        let previous = cursors.inline(self.cursor);
-        // Keep a separately configured blocked cursor across rules layers.
-        let follow = self.no_cursor == self.cursor
-            || (previous.is_none()
-                && matches!(
-                    self.no_cursor,
-                    index::DISALLOWED | index::NO_FORCE_SHIELD | index::ATTACK_OUT_OF_RANGE
-                ));
-        let base = previous.unwrap_or(attack);
-        let main = cursors.super_weapon_override(section, "Cursor", base);
-        if let Some(index) = main {
+        let base = cursors.inline(self.cursor).unwrap_or(attack);
+        if let Some(index) = cursors.super_weapon_override(section, "Cursor", base) {
             self.cursor = index;
         }
         let inherited = cursors.get(self.cursor).copied().unwrap_or(attack);
-        let blocked = cursors
-            .inline(self.no_cursor)
-            .filter(|_| !follow)
-            .unwrap_or(inherited);
+        let blocked = cursors.inline(self.no_cursor).unwrap_or(inherited);
         if let Some(index) = cursors.super_weapon_override(section, "NoCursor", blocked) {
             self.no_cursor = index;
-        } else if follow && main.is_some() && cursors.inline(self.cursor).is_some() {
+        }
+    }
+
+    // Apply the implicit fallback only to the final pair. Two explicitly
+    // configured cursors can share a row until a later layer changes one.
+    // An inline blocked row is always explicit. For named rows the retained
+    // section distinguishes an explicit choice from the handler default.
+    pub(crate) fn resolved(mut self, retained: &IniSection, cursors: &MouseCursors) -> Self {
+        if cursors.inline(self.cursor).is_none() || cursors.inline(self.no_cursor).is_some() {
+            return self;
+        }
+        // An unrecognized name in a later pass keeps the previous choice.
+        let _ares = crate::rules::ares_switch::ares_reads();
+        let explicit = retained.read_string_with("NoCursor", 2048, false, |found, name| {
+            found
+                || crate::rules::ini_parser::is_native_none_type_name(name)
+                || cursors.find(name) == Some(self.no_cursor)
+        });
+        if !explicit {
             self.no_cursor = self.cursor;
         }
+        self
     }
 }
 
@@ -162,6 +169,37 @@ mod tests {
         let warp = loaded.ares_super_weapon_cursors("Warp").unwrap();
         assert_eq!(list.get(warp.cursor).unwrap().frame, 100);
         assert_eq!(list.get(warp.no_cursor).unwrap().frame, 101);
+    }
+
+    #[test]
+    fn blocked_overrides_survive_a_later_change_to_the_target_cursor() {
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[SuperWeaponTypes]\n0=Beacon\n1=Scan\n2=Warp\n3=Pulse\n\
+             [Beacon]\nType=SpyPlane\nCursor.Frame=77\nNoCursor.Frame=77\n\
+             [Scan]\nType=SpyPlane\nNoCursor=AttackOutOfRange\n\
+             [Warp]\nType=ChronoSphere\nCursor=none\nNoCursor=none\n\
+             [Pulse]\nType=EMPulse\nNoCursor=AttackOutOfRange\n",
+        ))
+        .with_ares_mix(true);
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str(
+                "[Beacon]\nCursor.Frame=120\nCursor.MiniFrame=-1\n\
+                 [Scan]\nCursor.Frame=120\nNoCursor=UnknownName\n\
+                 [Warp]\nCursor.Frame=120\nNoCursor=UnknownName\n[Pulse]\nCursor.Frame=120\n",
+            ),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).unwrap();
+        let list = rules.ares_mouse_cursors();
+        let blocked = |name| {
+            let pair = rules.ares_super_weapon_cursors(name).unwrap();
+            assert_eq!(list.get(pair.cursor).unwrap().frame, 120);
+            pair.no_cursor
+        };
+        assert_eq!(list.get(blocked("Beacon")), Some(&c(77, 5, 5, 63, 5, C, C)));
+        assert_eq!(blocked("Scan"), index::ATTACK_OUT_OF_RANGE);
+        assert_eq!(blocked("Warp"), -1);
+        assert_eq!(blocked("Pulse"), index::ATTACK_OUT_OF_RANGE);
     }
 
     #[test]
