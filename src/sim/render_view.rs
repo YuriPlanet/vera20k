@@ -25,6 +25,8 @@ pub trait AtlasWorld {
     type Anim: AnimLook;
 
     fn interner(&self) -> &StringInterner;
+    /// The local player's house for coloring `IsVeins` animations.
+    fn current_house(&self) -> Option<InternedId>;
     fn entities(&self) -> &EntityStore;
     fn fog(&self) -> &FogState;
     fn resolved_terrain(&self) -> Option<&ResolvedTerrainGrid>;

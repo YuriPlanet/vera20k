@@ -2732,7 +2732,7 @@ fn emit_building_anims(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     building_type: &str,
     house_color: HouseColorIndex,
-    _house_colors: Option<&crate::map::houses::HouseColorMap>,
+    house_colors: Option<&crate::map::houses::HouseColorMap>,
     tint: [f32; 3],
     attached_palette: crate::render::palette_light::PaletteLight,
     light_grid: &crate::map::lighting::CellLightGrid,
@@ -2790,17 +2790,27 @@ fn emit_building_anims(
             continue;
         }
         let phobos = rules.is_some_and(|rules| rules.phobos());
-        // Phobos `TheaterPalette=` overrides the building slot's
-        // `ShouldUseCellDrawer` palette arm (default false for a non-tile
-        // slot); IsVeins keeps native priority. The shared context also
-        // matches the atlas pre-registration for Tiled and AltPalette slots.
-        let cell_drawer =
+        // An explicit Phobos terrain palette can override a building's scheme.
+        // Use the atlas rules for `IsVeins` and tiled variants too.
+        let cell_palette =
             crate::render::sprite_atlas::building_anim_cell_drawer(Some(runtime_config), phobos);
+        let scheme_drawer =
+            crate::render::sprite_atlas::building_anim_scheme_drawer(Some(runtime_config));
+        let player_house_color = if runtime_config.is_veins && !runtime_config.tiled {
+            crate::render::sprite_atlas::local_player_scheme(
+                local_owner_id,
+                sim.interner(),
+                house_colors,
+            )
+        } else {
+            HouseColorIndex(0)
+        };
         let (context, key_house_color) = crate::render::sprite_atlas::building_anim_palette_key(
             Some(runtime_config),
             phobos,
             rules,
             house_color,
+            player_house_color,
         );
         // DrawIt's translucency selection (`0x00423061`): a building being
         // erased draws its slot anims at 50%, or 75% for `DoubleThick=`, and
@@ -2839,7 +2849,7 @@ fn emit_building_anims(
         };
         let anim_key: ShpSpriteKey = ShpSpriteKey {
             palette_context: context,
-            type_id: anim_name.into(),
+            type_id: anim_name.to_ascii_uppercase_smolstr(),
             facing: 0,
             frame,
             house_color: key_house_color,
@@ -2852,7 +2862,7 @@ fn emit_building_anims(
         let Some(coord) = presented.anim_coord(anim_id) else {
             continue;
         };
-        let (screen_x, mut screen_y, _, _, _, mut lift_px) =
+        let (screen_x, mut screen_y, anim_rx, anim_ry, _, mut lift_px) =
             super::overlays::anim_world_render_coords(coord);
         let correction = crate::render::locomotor_visual::building_terrain_correction(
             i32::from(building.position.z() as i8),
@@ -2870,12 +2880,29 @@ fn emit_building_anims(
         );
 
         let config = Some(runtime_config);
-        // Building mark 0043F9A6..0043FA68 supplies explicit selected Convert/top
-        // only when ShouldUseCellDrawer, at the light UpdateAnimation keeps
-        // armed (`lighting::building_anim_light`).
-        let (anim_tint, palette_light) = if cell_drawer {
+        // `IsVeins` and terrain palettes use the light where the animation draws.
+        // Art offsets can put it on a different tile from its building. Tiling
+        // changes the palette but keeps this brightness.
+        let (anim_tint, palette_light) = if runtime_config.is_veins || cell_palette {
+            (
+                tint,
+                crate::app::presentation::lighting::anim_palette_light_with_smooth(
+                    light_grid,
+                    (anim_rx, anim_ry),
+                    config,
+                    cell_palette,
+                    None,
+                    1000,
+                    phobos,
+                    attached_palette.is_smooth().then_some(lift_px),
+                ),
+            )
+        } else if scheme_drawer {
             if runtime_config.use_normal_light {
-                (tint, attached_palette.without_smooth().with_brightness(1000))
+                (
+                    tint,
+                    attached_palette.without_smooth().with_brightness(1000),
+                )
             } else {
                 crate::app::presentation::lighting::building_anim_light(
                     building,
