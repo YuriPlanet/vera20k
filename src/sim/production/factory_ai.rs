@@ -72,6 +72,7 @@ use super::factory_lifecycle::{
 use super::production_queue::exit_produced_object;
 use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::{ProductionCancellation, ProductionCategory, ProductionSelection};
+use crate::sim::ai_observation;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_claims;
@@ -416,10 +417,33 @@ fn start_factory(
             factory_naval,
         )
     {
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "parallel_queue_refused",
+            None,
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
         return;
     }
-    if !player_rules && crate::sim::credit_income::available_money(&sim.houses, owner) <= 10 {
-        return;
+    if !player_rules {
+        let money = crate::sim::credit_income::available_money(&sim.houses, owner);
+        if money <= 10 {
+            ai_observation::record_transition_scoped(
+                owner,
+                "production",
+                building as i64,
+                "low_credits",
+                None,
+                i64::from(money),
+                building as i64,
+                i64::from(factory_rtti),
+            );
+            return;
+        }
     }
     let Some(object) = ai_base_building::suggest_new_object(
         &sim.houses,
@@ -428,6 +452,16 @@ fn start_factory(
         factory_rtti,
         factory_naval,
     ) else {
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "no_production_choice",
+            None,
+            building as i64,
+            i64::from(factory_rtti),
+            i64::from(factory_naval),
+        );
         return;
     };
     let category = production_category_for_object(object);
@@ -514,6 +548,16 @@ fn start_factory(
         || npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object)
     {
         clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "rejected_by_rule",
+            sim.interner.get(&object.id),
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
         return;
     }
     // NPSE 2.0 Factory_AI C2F07C..C2F11F reserves the fetched type's
@@ -526,9 +570,29 @@ fn start_factory(
                 .reserve_parallel(object.category, object.naval)
         })
     {
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "parallel_reservation_failed",
+            sim.interner.get(&object.id),
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
         return;
     }
     if object.category == ObjectCategory::Vehicle && object.naval != factory_naval {
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "naval_category_mismatch",
+            sim.interner.get(&object.id),
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
         return;
     }
     // VERA: a Wasm module `ProductionQueued` decision may refuse the start
@@ -543,6 +607,16 @@ fn start_factory(
     )
     .is_some_and(|ask| sim.decide(rules, ask).refuses())
     {
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "module_refused",
+            sim.interner.get(&object.id),
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
         return;
     }
     let type_id = sim.interner.intern(&object.id);
@@ -565,6 +639,26 @@ fn start_factory(
         sim.production
             .edit_factories()
             .remove_building_factory(building);
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "start_failed",
+            Some(type_id),
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
+    } else {
+        ai_observation::record(
+            owner,
+            "production",
+            "production_started",
+            Some(type_id),
+            i64::from(cost),
+            building as i64,
+            i64::from(factory_rtti),
+        );
     }
 }
 

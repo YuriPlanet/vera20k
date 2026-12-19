@@ -67,6 +67,29 @@ it to start, so a recording opens on the match's own frame zero.
 `RA2_QUICKPLAY_HOLD` is the older name). Save loads and network games never
 wait.
 
+## Headless AI records and comparison runs
+
+`sim-bench --scenario skirmish` runs an AI-only match with no window or
+renderer. Add `--ai-report-dir <dir>` (skirmish only; incompatible with
+`--record-skirmish-replay` and `--state-isolation-report`) and, optionally,
+`--ai-sample-every <ticks>` (default about one simulated second) to write a
+structured record:
+
+- `meta.json`: map, seed, inputs, houses and final tick/hash/status.
+- `samples.jsonl`: one snapshot per interval with per-house credits, power,
+  population/roster, factories and queues, teams/composition and base plans.
+- `events.jsonl`: AI decision reason codes (`team_creation.*`, `building.*`,
+  `production.*`) with tick, house, subject and detail numbers, plus
+  `derived.*` transition markers observed from snapshots.
+- `summary.json`, `digest.json` and `digest.md`: final totals, outcome,
+  downsampled curves and reason-code counts for batch comparison or sending
+  the compact digest to an analysis model.
+
+Recording is observation only: it does not touch simulation state, RNG, saves,
+replays or state hashes. `tools/ai_match_batch.py --print-example` prints a
+JSON config that runs seeds and swaps seats for a two-contestant experiment
+with `sim-bench`, then writes `batch_summary.json` and `batch_report.md`.
+
 ## The four controls
 
 - **Start** releases the pre-match hold. It is ignored once the match runs.

@@ -45,6 +45,17 @@ Start-Process (Get-Content logs\dashboard-url.txt)
 
 这次启动加载的对局会停在第一帧，等面板让它开始，这样录像就从对局自己的第 0 帧开拍。`RA2_HOLD_MATCH_START=0` 让它加载即开始（显式 `1`/`0` 说了算；旧名 `RA2_QUICKPLAY_HOLD` 仍然有效）。读档和联机对局从不等待。
 
+## 无头 AI 对局记录与对比
+
+`sim-bench --scenario skirmish` 不需要窗口和渲染器就能跑纯 AI 对局。加上 `--ai-report-dir <目录>`（仅 skirmish，不能与 `--record-skirmish-replay`、`--state-isolation-report` 同时使用）以及可选的 `--ai-sample-every <tick>`（默认约模拟 1 秒），会写出结构化记录：
+
+- `meta.json`：地图、种子、输入参数、阵营和最终 tick/哈希/状态。
+- `samples.jsonl`：每个采样间隔一行的快照，包含各阵营资金、电力、人口/兵种、工厂与队列、队伍编成和基地规划。
+- `events.jsonl`：AI 决策原因码（`team_creation.*`、`building.*`、`production.*`），带 tick、阵营、主体和三个细节数字，另有从快照观察到的 `derived.*` 状态转换标记。
+- `summary.json`、`digest.json` 和 `digest.md`：终局统计、胜负、降采样曲线和原因码计数，便于批量对比或直接把摘要发给分析模型。
+
+记录只读观察，不写入模拟状态、RNG、存档、回放或状态哈希。`tools/ai_match_batch.py --print-example` 会打印 JSON 配置示例，按种子和换边自动跑两个参赛 AI 的对比实验，并生成 `batch_summary.json` 与 `batch_report.md`。
+
 ## 四个按钮
 
 - **开始对局**：放行开局前的挂起；对局已经在跑时忽略。

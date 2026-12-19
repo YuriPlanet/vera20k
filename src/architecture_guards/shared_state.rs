@@ -832,6 +832,12 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
          the digest and sizes the simulation reads are fixed at binding",
     ),
     (
+        "sim/base/ai_observation.rs",
+        4,
+        "opt-in headless AI observer's per-thread capture and last-outcome map; drained \
+         between ticks and never read by simulation state, saves, RNG or hashes",
+    ),
+    (
         "sim/frame_profile.rs",
         4,
         "the opt-in frame profiler's clock for the running object pass; wall time \
