@@ -44,8 +44,8 @@
 //! under `[VeraWasm] MapUI=full` may.
 //!
 //! Residuals: the templates draw over the battlefield after its objects, not
-//! at each object's depth. Templates shrink with their objects below 100%
-//! and keep their native pixel size when zooming in.
+//! at each object's depth. Their geometry stays in world pixels so each
+//! template follows its object at every zoom level.
 
 use vera20k_gui::status::{
     Amount, ArtId, Band, Condition, Element, ObjectView, SourceId, StatusTemplate, World,

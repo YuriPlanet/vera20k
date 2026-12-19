@@ -54,8 +54,15 @@ struct VertexOutput {
     @location(13) @interpolate(flat) source_palette: u32,
 };
 
-// `on_frame`: the instance is already placed on the target's own pixel
-// lattice (`vs_frame`), so it is projected as it is.
+// At whole multiples the original texels already fall on pixel boundaries.
+// Filter fractional scales in either direction to keep thin pips even.
+fn filter_frame_art() -> bool {
+    let integral = max(1.0, round(camera.zoom));
+    return abs(camera.zoom - integral) > 1.0 - SPRITE_ZOOM_EXACT_MIN;
+}
+
+// Frame strips already share one aligned origin. Preserve the spacing
+// between their pieces through the entire zoom range.
 fn vertex_impl(
     idx: u32,
     instance: Instance,
@@ -86,7 +93,7 @@ fn vertex_impl(
         on_frame,
     );
     var uv = instance.uv_origin + quad_uv[idx] * instance.uv_size;
-    if on_frame && camera.zoom < SPRITE_ZOOM_EXACT_MIN {
+    if on_frame && filter_frame_art() {
         // Cover every pixel touched by the original artwork, even when a
         // pip is narrower than one pixel. Extrapolate its UV by the same
         // half pixel so its actual scale and the texture bounds stay exact.
@@ -119,8 +126,7 @@ fn vs_main(@builtin(vertex_index) idx: u32, instance: Instance) -> VertexOutput 
     return vertex_impl(idx, instance, false);
 }
 
-// Deferred health strips keep their world geometry when shrinking and
-// arrive snapped to the frame by the producer when enlarging.
+// Deferred health strips keep their world geometry at every zoom.
 @vertex
 fn vs_frame(@builtin(vertex_index) idx: u32, instance: Instance) -> VertexOutput {
     return vertex_impl(idx, instance, true);
@@ -164,7 +170,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4f {
 @fragment
 fn fs_frame(input: VertexOutput) -> @location(0) vec4f {
     let a = tactical_a_at(input.position.xy);
-    if camera.zoom >= SPRITE_ZOOM_EXACT_MIN {
+    if !filter_frame_art() {
         return shade(input, a);
     }
     if source_hd() {

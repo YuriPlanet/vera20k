@@ -111,7 +111,6 @@ fn a_selected_mobile_shield_background_keeps_its_pipbrd_binding() {
         StatusViewport {
             camera: cam.camera_pos,
             size: size.map(|n| n as f32),
-            zoom: 1.0,
             ignore_visibility: true,
         },
         HealthBarMode::Vanilla,
@@ -356,7 +355,6 @@ fn native_self_heal_draw_fault_order() {
             StatusViewport {
                 camera: [-380.0, 400.0],
                 size: [160.0, 120.0],
-                zoom: 1.0,
                 ignore_visibility: true,
             },
             HealthBarMode::Vanilla,
@@ -1456,36 +1454,20 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                     sim.apply_call_follow_ups_for_test(rules);
                 }
                 let record = ObjectRecord::of_test_sim(&sim, rules, id);
-                let build_strip = |zoom| {
-                    techno_extras_for_parent(
-                        &sim,
-                        &record,
-                        Some(rules),
-                        &overlay,
-                        actor["hovered"].as_bool().unwrap_or(false).then_some(id),
-                        Some("Owner"),
-                        StatusViewport {
-                            camera: cam.camera_pos,
-                            size: size.map(|x| x as f32),
-                            zoom,
-                            ignore_visibility: false,
-                        },
-                        HealthBarMode::Vanilla,
-                    )
-                };
-                let mut strip = build_strip(1.0);
-                if !strip.fills.is_empty() {
-                    // A smaller view must keep the native frames, offsets and
-                    // number of pips, including partially filled roof rows.
-                    let small = build_strip(0.25);
-                    assert_eq!(small.fills.len(), strip.fills.len());
-                    for (piece, original) in small.fills.iter().zip(&strip.fills) {
-                        assert_eq!(piece.position, original.position);
-                        assert_eq!(piece.size, original.size);
-                        assert_eq!(piece.uv_origin, original.uv_origin);
-                        assert_eq!(piece.uv_size, original.uv_size);
-                    }
-                }
+                let mut strip = techno_extras_for_parent(
+                    &sim,
+                    &record,
+                    Some(rules),
+                    &overlay,
+                    actor["hovered"].as_bool().unwrap_or(false).then_some(id),
+                    Some("Owner"),
+                    StatusViewport {
+                        camera: cam.camera_pos,
+                        size: size.map(|x| x as f32),
+                        ignore_visibility: false,
+                    },
+                    HealthBarMode::Vanilla,
+                );
                 if input["entry_boundary"] == "extras_prefix" {
                     // The original component stops6F534E before rank/health.
                     // Consume only that produced prefix, keeping complete
@@ -2330,7 +2312,7 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
     let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
     let gpu = Gpu::new();
     let format = wgpu::TextureFormat::Bgra8UnormSrgb;
-    let size = [320, 200];
+    let size = [600, 420];
     let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
     let overlay = SelectionOverlay::new_on_device(
         &gpu.device,
@@ -2392,7 +2374,7 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
             let coord =
                 crate::sim::movement::ground_pose::object_get_coords(e, st.on_bridge(), None);
             let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-            center_cam = Some([x - 100.0, y - 80.0]);
+            center_cam = Some([x - 65.0, y - 60.0]);
         }
         ids.push(id);
     }
@@ -2410,7 +2392,7 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
     batch.write_camera(&gpu.queue, cam);
 
     let display = NativeDisplayOrder::new(&ids);
-    let build_layer = |zoom| {
+    let build_layer = || {
         let mut parents = Vec::new();
         for &id in &ids {
             let record = ObjectRecord::of_test_sim(&sim, &retail.rules, id);
@@ -2424,12 +2406,11 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
                 StatusViewport {
                     camera: cam.camera_pos,
                     size: size.map(|n| n as f32),
-                    zoom,
                     ignore_visibility: true,
                 },
                 HealthBarMode::Vanilla,
             );
-            assert!(!strip.fills.is_empty(), "no pips for {id} at {zoom}");
+            assert!(!strip.fills.is_empty(), "no pips for {id}");
             let mut parent = OwnedPlannedObject::object(
                 display.object_draw(id, SpriteEncoding::Plain).unwrap(),
                 vec![],
@@ -2492,8 +2473,8 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
     };
 
     // 1. Unzoomed status waves vs unbatched per-parent replay.
-    let unbatched = build_layer(1.0);
-    let mut batched = build_layer(1.0);
+    let unbatched = build_layer();
+    let mut batched = build_layer();
     let mut grid = crate::render::terrain_draw::StageTileGrid::default();
     super::object_extras::prepare_status_batches(&mut batched, cam, &mut grid);
     assert!(!batched.extras_batches.is_empty());
@@ -2502,13 +2483,14 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
     assert!(expected.chunks_exact(4).any(|p| p[..3] != [0; 3]));
     assert_eq!(actual, expected, "batched status waves must match unbatched pixels");
 
-    // 2. Deferred bars at a fractional zoom and at scales where individual
-    // pips are a pixel or less must retain their colour and parent order.
-    for zoom in [1.5, 0.73, 0.5, 0.25, 0.125] {
+    // 2. Check subpixel pips and both sides of the old whole-step jumps.
+    for zoom in [
+        0.125, 0.25, 0.5, 0.73, 0.99, 1.01, 1.25, 1.5, 1.98, 1.99, 2.0, 2.01, 2.98, 3.0, 3.01, 4.0,
+    ] {
         let zoom_cam = crate::render::batch::CameraUniform { zoom, ..cam };
         batch.write_camera(&gpu.queue, zoom_cam);
-        let mut single = build_layer(zoom);
-        let mut waves = build_layer(zoom);
+        let mut single = build_layer();
+        let mut waves = build_layer();
         super::object_extras::defer_health_to_frame(&mut single, zoom_cam, zoom);
         super::object_extras::defer_health_to_frame(&mut waves, zoom_cam, zoom);
         super::object_extras::prepare_status_batches(&mut waves, zoom_cam, &mut grid);
@@ -2521,8 +2503,9 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
         );
         assert!(actual == expected, "batched health pixels at {zoom}");
 
-        if zoom < 1.0 {
-            let bar = &single.frame_health[0];
+        // The common origin can move to the nearest target pixel. No
+        // piece may pick its own integer zoom, size or spacing.
+        for bar in &single.frame_health {
             let first = bar.fills.start as usize;
             let pos = single.extras_instances[first].position;
             for axis in 0..2 {
@@ -2533,6 +2516,8 @@ fn batched_status_and_frame_health_match_unbatched_pixels() {
                 let original = unbatched.extras_instances[i as usize];
                 let piece = single.extras_instances[i as usize];
                 assert_eq!(piece.size, original.size);
+                assert_eq!(piece.uv_origin, original.uv_origin);
+                assert_eq!(piece.uv_size, original.uv_size);
                 for axis in 0..2 {
                     let offset =
                         original.position[axis] - unbatched.extras_instances[first].position[axis];

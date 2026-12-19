@@ -12,21 +12,12 @@ use crate::render::terrain_draw::{
     PackedCompositePiece, PackedSpriteKind, StageTileGrid, TerrainDrawRenderer,
 };
 
-/// Keep zoomed bars above the battlefield in parent order. Below 100% the
-/// camera projects their original artwork, including subpixel pip spacing.
-/// Snap one common origin, rounding local offsets only when zooming in.
-/// At 100% the normal interleaved status draw owns the bars.
-pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, world: CameraUniform, zoom: f32) {
-    if !zoom.is_finite() || zoom <= 0.0 || zoom == 1.0 {
-        return;
-    }
-    let camera = world.camera_pos;
-    // On zoom-out align the first pip to the physical pixel grid, accounting
-    // for Options scale. A two-pixel row at half zoom then covers one full
-    // pixel instead of fading across two half-covered rows.
-    let shrinking = zoom < 1.0;
-    let grid = if shrinking { world.zoom } else { zoom };
-    if !grid.is_finite() || grid <= 0.0 {
+/// Draw zoomed bars above the battlefield. Align one origin per strip
+/// to the physical pixel grid and keep all offsets and extents in world
+/// pixels. The frame shader samples the art at the exact camera scale.
+pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, world: CameraUniform, wheel: f32) {
+    // Native wheel zoom keeps the original interleaved draw order.
+    if wheel == 1.0 || !world.zoom.is_finite() || world.zoom <= 0.0 {
         return;
     }
     for run in &mut layer.extras_runs {
@@ -39,27 +30,25 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, world: CameraUn
         else {
             continue;
         };
-        if background.is_none() && shield_background.is_none() && fills.start == fills.end {
+        let first = if fills.start < fills.end {
+            fills.start
+        } else if let Some(border) = background.or(*shield_background) {
+            border
+        } else {
             continue;
-        }
+        };
         let health = FrameHealthBar {
             background: background.take(),
             shield_background: shield_background.take(),
             fills: std::mem::replace(fills, fills.start..fills.start),
         };
-        let first = if shrinking && !health.fills.is_empty() {
-            health.fills.start
-        } else {
-            health
-                .background
-                .or(health.shield_background)
-                .unwrap_or(health.fills.start)
-        };
+        // Align the first pip so that a two-pixel row at half zoom
+        // covers a single row of pixels, even with a large UI scale.
         let origin = layer.extras_instances[first as usize].position;
-        let frame_origin: [f32; 2] =
-            std::array::from_fn(|axis| ((origin[axis] - camera[axis]) * grid + 0.5).floor());
-        let shift: [f32; 2] =
-            std::array::from_fn(|axis| frame_origin[axis] / grid - (origin[axis] - camera[axis]));
+        let shift = [0, 1].map(|axis| {
+            let offset = origin[axis] - world.camera_pos[axis];
+            (offset * world.zoom + 0.5).floor() / world.zoom - offset
+        });
         for index in health
             .background
             .into_iter()
@@ -67,19 +56,8 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, world: CameraUn
             .chain(health.fills.clone())
         {
             let instance = &mut layer.extras_instances[index as usize];
-            if shrinking {
-                // Never round a pip's own width or offset. That would erase
-                // narrow pips or alter the artwork's internal spacing.
-                instance.position[0] += shift[0];
-                instance.position[1] += shift[1];
-                continue;
-            }
-            // Use one origin to keep adjacent pips together at half-pixel ties.
-            for axis in 0..2 {
-                let offset = ((instance.position[axis] - origin[axis]) * zoom).round();
-                instance.position[axis] = camera[axis] + (frame_origin[axis] + offset) / zoom;
-                instance.size[axis] = (instance.size[axis] * zoom).round() / zoom;
-            }
+            instance.position[0] += shift[0];
+            instance.position[1] += shift[1];
         }
         layer.frame_health.push(health);
     }

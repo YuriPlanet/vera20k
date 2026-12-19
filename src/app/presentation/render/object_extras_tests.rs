@@ -60,6 +60,57 @@ fn rank_batches_do_not_absorb_units_with_digital_text_or_shapes() {
 }
 
 #[test]
+fn health_and_shield_share_one_alignment_at_every_display_and_wheel_scale() {
+    let piece = |x, y, w| SpriteInstance {
+        position: [x, y],
+        size: [w, 2.0],
+        ..Default::default()
+    };
+    let pieces = [
+        piece(87.0, 69.0, 36.0), // health border
+        piece(87.0, 64.0, 36.0), // shield border
+        piece(88.0, 65.0, 2.0),
+        piece(88.0, 70.0, 2.0),
+        piece(90.0, 70.0, 2.0),
+        piece(123.0, 82.0, 8.0), // rank, drawn with the body
+    ];
+    for display in [1.0, 1.5, 2.0] {
+        for wheel in [0.25, 0.5, 0.99, 1.0, 1.01, 1.45, 1.98, 1.99, 2.5, 3.75, 4.0] {
+            let mut camera = crate::render::terrain_draw_gpu_tests::camera([1024, 768]);
+            camera.zoom = wheel * display;
+            let mut run = rank_only(1, 5, None);
+            if let ObjectExtrasRun::Status {
+                background,
+                shield_background,
+                fills,
+                ..
+            } = &mut run
+            {
+                *background = Some(0);
+                *shield_background = Some(1);
+                *fills = 2..5;
+            }
+            let mut layer = ObjectLayerPass::default();
+            layer.extras_instances.extend(pieces);
+            layer.extras_runs.push(run);
+            defer_health_to_frame(&mut layer, camera, wheel);
+            assert_eq!(layer.frame_health.is_empty(), wheel == 1.0);
+            assert_eq!(layer.extras_instances[5].position, pieces[5].position);
+            for (piece, original) in layer.extras_instances[..5].iter().zip(&pieces) {
+                assert_eq!(piece.size, original.size);
+                for axis in 0..2 {
+                    let shift = piece.position[axis] - original.position[axis];
+                    let common =
+                        layer.extras_instances[2].position[axis] - pieces[2].position[axis];
+                    assert!((shift - common).abs() < 0.0001);
+                    assert!((shift * camera.zoom).abs() <= 0.5001);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn status_batches_group_disjoint_bars_and_split_overlaps_and_fences() {
     use super::super::draw_plan_lowering::{ExtrasDrawOp, FrameHealthBar, ObjectLayerPass};
     use crate::render::batch::{CameraUniform, SpriteInstance};

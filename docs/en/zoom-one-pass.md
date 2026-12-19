@@ -9,11 +9,10 @@ one copy of each asset, one draw, at the window's resolution, at any zoom.
 Zooming only changes the camera's scale (`zoom` = wheel zoom times the
 Options scale); it is continuous, not a set of tiers. Nothing is drawn at
 native pixels and then magnified, and nothing is drawn twice. The sidebar,
-dialogs and controls keep their own scale. Below 100% wheel zoom, health
-and shield strips, map labels and markers shrink with the battlefield.
-Zooming in grows unit health strips by whole steps so one-pixel borders
-and pips stay even. At zoom 1 with retail data the frame is the original's,
-pixel for pixel.
+dialogs and controls keep their own scale. Health and shield strips, map
+labels and markers scale continuously with the battlefield in both
+directions. At zoom 1 with retail data the frame is the original's, pixel
+for pixel.
 
 Phases:
 
@@ -179,15 +178,15 @@ world camera's zoom is not 1 (which today's magnified world pass never is).
   `position.xy` only through `tactical_a_at` (already `/ zoom`); Z rows,
   z-shapes and sinking rows come from the interpolated `world_pos`.
 - At wheel zoom other than 1, `defer_health_to_frame` draws the original
-  strips after the battlefield. When shrinking, it aligns one origin per
-  strip and keeps the native segment count, offsets and sizes. The frame
-  shader filters the area of each pip that falls inside a target pixel.
+  strips after the battlefield. It aligns one origin per strip and keeps
+  the native segment count, offsets and sizes. At fractional scales the
+  frame shader filters the area of each pip that falls inside a target pixel.
   This keeps thin outlines and partially covered pips in the result without
   sampling adjacent frames on the sheet.
 - Building status text still draws after Ground2. It shares the projection
-  of beacon labels, floating credits and damage numbers. Below 100%, the
-  world camera scales each label together with its anchor, line spacing
-  and backing. At and above 100%, the UI camera draws frame-sized labels.
+  of beacon labels, factory tags, floating credits and damage numbers.
+  The world camera scales each label together with its anchor, line spacing
+  and backing. The controls of the factory bar use the UI camera.
   The selection box stays between the rally passes.
 - Terrain picture reuse is off at zoom != 1 (`shift_for`); the shroud A plane
   is composed at `frame / zoom` and read through `tactical_a_at`, so it needs

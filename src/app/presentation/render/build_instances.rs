@@ -762,7 +762,6 @@ pub(super) fn build_world_instances(
                     crate::app::presentation::ui_overlays::StatusViewport {
                         camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                         size: [sw, sh],
-                        zoom: match_state.input.zoom_level(),
                         ignore_visibility: match_state.sandbox_full_visibility(),
                     },
                     settings.health_bars(),
@@ -883,7 +882,6 @@ pub(super) fn build_world_instances(
                             crate::app::presentation::ui_overlays::StatusViewport {
                                 camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                                 size: [sw, sh],
-                                zoom: match_state.input.zoom_level(),
                                 ignore_visibility: match_state.sandbox_full_visibility(),
                             },
                             true,
@@ -921,7 +919,6 @@ pub(super) fn build_world_instances(
                         crate::app::presentation::ui_overlays::StatusViewport {
                             camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                             size: [sw, sh],
-                            zoom: match_state.input.zoom_level(),
                             ignore_visibility: match_state.sandbox_full_visibility(),
                         },
                     )
@@ -1160,7 +1157,6 @@ pub(super) fn build_world_instances(
                 viewport: crate::app::presentation::ui_overlays::StatusViewport {
                     camera: [match_state.input.camera_x(), match_state.input.camera_y()],
                     size: [sw, sh],
-                    zoom: match_state.input.zoom_level(),
                     ignore_visibility: match_state.sandbox_full_visibility(),
                 },
             };

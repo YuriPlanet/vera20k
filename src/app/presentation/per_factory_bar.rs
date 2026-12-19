@@ -190,7 +190,7 @@ struct BarHuds {
     card_cameo: PictureHud,
 }
 
-/// The bar's screen-fixed lanes, in drawing order.
+/// The production bar and its world-space factory tags.
 #[derive(Default)]
 pub(crate) struct PerFactoryBarInstances {
     pub(crate) fill: Vec<SpriteInstance>,
@@ -198,6 +198,8 @@ pub(crate) struct PerFactoryBarInstances {
     pub(crate) art: Vec<SpriteInstance>,
     pub(crate) cameo: Vec<SpriteInstance>,
     pub(crate) over: Vec<SpriteInstance>,
+    pub(crate) tag_fill: Vec<SpriteInstance>,
+    pub(crate) tag_text: Vec<SpriteInstance>,
     pub(crate) text: Vec<SpriteInstance>,
     pub(crate) card_fill: Vec<SpriteInstance>,
     pub(crate) card_cameo: Vec<SpriteInstance>,
@@ -1050,7 +1052,7 @@ fn eta_text(frames: u32) -> String {
     crate::app::presentation::super_timers::time_text(seconds)
 }
 
-/// Build the bar's screen-fixed lanes.
+/// Build the screen controls and the tags over their factories.
 pub(crate) fn build_instances(
     renderer: &RendererState,
     mut parts: BarParts<'_>,
@@ -1173,30 +1175,14 @@ pub(crate) fn build_instances(
     huds.over.finish(&renderer.bit_font);
     huds.tags.finish(&renderer.bit_font);
     huds.card.finish(&renderer.bit_font);
-    // Only the tags travel with the map. The bar, tab badge and hover
-    // card stay in their original frame coordinates.
-    let camera = renderer.batch_renderer.ui_camera_uniform().camera_pos;
-    let tags = crate::render::bit_font::TextRaster {
-        scale: parts.input.zoom_level().min(1.0),
-        origin: camera,
-        camera,
-    };
     let instances = PerFactoryBarInstances {
         fill: huds.base.boxes().copied().collect(),
         art: huds.art.finish().to_vec(),
         cameo: huds.cameo.finish().to_vec(),
-        over: huds
-            .over
-            .boxes()
-            .copied()
-            .chain(huds.tags.boxes().map(|q| tags.quad(*q)))
-            .collect(),
-        text: huds
-            .over
-            .glyphs()
-            .copied()
-            .chain(huds.tags.glyphs().map(|q| tags.quad(*q)))
-            .collect(),
+        over: huds.over.boxes().copied().collect(),
+        tag_fill: huds.tags.boxes().copied().collect(),
+        text: huds.over.glyphs().copied().collect(),
+        tag_text: huds.tags.glyphs().copied().collect(),
         card_fill: huds.card.boxes().copied().collect(),
         card_cameo: huds.card_cameo.finish().to_vec(),
         card_text: huds.card.glyphs().copied().collect(),
@@ -2093,9 +2079,8 @@ fn draw_map_tag(
         false,
     );
     let (x, y) = crate::util::lepton::absolute_leptons_to_screen(render.x, render.y, render.z);
-    let zoom = super::ui_overlays::OverlayZoom::new(input.zoom_level()).layout();
-    let cx = ((x - input.camera_x()) * zoom).round();
-    let cy = ((y - input.camera_y()) * zoom).round();
+    let cx = (x - input.camera_x()).round();
+    let cy = (y - input.camera_y()).round();
     // Above the foundation's top corner: a w×h foundation's diamond rises
     // (w+h)·15/2 pixels above its centre.
     let (fw, fh) = paint
@@ -2103,7 +2088,7 @@ fn draw_map_tag(
         .map(|interner| interner.resolve(tile.building_type))
         .and_then(|name| rules.object(name))
         .map_or((2, 2), |object| object.foundation.dimensions());
-    let lift = (f32::from(fw) + f32::from(fh)) * 7.5 * zoom;
+    let lift = (f32::from(fw) + f32::from(fh)) * 7.5;
     let thin = paint.thin;
     let camera = paint.camera;
     let number = tile.number.to_string();

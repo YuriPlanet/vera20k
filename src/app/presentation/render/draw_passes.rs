@@ -410,8 +410,6 @@ pub(super) fn dispatch_draw_passes<S>(
         &GameScreen,
     ),
 ) {
-    let overlay_zoom =
-        crate::app::presentation::ui_overlays::OverlayZoom::new(match_state.input.zoom_level());
     #[cfg(feature = "video")]
     let replay_hide_ui = renderer.video.hides_ui();
     #[cfg(not(feature = "video"))]
@@ -819,7 +817,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 pool.get("building_status_text").map(|(buffer, _)| buffer),
                 Some(renderer.bit_font.atlas()),
                 &data.building_status_text.runs,
-                overlay_zoom.camera(&renderer.batch_renderer),
+                renderer.batch_renderer.surface_camera_bind_group(),
             );
         }
     }
@@ -1007,7 +1005,7 @@ pub(super) fn dispatch_draw_passes<S>(
         draw_pooled_passthrough(
             &mut pass,
             &renderer.batch_renderer,
-            overlay_zoom.camera(&renderer.batch_renderer),
+            renderer.batch_renderer.surface_camera_bind_group(),
             pool,
             Some(renderer.bit_font.atlas()),
             "bounty_text",
@@ -1045,7 +1043,7 @@ pub(super) fn dispatch_draw_passes<S>(
         draw_pooled_passthrough(
             &mut pass,
             &renderer.batch_renderer,
-            overlay_zoom.camera(&renderer.batch_renderer),
+            renderer.batch_renderer.surface_camera_bind_group(),
             pool,
             texture,
             key,
@@ -1631,8 +1629,8 @@ pub(super) fn dispatch_draw_passes<S>(
     }
     // VERA `PerFactoryQueues=yes`: the bottom production bar over the
     // command bar, in painter's order: fills, the plate's tab art, cameos,
-    // overlays and text, then the hover card. Screen-fixed, without the depth
-    // test, so the battlefield's depth never cuts it.
+    // overlays and text, then the hover card. Only the number tags over
+    // factories share the battlefield projection.
     {
         let presentation = &match_state.match_presentation;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
@@ -1652,6 +1650,15 @@ pub(super) fn dispatch_draw_passes<S>(
             .sidebar_cameo_atlas()
             .map(|atlas| &atlas.texture);
         let font = Some(renderer.bit_font.atlas());
+        let batch = &renderer.batch_renderer;
+        if pool.get("per_factory_tag_fill").is_some() {
+            // A close-up of a factory near the edge must not cover controls.
+            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+            let world = batch.surface_camera_bind_group();
+            draw_pooled_passthrough(&mut pass, batch, world, pool, solid, "per_factory_tag_fill");
+            draw_pooled_passthrough(&mut pass, batch, world, pool, font, "per_factory_tag_text");
+            pass.set_scissor_rect(0, 0, target_width, target_height);
+        }
         for (lane, texture) in [
             ("per_factory_fill", solid),
             ("per_factory_art", chrome.map(|atlas| &atlas.texture)),
@@ -1662,7 +1669,7 @@ pub(super) fn dispatch_draw_passes<S>(
             ("per_factory_card_cameo", cameos),
             ("per_factory_card_text", font),
         ] {
-            draw_pooled_ui_passthrough(&mut pass, &renderer.batch_renderer, pool, texture, lane);
+            draw_pooled_ui_passthrough(&mut pass, batch, pool, texture, lane);
         }
     }
     // The message rows' black boxes: native rows render through the shared
@@ -1802,7 +1809,7 @@ pub(super) fn dispatch_draw_passes<S>(
                         &mut pass,
                         shape.texture(),
                         buffer,
-                        overlay_zoom.camera(&renderer.batch_renderer),
+                        renderer.batch_renderer.surface_camera_bind_group(),
                         0,
                         count,
                     );
@@ -1812,7 +1819,7 @@ pub(super) fn dispatch_draw_passes<S>(
         draw_pooled_passthrough(
             &mut pass,
             &renderer.batch_renderer,
-            overlay_zoom.camera(&renderer.batch_renderer),
+            renderer.batch_renderer.surface_camera_bind_group(),
             pool,
             Some(renderer.bit_font.atlas()),
             "damage_text",

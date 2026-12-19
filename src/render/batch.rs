@@ -969,7 +969,7 @@ pub struct BatchRenderer {
     /// tiles without Z-data skip Z-testing entirely.
     overlay_passthrough_pipeline: wgpu::RenderPipeline,
     /// Deferred health strips. Preserve fractional geometry and filter
-    /// the original artwork when shrinking it.
+    /// the original artwork between whole pixel scales.
     frame_passthrough_pipeline: wgpu::RenderPipeline,
     /// The same direct store through VERA's smooth client (`fs_shell_smooth`).
     smooth_chrome_pipeline: wgpu::RenderPipeline,

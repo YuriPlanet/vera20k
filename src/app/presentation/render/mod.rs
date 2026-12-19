@@ -2079,6 +2079,8 @@ fn upload_to_gpu(
     pool.upload_following("per_factory_cameo", &bar.cameo, ui_camera);
     pool.upload_following("per_factory_over", &bar.over, ui_camera);
     pool.upload_following("per_factory_text", &bar.text, ui_camera);
+    pool.upload("per_factory_tag_fill", &bar.tag_fill);
+    pool.upload("per_factory_tag_text", &bar.tag_text);
     pool.upload_following("per_factory_card_fill", &bar.card_fill, ui_camera);
     pool.upload_following("per_factory_card_cameo", &bar.card_cameo, ui_camera);
     pool.upload_following("per_factory_card_text", &bar.card_text, ui_camera);
