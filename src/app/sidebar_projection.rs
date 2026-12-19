@@ -1516,11 +1516,26 @@ impl SidebarModel {
         self.cameo_columns = crate::ui::sidebar::cameo_order::StripColumns::new(columns);
     }
 
-    /// Update the filtered unit counts `[Vehicle, Aircraft, Naval]` for
-    /// experimental 6-tab scrolling (`None` restores stock 4-tab scrolling).
-    pub(crate) fn set_six_tab_unit_counts(&mut self, counts: Option<[usize; 3]>) {
+    /// Turn the experimental six-tab split on or off in the retained strips,
+    /// which own its derived counts, scroll clamping and tab availability
+    /// ([`CameoStrips::set_six_tabs`]).
+    pub(crate) fn set_six_tabs(&mut self, six_tabs: bool) {
         if let Some((_, strips)) = self.cameos.as_mut() {
-            strips.set_six_tab_unit_counts(counts);
+            strips.set_six_tabs(six_tabs);
+        }
+    }
+
+    /// Normalize `tab` for the layout and, in six-tab mode, relocate an empty
+    /// unit sub-tab to the first populated one; the retained strips own the
+    /// split counts ([`CameoStrips::six_tab_active_tab`]).
+    pub(crate) fn six_tab_active_tab(
+        &self,
+        tab: crate::ui::sidebar::SidebarTab,
+        six_tabs: bool,
+    ) -> crate::ui::sidebar::SidebarTab {
+        match self.cameos.as_ref() {
+            Some((_, strips)) => strips.six_tab_active_tab(tab, six_tabs),
+            None => tab.normalize(six_tabs),
         }
     }
 
