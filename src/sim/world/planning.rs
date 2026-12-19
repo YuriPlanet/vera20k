@@ -191,6 +191,10 @@ impl<'de> Deserialize<'de> for PlanningState {
 struct PlanningNode {
     id: u64,
     frame: i32,
+    /// Display the members' assigned cells as a formation in the planner.
+    /// The orders themselves own the destinations and all gameplay state.
+    #[serde(skip)]
+    formation: bool,
     // Member order follows native event encounter order, not stable-ID sort.
     orders: BTreeMap<u64, VecDeque<PlanningOrder>>,
     member_order: Vec<u64>,
@@ -301,6 +305,8 @@ pub struct PlanningPathView {
 pub struct PlanningDrawGraph {
     pub nodes: Vec<PlanningDrawNode>,
     pub actors: Vec<PlanningDrawActor>,
+    /// Distinct positions in the viewer's remaining formation waypoints.
+    pub formation_slots: Vec<DriveCoord>,
     pub highlighted_node: Option<u64>,
     pub hovered_coord: Option<DriveCoord>,
     pub highlighted_coord: Option<DriveCoord>,
@@ -1670,6 +1676,8 @@ fn build_planning_draw_graph(
         })
     };
     let mut nodes = Vec::new();
+    let mut formation_slots = Vec::new();
+    let mut marked = crate::util::lookup_hash::LookupSet::default();
     for node in planning.nodes.values() {
         let mut members: Vec<_> = node.live_members.values().copied().collect();
         if custom {
@@ -1711,6 +1719,21 @@ fn build_planning_draw_graph(
             let Some(owner) = planning_actor_house(entities, session, houses, actor) else {
                 continue;
             };
+            // The auxiliary cell marks the shared waypoint. The destination
+            // is this member's slot, including its terrain or bridge height.
+            if node.formation
+                && entities
+                    .get(actor)
+                    .is_some_and(|unit| control.can_order_from(unit.owner(), viewer))
+                && let Some(target @ MegaMissionTarget::Cell { x, y }) = node
+                    .order(actor)
+                    .and_then(|order| read_target(order, MEGAMISSION_DESTINATION_VALUE_OFFSET))
+                && marked.insert((x, y))
+                && let Some(point) =
+                    planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
+            {
+                formation_slots.push(point);
+            }
             let previous = path.nodes[(index + path.nodes.len() - 1) % path.nodes.len()];
             if path.nodes.last() != Some(&previous)
                 && let Some(source) = planning.nodes[&previous]
@@ -1956,6 +1979,7 @@ fn build_planning_draw_graph(
     PlanningDrawGraph {
         nodes,
         actors,
+        formation_slots,
         highlighted_node,
         hovered_coord: hovered_node.and_then(|id| {
             planning_node_coords(
@@ -3448,6 +3472,7 @@ fn planning_append(
             PlanningNode {
                 id,
                 frame,
+                formation: planning.formation_batch,
                 orders: BTreeMap::new(),
                 member_order: Vec::new(),
                 live_members: BTreeMap::new(),
