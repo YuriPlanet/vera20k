@@ -2365,9 +2365,9 @@ mod tests {
         let (ticket, packet_key) = probe_ticket(secret);
         let relay = LoopbackRelay::start(secret, ticket, 1);
         let relay_address = relay.address().to_string();
+        // Keep the silent port bound so it cannot be reused or generate ICMP resets.
         let dead = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let dead_address = dead.local_addr().unwrap().to_string();
-        drop(dead);
         let encode = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         let grants = json!({"relays": [
             {"address": relay_address, "ticket": encode(&ticket), "packet_key": encode(&packet_key)},
