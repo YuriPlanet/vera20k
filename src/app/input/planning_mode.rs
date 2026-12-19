@@ -680,19 +680,14 @@ fn submit_plan_click(
     if commands.is_empty() {
         return Ok(false);
     }
-    // Raw moves are staged until after batches and commits. Send cell
-    // clicks in the same queue order as drags, even for small offline
-    // selections. Generated moves still spread when their leg starts.
+    // Raw missions are staged until after batches and commits. Keep
+    // object orders, ground clicks and drags in issue order even offline.
+    // Generated moves still spread when their leg starts.
     // Lockstep batches also retain the issue frame across relay restamps.
     let commands = if matches!(waypoint, Some(PlanningCell::Formation(_))) {
         crate::sim::command::planning_batch::pack_formation(commands)
-    } else if waypoint.is_some()
-        || sim.session().execution_topology().is_lockstep()
-        || commands.len() > crate::sim::command_queue::OUT_LIST_CAPACITY
-    {
-        crate::sim::command::planning_batch::pack(commands)
     } else {
-        commands
+        crate::sim::command::planning_batch::pack(commands)
     };
     if commands.len() >= sim.available_local_command_slots() || !sim.issue_local_commands(commands)
     {
@@ -1471,8 +1466,19 @@ mod tests {
             .collect();
         assert!(queue_orders_in_sim(&mut sim, local, &[43, 42], orders.clone(), None).unwrap());
         let pending = sim.pending_command_snapshot();
-        assert_eq!(pending.len(), 2);
-        for (planned, ordinary) in pending.iter().zip(&orders) {
+        assert_eq!(pending.len(), 1);
+        let Command::SynchronizedRecord { record } = &pending[0].payload else {
+            panic!("expected a planning batch");
+        };
+        let planned: Vec<_> = crate::sim::command::planning_batch::unpack(record)
+            .unwrap()
+            .map(|record| {
+                sim.decode_native_command_record(&record, pending[0].execute_tick)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(planned.len(), orders.len());
+        for (planned, ordinary) in planned.iter().zip(&orders) {
             assert_eq!(planned.owner, ordinary.owner);
             assert_eq!(planned.execute_tick, ordinary.execute_tick);
             assert_eq!(

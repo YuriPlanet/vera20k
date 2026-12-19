@@ -380,7 +380,24 @@ fn same_tick_offline_clicks_and_formation_keep_input_order_through_release() {
     let rules = rules();
     for release in [false, true] {
         let (mut sim, owner, ids) = army(&rules, 2, false);
+        let target_id = sim
+            .spawn_object("PLANNER", "Russians", 28, 28, 0, &rules)
+            .unwrap();
         assert!(click(&mut sim, owner, &ids, (24, 27)).unwrap());
+        let attacks = ids
+            .iter()
+            .map(|&attacker_id| {
+                CommandEnvelope::new(
+                    owner,
+                    sim.session().tick(),
+                    Command::Attack {
+                        attacker_id,
+                        target_id,
+                    },
+                )
+            })
+            .collect();
+        assert!(queue_orders_in_sim(&mut sim, owner, &ids, attacks, None).unwrap());
         queue_pair(&mut sim, owner, &ids);
         assert!(click(&mut sim, owner, &ids, (24, 33)).unwrap());
         if release {
@@ -394,9 +411,9 @@ fn same_tick_offline_clicks_and_formation_keep_input_order_through_release() {
             assert_eq!(path.editing, !release);
             if release {
                 // The first waypoint can already be executing.
-                assert!(path.cells.ends_with(&[(24, 30), (24, 33)]));
+                assert!(path.cells.ends_with(&[(28, 28), (24, 30), (24, 33)]));
             } else {
-                assert_eq!(path.cells, [(24, 27), (24, 30), (24, 33)]);
+                assert_eq!(path.cells, [(24, 27), (28, 28), (24, 30), (24, 33)]);
             }
         }
     }
