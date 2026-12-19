@@ -150,6 +150,8 @@ fn timed_start(
         &mut match_state.session,
         pings,
     )?;
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    external_launch.confirm_rejoin(&match_id, pings);
     let count = match_state
         .session
         .network_setup()

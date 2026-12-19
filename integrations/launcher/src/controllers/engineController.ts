@@ -986,8 +986,8 @@ export function createEngineController(deps: EngineControllerDeps) {
           ev.result === 'lost' ||
           ev.result === 'draw' ||
           (ev.result === 'quit' && ev.exitCode === 0);
+        // A restart restores the match type without opening a room.
         const qmFinishedOrDisconnected =
-          state.online.room.inRoom &&
           state.online.room.isQuickMatch &&
           (cleanlyFinished || ev.result === 'disconnected');
         const prevResumable = state.online.resumableMatch;

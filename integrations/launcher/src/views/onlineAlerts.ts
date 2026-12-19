@@ -1,3 +1,4 @@
+import { forgetRejoin, isTauriRuntime } from '../backend/tauriBridge';
 import { ART, getOnlineCoverForLang } from '../state/catalog';
 import { L, esc, state } from '../state/store';
 
@@ -29,20 +30,21 @@ export function renderOnlineStatusAlertsHtml(): string {
       </div>
     `);
   }
-  if (state.online.resumableMatch && !state.engine.running) {
+  const match = state.online.resumableMatch ?? state.online.rejoinOffer;
+  if (match && !state.engine.running) {
     parts.push(`
       <div class="shrink-0 mb-2.5 px-3.5 py-2 rounded-[3px] bg-[#0b2342]/92 border border-[#58b4ff]/60 flex flex-wrap items-center justify-between gap-2 text-xs text-[#d6ecff]">
         <span>${esc(
           L(
-            `Active online match detected (${state.online.resumableMatch.mapName}) — reconnect to resume.`,
-            `检测到进行中的在线对局（${state.online.resumableMatch.mapName}），可重连恢复。`,
-            `Laufendes Online-Match erkannt (${state.online.resumableMatch.mapName}) — zum Fortsetzen wiederverbinden.`,
-            `ตรวจพบแมตช์ออนไลน์ที่ยังไม่จบ (${state.online.resumableMatch.mapName}) — เชื่อมต่อกลับเพื่อเล่นต่อ`,
-            `Phát hiện trận trực tuyến đang diễn ra (${state.online.resumableMatch.mapName}) — kết nối lại để tiếp tục.`
+            `Active online match detected (${match.mapName}) — reconnect to resume.`,
+            `检测到进行中的在线对局（${match.mapName}），可重连恢复。`,
+            `Laufendes Online-Match erkannt (${match.mapName}) — zum Fortsetzen wiederverbinden.`,
+            `ตรวจพบแมตช์ออนไลน์ที่ยังไม่จบ (${match.mapName}) — เชื่อมต่อกลับเพื่อเล่นต่อ`,
+            `Phát hiện trận trực tuyến đang diễn ra (${match.mapName}) — kết nối lại để tiếp tục.`
           )
         )}</span>
         <div class="flex items-center gap-1.5 shrink-0">
-          <button id="lobby-resume-match-btn" class="btn-amber h-7 px-3 rounded-[2px] font-bold uppercase cursor-pointer">${esc(
+          <button id="lobby-resume-match-btn" ${state.online.rejoining ? 'disabled aria-busy="true"' : ''} class="btn-amber h-7 px-3 rounded-[2px] font-bold uppercase cursor-pointer">${esc(
             L('Reconnect to Match', '重连对局', 'Wiederverbinden', 'เชื่อมต่อกลับเข้าแมตช์', 'Kết nối lại trận')
           )}</button>
           <button id="lobby-dismiss-resume-btn" class="btn-steel h-7 px-2 rounded-[2px] cursor-pointer">✕</button>
@@ -71,6 +73,10 @@ export function handleOnlineStatusAlertClick(
     return true;
   }
   if (target.closest('#lobby-dismiss-resume-btn')) {
+    if (state.online.rejoining) return true;
+    const match = state.online.resumableMatch ?? state.online.rejoinOffer;
+    if (match && isTauriRuntime()) void forgetRejoin(match.matchId).catch(() => {});
+    state.online.rejoinOffer = null;
     state.online.resumableMatch = null;
     cb.renderAll();
     return true;
