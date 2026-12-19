@@ -2005,6 +2005,7 @@ fn upload_to_gpu(
         &world.building_status_text.instances,
     );
     pool.upload("fogged_objects", &world.fogged_objects.instances);
+    pool.upload_voxel_tables(&renderer.batch_renderer, renderer.unit_frame.voxel_tables());
     for (layer, objects) in world.object_layers.iter().enumerate() {
         pool.upload_page("object_layer", layer, &objects.instances);
         pool.upload_page("object_extras", layer, &objects.extras_instances);

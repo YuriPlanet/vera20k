@@ -1870,13 +1870,10 @@ fn shp_unit_composite(
         .flatten()
         .map(|part| part.position[1] + part.size[1])
         .fold(f32::NEG_INFINITY, f32::max);
-    let z_adjust = super::foot_depth::unit_z_adjust(world, entity, true, coord) as f32;
-    let z_gradient = native_z::pack_voxel_z_gradient(
-        ZGradient::Vertical,
-        super::foot_depth::unit_bridge_split(world, entity, true, coord),
-    );
+    let depth = super::foot_depth::unit_depth(world, entity, true, coord);
+    let z_gradient = native_z::pack_voxel_z_gradient(ZGradient::Vertical, depth.split);
     for part in parts.into_iter().flatten() {
-        part.z_adjust = z_adjust;
+        part.z_adjust = depth.z_adjust as f32;
         part.z_gradient = z_gradient;
         part.zshape_origin = [top, bottom - top];
     }
