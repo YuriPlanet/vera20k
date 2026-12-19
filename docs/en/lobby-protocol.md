@@ -374,8 +374,12 @@ relay pacing off; bit 1: the relay orders this one-source match, below; bit 2:
 continuous pacing, never with bit 0, issued only when the relay and every admitted
 build read it; other bits zero), then HMAC-SHA256 over the first 35 bytes with
 domain `VERA20k relay ordering certificate v2\0`. Every grant of one match carries
-the same version and flags; clients reject a renewal whose flags differ. The signed
-mask includes all human sources (including observers); AI has no source. FPS
+the same version and flags. Clients reject a renewal whose flags differ.
+The official lobby selects bit 2 for new multiplayer matches only when all
+selected relay addresses have been enabled and all participants, including
+observers, identify as version 0.4.1 or newer. A spectator joining later must
+also support this flag. See [Networking](Networking.md).
+The signed mask includes all human sources, including observers. AI has no source. FPS
 follows launch speed `[60,45,30,20,15,12,10]` for stored settings 0–6;
 VERA's setting 8 selects 90 FPS. Setting 7 is not a selectable setup speed.
 `tests/fixtures/lobby/game_contract.json` lists these rows from the game's own table,

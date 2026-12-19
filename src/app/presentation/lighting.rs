@@ -453,15 +453,6 @@ pub(crate) fn building_palette_light_with_smooth(
 /// the same `Cell+0x10C` that the cell drawer reads). Shared by free and
 /// building-slot Anim draws; Tiled keeps the brightness after `0x4236F0`
 /// replaces the Convert.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn anim_veins_light(
-    grid: &CellLightGrid,
-    cell: (u16, u16),
-    config: &crate::rules::art_data::AnimTypeRuntimeConfig,
-) -> crate::render::palette_light::PaletteLight {
-    anim_veins_light_with_smooth(grid, cell, config, None)
-}
-
 pub(crate) fn anim_veins_light_with_smooth(
     grid: &CellLightGrid,
     cell: (u16, u16),

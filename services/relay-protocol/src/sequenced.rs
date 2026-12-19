@@ -138,44 +138,25 @@ const PACE_RAISE_MAX_MS: u64 = 300_000;
 // when drawing and copying the world leave it too little of each second
 // (2026-11-21, match 1e9fac21: 8 ms ticks, 55 frames a second at 60 Hz).
 const SUSTAINED_BEHIND_MS: u64 = 2_000;
-// Continuous pacing is one loop (`OrderingRoom::continuous_change`): each
-// player's capacity is what it ran while frames waited on it, the clock seals
-// this share of the slowest capacity, less what waits on that player...
-const CONTINUOUS_HOLD_PERCENT: u32 = 90;
-// ...over this long, so its backlog drains in about that time...
-const DRAIN_MS: u64 = 10_000;
-// ...but by no more than this share of its capacity, so a long stall's
-// backlog takes longer instead of halting everyone else.
-const DRAIN_PERCENT: u32 = 40;
-// A capacity measured while lagging speaks alone for its player until it has
-// kept up for its raise wait; then it grows once by `RAISE_PERCENT`, and once
-// more after each further wait it keeps up, never a little at a time: the
-// speed changes seldom, and only after the player held the last one. The
-// wait starts at `RAISE_AFTER_MS` and doubles, up to `RAISE_AFTER_MAX_MS`,
-// each time the player lags again after a raise (it could not hold it); a
-// raise that held `RAISE_HELD_MS` starts it over. A PC that is steadily
-// slow, or slow in a fight every minute, is raised less and less often; one
-// that recovers climbs.
-const RAISE_AFTER_MS: u64 = 30_000;
-const RAISE_AFTER_MAX_MS: u64 = 120_000;
-const RAISE_PERCENT: u32 = 20;
-const RAISE_HELD_MS: u64 = 60_000;
-// Continuous pacing moves the clock a step at most this often: every change
-// reaches every player, so few...
-const CONTINUOUS_STEP_MS: u64 = 5_000;
-// ...down by at most this share of its rate, so a hitch of a few seconds
-// (loading pictures) slows the others for its seconds, as native lockstep
-// stops them for it, while a PC that drops for good is reached in two
-// steps...
-const CONTINUOUS_STEP_DOWN_PERCENT: u32 = 50;
-// ...and up by at most this share...
-const CONTINUOUS_STEP_PERCENT: u32 = 25;
-// ...and either way only for at least this share of its rate, so a noisy
-// estimate does not wobble the game's speed.
+// Continuous pacing changes only in response to frames already queued on a
+// client. A small step every two seconds can reach a slow PC promptly without
+// halving the room's speed on one bad report.
+const CONTINUOUS_STEP_MS: u64 = 2_000;
+const CONTINUOUS_STEP_DOWN_PERCENT: u32 = 25;
+const CONTINUOUS_STEP_PERCENT: u32 = 20;
 const CONTINUOUS_CHANGE_MIN_PERCENT: u32 = 5;
-// A report this share under what the clock runs for its player is a new low
-// point (`PaceReport::hold`).
-const CONTINUOUS_RAISE_MIN_PERCENT: u32 = 3;
+// Two consecutive one-second reports. A missing window breaks the measurement.
+const CONTINUOUS_SAMPLE_GAP_MS: u64 = 1_750;
+const CONTINUOUS_RETRY_MS: u64 = 12_000;
+// Back off after a failed probe. Rapid catch-up can release the limit sooner.
+const CONTINUOUS_RETRY_BACKOFF_MS: u64 = 90_000;
+const CONTINUOUS_RETRY_MAX_MS: u64 = 300_000;
+const CONTINUOUS_PROBE_MS: u64 = 8_000;
+const CONTINUOUS_HELD_MS: u64 = 60_000;
+// Drain the backlog over six seconds without cutting more than a fifth of
+// the measured capacity. This margin lasts only while frames are waiting.
+const DRAIN_MS: u64 = 6_000;
+const DRAIN_PERCENT: u32 = 20;
 const PUSH_WINDOW: u64 = 64;
 const PUSH_LEASE_MS: u64 = 3_000;
 const PUSH_STATUS_MS: u64 = 250;
@@ -219,10 +200,7 @@ pub enum CertificatePacing {
     On,
     /// `VO2C` with the host's pacing switch off: the clock keeps its rate.
     Off,
-    /// `VO2C` whose members read any whole rate: the clock slows to what the
-    /// slowest player holds, down to [`CONTINUOUS_FLOOR`], and speeds up half
-    /// the way back at a time, as Spring's speed control does
-    /// (`CGameServer::LagProtection`).
+    /// `VO2C` whose members read any whole rate down to [`CONTINUOUS_FLOOR`].
     Continuous,
 }
 
@@ -1345,33 +1323,57 @@ struct PaceReport {
     // Behind report once its lagging run is `BEHIND_NOTICE_MS` old, across
     // any gap in its reports, until it has kept up for `BEHIND_CLEAR_MS`.
     named_behind: bool,
-    // Continuous pacing's hold on this player: the low point of what its
-    // reports say the clock may run for it (`PaceReport::evidence`), and
-    // when it was last confirmed...
-    low: Option<(u32, u64)>,
-    // ...the most frames it ran in a report since...
-    ran_since: u16,
-    // ...and how long the low point speaks alone before a raise.
-    raise_after_ms: u64,
+    continuous: Option<ContinuousLimit>,
+}
+
+/// Throughput observed with work waiting, separate from the temporary margin
+/// needed to drain it. Only an unsuccessful probe increases the next wait.
+#[derive(Clone, Copy)]
+struct ContinuousLimit {
+    rate: u16,
+    measured_at: u64,
+    retry_ms: u64,
+}
+
+impl ContinuousLimit {
+    fn retry_after_shortfall(self, rate: u16, now_ms: u64) -> u64 {
+        let elapsed = now_ms.saturating_sub(self.measured_at);
+        if rate <= self.rate || elapsed < self.retry_ms {
+            return self.retry_ms;
+        }
+        if elapsed >= self.retry_ms + CONTINUOUS_HELD_MS {
+            CONTINUOUS_RETRY_MS
+        } else if self.retry_ms == CONTINUOUS_RETRY_MS {
+            CONTINUOUS_RETRY_BACKOFF_MS
+        } else {
+            CONTINUOUS_RETRY_MAX_MS
+        }
+    }
 }
 
 impl PaceReport {
     /// Record measured capacity only after a continuous shortfall at the
     /// current clock rate. A missing or expired sample breaks the run.
-    /// `ceiling` is the fastest the clock runs (`Pace::ceiling`).
     fn new(
         previous: Option<Self>,
         sample: crate::link::PaceSegment,
         at_ms: u64,
         rate: u16,
-        ceiling: u16,
+        continuous_ceiling: Option<u16>,
     ) -> Self {
         let tick_micros = (sample.tick_micros != 0).then_some(sample.tick_micros);
         let running_behind = sample.pace == OrderPace::Behind
             && tick_micros.is_some()
             && (1..rate).contains(&sample.frames_per_second);
-        // A run carries on only from a report this recent.
-        let recent = previous.filter(|p| at_ms.saturating_sub(p.at_ms) <= PACE_REPORT_MS);
+        // A missing window breaks the evidence for changing the clock even
+        // if the previous limit still informs the next probe.
+        let fresh = previous.filter(|p| at_ms.saturating_sub(p.at_ms) <= PACE_REPORT_MS);
+        let recent = fresh.filter(|p| {
+            continuous_ceiling.is_none()
+                || (at_ms.saturating_sub(p.at_ms) <= CONTINUOUS_SAMPLE_GAP_MS
+                    && p.frames_per_second != 0
+                    && p.tick_micros.is_some())
+        });
         let behind_since =
             running_behind.then(|| recent.and_then(|p| p.behind_since).unwrap_or(at_ms));
         let lagging_since = (sample.pace != OrderPace::KeepingUp && tick_micros.is_some())
@@ -1395,14 +1397,17 @@ impl PaceReport {
             lagging_since,
             keeping_up_since,
             named_behind,
-            low: previous.and_then(|p| p.low),
-            ran_since: previous.map_or(0, |p| p.ran_since),
-            raise_after_ms: previous.map_or(RAISE_AFTER_MS, |p| p.raise_after_ms),
+            continuous: fresh.and_then(|p| p.continuous),
         };
-        if report.measured_rate(rate).is_some() {
+        if let Some(ceiling) = continuous_ceiling {
+            if let Some(last) =
+                recent.filter(|p| at_ms.saturating_sub(p.at_ms) >= PACE_INTERVAL_MS / 2)
+            {
+                report.measure_limit(last, rate, ceiling);
+            }
+        } else if report.measured_rate(rate).is_some() {
             report.capacity = Some((sample.frames_per_second, at_ms, sample.tick_micros));
         }
-        report.hold(previous, at_ms, ceiling);
         report
     }
 
@@ -1447,86 +1452,104 @@ impl PaceReport {
             .then_some(ran)
     }
 
-    /// What this report says continuous pacing may run the clock at for
-    /// this player: what its tick cost holds, and while frames wait on it
-    /// (it ran all it could) no more than `CONTINUOUS_HOLD_PERCENT` of what
-    /// it ran.
-    fn evidence(&self) -> u32 {
-        let sustainable = self.sustainable_rate();
-        if self.lagging() {
-            sustainable.min(u32::from(self.frames_per_second) * CONTINUOUS_HOLD_PERCENT / 100)
-        } else {
-            sustainable
-        }
-    }
-
-    /// Frames waited on it and it ran some: it ran all it could.
-    fn lagging(&self) -> bool {
-        self.pace != OrderPace::KeepingUp && self.frames_per_second > 0
-    }
-
-    /// Continuous pacing's hold: the clock runs for this player at the low
-    /// point of its evidence, one rule for every kind of it. A run of
-    /// lagging starts a new low point at what it shows and keeps its least
-    /// (a PC whose speed swings drains at its high ones); evidence
-    /// `CONTINUOUS_RAISE_MIN_PERCENT` under what the clock runs for it
-    /// (`Self::clock_estimate`), as a tick cost that jumps, is a new low
-    /// point too. A new low point after a raise failed it and doubles the
-    /// next wait, up to `RAISE_AFTER_MAX_MS`; one after a raise that held
-    /// `RAISE_HELD_MS` starts the wait over.
-    fn hold(&mut self, previous: Option<Self>, at_ms: u64, ceiling: u16) {
-        let evidence = self.evidence();
-        let fresh = previous.filter(|p| at_ms.saturating_sub(p.at_ms) <= PACE_REPORT_MS);
-        let starts_lagging = self.lagging() && fresh.is_none_or(|p| !p.lagging());
-        let Some((low, then)) = self.low else {
-            self.low = Some((evidence, at_ms));
-            return;
-        };
-        let running = previous.map_or(low, |p| p.clock_estimate(at_ms));
-        let new_low = starts_lagging
-            || u64::from(evidence) * 100
-                < u64::from(running) * u64::from(100 - CONTINUOUS_RAISE_MIN_PERCENT);
-        // Only a low point under the fastest the clock runs held it back,
-        // so only after one is there a raise to judge.
-        if new_low {
-            if low < u32::from(ceiling)
-                && let Some(held) = at_ms.saturating_sub(then).checked_sub(self.raise_after_ms)
+    /// Behind means the client had complete frames queued for two seconds
+    /// and ran below the clock. A gap, a stopped client or a burst of late
+    /// frames being drained is not evidence of low simulation capacity.
+    fn measure_limit(&mut self, last: Self, rate: u16, ceiling: u16) {
+        // A PC exactly at the clock rate can leave a standing queue. It
+        // needs a margin too, even though it is no longer losing ground.
+        let standing = self.pace == OrderPace::CatchingUp
+            && self
+                .lagging_since
+                .is_some_and(|since| self.at_ms - since >= SUSTAINED_BEHIND_MS)
+            && (1..=rate).contains(&self.frames_per_second)
+            && (1..=rate).contains(&last.frames_per_second);
+        if standing || (self.behind_since.is_some() && last.behind_since.is_some()) {
+            // Use the better of two windows. If ticks fit the budget and
+            // throughput is within one step of the clock, give a slow draw
+            // another window to catch up before throttling the whole room.
+            let ticks = self.sustainable_rate().max(last.sustainable_rate());
+            let ran = self.frames_per_second.max(last.frames_per_second);
+            let within_step =
+                u32::from(ran) * 100 > u32::from(rate) * (100 - CONTINUOUS_STEP_DOWN_PERCENT);
+            if !standing
+                && ticks >= u32::from(rate)
+                && within_step
+                && self.measured_rate(rate).is_none()
             {
-                self.raise_after_ms = if held >= RAISE_HELD_MS {
-                    RAISE_AFTER_MS
-                } else {
-                    (self.raise_after_ms * 2).min(RAISE_AFTER_MAX_MS)
-                };
+                return;
             }
-            self.low = Some((evidence, at_ms));
-            self.ran_since = 0;
-        } else if self.lagging() {
-            self.low = Some((low.min(evidence), at_ms));
-            self.ran_since = 0;
-        } else {
-            self.ran_since = self.ran_since.max(self.frames_per_second);
+            let measured = ticks.min(u32::from(ran)) as u16;
+            if measured > rate {
+                // The earlier sample still belongs to a faster clock.
+                return;
+            }
+            self.continuous = Some(ContinuousLimit {
+                rate: measured,
+                measured_at: self.at_ms,
+                retry_ms: self.continuous.map_or(CONTINUOUS_RETRY_MS, |old| {
+                    old.retry_after_shortfall(rate, self.at_ms)
+                }),
+            });
+        } else if let Some(limit) = &mut self.continuous
+            && self.tick_micros.is_some()
+            && self.frames_per_second > rate
+            && (self.pace != OrderPace::KeepingUp || last.pace != OrderPace::KeepingUp)
+            && self.frames_per_second >= limit.rate + (limit.rate / 10).max(2)
+        {
+            // The client actually ran faster draining a hitch. Do not keep
+            // the whole room slow until the next speculative raise.
+            if self.frames_per_second >= ceiling {
+                self.continuous = None;
+            } else {
+                limit.rate = self.frames_per_second;
+            }
         }
     }
 
-    /// The rate continuous pacing may run the clock at for this player: its
-    /// low point (`Self::hold`) until it has kept up for its raise wait
-    /// since it was last confirmed, then more: what it has run since (a
-    /// hitch drained at once shows it runs far more), or the low point grown
-    /// by `RAISE_PERCENT` once for each whole wait it has kept up. A report
-    /// whose evidence is under it ends the raise (`Self::hold`).
-    fn clock_estimate(&self, now_ms: u64) -> u32 {
-        let Some((low, at)) = self.low else {
-            return self.sustainable_rate();
-        };
-        let raises = now_ms.saturating_sub(at) / self.raise_after_ms.max(1);
-        if raises == 0 {
-            return low;
+    fn continuous_target(&self, rate: u32, ceiling: u32, backlog: u32) -> u32 {
+        if self.frames_per_second == 0 || self.tick_micros.is_none() {
+            return rate;
         }
-        let grown = (0..raises.min(64)).fold(u64::from(low), |held, _| {
-            held + (held * u64::from(RAISE_PERCENT)).div_ceil(100)
-        });
-        let ran = u64::from(self.ran_since) * u64::from(CONTINUOUS_HOLD_PERCENT) / 100;
-        grown.max(ran).min(u64::from(u32::MAX)) as u32
+        let Some(limit) = self.continuous else {
+            return if self.pace == OrderPace::KeepingUp {
+                ceiling
+            } else {
+                rate
+            };
+        };
+        let capacity = u32::from(limit.rate);
+        let margin = (capacity * CONTINUOUS_CHANGE_MIN_PERCENT).div_ceil(100);
+        let steady = capacity.saturating_sub(margin);
+        if self.pace != OrderPace::KeepingUp {
+            // A previous limit alone cannot justify another cut, e.g.
+            // during recovery from a burst of late packets.
+            if self
+                .lagging_since
+                .is_none_or(|since| since > limit.measured_at)
+            {
+                return rate;
+            }
+            // Running one frame faster than the reduced clock may still
+            // leave minutes of work. Keep enough margin to drain that queue.
+            let drain = (u64::from(backlog) * 1000 / DRAIN_MS) as u32;
+            return (capacity - drain.max(margin).min(capacity * DRAIN_PERCENT / 100)).min(rate);
+        }
+        let stable = self
+            .at_ms
+            .saturating_sub(self.keeping_up_since.unwrap_or(self.at_ms));
+        if stable < limit.retry_ms {
+            return steady.max(rate);
+        }
+        // Probe just above measured capacity. If it holds, recover the rest
+        // progressively. A failed probe learns a longer wait for this seat.
+        let probe = capacity + margin;
+        let wanted = if stable < limit.retry_ms + CONTINUOUS_PROBE_MS {
+            probe
+        } else {
+            ceiling
+        };
+        wanted.min(self.sustainable_rate()).max(rate)
     }
 
     /// The fastest rate this reporter can hold while it keeps
@@ -1985,12 +2008,13 @@ impl OrderingRoom {
     fn report_pace(&mut self, source: u8, report: crate::link::PaceSegment, now_ms: u64) {
         let slot = &mut self.sources[usize::from(source)].pace;
         if slot.is_none_or(|previous| now_ms >= previous.at_ms) {
+            let continuous = self.certificate.pacing == CertificatePacing::Continuous;
             *slot = Some(PaceReport::new(
                 *slot,
                 report,
                 now_ms,
                 self.pace.rate,
-                self.pace.ceiling,
+                continuous.then_some(self.pace.ceiling),
             ));
         }
     }
@@ -2112,24 +2136,8 @@ impl OrderingRoom {
         })
     }
 
-    /// [`Self::adjust_pace`] under continuous pacing: one loop on what each
-    /// player runs and what waits on it, with no rule for any one case.
-    ///
-    /// Each fresh reporter wants the clock at its estimate
-    /// (`PaceReport::clock_estimate`: the low point of what its reports say
-    /// it runs, raised a step after each wait it keeps up, a wait that grows
-    /// each time a raise fails)
-    /// less its backlog (`Backlog`) over `DRAIN_MS`, at most `DRAIN_PERCENT`
-    /// of the estimate. The clock moves towards the
-    /// least of these a step at a time (`CONTINUOUS_STEP_MS`), and only when
-    /// it is `CONTINUOUS_CHANGE_MIN_PERCENT` away: down at most
-    /// `CONTINUOUS_STEP_DOWN_PERCENT`, up all the way and at most
-    /// `CONTINUOUS_STEP_PERCENT`, between `CONTINUOUS_FLOOR` and the game
-    /// speed players set (the certificate's rate until one does). A player
-    /// whose backlog stands is measured again while it lags and pulls the
-    /// target under what it runs, so no margin leaves anyone behind for good;
-    /// one that keeps up is raised a step at a time, each after it held the
-    /// last.
+    /// The least sustainable client sets the target. A late checksum can
+    /// size a drain only for a client reporting a real local backlog.
     fn continuous_change(&mut self, now_ms: u64, start_ms: u64) -> Option<(u16, u8)> {
         let (ceiling, rate) = (u32::from(self.pace.ceiling), u32::from(self.pace.rate));
         let floor = u32::from(CONTINUOUS_FLOOR).min(ceiling);
@@ -2138,7 +2146,6 @@ impl OrderingRoom {
         let mut target = (ceiling, u8::MAX);
         for (source, report) in self.fresh_paces(now_ms) {
             lagging |= report.pace != OrderPace::KeepingUp;
-            let estimate = report.clock_estimate(now_ms);
             let waiting = report
                 .lagging_since
                 .and(
@@ -2146,11 +2153,13 @@ impl OrderingRoom {
                         .backlog
                         .frames(now_ms, turn),
                 )
-                .map_or(0, u64::from);
-            let drain = (waiting * 1000 / DRAIN_MS)
-                .min(u64::from(estimate) * u64::from(DRAIN_PERCENT) / 100)
-                as u32;
-            let wanted = estimate.saturating_sub(drain);
+                .unwrap_or(0);
+            // A lost report cannot make the same sample cut the rate twice.
+            let wanted = if now_ms.saturating_sub(report.at_ms) > CONTINUOUS_SAMPLE_GAP_MS {
+                rate
+            } else {
+                report.continuous_target(rate, ceiling, waiting)
+            };
             if wanted < target.0 {
                 target = (wanted, source);
             }
@@ -2163,9 +2172,7 @@ impl OrderingRoom {
         if wanted + least <= rate || (wanted < rate && wanted == floor) {
             let down = (rate * CONTINUOUS_STEP_DOWN_PERCENT / 100).max(1);
             Some(((rate - down).max(wanted) as u16, source))
-        } else if wanted >= rate + least {
-            // All the way, at most a quarter: Age of Empires' clock "would
-            // slowly settle back" (Bettner and Terrano, 2001).
+        } else if wanted >= rate + least || (wanted == ceiling && wanted > rate) {
             Some(((rate + (wanted - rate).min(most)) as u16, u8::MAX))
         } else {
             None
