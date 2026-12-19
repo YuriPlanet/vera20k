@@ -4658,6 +4658,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-sim-movement-core"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "log",
+ "serde_json",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-sim-storage",
+ "vera20k-sim-tracks",
+ "vera20k-sim-world",
+ "vera20k-util",
+]
+
+[[package]]
 name = "vera20k-sim-order"
 version = "0.1.0"
 dependencies = [
@@ -4727,6 +4746,7 @@ dependencies = [
  "vera20k-sim-base",
  "vera20k-sim-bridge",
  "vera20k-sim-formations",
+ "vera20k-sim-movement-core",
  "vera20k-sim-order",
  "vera20k-sim-pathfinding",
  "vera20k-sim-production",
