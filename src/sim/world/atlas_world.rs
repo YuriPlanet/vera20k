@@ -34,6 +34,10 @@ impl AtlasWorld for Simulation {
         Simulation::interner(self)
     }
 
+    fn current_house(&self) -> Option<InternedId> {
+        Simulation::session(self).current_house()
+    }
+
     fn entities(&self) -> &EntityStore {
         &self.substrate.entities
     }

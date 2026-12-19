@@ -403,6 +403,15 @@ later player's Ready: the others wait until that player leaves, which cancels
 the start, or for up to 3 minutes, then start without it (a match on several
 relays is cancelled instead).
 Deploying the relay change is separate from publishing a new game build.
+On one relay, a multiplayer start needs at least two remaining sources.
+If one of the final two stops sending for 60 seconds or never finishes
+loading within the relay's three-minute limit, the relay cancels the start.
+The single-source mode for watching AI is unaffected.
+Before the clock is scheduled, a player missing ordering status for three
+seconds retries the relay handshake. After a minute spent listening without
+status the game reports a connection failure. Status replies keep the wait
+open for a slow loader. Rejoining and playing keep their existing recovery
+windows.
 A relay keeps a startup closed for 24 hours after it was cancelled before any Ready
 reached that relay, or after the relay cleaned up its match, even once its room is
 gone: a player who arrives later gets the cancelled-start message (0.2.7 and 0.2.8,
@@ -619,26 +628,22 @@ spread over several relays slows the same way; its first relay decides for all.
 Native lockstep instead slows every match to its slowest player (ProcessNetwork
 `0x00647BF4..0x00647E6D`).
 
-A lobby that turns on continuous pacing (certificate flags bit 2, below) lets the
-relay seal at any whole rate instead of Game Speed rows, as lockstep LAN play
-follows its slowest player. The relay estimates what each player can run: what
-its tick cost holds and, while frames wait on it, nine tenths of what it ran. It
-holds the low point of that estimate until the player has kept up for a wait,
-then raises it once: by a fifth, or to nine tenths of the most the player has run
-since, and by a fifth again after each further wait it keeps up. A raise the
-player cannot hold doubles the wait, from 30 seconds up to two minutes; one that
-held a minute starts it over. The clock aims at the smallest estimate
-less that player's backlog over ten seconds (at most four tenths of the
-estimate), so a backlog always drains. The backlog comes from the sampled
-checksums the games already send: the newest frame when a checksum arrives,
-less the checksum's frame, less the least such gap while the player kept up.
-Every five seconds the clock moves towards that aim, and only when it is a
-twentieth or more away: down by at most half, up all the way and at most a
-quarter; never below 10 frames a second or above the game speed players set.
-Messages,
-replays and saves are as above. These rules live in the relay alone: games of
-any version play under a relay with either set, and rolling the relay back
-brings back the earlier rules for matches it starts.
+Continuous pacing (certificate flag bit 2) lets the relay seal at any whole
+rate between 10 Hz and the speed players chose. A player must have complete
+frames waiting locally before the relay reduces the rate. An expensive tick,
+a gap in delivery or a burst of frames the client is already draining is
+insufficient on its own. Two recent reports can establish an overloaded
+simulation or a large shortfall. If ticks fit the budget and the client is
+less than a quarter behind, the relay allows another reporting window for
+the client to catch up.
+
+The clock can drop by up to 25% or rise by up to 20% every two seconds.
+It leaves room to drain queued frames. If a client demonstrates higher
+throughput while catching up, the relay can use that immediately. Otherwise
+the relay first tries a small increase after 12 seconds of keeping up.
+Repeated failures extend the wait to 90 seconds and then five minutes for
+that player. The same rate markers pace every participant. Players' chosen
+speed, simulation rules, saves and replays are unchanged.
 
 Slowing has limits, so the relay also tells everyone who still cannot keep up. A
 player whose game has lagged for 10 seconds (each report catching up or behind)

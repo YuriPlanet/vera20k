@@ -83,6 +83,9 @@ pub struct EntityAtlasCheck {
     fogged_through: u64,
     /// The colours of the last check; `None` before the first.
     house_colors: Option<HouseColorMap>,
+    /// Local player when we last checked `IsVeins` keys. The outer option
+    /// is empty until the first check.
+    local_player: Option<Option<crate::sim::intern::InternedId>>,
 }
 
 impl Default for EntityAtlasCheck {
@@ -93,6 +96,7 @@ impl Default for EntityAtlasCheck {
             anims: Touched::All,
             fogged_through: 0,
             house_colors: None,
+            local_player: None,
         }
     }
 }
@@ -118,7 +122,10 @@ impl EntityAtlasCheck {
         let (Touched::Ids(entities), Touched::Ids(anims)) = (&self.entities, &self.anims) else {
             return true;
         };
-        if self.house_colors.as_ref() != Some(house_colors) {
+        let local_player = sim.current_house();
+        if self.house_colors.as_ref() != Some(house_colors)
+            || self.local_player != Some(local_player)
+        {
             return true;
         }
         let objects: Vec<_> = entities
@@ -157,6 +164,7 @@ impl EntityAtlasCheck {
             &anims,
             records,
             sim.interner(),
+            local_player,
             rules,
             house_colors,
         ) && unit_atlas::atlas_covers_objects(
@@ -184,6 +192,7 @@ impl EntityAtlasCheck {
         if self.house_colors.as_ref() != Some(house_colors) {
             self.house_colors = Some(house_colors.clone());
         }
+        self.local_player = Some(sim.current_house());
     }
 }
 
