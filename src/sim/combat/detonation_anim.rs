@@ -461,10 +461,37 @@ pub(crate) fn bullet_effects(
         return effects;
     }
     if !rules.phobos() {
-        context.admit(placed_effect(selection.name, placement));
-        let mut effects = BulletEffects::new();
-        effects.push(placed_effect(selection.name, placement));
-        return effects;
+        let mut effect = placed_effect(selection.name, placement);
+        let admission = context.admit(placed_effect(selection.name, placement));
+        // Resolve ownership after construction, so only a live MakeInfantry
+        // animation can consume the Random house draw. The firer is both
+        // invoker and killer, and a ground target has no victim house.
+        if rules.ares_form()
+            && let Some(id) = admission.anim
+            && context
+                .interner
+                .anim_type_config(selection.name, rules)
+                .is_some_and(|config| config.make_infantry >= 0)
+        {
+            super::destruction_effects::ares_set_make_inf_owner(
+                context.substrate,
+                context.interner,
+                context.rng,
+                context.houses,
+                id,
+                selection.name,
+                invoker_house,
+                victim_house,
+                invoker_house,
+                rules,
+            );
+            effect.owner_house = context
+                .substrate
+                .anims
+                .get(id)
+                .and_then(|a| a.owner_house());
+        }
+        return smallvec::smallvec![effect];
     }
     // `MapClass::GetCellFloorHeight 0x00578080` runs before the interval
     // queue. `PlayAnimAboveSurface` lifts the animation to the floor;
@@ -2151,6 +2178,70 @@ mod phobos_enhancement_tests {
             before,
             "an Inviso water splash with unset SplashList.Scatter* still scatters"
         );
+    }
+
+    #[test]
+    fn ares_impact_infantry_use_the_selected_house_and_its_remap() {
+        use crate::sim::anim_class::AnimRemap;
+
+        for (ares, art_keys, expected) in [
+            (true, "MakeInfantry=0", Some("Firer")),
+            (
+                true,
+                "MakeInfantry=2\nMakeInfantryOwner=invoker",
+                Some("Firer"),
+            ),
+            (
+                true,
+                "MakeInfantry=0\nMakeInfantryOwner=killer",
+                Some("Firer"),
+            ),
+            (
+                true,
+                "MakeInfantry=1\nMakeInfantryOwner=victim",
+                Some("Target"),
+            ),
+            (true, "MakeInfantryOwner=invoker", None),
+            (false, "MakeInfantry=0", None),
+        ] {
+            let _scope = crate::rules::ares_switch::read_ares_way(ares);
+            let art = IniFile::from_str(&format!("[A]\n{art_keys}\n"));
+            let rules = animated_rules("", "Phobos=no", &art);
+            assert_eq!(rules.ares_form(), ares);
+            let mut world = Simulation::with_seed(7);
+            let firer = world.interner.intern("Firer");
+            let target = world.interner.intern("Target");
+            for (index, house) in [firer, target].into_iter().enumerate() {
+                world
+                    .houses
+                    .register(HouseState::new(house, index as i32, None, false, 0, 10));
+            }
+            let selection = SelectedAnim {
+                name: world.interner.intern("A"),
+                splashed: false,
+            };
+            let wh = world.interner.intern("WH");
+            let effects = bullet_effects(
+                world.playfield_bounds(),
+                world.playfield_size_height(),
+                &mut admission_context(&mut world, &rules),
+                &rules,
+                rules.warhead("WH").unwrap(),
+                wh,
+                selection,
+                false,
+                ProjectileCoord::new(2560, 5120, 0),
+                0,
+                false,
+                Some(firer),
+                (expected == Some("Target")).then_some(target),
+            );
+            let owner = expected.map(|name| world.interner.get(name).unwrap());
+            assert_eq!(effects[0].owner_house, owner, "{art_keys}");
+            let (_, anim) = world.anims().next().expect("impact animation");
+            assert_eq!(anim.owner_house(), owner, "{art_keys}");
+            assert_eq!(anim.remap(), owner.map(AnimRemap::House), "{art_keys}");
+        }
     }
 
     #[test]
