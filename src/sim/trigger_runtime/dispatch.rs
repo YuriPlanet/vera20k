@@ -1283,6 +1283,12 @@ pub fn dev_set_scenario_global(
     Simulation::set_trigger_variable(session, &mut *rng, &mut *triggers, true, index, set);
 }
 
+enum PollDispatch {
+    Skip,
+    Once,
+    All,
+}
+
 impl Simulation {
     /// Sets scenario global or local variable `index` (`set`) as a map
     /// trigger's action does (`Self::set_trigger_variable`), resetting
@@ -1406,21 +1412,24 @@ impl Simulation {
         effects
     }
 
-    /// Whether a Logic Tag's poll could do anything beyond evaluate the same
-    /// stock predicates that are already false now. Non-Ares poll kinds are
-    /// independent of `input.kind` except event 50, which is polled first
-    /// whenever admitted. An enabled Trigger whose only uncompleted events are
-    /// unexpired 13/51 timers returns false without latching or forwarding a
-    /// House; disabled/pending Triggers return before any write.
-    fn poll_tag_needs_dispatch(&self, tag_index: usize) -> bool {
+    /// Of the stock poll kinds, only crate pickup depends on the incoming
+    /// kind, and it is always tried first when admitted. A failed dispatch
+    /// can therefore cover later polls if its writes cannot change them.
+    fn stock_poll_dispatch(&self, tag_index: usize) -> PollDispatch {
         let Some(tag) = self.trigger_runtime.tag(tag_index) else {
-            return false;
+            return PollDispatch::Skip;
         };
         if tag.pending || tag.dispatch_guard {
-            return false;
+            return PollDispatch::Skip;
+        }
+        let tables = self.trigger_runtime.tables();
+        // Repeat-on-all and unknown modes can register successfully without
+        // firing. Each registration can reset a timer and consume randomness.
+        if !matches!(tables.tag_types[tag.type_index].repeat, 0 | 2) {
+            return PollDispatch::All;
         }
         let frame = self.session.binary_frame() as i32;
-        let types = &self.trigger_runtime.tables().trigger_types;
+        let mut dispatch = PollDispatch::Skip;
         for &live_index in &tag.triggers {
             let Some(live) = self.trigger_runtime.trigger(live_index) else {
                 continue;
@@ -1428,42 +1437,39 @@ impl Simulation {
             if !live.enabled || live.pending {
                 continue;
             }
-            let Some(trigger_type) = types.get(live.type_index) else {
-                return true;
+            let Some(trigger_type) = tables.trigger_types.get(live.type_index) else {
+                return PollDispatch::All;
             };
-            if trigger_type.events.is_empty() {
-                return true;
+            // Completion bits wrap. A later event can complete an earlier
+            // failed condition for the next poll. Check every linked trigger.
+            if trigger_type.events.len() > u32::BITS as usize {
+                return PollDispatch::All;
+            }
+            if matches!(dispatch, PollDispatch::Once) {
+                continue;
             }
             let mut all_completed = true;
             for (ordinal, event) in trigger_type.events.iter().enumerate() {
-                // Register forwards Event+54 even for an already completed
-                // event, so keep dispatching when it can write the Trigger.
+                // Even a completed event can forward its retained house.
                 if event.retained_house.is_some() {
-                    return true;
+                    dispatch = PollDispatch::Once;
+                    break;
                 }
-                if live.completed & 1u32.wrapping_shl(ordinal as u32) != 0 {
+                if live.completed & (1u32 << ordinal) != 0 {
                     continue;
                 }
                 all_completed = false;
                 if !matches!(event.condition.kind, 13 | 51) || live.timer.expired(frame) {
-                    return true;
+                    dispatch = PollDispatch::Once;
+                    break;
                 }
             }
             if all_completed {
-                return true;
+                dispatch = PollDispatch::Once;
             }
         }
-        false
+        dispatch
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn record_skipped_poll_dispatch(&mut self, tag: usize, kind: i32) {
-        self.trigger_runtime.dispatch_trace.push((tag, kind));
-    }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    #[inline]
-    fn record_skipped_poll_dispatch(&mut self, _tag: usize, _kind: i32) {}
 
     fn run_trigger_poll(
         &mut self,
@@ -1485,9 +1491,11 @@ impl Simulation {
             .logic_tags
             .get(self.trigger_runtime.logic_cursor as usize)
         {
-            let optimize = !ares && !traced && !self.trigger_runtime.movie.waiting;
-            let skip_tag = optimize && !self.poll_tag_needs_dispatch(tag);
-            let mut called = false;
+            let mut dispatch = if ares || traced || self.trigger_runtime.movie.waiting {
+                PollDispatch::All
+            } else {
+                self.stock_poll_dispatch(tag)
+            };
             for kind in [50, 27, 28, 36, 37, 45, 46, 13, 51, 14] {
                 let admit = match kind {
                     50 => self.trigger_runtime.dirty[3],
@@ -1500,13 +1508,13 @@ impl Simulation {
                 if !admit {
                     continue;
                 }
-                if optimize && (skip_tag || called) {
-                    // Keep the test trace identical to trying every admitted
-                    // kind; the skipped predicates cannot turn true or write.
-                    self.record_skipped_poll_dispatch(tag, kind);
+                if matches!(dispatch, PollDispatch::Skip) {
+                    // The test trace records admitted kinds, including those
+                    // that do not need an actual dispatch.
+                    #[cfg(any(test, feature = "test-support"))]
+                    self.trigger_runtime.dispatch_trace.push((tag, kind));
                     continue;
                 }
-                called = true;
                 #[cfg(any(test, feature = "test-support"))]
                 {
                     self.trigger_runtime.poll_dispatch_calls += 1;
@@ -1524,9 +1532,9 @@ impl Simulation {
                 ) {
                     break;
                 }
-                // Non-Ares stock predicates are identical across the other
-                // admitted poll kinds once the first dispatch did not fire.
-                // Event 50 is polled before them whenever admitted.
+                if matches!(dispatch, PollDispatch::Once) {
+                    dispatch = PollDispatch::Skip;
+                }
             }
             if self.trigger_runtime.movie.waiting {
                 self.trigger_runtime
