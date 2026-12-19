@@ -246,6 +246,7 @@ pub fn prepare_sprite_atlas(
     // that appears later, and the effect keeps the presentation count.
     let mut building_anim_counts: HashMap<String, (u16, u16)> = HashMap::new();
     if let Some(art_reg) = art {
+        let mut registered_slots = HashSet::new();
         for (type_id, house_color) in &new_objects {
             let rules_image: String = rules
                 .and_then(|r| r.object(type_id))
@@ -279,23 +280,41 @@ pub fn prepare_sprite_atlas(
                 } else {
                     0
                 };
-                for (anim_type, loop_end) in anims {
-                    let loop_end = loop_end.max(facing_frames);
-                    register_building_anim(
-                        &mut needed,
-                        &mut building_anim_counts,
-                        &mut shp_files,
-                        asset_manager,
-                        art_reg,
-                        rules,
-                        anim_type,
-                        loop_end,
-                        *house_color,
-                        theater_ext,
-                        theater_name,
-                        phobos,
-                        picture_routes.as_mut(),
-                    );
+                for root in anims {
+                    // Next changes the animation in place. Each successor
+                    // keeps the slot and chooses its own palette. Visit each
+                    // type once per owner colour, including in cyclic chains.
+                    let mut current = Some(root);
+                    while let Some((anim_type, loop_end)) = current {
+                        if !registered_slots
+                            .insert((anim_type.to_ascii_uppercase_smolstr(), *house_color))
+                        {
+                            break;
+                        }
+                        register_building_anim(
+                            &mut needed,
+                            &mut building_anim_counts,
+                            &mut shp_files,
+                            asset_manager,
+                            art_reg,
+                            rules,
+                            anim_type,
+                            loop_end.max(facing_frames),
+                            *house_color,
+                            house_colors,
+                            theater_ext,
+                            theater_name,
+                            phobos,
+                            picture_routes.as_mut(),
+                        );
+                        current = art_reg
+                            .anim_runtime_config(anim_type)
+                            .and_then(|config| config.next.as_deref())
+                            .and_then(|next| {
+                                let config = art_reg.anim_runtime_config(next)?;
+                                Some((next, u16::try_from(config.loop_end).unwrap_or_default()))
+                            });
+                    }
                 }
             }
             // BibShape: ground-level pad SHP (e.g., refinery dock GAREFNBB).
