@@ -312,6 +312,60 @@ fn luma(rgb: [u8; 3]) -> i32 {
 }
 
 #[test]
+#[ignore = "requires a GPU; checks the classic contribution at actual diamond edges"]
+fn smooth_lighting_keeps_three_percent_of_the_cell_centre() {
+    let gpu = Gpu::new();
+    let mut batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+    let mut lightmap = SmoothLightmap::new(&gpu.device, &gpu.queue);
+    let centre = 20 * LEPTONS_PER_CELL_I32 + LEPTONS_PER_CELL_I32 / 2;
+    let (x, y) = absolute_leptons_to_screen(centre, centre, 0);
+    let size = [96, 64];
+    let cam = [x - 48.0, y - 32.0];
+    // A tiny light leaves the outer part of its diamond entirely outside
+    // even the bilinear footprint. Only the cell-centre term can reach it.
+    for (revision, intensity, tint, base, inside) in [
+        (1, 1000, [0; 3], 0, [6; 3]),
+        (2, -1000, [0; 3], 1000, [194; 3]),
+        (3, 0, [-1000, 0, 1000], 1000, [194, 200, 206]),
+    ] {
+        let lamp = PointLight {
+            center_x: centre,
+            center_y: centre,
+            radius_leptons: LEPTONS_PER_CELL_I32 / 4,
+            intensity,
+            tint,
+            active: true,
+            detail: true,
+        };
+        let image = render_smooth_quad(
+            &gpu,
+            &mut batch,
+            &mut lightmap,
+            revision,
+            size,
+            cam,
+            1.0,
+            &[lamp],
+            [1.0; 3],
+            base,
+            [200, 200, 200, 255],
+        );
+        let outside = if base == 0 { [0; 3] } else { [200; 3] };
+        // A channel value of 200 changes by six levels at 3%. Check all four
+        // sloping edges and both axes, including the first pixel beyond.
+        for (dx, dy) in [(28, 0), (18, 5), (0, 14)] {
+            for px in [48 + dx, 47 - dx] {
+                for py in [32 + dy, 31 - dy] {
+                    assert_eq!(pixel_rgb(&image, size[0], px, py), inside);
+                    let next = if py >= 32 { py + 1 } else { py - 1 };
+                    assert_eq!(pixel_rgb(&image, size[0], px, next), outside);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires a GPU; executes production WGSL smooth lightmap shaders across all four light types"]
 fn all_four_point_light_types_produce_smooth_band_free_pools() {
     let gpu = Gpu::new();

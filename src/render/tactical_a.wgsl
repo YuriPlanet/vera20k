@@ -98,14 +98,26 @@ fn world_ground_to_leptons(wx: f32, ground_row_y: f32) -> vec2f {
     return vec2f((2.0 * wy0 + wx) * scale, (2.0 * wy0 - wx) * scale);
 }
 
+// Retain a faint trace of the original terrain diamonds. Both samples use
+// the same signed light field, before ambient, fog and colour conversion.
+const CLASSIC_LIGHT_SHARE: f32 = 0.03;
+
 fn sample_smooth_lightmap(leptons: vec2f) -> vec4f {
     let texel = leptons * smooth_light_params.texels_per_lepton;
     let dims = vec2f(textureDimensions(smooth_lightmap));
     if any(texel < vec2f(-0.5)) || any(texel > dims) {
         return vec4f(0.0);
     }
-    let uv = (clamp(texel, vec2f(0.0), dims - vec2f(1.0)) + vec2f(0.5)) * smooth_light_params.inv_size;
-    return textureSampleLevel(smooth_lightmap, smooth_lightmap_sampler, uv, 0.0);
+    let pixel = clamp(texel, vec2f(0.0), dims - vec2f(1.0));
+    // Snap in map coordinates so the cell centre follows the same terrain
+    // height, camera and zoom as the per-pixel sample.
+    let cell_size = 256.0 * smooth_light_params.texels_per_lepton;
+    let centre = (floor(pixel / cell_size) + vec2f(0.5)) * cell_size;
+    let uv = (pixel + vec2f(0.5)) * smooth_light_params.inv_size;
+    let centre_uv = (centre + vec2f(0.5)) * smooth_light_params.inv_size;
+    let continuous = textureSampleLevel(smooth_lightmap, smooth_lightmap_sampler, uv, 0.0);
+    let classic = textureSampleLevel(smooth_lightmap, smooth_lightmap_sampler, centre_uv, 0.0);
+    return mix(continuous, classic, CLASSIC_LIGHT_SHARE);
 }
 
 // Continuous encoded-sRGB lighting evaluation driven by the sub-cell lepton
