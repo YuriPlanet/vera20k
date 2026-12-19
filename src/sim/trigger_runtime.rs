@@ -624,6 +624,9 @@ pub struct TriggerRuntime {
     dispatch_trace: Vec<(usize, i32)>,
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
+    poll_dispatch_calls: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
     freed_trace: Vec<&'static str>,
     /// Native stock comparison abandons its real first-poll stack at the same
     /// first gameplay action boundary; no action receives a success substitute.
@@ -1068,6 +1071,14 @@ impl TriggerRuntime {
     #[cfg(any(test, feature = "test-support"))]
     pub fn dispatch_trace_mut_for_test(&mut self) -> &mut Vec<(usize, i32)> {
         &mut self.dispatch_trace
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn poll_dispatch_calls_for_test(&self) -> usize {
+        self.poll_dispatch_calls
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clear_poll_dispatch_calls_for_test(&mut self) {
+        self.poll_dispatch_calls = 0;
     }
 
     /// The TeamType ids the trigger definitions name, in registry order.
