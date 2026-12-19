@@ -62,7 +62,8 @@ colour-scheme RGB profile while the default keeps the neutral profile. Both use
 the 53-row convert and the cell's brightness.
 
 The native cell-drawer check (`UseCellLightConvert`, `0x004231FB`) runs before
-AltPalette (`0x004232E2`). An animation that uses the cell drawer keeps that
+AltPalette (`0x004232E2`), and `IsVeins` (`0x423122`) runs before both. An
+animation that uses the cell drawer keeps that
 palette and never selects or reports an AltPalette scheme; its atlas key stays
 in the `AnimCell` context with house colour 0. A building-slot animation
 has no `AnimClass::Owner`: its constructor (`0x421EA0`, called from
@@ -96,11 +97,34 @@ it never clears `+0xD4`. An omitted or `no` `TheaterPalette=` therefore leaves
 a stock building slot on its building scheme palette (`AnimScheme` with the
 building house colour) instead of `ANIM.PAL`; an explicit `TheaterPalette=yes`
 switches it to the cell's LightConvert palette (`AnimCell` with house colour
-0) and cell light (`0x423201`). `IsVeins=yes` is tested before the flag
-(`0x423122`); VERA's existing `IsVeins` arm keeps `ShouldUseCellDrawer=` and
-remains a documented dormant residual that `TheaterPalette` never overrides.
-Atlas pre-registration and both free-anim and building-slot draws share the
-same effective drawer choice, covering `ShouldUseCellDrawer=no` with
-`TheaterPalette=yes` and the reverse. The ART key is only read while Phobos is
+0) and cell light (`0x423201`).
+
+`IsVeins=yes` is tested before that flag (`0x423122`, `AnimTypeClass+0x355`).
+Its arm reads `HouseClass::Player` (`0xA83D4C`) and that house's
+`ColorSchemeIndex` (`+0x16054`) to select `ColorScheme::Array[index]`'s
+`LightConvert` (`0xB054D4`, `+0x30C`), the local player's full scheme, and
+jumps past `UseCellLightConvert`, `+0xD4` and `AltPalette`. Phobos does not
+change this arm, so `TheaterPalette=`, `ShouldUseCellDrawer=` and
+`AltPalette=` cannot override it. Unless `UseNormalLight=yes`, the intensity
+is the draw cell's common scalar (`0x423170`, `Cell+0x10C`); with
+`UseNormalLight=yes` it is 1000. A building-slot `IsVeins=yes` animation
+therefore draws `AnimScheme` with the local player's house colour, whichever
+house owns the building; atlas preparation registers that key for every house
+colour the map holds (and scheme 0 for a viewer without a colour).
+
+`Tiled=yes` is tested after all palette arms (`0x423636`,
+`AnimTypeClass+0x35B`). Each tile's blit reloads the literal `ANIM.PAL`
+Convert (`[0x87F6C0]`) at `0x4236F0` (Phobos hook swaps in `CustomPalette=`
+there), so `TheaterPalette=`, `IsVeins=` and `AltPalette=` do not change a
+Tiled animation's baked palette: its atlas key is `AnimPalette` with house
+colour 0. The palette arm's intensity (`[esp+0x38]`) still reaches the Tiled
+blit as `TintColor`, so a Tiled `TheaterPalette=yes` or `IsVeins=yes`
+animation keeps that arm's brightness (common scalar unless
+`UseNormalLight=yes`).
+
+Atlas pre-registration and the building-slot draw share the same palette-key
+and lighting choices for every arm. The ART key is only read while Phobos is
 on; an ART-only `TheaterPalette` key turns the Phobos switch on, while an
-explicit `[General] Phobos=no` keeps it dormant.
+explicit `[General] Phobos=no` keeps it dormant. Free (non-building-slot)
+`IsVeins=yes` animations still use the earlier palette path; this remains a
+dormant residual because no retail animation sets the key.

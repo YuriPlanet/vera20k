@@ -2732,7 +2732,7 @@ fn emit_building_anims(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     building_type: &str,
     house_color: HouseColorIndex,
-    _house_colors: Option<&crate::map::houses::HouseColorMap>,
+    house_colors: Option<&crate::map::houses::HouseColorMap>,
     tint: [f32; 3],
     attached_palette: crate::render::palette_light::PaletteLight,
     light_grid: &crate::map::lighting::CellLightGrid,
@@ -2793,18 +2793,27 @@ fn emit_building_anims(
         // Only an explicit Phobos `TheaterPalette=yes` moves the slot onto
         // DrawIt's cell-palette arm (`0x4231FB`); an omitted or `no` key
         // leaves the slot's `ShouldUseCellDrawer=` scheme convert (`0x451A8A`
-        // -> `+0xD4`) in place, and IsVeins keeps native priority. The shared
-        // context also matches the atlas pre-registration for Tiled and
-        // AltPalette slots.
+        // -> `+0xD4`) in place. `IsVeins=yes` is tested before that flag
+        // (`0x423122`) and takes the local player's scheme, and Tiled's Convert
+        // is always `ANIM.PAL` (`0x4236F0`). The shared context also matches
+        // the atlas pre-registration for every arm.
         let cell_palette =
             crate::render::sprite_atlas::building_anim_cell_drawer(Some(runtime_config), phobos);
         let scheme_drawer =
             crate::render::sprite_atlas::building_anim_scheme_drawer(Some(runtime_config));
+        // `0x423130` reads `HouseClass::Player` (`0xA83D4C`), the local player
+        // house, not the building's owner.
+        let player_house_color = local_owner_id
+            .zip(house_colors)
+            .and_then(|(id, colors)| colors.get(sim.interner().resolve(id)).copied())
+            .filter(|&color| color != crate::rules::house_colors::NO_REMAP)
+            .unwrap_or(HouseColorIndex(0));
         let (context, key_house_color) = crate::render::sprite_atlas::building_anim_palette_key(
             Some(runtime_config),
             phobos,
             rules,
             house_color,
+            player_house_color,
         );
         // DrawIt's translucency selection (`0x00423061`): a building being
         // erased draws its slot anims at 50%, or 75% for `DoubleThick=`, and
@@ -2878,8 +2887,20 @@ fn emit_building_anims(
         // only when ShouldUseCellDrawer, at the light UpdateAnimation keeps
         // armed (`lighting::building_anim_light`). An explicit Phobos
         // `TheaterPalette=yes` instead selects the cell's LightConvert and
-        // shade (`0x423201`), which UseNormalLight also skips.
-        let (anim_tint, palette_light) = if cell_palette {
+        // shade (`0x423201`), which UseNormalLight also skips. `IsVeins=yes`
+        // comes first (`0x423122`): the local player's scheme convert with the
+        // cell's common shade, skipped for `UseNormalLight` (`0x42314F`).
+        // Tiled does not change the palette arm's intensity (`[esp+0x38]`).
+        let (anim_tint, palette_light) = if runtime_config.is_veins {
+            (
+                tint,
+                crate::app::presentation::lighting::anim_veins_light(
+                    light_grid,
+                    cell,
+                    runtime_config,
+                ),
+            )
+        } else if cell_palette {
             (
                 tint,
                 crate::app::presentation::lighting::anim_palette_light(

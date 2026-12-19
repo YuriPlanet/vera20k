@@ -443,6 +443,27 @@ pub(crate) fn building_palette_light_with_smooth(
     }
 }
 
+/// `AnimClass::DrawIt`'s IsVeins arm (`0x423122..0x42317E`): before the
+/// `UseCellLightConvert` byte, an `IsVeins=yes` animation selects
+/// `ColorScheme::Array[HouseClass::Player->ColorSchemeIndex]`'s
+/// `LightConvert` (`0xA83D4C -> House+0x16054 -> 0xB054D4[] + 0x30C`), the
+/// local player's 53-row scheme, and jumps past `+0xD4` and AltPalette.
+/// `UseNormalLight=yes` (`AnimTypeClass+0x35D`, `0x42314F`) skips the cell
+/// shade; otherwise the shade is the draw cell's common scalar (`0x423170`,
+/// the same `Cell+0x10C` that the cell drawer reads).
+pub(crate) fn anim_veins_light(
+    grid: &CellLightGrid,
+    cell: (u16, u16),
+    config: &crate::rules::art_data::AnimTypeRuntimeConfig,
+) -> crate::render::palette_light::PaletteLight {
+    let brightness = if config.use_normal_light {
+        1000
+    } else {
+        grid.cell_light_at(cell).map_or(1000, |l| l.common_scalar)
+    };
+    crate::render::palette_light::PaletteLight::color_scheme(grid.color_scheme_rgb(), brightness)
+}
+
 /// AnimClass DrawIt 00423280..00423354: an instance Convert at `+0xD4` draws
 /// and returns before the `AltPalette` override, so that flag cannot narrow the
 /// draw to one row; an explicit cell drawer selects cell common; otherwise the
@@ -454,10 +475,11 @@ pub(crate) fn building_palette_light_with_smooth(
 /// `AltPalette.ApplyLighting` selects the `+1` (N53) parity, which after that
 /// hook is the same 53-row Convert (VERA maps the lit flag to the grid RGB
 /// profile, neutral otherwise, both 53 rows).
-/// RESIDUAL (dormant): the IsVeins arm that precedes these (00423122..0042317E:
-/// the player's scheme at cell common) is not ported; no retail anim sets it.
-/// Phobos `TheaterPalette` stays on the existing IsVeins arm's priority by not
-/// overriding it in callers.
+/// RESIDUAL (dormant): the IsVeins arm (`0x423122..0x42317E`) is not modeled
+/// here, so free-anim callers do not select a player scheme (no retail anim
+/// sets it). Building-slot anims model that arm in
+/// `building_anim_palette_key` and [`anim_veins_light`], which precede the
+/// cell drawer.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn anim_palette_light(
     grid: &CellLightGrid,

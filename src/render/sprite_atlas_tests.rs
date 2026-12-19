@@ -594,6 +594,7 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
         let mut needed = HashSet::new();
         let mut counts = HashMap::new();
         let mut files = HashMap::new();
+        let house_colors = HouseColorMap::new();
         for color in [HouseColorIndex(1), HouseColorIndex(2)] {
             register_building_anim(
                 &mut needed,
@@ -605,6 +606,7 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
                 "YATEST",
                 2,
                 color,
+                &house_colors,
                 "tem",
                 "TEMPERATE",
                 false,
@@ -642,10 +644,14 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
     // Native palette order for a building slot (AnimClass::DrawIt):
     // IsVeins (0x423122) -> UseCellLightConvert (0x4231FB) -> AnimClass+0xD4
     // (0x4232A3, set by PlayAnim 0x451A76 when ShouldUseCellDrawer=) ->
-    // AltPalette (0x4232E2) -> ANIM.PAL. Phobos only writes UseCellLightConvert
-    // from TheaterPalette (0x4226F6, default false), so an omitted or `no`
-    // TheaterPalette= leaves a stock slot on its ShouldUseCellDrawer= scheme
-    // palette instead of falling to ANIM.PAL.
+    // AltPalette (0x4232E2) -> ANIM.PAL, while Tiled (0x423636) loads
+    // ANIM.PAL at 0x4236F0 after all of them. Phobos only writes
+    // UseCellLightConvert from TheaterPalette (0x4226F6, default false), so an
+    // omitted or `no` TheaterPalette= leaves a stock slot on its
+    // ShouldUseCellDrawer= scheme palette instead of falling to ANIM.PAL.
+    // IsVeins selects the local player's scheme (HouseClass::Player 0xA83D4C),
+    // represented here by player colour 1 against the building's colour 2.
+    let house_colors = HouseColorMap::from([("Player".to_owned(), HouseColorIndex(1))]);
     for (keys, phobos, expected_context, expected_house) in [
         (
             "ShouldUseCellDrawer=no\nTheaterPalette=yes\n",
@@ -693,13 +699,49 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
             "ShouldUseCellDrawer=yes\nIsVeins=yes\nTheaterPalette=no\n",
             true,
             ShpPaletteContext::AnimScheme,
-            HouseColorIndex(2),
+            HouseColorIndex(1),
         ),
         (
             "IsVeins=yes\nTheaterPalette=yes\n",
             true,
             ShpPaletteContext::AnimScheme,
-            HouseColorIndex(2),
+            HouseColorIndex(1),
+        ),
+        (
+            "IsVeins=yes\nTheaterPalette=yes\n",
+            false,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(1),
+        ),
+        (
+            "IsVeins=yes\n",
+            true,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(1),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nAltPalette=yes\nIsVeins=yes\nTheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(1),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nTiled=yes\nTheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimPalette,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nTiled=yes\nTheaterPalette=yes\nIsVeins=yes\n",
+            true,
+            ShpPaletteContext::AnimPalette,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nTiled=yes\nAltPalette=yes\nIsVeins=yes\n",
+            false,
+            ShpPaletteContext::AnimPalette,
+            HouseColorIndex(0),
         ),
         (
             "ShouldUseCellDrawer=no\nTiled=yes\n",
@@ -745,6 +787,7 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
             "YATEST",
             2,
             house_color,
+            &house_colors,
             "tem",
             "TEMPERATE",
             phobos,
@@ -763,7 +806,74 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
                 .all(|key| key.palette_context == expected_context),
             "building anim keys must use the single effective palette context: {keys}"
         );
+        if keys.contains("IsVeins=yes") {
+            assert!(
+                !needed.iter().any(|key| key.house_color == house_color),
+                "IsVeins=yes must not key the building owner colour: {keys}"
+            );
+        }
     }
+}
+
+#[test]
+fn is_veins_building_slot_registers_every_house_color_for_player_scheme() {
+    let directory = StoredFrameTestDirectory::new();
+    std::fs::write(directory.0.join("YVEIN.SHP"), raw_shp(&[([2, 2], 1); 4]))
+        .expect("write four physical animation frames");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let art = ArtRegistry::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[YVEIN]\nShadow=yes\nLoopEnd=2\nIsVeins=yes\nShouldUseCellDrawer=yes\n",
+    ));
+    let house_colors = HouseColorMap::from([
+        ("Player".to_owned(), HouseColorIndex(1)),
+        ("Ally".to_owned(), HouseColorIndex(3)),
+        ("Neutral".to_owned(), crate::rules::house_colors::NO_REMAP),
+    ]);
+    let building_house = HouseColorIndex(2);
+    let mut needed = HashSet::new();
+    let mut counts = HashMap::new();
+    let mut files = HashMap::new();
+    register_building_anim(
+        &mut needed,
+        &mut counts,
+        &mut files,
+        &assets,
+        &art,
+        None,
+        "YVEIN",
+        2,
+        building_house,
+        &house_colors,
+        "tem",
+        "TEMPERATE",
+        false,
+        None,
+    );
+    for player_color in [HouseColorIndex(0), HouseColorIndex(1), HouseColorIndex(3)] {
+        assert!(
+            needed.contains(&ShpSpriteKey {
+                palette_context: ShpPaletteContext::AnimScheme,
+                type_id: "YVEIN".into(),
+                facing: 0,
+                frame: 0,
+                house_color: player_color,
+            }),
+            "IsVeins=yes must pre-register the player's scheme {player_color:?}"
+        );
+    }
+    assert!(
+        needed
+            .iter()
+            .all(|key| key.palette_context == ShpPaletteContext::AnimScheme
+                && key.house_color != building_house
+                && key.house_color != crate::rules::house_colors::NO_REMAP),
+        "IsVeins=yes uses only AnimScheme player colours, never the building or NO_REMAP: {needed:?}"
+    );
+    assert_eq!(
+        needed.len(),
+        3 * 4,
+        "three schemes across four resident frames"
+    );
 }
 
 /// A Phobos `AltPalette=yes` building slot has no `AnimClass::Owner` house
@@ -791,13 +901,20 @@ fn phobos_building_slot_alt_palette_registers_default_scheme_for_runtime_key() {
     let house_color = HouseColorIndex(2);
     let config = art.anim_runtime_config("YATEST").expect("art config");
     assert_eq!(
-        building_anim_palette_key(Some(config), true, Some(&rules), house_color),
+        building_anim_palette_key(
+            Some(config),
+            true,
+            Some(&rules),
+            house_color,
+            HouseColorIndex(0)
+        ),
         (ShpPaletteContext::AnimScheme, HouseColorIndex(1)),
         "AltPalette slot key uses AnimRemapDefaultColorScheme, not the building house"
     );
     let mut needed = HashSet::new();
     let mut counts = HashMap::new();
     let mut files = HashMap::new();
+    let house_colors = HouseColorMap::new();
     register_building_anim(
         &mut needed,
         &mut counts,
@@ -808,6 +925,7 @@ fn phobos_building_slot_alt_palette_registers_default_scheme_for_runtime_key() {
         "YATEST",
         2,
         house_color,
+        &house_colors,
         "tem",
         "TEMPERATE",
         true,
@@ -893,7 +1011,13 @@ fn prepare_sprite_atlas_registers_building_slot_alt_palette_default_scheme() {
         "Gold is colour entry 0"
     );
     assert_eq!(
-        building_anim_palette_key(Some(gun_config), true, Some(&rules), HouseColorIndex(2)),
+        building_anim_palette_key(
+            Some(gun_config),
+            true,
+            Some(&rules),
+            HouseColorIndex(2),
+            HouseColorIndex(0)
+        ),
         (ShpPaletteContext::AnimScheme, HouseColorIndex(0)),
         "shared key helper selects the default scheme"
     );

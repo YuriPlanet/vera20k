@@ -291,6 +291,7 @@ pub fn prepare_sprite_atlas(
                         anim_type,
                         loop_end,
                         *house_color,
+                        house_colors,
                         theater_ext,
                         theater_name,
                         phobos,

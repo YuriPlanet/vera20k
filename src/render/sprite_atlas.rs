@@ -273,7 +273,10 @@ fn building_anim_frame_count(raw_count: u16, loop_end: u16) -> u16 {
 /// Register every frame of one building animation (ActiveAnim, IdleAnim and
 /// their damaged or garrisoned variants) for one house colour. `scanned`
 /// holds the counts this build has read, so each animation's SHP header is
-/// read once per build.
+/// read once per build. An `IsVeins=yes` type takes the local player's scheme
+/// instead of the building's, which preparation cannot know, so its
+/// `AnimScheme` frames are registered for every colour `house_colors` holds
+/// (and scheme 0 for the no-player fallback); the draw selects one of them.
 fn register_building_anim(
     needed: &mut HashSet<ShpSpriteKey>,
     scanned: &mut HashMap<String, (u16, u16)>,
@@ -284,6 +287,7 @@ fn register_building_anim(
     anim_type: &str,
     loop_end: u16,
     house_color: HouseColorIndex,
+    house_colors: &crate::map::houses::HouseColorMap,
     theater_ext: &str,
     theater_name: &str,
     phobos: bool,
@@ -323,15 +327,39 @@ fn register_building_anim(
     } else {
         count
     };
-    let (palette_context, key_house_color) =
-        building_anim_palette_key(config, phobos, rules, house_color);
-    insert_building_anim_frame_keys(
-        needed,
-        anim_type,
-        resident_count,
-        key_house_color,
-        palette_context,
-    );
+    if config.is_some_and(|config| config.is_veins && !config.tiled) {
+        // `AnimClass::DrawIt`'s IsVeins arm (`0x423122`..`0x42317E`) selects
+        // `ColorScheme::Array[HouseClass::Player->ColorSchemeIndex]`
+        // (`0xA83D4C -> +0x16054 -> 0xB054D4[] + 0x30C`), the local player's
+        // scheme rather than the building's.
+        let mut colors = vec![HouseColorIndex(0)];
+        for &color in house_colors.values() {
+            if color != crate::rules::house_colors::NO_REMAP && !colors.contains(&color) {
+                colors.push(color);
+            }
+        }
+        for player_color in colors {
+            let (palette_context, key_house_color) =
+                building_anim_palette_key(config, phobos, rules, house_color, player_color);
+            insert_building_anim_frame_keys(
+                needed,
+                anim_type,
+                resident_count,
+                key_house_color,
+                palette_context,
+            );
+        }
+    } else {
+        let (palette_context, key_house_color) =
+            building_anim_palette_key(config, phobos, rules, house_color, HouseColorIndex(0));
+        insert_building_anim_frame_keys(
+            needed,
+            anim_type,
+            resident_count,
+            key_house_color,
+            palette_context,
+        );
+    }
 }
 
 fn insert_building_anim_frame_keys(
@@ -518,9 +546,10 @@ pub fn anim_cell_drawer(
 /// `UseCellLightConvert = TheaterPalette.Get(false)` in its constructor hook
 /// (`0x4226F6` inside `0x421EA0`) and refreshes it at `0x424807`: an omitted
 /// or `no` `TheaterPalette=` leaves the byte clear, and only an explicit
-/// `TheaterPalette=yes` turns the cell palette on. `IsVeins=yes` is checked
-/// before the byte (`0x423122`) and keeps its existing `ShouldUseCellDrawer`
-/// arm.
+/// `TheaterPalette=yes` turns the cell palette on. `IsVeins=yes` is tested
+/// before the flag (`0x423122`) and takes its own player-scheme arm in
+/// [`building_anim_palette_key`] and `emit_building_anims`, so this returns
+/// false for it.
 ///
 /// This is not the slot's `ShouldUseCellDrawer=` choice: `PlayAnim` stores
 /// that arm's building palette in `AnimClass+0xD4` (`0x451A8A`), and the
@@ -558,6 +587,20 @@ pub fn building_anim_scheme_drawer(config: Option<&art_data::AnimTypeRuntimeConf
 /// select different keys:
 ///
 /// - `Tiled=yes`: [`ShpPaletteContext::AnimPalette`] with house colour 0.
+///   DrawIt's Tiled arm (`0x423636`) is after the palette selection and loads
+///   the literal `ANIM.PAL` Convert (`[0x87F6C0]`) at `0x4236F0` for every
+///   tile, overriding whatever Convert `0x423122`..`0x423358` selected; Phobos
+///   hook `0x4236F0` only swaps in the loaded `CustomPalette=`. Neither
+///   `TheaterPalette=`, `IsVeins=` nor `AltPalette=` changes a Tiled slot's
+///   baked palette. The palette-selection arm's intensity (`[esp+0x38]`) is
+///   still passed to the Tiled blit and is chosen in `emit_building_anims`.
+/// - `IsVeins=yes`: [`ShpPaletteContext::AnimScheme`] with the local player's
+///   house colour. `DrawIt` tests `AnimTypeClass+0x355` first (`0x423122`)
+///   and takes `ColorScheme::Array[HouseClass::Player->ColorSchemeIndex]`'s
+///   `LightConvert` (`0xA83D4C -> House+0x16054 -> 0xB054D4[] + 0x30C`),
+///   jumping past `UseCellLightConvert`, `+0xD4` and `AltPalette`. Phobos does
+///   not change this arm, so `TheaterPalette=`, `ShouldUseCellDrawer=` and
+///   `AltPalette=` cannot override it.
 /// - Cell palette (`UseCellLightConvert`, explicit Phobos `TheaterPalette=yes`):
 ///   [`ShpPaletteContext::AnimCell`] with house colour 0. `DrawIt` reads the
 ///   cell's LightConvert at `0x423201`, ahead of `+0xD4` and AltPalette.
@@ -576,9 +619,13 @@ pub fn building_anim_palette_key(
     phobos: bool,
     rules: Option<&RuleSet>,
     building_house_color: HouseColorIndex,
+    player_house_color: HouseColorIndex,
 ) -> (ShpPaletteContext, HouseColorIndex) {
     if config.is_some_and(|config| config.tiled) {
         return (ShpPaletteContext::AnimPalette, HouseColorIndex(0));
+    }
+    if config.is_some_and(|config| config.is_veins) {
+        return (ShpPaletteContext::AnimScheme, player_house_color);
     }
     if building_anim_cell_drawer(config, phobos) {
         return (ShpPaletteContext::AnimCell, HouseColorIndex(0));

@@ -686,7 +686,8 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         };
         // Phobos `TheaterPalette=` overrides the runtime cell-drawer choice
         // (terrain tile anims default true, other anims false), except that
-        // IsVeins keeps native precedence and stays on its existing arm.
+        // IsVeins keeps native precedence and, for free anims, stays on its
+        // existing arm (the building-slot IsVeins arm is in `shp.rs`).
         let cell_drawer =
             crate::render::sprite_atlas::anim_cell_drawer(config, anim.use_cell_drawer(), phobos);
         // Native `UseCellLightConvert` (`0x4231FB`) precedes AltPalette
