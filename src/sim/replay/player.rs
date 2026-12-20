@@ -132,6 +132,9 @@ pub struct ReplayStartup {
     phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     #[serde(default)]
     native_id_prefix: Option<u32>,
+    /// Opening unit IDs depend on when each house received its support units.
+    #[serde(default)]
+    per_house_starting_armies: bool,
     /// Raw computer slots that used either VERA commander at frame zero.
     /// A replay from before the commander has none and uses the old team AI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -212,8 +215,14 @@ impl ReplayStartup {
         &self,
         map_file: &str,
     ) -> Result<crate::sim::scenario_bootstrap::MatchLaunchDescriptor> {
-        self.blueprint
-            .launch_descriptor(map_file, &self.vera_commander_slots)
+        let launch = self
+            .blueprint
+            .launch_descriptor(map_file, &self.vera_commander_slots)?;
+        Ok(if self.per_house_starting_armies {
+            launch
+        } else {
+            launch.with_legacy_base_order_for_replay()
+        })
     }
 
     pub fn map_name(&self) -> &str {
@@ -279,6 +288,7 @@ impl ReplayStartup {
         let blueprint = MatchStartBlueprint::capture(launch, sim.session(), options)?;
         Ok(Self {
             version: REPLAY_STARTUP_VERSION,
+            per_house_starting_armies: true,
             room_inis: None,
             phobos_setting,
             vera_commander_slots: match launch {
