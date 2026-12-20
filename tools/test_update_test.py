@@ -103,6 +103,25 @@ class UpdateTestRunTests(unittest.TestCase):
                 self.assertIn("No restart trace", output.getvalue()[len(text):])
                 self.assertNotIn("open status", output.getvalue()[len(text):])
 
+    def test_mac_report_samples_live_process_before_system_log_and_survives_sample_timeout(self):
+        with tempfile.TemporaryDirectory() as base:
+            work = Path(base)
+            game = update_test.Game(update_test.MAC_APP / "Contents/MacOS/VERA20K", work, [], [])
+            game.started_ns = 1
+            listing = f"PID PPID PGID STAT ELAPSED COMMAND\n12 1 12 S 00:05 {game.program}\n"
+            for timeout in ("sample", "/usr/bin/log"):
+                def run(command, **kwargs):
+                    if command[0] == timeout:
+                        raise subprocess.TimeoutExpired(command[0], 120)
+                    return subprocess.CompletedProcess(command, 0, listing if command[0] == "ps" else "", "")
+
+                with (self.subTest(timeout=timeout), mock.patch.object(update_test, "platform", return_value="macos"),
+                      mock.patch.object(subprocess, "run", side_effect=run) as calls,
+                      contextlib.redirect_stdout(io.StringIO())):
+                    update_test.report(work, game)
+                    self.assertEqual([call.args[0][0] for call in calls.call_args_list],
+                                     ["ps", "sample", "/usr/bin/log"])
+
     def test_a_failed_run_removes_its_folder_but_not_the_game_folder(self):
         with tempfile.TemporaryDirectory() as base:
             base = Path(base)
