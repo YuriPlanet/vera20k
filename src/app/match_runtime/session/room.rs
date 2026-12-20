@@ -332,6 +332,7 @@ impl MatchSession {
             leaders[usize::from(ai.raw_slot_index)] = Some(ai.raw_slot_index);
         }
         let mut spare = 0;
+        let mut armies = 0;
         for (row, leader) in leaders.into_iter().enumerate() {
             let Some(leader) = leader.map(usize::from) else {
                 continue;
@@ -344,6 +345,41 @@ impl MatchSession {
             } else if row >= seats && spare > 0 {
                 keep[row] = true;
                 spare -= 1;
+            }
+            if row == leader && keep[row] {
+                armies += 1;
+            }
+        }
+        // A host who started out watching may now be playing elsewhere.
+        // If every seat still needs a start, the extra observer row put
+        // us one over the map's capacity. Drop the last computer first,
+        // otherwise keep the host's army and move the last guest army
+        // to the spectators with all its controllers.
+        if armies == seats && self.dedicated_host_row(seats as u8) {
+            let host = launch
+                .local_player()
+                .raw_slot_index
+                .and_then(|row| leaders[usize::from(row)]);
+            let displaced = launch
+                .opponents
+                .iter()
+                .map(|ai| ai.raw_slot_index)
+                .filter(|&row| keep[usize::from(row)])
+                .max()
+                .or_else(|| {
+                    launch.humans.iter().rev().find_map(|human| {
+                        let row = human.raw_slot_index?;
+                        let index = usize::from(row);
+                        (keep[index] && leaders[index] == Some(row) && Some(row) != host)
+                            .then_some(row)
+                    })
+                });
+            if let Some(displaced) = displaced {
+                for (seat, leader) in keep.iter_mut().zip(leaders) {
+                    if leader == Some(displaced) {
+                        *seat = false;
+                    }
+                }
             }
         }
         keep
@@ -621,13 +657,15 @@ impl MatchSession {
             // player seats closed by the host. Count each extra row
             // once even when a player can also share a base there.
             let first_extra = self.network_player_row_limit();
+            let reserved = self.reserved_spectator_vacancy(first_extra);
             let players = self
                 .network_open_player_rows()
-                .take_while(|&row| row < first_extra)
+                .take_while(|&row| row < first_extra && Some(row) != reserved)
                 .count();
-            let spectators = (first_extra..NETWORK_PLAYER_SLOT_COUNT as u8)
-                .filter(|&row| self.unoccupied_extra_row(row))
-                .count();
+            let spectators = usize::from(reserved.is_some())
+                + (first_extra..NETWORK_PLAYER_SLOT_COUNT as u8)
+                    .filter(|&row| self.unoccupied_extra_row(row))
+                    .count();
             let places = launch.humans.len() + players + spectators + launch.opponents.len();
             let rows = NETWORK_PLAYER_SLOT_COUNT.saturating_sub(launch.opponents.len());
             return Some(limit.min(rows.min(places) as i32));
@@ -702,16 +740,37 @@ impl MatchSession {
             .is_some_and(|vacancy| vacancy != NetworkVacancy::Waiting)
     }
 
-    /// A VERA room's rows after a change on its host: an Open Observer row
-    /// among the players opens for a player. Past the players, keep one
-    /// spectator row open while the host welcomes spectators.
+    /// The extra row for a watching host is still available for watching
+    /// after the host starts playing. Prefer the last unused row so ordinary
+    /// player choices can still start at zero.
+    fn host_spectator_gap(&self, first: u8) -> Option<u8> {
+        if !self.dedicated_host_row(first)
+            || self.network_setup()?.humans.iter().any(|human| {
+                human.is_observer() && human.raw_slot_index.is_some_and(|row| row < first)
+            })
+        {
+            return None;
+        }
+        (0..first).rev().find(|&row| {
+            matches!(
+                self.network_vacancy(row),
+                Some(NetworkVacancy::Open | NetworkVacancy::OpenObserver)
+            )
+        })
+    }
+
+    /// Keep a single spectator row open, preferring the host's extra row.
     pub(super) fn keep_spectator_row(&mut self) -> anyhow::Result<()> {
         if !self.host || !self.network_several_observers() {
             return Ok(());
         }
         let players = self.network_player_row_limit();
         let rows = NETWORK_PLAYER_SLOT_COUNT as u8;
-        let spare = if self.network_spectators_welcome() {
+        let spare = if !self.network_spectators_welcome() {
+            None
+        } else if let Some(gap) = self.host_spectator_gap(players) {
+            Some(gap)
+        } else {
             // Prefer appending after everyone already seated, including
             // AI sharing a base. If there is no space there, reuse a gap
             // without moving anyone or taking a pending join's row.
@@ -721,15 +780,13 @@ impl MatchSession {
             (after..rows)
                 .chain(players..after)
                 .find(|&row| self.unoccupied_extra_row(row))
-        } else {
-            None
         };
         for row in 0..rows {
             let kind = match self.network_vacancy(row) {
-                Some(NetworkVacancy::OpenObserver) if row < players => NetworkRowKind::Open,
                 Some(NetworkVacancy::Waiting) | None => continue,
-                Some(_) if row < players => continue,
                 Some(_) if Some(row) == spare => NetworkRowKind::OpenObserver,
+                Some(NetworkVacancy::OpenObserver) if row < players => NetworkRowKind::Open,
+                Some(_) if row < players => continue,
                 Some(_) => NetworkRowKind::Closed,
             };
             self.set_network_row_kind(row, kind)?;
@@ -906,6 +963,13 @@ impl MatchSession {
             .is_some_and(|capacity| capacity < i32::from(first))
     }
 
+    fn reserved_spectator_vacancy(&self, first: u8) -> Option<u8> {
+        if !self.network_several_observers() || !self.dedicated_host_row(first) {
+            return None;
+        }
+        (0..first).find(|&row| self.network_vacancy(row) == Some(NetworkVacancy::OpenObserver))
+    }
+
     /// Keep the sign. An extra controller can still be using a start
     /// after its partner changes starts. Freeing one more player row
     /// can then leave no spare start at all.
@@ -924,8 +988,7 @@ impl MatchSession {
         // watching to playing. If row zero opens or hosts another player,
         // it still cannot add a start to the map.
         let extra = self.dedicated_host_row(first)
-            && matches!(self.network_vacancy(0), Some(NetworkVacancy::Open) | None)
-            && !self.network_row_for_observer(0);
+            && !(0..first).any(|row| self.network_row_for_observer(row));
         (self.open_map_rows(first).count() + self.shared_start_rows()) as i32
             - used as i32
             - i32::from(extra)
@@ -950,7 +1013,7 @@ impl MatchSession {
         {
             return 0..0;
         }
-        let seats = u8::from(self.dedicated_host_row(first))..first;
+        let seats = 0..first;
         // Several spectators can occupy player rows. One extra army
         // may use one of those starts without consuming them all.
         let watching = launch
@@ -960,7 +1023,7 @@ impl MatchSession {
                 human.is_observer() && human.raw_slot_index.is_some_and(|row| seats.contains(&row))
             })
             .count();
-        if starts + watching as i32 > 0 {
+        if starts + watching as i32 > i32::from(self.dedicated_host_row(first)) {
             seats
         } else {
             0..0
@@ -972,6 +1035,7 @@ impl MatchSession {
         let rows = NETWORK_PLAYER_SLOT_COUNT as u8;
         let first = self.network_player_row_limit();
         self.open_map_rows(first)
+            .chain(self.reserved_spectator_vacancy(first))
             .chain((first..rows).filter(move |&row| self.unoccupied_extra_row(row)))
             .take(self.spare_starts(first).max(0) as usize)
     }

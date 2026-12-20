@@ -455,7 +455,7 @@ pub fn view(
     let coop = cooperative.then(|| ctx.multiplayer_shell_runtime.cooperative_setup_view());
     let seats = 0..visible_limit.min(crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT) as u8;
     let removed = |row: &u8| session.network_vacancy(*row) == Some(NetworkVacancy::Closed);
-    let may_remove = seats.filter(|row| !removed(row)).count() > super::team_menus::KEPT_SEATS;
+    let may_remove = super::team_menus::removable_seats(session, seats.filter(removed).count()) > 0;
     // AI play in a VERA room while people watch too, unlike in gamemd's
     // (`0x5EC9F0`'s TXT_NO_AI_WITH_OBSERVER).
     let ai_allowed = !campaign && mode.class.policy().lists_in_skirmish;

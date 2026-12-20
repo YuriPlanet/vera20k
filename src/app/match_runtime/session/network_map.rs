@@ -589,7 +589,13 @@ impl MatchSession {
         };
         let reserved = observer_row
             .filter(|row| {
-                Some(*row) == local_row || new_capacity <= 8 || *row >= new_capacity as u8
+                // VERA lets a watching host move into another row.
+                // Keep the numbering used above to retain its players,
+                // including on maps with more than eight starts.
+                (several && *row == 0)
+                    || Some(*row) == local_row
+                    || new_capacity <= 8
+                    || *row >= new_capacity as u8
             })
             .or(ordinary.then_some(default_observer));
         if let Some(row) =
