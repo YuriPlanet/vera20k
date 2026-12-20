@@ -376,6 +376,77 @@ fn queue_pair(sim: &mut Simulation, owner: InternedId, ids: &[u64]) {
 }
 
 #[test]
+fn loading_a_formation_draws_each_active_destination_after_the_plan_is_cleared() {
+    crate::test_fixture::on_game_stack(|| {
+        use crate::sim::components::{DriveCoord, NavTargetRef};
+        use crate::sim::snapshot::GameSnapshot;
+        let rules = rules();
+        let (mut sim, owner, ids) = army(&rules, 3, false);
+        sim.spawn_object("PLANNER", "Russians", 48, 48, 0, &rules)
+            .unwrap();
+        queue_pair(&mut sim, owner, &ids[..2]);
+        let commit = plan_commit_command(sim.client_world()).unwrap();
+        assert!(sim.issue_local_command(commit));
+        // A third unit receives an ordinary move without a shared marker.
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::Move {
+                entity_id: ids[2],
+                target_rx: 26,
+                target_ry: 30,
+            },
+            Some(&rules)
+        ));
+        for _ in 0..14 {
+            advance_formation_frame(&mut sim, &rules);
+        }
+        for &id in &ids {
+            sim.entities_mut_for_test().set_selected_for_test(id, true);
+        }
+        let check_lines = |world: &Simulation, shared: bool| {
+            let graph = world.planning_draw_graph(owner, None, None);
+            for (&id, x) in ids.iter().zip([23, 25, 26]) {
+                let nav = &world.entities().get(id).unwrap().navigation;
+                assert_eq!(nav.nav_com(), Some(NavTargetRef::cell(x, 30)));
+                let actor = graph.actors.iter().find(|a| a.actor_id == id).unwrap();
+                let end = if shared && id != ids[2] { 24 } else { x };
+                assert_eq!(
+                    actor.current_leg.as_ref().unwrap().target,
+                    DriveCoord::cell(end, 30, 0)
+                );
+            }
+        };
+        check_lines(&sim, true);
+        for custom in [true, false] {
+            let mut saved = sim.clone();
+            if custom {
+                let mode = ScenarioGameMode::Skirmish;
+                let policy = mode
+                    .stock_rule_policy(None)
+                    .with_uses_campaign_diplomacy(true);
+                saved.install_session_admission(mode, None, policy);
+            }
+            assert_eq!(saved.retains_snapshot_continuation(), custom);
+            let bytes = GameSnapshot::save(&saved, 0, 0, "Formation", 0);
+            let mut resumed = GameSnapshot::load(&bytes)
+                .unwrap()
+                .restore_references_for_test()
+                .unwrap();
+            resumed.resolve_type_handles(&rules);
+            *resumed.resolved_terrain_mut_for_test() = saved.resolved_terrain().cloned();
+            check_lines(&resumed, custom);
+            for &id in &ids {
+                let mut expected = saved.entities().get(id).unwrap().navigation.clone();
+                if !custom {
+                    expected.clear_nav_com_aux();
+                }
+                assert_eq!(resumed.entities().get(id).unwrap().navigation, expected);
+            }
+        }
+    });
+}
+
+#[test]
 fn same_tick_offline_clicks_and_formation_keep_input_order_through_release() {
     let rules = rules();
     for release in [false, true] {

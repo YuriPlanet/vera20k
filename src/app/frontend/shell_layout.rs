@@ -286,14 +286,23 @@ pub fn choose_map_layout(
     route: ShellRoute,
     state: &SkirmishShellState,
 ) -> ChooseMapModalLayout {
-    skirmish_page(
+    let mut layout = skirmish_page(
         renderer,
         screen,
         route,
         state,
         skirmish::compute_wide_choose_map_layout,
         skirmish::compute_choose_map_modal_layout,
-    )
+    );
+    if state
+        .choose_map_modal()
+        .is_some_and(|modal| modal.campaigns_selected())
+    {
+        let last = layout.map_filters[1];
+        layout.map_search.w = last.x + last.w - layout.map_search.x;
+        layout.map_filters = Default::default();
+    }
+    layout
 }
 
 /// A page that covers the skirmish dialog or a game room: `wide` as

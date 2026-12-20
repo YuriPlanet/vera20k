@@ -191,6 +191,8 @@ doubled at first, then the pack's picture where it has one, with the 1x
 picture's coverage. While HD art draws, the tile and overlay draws read that
 copy in place of their page; cell lighting, shadows and Z stay the draw's
 own. A copy past the GPU's texture limit is left out, and its page stays 1x.
+A ground tile keeps its 1x outline at every zoom: the copy gives only the
+colour, so tiles that meet at a corner leave no hole between them.
 
 The pictures are in the pack's `terrain` folder: `<hash>.png`, exactly 2x
 the tile's rectangle, the hash being FNV-1a 64 over the tile's width and

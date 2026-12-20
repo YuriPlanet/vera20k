@@ -14,7 +14,7 @@ use crate::sim::command::Command;
 use std::collections::{HashSet, VecDeque};
 
 /// Narrow borrowed owners needed to apply a local selection mutation and
-/// schedule its `Command::Select` (`Layer::Input`).
+/// schedule it through the local command queue.
 pub struct SelectionCtx<'a> {
     pub input: &'a mut MatchInputState,
     pub bus: CommandBus<'a>,
@@ -146,37 +146,34 @@ pub fn selected_stable_ids_in_order(
     }
 }
 
-/// The frame's Selects the game made itself
-/// ([`crate::sim::world::LifecycleOutput::ObjectSelected`]), in call order.
-pub(super) fn logic_selects(outputs: &[crate::sim::world::LifecycleOutput]) -> Vec<u64> {
+/// Successful selections in call order, including contacts that differed
+/// from the provisional group after a tag ran.
+pub(super) fn frame_selects(outputs: &[crate::sim::world::LifecycleOutput]) -> Vec<u64> {
     outputs
         .iter()
-        .filter_map(|output| match output {
-            crate::sim::world::LifecycleOutput::ObjectSelected { stable_id } => Some(*stable_id),
-            _ => None,
-        })
+        .filter_map(|output| output.selection_contact())
         .collect()
 }
 
-/// Insert the frame's logic Selects (`logic_selects`, in call order) into the
+/// Insert the frame's live selections (`frame_selects`, in call order) into the
 /// ledger with ObjectClass::Select's front/back rule. Only an unselected
 /// object's Select succeeds, so an entry already in a committed ledger left
 /// the vector at its Deselect (`0x005F44A0` removes it from `0x00A8ECB8`) and
 /// re-enters at its last Select. A pending ledger is input's newest order,
 /// which the simulation has not yet committed; its entries keep their place.
-fn admit_logic_selects(
+fn admit_frame_selects(
     ordered: &mut VecDeque<u64>,
     members: &mut HashSet<u64>,
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-    logic_selects: &[u64],
+    frame_selects: &[u64],
     committed: bool,
 ) {
-    if logic_selects.is_empty() {
+    if frame_selects.is_empty() {
         return;
     }
-    let mut seen = HashSet::with_capacity(logic_selects.len());
-    let last: Vec<_> = logic_selects
+    let mut seen = HashSet::with_capacity(frame_selects.len());
+    let last: Vec<_> = frame_selects
         .iter()
         .rev()
         .copied()
@@ -194,8 +191,8 @@ fn admit_logic_selects(
 }
 
 /// Selection membership is a transient index, never an iteration authority.
-/// The ledger keeps prior order; the frame's logic Selects enter in call
-/// order ([`admit_logic_selects`]); other lifecycle transfers (the raw Select
+/// The ledger keeps prior order; the frame's live selections enter in call
+/// order ([`admit_frame_selects`]); other lifecycle transfers (the raw Select
 /// writers) still enter in entity-store order, with the same native
 /// front/back insertion as input selection. A deque avoids shifting the whole
 /// list for each insertion at the front.
@@ -203,7 +200,7 @@ fn committed_order(
     prior: &[u64],
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-    logic_selects: &[u64],
+    frame_selects: &[u64],
 ) -> Vec<u64> {
     let mut ordered: VecDeque<_> = prior
         .iter()
@@ -211,7 +208,7 @@ fn committed_order(
         .filter(|&id| sim.entities().is_selected(id))
         .collect();
     let mut members: HashSet<_> = ordered.iter().copied().collect();
-    admit_logic_selects(&mut ordered, &mut members, sim, rules, logic_selects, true);
+    admit_frame_selects(&mut ordered, &mut members, sim, rules, frame_selects, true);
     for id in sim.entities().selected_ids() {
         if members.insert(id) {
             insert_selected_id(&mut ordered, id, sim, rules);
@@ -232,7 +229,7 @@ pub(super) fn selection_membership_committed(
 
 /// Synchronize the app ledger after the due selection commands and lifecycle
 /// removals have committed for this frame. `outputs` are the frame's
-/// lifecycle facts, whose logic Selects enter in call order.
+/// lifecycle facts, whose live selections enter in call order.
 pub fn reconcile_selection_order_after_sim(
     input: &mut MatchInputState,
     sim_runtime: &mut SimHost,
@@ -248,7 +245,7 @@ pub fn reconcile_selection_order_after_sim(
         input.type_select_mut().reset_scope();
         return;
     };
-    let selected = logic_selects(outputs);
+    let selected = frame_selects(outputs);
     reconcile_selection_order_for_sim(
         input,
         &runtime.simulation,
@@ -258,13 +255,23 @@ pub fn reconcile_selection_order_after_sim(
     // Phobos "Flashing Technos on selecting" sits in ObjectClass::Select
     // (`0x005F46AE`/`0x005F4718`), so the frame's logic Selects flash too.
     #[cfg(feature = "phobos")]
-    if show_flash_on_selecting
-        && !selected.is_empty()
-        && let Some(runtime) = sim_runtime.write_sim(SimWrite::Command)
-    {
-        runtime
-            .simulation
-            .flash_selected_for_current_player(&selected, &runtime.resources.rules);
+    if show_flash_on_selecting && !selected.is_empty() {
+        let automatic: Vec<_> = outputs
+            .iter()
+            .filter_map(|output| match output {
+                crate::sim::world::LifecycleOutput::ObjectSelected { stable_id } => {
+                    Some(*stable_id)
+                }
+                _ => None,
+            })
+            .collect();
+        if !automatic.is_empty()
+            && let Some(runtime) = sim_runtime.write_sim(SimWrite::Command)
+        {
+            runtime
+                .simulation
+                .flash_selected_for_current_player(&automatic, &runtime.resources.rules);
+        }
     }
 }
 
@@ -274,17 +281,24 @@ pub(super) fn reconcile_selection_order_for_sim(
     input: &mut crate::app::input::state::MatchInputState,
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-    logic_selects: &[u64],
+    frame_selects: &[u64],
 ) {
     // Navigation733160 consumes actual pointer expiry through LifecycleOutput,
     // independently of this membership ledger. Alive/Health/Deselect alone
     // do not remove an entry from its retained vector.
+    // Keep the existing group order on an exact match. Membership still
+    // follows the live selection, including any removals by a tag.
+    let insertions = if frame_selects == input.predicted_selection_contacts() {
+        &[][..]
+    } else {
+        frame_selects
+    };
     let (order, pending) = selection_order_for_world(
         sim,
         rules,
         input.selection_order(),
         input.selection_order_pending(),
-        logic_selects,
+        insertions,
     );
     if pending {
         input.replace_selection_order(order, true);
@@ -296,14 +310,14 @@ pub(super) fn reconcile_selection_order_for_sim(
 /// Shared reconciliation decision for the live input ledger and a saved
 /// local-view record. The simulation's command queue remains authoritative;
 /// observing a save boundary neither drains nor applies queued commands.
-/// `logic_selects` are the just-finished frame's logic Selects; a save
+/// `frame_selects` are the just-finished frame's live selections. A save
 /// boundary, between frames, has none.
 pub fn selection_order_for_world(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     order: &[u64],
     pending: bool,
-    logic_selects: &[u64],
+    frame_selects: &[u64],
 ) -> (Vec<u64>, bool) {
     if pending && sim.has_pending_selection_commands() {
         let mut ordered: VecDeque<u64> = order
@@ -326,7 +340,7 @@ pub fn selection_order_for_world(
         // latency. Downstream risk: the selection, its Follow and the next
         // orders' recipients.
         let mut members = ordered.iter().copied().collect();
-        admit_logic_selects(&mut ordered, &mut members, sim, rules, logic_selects, false);
+        admit_frame_selects(&mut ordered, &mut members, sim, rules, frame_selects, false);
         return (ordered.into(), true);
     }
     // MainTick55D8AB/55D8B4 commits local Select before Logic55DC9E.
@@ -334,7 +348,7 @@ pub fn selection_order_for_world(
     // ObjectDestroy/Conceal. Trust committed bits once the queue is drained,
     // rather than waiting forever for those bits to equal the provisional
     // ledger. Deselect5F44A0/expiry733160 do not reset mode or map scope.
-    let reconciled = committed_order(order, sim, rules, logic_selects);
+    let reconciled = committed_order(order, sim, rules, frame_selects);
     debug_assert!(selection_membership_committed(sim, &reconciled));
     (reconciled, false)
 }
@@ -351,14 +365,16 @@ pub fn apply_selection_mutation(
 fn apply_selection_mutation_with_beacon_policy(
     ctx: &mut SelectionCtx<'_>,
     sounds: &mut UiSounds,
-    mutation: SelectionMutation,
+    mut mutation: SelectionMutation,
     voice_policy: SelectionVoicePolicy,
     clear_beacons: bool,
 ) -> bool {
     if !mutation.clear && mutation.deselect.is_empty() && mutation.select.is_empty() {
         return false;
     }
-    let effects = {
+    let planning = ctx.input.planning().active();
+    let placement_armed = ctx.input.armed_building_type().is_some();
+    let (effects, callbacks) = {
         let Some(sim) = ctx.bus.sim_runtime.runtime().map(|rt| &rt.simulation) else {
             return false;
         };
@@ -369,15 +385,21 @@ fn apply_selection_mutation_with_beacon_policy(
             ctx.input.selection_order(),
             ctx.input.selection_order_pending(),
         );
-        resolve_selection_mutation(
+        let effects = resolve_selection_mutation(
             sim,
             rules,
             current,
             ctx.input.follow_target(),
-            ctx.input.armed_building_type().is_some(),
-            ctx.input.planning().active(),
+            placement_armed,
+            planning,
             &mutation,
-        )
+        );
+        let callbacks = !sim.session().execution_topology().is_lockstep()
+            && (sim
+                .trigger_runtime()
+                .observes_selection(&effects.successful_adds)
+                || (ctx.input.selection_order_pending() && sim.has_pending_selection_gesture()));
+        (effects, callbacks)
     };
     let SelectionMutationEffects {
         ordered,
@@ -430,19 +452,27 @@ fn apply_selection_mutation_with_beacon_policy(
             *id,
         );
     }
-    ctx.input.replace_selection_order(ordered.clone(), true);
+    let command = if callbacks {
+        // Partners and implicit removals are predictions. A tag may change
+        // the live group before the next contact, even within one click.
+        if placement_armed {
+            mutation.select.clear();
+            mutation.kind = crate::sim::command::SelectionKind::Direct;
+        }
+        ctx.input.predict_selection_order(ordered, successful_adds);
+        Command::SelectGesture { mutation, planning }
+    } else {
+        ctx.input.replace_selection_order(ordered.clone(), true);
+        Command::Select {
+            entity_ids: ordered,
+            additive: !mutation.clear,
+        }
+    };
     ctx.input.guard_zone_mut().disarm();
     let Some(owner) = ctx.bus.local_owner() else {
         return true;
     };
-    ctx.bus.schedule(
-        sounds,
-        &owner,
-        Command::Select {
-            entity_ids: ordered,
-            additive: !mutation.clear,
-        },
-    );
+    ctx.bus.schedule(sounds, &owner, command);
     true
 }
 
@@ -592,12 +622,7 @@ fn insert_selected_id(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) {
-    let at_front = rules
-        .and_then(|rules| {
-            let entity = sim.entities().get(id)?;
-            sim.interner().object_type(entity.type_ref(), rules)
-        })
-        .is_some_and(|object| object.select_at_front);
+    let at_front = rules.is_some_and(|rules| sim.selection_inserts_at_front(id, rules));
     insert_selected_id_by_role(ordered, id, at_front);
 }
 

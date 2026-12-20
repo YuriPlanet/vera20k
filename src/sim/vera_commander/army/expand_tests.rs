@@ -1,21 +1,22 @@
-//! Packing up the Construction Yard for the shore (`ShorePackCheck=`).
+//! Going for the shore (`ExpandBases=`, `ShoreCheck=`): a second MCV, never
+//! the Construction Yard packed up.
 
-use super::{SHORE_PACK_RETRY_FRAMES, coastal_mcv_site, land_way_can_open, reach_at};
+use super::{coastal_mcv_site, land_way_can_open, reach_at, wants_expansion_mcv};
 use crate::map::resolved_terrain::zone_class;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::{AiProfile, BrainTuning};
 use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
 use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRuntimeState};
-use crate::sim::command::Command;
+use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::commander_state::Remembered;
 use crate::sim::house_state::HouseDifficulty;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::vera_commander::model::Profiles;
+use crate::sim::vera_commander::model::{Kind, Profiles};
 use crate::sim::vera_commander::view::View;
 use crate::sim::vera_commander::{CommanderState, Dice, think};
-use crate::sim::world::Simulation;
+use crate::sim::world::{FrameEffects, Simulation, TickLane};
 
 const SIZE: u16 = 64;
 /// Its yard, and the enemy's base.
@@ -174,25 +175,24 @@ fn broken_bridges(sim: &Simulation, ends: &[((u16, u16), (u16, u16))]) -> Bridge
 fn tuning(check: bool) -> BrainTuning {
     BrainTuning {
         expand_bases: true,
-        shore_pack_check: check,
+        shore_check: check,
         ..BrainTuning::default()
     }
 }
 
-/// Whether a think of `owner`'s commander at `frame` orders `yard` to pack up.
-fn packs(
+/// The orders a think of `owner`'s commander at `frame` gives.
+fn orders(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,
-    yard: u64,
     check: bool,
     state: &mut CommanderState,
     frame: u32,
-) -> bool {
+) -> Vec<Command> {
     sim.session_mut_for_test().set_binary_frame_for_test(frame);
     state.army.reach_frame = frame;
     let profiles = Profiles::new(sim.interner(), rules);
-    let groups = think(
+    think(
         sim,
         rules,
         &profiles,
@@ -201,126 +201,182 @@ fn packs(
         state,
         Dice::new(1),
         true,
-    );
-    groups.iter().flatten().any(|envelope| {
-        matches!(envelope.payload, Command::UndeployBuilding { entity_id } if entity_id == yard)
-    })
+    )
+    .into_iter()
+    .flatten()
+    .map(|envelope| envelope.payload)
+    .collect()
 }
 
-/// Only walls part the land: the army can break through, so the yard stays;
-/// without the check it packs up.
+/// Whether `owner`'s commander, cut off from the enemy as `state` says, wants
+/// a second MCV for the shore (its one yard, war factory and refinery stand,
+/// no naval yard, no MCV).
+fn wants_shore_mcv(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    check: bool,
+    state: &CommanderState,
+) -> bool {
+    let profiles = Profiles::new(sim.interner(), rules);
+    let view = View::read(sim, rules, &profiles, owner, false, false).unwrap();
+    assert!(!view.own.iter().any(|object| object.kind == Kind::Mcv));
+    wants_expansion_mcv(
+        sim,
+        &view,
+        &state.memory,
+        rules,
+        &state.army,
+        state.army.land_reach.unwrap_or(true),
+        0,
+        1,
+        1,
+        false,
+        false,
+        0,
+        0,
+        &tuning(check),
+    )
+}
+
+/// The commander requests another MCV when cut off by water. The same
+/// pack-up order fails for the computer house and works under human control.
 #[test]
-fn a_yard_cut_off_only_by_a_wall_does_not_pack_up_for_the_shore() {
-    let rules = rules();
-    let (mut sim, owner, yard, enemy) = arena(&rules, Split::Wall);
-    let state = cut_off_state(&sim, enemy);
+fn a_computer_houses_yard_never_packs_up_for_the_shore() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    let mut rules = rules();
+    // The yard needs a buildup animation to pack up.
+    rules.set_buildup_control_for_test("NACNST", [0, 17, 3]);
+    let (mut sim, owner, yard, enemy) = arena(&rules, Split::Channel);
+    let mode = ScenarioGameMode::Skirmish;
+    sim.install_session_admission(mode, None, mode.stock_rule_policy(None));
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .mcv_redeploy = true;
+    sim.run_commanders_idle_for_test();
     assert!(
-        packs(
-            &mut sim,
-            &rules,
-            owner,
-            yard,
-            false,
-            &mut state.clone(),
-            6_000
-        ),
-        "ShorePackCheck=no: the yard packs up for the shore"
+        !sim.owner_is_human(owner),
+        "a VERA AI seat is a computer house"
     );
-    assert!(
-        !packs(
-            &mut sim,
+    for check in [false, true] {
+        let mut state = cut_off_state(&sim, enemy);
+        for frame in [6_000, 6_030, 9_000] {
+            assert!(
+                !orders(&mut sim, &rules, owner, check, &mut state, frame)
+                    .iter()
+                    .any(|command| matches!(command, Command::UndeployBuilding { .. })),
+                "ShoreCheck={check}: no pack-up order at {frame}"
+            );
+        }
+        assert!(
+            wants_shore_mcv(&sim, &rules, owner, check, &state),
+            "ShoreCheck={check}: an MCV goes for the shore instead"
+        );
+    }
+    let run = |sim: &mut Simulation, frames: u32| {
+        for _ in 0..frames {
+            sim.advance_app_frame(
+                &[],
+                &rules,
+                67,
+                TickLane::Ordinary,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+        }
+    };
+    // Its yard built up, then the order as its commander gives orders.
+    run(&mut sim, 60);
+    let pack = |sim: &mut Simulation| {
+        let tick = sim.session().tick();
+        sim.apply_house_order_groups(
+            vec![vec![CommandEnvelope::new(
+                owner,
+                tick,
+                Command::UndeployBuilding { entity_id: yard },
+            )]],
             &rules,
-            owner,
-            yard,
-            true,
-            &mut state.clone(),
-            6_000
-        ),
-        "a wall can be broken: the yard stays"
+            &mut FrameEffects::default(),
+        );
+    };
+    let mut human = sim.clone();
+    pack(&mut sim);
+    run(&mut sim, 300);
+    assert!(
+        sim.entities().get(yard).is_some(),
+        "the computer's yard did not take the order"
+    );
+    // The same house played by a human: the same order packs the yard up.
+    human
+        .houses_mut_for_test()
+        .get_mut(&owner)
+        .unwrap()
+        .set_is_human_for_test(true);
+    assert!(human.owner_is_human(owner));
+    pack(&mut human);
+    run(&mut human, 300);
+    assert!(
+        human.entities().get(yard).is_none(),
+        "a human's yard packs up on the same order"
     );
 }
 
-/// Cut off by water, the yard packs up for the sea that reaches the enemy;
-/// an order it did not take waits `SHORE_PACK_RETRY_FRAMES`, also across a
-/// save and load, where the order is remembered with the army's others.
+/// Older saves may still record the last rejected pack-up attempt.
 #[test]
-fn a_yard_cut_off_by_water_packs_up_once_then_waits_also_after_a_load() {
+fn a_saved_yard_order_does_not_prevent_coastal_expansion() {
     let rules = rules();
     let (mut sim, owner, yard, enemy) = arena(&rules, Split::Channel);
     let mut state = cut_off_state(&sim, enemy);
-    assert!(
-        packs(&mut sim, &rules, owner, yard, true, &mut state, 6_000),
-        "no way by land can be opened: the yard packs up"
+    state.army.orders.insert(
+        yard,
+        crate::sim::commander_state::LastOrder {
+            kind: 9,
+            target: yard,
+            frame: 5999,
+        },
     );
-    // The yard still stands: the order did not take effect.
-    let mut plain = state.clone();
-    assert!(
-        packs(&mut sim, &rules, owner, yard, false, &mut plain, 6_120),
-        "ShorePackCheck=no: the order goes again as soon as 90 frames have passed"
-    );
-    // Saved and loaded: the order's frame comes back with the army's state.
     let json = serde_json::to_string(&state).unwrap();
     let mut loaded: CommanderState = serde_json::from_str(&json).unwrap();
     assert_eq!(loaded, state);
+    let issued = orders(&mut sim, &rules, owner, true, &mut loaded, 6000);
     assert!(
-        !packs(&mut sim, &rules, owner, yard, true, &mut loaded, 6_120),
-        "a fresh order is not given again, also after a load"
+        !issued
+            .iter()
+            .any(|cmd| matches!(cmd, Command::UndeployBuilding { .. }))
+    );
+    assert!(wants_shore_mcv(&sim, &rules, owner, true, &loaded));
+}
+
+/// Only walls part the land: the army can break through, so no MCV goes for
+/// the shore; without the check one does.
+#[test]
+fn a_house_cut_off_only_by_a_wall_sends_no_mcv_to_the_shore() {
+    let rules = rules();
+    let (sim, owner, _, enemy) = arena(&rules, Split::Wall);
+    let state = cut_off_state(&sim, enemy);
+    assert!(
+        wants_shore_mcv(&sim, &rules, owner, false, &state),
+        "ShoreCheck=no: an MCV goes for the shore"
     );
     assert!(
-        !packs(
-            &mut sim,
-            &rules,
-            owner,
-            yard,
-            true,
-            &mut loaded,
-            6_000 + SHORE_PACK_RETRY_FRAMES - 30
-        ),
-        "nor until the wait is over"
-    );
-    assert!(
-        packs(
-            &mut sim,
-            &rules,
-            owner,
-            yard,
-            true,
-            &mut loaded,
-            6_000 + SHORE_PACK_RETRY_FRAMES
-        ),
-        "then it is ordered again"
+        !wants_shore_mcv(&sim, &rules, owner, true, &state),
+        "a wall can be broken: no MCV for the shore"
     );
 }
 
 /// The only water on its side reaches nowhere near the enemy: no shore site
-/// is worth the yard's move.
+/// is worth an MCV.
 #[test]
-fn a_yard_does_not_pack_up_for_water_that_does_not_reach_the_enemy() {
+fn no_mcv_goes_to_water_that_does_not_reach_the_enemy() {
     let rules = rules();
-    let (mut sim, owner, yard, enemy) = arena(&rules, Split::Lake);
+    let (sim, owner, _, enemy) = arena(&rules, Split::Lake);
     let state = cut_off_state(&sim, enemy);
     assert!(
-        packs(
-            &mut sim,
-            &rules,
-            owner,
-            yard,
-            false,
-            &mut state.clone(),
-            6_000
-        ),
-        "ShorePackCheck=no: any water does"
+        wants_shore_mcv(&sim, &rules, owner, false, &state),
+        "ShoreCheck=no: any water does"
     );
     assert!(
-        !packs(
-            &mut sim,
-            &rules,
-            owner,
-            yard,
-            true,
-            &mut state.clone(),
-            6_000
-        ),
+        !wants_shore_mcv(&sim, &rules, owner, true, &state),
         "the lake and the channel lead nowhere near the enemy"
     );
     let profiles = Profiles::new(sim.interner(), &rules);
@@ -335,7 +391,7 @@ fn a_yard_does_not_pack_up_for_water_that_does_not_reach_the_enemy() {
             None,
             yard_ty,
             YARD,
-            35,
+            45,
             Some(ENEMY),
             only,
         )
@@ -422,21 +478,20 @@ fn a_way_by_land_opens_across_bridges_mended_one_after_another() {
     );
 }
 
-/// The commander knows there is no repair hut even with both banks in shroud.
+/// The commander knows there is no repair hut even with both banks in
+/// shroud: an MCV goes for the shore.
 #[test]
-fn a_yard_packs_up_by_a_broken_bridge_without_a_hut() {
+fn an_mcv_goes_for_the_shore_by_a_broken_bridge_without_a_hut() {
     let rules = rules();
-    let (mut sim, owner, yard, enemy) = arena(&rules, Split::Channel);
+    let (mut sim, owner, _, enemy) = arena(&rules, Split::Channel);
     let (west, east) = ((28, 20), (35, 20));
     *sim.bridge_state_mut_for_test() = Some(broken_bridges(&sim, &[(west, east)]));
     *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(SIZE, SIZE);
-    let mut state = cut_off_state(&sim, enemy);
-    assert!(packs(
-        &mut sim, &rules, owner, yard, true, &mut state, 6_000
-    ));
+    let state = cut_off_state(&sim, enemy);
+    assert!(wants_shore_mcv(&sim, &rules, owner, true, &state));
 }
 
-/// `ShorePackCheck=`: an isolated pond that happens to be the nearest water to
+/// `ShoreCheck=`: an isolated pond that happens to be the nearest water to
 /// the enemy (15..32 cells away, outside `ENEMY_WATER_CELLS`) must still be
 /// rejected by `coastal_mcv_site(..., enemy_water_only = true)`.
 #[test]
@@ -499,4 +554,26 @@ fn coastal_mcv_site_rejects_a_distant_pond_nearest_the_enemy() {
         None,
         "with enemy_water_only a pond 18+ cells from enemy must be rejected"
     );
+}
+
+/// `ExpandEarly=`'s gate: past frame 7200 with its first refineries, a war
+/// factory and an army worth 3000, no raid on its base in the last 1200
+/// frames, not defending.
+#[test]
+fn early_expansion_waits_for_its_economy_core_an_army_and_quiet() {
+    use super::{EARLY_EXPAND_ARMY, EARLY_EXPAND_FRAME, EARLY_EXPAND_RAID_FRAMES, early_expansion};
+    let ready = |frame, refineries, factories, army, raid, defending| {
+        early_expansion(frame, refineries, 2, factories, army, raid, defending)
+    };
+    let (f, a) = (EARLY_EXPAND_FRAME, EARLY_EXPAND_ARMY);
+    assert!(ready(f, 2, 1, a, None, false));
+    assert!(!ready(f - 1, 2, 1, a, None, false), "too early");
+    assert!(!ready(f, 1, 1, a, None, false), "one refinery");
+    assert!(!ready(f, 2, 0, a, None, false), "no war factory");
+    assert!(!ready(f, 2, 1, a - 1, None, false), "army too small");
+    assert!(!ready(f, 2, 1, a, None, true), "defending");
+    let raid = f + 100;
+    let after = raid + EARLY_EXPAND_RAID_FRAMES;
+    assert!(!ready(after - 1, 2, 1, a, Some(raid), false), "raid lately");
+    assert!(ready(after, 2, 1, a, Some(raid), false), "raid long ago");
 }

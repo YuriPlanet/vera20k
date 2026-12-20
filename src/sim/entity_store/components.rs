@@ -878,6 +878,15 @@ impl EntityStore {
         Some(std::mem::replace(&mut hot.selected[slot], selected) != selected)
     }
 
+    /// Input already handled the per-member follow changes. Clear the
+    /// remaining bits and remember that no first-member scan is needed.
+    pub fn clear_selection_without_waking(&mut self) {
+        self.check_attached();
+        let hot = &mut self.cols.hot;
+        hot.selected[hot.unselected_prefix..].fill(false);
+        hot.unselected_prefix = hot.selected.len();
+    }
+
     /// Emit deselections in the same order as the actor store.
     pub fn deselect_where_without_waking(
         &mut self,

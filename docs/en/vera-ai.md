@@ -70,7 +70,7 @@ Retail column lists what each difficulty plays, hardest first.
 | `ThirdBaseDefenseCounts=` | 30,24,6 | 25,22,6 | The same for Yuri. |
 | `RepairDelay=` | .01,.015,.05 | .02,.02,.05 | Minutes a damaged building waits before the house decides on its repair again. Retail has one value in each difficulty section. |
 | `AISuperDefenseProbability=` | 100,80,25 | 90,50,10 | Percent chance to raise a Force Shield when a superweapon is aimed at its base. |
-| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Team AI's chance of spotting a Mirage Tank that has just fired. The VERA AI commander uses player detection rules. |
+| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | When a Mirage Tank fires, a unit without disguise detection can spot it during the blink if its house uses computer targeting rules and a roll from 0 to 99 is at most the listed value. The Brutal VERA AI commander uses player targeting rules and skips this roll. |
 | `AIAutoDeployFrameDelay=` | 5,15,60 | 15,25,100 | Frames its guarding infantry wait before they deploy. |
 
 VERA AI also reads `MinimumAIDefensiveTeams=` and `MaximumAIDefensiveTeams=`
@@ -170,6 +170,10 @@ weapon firing interval. Sales pay the player's refund, and each production
 category can work on one item at a time. If a factory is lost, its order keeps
 its progress while another eligible factory remains. The commander can retry a
 shipyard when a suitable shoreline comes within its construction radius.
+VERA AI (`KeepMannedBunkers=yes` in `vera_ai_adaptive.ini`; the historical
+commanders keep it off) leaves its Battle Bunker standing while infantry is
+inside when the house sells buildings on its own (the economy rebuild's sale,
+the fire sale, the all-to-hunt): such a sale would pull the crew out.
 
 The commander reevaluates its next actions every `ThinkFrames=` frames.
 Commanders first think in house order, starting at frame zero and wrapping
@@ -241,27 +245,43 @@ In a LAN game, turns between command frames run at the next one.
   Yuri Slave Miners without double-queuing, skips wall spam, and sends up to
   two engineers in parallel for nearby tech buildings); where no land path leads
   to the enemy, a naval yard, then a radar and a battle lab without waiting for
-  money to spare. With `ExpandBases=yes`, it expands and relocates with MCVs:
-  on water/island starts where no standing Construction Yard can reach water
-  for a Naval Yard, it steers an MCV (or packs up a safely established single
-  Construction Yard) to the nearest deployable shoreline and re-opens naval
-  production; on land maps when home ore runs low and its army and credits are
-  healthy, it builds a second MCV, deploys beside a safe remote ore field, and
-  places subsequent Refineries near the ore-rich yard. With
-  `ShorePackCheck=yes` (on only in `vera_ai_adaptive.ini`), it packs up its
-  Construction Yard for the shore only when no way by land to the enemy can
-  be opened. It stays if the army can break through a wall or an engineer
-  can reach a hut that repairs a broken bridge. After a pack-up order
-  that did not take effect it waits 3000 frames before ordering that yard
-  again, and it goes only to water that comes within 14 cells of the
-  enemy's base. VERA AI first builds
+  money to spare. With `ExpandBases=yes`, a base cut off by water can build
+  a second MCV if its Construction Yard cannot reach a site for a Naval Yard.
+  It drives the MCV to a suitable shore and reopens naval production. A
+  computer house cannot order its own Construction Yard to pack up.
+  With `ShoreCheck=yes`, VERA AI first checks whether it can reach the enemy
+  by breaking through a wall or repairing a bridge. It orders the coastal MCV
+  only if land access remains blocked and the water reaches within 14 cells
+  of the enemy base. Older benchmark files can still use `ShorePackCheck=`
+  when `ShoreCheck=` is absent. On land, a base with low ore, enough money
+  and a strong army sends a second MCV to a safe, rich ore field and places
+  its next refineries near the new yard. VERA AI first builds
   the building its MCV's `Prerequisite=` lacks, such as the service depot the
   retail MCVs need and the original AI's base plan leaves out
-  (`McvPrerequisites=`). Where the original AI's search
+  (`McvPrerequisites=`). VERA AI (`RebuildBarracks=yes` in
+  `vera_ai_adaptive.ini`; the historical commanders keep it off) wants a
+  lost barracks back as soon as it has its first refineries: only low power
+  and its first war factory go before it. The base plan alone rebuilds it in
+  its turn, behind every radar, battle lab, power plant or refinery the
+  commander brings forward, so a base under a raid may never get it back,
+  and with it its infantry and the prerequisite of a new war factory.
+  Where the original AI's search
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and
-  battle lab. VERA AI (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
+  battle lab. With `ExpandBases=yes` and `ExpandEarly=yes`, the adaptive
+  commander can expand to safe remote ore fields from frame 7,200, up to
+  three Construction Yards in total. It needs its first two refineries,
+  a war factory, an army worth at least 3,000 credits and 1,200 frames
+  without a raid. The wait starts over when it leaves defense. It skips
+  early expansion in a last stand. The usual late expansion rule for low
+  home ore remains separate and can still request a second yard.
+  For early expansion the commander pauses ordinary combat purchases until
+  the MCV enters production, unless income has stopped and the MCV is
+  unaffordable. Extra harvesters can go ahead of combat vehicles when the
+  house can pay for them. Historical profiles keep early expansion disabled.
+  VERA AI
+  (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
   historical commanders keep it off) puts a new refinery by the ore: at the
   site off the ore, its middle within 20 cells across and down of the middle
   of one of its construction yards and within 10 of one of its buildings,
@@ -349,8 +369,13 @@ In a LAN game, turns between command frames run at the next one.
   money for the best, and where its war factory and naval yard share one
   choice, the one whose best is worth less than half the other's waits
   (`SaveForBest=50`; not while it defends its base or makes its last
-  stand). Its barracks then do not wait for `InfantryCredits=` while their
-  best is worth as much as the best of those factories. Where its
+  stand). While enemy land units fight within 16 cells of its base's
+  middle, a land unit goes before a ship in that shared choice and the
+  land units are not left out for the ships (`RaidLandFirst=yes`): a ship
+  choice would leave its war factories idle while raiders its ships
+  cannot reach stand in its base. Its barracks then do not wait for
+  `InfantryCredits=` while their best is worth as much as the best of those
+  factories. Where its
   transports carry the land army, it counts only the units at home that
   need them, not Robot Tanks or Navy SEALs that cross by themselves
   (`FerryWalkers=yes`).
@@ -444,7 +469,16 @@ In a LAN game, turns between command frames run at the next one.
   (`ReadGroups=`). Up to a third of its infantry at home defends nearby
   garrisons. It fills its own bunkers first, then sends one infantryman to
   take over nearby empty civilian buildings that change hands when occupied
-  (`RateGarrisons=`). A mod controlling the house’s Abilities chooses its garrisons.
+  (`RateGarrisons=`). VERA AI (`ClaimEachGarrison=yes` in
+  `vera_ai_adaptive.ini`) fills its Battle Bunkers first. It then sends one
+  soldier to each empty civilian building, skipping those with enemy land
+  or naval combat units within 10 cells. It favors approaches to its base,
+  then refineries and tech buildings, then bridges. Finally it reinforces
+  the civilian buildings it holds. It fills those with enemies in the
+  garrison's search radius. For quiet buildings it stops assigning soldiers
+  once two are inside or on their way. Soldiers already sent can still arrive
+  after the danger passes. A mod controlling the house’s Abilities chooses
+  its garrisons.
   VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
   leaves tank bunkers out of its base defenses: it does not drive its
   vehicles into them, so they would stand empty (`SkipTankBunkers=`).
@@ -632,8 +666,17 @@ needed, and swinging into a counter-push window once cleared). The alliance's
 canonical leader owns the shared `TeamPlan` inside `CommanderState`, leaving
 empty team state unhashed so 1v1 and historical replay hashes remain unchanged.
 
-The rally point stays near home even after a distant capture. On long
-approaches, reinforcements follow the group at the next waypoint
+The rally point stays near home even after a distant capture. With
+`HomeRally=yes` in `vera_ai_adaptive.ini`, VERA AI gathers near its defenses
+between attacks. It aims three cells beyond the front building, normally
+between `RallyDistance` and `BaseRadius` plus three cells from the base
+center. It caps the forward distance at 33% of the way to the enemy,
+rounded down with a minimum of one cell. The army can gather to either
+side, shift to reachable terrain or keep a nearby rally point. A shorter
+rally distance also narrows the area the commander counts as home when
+assessing its defenders. Historical commanders keep `HomeRally` off.
+
+On long approaches, reinforcements follow the group at the next waypoint
 even if a detour leaves others behind. Distant units count less when the
 commander decides whether the front can fight safely.
 
@@ -723,6 +766,10 @@ Online rooms and the launcher keep the existing codes. The room sends
 respectively. Both choices use native Hard difficulty. The synchronized
 world hash distinguishes the profiles at launch. All players need a compatible
 build.
+
+Older diagnostic recordings of island games can report a full-state hash
+mismatch where the commander recorded a rejected order to pack up its yard.
+Use the recording's original build to verify those hashes.
 
 ## Head-to-head matches
 

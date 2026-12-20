@@ -281,16 +281,7 @@ pub fn run_vera_commanders(
         };
         if reopen_naval {
             sim.allow_naval_production(owner);
-            forgive_failed_sites_with_profiles(
-                sim,
-                rules,
-                &profiles.table,
-                owner,
-                tuning.smart_macro,
-                tuning.multi_tactics,
-                tuning.mcv_prerequisites,
-                tuning.power_margin,
-            );
+            forgive_failed_sites_with_profiles(sim, rules, &profiles.table, owner, &tuning);
         }
         prepared.push((owner, forces, production, tuning));
     }
@@ -421,19 +412,12 @@ pub fn run_vera_commanders(
         }
         report(sim, job.owner, frame, job.log);
         if job.production && forgive {
-            forgive_failed_sites_with_profiles(
-                sim,
-                rules,
-                &profiles.table,
-                job.owner,
-                job.tuning.smart_macro,
-                job.tuning.multi_tactics,
-                job.tuning.mcv_prerequisites,
-                job.tuning.power_margin,
-            );
+            forgive_failed_sites_with_profiles(sim, rules, &profiles.table, job.owner, &job.tuning);
         }
-        if job.production && let Some(wanted) = wanted {
-            move_building_ahead(sim, rules, job.owner, wanted);
+        if job.production
+            && let Some(wanted) = wanted
+        {
+            move_building_ahead(sim, rules, job.owner, wanted, &job.tuning);
         }
         if !job.groups.is_empty() {
             spawned |= sim.apply_house_order_groups(job.groups, rules, effects);
@@ -512,26 +496,22 @@ fn forgive_failed_sites(
         rules,
         &profiles,
         owner,
-        smart_macro,
-        multi_tactics,
-        mcv_prerequisites,
-        power_margin,
+        &BrainTuning {
+            smart_macro,
+            multi_tactics,
+            mcv_prerequisites,
+            power_margin,
+            ..BrainTuning::default()
+        },
     );
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "forgive flags and cached profiles kept explicit"
-)]
 fn forgive_failed_sites_with_profiles(
     sim: &mut Simulation,
     rules: &RuleSet,
     profiles: &model::Profiles,
     owner: InternedId,
-    smart_macro: bool,
-    multi_tactics: bool,
-    mcv_prerequisites: bool,
-    power_margin: bool,
+    tuning: &BrainTuning,
 ) {
     let mut wanted: Vec<i32> = [
         &rules.build_refinery_types,
@@ -544,7 +524,7 @@ fn forgive_failed_sites_with_profiles(
     .filter_map(|name| rules.object(name))
     .map(|ty| ty.base_plan_type_index)
     .collect();
-    if smart_macro {
+    if tuning.smart_macro {
         for name in &rules.build_weapons_types {
             if let Some(ty) = rules.object(name) {
                 wanted.push(ty.base_plan_type_index);
@@ -553,14 +533,14 @@ fn forgive_failed_sites_with_profiles(
         wanted.extend_from_slice(profiles.econ_multiplier_plan_indices());
     }
     // Its power plants, which `PowerMargin=` moves ahead.
-    if power_margin {
+    if tuning.power_margin {
         for name in &rules.build_power_types {
             if let Some(ty) = rules.object(name) {
                 wanted.push(ty.base_plan_type_index);
             }
         }
     }
-    if multi_tactics {
+    if tuning.multi_tactics {
         // Offensive superweapons (`YAPPET`/`NAMISL`/`GAWEAT`) are
         // intentionally omitted here: on cramped maps, periodically
         // forgiving 4x4 placement failures causes repeated build/cancel
@@ -569,17 +549,42 @@ fn forgive_failed_sites_with_profiles(
         wanted.extend_from_slice(profiles.tactical_sw_plan_indices());
         wanted.extend_from_slice(profiles.airfield_plan_indices());
     }
-    if mcv_prerequisites {
+    if tuning.mcv_prerequisites {
         wanted.extend_from_slice(profiles.mcv_prereq_plan_indices());
     }
+    if tuning.rebuild_barracks {
+        wanted.extend(barracks_indices(rules));
+    }
     sim.forgive_failed_base_sites(owner, FAILED_SITES, |index| wanted.contains(&index));
+}
+
+fn barracks_indices(rules: &RuleSet) -> impl Iterator<Item = i32> + '_ {
+    rules
+        .build_barracks_types
+        .iter()
+        .filter_map(|name| rules.object(name))
+        .map(|ty| ty.base_plan_type_index)
+}
+
+fn site_failed(house: &crate::sim::house_state::HouseState, wanted: i32) -> bool {
+    house
+        .base_plan()
+        .nodes()
+        .iter()
+        .any(|node| node.type_or_control == wanted && node.retry_count >= FAILED_SITES)
 }
 
 /// `owner`'s base plan builds a `wanted` BuildingType next
 /// ([`Simulation::bring_base_building_forward`]), unless it is naval while
 /// the house chooses no naval buildings, or a node of it twice found no
 /// place to stand.
-fn move_building_ahead(sim: &mut Simulation, rules: &RuleSet, owner: InternedId, wanted: i32) {
+fn move_building_ahead(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    wanted: i32,
+    tuning: &BrainTuning,
+) {
     let Some(house) = sim.houses().get(&owner) else {
         return;
     };
@@ -588,14 +593,11 @@ fn move_building_ahead(sim: &mut Simulation, rules: &RuleSet, owner: InternedId,
     {
         return;
     }
-    // A building that twice found no place to stand waits its turn.
-    if house
-        .base_plan()
-        .nodes()
-        .iter()
-        .any(|node| node.type_or_control == wanted && node.retry_count >= FAILED_SITES)
-    {
+    if site_failed(house, wanted) {
         return;
+    }
+    if tuning.rebuild_barracks && barracks_indices(rules).any(|index| index == wanted) {
+        sim.reopen_lost_base_node(owner, wanted);
     }
     sim.bring_base_building_forward(owner, wanted);
 }
@@ -905,6 +907,7 @@ fn think_with_cache(
             vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         );
     if plans_strategy {
+        let was_defending = state.army.strategy.approach == Approach::Defend;
         army::strategy::assess(
             sim,
             rules,
@@ -915,6 +918,14 @@ fn think_with_cache(
             team_brief,
             &mut log,
         );
+        // Start the expansion quiet period after the defense ends. A minor
+        // intrusion must never prolong defense just to delay an MCV.
+        if was_defending
+            && tuning.early_expansion_enabled()
+            && state.army.strategy.approach != Approach::Defend
+        {
+            state.army.strategy.last_alarm = frame;
+        }
     }
     if plans_strategy && state.army.strategy.approach == Approach::LastStand {
         let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
@@ -1222,7 +1233,64 @@ fn think_with_cache(
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     let own_army = production::own_force(&view, profiles);
     let own_army_value = own_army.value;
-    let wants_mcv = (!has_yard && !has_mcv)
+    let expand_early = tuning.early_expansion_enabled();
+    let last_raid = (state.army.raid > 0)
+        .then_some(state.army.raid_frame)
+        .max((state.army.strategy.last_alarm > 0).then_some(state.army.strategy.last_alarm));
+    // Check pending and queued vehicles even when a raid has just interrupted
+    // expansion. Another factory must not order the same replacement MCV.
+    let mut vehicle_busy = false;
+    let mut ship_busy = false;
+    let mut mcv_coming = false;
+    for (_, factory) in sim.production().factories().holders_insertion_ordered() {
+        if factory.owner() != owner {
+            continue;
+        }
+        match factory.category() {
+            crate::sim::production::ProductionCategory::Vehicle => {
+                vehicle_busy |= factory.object().is_some()
+            }
+            crate::sim::production::ProductionCategory::Ship => {
+                ship_busy |= factory.object().is_some()
+            }
+            _ => continue,
+        }
+        if expand_early && !has_mcv && !mcv_coming {
+            mcv_coming = factory
+                .object()
+                .map(|object| object.type_id)
+                .into_iter()
+                .chain(factory.queue().iter().map(|queued| queued.type_id))
+                .any(|id| profiles.get(id).is_some_and(|p| p.kind == model::Kind::Mcv));
+        }
+    }
+    let committed_mcv = has_mcv || mcv_coming;
+    let early_mcv = expand_early
+        && army::expand::early_expansion(
+            frame,
+            refineries,
+            REFINERIES_FIRST,
+            factories.war_factories,
+            own_army_value,
+            last_raid,
+            matches!(
+                state.army.strategy.approach,
+                Approach::Defend | Approach::LastStand
+            ),
+        )
+        && army::expand::wants_early_expansion_mcv(
+            sim,
+            &view,
+            &state.memory,
+            rules,
+            &state.army,
+            land_reach,
+            yard_count,
+            committed_mcv,
+            slave_miner_economy,
+        );
+    let wants_mcv = early_mcv
+        || (!has_yard && !committed_mcv)
         || (tuning.expand_bases
             && army::expand::wants_expansion_mcv(
                 sim,
@@ -1234,11 +1302,11 @@ fn think_with_cache(
                 factories.naval_yards,
                 factories.war_factories,
                 yard_count,
-                has_mcv,
+                committed_mcv,
                 slave_miner_economy,
                 money,
                 own_army_value,
-                tuning.shore_pack_check,
+                tuning,
             ));
     // An MCV its player may not build yet: the building it lacks, such as
     // the service depot the retail MCVs need and the original AI's base plan
@@ -1351,6 +1419,7 @@ fn think_with_cache(
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
+        save_for_mcv: early_mcv,
         income_inactive: !army::strategy::income_active(
             &view,
             sim,
@@ -1366,23 +1435,6 @@ fn think_with_cache(
                 profiles,
                 &state.army.strategy,
             );
-            let mut vehicle_busy = false;
-            let mut ship_busy = false;
-            for factory in sim
-                .production()
-                .factories()
-                .iter_insertion_ordered()
-                .into_iter()
-            {
-                if factory.owner() != owner || factory.object().is_none() {
-                    continue;
-                }
-                match factory.category() {
-                    crate::sim::production::ProductionCategory::Vehicle => vehicle_busy = true,
-                    crate::sim::production::ProductionCategory::Ship => ship_busy = true,
-                    _ => {}
-                }
-            }
             let unit_factory_idle = if rules.npatch() {
                 (factories.war_factories > 0 && !vehicle_busy)
                     || (factories.naval_yards > 0 && !ship_busy)
@@ -1642,11 +1694,26 @@ fn think_with_cache(
             .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, Some(&roster)))
             .flatten()
     };
+    // `RebuildBarracks=`: a barracks it lost comes back ahead of the rest.
+    let lost_barracks = || {
+        if !rebuilds_barracks(tuning, factories.barracks, refineries, first_refineries) {
+            return None;
+        }
+        let index = wanted_from_roster(
+            sim,
+            rules,
+            &view,
+            Some(&roster),
+            &rules.build_barracks_types,
+        )?;
+        (!site_failed(sim.houses().get(&owner)?, index)).then_some(index)
+    };
     // Low power first (AA defenses go dark without it), then the first war
-    // factory and anti-aircraft defense, then spare power, a field's refinery,
-    // and the building its MCV lacks ahead of tech.
+    // factory, a lost barracks and anti-aircraft defense, then spare power, a
+    // field's refinery, and the building its MCV lacks ahead of tech.
     state.wanted_building = power_plant(true)
         .or_else(first_war_factory)
+        .or_else(lost_barracks)
         .or_else(air_defense)
         .or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
@@ -1896,6 +1963,18 @@ fn stranded_army(
     } else {
         0
     }
+}
+
+/// `RebuildBarracks=`: with no barracks standing once it has its first
+/// refineries, it wants one back ahead of its tech; its base plan alone puts
+/// the barracks behind every building the commander brings forward.
+fn rebuilds_barracks(
+    tuning: &BrainTuning,
+    barracks: i32,
+    refineries: u32,
+    first_refineries: u32,
+) -> bool {
+    tuning.rebuild_barracks && barracks == 0 && refineries >= first_refineries
 }
 
 fn report(sim: &Simulation, owner: InternedId, frame: u32, log: Vec<String>) {
@@ -2303,6 +2382,10 @@ mod air_tests;
 mod island_tests;
 
 #[cfg(all(test, tests_sim_commander))]
+#[path = "rebuild_barracks_tests.rs"]
+mod rebuild_barracks_tests;
+
+#[cfg(all(test, tests_sim_commander))]
 #[test]
 fn shared_thinks_hold_the_period_after_one_phase_change() {
     for frame in 0..30 {
@@ -2321,3 +2404,7 @@ fn shared_thinks_hold_the_period_after_one_phase_change() {
     }
     assert_eq!(next_think(u32::MAX - 2, 30, true), u32::MAX);
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "home_rally_tests.rs"]
+mod home_rally_tests;
