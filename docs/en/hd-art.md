@@ -182,10 +182,12 @@ Cannon, a deployed Slave Miner) takes one picture too, placed at its
 by its barrel's when it has one (`GTGCANTUR.VXL`, then `GTGCANBARL.VXL`), or
 by the only VXL it loads (`SAM.VXL`). It moves with the turret's recoil, not
 with a barrel's own. For that, give the turret and the barrel a file each,
-named by its own VXL: when the pack has both, each draws in place of its part
-and the barrel recoils. A picture of more than 32 frames takes its bank from
-the gun's running counter, one bank a step, so a Gattling Cannon can turn in
-more steps than its VXL's two. The building under it draws as before.
+named by its own VXL. When the pack has both, the barrel recoils independently.
+For pictures with more than 32 frames, the gun's counter advances the whole
+gun or the separate turret by one bank per step. A separate barrel paired
+with a turret always uses bank 0. A Gattling Cannon can therefore use more
+than its VXL's two animation steps in a single gun picture. The building
+under it draws as before.
 
 The frames stream onto HD pages of their own (512 MiB at most) the way
 `Picture=` frames do (`render::hd_voxel`, `render::picture_stream`). When the
