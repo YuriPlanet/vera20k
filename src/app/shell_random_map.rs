@@ -18,7 +18,9 @@ use crate::sim::rng::MainRng;
 use crate::ui::coop_score_shell::CoopScorePage;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::page::Pointer;
-use crate::ui::skirmish_shell::{ChooseMapSelection, SavedSeedMode, SkirmishShellState};
+use crate::ui::skirmish_shell::{
+    ChooseMapModalLayout, ChooseMapSelection, SavedSeedMode, SkirmishShellState,
+};
 use crate::util::config::GameConfig;
 
 /// Teardown slide requested by the random-map setup dialog.
@@ -1286,15 +1288,31 @@ pub fn poll_random_map_generation(
     (true, accept)
 }
 
-/// Cancel the setup dialog, abandoning any generation and every retained
-/// result associated with this random-map selection.
+/// The room must be able to send its current seed, preview and starts
+/// throughout a replacement, including while the confirmation is open.
+fn replacing_room_seed(session: &MatchSession) -> bool {
+    session.host()
+        && session
+            .network_setup()
+            .and_then(|setup| setup.selected_map_file.as_deref())
+            .is_some_and(|file| file.eq_ignore_ascii_case(RANDMAP_SED))
+}
+
 pub fn cancel_random_map_setup(
     game_config: Option<&GameConfig>,
+    session: &MatchSession,
     skirmish_shell: &mut SkirmishShellState,
     skirmish_aux: &mut SkirmishAuxOwner,
     runtime: &mut MultiplayerShellRuntime,
 ) {
-    let dir = random_map_dir(game_config);
+    let dir = if replacing_room_seed(session) {
+        // The editor can discard its large candidate. The original start
+        // table remains available for the room's load and marker display.
+        skirmish_aux.random_map_retention_mut().generated_header = runtime.start_staging();
+        None
+    } else {
+        random_map_dir(game_config)
+    };
     skirmish_aux.set_random_map_generation(None);
     let _ = cancel_random_map_setup_owners(
         runtime,
@@ -1306,7 +1324,7 @@ pub fn cancel_random_map_setup(
 }
 
 /// The random-map run has returned to the hidden chooser: unless its
-/// Use Map closed it or asks to eject AI players, it shows again and its
+/// Use Map closed it or asks about lost seats, it shows again and its
 /// first paint slides it in.
 pub fn show_choose_map_after_random_map(skirmish_shell: &mut SkirmishShellState) {
     if skirmish_shell.random_map_setup_modal().is_some() {
@@ -1324,9 +1342,8 @@ pub fn show_choose_map_after_random_map(skirmish_shell: &mut SkirmishShellState)
 /// always call [`show_choose_map_after_random_map`] afterwards.
 #[must_use]
 pub fn accept_random_map_setup(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
+    game_config: Option<&GameConfig>,
+    layout: &ChooseMapModalLayout,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
     skirmish_aux: &mut SkirmishAuxOwner,
@@ -1335,7 +1352,32 @@ pub fn accept_random_map_setup(
     session: &MatchSession,
     process_assets: &ProcessAssets,
 ) -> Option<ChooseMapSelection> {
-    let dir = random_map_dir(config.game_config());
+    let replacing = replacing_room_seed(session);
+    if replacing {
+        let chooser = skirmish_shell.choose_map_modal()?;
+        if !chooser.random_map_button_enabled() {
+            return None;
+        }
+        let mode = chooser.random_maps_game_mode(maps.modes())?;
+        let crate::ui::skirmish_shell::AcceptOutcome::Commit(options) =
+            skirmish_shell.random_map_setup_modal()?.accept()
+        else {
+            return None;
+        };
+        let setup =
+            crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode.resolve(maps.modes())?);
+        let after = session
+            .preview_network_map(setup, RANDMAP_SED.into(), options.num_players)
+            .ok()?;
+        let selection = ChooseMapSelection {
+            mode,
+            record_index: None,
+        };
+        if !skirmish_shell.approve_or_defer_generator(selection, session.network_setup()?, &after) {
+            return None;
+        }
+    }
+    let dir = random_map_dir(game_config);
     let options = accept_random_map_setup_owners(
         runtime,
         skirmish_shell.random_map_setup_modal_slot_mut(),
@@ -1344,16 +1386,25 @@ pub fn accept_random_map_setup(
     )?;
     skirmish_aux.set_random_map_generation(None);
     match commit_random_map_setup(
-        platform,
-        config,
-        renderer,
-        chrome,
+        dir.as_deref(),
+        layout,
         skirmish_shell,
         maps,
-        session,
-        process_assets,
+        process_assets.reads_ares_way(),
         &options,
     ) {
+        Ok(Some(selection))
+            if !replacing
+                && super::shell_skirmish::ask_about_map_seats(
+                    chrome,
+                    skirmish_shell,
+                    maps,
+                    session,
+                    selection,
+                ) =>
+        {
+            None
+        }
         Ok(selection) => selection,
         Err(err) => {
             // The dialog has already torn down at this point. Do not leave an
@@ -1393,23 +1444,17 @@ fn rasterise_map(
     )
 }
 
-/// Persist accepted random-map setup, refresh the sentinel record, and return
-/// the selection to commit unless the AI eject confirmation is showing.
+/// Persist the accepted seed and refresh the chooser's generated map.
 fn commit_random_map_setup(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    chrome: &ShellChromeOwner,
+    dir: Option<&std::path::Path>,
+    layout: &ChooseMapModalLayout,
     skirmish_shell: &mut SkirmishShellState,
     maps: &mut Maps,
-    session: &MatchSession,
-    process_assets: &ProcessAssets,
+    ares: bool,
     options: &crate::map::rmg::RmgOptions,
 ) -> anyhow::Result<Option<ChooseMapSelection>> {
-    let dir = random_map_dir(config.game_config())
-        .ok_or_else(|| anyhow::anyhow!("no game config; cannot locate VERA's Maps folder"))?;
-    let ares = process_assets.reads_ares_way();
-    crate::util::file_system::create_dir_all(&dir)?;
+    let dir = dir.ok_or_else(|| anyhow::anyhow!("no game config for the maps folder"))?;
+    crate::util::file_system::create_dir_all(dir)?;
     crate::util::file_system::write(dir.join(RANDMAP_SED), options.to_sed_bytes(ares))?;
 
     let description_text = options.description.display_text();
@@ -1418,36 +1463,15 @@ fn commit_random_map_setup(
     } else {
         &description_text
     };
-    let chooser_layout = crate::app::frontend::shell_layout::choose_map_layout(
-        renderer,
-        chrome.screen(),
-        chrome.shell_route(),
-        skirmish_shell,
-    );
     let Some(modal) = skirmish_shell.choose_map_modal_mut() else {
         return Ok(None);
     };
-    let index = maps.create_random_map(modal, display, options.num_players, &chooser_layout);
-    let mode = modal.selected_mode;
-    let _ = modal;
-    if let Some(index) = index {
-        let selection = ChooseMapSelection {
-            mode,
+    Ok(maps
+        .create_random_map(modal, display, options.num_players, layout)
+        .map(|index| ChooseMapSelection {
+            mode: modal.selected_mode,
             record_index: Some(index),
-        };
-        if super::shell_skirmish::prompt_choose_map_eject(
-            &platform.window,
-            chrome,
-            skirmish_shell,
-            maps,
-            session,
-            selection,
-        ) {
-            return Ok(None);
-        }
-        return Ok(Some(selection));
-    }
-    Ok(None)
+        }))
 }
 
 /// The pointer on the random-map setup widgets: their cues' sounds go in

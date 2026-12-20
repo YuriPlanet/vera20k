@@ -592,6 +592,7 @@ pub enum LoadingStartup {
         seed: MatchSeed,
         game_mode: ScenarioGameMode,
         native_id_prefix: u32,
+        smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
     },
     AuthoredCampaignReplay {
         start: Box<crate::sim::scenario_bootstrap::AuthoredCampaignStart>,
@@ -602,6 +603,7 @@ pub enum LoadingStartup {
         game_mode: ScenarioGameMode,
         game_speed: i32,
         native_id_prefix: u32,
+        smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
     },
     Campaign(PreparedCampaignStartup),
     Accepted(PreparedMatchStartup),
@@ -633,6 +635,18 @@ impl MatchSpec {
 }
 
 impl LoadingStartup {
+    pub fn smudge_placement(&self) -> crate::sim::smudge_grid::MapSmudgePlacement {
+        match self {
+            Self::Replay {
+                smudge_placement, ..
+            }
+            | Self::AuthoredCampaignReplay {
+                smudge_placement, ..
+            } => *smudge_placement,
+            _ => crate::sim::smudge_grid::MapSmudgePlacement::Authored,
+        }
+    }
+
     pub fn authored_campaign(
         &self,
     ) -> Option<crate::sim::scenario_bootstrap::AuthoredCampaignLaunch<'_>> {
@@ -1257,6 +1271,7 @@ mod tests {
             },
             game_mode,
             native_id_prefix: 0,
+            smudge_placement: Default::default(),
         };
         let wol_replay = replay(SessionMode::Wol);
         assert_eq!(
@@ -1712,6 +1727,7 @@ mod tests {
                 seed,
                 game_mode: mode,
                 native_id_prefix: 0,
+                smudge_placement: Default::default(),
             };
             assert!(!replay.allows_player_copilot(), "replay {mode:?}");
         }

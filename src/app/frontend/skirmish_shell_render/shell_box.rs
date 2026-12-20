@@ -332,11 +332,12 @@ pub fn render_size(renderer: &RendererState, screen: &GameScreen) -> (i32, i32) 
 pub fn choose_map_prompt_shell_box(
     maps: &Maps,
     strings: &Strings,
-    prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
-) -> ShellBox {
-    let (body, ok) = super::text::choose_map_prompt_labels(maps, strings, prompt);
+    modal: &crate::ui::skirmish_shell::ChooseMapModalState,
+) -> Option<ShellBox> {
+    let prompt = modal.message_box.as_ref()?;
+    let (body, ok) = super::text::choose_map_prompt_labels(maps, strings, prompt, modal);
     let cancel = strings.label("GUI:Cancel", "Cancel");
-    prompt.shell_box(body, ok, cancel)
+    Some(prompt.shell_box(body, ok, cancel))
 }
 
 /// Use Map's box `shell_box` ([`choose_map_prompt_shell_box`]) on `parts`
@@ -360,7 +361,7 @@ pub fn choose_map_prompt_box(
     use crate::ui::skirmish_shell::ChooseMapPromptKind as Kind;
     let background = atlas.and_then(|atlas| {
         match prompt.kind {
-            Kind::EjectAi | Kind::RandomMapFailed => None,
+            Kind::EjectAi | Kind::EjectPlayers | Kind::RandomMapFailed => None,
             _ => atlas.ra2_dialog_background,
         }
         .or_else(|| atlas.mode_two_dialog_background(None))

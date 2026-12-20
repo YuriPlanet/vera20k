@@ -287,6 +287,8 @@ fn object_line(entity: &MapEntity) -> String {
         ..
     } = entity;
     let high = u8::from(entity.high);
+    let recruitable_a = u8::from(entity.recruitable_a);
+    let recruitable_b = u8::from(entity.recruitable_b);
     let group = entity.group;
     let veterancy = entity.veterancy.unwrap_or(0);
     let base = format!("{owner},{type_id},{health},{cell_x},{cell_y}");
@@ -299,11 +301,15 @@ fn object_line(entity: &MapEntity) -> String {
         }
         // ...,SubCell,Mission,Facing,Tag,Veterancy,Group,High,Recruitable A/B
         EntityCategory::Infantry => {
-            format!("{base},{sub_cell},None,{facing},None,{veterancy},{group},{high},1,0")
+            format!(
+                "{base},{sub_cell},None,{facing},None,{veterancy},{group},{high},{recruitable_a},{recruitable_b}"
+            )
         }
         // ...,Facing,Mission,Tag,Veterancy,Group,High,FollowsIndex,Recruitable A/B
         EntityCategory::Unit => {
-            format!("{base},{facing},None,None,{veterancy},{group},{high},-1,1,0")
+            format!(
+                "{base},{facing},None,None,{veterancy},{group},{high},-1,{recruitable_a},{recruitable_b}"
+            )
         }
         // ...,Facing,Mission,Tag,Veterancy,Group,Recruitable A/B
         EntityCategory::Aircraft => {
@@ -487,6 +493,55 @@ mod tests {
             .map(|o| (o.rx, o.ry, o.overlay_id, o.frame))
             .collect();
         assert_eq!(placed, [(3, 1, 300, 7)]);
+    }
+
+    #[test]
+    fn generated_neutral_defenders_keep_both_recruitment_flags_on_export() {
+        use crate::map::rmg::{
+            MapGeometry, RmgGrid, RmgOptions, emit, phases::urban_areas::UrbanObject,
+        };
+
+        let options = RmgOptions::default();
+        let geometry = MapGeometry::from_options(&options);
+        let mut map = emit::empty_map_from_geometry(&options, geometry);
+        emit::populate(&mut map, &RmgGrid::from_geometry(geometry), &[], &[], &[]);
+        let guards = [
+            ("SREF", EntityCategory::Unit, (44, 50)),
+            ("VIRUS", EntityCategory::Infantry, (43, 52)),
+        ]
+        .map(|(name, category, cell)| UrbanObject {
+            name: name.into(),
+            category,
+            cell,
+            facing: 64,
+            derelict: false,
+        });
+        emit::populate_urban(&mut map, &guards);
+
+        // A base defense call needs both permissions. Check asymmetric
+        // pairs as well to catch swapped columns or a fixed pair of ones.
+        assert!(
+            map.entities
+                .iter()
+                .all(|e| e.recruitable_a && e.recruitable_b)
+        );
+        for flags in [(true, true), (false, true), (true, false), (false, false)] {
+            for guard in &mut map.entities {
+                (guard.recruitable_a, guard.recruitable_b) = flags;
+            }
+            let text = multiplayer_map_text(&map, "Defenders", 2, 2, None, None);
+            let read = MapFile::from_bytes(text.as_bytes()).unwrap();
+            assert_eq!(read.entities.len(), guards.len());
+            for guard in &guards {
+                let e = read
+                    .entities
+                    .iter()
+                    .find(|e| e.type_id == guard.name)
+                    .unwrap();
+                assert_eq!(e.category, guard.category);
+                assert_eq!((e.recruitable_a, e.recruitable_b), flags, "{}", guard.name);
+            }
+        }
     }
 
     /// VERA extension: a derelict's unpowered flag survives export, where the

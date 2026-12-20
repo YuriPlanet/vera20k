@@ -488,6 +488,60 @@ fn map_entity(type_id: &str, category: EntityCategory, cell: (u16, u16)) -> MapE
 }
 
 #[test]
+fn missing_map_infantry_cells_still_consume_constructor_ids_and_draws() {
+    use crate::map::authored_overlay::NativeOverlayMapShape;
+    let rules = constructor_rules();
+    let mut terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+    let cells: Vec<_> = NativeOverlayMapShape::new(32, 32)
+        .recalc_cells()
+        .into_iter()
+        .map(|(x, y)| (x as u16, y as u16))
+        .collect();
+    terrain.test_set_native_allocated_cells(&cells);
+    let mut later = None;
+    for (point, admitted) in [
+        ((17, 16), true), // Outside the local area, within the map.
+        ((16, 16), false),
+        ((49, 48), false),
+        ((42, 10), false),
+        ((10, 42), false),
+        ((0, 0), false),
+        ((48, 48), true),
+    ] {
+        let mut sim = Simulation::with_seed(519);
+        install_american_house(&mut sim.interner, &mut sim.houses);
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(618));
+        sim.set_playfield_bounds_for_test(Some(
+            crate::map::playfield::PlayfieldBounds::from_raw_local_size(32, 32, [2, 4, 28, 22]),
+        ));
+        sim.install_resolved_terrain_for_new_map(terrain.clone());
+        let mut first = map_entity("E1", EntityCategory::Infantry, point);
+        first.sub_cell = 1;
+        let second = map_entity("E1", EntityCategory::Infantry, (26, 26));
+        let count = sim.spawn_from_map(&[first, second], Some(&rules));
+        assert_eq!(count, 1 + u32::from(admitted), "{point:?}");
+        assert_eq!(sim.entities().contains(1), admitted);
+        let retained = sim.entities().get(2).unwrap();
+        assert_eq!(retained.native_unique_id(), 620);
+        let identity = (
+            retained.techno_ctor_random_word(),
+            sim.scenario_rng.logical_state(),
+        );
+        assert_eq!(later.get_or_insert_with(|| identity.clone()), &identity);
+        let totals = sim.houses[&retained.owner()].tracking();
+        assert_eq!(
+            totals.active_count(EntityCategory::Infantry, retained.type_ref()),
+            count as i32
+        );
+        assert_eq!(
+            totals.owned_count_for_test(EntityCategory::Infantry, retained.type_ref()),
+            count as i32
+        );
+        assert!(sim.raw_infantry_count_mismatches().is_empty());
+    }
+}
+
+#[test]
 fn generated_bindings_are_complete_and_in_map_order_before_any_actor_is_created() {
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(519);

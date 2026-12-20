@@ -1224,9 +1224,12 @@ pub fn populate_launch_houses(
         // the constructor value zero and stamps generated computer slots with
         // Rules.MaxIQLevels in non-campaign sessions.
         if !slot.is_human {
-            // The chosen seat determines the controller unless the match
-            // requires Original AI for everyone. Humans keep Original AI.
-            let profile = if !rules.general.vera_ai || sim.session.uses_campaign_world() {
+            // Only historical VERA seats depended on the match-wide switch.
+            // An explicit VERA AI opponent always gets the adaptive commander.
+            let profile = if sim.session.uses_campaign_world()
+                || (slot.ai_profile == crate::rules::vera_ai::AiProfile::Vera
+                    && !rules.general.vera_ai)
+            {
                 crate::rules::vera_ai::AiProfile::Original
             } else {
                 slot.ai_profile
