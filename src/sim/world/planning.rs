@@ -1643,6 +1643,26 @@ pub fn planning_draw_graph(
     })
 }
 
+/// Most actors get a token at spawn, even if they never have a plan.
+/// Only Deliberate can draw from that token alone. Check token membership
+/// later, once we know which actors actually need a full row.
+fn planning_draw_candidates(entities: &EntityStore, planning: &PlanningState) -> Vec<u64> {
+    let mut ids: Vec<_> = entities
+        .selected_or_on_mission_ids(crate::sim::mission::MissionType::Deliberate)
+        .collect();
+    if !planning.paths.is_empty() {
+        ids.extend(
+            planning
+                .paths
+                .iter()
+                .filter_map(|(&actor, path)| (!path.nodes.is_empty()).then_some(actor)),
+        );
+        ids.sort_unstable();
+        ids.dedup();
+    }
+    ids
+}
+
 fn build_planning_draw_graph(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -1816,7 +1836,10 @@ fn build_planning_draw_graph(
     }
     let mut actors = Vec::new();
     use crate::sim::mission::MissionType;
-    for (actor_id, entity, hot) in entities.iter_with_hot() {
+    for actor_id in planning_draw_candidates(entities, planning) {
+        let Some((entity, hot)) = entities.get_with_hot(actor_id) else {
+            continue;
+        };
         let path = (!planning.paths.is_empty())
             .then(|| planning.paths.get(&actor_id))
             .flatten();

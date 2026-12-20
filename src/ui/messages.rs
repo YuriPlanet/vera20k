@@ -682,12 +682,19 @@ impl MessageList {
     /// its highlight tail. Past that, each paint draws the same label and
     /// requests no MessageCharTyped, so a standing picture may skip paints.
     pub fn revealing(&self) -> bool {
+        self.reveal_due(0, 0)
+    }
+
+    /// A new line needs its first paint immediately. Once it starts typing,
+    /// count the wait from the paint that last advanced its text.
+    pub fn reveal_due(&self, wall_ms: u32, interval_ms: u32) -> bool {
         self.messages.iter().any(|message| {
             message.reveal.is_some_and(|reveal| {
                 reveal.count == 0
-                    || u64::from(reveal.count)
-                        < message.text.encode_utf16().count() as u64
-                            + u64::from(TEXT_LABEL_HIGHLIGHT_UNITS)
+                    || (wall_ms.wrapping_sub(reveal.last_wall_ms) >= interval_ms
+                        && u64::from(reveal.count)
+                            < message.text.encode_utf16().count() as u64
+                                + u64::from(TEXT_LABEL_HIGHLIGHT_UNITS))
             })
         })
     }
