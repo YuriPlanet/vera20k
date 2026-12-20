@@ -165,17 +165,40 @@ fn building_gun_parts(turret: Option<SmolStr>, barrel: Option<SmolStr>) -> Optio
     }
 }
 
-/// The pictures of building `type_id`'s voxel gun, for [`HdVoxels::entry`].
+/// What stands for a building's voxel gun: one picture of all of it, or its
+/// turret's and its barrel's, so the barrel recoils on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BuildingGun<T> {
+    Whole(T),
+    Parts { turret: T, barrel: T },
+}
+
+/// The ready pictures of building `type_id`'s voxel gun at facing `step`:
+/// a turret's and a barrel's own when the pack has both, else the one of the
+/// whole gun. `frame` is the gun's running HVA counter (`+0x148`), so a
+/// picture can hold more animation frames than the VXL; a barrel beside a
+/// turret keeps frame 0, as its VXL does.
 pub(super) fn building_gun_pictures(
     hd: &HdVoxels,
     rules: &crate::rules::ruleset::RuleSet,
     type_id: &str,
-) -> Option<usize> {
+    step: u8,
+    frame: u32,
+    house: crate::rules::house_colors::HouseColorIndex,
+) -> Option<BuildingGun<ShpSpriteEntry>> {
     let voxel = rules.loaded_voxel_model(type_id)?;
-    hd.model(building_gun_parts(
-        voxel.auxiliary().map(image_name),
-        voxel.barrel().map(image_name),
-    )?)
+    let [turret, barrel] = [voxel.auxiliary(), voxel.barrel()].map(|part| part.map(image_name));
+    if let (Some(turret), Some(barrel)) = (&turret, &barrel) {
+        let own = |image: &SmolStr| hd.model([image.clone(), SmolStr::default()]);
+        if let (Some(turret), Some(barrel)) = (own(turret), own(barrel)) {
+            return Some(BuildingGun::Parts {
+                turret: hd.entry(turret, step, frame, house)?,
+                barrel: hd.entry(barrel, step, 0, house)?,
+            });
+        }
+    }
+    let gun = hd.model(building_gun_parts(turret, barrel)?)?;
+    hd.entry(gun, step, frame, house).map(BuildingGun::Whole)
 }
 
 /// Pair a unit's body picture with its gun picture when all present VXL parts

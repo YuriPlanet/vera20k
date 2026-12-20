@@ -180,8 +180,12 @@ The voxel gun on a building (`TurretAnimIsVoxel=`: a Sentry Gun, a Grand
 Cannon, a deployed Slave Miner) takes one picture too, placed at its
 `TurretAnimX=`/`TurretAnimY=` point. It is named by its turret's VXL followed
 by its barrel's when it has one (`GTGCANTUR.VXL`, then `GTGCANBARL.VXL`), or
-by the only VXL it loads (`SAM.VXL`). It moves with the turret's recoil; a
-barrel's own recoil does not show. The building under it draws as before.
+by the only VXL it loads (`SAM.VXL`). It moves with the turret's recoil, not
+with a barrel's own. For that, give the turret and the barrel a file each,
+named by its own VXL: when the pack has both, each draws in place of its part
+and the barrel recoils. A picture of more than 32 frames takes its bank from
+the gun's running counter, one bank a step, so a Gattling Cannon can turn in
+more steps than its VXL's two. The building under it draws as before.
 
 The frames stream onto HD pages of their own (512 MiB at most) the way
 `Picture=` frames do (`render::hd_voxel`, `render::picture_stream`). When the
