@@ -182,13 +182,18 @@ pub(crate) const LAND_RAID_CELLS: i32 = 16;
 /// within [`LAND_RAID_CELLS`] of its base's middle: its ships could not
 /// stop it, its land units can.
 pub(crate) fn land_raid(view: &View, profiles: &Profiles) -> bool {
-    view.seen.iter().any(|enemy| {
-        enemy.kind.fights()
-            && distance_sq(view.base_center, enemy.cell) <= LAND_RAID_CELLS * LAND_RAID_CELLS
-            && profiles
-                .get(enemy.type_id)
-                .is_some_and(|profile| !profile.naval && !profile.flies)
-    })
+    // Count every unit in a formation, even if its lead is outside the base.
+    !view
+        .nearby(
+            std::iter::once((view.base_center, LAND_RAID_CELLS)),
+            |enemy| {
+                enemy.kind.fights()
+                    && profiles
+                        .get(enemy.type_id)
+                        .is_some_and(|profile| !profile.naval && !profile.flies)
+            },
+        )
+        .is_empty()
 }
 
 /// Whether a factory keeps a choice worth `worth` beside the best, worth

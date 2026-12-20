@@ -913,7 +913,7 @@ fn bunker_rules() -> RuleSet {
         .replace("5=BUNKER\n", "5=BUNKER\n6=BNKR\n")
         .replace(
             "[HARV]",
-            "[BNKR]\nStrength=600\nCost=500\nOwner=Americans\nCanBeOccupied=yes\n\
+            "[BNKR]\nTechLevel=1\nStrength=600\nCost=500\nOwner=Americans\nCanBeOccupied=yes\n\
              MaxNumberOccupants=5\n\
              [E1]\nStrength=125\nCost=200\nOwner=Americans\nOccupier=yes\n[HARV]",
         );
@@ -953,16 +953,7 @@ fn bunker_house(
     (sim, rules, owner, ids)
 }
 
-fn keeps(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    crate::sim::commander_bridge::keeps_manned_bunker(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.houses,
-        &sim.type_tech_levels,
-        rules,
-        id,
-    )
-}
+use crate::sim::house_strategy::keeps_manned_bunker as keeps;
 
 fn crew(sim: &Simulation, id: u64) -> usize {
     sim.substrate.entities.get(id).map_or(0, |building| {
@@ -992,6 +983,15 @@ fn only_vera_ais_manned_battle_bunker_stays_out_of_its_sales() {
     }
 }
 
+#[test]
+fn a_crew_does_not_protect_a_civilian_garrison_from_sale() {
+    use crate::rules::vera_ai::AiProfile;
+    let (mut sim, rules, _, ids) = bunker_house(Some(AiProfile::Adaptive), true);
+    sim.supply_object_tech_level_for_test(rules.object("BNKR").unwrap(), -1);
+    assert_eq!(crew(&sim, ids[2]), 1);
+    assert!(!keeps(&sim, &rules, ids[2]));
+}
+
 /// The house's own sales leave the selectable VERA AI's manned Battle Bunker
 /// and its crew alone: the economy rebuild's sale (from the last node down),
 /// the fire sale and the all-to-hunt. With the stable profile each of them
@@ -1005,6 +1005,10 @@ fn vera_ai_sells_no_battle_bunker_from_under_its_crew() {
         let sold: Vec<bool> = ids.iter().map(|&id| selling(&sim, id)).collect();
         assert_eq!(sold[2], !kept, "rebuild, {profile:?}: {sold:?}");
         assert!(sold[1], "rebuild, {profile:?}: {sold:?}");
+        if kept {
+            assert!(plan_types(&sim, &rules, owner).contains(&("BNKR".to_owned(), (18, 10))));
+            assert_eq!(crew(&sim, ids[2]), 1);
+        }
 
         let (mut sim, rules, owner, ids) = bunker_house(Some(profile), true);
         crate::sim::house_strategy::fire_sale(

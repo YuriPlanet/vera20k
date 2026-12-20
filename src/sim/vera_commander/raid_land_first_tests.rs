@@ -95,6 +95,25 @@ fn a_land_raid_is_an_enemy_land_unit_in_the_base() {
     }
 }
 
+#[test]
+fn a_raider_counts_when_its_formation_lead_is_outside_the_base() {
+    let (rules, mut sim, owner) = arena(5000);
+    let lead = sim
+        .spawn_object("TANK", "Americans", 23, 23, 0, &rules)
+        .unwrap();
+    sim.spawn_object("TANK", "Americans", 12, 10, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut world = view::FrameWorldIndex::default();
+    world.rebuild(&sim, &rules, &profiles, true);
+    let view =
+        view::View::read_with_index(&sim, &rules, &profiles, owner, false, false, &world).unwrap();
+    assert_eq!(view.seen.len(), 1);
+    assert_eq!(view.seen[0].id, lead);
+    assert!(distance_sq(view.base_center, view.seen[0].cell) > LAND_RAID_CELLS.pow(2));
+    assert!(land_raid(&view, &profiles));
+}
+
 /// `SaveForBest=`: the land list, worth less than half the ships', is left
 /// out and the ships go first; while enemy land units raid the base it
 /// stays and goes first, also where the land army does not reach the enemy

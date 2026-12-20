@@ -580,43 +580,6 @@ pub fn occupant_can_enter(
     )
 }
 
-/// Whether the house's own sales (the economy rebuild's, the fire sale, the
-/// all-to-hunt) leave building `id` standing: VERA AI's Battle Bunker with
-/// infantry inside (`KeepMannedBunkers=`), which a sale would empty.
-pub fn keeps_manned_bunker(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    houses: &Houses,
-    type_tech_levels: &TypeTechLevels,
-    rules: &RuleSet,
-    id: u64,
-) -> bool {
-    let Some(building) = entities.get(id) else {
-        return false;
-    };
-    if building.passenger_role().occupants().is_empty() {
-        return false;
-    }
-    let Some(house) = houses.get(&building.owner()) else {
-        return false;
-    };
-    house.plays_commander()
-        && house
-            .ai_rules(rules)
-            .vera_brain_tuning()
-            .is_some_and(|tuning| tuning.keep_manned_bunkers)
-        && interner
-            .object_type(building.type_ref(), rules)
-            .is_some_and(|object| {
-                object.can_be_occupied
-                    && !crate::sim::passenger::uses_civilian_garrison_ownership(
-                        type_tech_levels,
-                        building,
-                        object,
-                    )
-            })
-}
-
 /// Whether map building `building` of type `object` passes between the
 /// civilian house and its first occupant's house.
 pub fn garrison_passes_ownership(
