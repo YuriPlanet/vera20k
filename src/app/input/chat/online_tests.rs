@@ -516,6 +516,317 @@ fn clearing_a_clipped_watcher_line_allows_a_fresh_message() {
     });
 }
 
+fn compose(ctx: &mut MessageCtx<'_>, session: &mut MatchSession, mode: SessionMode, text: &str) {
+    commit_text(
+        ctx,
+        session,
+        &mut BeaconManager::default(),
+        &ImeState::default(),
+        &Strings::new(None),
+        mode,
+        text,
+        &mut ChatEffects::default(),
+    );
+}
+
+#[test]
+fn a_composition_commit_preserves_the_full_draft_until_enter() {
+    crate::test_fixture::on_game_stack(|| {
+        let strings = Strings::new(None);
+        for mode in [SessionMode::Wol, SessionMode::Lan] {
+            with_room(mode, 1200, |ctx, session| {
+                let mut effects = ChatEffects::default();
+                for (target, peers) in [
+                    (ChatTarget::All, vec![1, 2]),
+                    (ChatTarget::Allies, vec![1]),
+                    (ChatTarget::Listeners, vec![1]),
+                ] {
+                    assert!(open_edit(ctx, session, &strings, target, &mut effects));
+                    keys(
+                        ctx,
+                        session,
+                        &strings,
+                        mode,
+                        "x".repeat(97).encode_utf16().map(EditKey::Unit),
+                        &mut effects,
+                    );
+                    let echoes = ctx.messages.messages().to_vec();
+                    compose(ctx, session, mode, "中");
+                    assert!(queued(session).is_empty());
+                    assert_eq!(ctx.messages.messages(), echoes);
+                    assert_eq!(
+                        ctx.messages.list().edit_ime_state(),
+                        Some((format!("{}中", "x".repeat(97)), 98))
+                    );
+                    keys(ctx, session, &strings, mode, [EditKey::Enter], &mut effects);
+                    assert_eq!(
+                        queued(session),
+                        [
+                            (peers.clone(), "x".repeat(20)),
+                            (peers, format!("{}中 ", "x".repeat(77)))
+                        ]
+                    );
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_narrow_composition_waits_through_further_keys_and_can_be_cancelled() {
+    crate::test_fixture::on_game_stack(|| {
+        let mode = SessionMode::Wol;
+        let strings = Strings::new(None);
+        for width in [35, 215] {
+            with_room(mode, width, |ctx, session| {
+                let mut effects = ChatEffects::default();
+                for end in [EditKey::RightClick, EditKey::Escape, EditKey::Enter] {
+                    assert!(open_edit(
+                        ctx,
+                        session,
+                        &strings,
+                        ChatTarget::All,
+                        &mut effects
+                    ));
+                    compose(ctx, session, mode, "候选");
+                    let draft = "沙漠🌵".repeat(52);
+                    compose(ctx, session, mode, &draft);
+                    keys(
+                        ctx,
+                        session,
+                        &strings,
+                        mode,
+                        "ok".encode_utf16().map(EditKey::Unit),
+                        &mut effects,
+                    );
+                    assert!(queued(session).is_empty());
+                    assert_eq!(
+                        ctx.messages.list().edit_ime_state().unwrap().0,
+                        format!("候选{draft}ok")
+                    );
+                    keys(ctx, session, &strings, mode, [end], &mut effects);
+                    let sent = queued(session);
+                    if end == EditKey::Enter {
+                        let body: String = sent
+                            .iter()
+                            .map(|(to, part)| {
+                                assert_eq!(to, &[1, 2]);
+                                assert!(part.encode_utf16().count() <= 97);
+                                part.as_str()
+                            })
+                            .collect();
+                        assert_eq!(body, format!("候选{draft}ok "));
+                    } else {
+                        assert!(sent.is_empty());
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn ordinary_wrapping_still_sends_but_composition_cannot_bypass_private_words() {
+    crate::test_fixture::on_game_stack(|| {
+        let mode = SessionMode::Wol;
+        let strings = Strings::new(None);
+        with_room(mode, 1200, |ctx, session| {
+            let mut effects = ChatEffects::default();
+            assert!(open_edit(
+                ctx,
+                session,
+                &strings,
+                ChatTarget::All,
+                &mut effects
+            ));
+            keys(
+                ctx,
+                session,
+                &strings,
+                mode,
+                "x".repeat(98).encode_utf16().map(EditKey::Unit),
+                &mut effects,
+            );
+            assert_eq!(queued(session), [(vec![1, 2], "x".repeat(20))]);
+            keys(
+                ctx,
+                session,
+                &strings,
+                mode,
+                [EditKey::Escape],
+                &mut effects,
+            );
+            for fit in [30, 100] {
+                for line in [
+                    format!("/r {}", "私".repeat(128)),
+                    format!("{} /r private", "x".repeat(96)),
+                    format!("{} /page Friend private", "x".repeat(96)),
+                    format!("{} /r\tprivate", "x".repeat(96)),
+                    format!("{} /page\nFriend private", "x".repeat(96)),
+                ] {
+                    assert!(open_edit(
+                        ctx,
+                        session,
+                        &strings,
+                        ChatTarget::All,
+                        &mut effects
+                    ));
+                    let prefix = ctx.messages.list().edit_line().unwrap().text;
+                    let width = ctx
+                        .bit_font
+                        .text_width(&format!("{prefix}{}", "x".repeat(fit)))
+                        as i32;
+                    ctx.messages.list_mut().set_width(width + 8 + 10 + 1);
+                    compose(ctx, session, mode, &line);
+                    assert!(queued(session).is_empty());
+                    keys(ctx, session, &strings, mode, [EditKey::Enter], &mut effects);
+                    assert!(queued(session).is_empty());
+                    assert_eq!(
+                        ctx.messages.messages().last().unwrap().text,
+                        crate::i18n::tr("VERA:LobbyCommandOnly")
+                    );
+                }
+            }
+        });
+    });
+}
+
+#[test]
+fn selecting_a_beacon_does_not_publish_an_allied_draft_as_a_label() {
+    crate::test_fixture::on_game_stack(|| {
+        let strings = Strings::new(None);
+        for mode in [SessionMode::Lan, SessionMode::Wol] {
+            with_room(mode, 1200, |ctx, session| {
+                let mut beacons = BeaconManager::default();
+                let slot = beacons.store(0, [256, 256, 0], None).unwrap();
+                let mut effects = ChatEffects::default();
+                let input = |ctx: &mut MessageCtx<'_>,
+                             session: &mut MatchSession,
+                             key: EditKey,
+                             beacons: &mut BeaconManager| {
+                    apply_input(
+                        ctx,
+                        session,
+                        beacons,
+                        &ImeState::default(),
+                        &strings,
+                        mode,
+                        key,
+                        &mut ChatEffects::default(),
+                    );
+                };
+                for key in [EditKey::Enter, EditKey::Escape] {
+                    beacons.clear_selection();
+                    assert!(open_edit(
+                        ctx,
+                        session,
+                        &strings,
+                        ChatTarget::Allies,
+                        &mut effects
+                    ));
+                    let text = "中".repeat(150);
+                    compose(ctx, session, mode, &text);
+                    beacons.set_selected(0, slot);
+                    input(ctx, session, key, &mut beacons);
+                    let sent = queued(session);
+                    if key == EditKey::Enter {
+                        assert!(sent.iter().all(|(to, _)| to == &[1]));
+                        assert_eq!(
+                            sent.into_iter().map(|(_, s)| s).collect::<String>(),
+                            format!("{text} ")
+                        );
+                    } else {
+                        assert!(sent.is_empty());
+                    }
+                    assert!(beacons.iter().next().unwrap().2.label().is_empty());
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn preedit_and_committed_text_preview_only_in_the_beacon_editor() {
+    crate::test_fixture::on_game_stack(|| {
+        let strings = Strings::new(None);
+        for mode in [SessionMode::Lan, SessionMode::Wol] {
+            with_room(mode, 1200, |ctx, session| {
+                let mut effects = ChatEffects::default();
+                let mut beacons = BeaconManager::default();
+                let slot = beacons.store(0, [256, 256, 0], None).unwrap();
+                for editing_label in [false, true] {
+                    if editing_label {
+                        assert!(open_beacon_edit(
+                            ctx,
+                            session,
+                            &mut beacons,
+                            &strings,
+                            mode,
+                            &mut effects
+                        ));
+                    } else {
+                        assert!(open_edit(
+                            ctx,
+                            session,
+                            &strings,
+                            ChatTarget::Listeners,
+                            &mut effects
+                        ));
+                        beacons.set_selected(0, slot);
+                    }
+                    let mut ime = ImeState::default();
+                    ime.set_target(Some(ImeTarget::InGameChat));
+                    ime.set_preedit("zhong".encode_utf16().collect(), 5);
+                    composition_changed(
+                        &ime,
+                        ctx.messages,
+                        &mut beacons,
+                        ctx.sim_runtime,
+                        session,
+                        mode,
+                        &mut effects.radar_events,
+                    );
+                    let label = |b: &BeaconManager| {
+                        String::from_utf16_lossy(b.iter().next().unwrap().2.label())
+                    };
+                    assert_eq!(label(&beacons), if editing_label { "zhong_" } else { "" });
+                    ime.set_preedit(Vec::new(), 0);
+                    commit_text(
+                        ctx,
+                        session,
+                        &mut beacons,
+                        &ime,
+                        &strings,
+                        mode,
+                        "中",
+                        &mut effects,
+                    );
+                    assert_eq!(label(&beacons), if editing_label { "中_" } else { "" });
+                    assert!(session.take_network_send_requests().is_empty());
+                    apply_input(
+                        ctx,
+                        session,
+                        &mut beacons,
+                        &ime,
+                        &strings,
+                        mode,
+                        EditKey::Enter,
+                        &mut effects,
+                    );
+                    if editing_label {
+                        assert!(matches!(
+                            session.take_network_send_requests().as_slice(),
+                            [NetworkSendRequest::BeaconText { .. }]
+                        ));
+                    } else {
+                        assert_eq!(queued(session), [(vec![1], "中 ".into())]);
+                    }
+                }
+            });
+        }
+    });
+}
+
 #[test]
 fn explicit_send_protects_watchers_and_players() {
     crate::test_fixture::on_game_stack(|| {

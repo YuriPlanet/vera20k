@@ -609,6 +609,17 @@ pub fn commit_text(
     if !ctx.messages.editing() {
         return;
     }
+    // An input-method commit can be followed by more composition,
+    // keyboard editing or cancellation. Only submission delivers it.
+    if session_mode.is_network()
+        && !text.is_empty()
+        && matches!(
+            ctx.messages.chat().target,
+            ChatTarget::All | ChatTarget::Listeners | ChatTarget::Allies
+        )
+    {
+        ctx.messages.list_mut().defer_overflow();
+    }
     for unit in text.encode_utf16() {
         apply_input(
             ctx,
@@ -656,7 +667,7 @@ pub fn composition_changed(
         messages.chat().target,
         ChatTarget::Skirmish | ChatTarget::Watcher
     ) && messages.editing()
-        && composition(ime).is_some()
+        && ime.composition(ImeTarget::InGameChat).is_some()
     {
         follow_label(
             ime,
@@ -690,9 +701,13 @@ fn follow_label(
     typed: Option<Vec<u16>>,
     radar_events: &mut Vec<(u16, u16)>,
 ) {
-    // A visible online draft may still be a private command. Only
-    // preview a label in the dedicated hidden editor during online play.
-    if messages.chat().target.online_chat(session_mode) {
+    // Visible online chat can contain a private command. On LAN keep
+    // composition off the beacon even before the first commit.
+    if messages.chat().target.online_chat(session_mode)
+        || messages.list().has_composed_draft()
+        || (messages.chat().target != ChatTarget::None
+            && ime.composition(ImeTarget::InGameChat).is_some())
+    {
         return;
     }
     let mut text = typed
@@ -1089,14 +1104,31 @@ fn apply_input(
 ) {
     // GetEditBuffer 0x005D4400 reads the list's own buffer, which keeps the
     // last text after Input ends the edit.
-    let before = ctx
-        .messages
-        .list()
-        .edit_typed()
-        .map(<[u16]>::to_vec)
-        .unwrap_or_default();
     let font = ctx.bit_font;
     let (list, chat) = ctx.messages.list_and_chat_mut();
+    let draft = list.has_composed_draft();
+    let before = if !draft && key == EditKey::RightClick {
+        list.edit_typed().unwrap_or_default().to_vec()
+    } else {
+        Vec::new()
+    };
+    // Keep word boundaries through any later reflow of a pasted
+    // online draft. Dropping a tab could turn "/r" into "/rtext".
+    let key =
+        if draft && chat.target.online_chat(session_mode) && matches!(key, EditKey::Unit(9..=13)) {
+            EditKey::Unit(u16::from(b' '))
+        } else {
+            key
+        };
+    if key == EditKey::Enter
+        && chat.target.online_chat(session_mode)
+        && chat.overflow != Some(LineKind::Command)
+        && list
+            .draft_continuations()
+            .any(|tail| lobby_command(strings, &String::from_utf16_lossy(tail), false))
+    {
+        chat.overflow = Some(LineKind::Command);
+    }
     let mut result = list.input(key, &|text| font.text_width(text) as i32);
     if chat.target == ChatTarget::Watcher {
         watcher_input(ctx, strings, key, result, effects);
@@ -1148,74 +1180,76 @@ fn apply_input(
     {
         return;
     }
-    let typed = match &result {
-        EditInput::Sent(text) => text.encode_utf16().collect(),
-        _ => ctx
-            .messages
-            .list()
-            .edit_typed()
-            .map_or(before, <[u16]>::to_vec),
-    };
-    // 0x0055E642..0x0055E734: result 1 with an own beacon selected, results
-    // 2 and 4 and an open composition update the first selected beacon;
-    // Escape clears and sends its label instead.
-    let own = beacons::own_selected(beacons, ctx.sim_runtime);
-    if (own && result == EditInput::Typed)
-        || matches!(
-            result,
-            EditInput::Deleted | EditInput::Ended | EditInput::Overflowed(_)
-        )
-        || composition(ime).is_some()
-    {
-        if key == EditKey::Escape {
+    // A composed player draft belongs to its chat audience through
+    // submission, even if a beacon was selected after the edit opened.
+    if !draft {
+        let own = beacons::own_selected(beacons, ctx.sim_runtime);
+        let typed = match &result {
+            EditInput::Sent(text) => text.encode_utf16().collect(),
+            _ => ctx
+                .messages
+                .list()
+                .edit_typed()
+                .map_or(before, <[u16]>::to_vec),
+        };
+        // Keep the selected beacon label in sync with the open edit.
+        // Escape clears the label and sends that change.
+        if (own && result == EditInput::Typed)
+            || matches!(
+                result,
+                EditInput::Deleted | EditInput::Ended | EditInput::Overflowed(_)
+            )
+            || composition(ime).is_some()
+        {
+            if key == EditKey::Escape {
+                edit_beacon_and_apply(
+                    beacons,
+                    ctx.sim_runtime,
+                    session,
+                    session_mode,
+                    None,
+                    BeaconTarget::Selected,
+                    true,
+                    &mut effects.radar_events,
+                );
+            } else {
+                follow_label(
+                    ime,
+                    ctx.messages,
+                    beacons,
+                    ctx.sim_runtime,
+                    session,
+                    session_mode,
+                    Some(typed.clone()),
+                    &mut effects.radar_events,
+                );
+            }
+        }
+        // An owned beacon receives the submission as its label.
+        if matches!(result, EditInput::Sent(_) | EditInput::Overflowed(_)) && own {
+            // With a beacon selected, an overflow would broadcast the new
+            // remainder, which can itself start a command.
+            if matches!(result, EditInput::Overflowed(_))
+                && ctx.messages.chat().target.online_chat(session_mode)
+                && lobby_command(strings, &String::from_utf16_lossy(&typed), true)
+            {
+                return;
+            }
             edit_beacon_and_apply(
                 beacons,
                 ctx.sim_runtime,
                 session,
                 session_mode,
-                None,
+                Some(&typed),
                 BeaconTarget::Selected,
                 true,
                 &mut effects.radar_events,
             );
-        } else {
-            follow_label(
-                ime,
-                ctx.messages,
-                beacons,
-                ctx.sim_runtime,
-                session,
-                session_mode,
-                Some(typed.clone()),
-                &mut effects.radar_events,
-            );
-        }
-    }
-    // 0x0055E77B..0x0055E7AE: results 3 and 4 with an own beacon selected
-    // send the buffer as its label, and no line.
-    if matches!(result, EditInput::Sent(_) | EditInput::Overflowed(_)) && own {
-        // With a beacon selected, an overflow would broadcast the new
-        // remainder, which can itself start a command.
-        if matches!(result, EditInput::Overflowed(_))
-            && ctx.messages.chat().target.online_chat(session_mode)
-            && lobby_command(strings, &String::from_utf16_lossy(&typed), true)
-        {
+            if matches!(result, EditInput::Sent(_)) {
+                ctx.messages.chat_mut().target = ChatTarget::None;
+            }
             return;
         }
-        edit_beacon_and_apply(
-            beacons,
-            ctx.sim_runtime,
-            session,
-            session_mode,
-            Some(&typed),
-            BeaconTarget::Selected,
-            true,
-            &mut effects.radar_events,
-        );
-        if matches!(result, EditInput::Sent(_)) {
-            ctx.messages.chat_mut().target = ChatTarget::None;
-        }
-        return;
     }
     match result {
         EditInput::Ended if key == EditKey::Escape => {
@@ -1240,7 +1274,7 @@ fn apply_input(
                 strings,
                 &mut effects.sounds,
                 target,
-                &text,
+                crate::ui::messages::submitted_lines(&text),
             );
             if let Some(want) = pause_command(&text).filter(|_| whole_line) {
                 effects.pause_commands.push(want);
@@ -1258,7 +1292,7 @@ fn apply_input(
                 strings,
                 &mut effects.sounds,
                 target,
-                &chunk,
+                std::iter::once(chunk.as_str()),
             );
         }
         _ => {}
@@ -1360,7 +1394,14 @@ fn reserve_lobby_command(
         EditInput::Sent(text) => {
             text.insert_str(0, &chat.held_word);
             chat.held_word.clear();
-            if chat.overflow == Some(LineKind::Command) || lobby_command(strings, text, false) {
+            // Window wrapping and packet boundaries can differ. Check the
+            // full draft and every outgoing part before the first send.
+            if chat.overflow == Some(LineKind::Command)
+                || lobby_command(strings, text, false)
+                || crate::ui::messages::submitted_lines(text)
+                    .skip(1)
+                    .any(|line| lobby_command(strings, line, false))
+            {
                 chat.begin_line(ChatTarget::None);
                 lobby_notice(ctx);
                 return true;
@@ -1475,19 +1516,19 @@ pub fn send_to_all(
         strings,
         sounds,
         ChatTarget::All,
-        text,
+        std::iter::once(text),
     );
 }
 
 /// The send block `0x0055EDBF..0x0055F110` for results 3 and 4.
-fn send(
+fn send<'a>(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
     session_mode: SessionMode,
     strings: &Strings,
     sounds: &mut UiSounds,
     target: ChatTarget,
-    text: &str,
+    lines: impl Iterator<Item = &'a str>,
 ) {
     if !session_mode.is_network() {
         return;
@@ -1495,20 +1536,14 @@ fn send(
     let Some(local) = local_house(ctx.sim_runtime) else {
         return;
     };
-    let Some((recipients, refused)) = route(
-        session,
-        ctx.sim_runtime,
-        ctx.messages.chat(),
-        local,
-        target,
-    ) else {
+    let Some((mut recipients, refused)) =
+        route(session, ctx.sim_runtime, ctx.messages.chat(), local, target)
+    else {
         return;
     };
     if refused {
         crate::app::input::messages::post_observer_refusal(ctx, strings, sounds);
         ctx.messages.chat_mut().target = ChatTarget::None;
-    } else if !recipients.is_empty() {
-        session.request_chat(recipients, text.to_owned());
     }
     // 0x0055F0A8..0x0055F104: the local echo under the node name, sent or not.
     let name = crate::app::match_runtime::network_match::local_source(session)
@@ -1520,7 +1555,18 @@ fn send(
         ctx.rules,
         local,
     );
-    crate::app::input::messages::post_chat_line(ctx, sounds, &name, text, rgb);
+    let mut lines = lines.peekable();
+    while let Some(text) = lines.next() {
+        if !refused && !recipients.is_empty() {
+            let audience = if lines.peek().is_some() {
+                recipients.clone()
+            } else {
+                std::mem::take(&mut recipients)
+            };
+            session.request_chat(audience, text.to_owned());
+        }
+        crate::app::input::messages::post_chat_line(ctx, sounds, &name, text, rgb);
+    }
 }
 
 /// The observer gate `0x0055EE60..0x0055EF32` and the recipients
