@@ -18,6 +18,10 @@ autobenches = false
 path = "core_lib.rs"
 
 [[bin]]
+name = "scenario-check"
+path = "bin/scenario-check.rs"
+
+[[bin]]
 name = "parity-digest"
 path = "bin/parity-digest.rs"
 
