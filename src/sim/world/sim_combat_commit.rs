@@ -1476,6 +1476,7 @@ impl Simulation {
             self,
             &mut run,
             receivers,
+            None,
             rules,
             overlay_registry,
             &mut effects,
