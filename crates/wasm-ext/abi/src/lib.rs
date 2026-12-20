@@ -20,13 +20,33 @@ pub use client::{ClientEvent, ClientEventRecord, ClientHost, NodeInit, Source};
 pub use decide::DecideRecord;
 pub use event_kinds::{DELIVERED_EVENTS, FIRST_DELIVERED_EVENT, STOCK_EVENTS, event_kind_id};
 pub use sections::{
-    Delivery, MAX_NOTIFY_NAMES, MAX_VARS, VarDecl, VarScope, Visibility, notify_collision,
-    notify_id,
+    Delivery, MAX_MODEL_OUTPUTS, MAX_MODELS, MAX_NOTIFY_NAMES, MAX_VARS, ModelDecl, ModelTensor,
+    VarDecl, VarScope, Visibility, notify_collision, notify_id,
 };
 pub use triggers::{EventRecord, TriggerDef};
 
 /// The import module name for API 1.0 (`vera:sim@<major>.<minor>`).
 pub const SIM_IMPORT_MODULE: &str = "vera:sim@1.0";
+/// API 1.1: every 1.0 import plus [`INFER_IMPORTS`] (RFC 0003). All
+/// imports of one module name the same version.
+pub const SIM_IMPORT_MODULE_1_1: &str = "vera:sim@1.1";
+
+/// The imports `vera:sim@1.1` adds (RFC 0003 section 1).
+pub const INFER_IMPORTS: &[(&str, &str)] = &[
+    (
+        "infer_info",
+        "(model: i32, out: ptr, cap: i32, len_out: ptr) -> status",
+    ),
+    (
+        "infer_run",
+        "(model: i32, rows: i32, in: ptr, in_len: i32, out: ptr, cap: i32) -> status",
+    ),
+    (
+        "infer_submit",
+        "(model: i32, rows: i32, in: ptr, in_len: i32, ticket_out: ptr) -> status",
+    ),
+    ("infer_take", "(ticket: i32, out: ptr, cap: i32) -> status"),
+];
 
 /// The simulation imports this engine provides, with their core Wasm
 /// signatures as text (`params -> results`).

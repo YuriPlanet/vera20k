@@ -17,6 +17,7 @@ use crate::decoder_host::{self, for_each_decoder_import};
 use crate::host::{self, Ctx, Guest, for_each_import};
 use crate::instrument::METER;
 use crate::module::{Arg, Runtime, TrapKind, World};
+use crate::{SIM_IMPORT_MODULE, SIM_IMPORT_MODULE_1_1};
 
 pub struct Embedded {
     store: Store<Ctx>,
@@ -76,7 +77,7 @@ impl Guest for Cx<'_, '_> {
 /// A linker holding `world`'s imports.
 fn linker(engine: &Engine, world: World) -> Linker<Ctx> {
     let mut linker = Linker::new(engine);
-    let import_module = world.import_module();
+    let mut import_module = world.import_module();
     // The simulation list names [`host`] functions, the client list its
     // module.
     macro_rules! wrap {
@@ -97,8 +98,13 @@ fn linker(engine: &Engine, world: World) -> Linker<Ctx> {
         };
     }
     match world {
+        // A simulation module imports every function from one of the
+        // two versions (`module::check`).
         World::Sim => {
-            for_each_import!(wrap);
+            for version in [SIM_IMPORT_MODULE, SIM_IMPORT_MODULE_1_1] {
+                import_module = version;
+                for_each_import!(wrap);
+            }
         }
         World::Client => {
             for_each_client_import!(wrap);
@@ -194,7 +200,13 @@ impl Runtime for Embedded {
                 .instance
                 .get_typed_func::<(i32, i32), i32>(&mut self.store, name)
                 .and_then(|f| f.call(&mut self.store, (a, b))),
-            [Arg::I32(a), Arg::I64(b), Arg::I32(c), Arg::I32(d), Arg::I32(e)] => self
+            [
+                Arg::I32(a),
+                Arg::I64(b),
+                Arg::I32(c),
+                Arg::I32(d),
+                Arg::I32(e),
+            ] => self
                 .instance
                 .get_typed_func::<(i32, i64, i32, i32, i32), i32>(&mut self.store, name)
                 .and_then(|f| f.call(&mut self.store, (a, b, c, d, e))),

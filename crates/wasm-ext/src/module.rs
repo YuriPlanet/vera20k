@@ -8,14 +8,14 @@ use std::sync::Arc;
 use wasmparser::{FuncType, Payload, TypeRef, ValType, Validator, WasmFeatures};
 
 use crate::client::{CLIENT_IMPORT_MODULE, CLIENT_IMPORTS};
-use crate::decoder::{DECODER_IMPORT_MODULE, DECODER_IMPORTS};
 use crate::decide::{DecideRecord, ResultArea};
+use crate::decoder::{DECODER_IMPORT_MODULE, DECODER_IMPORTS};
 use crate::host::Ctx;
 use crate::instrument::{self, DEPTH, METER, STOP, STOP_BUDGET, STOP_DEPTH};
 use crate::sections::{self, Delivery, Sections};
 use crate::{
-    EventRecord, Export, Fault, IMPORTS, Limits, LoadError, MAX_MESSAGE_BYTES, ModuleState,
-    PAGE_BYTES, SIM_IMPORT_MODULE, SimHost, VarDecl,
+    EventRecord, Export, Fault, IMPORTS, INFER_IMPORTS, Limits, LoadError, MAX_MESSAGE_BYTES,
+    ModelDecl, ModuleState, PAGE_BYTES, SIM_IMPORT_MODULE, SIM_IMPORT_MODULE_1_1, SimHost, VarDecl,
 };
 
 /// Which world a module belongs to (RFC section 1): it decides the import
@@ -179,8 +179,15 @@ impl<R: Runtime> SimModuleOn<R> {
     /// Checks, rewrites and instantiates the module. No module code runs:
     /// modules with a `start` section are rejected.
     pub fn load(bytes: &[u8], limits: Limits) -> Result<Self, LoadError> {
-        check(bytes, World::Sim)?;
+        let infer = check(bytes, World::Sim)?;
         let sections = Arc::new(Sections::read(bytes).map_err(LoadError::Invalid)?);
+        // A module evaluating models declares them (RFC 0003 section 3).
+        if infer && sections.models.is_empty() {
+            return Err(LoadError::Invalid(format!(
+                "imports {SIM_IMPORT_MODULE_1_1} inference without declaring {}",
+                sections::MODELS
+            )));
+        }
         let delivery = sections.delivery;
         let max_pages = (limits.memory_bytes / PAGE_BYTES) as u64;
         let rewritten = instrument::rewrite(bytes, max_pages).map_err(LoadError::Invalid)?;
@@ -312,6 +319,12 @@ impl<R: Runtime> SimModuleOn<R> {
     /// `Wasm:name` actions).
     pub fn action_key(&self, name: &str) -> Option<i32> {
         self.sections.action_key(name)
+    }
+
+    /// The models the module's `vera.models` declares; an import's `model`
+    /// argument is an index into them.
+    pub fn models(&self) -> &[ModelDecl] {
+        &self.sections.models
     }
 
     /// The notification names the module's `vera.notify` declares, with
@@ -624,7 +637,13 @@ pub(crate) fn export_shaped(
     let Some((_, ty)) = exports.iter().find(|(export, _)| export == name) else {
         return Ok(false);
     };
-    let list = |types: &[ValType]| types.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+    let list = |types: &[ValType]| {
+        types
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     match ty.params() == params && ty.results() == results {
         true => Ok(true),
         false => Err(LoadError::Invalid(format!(
@@ -651,9 +670,13 @@ pub(crate) fn allowed_features() -> WasmFeatures {
 /// The RFC section 3 checks: the feature allowlist, no `start` section,
 /// imports only from `world`'s import module with known names, and shape
 /// limits. [`Sections::read`] reads the custom sections; a client module may
-/// not declare `vera.vars` or `vera.notify`, which are the simulation's
-/// (appendix "Custom sections", RFC 10 "Notifications").
-pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
+/// not declare `vera.vars`, `vera.notify` or `vera.models`, which are the
+/// simulation's (appendix "Custom sections", RFC 10 "Notifications").
+///
+/// A simulation module imports from `vera:sim@1.0` or `vera:sim@1.1`, one
+/// of them for all its imports; only 1.1 has [`INFER_IMPORTS`]. Returns
+/// whether the module imports one of those.
+pub(crate) fn check(bytes: &[u8], world: World) -> Result<bool, LoadError> {
     let invalid = |why: String| LoadError::Invalid(why);
     if bytes.len() > MAX_MODULE_BYTES {
         return Err(invalid(format!(
@@ -669,6 +692,8 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
             ))
         })?;
     let mut total_table_elements: u64 = 0;
+    let mut sim_version: Option<&str> = None;
+    let mut infer = false;
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
         match payload.map_err(|e| invalid(e.to_string()))? {
             Payload::StartSection { .. } => {
@@ -679,7 +704,10 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
             }
             Payload::CustomSection(section)
                 if world == World::Client
-                    && matches!(section.name(), sections::VARS | sections::NOTIFY) =>
+                    && matches!(
+                        section.name(),
+                        sections::VARS | sections::NOTIFY | sections::MODELS
+                    ) =>
             {
                 return Err(invalid(format!(
                     "a client module declares {}, which only simulation modules declare",
@@ -690,16 +718,34 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
                 let module = world.import_module();
                 for import in imports.into_imports() {
                     let import = import.map_err(|e| invalid(e.to_string()))?;
-                    if import.module != module {
+                    let minor_1 = world == World::Sim && import.module == SIM_IMPORT_MODULE_1_1;
+                    if import.module != module && !minor_1 {
+                        let available = match world {
+                            World::Sim => format!("{module} or {SIM_IMPORT_MODULE_1_1}"),
+                            _ => module.to_owned(),
+                        };
                         return Err(invalid(format!(
-                            "imports {}::{}; only {module} is available",
+                            "imports {}::{}; only {available} is available",
                             import.module, import.name
                         )));
+                    }
+                    if world == World::Sim {
+                        match sim_version {
+                            Some(version) if version != import.module => {
+                                return Err(invalid(format!(
+                                    "imports from both {version} and {}; one module uses one version",
+                                    import.module
+                                )));
+                            }
+                            _ => sim_version = Some(import.module),
+                        }
                     }
                     if !matches!(import.ty, TypeRef::Func(_)) {
                         return Err(invalid(format!("imports non-function {}", import.name)));
                     }
-                    if !world.imports().iter().any(|(name, _)| *name == import.name) {
+                    let inference = minor_1 && INFER_IMPORTS.iter().any(|(n, _)| *n == import.name);
+                    infer |= inference;
+                    if !inference && !world.imports().iter().any(|(name, _)| *name == import.name) {
                         return Err(invalid(format!("imports unknown function {}", import.name)));
                     }
                 }
@@ -743,7 +789,7 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
             _ => {}
         }
     }
-    Ok(())
+    Ok(infer)
 }
 
 /// `vera.delivery` must hold at least `min_bytes` (one `EventRecord` for a
