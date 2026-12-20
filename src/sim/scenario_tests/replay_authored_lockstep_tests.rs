@@ -603,9 +603,16 @@ fn missing_infantry_cell_does_not_block_destroyed_house_objectives() {
         [Tags]\nA0=0,Army,T0\nA1=0,Objects,T1\nA2=0,Start,T2\n\
         [Events]\nT0=1,9,0,12\nT1=1,11,0,12\nT2=1,8,0,12\n\
         [Actions]\nT0=1,56,0,0,0,0,0,0,A\nT1=1,56,0,1,0,0,0,0,A\nT2=1,56,0,2,0,0,0,0,A\n";
-    for (x, missing) in [(16, true), (17, false)] {
-        let name = format!("Objective{x}.map");
-        let soldier = format!("Neutral,E1,256,{x},16,1,Guard,0,None,0,-1,0,0,1");
+    // The packed lookup for (529,15) reaches the real (17,16) cell, so
+    // admission succeeds. Only Guard checks the actual position on its turn.
+    for (x, y, mission, initial, remaining) in [
+        (16, 16, "Guard", 0, 0),
+        (17, 16, "Guard", 1, 1),
+        (529, 15, "Guard", 1, 0),
+        (529, 15, "Area Guard", 1, 1),
+    ] {
+        let name = format!("Objective{x}{remaining}.map");
+        let soldier = format!("Neutral,E1,256,{x},{y},1,{mission},0,None,0,-1,0,0,1");
         directory.write(&name, &set_ini_values(map, "Infantry", &[("0", &soldier)]));
         let path = directory.path().join(&name);
         let file = path.to_str().unwrap();
@@ -620,15 +627,21 @@ fn missing_infantry_cell_does_not_block_destroyed_house_objectives() {
             Default::default(),
         );
         assert_eq!(recording.scene.map.entities.len(), 1);
-        recording.frame(&[]);
         let sim = recording.scene.sim();
         let neutral = sim.interner().get("Neutral").unwrap();
         assert_eq!(
             sim.houses()[&neutral].tracking().active_for_test().1,
-            i32::from(!missing)
+            initial
         );
+        recording.frame(&[]);
+        let sim = recording.scene.sim();
+        assert_eq!(
+            sim.houses()[&neutral].tracking().active_for_test().1,
+            remaining
+        );
+        assert_eq!(sim.houses()[&neutral].stats().units_lost(), 0);
         let flags = [0, 1, 2].map(|i| sim.trigger_runtime().local_variable_is_set(i));
-        assert_eq!(flags, [missing, missing, true]);
+        assert_eq!(flags, [remaining == 0, remaining == 0, true]);
         let log = recording.roundtrip();
         recording.verify(&root, file, &log);
     }

@@ -1003,6 +1003,24 @@ pub(super) fn apply_infantry_do_action(
     Ok(true)
 }
 
+/// Guard checks the actual position against the full map. A packed cell
+/// lookup can resolve a different row, and the local playfield is smaller.
+#[inline]
+pub(crate) fn guard_outside_map(
+    actor: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    bounds: Option<PlayfieldBounds>,
+    size_height: Option<i32>,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> bool {
+    if mission.effective().known() != Some(crate::sim::mission::MissionType::Guard) {
+        return false;
+    }
+    let [x, y] = super::ground_pose::position_world_xy(&actor.position);
+    !crate::sim::world::map_coordinates_legal(bounds, size_height, x, y)
+        && terrain.is_some_and(ResolvedTerrainGrid::has_size_diamond)
+}
+
 impl Simulation {
     /// What `InfantryClass::AI` does with an infantryman's action after its
     /// `Process`: the first Doing=-1 dispatch also reaches this owner for an
@@ -1054,17 +1072,28 @@ impl Simulation {
         //51BE3E..51BE52 latches Team+82 from the retained playfield byte+3D5.
         // A fresh bounds query would discard ordinary movement's hysteresis.
         // A team that holds the latch already is only read (`util::forked`).
-        if self.substrate.entities.in_playfield(id)
+        let Some((actor, core, mission)) = self.substrate.entities.get_with_core_and_mission(id)
+        else {
+            return Ok(DamageCommitReceipt::default());
+        };
+        if core.status().in_playfield()
             && self.team_script_vm.member_team_leaving_map(id) == Some(false)
         {
             self.team_script_vm.mark_member_team_leaving_map(id);
         }
-        // Not ported: 51BE59..51BEBE removes a teamless infantryman on Guard
-        // whose Location fails MapClass::CoordinatesLegal 568350 (vt+0x3A0,
-        // then UnInit, returning before the thief capture). UNREACHABLE: the
-        // test is the map Size diamond that every cell lies in, as for the
-        // Unit's Guard map exit (movement/per_cell.rs), and an infantryman
-        // running AI always stands or flies over a map cell.
+        if guard_outside_map(
+            actor,
+            *mission,
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.map.resolved_terrain.as_ref(),
+        ) && self.team_script_vm.member_team_leaving_map(id).is_none()
+        {
+            let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
+            self.stun(id, context.reborrow());
+            self.uninit_with_context(id, context);
+            return Ok(DamageCommitReceipt::default());
+        }
         // InfantryClass::AI51BEC0 calls TryThiefVehicleCapture5202F0 before
         // the second Ready/Commence. Success returns before Fear/Fire/Doing.
         let capture = self.infantry_try_thief_capture(id, rules, registry, effects)?;
