@@ -2,7 +2,9 @@
 //! descriptor, House population for launch and special houses, alliances,
 //! shroud option and the AI opening credit grant.
 
-use super::starting_objects::{launch_unit_budget, seed_starting_extra_units_from_budget};
+use super::starting_objects::{
+    StartCellCheck, launch_unit_budget, seed_starting_extra_units_from_budget,
+};
 use super::{
     NativeStartAssignment, PreFillScenarioPrefixPlanError, StockOfflinePrefixProjection,
     ares_place_starting_construction_yard, ares_settle_starting_construction_yards,
@@ -689,12 +691,17 @@ fn apply_resolved_skirmish_launch_session(
     };
     // Protect a shared start from being filled by support units before
     // all the houses assigned to it have received their bases.
-    let per_house = visit_houses
+    let stock_start = visit_houses
         && !ares
         && !descriptor.legacy_base_order
         && !(session.shares_bases() && start_assignment.has_shared_start_cell(&slots));
     let mut armies_complete = true;
     if visit_houses {
+        let base_check = if stock_start {
+            StartCellCheck::Vehicle
+        } else {
+            StartCellCheck::Search
+        };
         enum BasePlacement {
             Skipped,
             Placed,
@@ -729,6 +736,7 @@ fn apply_resolved_skirmish_launch_session(
                     owner,
                     waypoint.rx,
                     waypoint.ry,
+                    base_check,
                     bounds,
                     rules,
                     resolved_terrain,
@@ -776,6 +784,7 @@ fn apply_resolved_skirmish_launch_session(
                         owner,
                         waypoint.rx,
                         waypoint.ry,
+                        base_check,
                         bounds,
                         rules,
                         resolved_terrain,
@@ -823,7 +832,7 @@ fn apply_resolved_skirmish_launch_session(
                 continue;
             }
             let placement = place_base(sim, &slot.owner_name, waypoint);
-            if per_house {
+            if stock_start {
                 // A failed base ends army creation before this house's support
                 // or refund. Exhausting support placement attempts is a success.
                 if matches!(placement, BasePlacement::Blocked) {
@@ -845,7 +854,7 @@ fn apply_resolved_skirmish_launch_session(
         }
     }
 
-    if !per_house {
+    if !stock_start {
         seed_extras(sim, &slots);
     }
 

@@ -1165,6 +1165,7 @@ fn shared_starts_use_cells_even_when_gather_reuses_a_waypoint_number() {
 
 #[test]
 fn blocked_base_ends_the_army_pass_but_a_support_shortage_pays_the_refund() {
+    use super::starting_objects::StartCellCheck;
     use crate::skirmish_launch::{AiDifficulty, SkirmishLaunchMode, battle_session};
     let _stock = crate::rules::ares_switch::read_ares_way(false);
     let rules = RuleSet::from_ini(&launch_fixture_ini(
@@ -1257,6 +1258,7 @@ fn blocked_base_ends_the_army_pass_but_a_support_shortage_pays_the_refund() {
                     owner,
                     24,
                     36,
+                    StartCellCheck::Vehicle,
                     bounds,
                     &rules,
                     &terrain,
@@ -1272,6 +1274,7 @@ fn blocked_base_ends_the_army_pass_but_a_support_shortage_pays_the_refund() {
                     owner,
                     24,
                     36,
+                    StartCellCheck::Vehicle,
                     bounds,
                     &rules,
                     &terrain,
@@ -1284,6 +1287,83 @@ fn blocked_base_ends_the_army_pass_but_a_support_shortage_pays_the_refund() {
             sim.scenario_rng.native_state_hex(),
             control.scenario_rng.native_state_hex()
         );
+    }
+}
+
+#[test]
+fn a_base_vehicle_can_enter_a_real_edge_cell_but_its_fallback_stays_playable() {
+    use crate::map::authored_overlay::NativeOverlayMapShape;
+    use crate::skirmish_launch::SkirmishLaunchMode;
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&launch_fixture_ini(
+        "[General]\nBaseUnit=AMCV,SMCV\n[Clear]\nBuildable=yes\n\
+         [VehicleTypes]\n0=AMCV\n1=SMCV\n\
+         [AMCV]\nOwner=Americans\nStrength=500\nSpeed=4\nTechLevel=1\n\
+         [SMCV]\nOwner=Russians\nStrength=500\nSpeed=4\nTechLevel=1\n",
+    ))
+    .unwrap();
+    // The near edge of the map starts at x+y=45, the playable area at 55.
+    // At the opposite edge the last playable sum is 136.
+    let mut terrain = crate::map::resolved_terrain::test_retail_clear_grid(96, 96);
+    let cells: Vec<_> = NativeOverlayMapShape::new(44, 52)
+        .recalc_cells()
+        .into_iter()
+        .map(|(x, y)| (x as u16, y as u16))
+        .collect();
+    terrain.test_set_native_allocated_cells(&cells);
+    for (base, unholy, legacy, expected) in [
+        ((27, 27), false, false, Some((27, 27))),
+        ((27, 27), false, true, None),
+        ((22, 22), false, false, None),
+        ((65, 66), true, false, Some((68, 69))),
+        ((65, 66), true, true, None),
+    ] {
+        let map = one_start_prefix_map(Waypoint {
+            index: 0,
+            rx: base.0,
+            ry: base.1,
+        });
+        let mut session = one_player_battle_launch("edge.map").session().clone();
+        session.options.unit_count = 0;
+        session.options.bases = true;
+        if unholy {
+            session.mode = SkirmishLaunchMode::stock(4).unwrap();
+        }
+        let mut launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+        if legacy {
+            launch = launch.with_legacy_base_order_for_replay();
+        }
+        let mut sim = techno_constructor_start_sim(57, 96);
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+        sim.install_playfield_from_map_header(&map.header);
+        sim.install_resolved_terrain_for_new_map(terrain.clone());
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        assert!(sim.rebuild_dynamic_navigation(&rules));
+        let result = apply_explicit_skirmish_launch_session(
+            &mut sim,
+            &map,
+            &HouseRoster::default(),
+            &rules,
+            &terrain,
+            &launch,
+        );
+        assert_eq!(result.spawned_mcvs, if unholy { 2 } else { 1 });
+        for (id, e, _) in sim.substrate.entities.iter_with_hot() {
+            let xy = (e.position.rx(), e.position.ry());
+            let in_play = sim.substrate.entities.status(id).unwrap().in_playfield();
+            assert!(terrain.cell(xy.0, xy.1).is_some());
+            if sim.interner.resolve(e.type_ref()) == "SMCV" {
+                assert!(unholy && in_play);
+                assert_eq!(xy, base);
+            } else if let Some(requested) = expected {
+                assert_eq!(xy, requested);
+                assert!(!in_play);
+            } else {
+                assert!(in_play, "a fallback must be inside the playfield");
+            }
+        }
     }
 }
 
