@@ -1418,3 +1418,47 @@ fn missile_spawn_attack_cell_can_restore_the_object_destination() {
         "Phobos off keeps the original object destination"
     );
 }
+
+#[test]
+fn moving_spawn_targets_use_the_launch_cell_for_aircraft_and_keep_buildings() {
+    let mut rules = make_spawner_rules();
+    rules.general.fix_original_bugs = true;
+    let (destination, _) = launched_missile_destination(&rules, "HORNET");
+    assert_eq!(destination, NavTargetRef::cell(20, 10));
+    let (destination, target) = launched_missile_destination(&rules, "TARGET");
+    assert_eq!(destination, NavTargetRef::Object { id: target });
+}
+
+#[test]
+fn moving_spawn_targets_must_stay_in_the_carriers_range() {
+    let mut rules = make_spawner_rules();
+    rules.general.fix_original_bugs = true;
+    for (distance, retained) in [(6401, true), (6656, false)] {
+        let mut sim = flat_sim();
+        let ship = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let tank = sim
+            .spawn_object("MOBILE", "Yuri", 20, 10, 0, &rules)
+            .unwrap();
+        let target = TargetKind::Entity(tank);
+        sim.substrate.update_spawn_manager(ship, |manager| {
+            manager.set_target(Some(target));
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+        assert_eq!(
+            sim.substrate.spawn_manager(ship).unwrap().current_target(),
+            Some(target)
+        );
+        move_target_to_x_distance(&mut sim, tank, distance);
+        sim.substrate.update_spawn_manager(ship, |manager| {
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+        assert_eq!(
+            sim.substrate.spawn_manager(ship).unwrap().current_target(),
+            retained.then_some(target)
+        );
+    }
+}

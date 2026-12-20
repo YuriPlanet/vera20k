@@ -374,6 +374,26 @@ pub(crate) fn spawn_manager_ai(
         owner_id,
         UninitContext::new(rules).with_effects(frame_effects),
     ) {
+        // The native range check (0x006B7B43) runs only on leaving Idle.
+        // Check again before the wing can renew a pursuit or turn back
+        // from its return flight. A cleared target uses the normal recall.
+        let manager = host.manager_ref();
+        if rules.general.fix_original_bugs
+            && manager.update_timer().expired(host.frame())
+            && manager.mode() != SpawnManagerMode::Idle
+            && let Some(target @ TargetKind::Entity(id)) =
+                manager.queued_target().or(manager.current_target())
+            && host
+                .sim
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|entity| entity.category() != EntityCategory::Structure)
+            && !host.pool_is_spawn_missile()
+            && !host.can_fire_at(target)
+        {
+            clear_all_targets(&mut host);
+        }
         ai(&mut host);
     }
 }
@@ -975,7 +995,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                     rules.phobos() && rules.combat_damage.phobos_missile_spawn_attack_cell;
                 target.map(|target| {
                     let requested = crate::sim::components::NavTargetRef::from(target);
-                    if !attack_cell {
+                    if !attack_cell && !rules.general.fix_original_bugs {
                         return requested;
                     }
                     let TargetKind::Entity(id) = target else {
@@ -985,12 +1005,24 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                         if entity.category() == EntityCategory::Structure {
                             return requested;
                         }
+                        // A moving Foot can supply its next waypoint, and
+                        // a departing plane can reject the object order
+                        // altogether, leaving Retreat to aim the rocket.
+                        if !attack_cell
+                            && entity.category() != EntityCategory::Aircraft
+                            && !entity.locomotor.as_ref().is_some_and(|loco| {
+                                loco.jumpjet_runtime().is_some()
+                                    && entity.navigation.nav_com().is_some()
+                            })
+                        {
+                            return requested;
+                        }
                         return crate::sim::components::NavTargetRef::cell(
                             entity.position.rx(),
                             entity.position.ry(),
                         );
                     }
-                    if let Some(terrain) = self.sim.terrain_objects.get(id) {
+                    if attack_cell && let Some(terrain) = self.sim.terrain_objects.get(id) {
                         let (rx, ry) = terrain.cell();
                         return crate::sim::components::NavTargetRef::cell(rx, ry);
                     }
