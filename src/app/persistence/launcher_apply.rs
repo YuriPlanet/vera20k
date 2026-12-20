@@ -249,13 +249,10 @@ fn apply_box(
         // scenario's rules read it, so a running match keeps what it started
         // with and every peer, save and replay plays the same rules.
         C::BuildingProductionQueue => process_assets.set_building_production_queue(on),
-        // VERA improvement (docs/en/vera-ai.md): a rule switch as the Building
-        // Production Queue is; the next offline scenario reads it.
-        C::OriginalAi => process_assets.set_original_ai(on),
         // Allow Wasm client automation in offline skirmish; online rooms decide
         // this per room (`HostRules::automation_allowed`).
         C::AutomationAllowed => process_assets.set_automation_allowed(on),
-        // Experimental, a rule switch as Original AI is: the next offline
+        // Experimental rule switch. The next offline
         // scenario reads it, and only while its master switch is on.
         C::ExperimentalMaster | C::PerFactoryQueues => {
             process_assets.set_per_factory_queues(settings.effective_per_factory_queues());

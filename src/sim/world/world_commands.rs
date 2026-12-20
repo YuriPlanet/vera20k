@@ -421,9 +421,10 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), CommandRefusal> {
         let command_owner = command_owner.into();
+        let module_order = sender == CommandSender::ModuleOrder;
         let (sender, house_order) = match sender {
             CommandSender::Player(source) => (source, false),
-            CommandSender::HouseOrder => (None, true),
+            CommandSender::HouseOrder | CommandSender::ModuleOrder => (None, true),
         };
         // A semantic envelope cannot promote an embedded record into an
         // authenticated source. DoList supplies this byte from its raw entry.
@@ -666,7 +667,7 @@ impl Simulation {
                 )
                 .result(),
             Command::PlanningRecord { record } => {
-                CommandRefusal::Other.unless(apply_planning_record(
+                let edit = apply_planning_record(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
                     &self.substrate.miners,
@@ -683,7 +684,12 @@ impl Simulation {
                     command_owner,
                     record,
                     rules,
-                ))
+                )
+                .ok_or(CommandRefusal::Other)?;
+                if !house_order {
+                    self.apply_planning_selection(edit, record.house_id(), rules, frame_effects);
+                }
+                Ok(())
             }
             Command::SynchronizedRecord { record } => {
                 if let Some((owner, command, preferred_building)) = superweapon_command_from_record(
@@ -801,6 +807,10 @@ impl Simulation {
                     );
                     self.apply_call_follow_ups(context.rules(), context.effects());
                 }
+                Ok(())
+            }
+            Command::SelectGesture { mutation, planning } => {
+                self.apply_selection_gesture(mutation, *planning, rules, frame_effects);
                 Ok(())
             }
             Command::Scatter { entity_id } => {
@@ -1211,7 +1221,9 @@ impl Simulation {
                     &self.interner,
                     &self.session,
                     &self.houses,
+                    &self.ext_modules,
                     granted_source,
+                    module_order,
                     *entity_id,
                     rules,
                 );
@@ -1628,7 +1640,9 @@ impl Simulation {
                     &self.interner,
                     &self.session,
                     &self.houses,
+                    &self.ext_modules,
                     granted_source,
+                    module_order,
                     *entity_id,
                     rules,
                 ) {
@@ -3185,6 +3199,9 @@ mod battle_opening_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 mod tests;
+
+#[cfg(all(test, tests_sim_world_t_z))]
+mod yard_redeploy_tests;
 
 /// Phobos's Stop exception (`EventClass_RespondToEvent_Stop`, hook
 /// `0x4C75DA`): an aircraft on Sleep, Guard or Enter whose dock (`+0x6CC`)

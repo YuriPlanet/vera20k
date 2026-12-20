@@ -1553,7 +1553,7 @@ Wenn Zahlen weggelassen werden, weist die Schnittstellendefinition Werte in der 
 | 24 | `TogglePrimaryFactory` | — | — | Fabrikgebäude |
 | 25 | `Enter` | Objekt | — | Einheiten |
 
-`Scatter` bewegt Einheiten ein kurzes Stück zur Seite, wie es die Scatter-Taste tut. `TogglePrimaryFactory` schaltet das primäre Flag einer Fabrik um, ebenso wie das Klicken auf eine Fabrik, die nicht primär ist. `Enter` steigt in einen Transporter ein oder betritt einen Bunker, ein Reparaturdepot, eine Raffinerie oder eine Mühle, genau wie das Klicken darauf.
+`UndeployBuilding` baut ein Gebäude wieder zu seiner `UndeploysInto=`-Einheit ab, wie es der Abbau-Klick des Spielers tut. Ein Bauhof baut nur für den Spieler seines Hauses ab, und nur in einem Mehrspielerspiel mit eingeschalteter MCV-Neuverlegung; ein `order` zählt als Befehl dieses Spielers, wenn ein Modul die `Production` des Hauses beansprucht, wie es ein Bot auf seinem Platz tut (0.6.8). `Scatter` bewegt Einheiten ein kurzes Stück zur Seite, wie es die Scatter-Taste tut. `TogglePrimaryFactory` schaltet das primäre Flag einer Fabrik um, ebenso wie das Klicken auf eine Fabrik, die nicht primär ist. `Enter` steigt in einen Transporter ein oder betritt einen Bunker, ein Reparaturdepot, eine Raffinerie oder eine Mühle, genau wie das Klicken darauf.
 
 ## 9. Inventar der Version 1 <a id="9-version-1-inventory"></a>
 

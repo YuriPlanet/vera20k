@@ -839,3 +839,80 @@ fn retail_mobile_promotion_uses_offline_held_start_and_online_backup() {
         }
     }
 }
+
+#[test]
+fn delivering_the_fourth_harrier_keeps_the_next_order_after_airfield_loss() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::command::CommandRefusal;
+    use crate::sim::production::{dispatch_production_changes_for_tests, enqueue_by_type};
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    let (mut runtime, owner, _, _) = fixture(rules, "GAAIRC", false);
+    let category = ProductionCategory::Aircraft;
+    let sim = &mut runtime.simulation;
+    let jet = sim.intern("ORCA");
+    let order = |sim: &mut Simulation| {
+        enqueue_by_type(sim, rules, owner, jet, &mut FrameEffects::default(), false)
+    };
+    let deliver = |sim: &mut Simulation| {
+        assert!(
+            sim.production
+                .factories_mut()
+                .test_arm_ready(owner, category)
+        );
+        assert!(dispatch_production_changes_for_tests(sim, rules));
+    };
+    for _ in 0..2 {
+        order(sim).unwrap();
+        deliver(sim);
+    }
+    let airfield = sim
+        .spawn_object("GAAIRC", "Americans", 20, 22, 0, rules)
+        .unwrap();
+    assert_eq!(sim.houses[&owner].tracking().airport_docks(), 8);
+    for _ in 0..3 {
+        order(sim).unwrap();
+    }
+    sim.uninit_with_rules(airfield, rules);
+    assert_eq!(sim.houses[&owner].tracking().airport_docks(), 4);
+    assert_eq!(order(sim), Err(CommandRefusal::QueueFull));
+    // Three active aircraft plus the remaining tail reach the cap.
+    // One contact is still free, so the fourth must start immediately.
+    deliver(sim);
+    let fourth = sim.production.factories().view(owner, category).unwrap();
+    assert_eq!(fourth.queue.len(), 1);
+    assert!(fourth.is_running());
+    let delivered = fourth.object.unwrap().entity_id.unwrap();
+
+    deliver(sim);
+    assert_eq!(
+        sim.houses[&owner]
+            .tracking()
+            .active_count(EntityCategory::Aircraft, jet),
+        4
+    );
+    let after = sim
+        .production
+        .factories()
+        .view(owner, category)
+        .expect("accepted Harrier survives delivery");
+    assert!(after.queue.is_empty());
+    let next = after.object.expect("fifth Harrier is in production");
+    assert_eq!(next.type_id, jet);
+    assert_ne!(next.entity_id.unwrap(), delivered);
+    assert!(after.suspended, "all remaining pads are occupied");
+    let retained = next.entity_id;
+    assert_eq!(order(sim), Err(CommandRefusal::Prerequisite));
+    sim.uninit_with_rules(delivered, rules);
+    order(sim).unwrap();
+    let resumed = sim.production.factories().view(owner, category).unwrap();
+    assert!(resumed.is_running());
+    assert_eq!(resumed.object.unwrap().entity_id, retained);
+    assert!(resumed.queue.is_empty());
+    assert_eq!(order(sim), Err(CommandRefusal::QueueFull));
+    sim.validate_restored_factory_state(rules).unwrap();
+}

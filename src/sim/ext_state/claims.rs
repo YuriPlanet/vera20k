@@ -128,6 +128,11 @@
 //! - `SuperWeapons`: `HouseClass::AI_TryFireSW @ 0x005098F0`
 //!   (`superweapon::ai_fire::try_fire`), choosing and firing.
 //!
+//! With `Production` claimed, a module may order a computer's Construction
+//! Yard to redeploy as a player would. The usual multiplayer, `MCVRedeploy`
+//! and mind-control checks still apply. VERA AI's own orders retain the
+//! computer's restrictions.
+//!
 //! Residuals:
 //! - The strategy tick still runs for a claimed house: the enemy search, the
 //!   anger nodes and its timer draw keep their place; only the decisions

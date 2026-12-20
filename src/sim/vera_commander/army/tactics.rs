@@ -1098,24 +1098,7 @@ pub(super) fn manage_c4(
         if immediate_threat {
             continue;
         }
-        let target = view
-            .seen
-            .iter()
-            .filter(|enemy| {
-                enemy.kind.building()
-                    && distance_sq(enemy.cell, unit.cell) <= 9 * 9
-                    && profiles.get(enemy.type_id).is_some_and(|p| p.can_c4)
-                    && unit_reaches(sim, profiles, unit, enemy.cell, 4)
-            })
-            .max_by_key(|enemy| {
-                (
-                    building_worth(profiles, enemy.type_id)
-                        * 100
-                        / (10 + i64::from(isqrt(distance_sq(enemy.cell, unit.cell)))),
-                    std::cmp::Reverse(enemy.id),
-                )
-            });
-        if let Some(target) = target
+        if let Some(target) = c4_target(sim, view, profiles, unit)
             && orders.plant_c4(state, unit, target.id)
         {
             log.push(format!(
@@ -1127,6 +1110,31 @@ pub(super) fn manage_c4(
             ));
         }
     }
+}
+
+/// The building in reach that the C4 commando `unit` plants its charge on
+/// ([`manage_c4`]): the worthiest for its distance.
+pub(super) fn c4_target<'a>(
+    sim: &Simulation,
+    view: &'a View,
+    profiles: &Profiles,
+    unit: &Own,
+) -> Option<&'a Seen> {
+    view.seen
+        .iter()
+        .filter(|enemy| {
+            enemy.kind.building()
+                && distance_sq(enemy.cell, unit.cell) <= 9 * 9
+                && profiles.get(enemy.type_id).is_some_and(|p| p.can_c4)
+                && unit_reaches(sim, profiles, unit, enemy.cell, 4)
+        })
+        .max_by_key(|enemy| {
+            (
+                building_worth(profiles, enemy.type_id) * 100
+                    / (10 + i64::from(isqrt(distance_sq(enemy.cell, unit.cell)))),
+                std::cmp::Reverse(enemy.id),
+            )
+        })
 }
 
 /// Checks whether a candidate 3x3 cell box contains any own or allied infantry

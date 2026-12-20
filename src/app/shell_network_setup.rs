@@ -1255,13 +1255,13 @@ pub fn remember_setup(
 ) {
     let profile = profile(dialog(wol, shell_layout, session, session_mode));
     if session.host()
-        && let Some(launch) = session.network_setup()
+        && let Some(launch) = session.network_lobby_setup()
     {
         let vacancies = session.network_remembered_vacancies();
         let choices = std::array::from_fn(|row| session.network_row_choices(row as u8));
         multiplayer_shell_runtime.remember_network_setup(
             profile,
-            launch,
+            &launch,
             vacancies,
             choices,
             maps.catalog(),

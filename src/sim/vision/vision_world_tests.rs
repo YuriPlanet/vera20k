@@ -346,6 +346,58 @@ fn a_ground_viewer_sees_from_its_location_z() {
     }
 }
 
+#[test]
+fn infantry_on_high_ground_retains_only_the_rounded_sight_disc() {
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nLeptonsPerSightIncrease=2000\nVeteranSight=2\n",
+    ))
+    .unwrap();
+    let config = VisionConfig::new(&rules, None, false, []);
+    let owner = intern::test_intern("Americans");
+    let grid = PathGrid::new(128, 128);
+    let mut store = EntityStore::new();
+    spawn_with_vision(&mut store, 1, "Americans", 80, 80, 5);
+    for (z, expected_radius, count) in [
+        (0, 5, 89),
+        (38 * 104, 5, 89),
+        (4000, 5, 89),
+        (39 * 104, 5, 89),
+        (6000, 6, 121),
+    ] {
+        store
+            .get_mut(1)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(z));
+        let actor = store.get(1).unwrap();
+        let radius = |veteran, override_range| {
+            entity_sight_geometry(actor, false, owner, &config, None, veteran, override_range)
+                .radius
+        };
+        assert_eq!(radius(false, None), expected_radius, "height {z}");
+        assert_eq!(radius(true, None), expected_radius * 2);
+        assert_eq!(radius(true, Some(4)), 4);
+        let fog = fixture_visibility_with_rules(
+            &store,
+            Some(&grid),
+            &Default::default(),
+            &config,
+            &ti(),
+            Some(&rules),
+        );
+        let sight = fog.sight_admission(1, owner).unwrap();
+        assert_eq!(sight.radius, expected_radius);
+        assert_eq!(sight.cells.len(), count, "height {z}");
+        assert!(
+            sight
+                .cells
+                .iter()
+                .all(|&(x, y)| fog.is_cell_visible(owner, x, y))
+        );
+    }
+}
+
 // -- Reveal centre height shift --
 
 /// F10: view-cache builds are presentation-only — repeated rebuilds, for the

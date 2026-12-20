@@ -97,7 +97,26 @@ use cameo_labels::CameoLabel;
 use installed_text::InstalledText;
 
 mod shipped {
+    use std::borrow::Cow;
+
     include!(concat!(env!("OUT_DIR"), "/shipped_languages.rs"));
+
+    /// Only the immutable bytes built into the library use this codec.
+    /// External settings and translator overrides are always ordinary files.
+    pub(super) fn bytes(data: &[u8]) -> Cow<'_, [u8]> {
+        #[cfg(feature = "packed-languages")]
+        return Cow::Owned(zstd::decode_all(data).expect("verified language resource"));
+        #[cfg(not(feature = "packed-languages"))]
+        Cow::Borrowed(data)
+    }
+
+    /// Release the temporary UTF-8 buffer as soon as its catalog is parsed.
+    pub(super) fn text(data: &[u8]) -> Cow<'_, str> {
+        match bytes(data) {
+            Cow::Borrowed(raw) => Cow::Borrowed(std::str::from_utf8(raw).expect("verified UTF-8")),
+            Cow::Owned(raw) => Cow::Owned(String::from_utf8(raw).expect("verified UTF-8")),
+        }
+    }
 }
 
 pub const DEFAULT_LANGUAGE: &str = "en";
@@ -271,7 +290,7 @@ fn companion(
             shipped
                 .iter()
                 .find(|(known, _)| known.eq_ignore_ascii_case(tag))
-                .map(|(_, file)| Arc::from(*file))
+                .map(|(_, file)| Arc::from(shipped::bytes(file).as_ref()))
         })
 }
 
@@ -548,7 +567,7 @@ fn languages_from(installed_dir: Option<&Path>, settings_dir: Option<&Path>) -> 
     };
     let mut languages: Vec<Arc<Language>> = shipped::FILES
         .iter()
-        .map(|(tag, text)| load(tag, text))
+        .map(|(tag, text)| load(tag, &shipped::text(text)))
         .collect();
     if let Some(dir) = installed_dir {
         for (tag, path) in settings_files(dir) {
@@ -754,7 +773,7 @@ pub struct LanguageChoice {
 pub fn shipped_texts(wanted: impl Fn(&str) -> bool) -> Vec<(String, String, String)> {
     let languages: Vec<Language> = shipped::FILES
         .iter()
-        .map(|(tag, text)| Language::from_file(tag, text))
+        .map(|(tag, text)| Language::from_file(tag, &shipped::text(text)))
         .collect();
     let pseudo = Language::pseudo(&languages[0]);
     languages
@@ -1498,7 +1517,7 @@ impl Display for CheckReport {
 /// needs and it lacks, `{values}` that differ from the English, labels VERA
 /// does not have and lines it cannot read.
 pub fn check(file_name: &str, text: &str) -> CheckReport {
-    let english = parse(shipped::FILES[0].1);
+    let english = parse(&shipped::text(shipped::FILES[0].1));
     let tag = file_tag(file_name)
         .filter(|tag| LanguageIdentifier::try_from_str(tag).is_ok())
         .map(str::to_owned);
@@ -1616,7 +1635,7 @@ mod tests {
     /// capture-time fillers provide.
     #[test]
     fn info_status_lines_ship_with_their_slots() {
-        let english = language("en", shipped::FILES[0].1);
+        let english = language("en", &shipped::text(shipped::FILES[0].1));
         for (key, slot) in [
             ("VERA:INFORELOAD", "{time}"),
             ("VERA:INFOBUILDINGREPAIR", "{time}"),
@@ -1636,7 +1655,7 @@ mod tests {
     /// not, and said two things at once.
     #[test]
     fn free_for_all_preset_says_no_teams() {
-        let english = language("en", shipped::FILES[0].1);
+        let english = language("en", &shipped::text(shipped::FILES[0].1));
         assert_eq!(
             english
                 .strings
@@ -1650,7 +1669,7 @@ mod tests {
     /// just that it fills seats with AI.
     #[test]
     fn ordered_ai_starts_says_assign_in_order() {
-        let english = language("en", shipped::FILES[0].1);
+        let english = language("en", &shipped::text(shipped::FILES[0].1));
         assert_eq!(
             english
                 .strings
@@ -1791,7 +1810,7 @@ mod tests {
         let languages: Vec<Arc<Language>> = shipped::FILES
             .iter()
             .filter(|(known, _)| ["en", "zh-CN", "zh-TW", "vi"].contains(known))
-            .map(|(known, text)| language(known, text))
+            .map(|(known, text)| language(known, &shipped::text(text)))
             .collect();
         let mut catalog = Catalog::new(languages);
         catalog.selected = catalog.find(tag).unwrap().clone();
@@ -1954,10 +1973,26 @@ GUI:C=ผู้เล่น
     }
 
     #[test]
+    fn bundled_resources_round_trip_including_subtitles_and_cameos() {
+        for (files, suffix) in [
+            (shipped::FILES, "ini"),
+            (shipped::SUBTITLES, "subtitles.txt"),
+            (shipped::CAMEO_LABELS, "cameos"),
+        ] {
+            for (tag, data) in files {
+                let name = format!("vera20k.{tag}.{suffix}");
+                let expected =
+                    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(&name)).unwrap();
+                assert!(shipped::bytes(data).as_ref() == expected, "{name}");
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "slow; CI runs it"]
     fn shipped_languages_are_complete() {
         for (tag, text) in shipped::FILES {
-            let report = check(&format!("vera20k.{tag}.ini"), text);
+            let report = check(&format!("vera20k.{tag}.ini"), &shipped::text(text));
             assert!(report.complete(), "{report}");
         }
     }

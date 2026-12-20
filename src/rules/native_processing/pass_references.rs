@@ -318,25 +318,11 @@ impl RulesPassProcessor {
                 .read_general(section);
         }
 
-        // Ares 3.0 Buf_General (1005BB00, hook 0x66D55E) reads these lists
-        // at ReadGeneral's start through ParseList (1005B340 and its other
-        // instantiations): ReadString into the shared 0x800 buffer, comma
-        // tokens, Find-only lookups that drop unknown and none tokens. Its
-        // jump hooks then skip the original 0x80 FindOrAllocate reads
-        // (0x66DB93, 0x66DD13, 0x66F34B, 0x66F589, 0x66F7C0, 0x66FA13,
-        // 0x67062F). DefaultMirageDisguises has no skip hook: the original
-        // read at 0x671D3E still follows and replaces a present list.
-        if ares_way {
-            for (key, family) in ARES_GENERAL_LISTS {
-                let resolved = self.resolve_existing_list_from(section, key, family, 0x800);
-                self.store_general_list(key, resolved);
-            }
-        }
-
         // Original RA2 stores these 36 type references under [AudioVisual];
         // YR moved the same keys into [General]. Values are identical, only
-        // the section differs. Select the section per key so RA2 reads them,
-        // while every other key and the whole YR path stay on [General].
+        // the section differs. Select the section per key so RA2 reads them
+        // (under both the stock and Ares list readers), while every other key
+        // and the whole YR path stay on [General].
         // (Derived from rules.ini [AudioVisual] vs rulesmd.ini [General].)
         const RA2_AUDIOVISUAL_MOVED_KEYS: &[&str] = &[
             "BarrelDebris",
@@ -379,15 +365,38 @@ impl RulesPassProcessor {
         let ra2_av = crate::util::ra2_launch::enabled()
             .then(|| pass.section("AudioVisual"))
             .flatten();
-        for &(key, family, is_list) in SITES {
-            // RA2 reads the moved keys from [AudioVisual]; absent there, fall
-            // back to [General] so a later pass / map override still works and
-            // YR (no AV section read) is byte-for-byte unchanged.
-            let src = if ra2_av.is_some() && RA2_AUDIOVISUAL_MOVED_KEYS.contains(&key) {
-                ra2_av.unwrap_or(section)
+        // RA2 reads the moved keys from [AudioVisual]; absent there, fall back
+        // to [General] so a later pass / map override still works and YR (no AV
+        // section read) is byte-for-byte unchanged.
+        let section_for = |key: &str| {
+            if let Some(av) = ra2_av
+                && RA2_AUDIOVISUAL_MOVED_KEYS.contains(&key)
+                && av.peek_value(key).is_some()
+            {
+                av
             } else {
                 section
-            };
+            }
+        };
+
+        // Ares 3.0 Buf_General (1005BB00, hook 0x66D55E) reads these lists
+        // at ReadGeneral's start through ParseList (1005B340 and its other
+        // instantiations): ReadString into the shared 0x800 buffer, comma
+        // tokens, Find-only lookups that drop unknown and none tokens. Its
+        // jump hooks then skip the original 0x80 FindOrAllocate reads
+        // (0x66DB93, 0x66DD13, 0x66F34B, 0x66F589, 0x66F7C0, 0x66FA13,
+        // 0x67062F). DefaultMirageDisguises has no skip hook: the original
+        // read at 0x671D3E still follows and replaces a present list.
+        if ares_way {
+            for (key, family) in ARES_GENERAL_LISTS {
+                let src = section_for(key);
+                let resolved = self.resolve_existing_list_from(src, key, family, 0x800);
+                self.store_general_list(key, resolved);
+            }
+        }
+
+        for &(key, family, is_list) in SITES {
+            let src = section_for(key);
             // NPSE's General reader runs after the stock reads, so its
             // FindOrAllocate lands after every vanilla General pointer. Every
             // build reads it now, marked as an NPatch read, so the key turns

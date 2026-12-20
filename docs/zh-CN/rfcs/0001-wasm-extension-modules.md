@@ -10,7 +10,7 @@ lang: zh-CN
 
 | | |
 | --- | --- |
-| RFC 版本 | 0.6.8 |
+| RFC 版本 | 0.6.9 |
 | 状态 | 预览：已实现，未冻结 |
 | 创建日期 | 2026-11-16 |
 | 涉及的 API | `vera:sim@1.0`、`vera:client@1.0`（预览） |
@@ -759,7 +759,7 @@ vera20k_sdk::init!(init);           // 导出 vera_init
 | 3 | `SuperWeapons` | 超级武器的选择和发射 |
 
 - 写入只接受没有玩家控制、尚未战败的所属方（同 `order` 的条件），对人类所属方为 `Refused`。值为 0 时原版行为不变（目标 5）。
-- 单位自身的反应不属于任何领域，照常运行：索敌、还击、采矿循环、按单位规则的自动部署和空闲行为。基地车的部署属于 `Production`。认领让出的电脑分支里若有随机数抽取，抽取照常发生，只丢弃结果（例如被心控单位去向的掷骰），所以随机流不偏移。单位级的决定（`IdleMission`、`MissionStep`、`HarvestCell`，附录 4.5）不属于领域，按绑定询问。
+- 单位自身的反应不属于任何领域，照常运行：索敌、还击、采矿循环、按单位规则的自动部署和空闲行为。基地车的部署属于 `Production`，把建造厂收回成基地车也属于它：模块对一个 `Production` 被模块认领的所属方的建造厂下达收起指令，算作该所属方玩家的指令，所以玩家能收起的地方（多人对局、开启基地车重新部署）建造厂就能收起。VERA AI 指挥官自己的指令，以及模块对 `Production` 未被认领的所属方下达的指令，仍按电脑拒绝。认领让出的电脑分支里若有随机数抽取，抽取照常发生，只丢弃结果（例如被心控单位去向的掷骰），所以随机流不偏移。单位级的决定（`IdleMission`、`MissionStep`、`HarvestCell`，附录 4.5）不属于领域，按绑定询问。
 - 认领归写入它的模块：一个所属方的一个领域同一时间只能由一个模块认领，另一模块写入已被认领的位为 `Refused`。模块停用时它认领的位全部清零，原生 AI 立即恢复（第 3 节）：模块阶段在本帧的所属方和对象 AI 之前运行。
 - 认领状态存档，计入状态哈希和联机校验。
 
@@ -794,7 +794,7 @@ vera20k_sdk::init!(init);           // 导出 vera_init
 
 **座位。** 所属方建立后，机器人的所属方获得全部四个 `ControlDomains` 位，归机器人所有，所以机器人运行期间原生 AI 不为它运行。机器人持有 `Forces` 期间，它的单位和建筑可以像玩家的一样攻击本所属方和盟友的对象（第 6i 节）。全局属性 `SeatHouse` 给出机器人的所属方引用；mod 和地图的模块读到 0。机器人只能在自己的所属方上写 `ControlDomains`，比如把 `Production` 交还给原生 AI。其他模块不能认领机器人所属方的领域，也不能给它下指令。
 
-**机器人能做什么。** 机器人像玩家一样玩。除此之外，它只能帮自己的所属方：给钱，以及开发者训练器提供的两个生产开关（`IgnorePrerequisites`、`InstantProduction`）：
+**机器人能做什么。** 机器人像玩家一样玩：它的指令经过与其所属方玩家相同的检查，对局允许基地车重新部署时，它也能像玩家一样把建造厂收回成基地车（`UndeployBuilding`）。除此之外，它只能帮自己的所属方：给钱，以及开发者训练器提供的两个生产开关（`IgnorePrerequisites`、`InstantProduction`）：
 
 | 允许 | 拒绝（`Refused`） |
 | --- | --- |
@@ -1214,7 +1214,8 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 
 ## 修订记录
 
-- **0.6.8**（2026-12-19）：机器人持有 `Forces` 期间，机器人座位的所属方像玩家的所属方一样保留本所属方或盟友的目标（第 6j 节）。电脑方每帧丢弃这类目标的规则（`TechnoClass::AI_Update` `0x006FA30C..0x006FA46C`）不再作用于它，所以机器人对己方或盟友对象的 `Attack` 指令会保持并开火。原生电脑所属方、被 mod 或地图模块认领的所属方，以及机器人交还 `Forces` 之后的机器人所属方，仍然丢弃这类目标。存档、回放和哈希布局不变。
+- **0.6.9**（2026-12-20）— 机器人持有 `Forces` 时，单位会继续攻击指定的己方或盟友目标，包括中途变为友军的目标（第 6j 节）。交还 `Forces` 后，单位恢复电脑阵营原有的目标选择规则。普通 AI 和由地图或模组模块控制的阵营不受影响。存档、回放和状态哈希的布局不变。
+- **0.6.8**（2026-12-19）— 如果有模块认领了电脑阵营的 `Production` 领域，模块就能命令该阵营把建造厂收回为基地车（第 6i、6j 节，[附录 8.3](0001-wasm-extension-modules-api.md#83-枚举)）。建造厂必须已放置在地图上，对局也必须允许基地车重新部署。心灵控制的限制仍然生效。即使模块随后交还控制权，已接受的命令也会执行完毕。普通 AI 的命令不受影响。包含这类命令的旧回放可能会出现不同的结果。存档和状态哈希的布局不变。
 - **0.6.7**（2026-12-14）：开放“允许自动操作”界面开关与玩家自选副驾驶客户端模块槽位（第 6i、10 节）。在“选项 → 游戏玩法 / 扩展”、遭遇战“游戏选项”（默认显示并可由配置方案调整）与联机房间“游戏选项”（`ALLOW_AUTOMATION`，旧版大厅自动回退并提示 `VERA:AllowAutomationNotTaken`，战役与无房主 `-SPAWN` 联机对局保持关闭）暴露 `[VERA] AutomationAllowed=`（默认关闭）。新增第三类客户端来源 `Source::Player = 2`（`Limits::PLAYER` = 32 MiB，固定 `CLIENT_FRAME_BUDGET` = 500,000 运算/渲染帧），按 `[VERA] Copilot=`（选项 → 扩展，纯本地偏好不计入规则摘要）从 `<settings_dir>/Copilots/<file>.wasm` 加载，不受 `[VeraWasm] MapUI=no` 限制，并使用独立的 `wasm-storage/copilots/<名称>-<哈希>/store.bin` 存储目录。未加载副驾驶时，mod 与地图模块保持原有非宿主节点上限各占一半；加载副驾驶时为其分配 `share / 6` 节点配额（其余由 mod/地图平分），状态模板上限为 8 个模板与 4 个新增变量绑定。副驾驶仅可在 `Layer::Overlay` 创建与修改自身节点（mod/地图模块也不可修改玩家节点），不可通过 `Decoration` 的 `Tint`/`HideAnchor` 重绘单位，不可隐藏原生状态条，不可调用 `client_send_message`（返回 `Refused`），且变量查询仅解析带 `mod.`/`map.` 前缀的已声明变量。存档、回放与网络布局不变。
 - **0.6.6**（2026-12-14）：客户端规则查询导入 `client_rules_get`（客户端导入 23）（第 10 节，[附录 2.1](0001-wasm-extension-modules-api.md#21-导入)）。允许 `ui.wasm` 模块从当前对局的合并规则文本读取原始 INI 字符串（有模拟模块时优先读 `Simulation::ext_modules().rules_ini()`，否则读 `NativeRulesProcessOwner::saved_scenario_rules().ini()`，在无模拟模块和读档后均可用）。沿用 `rules_get` 的 7 参数签名、`len_out` 长度探测和 50 次运算基础费加按字节计费，同时提前校验 `out..out+cap` 边界，并在所有非 `Ok` 状态（`NotFound`、`Refused`、`Unsupported`）下向 `len_out` 写入 −1 且不写 `out`；在 `client_init` 或对局无合并规则文本时返回 `Unsupported`。为保持第 10 节反开图与仅限模拟侧的边界且避免逐次扫描，`UiModules::install` 预先构建 O(1) 动态段表（`ClientRulesGate`），拒绝地图放置对象/几何/打包段（`Units`、`Infantry`、`Structures`、`Aircraft`、`Terrain`、`Smudge`、`VeraDerelicts`、`IsoMapPack5`、`OverlayPack`、`OverlayDataPack`、`Preview`、`PreviewPack`、`Tubes`）、脚本/触发器/小队/AI/所属方/路径点段（`Triggers`、`Events`、`Actions`、`Tags`、`CellTags`、`TeamTypes`、`TaskForces`、`ScriptTypes`、`AITriggerTypes`、`AITriggerTypesEnable`、`VariableNames`、`Houses`、`Waypoints`，以及按原生截断长度和完整长度匹配的各动态小队/特遣队/脚本/纯场景所属方段）、内嵌包段（`Digest`、`VeraWasmRulesPack`、`VeraWasmUIPack`）及共享国家/所属方段上的场景所属方键（`IQ`、`Edge`、`Allies`、`Country`、`Credits`、`PlayerControl`、`TechLevel`、`PercentBuilt`、`NodeCount`、`RatioTeam*`、`RatioAITriggerTeam`、`Degrades` 及数字基地节点）。存档、回放与网络布局不变。
 - **0.6.5**（2026-12-14）：引擎侧微操例程 `AttachRoutine`（1043）和 `DetachRoutine`（1044，仅代码），新增 `RoutineKind`（枚举 29：`Retreat`、`Kite`、`SpyApproach`、`AirSplit`）（第 6i 节、第 6j 节，[附录 5.3](0001-wasm-extension-modules-api.md#53-原子动作)、[8.3](0001-wasm-extension-modules-api.md#83-枚举)）。例程保存在 `ActionHeld::routines` 中，随玩家存档保存，并计入模拟状态哈希与联机帧校验（无例程时零开销，即使存在其他持有状态也不改变哈希与校验）。每个来源（`Mod`、`Map` 及每个机器人座位）各有 512 个例程配额且来源隔离（不可覆盖或解除其他来源的例程）。到期例程每帧在模块阶段（精确 `hold_frames` 间隔，首次最多 4 帧确定性错开）通过可复用空间威胁网格、座位视野/隐形/伪装过滤（遵循 `DetectDisguise=`）、原生武器选择/AA/AG/最小射程/`Range=-2`、撤退格通行性检查、`SpyApproach` 中立可占领建筑支持与主动规避、`AirSplit` 多机分火与弹药/回巢等待以及重复指令去重步进，发出 `CommandIssuer` 为 2（`SimModule`）的所属方指令，并在完成/回退、易主、战败、切回人类/玩家控制、死亡/limbo、卡滞/规避上限、连续 4 次被拒或模块停用时自动解除。旧版存档平滑迁移为空例程表。

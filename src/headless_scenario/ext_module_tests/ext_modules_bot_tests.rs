@@ -696,6 +696,245 @@ fn bot_seats_play_the_players_economy() {
     assert_eq!(paid, [(750, 600), (1000, 600), (750, 600), (1000, 600)]);
 }
 
+/// The frames on which [`repacking_bot`] and [`repacking_map_module`]
+/// order: the first with the match's `MCVRedeploy` off, the second with it
+/// on.
+const REPACK_FRAMES: [i32; 2] = [30, 90];
+
+/// `UndeployBuilding` (appendix 8.3 command 7).
+const UNDEPLOY_BUILDING: i32 = 7;
+
+/// The `order` bytes at 4096: `UndeployBuilding` with no target, the units
+/// written from 4120.
+const ORDER_AT: i32 = 4096;
+
+/// A bot that on each of its frames [`REPACK_FRAMES`] (counted at 60) finds
+/// its own house's buildings (`find` with `Owner` = `SeatHouse` and
+/// `Category` = Building, at most 8; status at 16 + 4n, count at 2048) and
+/// orders every one of them to pack up (status at 32 + 4n), as a player's
+/// undeploy click on the Construction Yard does.
+fn repacking_bot() -> Vec<u8> {
+    let (seat, category) = (prop("SeatHouse"), prop("Category"));
+    let orders: String = REPACK_FRAMES
+        .iter()
+        .enumerate()
+        .map(|(n, frame)| {
+            format!(
+                "(if (i32.eq (i32.load (i32.const 60)) (i32.const {frame}))
+      (then
+        (drop (call $get (i64.const {GLOBAL}) (i32.const {seat}) (i32.const 0)))
+        (i64.store (i32.const 1056) (i64.load (i32.const 0)))
+        (i32.store (i32.const 1080) (i32.const 1))
+        (i32.store (i32.const 1092) (i32.const {category}))
+        (i64.store (i32.const 1096) (i64.const 3))
+        (i32.store (i32.const {find_at})
+          (call $find (i32.const 1024) (i32.const 80) (i32.const {units}) (i32.const 8) (i32.const 2048)))
+        (i32.store (i32.const {ORDER_AT}) (i32.const {UNDEPLOY_BUILDING}))
+        (i32.store (i32.const {count}) (i32.load (i32.const 2048)))
+        (i32.store (i32.const {order_at})
+          (call $order (i64.load (i32.const 0)) (i32.const {ORDER_AT})
+            (i32.add (i32.const 24) (i32.mul (i32.load (i32.const 2048)) (i32.const 8)))))))\n",
+                find_at = 16 + 4 * n,
+                order_at = 32 + 4 * n,
+                count = ORDER_AT + 4,
+                units = ORDER_AT + 24,
+            )
+        })
+        .collect();
+    wat::parse_str(format!(
+        r#"(module
+  (import "vera:sim@1.0" "get" (func $get (param i64 i32 i32) (result i32)))
+  (import "vera:sim@1.0" "find" (func $find (param i32 i32 i32 i32 i32) (result i32)))
+  (import "vera:sim@1.0" "order" (func $order (param i64 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (func (export "on_frame")
+    (i32.store (i32.const 60) (i32.add (i32.load (i32.const 60)) (i32.const 1)))
+    {orders}))"#
+    ))
+    .expect("test bot parses")
+}
+
+/// A map module that on each of its frames [`REPACK_FRAMES`] (counted at
+/// 60) orders `yard` of house `house`, which no module claims, to pack up
+/// (statuses at 32 + 4n).
+fn repacking_map_module(house: i64, yard: u64) -> Vec<u8> {
+    let orders: String = REPACK_FRAMES
+        .iter()
+        .enumerate()
+        .map(|(n, frame)| {
+            format!(
+                "(if (i32.eq (i32.load (i32.const 60)) (i32.const {frame}))
+      (then (i32.store (i32.const {}) (call $order (i64.const {house}) (i32.const {ORDER_AT}) (i32.const 32)))))\n",
+                32 + 4 * n
+            )
+        })
+        .collect();
+    let bytes: String = [UNDEPLOY_BUILDING.to_le_bytes(), 1_i32.to_le_bytes()]
+        .concat()
+        .into_iter()
+        .chain([0_u8; 16])
+        .chain(yard.to_le_bytes())
+        .map(|b| format!("\\{b:02x}"))
+        .collect();
+    wat::parse_str(format!(
+        r#"(module
+  (import "vera:sim@1.0" "order" (func $order (param i64 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const {ORDER_AT}) "{bytes}")
+  (func (export "on_frame")
+    (i32.store (i32.const 60) (i32.add (i32.load (i32.const 60)) (i32.const 1)))
+    {orders}))"#
+    ))
+    .expect("test module parses")
+}
+
+/// Live objects of type `name` house `owner` holds.
+fn owned(scene: &HeadlessScenario, owner: &str, name: &str) -> Vec<u64> {
+    let sim = scene.sim();
+    let owner = sim.interner().get(owner).expect("the house");
+    sim.entities()
+        .iter_sorted()
+        .filter(|&(id, entity)| {
+            entity.owner() == owner
+                && sim.entities().is_object_alive(id)
+                && sim.interner().resolve(entity.type_ref()) == name
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+fn selling(scene: &HeadlessScenario, id: u64) -> bool {
+    scene
+        .sim()
+        .entities()
+        .get_with_hot(id)
+        .is_some_and(|(entity, hot)| entity.building_down(hot.mission()))
+}
+
+fn set_mcv_redeploy(scene: &mut HeadlessScenario, on: bool) {
+    scene
+        .runtime
+        .simulation
+        .session_mut_for_test()
+        .game_options_mut_for_test()
+        .mcv_redeploy = on;
+}
+
+/// A bot packs its Construction Yard back up into an MCV, as a player
+/// does (RFC 0001 6j, "A bot plays as a player does"), on the retail Battle
+/// beside a native computer: its `UndeployBuilding` order is refused while
+/// the match's `MCVRedeploy` is off and converts the yard into the house's
+/// MCV once it is on. The same order from a map module for the native
+/// computer's yard, which no module claims, is refused as the computer's
+/// own pack-up is.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_bot_packs_up_its_construction_yard_as_a_player() {
+    const RUSSIA: [LaunchCountry; 2] = [LaunchCountry::Russia; 2];
+    let bots = [("repack.wasm", repacking_bot(), AiDifficulty::Normal)];
+    let Some(mut scene) =
+        battle_of_bots_and_computers(&bots, &[AiDifficulty::Normal], &RUSSIA, |launch| launch)
+    else {
+        return;
+    };
+    assert!(scene.sim().session().game_options().mcv_redeploy);
+    let mcv = scene
+        .runtime
+        .resources
+        .rules
+        .object("NACNST")
+        .and_then(|yard| yard.undeploys_into.clone())
+        .expect("the Soviet yard undeploys");
+    let bot_yard = spawn_near_mcv(&mut scene, "Computer1", "NACNST");
+    let computer_yard = spawn_near_mcv(&mut scene, "Computer2", "NACNST");
+    let computer = house_ref(house_index(&scene, "Computer2"));
+    install(
+        &mut scene,
+        ModuleSource::Map,
+        &repacking_map_module(computer, computer_yard),
+    );
+    let slot = |scene: &HeadlessScenario, wanted: ModuleSource| {
+        scene
+            .sim()
+            .ext_modules()
+            .status()
+            .iter()
+            .position(|(source, _)| *source == wanted)
+            .expect("the module's slot")
+    };
+    let (bot, map) = (
+        slot(&scene, ModuleSource::Bot(1)),
+        slot(&scene, ModuleSource::Map),
+    );
+    assert_eq!(
+        owned(&scene, "Computer1", &mcv).len(),
+        1,
+        "the bot's MCV waits"
+    );
+
+    // `MCVRedeploy` off: the receiver refuses the bot as it refuses a player.
+    set_mcv_redeploy(&mut scene, false);
+    for _ in 0..(REPACK_FRAMES[0] + 20) {
+        scene.tick();
+    }
+    assert_eq!(
+        mem_i32(&scene, bot, 16),
+        Status::Ok as i32,
+        "the bot's find"
+    );
+    assert_eq!(
+        mem_i32(&scene, bot, 2048),
+        1,
+        "the bot finds its one building"
+    );
+    assert_eq!(
+        mem_i32(&scene, bot, 32),
+        Status::Ok as i32,
+        "the bot's order queues"
+    );
+    assert!(scene.sim().entities().is_object_alive(bot_yard));
+    assert!(!selling(&scene, bot_yard), "MCVRedeploy=no refuses the bot");
+    assert_eq!(owned(&scene, "Computer1", &mcv).len(), 1);
+
+    // `MCVRedeploy` on: the bot's yard packs up; the native computer's
+    // does not, though a module orders it.
+    set_mcv_redeploy(&mut scene, true);
+    let mut packed = false;
+    for _ in 0..600 {
+        scene.tick();
+        packed |= selling(&scene, bot_yard);
+        if !scene.sim().entities().is_object_alive(bot_yard) {
+            break;
+        }
+    }
+    assert_eq!(mem_i32(&scene, bot, 20), Status::Ok as i32);
+    assert_eq!(mem_i32(&scene, bot, 36), Status::Ok as i32);
+    assert!(packed, "the bot's yard packs up");
+    assert!(
+        !scene.sim().entities().is_object_alive(bot_yard),
+        "and leaves the map"
+    );
+    assert_eq!(
+        owned(&scene, "Computer1", &mcv).len(),
+        2,
+        "the bot's house gets the yard's MCV"
+    );
+    assert!(owned(&scene, "Computer1", "NACNST").is_empty());
+
+    for n in 0..2 {
+        assert_eq!(
+            mem_i32(&scene, map, 32 + 4 * n),
+            Status::Ok as i32,
+            "the map module's order {n} queues"
+        );
+    }
+    assert!(
+        scene.sim().entities().is_object_alive(computer_yard),
+        "the native computer's yard stands"
+    );
+    assert!(!selling(&scene, computer_yard));
+}
+
 /// What became of two Attack orders, one at a tank of the ordering house's
 /// own and one at its ally's, over 150 frames.
 struct FriendlyFire {
@@ -853,7 +1092,7 @@ fn friendly_fire_run(
 /// A bot plays as a player does (RFC 0001 6j): its tanks keep an Attack
 /// order at a tank of its own house and at its ally's, and fire. The native
 /// computer's tanks, given the same orders, let both targets go on the frame
-/// the order runs (`TechnoClass::AI_Update @ 0x006FA30C..0x006FA46C`), and
+/// the order runs, and
 /// so do they once the map's module claims the computer's `Forces`: only a
 /// bot seat plays by the player's rule.
 #[test]
@@ -881,8 +1120,7 @@ fn a_bot_seat_attacks_its_own_and_its_allys_units() {
             "the orders reach the computer's tanks (Forces claimed: {map_forces}): {:?}",
             native.attacking
         );
-        // The target the order gives shows after its frame; the tank's next
-        // AI_Update drops it.
+        // The target is visible for one frame before the computer drops it.
         assert!(
             native.held.iter().all(|&frames| frames <= 1),
             "the computer drops both targets (Forces claimed: {map_forces}): {:?}",
