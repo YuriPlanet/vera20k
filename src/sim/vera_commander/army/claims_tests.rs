@@ -192,13 +192,14 @@ fn enemies_near_lately_are_ground_units_seen_within_the_minute() {
     let id = |name: &str| interner.get(name).unwrap();
     let frame = 5000;
     let view = huts_view(frame, Vec::new(), Vec::new());
-    let near = |objects: Vec<Remembered>| {
+    let within = |radius, objects: Vec<Remembered>| {
         let mut memory = Memory::default();
         for (i, o) in objects.into_iter().enumerate() {
             memory.objects.insert(i as u64, o);
         }
-        enemy_near_lately(&view, &memory, &profiles, (30, 30), CLAIM_SAFE)
+        enemy_near_lately(&view, &memory, &profiles, (30, 30), radius)
     };
+    let near = |objects| within(CLAIM_SAFE, objects);
     let seen = |name: &str, cell: (u16, u16), at: u32, building: bool| Remembered {
         owner: InternedId::default(),
         type_id: id(name),
@@ -210,6 +211,9 @@ fn enemies_near_lately_are_ground_units_seen_within_the_minute() {
         cargo: Vec::new(),
     };
     assert!(near(vec![seen("E2", (36, 36), frame - 10, false)]));
+    let distant = || vec![seen("HTNK", (41, 30), frame, false)];
+    assert!(within(i32::MAX, distant()));
+    assert!(!within(i32::MIN, distant()));
     assert!(near(vec![seen(
         "HTNK",
         (40, 30),

@@ -99,9 +99,8 @@ pub(super) fn claim_order(sites: &[Site]) -> Vec<(usize, usize)> {
     order
 }
 
-/// Whether enemy ground units the commander remembers stood within `cells`
-/// of `cell` within the last [`LATELY_FRAMES`]. Its buildings, defenses
-/// included, are no units ([`Kind::fights`]).
+/// Whether enemy land or naval combat units were seen within `cells`
+/// of `cell` in the last [`LATELY_FRAMES`].
 pub(super) fn enemy_near_lately(
     view: &View,
     memory: &Memory,
@@ -109,9 +108,11 @@ pub(super) fn enemy_near_lately(
     cell: (u16, u16),
     cells: i32,
 ) -> bool {
+    // A mod can set a weapon range whose square exceeds i32.
+    let radius_sq = i64::from(cells.max(0)).pow(2);
     memory.objects.values().any(|enemy| {
         view.frame.saturating_sub(enemy.seen) < LATELY_FRAMES
-            && distance_sq(enemy.cell, cell) <= cells * cells
+            && i64::from(distance_sq(enemy.cell, cell)) <= radius_sq
             && profiles
                 .get(enemy.type_id)
                 .is_some_and(|profile| profile.kind.fights() && profile.kind != Kind::Air)
@@ -175,7 +176,8 @@ pub(super) fn sites(
             let own = building.owner() == view.owner;
             let civilian =
                 crate::sim::commander_bridge::garrison_passes_ownership(sim, building, object);
-            let in_reach = crate::sim::commander_bridge::occupied_reach_cells(object, rules) + 1;
+            let in_reach =
+                crate::sim::commander_bridge::occupied_reach_cells(object, rules).saturating_add(1);
             Some(Site {
                 id,
                 cell,
