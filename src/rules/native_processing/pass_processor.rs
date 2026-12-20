@@ -807,14 +807,20 @@ impl RulesPassProcessor {
         family: RulesTypeFamily,
         capacity: usize,
     ) -> Option<Option<String>> {
+        self.resolve_scalar_index_from(section, key, family, capacity)
+            .map(|entry| entry.map(|index| self.resolved_type_key(family, index)))
+    }
+
+    /// Preserve the actual entry when its stored name alone is ambiguous.
+    pub(super) fn resolve_scalar_index_from(
+        &mut self,
+        section: &IniSection,
+        key: &str,
+        family: RulesTypeFamily,
+        capacity: usize,
+    ) -> Option<Option<usize>> {
         let incoming = section.read_string(key, "", capacity);
-        if incoming.is_empty() {
-            return None;
-        }
-        Some(
-            self.find_or_allocate(family, &incoming)
-                .map(|index| self.resolved_type_key(family, index)),
-        )
+        (!incoming.is_empty()).then(|| self.find_or_allocate(family, &incoming))
     }
 
     pub(super) fn allocate_list_from(

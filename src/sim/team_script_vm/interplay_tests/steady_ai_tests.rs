@@ -468,6 +468,90 @@ fn sleeping_member_relatches_his_team(streams: bool) {
     }
 }
 
+#[test]
+fn a_guard_beyond_the_map_stays_with_his_team_until_release() {
+    use crate::map::authored_overlay::NativeOverlayMapShape;
+    use crate::map::playfield::PlayfieldBounds;
+    use crate::sim::team_script_vm::passes::{SimTeamMembership, TeamRosterVm};
+    let rules = fighter_rules();
+    let cells: Vec<_> = NativeOverlayMapShape::new(32, 32)
+        .recalc_cells()
+        .into_iter()
+        .map(|(x, y)| (x as u16, y as u16))
+        .collect();
+    for streams in [false, true] {
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 519, 64);
+        sim.separate_turn_streams(streams);
+        sim.session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Skirmish);
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .short_game = false;
+        sim.set_playfield_bounds_for_test(Some(PlayfieldBounds::from_raw_local_size(
+            32,
+            32,
+            [2, 4, 28, 22],
+        )));
+        sim.set_playfield_size_height_for_test(Some(32));
+        let mut terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+        terrain.test_set_native_allocated_cells(&cells);
+        sim.install_resolved_terrain_for_new_map(terrain);
+        assert!(sim.rebuild_dynamic_navigation(&rules));
+        // The packed entry reaches a real cell in the next row, while the
+        // actor's position stays outside the full map.
+        assert_eq!(
+            sim.spawn_from_map(
+                &[
+                    MapEntity {
+                        cell_x: 529,
+                        mission: Some(MissionType::Guard),
+                        ..placed("E1", EntityCategory::Infantry, 15)
+                    },
+                    MapEntity {
+                        owner: "Russians".into(),
+                        cell_x: 42,
+                        ..placed("E1", EntityCategory::Infantry, 28)
+                    },
+                ],
+                Some(&rules)
+            ),
+            2
+        );
+        // As in standing_member, start ready so the missing art sequences
+        // do not keep the guard awake by themselves.
+        sim.entities_mut_for_test()
+            .get_mut(MAN)
+            .unwrap()
+            .mission_leaf
+            .set_infantry_doing_verified(0)
+            .unwrap();
+        let team = crate::sim::team_script_vm::join_team_for_test(&mut sim, &[MAN], false, false);
+        let state = sim
+            .team_script_vm_mut()
+            .vm_mut()
+            .teams
+            .get_mut(&team)
+            .unwrap();
+        state.suspended = true;
+        state.suspend_timer = crate::sim::timer::CdTimer::started(0, 100_000);
+        sim.sleep_idle_objects(true);
+        for _ in 0..8 {
+            frame(&mut sim, &rules);
+            assert!(sim.entities().sleeps_until(MAN).is_none());
+        }
+        assert_eq!(member_latch(&sim), Some(false));
+        assert_eq!(
+            sim.entities().current_mission(MAN),
+            Some(MissionType::Guard)
+        );
+        sim.team_remove_member_for_test(team, MAN, false, &rules);
+        assert_eq!(member_latch(&sim), None);
+        frame(&mut sim, &rules);
+        assert!(!sim.entities().contains(MAN));
+        assert!(sim.entities().contains(2));
+    }
+}
+
 fn placed(type_id: &str, category: EntityCategory, cell_y: u16) -> MapEntity {
     MapEntity {
         owner: "Americans".to_string(),

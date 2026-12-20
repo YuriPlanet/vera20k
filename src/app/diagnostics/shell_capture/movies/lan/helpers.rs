@@ -15,31 +15,19 @@ pub(super) fn cooperative_mode(
 /// Click Cooperative in the open chooser's game types; `+0x4C` lists the
 /// campaigns, whose labels this returns.
 pub(super) fn click_cooperative_mode(host: &mut dyn ShellCaptureHost) -> Result<Vec<String>> {
-    let (mode_id, point) = {
-        let owners = host.owners();
-        let layout = crate::app::frontend::shell_layout::choose_map_layout(
-            owners.renderer,
-            owners.frontend.chrome.screen(),
-            owners.frontend.chrome.shell_route(),
-            owners.frontend.skirmish_shell_state,
-        );
-        let mode_id = cooperative_mode(owners.maps.modes())?.id;
-        let modal = owners
-            .frontend
-            .skirmish_shell_state
-            .choose_map_modal()
-            .context("chooser")?;
-        let row = modal
-            .mode_rows()
-            .iter()
-            .position(|mode| mode.id == mode_id)
-            .context("Cooperative listed on the network")?;
-        (
-            mode_id,
-            list_row_point(modal.mode_geometry(&layout), row, modal.mode_top_index),
-        )
-    };
-    super::super::skirmish::click_chooser(host, point);
+    use super::super::skirmish::click_browse_row;
+    use crate::ui::skirmish_shell::map_browser::GAME_TYPES;
+    let mode_id = cooperative_mode(host.owners().maps.modes())?.id;
+    let modal = host
+        .owners()
+        .frontend
+        .skirmish_shell_state
+        .choose_map_modal()
+        .context("chooser")?;
+    if !modal.mode_rows().iter().any(|row| row.id == mode_id) {
+        click_browse_row(host, GAME_TYPES)?;
+    }
+    click_browse_row(host, mode_id)?;
     let owners = host.owners();
     let modal = owners
         .frontend

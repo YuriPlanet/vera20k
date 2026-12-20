@@ -1343,6 +1343,11 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                 }
                 sim.resubmit_entity_display_for_test(id);
                 if let Some(start) = actor["bomb_start_frame"].as_i64() {
+                    // The clock recording uses game mode 1. Its planter is
+                    // identified by the current house, without campaign flags.
+                    sim.session_mut_for_test().set_game_mode(
+                        crate::sim::scenario_session::ScenarioGameMode::from_game_mode(1),
+                    );
                     // Drawing-consumer prior established by native Attach.
                     // Use the existing Bomb owner for the retained record and
                     // its real second-UpdateAll visibility cadence; the planter

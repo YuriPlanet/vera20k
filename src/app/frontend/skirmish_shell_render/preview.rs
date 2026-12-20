@@ -617,8 +617,8 @@ pub fn preview_map_idx(shell: &SkirmishShellState, maps: &Maps) -> Option<usize>
     let chooser = shell
         .choose_map_modal()
         .filter(|_| shell.random_map_setup_modal().is_none() && shell.saved_seed_browser().is_none());
-    // A saved seed has no picture until the generator runs.
-    if chooser.is_some_and(|modal| modal.random_maps_selected()) {
+    // Neither saved seeds nor campaign stages have a map-library preview.
+    if chooser.is_some_and(|modal| modal.random_maps_selected() || modal.campaigns_selected()) {
         return None;
     }
     chooser

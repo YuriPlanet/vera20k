@@ -1427,14 +1427,25 @@ impl Simulation {
             }
             match follow_up {
                 CallFollowUp::SelfDestruct { id, then } => {
-                    receive_own_health_c4(
-                        &self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &mut self.interner,
-                        id,
-                        rules,
-                    );
-                    self.apply_call_follow_ups(rules, frame_effects);
+                    // An aircraft's death stops its flight while it can still
+                    // be moving at cell zero. Damage at zero health would
+                    // enter death again. Still clear the flight destination.
+                    if then != SelfDestructTail::FlyDestination
+                        || self
+                            .substrate
+                            .entities
+                            .health(id)
+                            .is_some_and(|h| h.current() != 0)
+                    {
+                        receive_own_health_c4(
+                            &self.substrate.entities,
+                            &mut self.substrate.call_follow_ups,
+                            &mut self.interner,
+                            id,
+                            rules,
+                        );
+                        self.apply_call_follow_ups(rules, frame_effects);
+                    }
                     // The owner as the damage left it.
                     if let Some(locomotor) = self
                         .substrate
