@@ -1,8 +1,7 @@
 //! The player's own rule switches: Terrain Deformation, the Superweapon
 //! Limit and Fix Original Gameplay Bugs of the skirmish page's Game Options
 //! and the Options page's Building Production Queue, which a network room's
-//! host shares, and the Options page's Original AI, which only offline games
-//! play. VERA-only.
+//! host shares. VERA-only.
 //! Pathfinding is chosen independently in skirmish and in each room.
 //!
 //! VERARULES.INI, a file of the player's own rule keys, was read here until
@@ -48,7 +47,7 @@ pub struct PersonalRules {
     /// queues box (`[VERA] PerFactoryQueues=` under `ExperimentalMaster=` in
     /// VERA.INI). Every factory building has its own production queue: it
     /// sets `[General] PerFactoryQueues=yes` in the scenario root, which saves
-    /// and replays read. Offline games only, as Original AI is: a network
+    /// and replays read. Offline games only. A network
     /// room and a launcher's match share none of it, since its orders have no
     /// native event record to travel in.
     #[serde(default)]
@@ -64,13 +63,10 @@ pub struct PersonalRules {
     /// `AutomationAllowed`. Off by default; a network room plays its host's.
     #[serde(default)]
     automation_allowed: bool,
-    /// VERA improvement: the Options page's Original AI box (`[VERA]
-    /// OriginalAI=` in VERA.INI). Computer houses play the original game's AI
-    /// in place of VERA AI: it sets `[General] VeraAI=no` in the scenario
-    /// root (docs/en/vera-ai.md). Offline games only: a network room and a
-    /// launcher's match share none of it and play VERA AI.
-    #[serde(default)]
-    original_ai: bool,
+    /// Decode the retired override only from recorded rules. It must still
+    /// contribute to an old replay's scenario and compatibility digest.
+    #[serde(default, rename = "original_ai", skip_serializing_if = "std::ops::Not::not")]
+    legacy_original_ai: bool,
     /// VERA improvement: the skirmish Game Options' Fix Original Gameplay
     /// Bugs box (`[VERA] FixOriginalBugs=` in VERA.INI). It sets `[General]
     /// FixOriginalBugs=yes` in the scenario root, which the engine fixes read
@@ -138,14 +134,6 @@ impl PersonalRules {
 
     pub fn building_production_queue(&self) -> bool {
         self.building_production_queue
-    }
-
-    pub fn set_original_ai(&mut self, on: bool) {
-        self.original_ai = on;
-    }
-
-    pub fn original_ai(&self) -> bool {
-        self.original_ai
     }
 
     /// The per-superweapon limits the Game Options' Superweapons page writes,
@@ -235,7 +223,7 @@ impl PersonalRules {
             || !self.superweapon_limits.is_empty()
             || self.building_production_queue
             || self.production_queue_limit().is_some()
-            || self.original_ai
+            || self.legacy_original_ai
             || self.fix_original_bugs
             || self.unit_rebalance
             || self.retail_pathfinding()
@@ -255,8 +243,8 @@ impl PersonalRules {
     /// `NUKE` (0x0081AF98), and retail sets none of them. Superweapon
     /// Limit gives each building [`superweapon_limit`] picks its
     /// `BuildLimit=` and `SuperWeaponPerBuilding=yes`. Building Production
-    /// Queue sets `[General] BuildingProductionQueue=yes`, Original AI
-    /// `[General] VeraAI=no` and the experimental per-factory queues
+    /// Queue sets `[General] BuildingProductionQueue=yes` and the experimental
+    /// per-factory queues
     /// `[General] PerFactoryQueues=yes`. Fix Original Gameplay Bugs sets
     /// `[General] FixOriginalBugs=yes` and gives the keys
     /// [`original_data_fixes`] finds still holding retail's slips their
@@ -299,7 +287,7 @@ impl PersonalRules {
                 general.push_str(&format!("MaximumQueuedObjects={waiting}\n"));
             }
         }
-        if self.original_ai {
+        if self.legacy_original_ai {
             general.push_str("VeraAI=no\n");
         }
         if self.fix_original_bugs {
@@ -354,7 +342,7 @@ impl PersonalRules {
         if self.automation_allowed {
             header.push_str("AllowAutomation=yes\n");
         }
-        if self.original_ai {
+        if self.legacy_original_ai {
             header.push_str("OriginalAI=yes\n");
         }
         if self.fix_original_bugs {
@@ -902,18 +890,17 @@ mod tests {
         assert_eq!(scenario(true), (true, 5, true));
     }
 
-    /// Original AI reaches the simulation as the scenario's `[General]
-    /// VeraAI=no` (docs/en/vera-ai.md). With the Building Production Queue on
-    /// too, both keys share the one `[General]` a merge reads.
     #[test]
-    fn original_ai_box_sets_the_scenarios_general_key_beside_the_queue() {
+    fn recorded_original_ai_override_still_reconstructs_the_legacy_rules() {
         let scenario = |queue: bool, original_ai: bool| {
             let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
                 .into_owner(Default::default(), Default::default())
                 .unwrap();
-            let mut rules = PersonalRules::default();
+            let mut recorded = serde_json::to_value(PersonalRules::default()).unwrap();
+            assert!(recorded.get("original_ai").is_none());
+            recorded["original_ai"] = serde_json::json!(original_ai);
+            let mut rules: PersonalRules = serde_json::from_value(recorded).unwrap();
             rules.set_building_production_queue(queue);
-            rules.set_original_ai(original_ai);
             owner.use_personal_rules(rules);
             let (rules, _, _, _) = owner
                 .load_scenario(
@@ -932,11 +919,11 @@ mod tests {
         assert_eq!(scenario(true, true), (false, true));
     }
 
-    /// A rules root the selected mod supplies plays Original AI unless it
+    /// A mod's rules root keeps the historical Original AI default unless it
     /// sets `[General] VeraAI=` (`vera_ai::mod_scenario_root`); the
-    /// installation's root plays VERA AI, with or without a mod.
+    /// installation's root retains its own value.
     #[test]
-    fn a_mods_own_rules_play_original_ai_unless_they_ask_for_vera_ai() {
+    fn a_mods_own_rules_keep_the_legacy_vera_ai_default() {
         let vera_ai = |mod_file: Option<(&str, &[u8])>| {
             let game = TestDirectory::new("vera-ai-game");
             game.write("rulesmd.ini", b"[General]\nMaximumQueuedObjects=5\n");

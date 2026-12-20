@@ -752,9 +752,96 @@ fn a_second_player_controlled_campaign_house_can_empty_its_loaded_aircraft() {
     assert_eq!(check(sim, true), HoverTargetKind::EnemyUnit);
 }
 
+#[test]
+fn a_second_player_controlled_campaign_house_can_disarm_a_bomb_for_the_player() {
+    use crate::app::input::context_order::OrderModifier;
+    use crate::app::input::cursor::{capability_cursor_for_hover, cursor_id_for_feedback};
+    use crate::app::input::entity_pick::hover_object_by_id;
+    use crate::app::types::CursorId;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};
+
+    let Some(mut runtime) = retail_occupant_runtime(5608) else {
+        return;
+    };
+    let sim = &mut runtime.simulation;
+    let rules = &runtime.resources.rules;
+    let player = sim.session().current_house().unwrap();
+    let second = sim.interner().get("Russians").unwrap();
+    let enemy = sim.intern("Confederation");
+    sim.register_house(HouseState::new(enemy, 1, None, false, 0, 10));
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 16, 14, 0, rules)
+        .unwrap();
+    let engineer = sim
+        .spawn_object("SENGINEER", "Russians", 15, 14, 0, rules)
+        .unwrap();
+    let ivan = sim
+        .spawn_object("IVAN", "Confederation", 24, 14, 0, rules)
+        .unwrap();
+    for (from, to) in [("AMERICANS", "RUSSIANS"), ("RUSSIANS", "AMERICANS")] {
+        sim.house_alliances_mut_for_test()
+            .entry(from.into())
+            .or_default()
+            .insert(to.into());
+    }
+    sim.bomb_attach_for_test(ivan, Some(tank), rules);
+    sim.bomb_list_update_for_test(rules);
+    sim.bomb_list_update_for_test(rules);
+    assert!(!sim.bomb_seen_by(tank, player), "ordinary ally");
+    sim.houses_mut_for_test()
+        .get_mut(&second)
+        .unwrap()
+        .set_player_control_for_test(true);
+    sim.session_mut_for_test().set_game_mode(Skirmish);
+    assert!(!sim.bomb_seen_by(tank, player), "independent seats");
+    sim.session_mut_for_test().set_game_mode(Campaign);
+    assert!(sim.control_projection().can_order(second));
+    let hover = hover_object_by_id(sim, tank, "Americans")
+        .unwrap()
+        .techno()
+        .unwrap();
+    let cursor = capability_cursor_for_hover(
+        sim,
+        &[engineer],
+        Some(engineer),
+        &hover,
+        Some(rules),
+        Some(rules.overlay_registry()),
+        OrderModifier::Normal,
+        false,
+        false,
+        &mut Default::default(),
+    );
+    assert_eq!(cursor_id_for_feedback(cursor), Some(CursorId::Disarm));
+    assert!(sim.bomb_seen_by(tank, player), "the player's clock");
+    runtime = queue_target_click(runtime, engineer, tank, (16, 14));
+    for _ in 0..60 {
+        step(&mut runtime);
+        if !runtime.simulation.has_bomb(tank) {
+            break;
+        }
+    }
+    assert!(
+        !runtime.simulation.has_bomb(tank),
+        "the selected Engineer defused the tank"
+    );
+    assert!(runtime.simulation.entities().get(tank).is_some());
+}
+
+fn queue_object_click(runtime: SimRuntime, object: u64, cell: (u16, u16)) -> SimRuntime {
+    queue_target_click(runtime, object, object, cell)
+}
+
 /// Enter the shared tactical dispatch with a radar hit so the simulation
 /// supplies the hover identity and alliance classification, without a GPU.
-fn queue_object_click(runtime: SimRuntime, object: u64, cell: (u16, u16)) -> SimRuntime {
+fn queue_target_click(
+    runtime: SimRuntime,
+    selected: u64,
+    object: u64,
+    cell: (u16, u16),
+) -> SimRuntime {
     use crate::app::input::commands::CommandBus;
     use crate::app::input::context_order::{
         ContextClick, ContextOrderTarget, try_queue_context_order,
@@ -769,7 +856,7 @@ fn queue_object_click(runtime: SimRuntime, object: u64, cell: (u16, u16)) -> Sim
     let mut host = SimHost::without_drivers_for_test();
     host.install(Some(runtime));
     let mut input = MatchInputState::new(Default::default());
-    input.replace_selection_order(vec![object], true);
+    input.replace_selection_order(vec![selected], true);
     let mut bus = CommandBus {
         sim_runtime: &mut host,
         match_diagnostics: &Default::default(),

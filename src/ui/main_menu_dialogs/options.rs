@@ -1274,10 +1274,6 @@ pub enum LauncherCheckboxId {
     /// super weapon type instead of one per Super. Default off; the next
     /// timer draw reads it.
     GroupedSuperTimers,
-    /// VERA improvement: computer players play the original game's AI in
-    /// place of VERA AI, a rule switch the next offline scenario reads
-    /// (`rules::personal_rules`, docs/en/vera-ai.md).
-    OriginalAi,
     /// Android experimental: in 6-tab mode, non-production Touch HUD drawers
     /// keep the 4-tab width rules (`[VERA] TouchHudCompactDrawers=`), under
     /// `ExperimentalMaster` and `SidebarSixTabs`.
@@ -1457,7 +1453,6 @@ pub const ROWS: &[Row] = {
             Checkbox(BuildingProductionQueue),
             "BuildingProductionQueue"
         ),
-        row!(Gameplay, Checkbox(OriginalAi), "OriginalAI"),
         row!(Gameplay, Checkbox(AutoRepair), "AutoRepair"),
         #[cfg(target_os = "android")]
         row!(Gameplay, Checkbox(Ra2Mode), "Ra2Mode"),

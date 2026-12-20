@@ -1783,6 +1783,12 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
     let mut rules = RuleSet::from_ini_with_sounds_for_test(&IniFile::from_str(&ini), &sound_names)
         .expect("native control types");
     for actor in &inputs.actors {
+        // These navigation controls supply each actor's selection priority
+        // directly, independent of the rules passes that normally set it.
+        rules
+            .object_mut_for_test(&format!("ACTOR{}", actor.id))
+            .unwrap()
+            .select_at_front = actor.positive_primary_damage;
         let unbound = |voices: &[i64]| voices.contains(&-1);
         if unbound(&actor.voice_list) || actor.enslaved_voice_list.as_deref().is_some_and(unbound) {
             assert!(

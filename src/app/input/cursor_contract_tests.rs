@@ -712,21 +712,182 @@ fn infantry_garrison_precedes_entry_and_stock_vehicle_thief_and_rank_c4_work() {
     ));
 }
 
-#[test]
-fn bomb_self_click_and_garrison_vs_thief_dispatch_match_cursor() {
+fn radar_release(
+    sim: Simulation,
+    rules: &RuleSet,
+    selected: Vec<u64>,
+    target: u64,
+    cell: (u16, u16),
+    modifier: Option<winit::keyboard::KeyCode>,
+    select_friendly: bool,
+) -> (
+    crate::app::input::context_order::ContextClick,
+    Vec<crate::sim::command::Command>,
+) {
     use crate::app::input::commands::CommandBus;
-    use crate::app::input::context_order::{
-        ContextClick, ContextOrderTarget, try_queue_context_order,
-    };
+    use crate::app::input::context_order::{ContextOrderTarget, try_queue_context_order};
     use crate::app::input::messages::MessageEnv;
     use crate::app::input::state::MatchInputState;
     use crate::app::match_runtime::sim_host::SimHost;
     use crate::app::presentation::sidebar_surface::MessageLaneView;
     use crate::app::shell_rules::{RulesSource, ShellRules};
     use crate::render::radar::NativeRadarInputTarget;
+    use crate::sim::runtime::SimRuntime;
+
+    let mut runtime = SimRuntime::from_simulation(sim);
+    runtime.resources_mut().rules = rules.clone();
+    let mut host = SimHost::without_drivers_for_test();
+    host.install(Some(runtime));
+    let mut input = MatchInputState::new(Default::default());
+    if let Some(key) = modifier {
+        let mut tracker = crate::app::state::platform::KeyboardModifiers::default();
+        input.record_modifier_key(&mut tracker, key, None, true, false);
+    }
+    input.replace_selection_order(selected, true);
+    let mut bus = CommandBus {
+        sim_runtime: &mut host,
+        match_diagnostics: &Default::default(),
+        live_network: None,
+        messages: &mut Default::default(),
+        message_env: MessageEnv {
+            bit_font: &crate::render::bit_font::tests::make_test_font(&[], 4),
+            rules_source: RulesSource::MatchThenShell,
+            shell_rules: &ShellRules::new(None),
+            house_colors: &Default::default(),
+            now_ms: 0,
+            replay_playback: false,
+            lane: MessageLaneView {
+                x: 0,
+                y: 0,
+                width: 640,
+                typing: false,
+            },
+            detailed_eva_text: false,
+            campaign_faction_colors: false,
+        },
+    };
+    let click = try_queue_context_order(
+        &crate::app::config::Config::new(None),
+        &mut input,
+        &Default::default(),
+        false,
+        &mut bus,
+        &mut Default::default(),
+        &mut Default::default(),
+        &crate::app::strings::Strings::new(None),
+        &mut Default::default(),
+        ContextOrderTarget::Radar(NativeRadarInputTarget {
+            cell,
+            tracker_hit: Some(target),
+        }),
+        select_friendly,
+    );
+    let cmds = host
+        .runtime()
+        .unwrap()
+        .simulation
+        .pending_command_snapshot()
+        .into_iter()
+        .map(|env| env.payload)
+        .collect();
+    (click, cmds)
+}
+
+#[test]
+fn ctrl_click_on_a_sinking_transport_still_dispatches_the_passenger_action() {
+    use crate::app::input::context_order::ContextClick;
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::Command;
+    use crate::sim::world::FrameEffects;
+    crate::test_fixture::on_game_stack(|| {
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let rules = &retail.rules;
+        let mut sim = arena(rules);
+        crate::sim::arena_fixture::flood(
+            &mut sim,
+            rules,
+            32,
+            (20..31).flat_map(|x| (1..31).map(move |y| (x, y))),
+        );
+        let gi = sim
+            .spawn_object("E1", "Americans", 18, 16, 64, rules)
+            .unwrap();
+        let tank = sim
+            .spawn_object("MTNK", "Americans", 17, 16, 64, rules)
+            .unwrap();
+        let carrier = sim
+            .spawn_object("FV", "Americans", 12, 16, 0, rules)
+            .unwrap();
+        let cell = (21, 16);
+        assert!(
+            sim.chrono_warp_to_cell(
+                carrier,
+                (21, 16),
+                false,
+                rules,
+                Some(rules.overlay_registry()),
+                &mut FrameEffects::default()
+            )
+            .unwrap()
+        );
+        let grid = sim.path_grid_snapshot().unwrap();
+        for _ in 0..180 {
+            let body = sim.entities().get(carrier).unwrap();
+            if body.sinking().is_active() && body.position.exact_z_leptons() == Some(-20) {
+                break;
+            }
+            sim.advance_tick(
+                &[],
+                Some(rules),
+                Some(&grid),
+                Some(rules.overlay_registry()),
+                33,
+            );
+        }
+        let body = sim.entities().get(carrier).unwrap();
+        assert!(body.sinking().is_active());
+        assert_eq!(body.position.exact_z_leptons(), Some(-20));
+        let enter = Command::MegaMission {
+            entity_id: gi,
+            mission: crate::sim::mission::MissionType::Enter,
+            target: None,
+            destination: Some(TargetKind::Entity(carrier)),
+        };
+        for (selected, expected) in [
+            (vec![gi], vec![enter.clone()]),
+            (vec![tank], vec![]),
+            (vec![tank, gi], vec![enter]),
+        ] {
+            let mut scene = sim.clone();
+            for &actor in &selected {
+                scene
+                    .entities_mut_for_test()
+                    .set_selected_for_test(actor, true);
+            }
+            let (click, commands) = radar_release(
+                scene,
+                rules,
+                selected,
+                carrier,
+                cell,
+                Some(winit::keyboard::KeyCode::ControlLeft),
+                true,
+            );
+            assert_eq!(click, ContextClick::Consumed);
+            assert_eq!(commands, expected);
+        }
+    });
+}
+
+#[test]
+fn bomb_self_click_and_garrison_vs_thief_dispatch_match_cursor() {
+    use crate::app::input::context_order::ContextClick;
     use crate::rules::ini_parser::IniFile;
     use crate::sim::command::{Command, DetonateRecord};
-    use crate::sim::runtime::SimRuntime;
+    use winit::keyboard::KeyCode;
 
     let _stock = crate::rules::ares_switch::read_ares_way(false);
     let ini = crate::sim::arena_fixture::clear_ground_ini(
@@ -751,75 +912,16 @@ fn bomb_self_click_and_garrison_vs_thief_dispatch_match_cursor() {
     )
     .unwrap();
 
-    let dispatch_click = |sim: Simulation,
-                          selected: Vec<u64>,
-                          target: u64,
-                          cell: (u16, u16),
-                          shift: bool|
-     -> (ContextClick, Vec<Command>) {
-        let mut runtime = SimRuntime::from_simulation(sim);
-        runtime.resources_mut().rules = rules.clone();
-        let mut host = SimHost::without_drivers_for_test();
-        host.install(Some(runtime));
-        let mut input = MatchInputState::new(Default::default());
-        if shift {
-            let mut tracker = crate::app::state::platform::KeyboardModifiers::default();
-            input.record_modifier_key(
-                &mut tracker,
-                winit::keyboard::KeyCode::ShiftLeft,
-                None,
-                true,
-                false,
-            );
-        }
-        input.replace_selection_order(selected, true);
-        let mut bus = CommandBus {
-            sim_runtime: &mut host,
-            match_diagnostics: &Default::default(),
-            live_network: None,
-            messages: &mut Default::default(),
-            message_env: MessageEnv {
-                bit_font: &crate::render::bit_font::tests::make_test_font(&[], 4),
-                rules_source: RulesSource::MatchThenShell,
-                shell_rules: &ShellRules::new(None),
-                house_colors: &Default::default(),
-                now_ms: 0,
-                replay_playback: false,
-                lane: MessageLaneView {
-                    x: 0,
-                    y: 0,
-                    width: 640,
-                    typing: false,
-                },
-                detailed_eva_text: false,
-                campaign_faction_colors: false,
-            },
-        };
-        let click = try_queue_context_order(
-            &crate::app::config::Config::new(None),
-            &mut input,
-            &Default::default(),
+    let dispatch_click = |sim, selected, target, cell, shift: bool| {
+        radar_release(
+            sim,
+            &rules,
+            selected,
+            target,
+            cell,
+            shift.then_some(KeyCode::ShiftLeft),
             false,
-            &mut bus,
-            &mut Default::default(),
-            &mut Default::default(),
-            &crate::app::strings::Strings::new(None),
-            &mut Default::default(),
-            ContextOrderTarget::Radar(NativeRadarInputTarget {
-                cell,
-                tracker_hit: Some(target),
-            }),
-            false,
-        );
-        let cmds = host
-            .runtime()
-            .unwrap()
-            .simulation
-            .pending_command_snapshot()
-            .into_iter()
-            .map(|env| env.payload)
-            .collect();
-        (click, cmds)
+        )
     };
 
     // 1. Clicking a selected enemy Aircraft or Building carrying the player's bomb

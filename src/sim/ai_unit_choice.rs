@@ -677,12 +677,12 @@ fn smart_macro_defers_harvester(
         }
         if money < harvester_cost.saturating_mul(2) {
             let combat_vehicles = entities
-                .iter_with_core()
-                .filter(|(_, entity, core)| {
+                .owned_ids(owner, EntityCategory::Unit)
+                .iter()
+                .filter_map(|&id| entities.get_with_core(id))
+                .filter(|&(entity, core)| {
                     core.is_alive()
                         && !core.status().in_limbo()
-                        && entity.owner() == owner
-                        && entity.category() == EntityCategory::Unit
                         && interner
                             .object_type(entity.type_ref(), rules)
                             .is_some_and(|obj| {
@@ -693,8 +693,9 @@ fn smart_macro_defers_harvester(
                                     && obj.weapon_list.iter().any(Option::is_some)
                             })
                 })
-                .count() as i32;
-            if combat_vehicles < gatherers {
+                .take(gatherers as usize)
+                .count();
+            if combat_vehicles < gatherers as usize {
                 return true;
             }
         }

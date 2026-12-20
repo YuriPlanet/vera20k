@@ -758,9 +758,28 @@ pub(super) fn postmortem_duration_for_event(
         .then(|| postmortem_delay_duration(warhead, event.distance_leptons))
 }
 
-/// `Apply_area_damage` (`0x00489280`)'s isolation pre-scan (`0x0048993E..0x00489968`):
-/// an airborne or primary-cell Iron Curtained receiver under 85 leptons,
-/// without the Force Shield byte, arms it. Adjacent ground records cannot.
+/// A live Iron Curtain can isolate a small blast. Force Shield never starts it.
+#[inline]
+pub(super) fn arms_ic_isolation(
+    target: &GameEntity,
+    core: crate::sim::entity_store::HotCore,
+    distance: i32,
+    frame: u32,
+) -> bool {
+    let status = core.status();
+    distance < 85
+        && status.is_object_alive()
+        && !status.is_dying()
+        && !status.in_limbo()
+        && core.health().current() > 0
+        && target.invulnerability().is_some_and(|state| {
+            state.kind() == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
+                && state.is_active(frame as i32)
+        })
+}
+
+/// Standalone receiver batches lack an area collection result. Their events
+/// carry the supplied distances and primary-cell flag.
 fn event_arms_ic_isolation(
     event: &EntityDamageEvent,
     entities: &EntityStore,
@@ -768,26 +787,10 @@ fn event_arms_ic_isolation(
 ) -> bool {
     event.near_center_ic_isolation_eligible
         && !event.adjacent_ground_cell_record
-        && event.distance_leptons < 85
         && entities
             .get_with_core(event.target_id)
             .is_some_and(|(target, core)| {
-                let status = core.status();
-                status.is_object_alive()
-                    && !status.is_dying()
-                    && !status.in_limbo()
-                    && core.health().current() > 0
-                    // 0x0048994E: vt+0x160 IsIronCurtained (0x0041BF40). Every
-                    // GameEntity is TechnoClass-derived, so the AbstractFlags +0x14
-                    // bit-0 identity test before it is inherent in this store.
-                    && crate::sim::superweapon::invulnerability::is_invulnerable(
-                        target.invulnerability(),
-                        current_tick as u32,
-                    )
-                    && target.invulnerability().is_some_and(|state| {
-                        state.kind()
-                            == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
-                    })
+                arms_ic_isolation(target, core, event.distance_leptons, current_tick as u32)
             })
 }
 
