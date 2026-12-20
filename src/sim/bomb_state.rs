@@ -117,10 +117,20 @@ impl Bomb {
         self.planter_house
     }
 
+    /// The original mask for the first 64 registered houses.
+    pub fn seen_by(&self) -> u64 {
+        self.seen_by
+    }
+
+    /// Set the original mask while preserving sight for later houses.
+    pub fn note_seen_by(&mut self, seen_by: u64) {
+        self.seen_by = seen_by;
+    }
+
     /// The last sight refresh for a block of 64 registered houses.
     pub fn visibility_word(&self, word: usize) -> u64 {
         match word {
-            0 => self.seen_by,
+            0 => self.seen_by(),
             n => self.seen_by_extra.get(n - 1).copied().unwrap_or(0),
         }
     }
@@ -136,7 +146,7 @@ impl Bomb {
         if self.seen_by == first && self.seen_by_extra.as_slice() == extra {
             return false;
         }
-        self.seen_by = first;
+        self.note_seen_by(first);
         self.seen_by_extra.clear();
         self.seen_by_extra.extend_from_slice(extra);
         true

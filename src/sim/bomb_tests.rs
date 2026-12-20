@@ -1024,6 +1024,19 @@ fn a_second_campaign_house_keeps_the_primary_planters_sight_on_load() {
 }
 
 #[test]
+fn updating_the_original_bomb_mask_keeps_later_houses_visible() {
+    let mut bomb = Bomb::for_test(None, InternedId::default(), 1, 50);
+    bomb.refresh_visibility(&[1, 2]);
+    assert_eq!(bomb.seen_by(), 1);
+    bomb.note_seen_by(1 << 63);
+    assert_eq!(bomb.visibility_word(0), 1 << 63);
+    assert_eq!(bomb.visibility_word(1), 2);
+    bomb.refresh_visibility(&[0]);
+    assert_eq!(bomb.seen_by(), 0);
+    assert_eq!(bomb.visibility_word(1), 0);
+}
+
+#[test]
 fn planter_and_detector_sight_follow_the_full_house_order_through_a_save() {
     let rules = rules();
     for (planter, detector) in [
