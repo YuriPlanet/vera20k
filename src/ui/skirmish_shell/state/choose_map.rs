@@ -7,6 +7,9 @@
 //! the scrollbar captures and repeats, and no key or wheel case exists
 //! (`0x00618D40..0x0061C600`). This state keeps what the lists show.
 
+#[path = "map_seats.rs"]
+mod map_seats;
+
 use crate::map::rmg::saved_seeds::SavedSeed;
 use crate::map::skirmish_scenarios::{
     SkirmishScenarioRecord, SkirmishScenarioSource, filter_records_for_mode, is_valid_map,
@@ -77,6 +80,8 @@ pub enum ChooseMapPromptKind {
     /// (`0x005E7285..0x005E7336`): `GUI:EjectAIPlayers` with OK and Cancel.
     /// OK goes on with the selection; Cancel keeps the chooser.
     EjectAi,
+    /// A guest would leave the room or have to watch instead of playing.
+    EjectPlayers,
     /// VERA: the chosen map is only in the online map library. Download
     /// saves it in VERA's maps folder.
     Download,
@@ -134,7 +139,7 @@ impl ChooseMapPrompt {
     pub fn default_button(&self) -> u16 {
         use crate::ui::shell::modal::control::{CANCEL, OK};
         match self.kind {
-            ChooseMapPromptKind::EjectAi => CANCEL,
+            ChooseMapPromptKind::EjectAi | ChooseMapPromptKind::EjectPlayers => CANCEL,
             _ => OK,
         }
     }
@@ -149,7 +154,9 @@ impl ChooseMapPrompt {
         use ChooseMapPromptKind as Kind;
         match (self.kind, ok) {
             (_, false) | (Kind::RandomMapFailed, true) => ChooseMapPromptAnswer::Close,
-            (Kind::EjectAi | Kind::Downloaded, true) => ChooseMapPromptAnswer::UseMap,
+            (Kind::EjectAi | Kind::EjectPlayers | Kind::Downloaded, true) => {
+                ChooseMapPromptAnswer::UseMap
+            }
             (Kind::Downloading, true) => ChooseMapPromptAnswer::Wait,
             (Kind::Download | Kind::DownloadFailed | Kind::SaveFailed, true) => {
                 ChooseMapPromptAnswer::Download
@@ -287,6 +294,8 @@ pub struct ChooseMapModalState {
     pub statics: DialogStatics,
     /// Use Map's two-button box while it shows.
     pub message_box: Option<ChooseMapPrompt>,
+    /// Exact seat changes awaiting a reply or the end of the chooser slide.
+    seat_change: Option<map_seats::SeatChange>,
     /// The map Use Map accepted, kept here while `0x6B` slides out so a
     /// catalog change in the meantime (a kept online map replacing its row,
     /// `shell_maps::remap_catalog_rows`) can remap its record index.
@@ -401,6 +410,7 @@ impl ChooseMapModalState {
             map_wheel: 0.0,
             statics: DialogStatics::default(),
             message_box: None,
+            seat_change: None,
             use_selection: None,
             hidden: false,
         };
@@ -1098,6 +1108,7 @@ impl ChooseMapModalState {
         if self.message_box.take().is_none() {
             return false;
         }
+        self.seat_change = None;
         self.show();
         true
     }
