@@ -70,7 +70,7 @@ Retail column lists what each difficulty plays, hardest first.
 | `ThirdBaseDefenseCounts=` | 30,24,6 | 25,22,6 | The same for Yuri. |
 | `RepairDelay=` | .01,.015,.05 | .02,.02,.05 | Minutes a damaged building waits before the house decides on its repair again. Retail has one value in each difficulty section. |
 | `AISuperDefenseProbability=` | 100,80,25 | 90,50,10 | Percent chance to raise a Force Shield when a superweapon is aimed at its base. |
-| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Team AI's chance of spotting a Mirage Tank that has just fired. The VERA AI commander uses player detection rules. |
+| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | When a Mirage Tank fires, a unit without disguise detection can spot it during the blink if its house uses computer targeting rules and a roll from 0 to 99 is at most the listed value. The Brutal VERA AI commander uses player targeting rules and skips this roll. |
 | `AIAutoDeployFrameDelay=` | 5,15,60 | 15,25,100 | Frames its guarding infantry wait before they deploy. |
 
 VERA AI also reads `MinimumAIDefensiveTeams=` and `MaximumAIDefensiveTeams=`
@@ -170,6 +170,10 @@ weapon firing interval. Sales pay the player's refund, and each production
 category can work on one item at a time. If a factory is lost, its order keeps
 its progress while another eligible factory remains. The commander can retry a
 shipyard when a suitable shoreline comes within its construction radius.
+VERA AI (`KeepMannedBunkers=yes` in `vera_ai_adaptive.ini`; the historical
+commanders keep it off) leaves its Battle Bunker standing while infantry is
+inside when the house sells buildings on its own (the economy rebuild's sale,
+the fire sale, the all-to-hunt): such a sale would pull the crew out.
 
 The commander reevaluates its next actions every `ThinkFrames=` frames.
 Commanders first think in house order, starting at frame zero and wrapping
@@ -257,7 +261,14 @@ In a LAN game, turns between command frames run at the next one.
   enemy's base. VERA AI first builds
   the building its MCV's `Prerequisite=` lacks, such as the service depot the
   retail MCVs need and the original AI's base plan leaves out
-  (`McvPrerequisites=`). Where the original AI's search
+  (`McvPrerequisites=`). VERA AI (`RebuildBarracks=yes` in
+  `vera_ai_adaptive.ini`; the historical commanders keep it off) wants a
+  lost barracks back as soon as it has its first refineries: only low power
+  and its first war factory go before it. The base plan alone rebuilds it in
+  its turn, behind every radar, battle lab, power plant or refinery the
+  commander brings forward, so a base under a raid may never get it back,
+  and with it its infantry and the prerequisite of a new war factory.
+  Where the original AI's search
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and
@@ -349,8 +360,13 @@ In a LAN game, turns between command frames run at the next one.
   money for the best, and where its war factory and naval yard share one
   choice, the one whose best is worth less than half the other's waits
   (`SaveForBest=50`; not while it defends its base or makes its last
-  stand). Its barracks then do not wait for `InfantryCredits=` while their
-  best is worth as much as the best of those factories. Where its
+  stand). While enemy land units fight within 16 cells of its base's
+  middle, a land unit goes before a ship in that shared choice and the
+  land units are not left out for the ships (`RaidLandFirst=yes`): a ship
+  choice would leave its war factories idle while raiders its ships
+  cannot reach stand in its base. Its barracks then do not wait for
+  `InfantryCredits=` while their best is worth as much as the best of those
+  factories. Where its
   transports carry the land army, it counts only the units at home that
   need them, not Robot Tanks or Navy SEALs that cross by themselves
   (`FerryWalkers=yes`).

@@ -152,6 +152,11 @@ pub struct BrainTuning {
     /// Its infantry garrisons a building it fires on that it may occupy, as
     /// the original AI's does; else it stays with its army.
     pub garrison: bool,
+    /// The house's own sales (the economy rebuild's, the fire sale, the
+    /// all-to-hunt) leave its Battle Bunker standing while infantry is
+    /// inside, so the sale does not pull the crew out. Off in the stable
+    /// profile; on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub keep_manned_bunkers: bool,
     /// Its units go around the enemy fire they know of, by turns a player
     /// would set: terror drones, engineers, scouts, and the army by the way
     /// its defenses least hurt it.
@@ -225,6 +230,12 @@ pub struct BrainTuning {
     /// stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub save_for_best: i32,
+    /// Where the war factory and the naval yard share one choice: while
+    /// enemy land units that fight stand within 16 cells of its base's
+    /// middle, a land unit goes before a ship, and `save_for_best` does not
+    /// leave the land units out for the ships. Off in the stable profile;
+    /// on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub raid_land_first: bool,
     /// The land units waiting at home that its transports must carry
     /// count only those that cannot cross the water by themselves (not a
     /// Robot Tank or a Navy SEAL), for how many transports it wants and
@@ -398,6 +409,11 @@ pub struct BrainTuning {
     /// the retail rules). Off in the stable profile; on for the selectable
     /// VERA AI (`vera_ai_adaptive.ini`).
     pub mcv_prerequisites: bool,
+    /// With no barracks standing once it has its first refineries, it wants
+    /// one back ahead of the buildings it brings forward (low power and its
+    /// first war factory aside). Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub rebuild_barracks: bool,
     /// With `refinery_at_ore`: besides one more refinery each 6000 frames
     /// (up to 4), past its first two the commander builds one more, ahead of
     /// its radar, battle lab and multipliers, while a site it may build on
@@ -553,6 +569,7 @@ impl Default for BrainTuning {
             search_map: true,
             ferry_transports: 6,
             garrison: false,
+            keep_manned_bunkers: false,
             routes: true,
             air_routes: false,
             keep_scouting: true,
@@ -567,6 +584,7 @@ impl Default for BrainTuning {
             spy_watch_frames: 5400,
             spy_watch_credits: 1000,
             save_for_best: 0,
+            raid_land_first: false,
             ferry_walkers: false,
             radar_frames: 4500,
             lab_frames: 9000,
@@ -607,6 +625,7 @@ impl Default for BrainTuning {
             expand_bases: true,
             refinery_at_ore: false,
             mcv_prerequisites: false,
+            rebuild_barracks: false,
             refineries_per_field: false,
             refinery_needs_ore: false,
             shore_pack_check: false,
@@ -667,6 +686,8 @@ impl BrainTuning {
             search_map: section.read_bool("SearchMap", default.search_map),
             ferry_transports: int("FerryTransports", default.ferry_transports).max(1),
             garrison: section.read_bool("Garrison", default.garrison),
+            keep_manned_bunkers: section
+                .read_bool("KeepMannedBunkers", default.keep_manned_bunkers),
             routes: section.read_bool("Routes", default.routes),
             air_routes: section.read_bool("AirRoutes", default.air_routes),
             keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
@@ -681,6 +702,7 @@ impl BrainTuning {
             spy_watch_frames: int("SpyWatchFrames", default.spy_watch_frames).max(0),
             spy_watch_credits: int("SpyWatchCredits", default.spy_watch_credits).max(0),
             save_for_best: int("SaveForBest", default.save_for_best).clamp(0, 100),
+            raid_land_first: section.read_bool("RaidLandFirst", default.raid_land_first),
             ferry_walkers: section.read_bool("FerryWalkers", default.ferry_walkers),
             radar_frames: int("RadarFrames", default.radar_frames).max(0),
             lab_frames: int("LabFrames", default.lab_frames).max(0),
@@ -722,6 +744,7 @@ impl BrainTuning {
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
             mcv_prerequisites: section.read_bool("McvPrerequisites", default.mcv_prerequisites),
+            rebuild_barracks: section.read_bool("RebuildBarracks", default.rebuild_barracks),
             refineries_per_field: section
                 .read_bool("RefineriesPerField", default.refineries_per_field),
             refinery_needs_ore: section.read_bool("RefineryNeedsOre", default.refinery_needs_ore),
@@ -1432,6 +1455,23 @@ mod tests {
                 .brain_tuning()
                 .power_margin
         );
+    }
+
+    /// `RaidLandFirst=`, `RebuildBarracks=` and `KeepMannedBunkers=` are VERA
+    /// AI's: the historical commanders keep them off, so their replays and
+    /// saves stay as they were.
+    #[test]
+    fn raid_barracks_and_bunker_fixes_are_on_for_vera_ai_only() {
+        let default = BrainTuning::default();
+        let built_in = VeraAiRules::built_in();
+        let adaptive = VeraAiRules::adaptive_settings(None);
+        for tuning in [&default, built_in.brain_tuning()] {
+            assert!(!tuning.raid_land_first);
+            assert!(!tuning.rebuild_barracks);
+            assert!(!tuning.keep_manned_bunkers);
+        }
+        let on = adaptive.brain_tuning();
+        assert!(on.raid_land_first && on.rebuild_barracks && on.keep_manned_bunkers);
     }
 
     /// The production changes for maps where money runs out are VERA AI's:
