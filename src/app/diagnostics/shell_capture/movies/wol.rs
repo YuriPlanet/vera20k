@@ -44,6 +44,7 @@ mod test_service;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CampaignPage {
     Missions,
+    SovietMissions,
     Room,
     BackToMaps,
 }
@@ -792,6 +793,10 @@ pub(crate) const WOL_CHECKPOINTS: &[(&str, WolTarget)] = &[
     (
         "wol-modern-campaigns",
         WolTarget::ModernCampaigns(CampaignPage::Missions),
+    ),
+    (
+        "wol-modern-soviet-campaigns",
+        WolTarget::ModernCampaigns(CampaignPage::SovietMissions),
     ),
     (
         "wol-modern-campaign-room",

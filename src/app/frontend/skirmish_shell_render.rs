@@ -324,25 +324,13 @@ fn build_skirmish_shell_instances(
                 CHOOSE_MAP_COLUMN_DEPTH,
             );
             if !leaving {
-                push_choose_map_modal_control_instances(
-                    &mut instances,
-                    atlas,
-                    choose_map_layout,
-                    wave.is_none(),
-                );
                 push_wide_monitor(&mut instances, layout, monitor);
-                if wave.is_none()
-                    && let Some(modal) = shell.choose_map_modal()
-                    && let Some(index) = modal.highlighted_filtered_index
-                    && let Some(side) = modal.mission_row(index).and_then(|row| row.emblem)
-                    && let Some(Some(emblem)) = atlas.campaign_emblems.get(side.slot())
-                {
-                    chrome::push_entry_fitted(
+                if wave.is_none() {
+                    push_choose_map_preview(
                         &mut instances,
-                        *emblem,
-                        choose_map_layout.preview,
-                        choose_map_layout.scale,
-                        SHELL_CONTROL_DEPTH,
+                        atlas,
+                        choose_map_layout,
+                        shell.choose_map_modal(),
                     );
                 }
             }

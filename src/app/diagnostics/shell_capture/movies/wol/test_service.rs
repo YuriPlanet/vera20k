@@ -14,6 +14,7 @@ impl WolCapture {
         frame: u32,
     ) -> Result<()> {
         use crate::app::diagnostics::shell_capture::skirmish::click_chooser;
+        use crate::ui::campaign_shell::CampaignSide;
         use crate::ui::skirmish_shell::map_browser::CAMPAIGNS;
         let layout = {
             let owners = host.owners();
@@ -42,7 +43,7 @@ impl WolCapture {
                 .row(index.saturating_sub(modal.mode_top_index))
         };
         click_chooser(host, center(category));
-        let mission = {
+        let (index, mission) = {
             let owners = host.owners();
             let modal = owners
                 .frontend
@@ -53,7 +54,18 @@ impl WolCapture {
                 modal.campaigns_selected() && modal.selected_record_index().is_none(),
                 "campaigns selected a regular map"
             );
-            modal.map_geometry(&layout).row(2)
+            let index = if self.target == WolTarget::ModernCampaigns(CampaignPage::SovietMissions) {
+                (0..modal.map_row_count())
+                    .find(|&i| {
+                        modal.mission_row(i).is_some_and(|row| {
+                            row.emblem == Some(CampaignSide::Soviet) && row.pick.is_some()
+                        })
+                    })
+                    .context("first Soviet mission")?
+            } else {
+                2
+            };
+            (index, modal.map_geometry(&layout).row(index))
         };
         click_chooser(host, center(mission));
         {
@@ -63,17 +75,18 @@ impl WolCapture {
                 .skirmish_shell_state
                 .choose_map_modal()
                 .context("picker")?;
-            let pick = modal
-                .selected_mission()
-                .context("selecting the second mission")?;
+            let pick = modal.selected_mission().context("selecting a mission")?;
             ensure!(
-                modal.highlighted_filtered_index == Some(2)
+                modal.highlighted_filtered_index == Some(index)
                     && owners.match_state.session.campaign_room().is_none(),
                 "browsing changed room options"
             );
             self.event(frame, json!({"series": pick.series, "stage": pick.stage}));
         }
-        if self.target != WolTarget::ModernCampaigns(CampaignPage::Missions) {
+        if matches!(
+            self.target,
+            WolTarget::ModernCampaigns(CampaignPage::Room | CampaignPage::BackToMaps)
+        ) {
             click_chooser(host, center(layout.rect(0x6C5)));
             self.phase = WolPhase::CampaignRoom;
         } else {

@@ -20,6 +20,8 @@ use crate::render::gpu::GpuContext;
 use crate::render::shell_ui_style_assets::{decode_ui_shp, mod_art_candidates, read_client_png};
 use crate::ui::sidebar::SidebarTheme;
 
+mod campaign_emblems;
+
 /// Original 72B060/72B0D0: neutral, Allied, Soviet, Yuri mode-2 assets.
 const MODE_TWO_DIALOG_ART: [(&str, &str); 4] = [
     ("PUDLGBGN.SHP", "DIALOGN.PAL"),
@@ -459,17 +461,6 @@ pub fn build_skirmish_shell_chrome_atlas(
     let shell = load_palette(assets, "SHELL.PAL")?;
     let shell2 = load_palette(assets, "SHELL2.PAL")?;
     let mut art = ChromeArt::new(assets, "Skirmish shell");
-    let emblems = crate::render::main_menu_shell_chrome::campaign_art_names(false);
-    for (slot, file) in emblems[..2].iter().enumerate() {
-        let name = if crate::util::ra2_launch::enabled() {
-            "FSSCRN.PAL"
-        } else {
-            crate::render::main_menu_shell_chrome::CAMPAIGN_ART_PALETTES[slot]
-        };
-        if let Some(palette) = load_palette(assets, name) {
-            art.shp(file, &palette, 0..1, file, Need::Silent);
-        }
-    }
     // Original SDWRNANM header supplies 91 frames; keep the runtime sequence
     // bounded by the available retail frames, without stretching the canvas.
     art.shp_run("SDWRNANM.SHP", &shell2, "sdwrnanm.shp", 91);
@@ -743,6 +734,14 @@ pub fn build_skirmish_shell_chrome_atlas(
             .flatten(),
     );
     push_room_icons(&mut art);
+    // Keep the panel tiles at their original texture coordinates. Fractional
+    // shell scales can sample a neighbouring texel when those tiles move.
+    let emblems = crate::render::main_menu_shell_chrome::campaign_art_names(false);
+    for (slot, file) in emblems[..2].iter().enumerate() {
+        if let Some(emblem) = campaign_emblems::load(assets, file, slot) {
+            art.push(emblem);
+        }
+    }
     let (texture, labels) = art.pack(gpu, batch, "Skirmish shell chrome")?;
     let get = |label: &str| labels.get(label);
     let first = |label: &str| labels.frame(label, 0);
@@ -1421,6 +1420,53 @@ mod tests {
             "retail neutral archive pair"
         );
         assets
+    }
+
+    #[test]
+    fn campaign_emblems_keep_the_installed_art_on_a_black_monitor() {
+        use crate::render::main_menu_shell_chrome::campaign_art_names;
+
+        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        assert!(assets.register_neutral_archives().unwrap());
+        let black = [0, 0, 0, 255];
+        for (slot, file) in campaign_art_names(false)[..2].iter().enumerate() {
+            let emblem = super::campaign_emblems::load(&assets, file, slot).unwrap();
+            assert_eq!((emblem.width, emblem.height), (144, 112));
+            for y in 0..112 {
+                for x in 0..144 {
+                    if !(6..138).contains(&x) || !(9..103).contains(&y) {
+                        assert_eq!(pixel(&emblem, x, y), black, "{file} at {x}, {y}");
+                    }
+                }
+            }
+            assert_ne!(pixel(&emblem, 72, 56), black);
+            if slot == 0 {
+                for (x, y) in [(54, 35), (90, 35), (61, 57), (83, 58)] {
+                    assert_eq!(pixel(&emblem, x, y), black, "gap around the eagle");
+                }
+                assert_ne!(pixel(&emblem, 16, 37), black, "left wing");
+            } else {
+                assert_ne!(pixel(&emblem, 72, 13), black, "top of the star");
+                assert_ne!(pixel(&emblem, 110, 93), black, "lower right of the star");
+            }
+        }
+    }
+
+    #[test]
+    fn campaign_emblems_preserve_source_colours_and_other_canvas_sizes() {
+        let colour = [239, 71, 113, 255];
+        for slot in 0..2 {
+            let button = super::solid_piece("art", 260, 136, colour);
+            let emblem = super::campaign_emblems::preview(button, slot);
+            assert_eq!(pixel(&emblem, 72, 56), colour);
+            assert_eq!(pixel(&emblem, 20, 90), [0, 0, 0, 255]);
+            let custom = super::solid_piece("other", 32, 32, colour);
+            let original = super::campaign_emblems::preview(custom, slot);
+            assert_eq!((original.width, original.height), (32, 32));
+            assert_eq!(pixel(&original, 0, 0), colour);
+        }
     }
 
     #[test]
