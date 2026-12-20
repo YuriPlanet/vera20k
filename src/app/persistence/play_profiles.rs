@@ -826,7 +826,11 @@ pub fn reconcile_startup_profile(
         }
         // Only the list of portable settings changed. Retire the old hash
         // without applying unrelated mod defaults over the player's edits.
-        if mod_preset.legacy_mod_fingerprint.as_deref() == Some(previous) {
+        if mod_preset
+            .legacy_mod_fingerprints
+            .iter()
+            .any(|hash| hash == previous)
+        {
             baseline.applied_mod_fingerprint = Some(current);
             save_baseline(settings_dir, &baseline)?;
             return Ok(None);
@@ -2960,13 +2964,16 @@ mod tests {
             "Mod",
         )
         .unwrap();
-        assert_eq!(shipped.legacy_mod_fingerprint.as_ref(), Some(&old_hash));
+        assert_eq!(
+            shipped.legacy_mod_fingerprints,
+            std::slice::from_ref(&old_hash)
+        );
         assert_eq!(shipped.settings.len(), 1);
         assert!(
             shipped
                 .duplicate_as("Mine", "mine".into())
-                .legacy_mod_fingerprint
-                .is_none()
+                .legacy_mod_fingerprints
+                .is_empty()
         );
         let current_hash = shipped.overlay_fingerprint();
         assert_ne!(current_hash, old_hash);
@@ -2994,6 +3001,55 @@ mod tests {
         reconcile_startup_profile(&dir, Some(&updated), &mut options).unwrap();
         assert_eq!(options.health_bars(), HealthBarMode::AlwaysExceptFull);
         assert!(options.right_click_orders());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retiring_original_ai_preserves_manual_edits_across_both_mod_profile_upgrades() {
+        let dir = temp_dir("mod-ai-upgrade");
+        let shipped = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"settings":{"HealthBars":"Original",
+                "originalai":"yes","RightClickOrders":false}}"#,
+            "Mod",
+        )
+        .unwrap();
+        assert_eq!(shipped.settings.len(), 1);
+        let current = shipped.overlay_fingerprint();
+        let ctx = ActiveModProfile::new("Example", Some(shipped.clone()));
+        let mut old = shipped;
+        old.settings
+            .insert("OriginalAI".into(), SettingValue::Bool(true));
+        for with_global_controls in [false, true] {
+            if with_global_controls {
+                old.settings
+                    .insert("RightClickOrders".into(), SettingValue::Bool(false));
+            }
+            let mut options = RetailOptionsProfile::default();
+            options.set_active_profile_id(MOD_PROFILE_ID);
+            options.choose_health_bars(HealthBarMode::Always);
+            options.commit_settings(&dir).unwrap();
+            let original = std::fs::read(profile_file::path(&dir)).unwrap();
+            let baseline = ProfileBaseline {
+                last_mod: Some("example".into()),
+                mod_profiles: [("example".into(), MOD_PROFILE_ID.into())]
+                    .into_iter()
+                    .collect(),
+                applied_keys: old.settings.keys().cloned().collect(),
+                applied_mod_fingerprint: Some(old.overlay_fingerprint()),
+                ..Default::default()
+            };
+            save_baseline(&dir, &baseline).unwrap();
+            assert_eq!(
+                reconcile_startup_profile(&dir, Some(&ctx), &mut options).unwrap(),
+                None
+            );
+            assert_eq!(options.health_bars(), HealthBarMode::Always);
+            assert_eq!(std::fs::read(profile_file::path(&dir)).unwrap(), original);
+            assert_eq!(
+                load_baseline(&dir).applied_mod_fingerprint.as_ref(),
+                Some(&current)
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1800,7 +1800,7 @@ pub struct PlayProfile {
     pub hud_layout: Option<String>,
     /// For recognizing an unchanged mod on upgrade. Never serialized or copied
     /// into a personal profile.
-    pub legacy_mod_fingerprint: Option<String>,
+    pub legacy_mod_fingerprints: Vec<String>,
 }
 
 /// Errors produced when decoding or encoding external profile files or share codes.
@@ -2266,7 +2266,7 @@ impl PlayProfile {
             superweapon_limits: None,
             visible: VisibleControls::default(),
             hud_layout: None,
-            legacy_mod_fingerprint: None,
+            legacy_mod_fingerprints: Vec::new(),
         }
     }
 
@@ -2331,7 +2331,7 @@ impl PlayProfile {
             superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls::default(),
             hud_layout: None,
-            legacy_mod_fingerprint: None,
+            legacy_mod_fingerprints: Vec::new(),
         }
     }
 
@@ -2374,7 +2374,7 @@ impl PlayProfile {
                 hide: BTreeSet::new(),
             },
             hud_layout: None,
-            legacy_mod_fingerprint: None,
+            legacy_mod_fingerprints: Vec::new(),
         }
     }
 
@@ -2411,7 +2411,7 @@ impl PlayProfile {
             copy.author.clear();
         }
         copy.built_in_preset = false;
-        copy.legacy_mod_fingerprint = None;
+        copy.legacy_mod_fingerprints.clear();
         copy
     }
 
@@ -2576,23 +2576,35 @@ impl PlayProfile {
             superweapon_limits,
             visible,
             hud_layout,
-            legacy_mod_fingerprint: None,
+            legacy_mod_fingerprints: Vec::new(),
         };
         if mod_fallback.is_some() {
-            profile.legacy_mod_fingerprint = profile.previous_mod_fingerprint(&wire.settings);
+            profile.legacy_mod_fingerprints = profile.previous_mod_fingerprints(&wire.settings);
         }
         Ok(profile)
     }
 
-    /// Older versions counted these five booleans in a mod's fingerprint.
-    /// Reconstruct only that fingerprint, without admitting the values to the
-    /// active settings, the editor, or share codes.
-    fn previous_mod_fingerprint(
-        &self,
-        raw: &BTreeMap<String, serde_json::Value>,
-    ) -> Option<String> {
+    /// Recognize the last two portable setting lists without putting
+    /// retired values into the active profile, the editor or share codes.
+    fn previous_mod_fingerprints(&self, raw: &BTreeMap<String, serde_json::Value>) -> Vec<String> {
         use OptionsControlKey::*;
-        let mut previous = None;
+        let mut fingerprints = Vec::new();
+        let mut previous = self.clone();
+        // The most recent list still included OriginalAI. Match the
+        // regular parser's case folding and last valid value.
+        for (key, value) in raw {
+            if key.eq_ignore_ascii_case("OriginalAI")
+                && let Some(value) = normalize_bool(value)
+            {
+                previous.settings.insert("OriginalAI".to_owned(), value);
+            }
+        }
+        if previous.settings.len() != self.settings.len() {
+            fingerprints.push(previous.overlay_fingerprint());
+        }
+
+        // Earlier builds also included these five global controls.
+        let count = previous.settings.len();
         for (key, value) in raw {
             if let Some(
                 key @ (RightClickOrders | MouseWheelZoom | ScrollWheelQueue | ShiftQueue
@@ -2600,13 +2612,13 @@ impl PlayProfile {
             ) = OptionsControlKey::parse(key)
                 && let Some(value) = normalize_bool(value)
             {
-                previous
-                    .get_or_insert_with(|| self.clone())
-                    .settings
-                    .insert(key.as_str().to_owned(), value);
+                previous.settings.insert(key.as_str().to_owned(), value);
             }
         }
-        previous.map(|profile| profile.overlay_fingerprint())
+        if previous.settings.len() != count {
+            fingerprints.push(previous.overlay_fingerprint());
+        }
+        fingerprints
     }
 
     /// Encode this profile as a compact `VP1-…` share code for clipboard exchange.
