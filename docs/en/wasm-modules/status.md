@@ -1011,6 +1011,27 @@ each other while people watch.
   `src/ui/multiplayer_setup/tests.rs`, `src/app/spawn_probe.rs`, and
   `src/app/ui_modules/mod.rs`.
 
+## Done (deterministic integer inference, RFC 0003 draft)
+
+- Kernels and packages: `crates/int-infer` (`no_std`): `graph.rs` (`Model::new` checks the
+  graph and proves every bound, `Model::run`), `arith.rs` (rescale, truncating division,
+  integer square root), `package.rs` (`Package::parse`/`encode`, the appendix's "Model
+  package" layout). Reference vectors in `src/reference/`, tests in `src/{tests,package_tests,
+  reference_tests}.rs`.
+- Sandbox: `vera:sim@1.1` and `vera.models` (`crates/wasm-ext/src/sections.rs`,
+  `abi/src/sections.rs`); the four imports in `crates/wasm-ext/src/infer_host.rs`, limits and
+  `InferState` in `abi/src/infer.rs`; `SimModule::{bind_models, inference,
+  restore_inference, discard_inference_before, clear_inference}`. Tests in
+  `crates/wasm-ext/src/{models_tests,infer_tests}.rs`.
+- Engine: launch bindings (`ModelBinding`, `src/skirmish_launch/mod.rs`), package reads
+  (`bot_files::read_verified_model`), binding at load (`PreparedExtModules::add_launch_bots`,
+  `add_bot_with_models`), replay headers (`src/sim/replay/blueprint.rs`), saves and hashes
+  (`SavedSlot::{models, inference}`, `SavedModelPackage`, `src/sim/ext_modules/mod.rs`;
+  layout `0xE83F51A4`). Scenario tests in
+  `src/headless_scenario/ext_module_tests/ext_modules_bot_tests.rs`.
+- Not yet: bindings from `spawn.ini`, the room UI and the command-line tools; kernels other
+  than the scalar reference.
+
 ## Residuals
 
 - `Deployed` and `DeployAllowed` on an MCV and `Birth` for its yard and for building
