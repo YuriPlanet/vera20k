@@ -1505,12 +1505,17 @@ fn within_repair_radius(distance: i32, hover_or_ship: bool) -> bool {
     distance < if hover_or_ship { 200 } else { 100 }
 }
 
-fn on_repair_pad(sim: &Simulation, rules: &RuleSet, depot: u64, unit: u64) -> bool {
+fn on_repair_pad(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    depot: u64,
+    unit: u64,
+) -> bool {
     // `0x0044C75E..0x0044C78F`: the 200-lepton radius is for the Hover
     // (CLSID literal at 0x7E9A40) and Ship (0x7E9AB0) locomotors.
-    let hover_or_ship = sim
-        .substrate
-        .entities
+    let hover_or_ship = entities
         .get(unit)
         .and_then(|e| e.locomotor.as_ref())
         .is_some_and(|l| {
@@ -1520,15 +1525,8 @@ fn on_repair_pad(sim: &Simulation, rules: &RuleSet, depot: u64, unit: u64) -> bo
                     | crate::rules::locomotor_type::LocomotorKind::Ship
             )
         });
-    distance_to_pad(
-        &sim.substrate.entities,
-        &sim.interner,
-        sim.map.resolved_terrain.as_ref(),
-        rules,
-        depot,
-        unit,
-    )
-    .is_some_and(|d| within_repair_radius(d, hover_or_ship))
+    distance_to_pad(entities, interner, resolved_terrain, rules, depot, unit)
+        .is_some_and(|d| within_repair_radius(d, hover_or_ship))
 }
 
 ///44BC01/44BDCA/44BFEF: restore SpecialAnimThree and ActiveAnim through the
@@ -2114,7 +2112,14 @@ pub(crate) fn mission_repair(
     // Keep its approach order, but require admission before any paid work.
     if rules.general.fix_original_bugs
         && matches!(status, 1 | 2)
-        && !on_repair_pad(sim, rules, depot, unit)
+        && !on_repair_pad(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            rules,
+            depot,
+            unit,
+        )
     {
         sim.substrate
             .entities
@@ -2130,7 +2135,14 @@ pub(crate) fn mission_repair(
             .set_building_ready_latch(0);
         if radio::transmit_to_contact(sim, depot, RadioMessage::NeedToMove, rules, frame_effects)
             == RadioResponse::Roger
-            && on_repair_pad(sim, rules, depot, unit)
+            && on_repair_pad(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                depot,
+                unit,
+            )
         {
             sim.substrate
                 .entities

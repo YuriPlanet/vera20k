@@ -291,7 +291,7 @@ pub(super) fn match_defaults(profile: &Profile) -> Value {
     let speed = crate::sim::game_options::clamp_game_speed(profile.game_speed());
     json!({
         "gameSpeed":speed, "difficulty":difficulty,
-        "offlineCheats":profile.skirmish_cheats(), "originalAi":profile.original_ai()
+        "offlineCheats":profile.skirmish_cheats()
     })
 }
 

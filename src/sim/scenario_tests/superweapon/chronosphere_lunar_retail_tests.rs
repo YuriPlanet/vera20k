@@ -638,13 +638,18 @@ fn chronosphere_provider_loss() {
     let mut loss_tick = None;
     for (fix, before_loss) in [(true, false), (true, true), (false, false)] {
         let (root, _) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
-        let mut launch = battle_session(
-            "XMP08T2.MAP",
-            &[(LaunchCountry::Russia, AiDifficulty::Easy)],
-        );
+        // Keep the second seat idle so an AI raid cannot destroy the base
+        // during the charge or change the frame of the final friendly shot.
+        let mut launch = battle_session("XMP08T2.MAP", &[]);
         launch.local_player_mut().name = OWNER.to_owned();
         launch.local_slot_mut().start_position = LaunchStartPosition::Position(0);
-        launch.opponents[0].start_position = LaunchStartPosition::Position(1);
+        let mut opponent = launch.humans[0].clone();
+        opponent.raw_slot_index = Some(1);
+        opponent.name = "Opponent".to_owned();
+        opponent.slot.country = LaunchCountry::Russia;
+        opponent.slot.color_index = 1;
+        opponent.slot.start_position = LaunchStartPosition::Position(1);
+        launch.humans.push(opponent);
         launch.options.starting_credits = 10_000;
         launch.options.unit_count = 10;
         launch.options.tech_level = 10;

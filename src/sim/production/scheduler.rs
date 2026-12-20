@@ -689,6 +689,16 @@ impl ProductionState {
         out
     }
 
+    /// Cancelling all copies checks the ordinary building slot for
+    /// defenses. A single cancellation instead follows the button's link.
+    pub fn has_strip_factory(&self, owner: InternedId, category: ProductionCategory) -> bool {
+        let kind = match category {
+            ProductionCategory::Defense => ProductionCategory::Building,
+            other => other,
+        };
+        self.factories().view(owner, kind).is_some()
+    }
+
     /// Gather all build types currently tracked for `owner` (house queues, plus
     /// per-factory slots and waiting demands when `per_factory_queues` is active)
     /// in deterministic order for tech-tree recheck cancellation planning.
@@ -703,11 +713,7 @@ impl ProductionState {
                 .factories()
                 .active_object(owner, category)
                 .map(|(type_id, ..)| type_id);
-            let kind = match category {
-                ProductionCategory::Defense => ProductionCategory::Building,
-                other => other,
-            };
-            let has_kind_factory = self.factories().view(owner, kind).is_some();
+            let has_kind_factory = self.has_strip_factory(owner, category);
             for type_id in types {
                 candidates.push(StripRecheckCandidate {
                     category,

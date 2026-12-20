@@ -40,6 +40,7 @@ mod strikes;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks};
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
+mod claims;
 mod cooperation;
 mod formation;
 #[cfg(all(test, tests_sim_commander))]
@@ -103,7 +104,8 @@ const ENTER: u8 = 5;
 const DEPLOY: u8 = 6;
 const FIRE_CELL: u8 = 7;
 const DEPLOY_MCV: u8 = 8;
-const UNDEPLOY_BUILDING: u8 = 9;
+// 9 was a Construction Yard's pack-up, which the game takes only from a
+// human's house: VERA AI never orders it.
 const PLANT_C4: u8 = 10;
 pub(super) const SIEGE_IDLE: u8 = 11;
 pub(super) const GUARD_AREA: u8 = 12;
@@ -714,6 +716,7 @@ const MAN_FRAMES: u32 = 900;
 /// Assign up to a third of the infantry at home to defend nearby garrisons. Fill
 /// owned bunkers first, then send one soldier to claim each visible civilian building.
 /// Once a building joins the house it can receive reinforcements on the next think.
+/// With `ClaimEachGarrison=` the order is [`claims::claim_order`]'s.
 #[allow(
     clippy::too_many_arguments,
     reason = "the think's inputs, kept explicit"
@@ -731,30 +734,18 @@ fn man_bunkers(
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let reach = tuning.base_radius + MANNED_REACH;
-    let own_sites = view
-        .own
-        .iter()
-        .filter(|object| object.kind.building())
-        .map(|object| (object.id, object.cell));
-    let bunkers: Vec<_> = own_sites
-        .chain(view.neutral_garrisons.iter().copied())
-        .filter(|&(_, cell)| distance_sq(cell, view.base_center) <= reach * reach)
-        .filter_map(|(id, cell)| {
-            let building = sim.entities().get(id)?;
-            let profile = profiles.get(building.type_ref())?;
-            if !profile.occupy_fire {
-                return None;
-            }
-            let free = if building.owner() == view.owner {
-                profile
-                    .occupants_most
-                    .saturating_sub(building.passenger_role().occupants().count())
-            } else {
-                1
-            };
-            (free > 0).then_some((building, cell, free as usize))
-        })
-        .collect();
+    let bunkers = if tuning.claim_each_garrison {
+        let sites = claims::sites(sim, rules, view, profiles, state, reach);
+        claims::claim_order(&sites)
+            .into_iter()
+            .filter_map(|(index, free)| {
+                let site = &sites[index];
+                Some((sim.entities().get(site.id)?, site.cell, free))
+            })
+            .collect()
+    } else {
+        unclaimed_order(sim, view, profiles, reach)
+    };
     if bunkers.is_empty() {
         return Vec::new();
     }
@@ -869,6 +860,41 @@ fn man_bunkers(
         }
     }
     sent
+}
+
+/// The garrisons to man without `ClaimEachGarrison=`: its own first, in the
+/// view's order, then the empty civilian buildings it sees, nearest first;
+/// each with the infantry it still takes, one claimer for a civilian one.
+fn unclaimed_order<'a>(
+    sim: &'a Simulation,
+    view: &View,
+    profiles: &Profiles,
+    reach: i32,
+) -> Vec<(&'a crate::sim::game_entity::GameEntity, (u16, u16), usize)> {
+    let own_sites = view
+        .own
+        .iter()
+        .filter(|object| object.kind.building())
+        .map(|object| (object.id, object.cell));
+    own_sites
+        .chain(view.neutral_garrisons.iter().copied())
+        .filter(|&(_, cell)| distance_sq(cell, view.base_center) <= reach * reach)
+        .filter_map(|(id, cell)| {
+            let building = sim.entities().get(id)?;
+            let profile = profiles.get(building.type_ref())?;
+            if !profile.occupy_fire {
+                return None;
+            }
+            let free = if building.owner() == view.owner {
+                profile
+                    .occupants_most
+                    .saturating_sub(building.passenger_role().occupants().count())
+            } else {
+                1
+            };
+            (free > 0).then_some((building, cell, free as usize))
+        })
+        .collect()
 }
 
 /// Squared distance in cells from `cell` to the line from `from` to `to`.
@@ -1764,6 +1790,15 @@ pub(crate) fn think_keeping(
         .iter()
         .min_by_key(|enemy| distance_sq(enemy.cell, view.base_center))
         .map(|enemy| enemy.cell);
+    // A smaller follow-up raid still interrupts expansion. Keep the peak
+    // raid and its original time for the guard and allied reinforcements.
+    // During defense only the strategy's urgent alarm controls its duration.
+    if tuning.early_expansion_enabled()
+        && threat.value > 0
+        && state.strategy.approach != Approach::Defend
+    {
+        state.strategy.last_alarm = frame;
+    }
     // The biggest raid lately, for the guard an attack leaves home.
     if threat.value > 0
         && (frame.saturating_sub(state.raid_frame) > GUARD_FRAMES || threat.value >= state.raid)
@@ -1856,8 +1891,8 @@ pub(crate) fn think_keeping(
                             .map(|p| p.range)
                             .max()
                             .unwrap_or(0);
-                        let reach = profile.range.max(cargo_range) + 1;
-                        reach * reach
+                        let reach = profile.range.max(cargo_range).saturating_add(1);
+                        reach.saturating_mul(reach)
                     } else {
                         100
                     };
@@ -2233,19 +2268,7 @@ pub(crate) fn think_keeping(
 
     // MCV deployment, coastal Naval Yard relocation, and remote ore expansion.
     expand::manage_mcv(
-        sim,
-        view,
-        memory,
-        profiles,
-        rules,
-        tuning,
-        dangers,
-        state,
-        orders,
-        enemy_home,
-        land_open,
-        raided,
-        alarms.is_empty(),
+        sim, view, memory, profiles, rules, tuning, dangers, state, orders, enemy_home, land_open,
         log,
     );
 
@@ -2585,6 +2608,11 @@ pub(crate) fn think_keeping(
 
 /// Cells the rally point keeps beyond the base's front.
 const RALLY_MARGIN: i32 = 6;
+/// With `HomeRally=`, cells the rally point keeps beyond the base's front,
+/// and the most past `BaseRadius=`; and the share of the way to the enemy
+/// it goes at most, in percent.
+const HOME_RALLY_MARGIN: i64 = 3;
+const HOME_RALLY_WAY_PERCENT: i64 = 33;
 
 /// A distant oil derrick or occupied house must not drag the rally
 /// point and the home guard halfway across the map.
@@ -2594,7 +2622,10 @@ fn near_base(view: &View, cell: (u16, u16)) -> bool {
 
 /// How far from the base center towards `home` the army rallies: at least
 /// `RallyDistance=`, past the building farthest towards the enemy, and at
-/// most half of the way.
+/// most half of the way. With `HomeRally=`, at the edge of the base:
+/// `HOME_RALLY_MARGIN` past that building, at most that much past
+/// `BaseRadius=`, and at most `HOME_RALLY_WAY_PERCENT` of the way, so the
+/// army that waits stands within its defenses' reach, not out in the field.
 fn rally_distance(view: &View, tuning: &BrainTuning, home: (u16, u16)) -> i32 {
     let center = view.base_center;
     let dx = i64::from(home.0) - i64::from(center.0);
@@ -2615,6 +2646,13 @@ fn rally_distance(view: &View, tuning: &BrainTuning, home: (u16, u16)) -> i32 {
         })
         .max()
         .unwrap_or(0);
+    if tuning.home_rally {
+        let least = i64::from(tuning.rally_distance);
+        let most = (i64::from(tuning.base_radius) + HOME_RALLY_MARGIN).max(least);
+        let wanted = (front + HOME_RALLY_MARGIN).clamp(least, most);
+        return i32::try_from(wanted.min(far * HOME_RALLY_WAY_PERCENT / 100).max(1))
+            .unwrap_or(tuning.rally_distance);
+    }
     let wanted = i64::from(tuning.rally_distance).max(front + i64::from(RALLY_MARGIN));
     i32::try_from(wanted.min(far / 2).max(1)).unwrap_or(tuning.rally_distance)
 }
