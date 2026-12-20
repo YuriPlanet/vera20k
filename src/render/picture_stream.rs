@@ -682,9 +682,6 @@ impl PictureStream {
             &tile.indices,
         );
         self.slots[slot as usize].room = room;
-        self.slots[slot as usize]
-            .used
-            .store(self.frame, Ordering::Relaxed);
         self.set_resident(slot, page, at, entries);
     }
 
@@ -727,6 +724,12 @@ impl PictureStream {
         at: [u32; 2],
         entries: &HashMap<ShpSpriteKey, ShpSpriteEntry>,
     ) {
+        // Reusing an old slot skips page allocation. Protect that page
+        // from eviction by other uploads in this frame as well.
+        self.pool.pages[page].used.store(self.frame, Ordering::Relaxed);
+        self.slots[slot as usize]
+            .used
+            .store(self.frame, Ordering::Relaxed);
         self.pool.pages[page].slots.push(slot);
         self.slots[slot as usize].place = Some((page, at));
         self.slots[slot as usize]
@@ -1426,6 +1429,7 @@ mod tests {
         // One page of 16 game pixels: four tiles of eight fill it.
         let extent = tile_extent([4, 4]);
         assert_eq!(extent, [8, 8]);
+        stream.frame = 1;
         let tile = |extent| HdTile {
             scale: 4,
             extent,
@@ -1440,7 +1444,6 @@ mod tests {
             assert_eq!(page, 0);
             at = at.max(place);
             stream.slots[slot as usize].room = extent;
-            stream.slots[slot as usize].used.store(1, Ordering::Relaxed);
             stream.set_resident(slot, page, place, &HashMap::new());
         }
         assert_eq!(at, [8, 8]);
@@ -1458,5 +1461,13 @@ mod tests {
         stream.slots[1].used.store(stream.frame, Ordering::Relaxed);
         assert_eq!(stream.spare(4, &tile(extent)), Some(2));
         assert_eq!(stream.spare(4, &tile([12, 8])), None, "too wide");
+
+        let (page, at) = stream.slots[2].place.unwrap();
+        stream.pool.pages[page].slots.retain(|&slot| slot != 2);
+        stream.revert(&[2]);
+        stream.set_resident(4, page, at, &HashMap::new());
+        assert_eq!(stream.pool.pages[page].used(), stream.frame);
+        assert_eq!(stream.slots[4].used.load(Ordering::Relaxed), stream.frame);
+        assert!(stream.pool.place(4, [12, 8], stream.frame, false).is_none());
     }
 }

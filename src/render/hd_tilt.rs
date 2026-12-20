@@ -19,6 +19,7 @@ use glam::{Mat3, Mat4, Vec3};
 use super::picture_atlas::{HdSource, PictureFrameStream};
 use super::picture_stream::MadeFrames;
 use crate::assets::hva_file::HvaFile;
+use crate::assets::picture_file::{PICTURE_BYTES_MAX, PictureError, check_picture_storage};
 use crate::assets::vxl_file::VxlFile;
 
 /// Headings of a picture, as `hd_voxel::HEADINGS`.
@@ -46,6 +47,32 @@ pub struct Shape {
 }
 
 impl Shape {
+    /// Animation banks use identical voxel topology. Bound the first
+    /// allocation, then check the actual surface capacity across all banks.
+    pub(super) fn animation(
+        parts: &[(&VxlFile, Option<&HvaFile>, i8)],
+        banks: usize,
+    ) -> Option<Arc<Vec<Self>>> {
+        if banks == 0 {
+            return None;
+        }
+        let voxels = parts
+            .iter()
+            .flat_map(|(vxl, _, _)| &vxl.limbs)
+            .try_fold(0usize, |sum, limb| sum.checked_add(limb.voxels.len()))?;
+        let face_bytes = size_of::<Face>() as u64;
+        check_picture_storage((voxels as u64).saturating_mul(6 * face_bytes)).ok()?;
+        let first = Self::new(parts, 0);
+        let bytes = (first.faces.capacity() as u64)
+            .saturating_mul(face_bytes)
+            .saturating_add(size_of::<Self>() as u64);
+        check_picture_storage(bytes.saturating_mul(banks as u64)).ok()?;
+        let mut shapes = Vec::with_capacity(banks);
+        shapes.push(first);
+        shapes.extend((1..banks).map(|frame| Self::new(parts, frame as u32)));
+        Some(Arc::new(shapes))
+    }
+
     /// The surface of `parts`, each a VXL, its HVA and the pitch it rests at
     /// (a barrel's, in steps of 11.25 degrees), at animation frame `frame`.
     pub fn new(parts: &[(&VxlFile, Option<&HvaFile>, i8)], frame: u32) -> Self {
@@ -499,6 +526,8 @@ struct LevelView {
 
 /// A model's level pictures, decoded.
 struct Level {
+    /// Descriptors and cropped frame data, including the lazy depth maps.
+    bytes: u64,
     frames: Vec<Option<LevelFrame>>,
     /// How bright the painted outline is against the inside, by its distance
     /// from the edge in whole pixels.
@@ -510,13 +539,17 @@ impl Level {
     fn read(source: &HdSource) -> Option<Self> {
         let mut stream = PictureFrameStream::new(&source.bytes).ok()?;
         let [width, height] = stream.size().map(|side| side as usize);
+        let mut bytes = (stream.frame_count() as u64)
+            .saturating_mul(size_of::<Option<LevelFrame>>() as u64);
+        check_picture_storage(bytes).ok()?;
         let mut frames = Vec::with_capacity(stream.frame_count());
         while let Some(frame) = stream.next_frame() {
             let (rgba, mask) = frame.ok()?;
-            frames.push(LevelFrame::cut(rgba, mask, width, height));
+            frames.push(LevelFrame::cut(rgba, mask, width, height, &mut bytes).ok()?);
         }
         let edge = outline_light(&frames);
         Some(Self {
+            bytes,
             frames,
             edge,
             scale: source.scale,
@@ -526,7 +559,13 @@ impl Level {
 
 impl LevelFrame {
     /// The drawn rectangle of one decoded picture with a clear pixel around.
-    fn cut(rgba: &[u8], mask: Option<&[u8]>, width: usize, height: usize) -> Option<Self> {
+    fn cut(
+        rgba: &[u8],
+        mask: Option<&[u8]>,
+        width: usize,
+        height: usize,
+        retained: &mut u64,
+    ) -> Result<Option<Self>, PictureError> {
         let solid = |x: usize, y: usize| rgba[(y * width + x) * 4 + 3] >= 128;
         let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
         for y in 0..height {
@@ -538,7 +577,7 @@ impl LevelFrame {
             }
         }
         if left >= right {
-            return None;
+            return Ok(None);
         }
         (left, top) = (left.saturating_sub(1), top.saturating_sub(1));
         (right, bottom) = ((right + 1).min(width), (bottom + 1).min(height));
@@ -548,6 +587,12 @@ impl LevelFrame {
             width: right - left,
             height: bottom - top,
         };
+        // A cropped texel has RGBA, outline depth and a lazily built f32
+        // model depth. Reserve all three before growing the retained set.
+        let stride = (size_of::<[u8; 4]>() + size_of::<u8>() + size_of::<f32>()) as u64;
+        let bytes = retained.saturating_add((area.len() as u64).saturating_mul(stride));
+        check_picture_storage(bytes)?;
+        *retained = bytes;
         let mut color = Vec::with_capacity(area.len());
         let mut clear = Vec::with_capacity(area.len());
         for y in top..bottom {
@@ -568,12 +613,12 @@ impl LevelFrame {
             .into_iter()
             .map(|far| (far.sqrt() * 16.0).round().min(255.0) as u8)
             .collect();
-        Some(Self {
+        Ok(Some(Self {
             area,
             color,
             deep,
             view: OnceLock::new(),
-        })
+        }))
     }
 
     /// How far inside the outline `pixel` is, in pixels, up to about 16.
@@ -1198,6 +1243,23 @@ impl LevelCache {
         }
         level
     }
+
+    /// Drop the oldest decoded models if together they exceed the limit.
+    /// In-flight workers keep their own references until drawing finishes.
+    fn trim(&self) {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut bytes = 0u64;
+        let newest_that_fit = kept.iter().rev().position(|(_, entry)| {
+            if let Some(Some(level)) = entry.get() {
+                bytes = bytes.saturating_add(level.bytes);
+            }
+            bytes > PICTURE_BYTES_MAX
+        });
+        if let Some(fit) = newest_that_fit {
+            let discard = kept.len() - fit;
+            kept.drain(..discard);
+        }
+    }
 }
 
 /// One model on one slope: its tilted pictures, made a heading at a time in
@@ -1282,7 +1344,11 @@ impl MadeFrames for TiltedFrames {
         let (origin, size) = self.rect(frame)?;
         let shape = self.shape(frame)?;
         let level = self.levels.get(self.model);
+        let cold = level.get().is_none();
         let level = level.get_or_init(|| Level::read(&self.source)).as_ref()?;
+        if cold {
+            self.levels.trim();
+        }
         let scale = level.scale;
         let canvas = self.canvas()[0];
         let area = Area {

@@ -1075,7 +1075,7 @@ fn warp_param(
         .iter()
         .filter(|piece| piece_scissor(piece.instance, camera, tactical).is_some())
         .map(|piece| {
-            ((piece.instance.position[0] - camera.camera_pos[0] + 0.5).floor() as i64)
+            ((piece.instance.world_bounds()[0] - camera.camera_pos[0] + 0.5).floor() as i64)
                 .max(tactical_left)
         })
         .min()

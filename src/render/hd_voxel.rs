@@ -28,7 +28,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use smol_str::SmolStr;
 
@@ -222,6 +222,10 @@ impl Tilt {
     }
 }
 
+// Several slopes may be requested before the reader returns the first
+// one. All of those requests share a single set of animated surfaces.
+type ShapeCache = Arc<OnceLock<Option<Arc<Vec<Shape>>>>>;
+
 /// A model asked for in a tilt: what its pictures are made from.
 struct TiltJob {
     model: usize,
@@ -231,9 +235,9 @@ struct TiltJob {
     levels: Arc<LevelCache>,
     /// Animation banks in its level picture.
     banks: usize,
-    /// Its surface, once another tilt has worked it out; else the VXL and HVA
-    /// files of its parts, the second one a barrel resting at `pitch`.
-    shapes: Option<Arc<Vec<Shape>>>,
+    /// Shared surface cache and the files to fill it. The second part
+    /// is a barrel resting at `pitch`.
+    shapes: ShapeCache,
     files: Vec<(SharedBytes, Option<SharedBytes>)>,
     pitch: i8,
 }
@@ -247,34 +251,29 @@ struct Tilted {
     rects: Vec<Option<([u32; 2], [u32; 2])>>,
 }
 
-/// Work out `job`'s surface and rectangles. None for files that are no model.
-fn prepare(job: TiltJob) -> Option<Tilted> {
+fn model_shapes(job: &TiltJob) -> Option<Arc<Vec<Shape>>> {
     use crate::assets::{hva_file::HvaFile, vxl_file::VxlFile};
-    let shapes = match job.shapes {
-        Some(shapes) => shapes,
-        None => {
-            let parts = job
-                .files
-                .iter()
-                .map(|(vxl, hva)| {
-                    let hva = hva.as_ref().and_then(|hva| HvaFile::from_bytes(hva).ok());
-                    Some((VxlFile::from_bytes(vxl).ok()?, hva))
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let parts: Vec<_> = parts
-                .iter()
-                .enumerate()
-                .map(|(index, (vxl, hva))| {
-                    (vxl, hva.as_ref(), if index == 1 { job.pitch } else { 0 })
-                })
-                .collect();
-            Arc::new(
-                (0..job.banks)
-                    .map(|bank| Shape::new(&parts, bank as u32))
-                    .collect(),
-            )
-        }
-    };
+    let files = job
+        .files
+        .iter()
+        .map(|(vxl, hva)| {
+            let hva = hva.as_ref().and_then(|hva| HvaFile::from_bytes(hva).ok());
+            Some((VxlFile::from_bytes(vxl).ok()?, hva))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let parts: Vec<_> = files
+        .iter()
+        .enumerate()
+        .map(|(index, (vxl, hva))| {
+            (vxl, hva.as_ref(), if index == 1 { job.pitch } else { 0 })
+        })
+        .collect();
+    Shape::animation(&parts, job.banks)
+}
+
+/// Work out the tilted bounds from the surface shared by every slope.
+fn prepare(job: TiltJob) -> Option<Tilted> {
+    let shapes = job.shapes.get_or_init(|| model_shapes(&job)).clone()?;
     let frames = TiltedFrames {
         model: job.model as u64,
         source: job.source,
@@ -347,7 +346,7 @@ struct Model {
     /// Its frames' keys, None for an empty frame.
     keys: Vec<Option<ShpSpriteKey>>,
     /// Its surface, once a tilt has worked it out.
-    shapes: Option<Arc<Vec<Shape>>>,
+    shapes: ShapeCache,
 }
 
 /// The key of animation bank `anim_frame` at heading `step` among `keys`.
@@ -615,7 +614,7 @@ impl HdVoxels {
             name: looked.name,
             source: found.source,
             keys,
-            shapes: None,
+            shapes: Arc::default(),
         });
         true
     }
@@ -630,10 +629,12 @@ impl HdVoxels {
             rects,
         } = tilted;
         let canvas = frames.canvas();
-        let Some(it) = self.models.get_mut(model) else {
+        if canvas.contains(&0) {
+            return;
+        }
+        let Some(it) = self.models.get(model) else {
             return;
         };
-        it.shapes.get_or_insert_with(|| frames.shapes.clone());
         let name = format!("{} {tilt:?}", it.name);
         let file: PictureFile = (
             format!("voxels/{name}"),

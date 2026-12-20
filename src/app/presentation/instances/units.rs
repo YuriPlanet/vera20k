@@ -1331,6 +1331,12 @@ pub(crate) fn unit_visitor<'a>(
                     [crate::render::hd_voxel::Tilt::Slope(0); 4]
                 };
                 let lean = |drawn| {
+                    if ground_pose.is_none()
+                        && matches!(slope_state, UnitRenderSlopeState::Stable(_))
+                        && drawn == tilts[0]
+                    {
+                        return [0.0; 4];
+                    }
                     hd_voxels
                         .filter(|_| use_pictures)
                         .and_then(|_| {
@@ -1886,9 +1892,10 @@ pub(crate) fn unit_visitor<'a>(
                 }
                 Some(drawn(
                     geometry.sample.is_some()
-                        && pieces
-                            .iter()
-                            .any(|p| visible(p.instance.position, p.instance.size)),
+                        && pieces.iter().any(|p| {
+                            let [left, top, right, bottom] = p.instance.world_bounds();
+                            visible([left, top], [right - left, bottom - top])
+                        }),
                 ))
             };
             pieces.clear();

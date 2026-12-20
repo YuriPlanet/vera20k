@@ -94,6 +94,30 @@ pub struct SpriteInstance {
     pub affine: [f32; 4],
 }
 
+impl SpriteInstance {
+    /// World-space bounds of the same quad the sprite vertex shaders draw.
+    /// The affine offset is relative to the top left, as in sprite_affine.
+    #[inline]
+    pub fn world_bounds(&self) -> [f32; 4] {
+        let [x, y] = self.position;
+        let [w, h] = self.size;
+        if self.affine == [0.0; 4] {
+            return [x, y, x + w, y + h];
+        }
+        let [a, b, c, d] = self.affine;
+        let mut bounds = [x, y, x, y];
+        for [u, v] in [[w, 0.0], [0.0, h], [w, h]] {
+            let px = x + (u + a * u + b * v);
+            let py = y + (v + c * u + d * v);
+            bounds[0] = bounds[0].min(px);
+            bounds[1] = bounds[1].min(py);
+            bounds[2] = bounds[2].max(px);
+            bounds[3] = bounds[3].max(py);
+        }
+        bounds
+    }
+}
+
 /// Number of vertex attributes in SpriteInstance: 7 base (tint and alpha read
 /// as one, the affine in alpha's old slot), 4 DrawState fields,
 /// 3 native-Z fields (z_adjust, z_gradient, zshape_origin / voxel z_rect), the

@@ -252,3 +252,33 @@ fn the_nearest_marked_pixel_is_the_nearest() {
         assert_eq!(apart(at, from[at] as usize), least);
     }
 }
+
+#[test]
+fn tilt_storage_counts_the_cropped_color_and_both_depths() {
+    let mut used = PICTURE_BYTES_MAX - 9;
+    let pixel = [255; 4];
+    let frame = LevelFrame::cut(&pixel, None, 1, 1, &mut used).unwrap();
+    assert!(frame.is_some());
+    assert_eq!(used, PICTURE_BYTES_MAX);
+    assert!(LevelFrame::cut(&pixel, None, 1, 1, &mut used).is_err());
+    assert!(LevelFrame::cut(&[0; 4], None, 1, 1, &mut used).unwrap().is_none());
+    assert!(Shape::animation(&[(&tank(), None, 0)], usize::MAX).is_none());
+}
+
+#[test]
+fn tilt_cache_drops_the_oldest_model_when_combined_storage_is_full() {
+    let cache = LevelCache::default();
+    let old = cache.get(1);
+    let new = cache.get(2);
+    for entry in [&old, &new] {
+        entry.get_or_init(|| Some(Level {
+            bytes: PICTURE_BYTES_MAX / 2 + 1,
+            frames: Vec::new(),
+            edge: [1.0; 5],
+            scale: SCALE,
+        }));
+    }
+    cache.trim();
+    assert!(Arc::ptr_eq(&new, &cache.get(2)));
+    assert!(!Arc::ptr_eq(&old, &cache.get(1)));
+}
