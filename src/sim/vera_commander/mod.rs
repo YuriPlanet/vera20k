@@ -1333,6 +1333,7 @@ fn think_with_cache(
         wants_mcv,
         gunner_seats,
         rider_seats,
+        gunners_full: army::gunners_full(&view, profiles, tuning, &state.army),
         repair_engineer,
         repair_carrier,
         lift_wanted: state.army.lift_wanted,
