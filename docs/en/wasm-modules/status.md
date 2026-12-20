@@ -489,7 +489,9 @@ seat budgets are separate work).
   house-level entry (house AI ability orders mostly come through team scripts);
   ungarrisoning and other computer Hunt arms (paradrop and unit-delivery riders,
   Psychic Dominator minions, EMP recovery) are not gated; a claimed house's
-  emptied team is not dissolved until the claim goes.
+  emptied team is not dissolved until the claim goes; a claimed house's objects
+  still never fire at an Iron Curtained object (`GetFireError` T16), as for every
+  computer house.
   The lobby does not offer "mod AI" yet (it must send `mod_ai_slots`; an older
   game refuses such a launch, `deny_unknown_fields`).
 - Demo mod `wasm-sdk/examples/rust/ai-takeover` (`rulesmd.ini` with `Controller=yes`, Chinese
@@ -925,6 +927,13 @@ each other while people watch.
   `Prop::Money` (`available_money()` including stored ore) with player rules.
   Earlier saves and replays keep the flag off and the computer's economy; a match without
   bots plays and hashes as before, and a bot's house adds `house-bot-player-economy-v1`.
+- A bot's house keeps a target of its own house or an ally's, as a player's does, while
+  the bot holds `Forces` (RFC 0.6.8): `retained_target`, read by
+  `techno_ai::allied_target_drop_step` and the steady visit, skips the computer's drop
+  (`TechnoClass::AI_Update` `0x006FA30C..0x006FA46C`, the Ares healer variant included)
+  for it. Houses the mod's or the map's module claims, and a bot's house once the bot hands
+  `Forces` back, still drop. It stores nothing. Tests: `module_allied_target_tests.rs` and
+  `a_bot_seat_attacks_its_own_and_its_allys_units`.
 - The state hash covers each bot's code digest (`Slot::code_digest`, derived from the
   module bytes, not saved); a match without bots hashes as before. Saves carry
   `SavedSlot::name` and the claims (layout `0xDFF2CD6E`, migrations and the frozen

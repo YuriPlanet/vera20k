@@ -26,7 +26,12 @@
 //! house. [`seat_bot_houses`] gives each bot its house's four bits once the
 //! launch houses exist. A bot that stops releases them as any module does
 //! (`disable_ext_module`), and the native AI plays on for the house; the house
-//! keeps its `bot_seat`, so no other module claims there.
+//! keeps its `bot_seat`, so no other module claims there. While the
+//! bot holds `Forces`, its house's objects keep a target of their own house
+//! or an ally's, as a player's do: the computer's drop in
+//! `TechnoClass::AI_Update` (`0x006FA30C..0x006FA46C`,
+//! `techno_ai::allied_target_drop_step`) skips the house. A house the mod's
+//! or the map's module claims still drops such a target.
 //!
 //! "Mod AI" seats: the launch session marks computer seats
 //! (`SkirmishLaunchSession::mod_ai_slots`). Once the launch houses exist
@@ -144,6 +149,9 @@
 //!   discovered.
 //! - A frozen team of a house that claimed `Forces` is not dissolved while
 //!   the claim lasts, even when emptied.
+//! - `TechnoClass::GetFireError`'s Iron Curtain test (`0x006FC0B0`, T16,
+//!   `fire_error::techno`) still keeps a claimed house's objects from
+//!   firing at a curtained object, as for every computer house.
 
 use std::collections::BTreeMap;
 
