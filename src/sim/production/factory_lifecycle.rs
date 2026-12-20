@@ -8,7 +8,7 @@
 //! call settlement only after their successful world effects have committed.
 
 use super::CancelOutcome;
-use super::can_build::{check_build_limit, find_factory};
+use super::can_build::{FactoryRoster, check_build_limit, find_factory};
 use super::factory::{
     AbandonedObject, EnqueueOutcome, FactoryHolder, held_time_to_build,
     held_time_to_build_with_speed, object_time_to_build_with_speed,
@@ -1945,14 +1945,33 @@ pub(in crate::sim) fn recalculate_strips<'r>(
     }
     let independent = rules.general.per_factory_queues;
     let mut abandons = Vec::new();
-    let mut check = None;
+    let mut roster = None;
     let mut reject =
         |object: &'r crate::rules::object_type::ObjectType, linked: bool, has_factory: bool| {
             if !linked && !has_factory {
                 return;
             }
-            let keep = check.get_or_insert_with(|| sim.strip_filter(rules, owner));
-            if !keep(object) {
+            // Walk the house's factories only once, and only for a relevant entry.
+            let factories = roster.get_or_insert_with(|| {
+                FactoryRoster::of(&sim.substrate.entities, &sim.interner, houses, rules, owner)
+            });
+            if super::production_tech::strip_refusal_among(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.type_tech_levels,
+                production,
+                session,
+                &sim.debug_tools,
+                houses,
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                rules,
+                owner,
+                factories.as_ref(),
+                object,
+            )
+            .is_some()
+            {
                 abandons.push((object, linked, has_factory));
             }
         };

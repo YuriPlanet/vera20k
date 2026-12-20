@@ -302,45 +302,55 @@ impl Simulation {
     }
 
     pub(super) fn strip_keeps(&self, rules: &RuleSet, owner: InternedId, obj: &ObjectType) -> bool {
-        self.strip_filter(rules, owner)(obj)
-    }
-
-    /// Share the roster across a whole recheck. A retained button needs
-    /// both an eligible factory and permission to build the type.
-    pub(super) fn strip_filter<'a>(
-        &'a self,
-        rules: &'a RuleSet,
-        owner: InternedId,
-    ) -> impl Fn(&ObjectType) -> bool + 'a {
-        let factories = FactoryRoster::of(
+        strip_keeps(
             &self.substrate.entities,
             &self.interner,
+            &self.type_tech_levels,
+            &self.production,
+            &self.session,
+            &self.debug_tools,
             &self.houses,
+            &self.trigger_runtime,
+            &self.ext_modules,
             rules,
             owner,
-        );
-        move |obj| {
-            strip_refusal_among(
-                &self.substrate.entities,
-                &self.interner,
-                &self.type_tech_levels,
-                &self.production,
-                &self.session,
-                &self.debug_tools,
-                &self.houses,
-                &self.trigger_runtime,
-                &self.ext_modules,
-                rules,
-                owner,
-                factories.as_ref(),
-                obj,
-            )
-            .is_none()
-        }
+            obj,
+        )
     }
 }
 
-#[cfg(all(test, tests_sim_production))]
+/// A retained button needs an eligible factory and permission to build the type.
+fn strip_keeps(
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+) -> bool {
+    strip_refusal(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        obj,
+    )
+    .is_none()
+}
+
 fn strip_refusal(
     entities: &EntityStore,
     interner: &crate::sim::intern::StringInterner,
@@ -373,7 +383,7 @@ fn strip_refusal(
     )
 }
 
-fn strip_refusal_among(
+pub(super) fn strip_refusal_among(
     entities: &EntityStore,
     interner: &crate::sim::intern::StringInterner,
     type_tech_levels: &TypeTechLevels,
