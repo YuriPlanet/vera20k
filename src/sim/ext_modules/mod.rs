@@ -2636,6 +2636,7 @@ fn inference_bytes(models: &[Option<[u8; 32]>], state: &InferState) -> Vec<u8> {
             bytes.extend_from_slice(&request.model.to_le_bytes());
             bytes.extend_from_slice(&request.rows.to_le_bytes());
             bytes.extend_from_slice(&request.frame.to_le_bytes());
+            bytes.push(request.delay_minus_one);
             bytes.extend_from_slice(&(request.input.len() as u32).to_le_bytes());
             bytes.extend_from_slice(&request.input);
         }

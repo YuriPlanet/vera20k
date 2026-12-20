@@ -1121,6 +1121,12 @@ const HISTORY: &[Writer] = &[
             Fields("SavedExtModules", &["model_packages"]),
         ],
     },
+    // Older tickets were always due on the next frame (encoded as zero).
+    Writer {
+        layout: 0xC54D_714C,
+        after: &[0xE83F_51A4],
+        adds: &[Fields("InferRequest", &["delay_minus_one"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

@@ -2,6 +2,11 @@
 //! ([RFC 0003](../../../../docs/en/rfcs/0003-deterministic-integer-inference.md)
 //! section 1).
 
+/// Maximum delay in simulation frames.
+pub const MAX_INFER_DELAY: i32 = 60;
+pub const INFER_PENDING_WORK: u64 = 2 * INFER_FRAME_WORK;
+pub const MAX_SLOW_REQUESTS: usize = 2;
+
 /// Rows one `infer_run` or `infer_submit` call may evaluate (`max_rows`).
 pub const MAX_INFER_ROWS: u32 = 64;
 /// Static work all of a module's inference calls may use per frame.
@@ -27,10 +32,19 @@ pub struct InferRequest {
     /// The model's index in the module's `vera.models` section.
     pub model: u32,
     pub rows: u32,
-    /// The frame of the submit: the result can be taken in the next one.
+    /// Submission frame.
     pub frame: i32,
     /// The request rows, as copied from module memory.
     pub input: Vec<u8>,
+    /// Zero in historical saves means availability in the next frame.
+    #[serde(default)]
+    pub delay_minus_one: u8,
+}
+
+impl InferRequest {
+    pub fn due(&self) -> i64 {
+        i64::from(self.frame) + 1 + i64::from(self.delay_minus_one)
+    }
 }
 
 /// A module's inference state between frames (RFC 0003 section 5): the

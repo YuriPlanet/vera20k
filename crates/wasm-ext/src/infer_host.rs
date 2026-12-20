@@ -192,6 +192,7 @@ fn accept(
     input: i32,
     in_len: usize,
     cap: Option<usize>,
+    delay: i32,
 ) -> R<Result<Accepted, Status>> {
     let Some(package) = bound(g, model) else {
         return Ok(Err(Status::NotFound));
@@ -213,16 +214,48 @@ fn accept(
     }
     // The frame's limits, before anything is copied.
     let frame = host(g)?.frame();
-    let work = u64::from(rows) * m.static_work();
+    let work = u64::from(rows).saturating_mul(m.static_work());
     let bytes = in_len as u64 + out_len;
-    let pending = cap.is_none().then(|| g.ctx().infer.state.pending_bytes());
+    if work > INFER_FRAME_WORK {
+        return Ok(Err(Status::Refused));
+    }
+    if cap.is_none() {
+        let Some(due) = frame.checked_add(delay) else {
+            return Ok(Err(Status::Refused));
+        };
+        let infer = &g.ctx().infer;
+        let mut pending_work = work;
+        let mut due_work = work;
+        let mut due_bytes = bytes;
+        let mut slow = usize::from(delay > 1);
+        for r in &infer.state.pending {
+            let Some(p) = infer.models[r.model as usize].as_ref() else {
+                return Ok(Err(Status::Refused));
+            };
+            let cost = u64::from(r.rows) * p.model.static_work();
+            pending_work += cost;
+            slow += usize::from(r.delay_minus_one != 0);
+            if r.due() == i64::from(due) {
+                due_work += cost;
+                due_bytes +=
+                    r.input.len() as u64 + u64::from(r.rows) * p.model.output_row_bytes() as u64;
+            }
+        }
+        if slow > crate::MAX_SLOW_REQUESTS
+            || pending_work > crate::INFER_PENDING_WORK
+            || due_work > INFER_FRAME_WORK
+            || due_bytes > INFER_FRAME_BYTES
+            || infer.state.pending_bytes() + in_len as u64 > INFER_PENDING_BYTES
+        {
+            return Ok(Err(Status::Refused));
+        }
+    }
     let infer = &mut g.ctx_mut().infer;
     infer.roll_to(frame);
     let run_work = if cap.is_some() { work } else { 0 };
     if infer.work + work > INFER_FRAME_WORK
         || infer.run_work + run_work > INFER_RUN_WORK
         || infer.bytes + bytes > INFER_FRAME_BYTES
-        || pending.is_some_and(|p| p + in_len as u64 > INFER_PENDING_BYTES)
     {
         return Ok(Err(Status::Refused));
     }
@@ -274,7 +307,7 @@ pub(crate) fn infer_run(
     if unavailable(g, true) {
         return Ok(Status::Unsupported as i32);
     }
-    let accepted = match accept(g, model, rows, input, in_len, Some(cap))? {
+    let accepted = match accept(g, model, rows, input, in_len, Some(cap), 0)? {
         Ok(accepted) => accepted,
         Err(status) => return Ok(status as i32),
     };
@@ -292,6 +325,18 @@ pub(crate) fn infer_submit(
     in_len: i32,
     ticket_out: i32,
 ) -> R<i32> {
+    infer_submit_at(g, model, rows, input, in_len, 1, ticket_out)
+}
+
+pub(crate) fn infer_submit_at(
+    g: &mut dyn Guest,
+    model: i32,
+    rows: i32,
+    input: i32,
+    in_len: i32,
+    k: i32,
+    ticket_out: i32,
+) -> R<i32> {
     deny_in_decide(g, "infer_submit")?;
     let in_len = count_arg(in_len, "input length").map_err(|e| fail(g, e))?;
     check(g, input, in_len)?;
@@ -301,7 +346,10 @@ pub(crate) fn infer_submit(
     if unavailable(g, true) {
         return Ok(Status::Unsupported as i32);
     }
-    let accepted = match accept(g, model, rows, input, in_len, None)? {
+    if !(1..=crate::MAX_INFER_DELAY).contains(&k) {
+        return Ok(Status::Refused as i32);
+    }
+    let accepted = match accept(g, model, rows, input, in_len, None, k)? {
         Ok(accepted) => accepted,
         Err(status) => return Ok(status as i32),
     };
@@ -310,11 +358,15 @@ pub(crate) fn infer_submit(
     let ticket = state.next_ticket;
     // Wraps past u32::MAX requests, skipping 0.
     state.next_ticket = ticket.checked_add(1).unwrap_or(1);
+    while state.pending.iter().any(|r| r.ticket == state.next_ticket) {
+        state.next_ticket = state.next_ticket.checked_add(1).unwrap_or(1);
+    }
     state.pending.push(InferRequest {
         ticket,
         model: model as u32,
         rows: accepted.rows,
         frame,
+        delay_minus_one: (k - 1) as u8,
         input: accepted.input,
     });
     write(g, ticket_out, &ticket.to_le_bytes())?;
@@ -336,11 +388,10 @@ pub(crate) fn infer_take(g: &mut dyn Guest, ticket: i32, out: i32, cap: i32) -> 
         return Ok(Status::Gone as i32);
     };
     let request = &infer.state.pending[index];
-    if request.frame >= frame {
+    if request.due() > i64::from(frame) {
         return Ok(Status::Refused as i32);
     }
-    // Only in the next frame, also if a request outlived its discard.
-    if i64::from(request.frame) + 1 < i64::from(frame) {
+    if request.due() < i64::from(frame) {
         return Ok(Status::Gone as i32);
     }
     let Some(package) = infer.models.get(request.model as usize).cloned().flatten() else {

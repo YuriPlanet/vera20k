@@ -119,8 +119,11 @@ fn inference_imports_need_version_1_1_and_the_section() {
         &[section(&[policy()])],
     ));
     assert!(why.contains("imports from both"), "{why}");
-    let why = err(module(&[("vera:sim@1.2", FRAME.0, FRAME.1)], &[]));
-    assert!(why.contains("only vera:sim@1.0 or vera:sim@1.1"), "{why}");
+    let why = err(module(&[("vera:sim@1.3", FRAME.0, FRAME.1)], &[]));
+    assert!(
+        why.contains("only vera:sim@1.0, vera:sim@1.1 or vera:sim@1.2"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -155,4 +158,17 @@ fn the_section_layout_is_checked() {
     let longest = section(&[entry(&"m".repeat(64), (8, 1), &[(8, 1)], 0)]);
     assert!(module(&[(V11, INFO.0, INFO.1)], &[longest]).is_ok());
     assert!(load(&[one[..one.len() - 1].to_vec()]).contains("truncated"));
+}
+
+#[test]
+fn delayed_submit_requires_version_1_2() {
+    let why = err(module(
+        &[(
+            V11,
+            "infer_submit_at",
+            "(param i32 i32 i32 i32 i32 i32) (result i32)",
+        )],
+        &[],
+    ));
+    assert!(why.contains("unknown function infer_submit_at"), "{why}");
 }

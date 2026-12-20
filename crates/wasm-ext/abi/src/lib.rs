@@ -22,8 +22,8 @@ pub use decide::DecideRecord;
 pub use event_kinds::{DELIVERED_EVENTS, FIRST_DELIVERED_EVENT, STOCK_EVENTS, event_kind_id};
 pub use infer::{
     INFER_FRAME_BYTES, INFER_FRAME_WORK, INFER_INFO_BYTES, INFER_INFO_OUTPUT_BYTES,
-    INFER_PENDING_BYTES, INFER_RUN_WORK, INFER_WORK_PER_OP, InferRequest, InferState,
-    MAX_INFER_ROWS,
+    INFER_PENDING_BYTES, INFER_PENDING_WORK, INFER_RUN_WORK, INFER_WORK_PER_OP, InferRequest,
+    InferState, MAX_INFER_DELAY, MAX_INFER_ROWS, MAX_SLOW_REQUESTS,
 };
 pub use sections::{
     Delivery, MAX_MODEL_NAME, MAX_MODEL_OUTPUTS, MAX_MODELS, MAX_NOTIFY_NAMES, MAX_VARS, ModelDecl,
@@ -36,6 +36,12 @@ pub const SIM_IMPORT_MODULE: &str = "vera:sim@1.0";
 /// API 1.1: every 1.0 import plus [`INFER_IMPORTS`] (RFC 0003). All
 /// imports of one module name the same version.
 pub const SIM_IMPORT_MODULE_1_1: &str = "vera:sim@1.1";
+
+pub const SIM_IMPORT_MODULE_1_2: &str = "vera:sim@1.2";
+pub const INFER_IMPORTS_1_2: &[(&str, &str)] = &[(
+    "infer_submit_at",
+    "(model: i32, rows: i32, in: ptr, in_len: i32, k: i32, ticket_out: ptr) -> status",
+)];
 
 /// The imports `vera:sim@1.1` adds (RFC 0003 section 1).
 pub const INFER_IMPORTS: &[(&str, &str)] = &[

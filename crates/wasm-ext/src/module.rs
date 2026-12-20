@@ -356,6 +356,9 @@ impl<R: Runtime> SimModuleOn<R> {
                 None => {}
             }
         }
+        if !self.infer.state.pending.is_empty() {
+            return Err("cannot rebind while requests are pending".into());
+        }
         self.infer.models = models;
         Ok(())
     }
@@ -376,24 +379,33 @@ impl<R: Runtime> SimModuleOn<R> {
     /// checks what the imports ensured when they queued the requests: a
     /// nonzero next ticket; nonzero, distinct tickets; each request for a
     /// bound model, of 1 to [`crate::MAX_INFER_ROWS`] whole rows whose
-    /// `Embedding` indices lie in their tables; all from one frame, within
-    /// that frame's work and byte limits and the waiting-bytes limit.
+    /// `Embedding` indices lie in their tables; within submission, deadline and queue limits.
     pub fn restore_inference(&mut self, state: InferState) -> Result<(), String> {
         use crate::{INFER_FRAME_BYTES, INFER_FRAME_WORK, INFER_PENDING_BYTES, MAX_INFER_ROWS};
         if state.next_ticket == 0 {
             return Err("the next ticket is 0".into());
         }
-        let (mut work, mut bytes) = (0u64, 0u64);
-        for (index, request) in state.pending.iter().enumerate() {
+        use std::collections::{BTreeMap, BTreeSet};
+        let mut tickets = BTreeSet::new();
+        let mut usage = BTreeMap::new();
+        let mut total = 0;
+        let mut slow = 0;
+        let latest = state
+            .pending
+            .iter()
+            .map(|r| r.frame)
+            .max()
+            .unwrap_or_default();
+        for request in &state.pending {
             let ticket = request.ticket;
-            if ticket == 0 || state.pending[..index].iter().any(|r| r.ticket == ticket) {
+            if ticket == 0 || !tickets.insert(ticket) {
                 return Err(format!("ticket {ticket} is 0 or repeated"));
             }
-            if request.frame != state.pending[0].frame {
-                return Err(format!(
-                    "ticket {ticket} is of frame {}, ticket {} of {}",
-                    request.frame, state.pending[0].ticket, state.pending[0].frame
-                ));
+            if i32::from(request.delay_minus_one) >= crate::MAX_INFER_DELAY
+                || request.due() > i64::from(i32::MAX)
+                || request.due() <= i64::from(latest)
+            {
+                return Err(format!("ticket {ticket} has an invalid deadline"));
             }
             let package = self
                 .infer
@@ -418,27 +430,37 @@ impl<R: Runtime> SimModuleOn<R> {
                     "ticket {ticket} has an index outside its model's tables"
                 ));
             }
-            work += rows * model.static_work();
-            bytes += request.input.len() as u64 + rows * model.output_row_bytes() as u64;
+            let cost = rows.saturating_mul(model.static_work());
+            let size = request.input.len() as u64 + rows * model.output_row_bytes() as u64;
+            for key in [(false, i64::from(request.frame)), (true, request.due())] {
+                let (work, bytes) = usage.entry(key).or_insert((0u64, 0u64));
+                *work = work.saturating_add(cost);
+                *bytes += size;
+                if *work > INFER_FRAME_WORK || *bytes > INFER_FRAME_BYTES {
+                    return Err(format!(
+                        "the requests of one frame need {work} work, {bytes} bytes"
+                    ));
+                }
+            }
+            total += cost;
+            slow += usize::from(request.delay_minus_one != 0);
+            if total > crate::INFER_PENDING_WORK || slow > crate::MAX_SLOW_REQUESTS {
+                return Err("pending inference limit exceeded".into());
+            }
         }
-        if work > INFER_FRAME_WORK
-            || bytes > INFER_FRAME_BYTES
-            || state.pending_bytes() > INFER_PENDING_BYTES
-        {
-            return Err(format!(
-                "the requests of one frame need {work} work, {bytes} bytes and {} waiting bytes",
-                state.pending_bytes()
-            ));
+        if tickets.contains(&state.next_ticket) || state.pending_bytes() > INFER_PENDING_BYTES {
+            return Err("invalid next ticket or excessive pending bytes".into());
         }
         self.infer.state = state;
         Ok(())
     }
 
-    /// Discards the requests submitted before `frame`: called after the
-    /// module phase of `frame`, it drops those of frame − 1 that were not
-    /// taken (RFC 0003 section 1).
+    /// At the end of a frame, discard all tickets due by that frame.
     pub fn discard_inference_before(&mut self, frame: i32) {
-        self.infer.state.pending.retain(|r| r.frame >= frame);
+        self.infer
+            .state
+            .pending
+            .retain(|r| r.due() > i64::from(frame));
     }
 
     /// Discards every request waiting, as when the module stops.
@@ -796,7 +818,7 @@ pub(crate) fn allowed_features() -> WasmFeatures {
 /// simulation's (appendix "Custom sections", RFC 10 "Notifications").
 ///
 /// A simulation module imports from `vera:sim@1.0` or `vera:sim@1.1`, one
-/// of them for all its imports; only 1.1 has [`INFER_IMPORTS`]. Returns
+/// of them for all its imports; 1.1 and later have [`INFER_IMPORTS`]. Returns
 /// whether the module imports one of those.
 pub(crate) fn check(bytes: &[u8], world: World) -> Result<bool, LoadError> {
     let invalid = |why: String| LoadError::Invalid(why);
@@ -841,9 +863,14 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<bool, LoadError> {
                 for import in imports.into_imports() {
                     let import = import.map_err(|e| invalid(e.to_string()))?;
                     let minor_1 = world == World::Sim && import.module == SIM_IMPORT_MODULE_1_1;
-                    if import.module != module && !minor_1 {
+                    let minor_2 =
+                        world == World::Sim && import.module == crate::SIM_IMPORT_MODULE_1_2;
+                    if import.module != module && !minor_1 && !minor_2 {
                         let available = match world {
-                            World::Sim => format!("{module} or {SIM_IMPORT_MODULE_1_1}"),
+                            World::Sim => format!(
+                                "{module}, {SIM_IMPORT_MODULE_1_1} or {}",
+                                crate::SIM_IMPORT_MODULE_1_2
+                            ),
                             _ => module.to_owned(),
                         };
                         return Err(invalid(format!(
@@ -865,7 +892,12 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<bool, LoadError> {
                     if !matches!(import.ty, TypeRef::Func(_)) {
                         return Err(invalid(format!("imports non-function {}", import.name)));
                     }
-                    let inference = minor_1 && INFER_IMPORTS.iter().any(|(n, _)| *n == import.name);
+                    let inference = (minor_1 || minor_2)
+                        && INFER_IMPORTS.iter().any(|(n, _)| *n == import.name)
+                        || minor_2
+                            && crate::INFER_IMPORTS_1_2
+                                .iter()
+                                .any(|(n, _)| *n == import.name);
                     infer |= inference;
                     if !inference && !world.imports().iter().any(|(name, _)| *name == import.name) {
                         return Err(invalid(format!("imports unknown function {}", import.name)));

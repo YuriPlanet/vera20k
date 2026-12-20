@@ -13,7 +13,9 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 
 use crate::infer_host::Inference;
-pub(crate) use crate::infer_host::{infer_info, infer_run, infer_submit, infer_take};
+pub(crate) use crate::infer_host::{
+    infer_info, infer_run, infer_submit, infer_submit_at, infer_take,
+};
 use crate::sections::Sections;
 use crate::triggers::{ActionDef, NAME_MODULE_ACTION, TriggerDef};
 use crate::{
@@ -131,10 +133,11 @@ macro_rules! for_each_import {
         $wrap!("order", order(house: i64, ptr: i32, len: i32) -> i32);
         $wrap!("ini_register", ini_register(kind: i32, section: i32, ptr: i32, len: i32, key: i32, out: i32) -> i32);
         $wrap!("budget_left", budget_left() -> i32);
-        // vera:sim@1.1 only: the load check refuses them under 1.0.
+        // vera:sim@1.1 and later: the load check refuses them under 1.0.
         $wrap!("infer_info", infer_info(model: i32, out: i32, cap: i32, len_out: i32) -> i32);
         $wrap!("infer_run", infer_run(model: i32, rows: i32, input: i32, in_len: i32, out: i32, cap: i32) -> i32);
         $wrap!("infer_submit", infer_submit(model: i32, rows: i32, input: i32, in_len: i32, ticket_out: i32) -> i32);
+        $wrap!("infer_submit_at", infer_submit_at(model:i32,rows:i32,input:i32,in_len:i32,k:i32,ticket_out:i32)->i32);
         $wrap!("infer_take", infer_take(ticket: i32, out: i32, cap: i32) -> i32);
     };
 }

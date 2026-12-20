@@ -163,11 +163,12 @@ fn module(
     let row = packages[0].model.input_row_bytes();
     let wat = format!(
         r#"(module
-  (import "vera:sim@1.1" "var_get" (func $var_get (param i64 i32 i32) (result i32)))
-  (import "vera:sim@1.1" "infer_info" (func $info (param i32 i32 i32 i32) (result i32)))
-  (import "vera:sim@1.1" "infer_run" (func $run (param i32 i32 i32 i32 i32 i32) (result i32)))
-  (import "vera:sim@1.1" "infer_submit" (func $submit (param i32 i32 i32 i32 i32) (result i32)))
-  (import "vera:sim@1.1" "infer_take" (func $take (param i32 i32 i32) (result i32)))
+  (import "vera:sim@1.2" "var_get" (func $var_get (param i64 i32 i32) (result i32)))
+  (import "vera:sim@1.2" "infer_info" (func $info (param i32 i32 i32 i32) (result i32)))
+  (import "vera:sim@1.2" "infer_run" (func $run (param i32 i32 i32 i32 i32 i32) (result i32)))
+  (import "vera:sim@1.2" "infer_submit" (func $submit (param i32 i32 i32 i32 i32) (result i32)))
+  (import "vera:sim@1.2" "infer_submit_at" (func $at (param i32 i32 i32 i32 i32 i32) (result i32)))
+  (import "vera:sim@1.2" "infer_take" (func $take (param i32 i32 i32) (result i32)))
   (@custom "vera.models" "{section}")
   (memory (export "memory") {MEMORY_PAGES})
   (data (i32.const {INPUT}) "{data}")
@@ -186,6 +187,9 @@ fn module(
     (if (i32.eq (local.get $op) (i32.const {SUBMIT}))
       (then (local.set $status (call $submit (call $p (i32.const 1)) (call $p (i32.const 2))
         (call $p (i32.const 3)) (call $p (i32.const 4)) (call $p (i32.const 5))))))
+    (if (i32.eq (local.get $op) (i32.const 5))
+      (then (local.set $status (call $at (call $p (i32.const 1)) (call $p (i32.const 2))
+        (call $p (i32.const 3)) (call $p (i32.const 4)) (call $p (i32.const 5)) (call $p (i32.const 6))))))
     (if (i32.eq (local.get $op) (i32.const {TAKE}))
       (then (local.set $status (call $take (call $p (i32.const 1)) (call $p (i32.const 2))
         (call $p (i32.const 3))))))
@@ -625,7 +629,7 @@ fn binding_checks_the_declared_interface() {
         let mut section = vec![1, 1, 0, 0, 0];
         section.extend(entry("a", &p, false));
         let wat = format!(
-            r#"(module (import "vera:sim@1.1" "infer_info" (func (param i32 i32 i32 i32) (result i32)))
+            r#"(module (import "vera:sim@1.2" "infer_info" (func (param i32 i32 i32 i32) (result i32)))
               (@custom "vera.models" "{}") (memory (export "memory") 1))"#,
             escape(&section)
         );
@@ -670,6 +674,7 @@ fn the_queue_survives_a_restore() {
         model: 0,
         rows,
         frame,
+        delay_minus_one: 0,
         input: vec![1; rows as usize * 4],
     };
     let with = |next_ticket: u32, pending: Vec<crate::InferRequest>| InferState {
@@ -693,7 +698,7 @@ fn the_queue_survives_a_restore() {
         (with(2, vec![other_model]), "names model 1"),
         (
             with(3, vec![request(1, 1, 7), request(2, 1, 8)]),
-            "ticket 2 is of frame 8",
+            "ticket 1 has an invalid deadline",
         ),
         (
             with(
@@ -720,4 +725,59 @@ fn the_queue_survives_a_restore() {
         .restore_inference(with(2, vec![outside]))
         .unwrap_err();
     assert!(error.contains("outside its model's tables"), "{error}");
+}
+
+const SUBMIT_AT: i64 = 5;
+
+#[test]
+fn delayed_tickets_restore_and_expire_on_their_own_frames() {
+    let p = relu(4);
+    let mut m = module(std::slice::from_ref(&p), false, true, &[1, 2, 3, 4]);
+    let submit =
+        |m: &mut SimModule, f, k| call(m, f, &[SUBMIT_AT, 0, 1, INPUT, 4, k, 8]).unwrap().0;
+    for k in [-1, 0, 61] {
+        assert_eq!(submit(&mut m, 7, k), REFUSED);
+    }
+    assert_eq!(submit(&mut m, 7, 60), OK);
+    m.discard_inference_before(7);
+    assert_eq!(submit(&mut m, 8, 2), OK);
+    assert_eq!(submit(&mut m, 8, 3), REFUSED);
+    m.discard_inference_before(8);
+    let saved = m.inference().clone();
+    let mut restored = SimModule::restore(m.bytes(), Limits::BOT, &m.state()).unwrap();
+    restored.bind_models(vec![Some(p)]).unwrap();
+    let mut bad = saved.clone();
+    bad.pending[0].delay_minus_one = 60;
+    assert!(restored.restore_inference(bad).is_err());
+    restored.restore_inference(saved).unwrap();
+    let take = |m: &mut SimModule, f, t| call(m, f, &[TAKE, t, OUT, 4]).unwrap().0;
+    assert_eq!(take(&mut restored, 9, 2), REFUSED);
+    assert_eq!(take(&mut restored, 10, 2), OK);
+    assert_eq!(take(&mut restored, 10, 2), GONE);
+    restored.discard_inference_before(66);
+    assert_eq!(take(&mut restored, 66, 1), REFUSED);
+    assert_eq!(take(&mut restored, 67, 1), OK);
+    assert_eq!(read_bytes(&restored, OUT, 4), [1, 2, 3, 4]);
+    assert_eq!(submit(&mut restored, 68, 1), OK);
+    restored.discard_inference_before(69);
+    assert_eq!(take(&mut restored, 70, 3), GONE);
+    assert_eq!(submit(&mut restored, i32::MAX, 1), REFUSED);
+}
+
+#[test]
+fn deadlines_limit_work_and_bytes_across_submission_frames() {
+    for (p, rows, len) in [(linear(), 64, 16384), (relu(1024), 32, 32768)] {
+        let mut m = module(&[p], false, true, &vec![1; len as usize]);
+        let submit = |m: &mut SimModule, f, k| {
+            call(m, f, &[SUBMIT_AT, 0, rows, INPUT, len, k, 8])
+                .unwrap()
+                .0
+        };
+        assert_eq!(submit(&mut m, 1, 4), OK);
+        assert_eq!(submit(&mut m, 2, 3), REFUSED);
+        assert_eq!(submit(&mut m, 2, 4), OK);
+        let mut bad = m.inference().clone();
+        bad.pending[1].delay_minus_one = 2;
+        assert!(m.restore_inference(bad).is_err());
+    }
 }

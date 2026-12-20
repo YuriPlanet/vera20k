@@ -11,6 +11,7 @@ fn request(ticket: u32, input: Vec<u8>) -> InferRequest {
         model: 0,
         rows: 1,
         frame: 7,
+        delay_minus_one: 0,
         input,
     }
 }
@@ -40,6 +41,12 @@ fn every_part_of_the_state_changes_the_bytes() {
     );
     // Two requests, and one whose input holds the second one's fields.
     let second = request(2, vec![9]);
+    let mut delayed = second.clone();
+    delayed.delay_minus_one = 59;
+    assert_ne!(
+        inference_bytes(&models, &state(3, vec![second.clone()])),
+        inference_bytes(&models, &state(3, vec![delayed]))
+    );
     let mut embedded = vec![1];
     for field in [
         second.ticket,
@@ -55,4 +62,22 @@ fn every_part_of_the_state_changes_the_bytes() {
         inference_bytes(&models, &state(3, vec![request(1, vec![1]), second])),
         inference_bytes(&models, &state(3, vec![request(1, embedded)]))
     );
+}
+
+#[test]
+fn saved_requests_keep_distinct_submission_and_due_frames() {
+    use crate::util::save_codec;
+    let mut first = request(1, vec![1, 2]);
+    first.delay_minus_one = 59;
+    let mut second = request(2, vec![3, 4]);
+    second.frame = 9;
+    let state = InferState {
+        next_ticket: 3,
+        pending: vec![first, second],
+    };
+    let bytes = save_codec::serialize(&state).unwrap();
+    let restored: InferState = save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored, state);
+    assert_eq!(restored.pending[0].due(), 67);
+    assert_eq!(restored.pending[1].due(), 10);
 }

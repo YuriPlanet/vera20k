@@ -17,7 +17,7 @@ use crate::decoder_host::{self, for_each_decoder_import};
 use crate::host::{self, Ctx, Guest, for_each_import};
 use crate::instrument::METER;
 use crate::module::{Arg, Runtime, TrapKind, World};
-use crate::{SIM_IMPORT_MODULE, SIM_IMPORT_MODULE_1_1};
+use crate::{SIM_IMPORT_MODULE, SIM_IMPORT_MODULE_1_1, SIM_IMPORT_MODULE_1_2};
 
 pub struct Embedded {
     store: Store<Ctx>,
@@ -99,9 +99,13 @@ fn linker(engine: &Engine, world: World) -> Linker<Ctx> {
     }
     match world {
         // A simulation module imports every function from one of the
-        // two versions (`module::check`).
+        // versions (`module::check`).
         World::Sim => {
-            for version in [SIM_IMPORT_MODULE, SIM_IMPORT_MODULE_1_1] {
+            for version in [
+                SIM_IMPORT_MODULE,
+                SIM_IMPORT_MODULE_1_1,
+                SIM_IMPORT_MODULE_1_2,
+            ] {
                 import_module = version;
                 for_each_import!(wrap);
             }

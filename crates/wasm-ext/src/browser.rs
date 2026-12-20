@@ -167,6 +167,7 @@ fn imports(inner: &Rc<RefCell<Inner>>, world: World) -> Result<Object, JsValue> 
     // versions (`module::check`).
     if world == World::Sim {
         Reflect::set(&imports, &SIM_IMPORT_MODULE_1_1.into(), &functions)?;
+        Reflect::set(&imports, &crate::SIM_IMPORT_MODULE_1_2.into(), &functions)?;
     }
     Ok(imports)
 }
