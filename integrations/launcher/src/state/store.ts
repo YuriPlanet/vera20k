@@ -66,8 +66,7 @@ import {
 } from './catalog';
 
 export interface LauncherEngineState {
-  matchDefaults: (MatchDefaults & { target: string; revision: string }) | null;
-  savingSkirmishRules: boolean;
+  matchDefaults: (MatchDefaults & { target: string }) | null;
   veraBin: string | null;
   ra2Dir: string | null;
   ra2Valid: boolean;
@@ -511,7 +510,6 @@ export function createInitialLauncherState(): LauncherState {
     lastMapId: 'heck',
     engine: {
       matchDefaults: null,
-      savingSkirmishRules: false,
       veraBin: null,
       ra2Dir: null,
       ra2Valid: false,

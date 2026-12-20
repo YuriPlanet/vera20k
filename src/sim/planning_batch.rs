@@ -230,6 +230,15 @@ pub fn unpack(batch: &CommandRecord) -> Option<impl Iterator<Item = CommandRecor
         if id < 0 {
             return None;
         }
+        if formation {
+            // The template only validates the first slot. Check every
+            // replacement before dispatching any part of this batch.
+            let token = i32::from_le_bytes(bytes[4..].try_into().ok()?);
+            MegaMissionTarget::from_order_token(
+                token,
+                order.payload()[MEGAMISSION_DESTINATION_KIND_OFFSET],
+            )?;
+        }
         ids.push(id);
     }
     if count > EXPLICIT {
@@ -261,4 +270,50 @@ pub fn unpack(batch: &CommandRecord) -> Option<impl Iterator<Item = CommandRecor
         }
         item
     }))
+}
+
+#[cfg(all(test, tests_sim_world))]
+#[test]
+fn colossal_formation_validates_each_destination_before_expansion() {
+    let orders = [999, 1000, 1001].map(|x| {
+        let mut record = CommandRecord::encode(0, 0, 0, &[]).unwrap();
+        MegaMissionRecord {
+            house_id: 1,
+            frame: 13,
+            source_id: i32::from(x),
+            order: MegaMissionOrder::Move {
+                target_x: x,
+                target_y: 510,
+            },
+            auxiliary: MegaMissionTarget::Cell { x: 1000, y: 510 },
+        }
+        .write_into(&mut record)
+        .unwrap();
+        record.payload_mut()[MEGAMISSION_PLANNING_OFFSET] = 1;
+        record
+    });
+    let batches = pack_formation(
+        orders
+            .iter()
+            .cloned()
+            .map(|r| CommandEnvelope::synchronized(r, 13))
+            .collect(),
+    );
+    assert_eq!(batches.len(), 2);
+    let mut expanded = Vec::new();
+    for (index, cmd) in batches.into_iter().enumerate() {
+        let Command::SynchronizedRecord { mut record } = cmd.payload else {
+            panic!()
+        };
+        record.set_frame_stamp(15);
+        expanded.extend(unpack(&record).unwrap());
+        if index == 1 {
+            assert_eq!(record.payload()[5], 2);
+            // The template and first destination are still valid.
+            let second = ACTORS + MEMBER_BYTES + 4;
+            record.payload_mut()[second..second + 4].fill(0);
+            assert!(unpack(&record).is_none());
+        }
+    }
+    assert_eq!(expanded, orders);
 }

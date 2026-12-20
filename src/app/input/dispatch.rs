@@ -60,7 +60,7 @@ pub use selection::{
 };
 #[cfg(all(test, tests_app_input_d_z))]
 use selection::{
-    apply_selection_action_line_policy_at_frame, insert_selected_id_by_role, logic_selects,
+    apply_selection_action_line_policy_at_frame, frame_selects, insert_selected_id_by_role,
     reconcile_selection_order_for_sim, resolve_selection_mutation, selection_voice_recipients,
 };
 #[cfg(all(test, tests_app_input_d_z))]
@@ -317,6 +317,9 @@ mod drag_tests {
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod item83_selection_order_tests;
+
+#[cfg(all(test, tests_app_input_d_z))]
+mod selection_trigger_tests;
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod deploy_key_tests;

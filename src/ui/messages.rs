@@ -170,9 +170,32 @@ struct MessageEdit {
     rgb: [f32; 3],
     /// `+0x18`: split an overfull line instead of refusing the unit.
     overflow: bool,
+    /// Input methods own an editable draft until Enter. These offsets
+    /// mark where the visible line has scrolled through the buffer.
+    draft_breaks: Option<Vec<usize>>,
     /// The edit label's `+0x40`, which TextLabel vt+0x6C (`0x0072A4A8`)
     /// reads as "draw nothing".
     hidden: bool,
+}
+
+impl MessageEdit {
+    fn visible_start(&self) -> usize {
+        self.draft_breaks
+            .as_ref()
+            .and_then(|breaks| breaks.last())
+            .copied()
+            .unwrap_or(self.start)
+    }
+
+    fn visible_line(&self) -> String {
+        let start = self.visible_start();
+        if start == self.start {
+            return String::from_utf16_lossy(&self.buffer);
+        }
+        let mut text = String::from_utf16_lossy(&self.buffer[..self.start]);
+        text.push_str(&String::from_utf16_lossy(&self.buffer[start..]));
+        text
+    }
 }
 
 /// One key as Input `0x005D4510` decodes it.
@@ -202,7 +225,8 @@ pub enum EditInput {
     Deleted,
     /// 2: the edit ended with nothing to send.
     Ended,
-    /// 3: Enter ended the edit; the typed text with its appended space.
+    /// 3: Enter ended the edit with its appended space. A committed
+    /// input-method draft can contain several lines of text.
     Sent(String),
     /// 4: the line overflowed. This chunk is cut off and sent; the edit
     /// stays open with the rest and the new unit.
@@ -310,7 +334,7 @@ impl MessageList {
 
     pub fn edit_line(&self) -> Option<EditLine> {
         self.edit.as_ref().map(|edit| EditLine {
-            text: String::from_utf16_lossy(&edit.buffer),
+            text: edit.visible_line(),
             rgb: edit.rgb,
             y: self.y,
             hidden: edit.hidden,
@@ -321,6 +345,33 @@ impl MessageList {
     /// `0x005D4400` points at while the edit is open.
     pub fn edit_typed(&self) -> Option<&[u16]> {
         self.edit.as_ref().map(|edit| &edit.buffer[edit.start..])
+    }
+
+    /// Keep the entire composition editable, including any further keys.
+    /// Watcher and beacon edits already refuse overflow.
+    pub fn defer_overflow(&mut self) {
+        if let Some(edit) = &mut self.edit
+            && edit.overflow
+        {
+            edit.draft_breaks.get_or_insert_with(Vec::new);
+        }
+    }
+
+    pub fn has_composed_draft(&self) -> bool {
+        self.edit
+            .as_ref()
+            .is_some_and(|edit| edit.draft_breaks.is_some())
+    }
+
+    /// Starts of drafts the player has seen after the first line scrolled
+    /// away. A command can begin at any such boundary.
+    pub fn draft_continuations(&self) -> impl Iterator<Item = &[u16]> {
+        self.edit.iter().flat_map(|edit| {
+            edit.draft_breaks.iter().flatten().map(|&start| {
+                let tail = &edit.buffer[start..];
+                &tail[..tail.len().min(MESSAGE_EDIT_MAX_CHARS)]
+            })
+        })
     }
 
     /// The beacon branch's `[label + 0x40] = 1` after AddEdit
@@ -370,6 +421,7 @@ impl MessageList {
             buffer,
             rgb,
             overflow,
+            draft_breaks: None,
             hidden: false,
         });
         self.restack();
@@ -391,6 +443,14 @@ impl MessageList {
             EditKey::Delete => {
                 if edit.buffer.len() > edit.start {
                     edit.buffer.pop();
+                    if edit.buffer.len() == edit.start {
+                        edit.draft_breaks = None;
+                    }
+                    if let Some(breaks) = &mut edit.draft_breaks
+                        && breaks.last() == Some(&edit.buffer.len())
+                    {
+                        breaks.pop();
+                    }
                     EditInput::Deleted
                 } else {
                     EditInput::Unchanged
@@ -402,7 +462,7 @@ impl MessageList {
                     self.end_edit();
                     return EditInput::Ended;
                 }
-                if typed < MESSAGE_EDIT_MAX_CHARS - 1 {
+                if edit.buffer.len() - edit.visible_start() < MESSAGE_EDIT_MAX_CHARS - 1 {
                     edit.buffer.push(u16::from(b' '));
                 }
                 // The caller sends GetEditBuffer `0x005D4400`: the buffer
@@ -412,9 +472,10 @@ impl MessageList {
                 EditInput::Sent(text)
             }
             EditKey::Unit(unit) if unit >= 0x20 => {
-                if edit.buffer.len() - edit.start < MESSAGE_EDIT_MAX_CHARS - 1 {
+                let start = edit.visible_start();
+                if edit.buffer.len() - start < MESSAGE_EDIT_MAX_CHARS - 1 {
                     edit.buffer.push(unit);
-                    if measure(&String::from_utf16_lossy(&edit.buffer)) < limit {
+                    if measure(&edit.visible_line()) < limit {
                         return EditInput::Typed;
                     }
                     edit.buffer.pop();
@@ -422,8 +483,26 @@ impl MessageList {
                 if !edit.overflow {
                     return EditInput::Unchanged;
                 }
-                let typed = &edit.buffer[edit.start..];
+                let typed = &edit.buffer[start..];
                 let cut = trim_message_cut(typed, MESSAGE_OVERFLOW_START, MESSAGE_OVERFLOW_END);
+                if let Some(breaks) = &mut edit.draft_breaks {
+                    // Even a lane too small for one glyph must retain it.
+                    // A low surrogate belongs with the preceding high one.
+                    let next = typed.get(cut).copied().unwrap_or(unit);
+                    let split = if (0xDC00..=0xDFFF).contains(&next)
+                        && cut > 0
+                        && (0xD800..=0xDBFF).contains(&typed[cut - 1])
+                    {
+                        cut - 1
+                    } else {
+                        cut
+                    };
+                    if split > 0 {
+                        breaks.push(start + split);
+                    }
+                    edit.buffer.push(unit);
+                    return EditInput::Typed;
+                }
                 let chunk = String::from_utf16_lossy(&typed[..cut]);
                 edit.buffer.drain(edit.start..edit.start + cut);
                 edit.buffer.push(unit);
@@ -682,12 +761,19 @@ impl MessageList {
     /// its highlight tail. Past that, each paint draws the same label and
     /// requests no MessageCharTyped, so a standing picture may skip paints.
     pub fn revealing(&self) -> bool {
+        self.reveal_due(0, 0)
+    }
+
+    /// A new line needs its first paint immediately. Once it starts typing,
+    /// count the wait from the paint that last advanced its text.
+    pub fn reveal_due(&self, wall_ms: u32, interval_ms: u32) -> bool {
         self.messages.iter().any(|message| {
             message.reveal.is_some_and(|reveal| {
                 reveal.count == 0
-                    || u64::from(reveal.count)
-                        < message.text.encode_utf16().count() as u64
-                            + u64::from(TEXT_LABEL_HIGHLIGHT_UNITS)
+                    || (wall_ms.wrapping_sub(reveal.last_wall_ms) >= interval_ms
+                        && u64::from(reveal.count)
+                            < message.text.encode_utf16().count() as u64
+                                + u64::from(TEXT_LABEL_HIGHLIGHT_UNITS))
             })
         })
     }
@@ -703,6 +789,35 @@ impl MessageList {
             m.y = base + i as i32 * MESSAGE_LINE_HEIGHT_PX;
         }
     }
+}
+
+/// Pack a submitted draft into ordinary edit-sized messages. Avoid
+/// splitting a Unicode character or sending one packet per glyph when
+/// the player's window was especially narrow.
+pub fn submitted_lines(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let mut end = text.len();
+        if end > MESSAGE_OVERFLOW_END {
+            let mut units = 0;
+            let mut cut = 0;
+            for (index, ch) in text.char_indices() {
+                units += ch.len_utf16();
+                if units > MESSAGE_OVERFLOW_END {
+                    end = cut;
+                    break;
+                }
+                if units >= MESSAGE_OVERFLOW_START && (cut == 0 || ch <= ' ') {
+                    cut = index + ch.len_utf8();
+                }
+            }
+        }
+        let (line, rest) = text.split_at(end);
+        text = rest;
+        Some(line)
+    })
 }
 
 /// TrimMessage `0x005D4B20` with scandir 1: the cut is the largest length
@@ -868,6 +983,69 @@ mod tests {
         text.encode_utf16()
             .map(|unit| list.input(EditKey::Unit(unit), &mono))
             .collect()
+    }
+
+    #[test]
+    fn composition_scrolls_and_backspace_reopens_the_previous_text() {
+        let mut l = list(6, 90);
+        assert!(l.add_edit("P:", WHITE, true));
+        l.defer_overflow();
+        assert_eq!(typed(&mut l, "abcdeX"), vec![EditInput::Typed; 6]);
+        assert_eq!(l.edit_line().unwrap().text, "P:X");
+        assert_eq!(l.edit_ime_state(), Some(("abcdeX".into(), 6)));
+        assert_eq!(l.input(EditKey::Delete, &mono), EditInput::Deleted);
+        assert_eq!(l.edit_line().unwrap().text, "P:abcde");
+        assert_eq!(l.input(EditKey::Delete, &mono), EditInput::Deleted);
+        assert_eq!(
+            l.input(EditKey::Enter, &mono),
+            EditInput::Sent("abcd ".into())
+        );
+        assert!(l.add_edit("P:", WHITE, true));
+        l.defer_overflow();
+        typed(&mut l, "discard these words");
+        l.set_view(0, 0, 700);
+        assert!(l.edit_ime_state().is_none());
+        assert!(l.add_edit("P:", WHITE, true));
+        typed(&mut l, "ok");
+        assert_eq!(
+            l.input(EditKey::Enter, &mono),
+            EditInput::Sent("ok ".into())
+        );
+    }
+
+    #[test]
+    fn erasing_an_entire_composition_returns_to_normal_wrapping() {
+        let mut l = list(6, 90);
+        assert!(l.add_edit("P:", WHITE, true));
+        l.defer_overflow();
+        typed(&mut l, "abcdef");
+        for _ in 0..6 {
+            assert_eq!(l.input(EditKey::Delete, &mono), EditInput::Deleted);
+        }
+        assert!(!l.has_composed_draft());
+        assert_eq!(
+            typed(&mut l, "abcdef").last(),
+            Some(&EditInput::Overflowed("abcde".into()))
+        );
+    }
+
+    #[test]
+    fn submitted_messages_preserve_utf16_pairs_around_word_and_size_limits() {
+        for lead in [0, 1, 18, 19, 20, 95, 96, 97] {
+            let text = format!("{}🌵{} 🌵中", "x".repeat(lead), "中".repeat(215));
+            let lines: Vec<_> = submitted_lines(&text).collect();
+            assert_eq!(lines.concat(), text);
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| (1..=97).contains(&line.encode_utf16().count()))
+            );
+        }
+        let line = format!("{} {}", "word ".repeat(12), "y".repeat(50));
+        assert_eq!(
+            submitted_lines(&line).next().unwrap(),
+            format!("{} ", "word ".repeat(12))
+        );
     }
 
     #[test]

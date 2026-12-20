@@ -697,3 +697,539 @@ fn a_restored_cooperative_setup_keeps_no_observer_row() {
         .unwrap();
     assert_eq!(session.network_observer_row(), None);
 }
+
+fn two_player_room(context: super::NetworkReturnContext, teams: Option<u8>) -> MatchSession {
+    use crate::skirmish_launch::LaunchStartPosition::Position;
+    let mut launch = network_fixture();
+    launch.local_player_index = 0;
+    let mode = launch.mode.clone();
+    let mut room = MatchSession::default();
+    room.enter_network(context);
+    room.accept_network_setup(launch, true, Some(7), true)
+        .unwrap();
+    room.select_network_map(mode, "TWO.MAP".into(), 2).unwrap();
+    room.set_network_teams(teams).unwrap();
+    room.set_network_people_limit(4).unwrap();
+    room.set_network_spectators(true).unwrap();
+    room.set_network_seat_picks(&[0, 1].map(|row| (row, super::SeatPick::Start(Position(row)))))
+        .unwrap();
+    room
+}
+
+#[test]
+fn rotating_spectators_keep_one_vacancy_without_moving_the_survivor() {
+    use super::NetworkReturnContext;
+    for context in [NetworkReturnContext::LanLobby, NetworkReturnContext::Wol] {
+        for teams in [None, Some(2)] {
+            let mut room = two_player_room(context, teams);
+            let players = room.network_setup().unwrap().humans.clone();
+            let mut previous = None;
+            for n in 0..60 {
+                let (row, observer) = room.network_join_row(false).expect("space for a spectator");
+                assert!(observer);
+                assert_eq!(room.network_join_row(true), Some((row, true)));
+                if n < 28 {
+                    assert_eq!(row, n + 2);
+                }
+                if n == 28 {
+                    assert_eq!(row, 2);
+                }
+                let mut human = players[1].clone();
+                human.set_observer(true);
+                human.name = format!("Spectator{n}");
+                human.raw_slot_index = Some(row);
+                human.slot.start_position = crate::skirmish_launch::LaunchStartPosition::Auto;
+                let index = room.add_network_participant(human).unwrap();
+                room.set_network_player_ready(index, true).unwrap();
+                if let Some(old) = previous {
+                    assert_eq!(room.network_join_row(false), None);
+                    assert_eq!(
+                        room.network_setup().unwrap().humans[2].raw_slot_index,
+                        Some(old)
+                    );
+                    if n == 28 {
+                        // The kicked spectator still counts until the leave arrives.
+                        assert!(
+                            room.choose_network_row_kind(old, super::NetworkRowKind::Closed)
+                                .unwrap()
+                                .is_some()
+                        );
+                        assert_eq!(room.network_join_row(true), None);
+                    }
+                    room.remove_network_participant(2).unwrap();
+                }
+                let people = &room.network_setup().unwrap().humans;
+                assert_eq!(&people[..2], players);
+                assert_eq!(people[2].raw_slot_index, Some(row));
+                assert!(room.network_player_ready(2));
+                assert_eq!(room.network_people_capacity(), Some(4));
+                previous = Some(row);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_spectator_gap_respects_waiting_rows_player_closures_and_a_final_ai() {
+    use super::{NetworkPhase, NetworkReturnContext, NetworkRowKind, NetworkVacancy};
+    use crate::skirmish_launch::AiDifficulty;
+    let mut room = two_player_room(NetworkReturnContext::Wol, Some(2));
+    room.remove_network_participant(1).unwrap();
+    room.choose_network_row_kind(1, NetworkRowKind::Closed)
+        .unwrap();
+    let NetworkPhase::Setup { vacancies, .. } = &mut room.network.as_mut().unwrap().phase else {
+        panic!("editable room")
+    };
+    vacancies[2] = NetworkVacancy::Waiting;
+    room.choose_network_row_kind(29, NetworkRowKind::Ai(AiDifficulty::Normal))
+        .unwrap();
+    assert_eq!(room.network_free_row(true), Some(3));
+    assert_eq!(room.network_join_row(false), Some((3, true)));
+    assert_eq!(room.free_network_seat_for_newcomer().unwrap(), None);
+    assert_eq!(room.network_display_ai(29), Some(AiDifficulty::Normal));
+    room.set_network_spectators(false).unwrap();
+    assert_eq!(room.network_free_row(true), None);
+    room.set_network_spectators(true).unwrap();
+    assert_eq!(room.network_free_row(true), Some(3));
+    room.choose_network_row_kind(29, NetworkRowKind::Closed)
+        .unwrap();
+    assert_eq!(room.network_free_row(true), Some(3));
+    assert_eq!(room.network_vacancy(1), Some(NetworkVacancy::Closed));
+    assert_eq!(room.network_vacancy(2), Some(NetworkVacancy::Waiting));
+}
+
+#[test]
+fn a_pending_departure_cannot_spend_an_ai_seat_before_admission_is_possible() {
+    use super::{NetworkReturnContext, NetworkRowKind};
+    use crate::skirmish_launch::AiDifficulty;
+    for context in [NetworkReturnContext::LanLobby, NetworkReturnContext::Wol] {
+        let mut room = two_player_room(context, None);
+        let mode = room.network_setup().unwrap().mode.clone();
+        room.select_network_map(mode, "FULL.MAP".into(), 30)
+            .unwrap();
+        room.set_network_spectators(false).unwrap();
+        assert!(
+            room.choose_network_row_kind(1, NetworkRowKind::Open)
+                .unwrap()
+                .is_some()
+        );
+        for row in 1..30 {
+            room.choose_network_row_kind(row, NetworkRowKind::Ai(AiDifficulty::Normal))
+                .unwrap();
+        }
+        let before = room.clone();
+        assert_eq!(room.network_join_row(false), None);
+        assert_eq!(room.free_network_seat_for_newcomer().unwrap(), None);
+        assert_eq!(room, before);
+        room.remove_network_participant(1).unwrap();
+        assert_eq!(room.free_network_seat_for_newcomer().unwrap(), Some(29));
+        assert_eq!(room.network_join_row(false), Some((29, false)));
+    }
+}
+
+#[test]
+fn a_closed_player_seat_is_not_advertised_as_a_spectator_vacancy() {
+    use super::{NetworkReturnContext, NetworkRowKind};
+    use crate::skirmish_launch::AiDifficulty;
+    for teams in [None, Some(2)] {
+        let mut room = two_player_room(NetworkReturnContext::Wol, teams);
+        let mode = room.network_setup().unwrap().mode.clone();
+        room.select_network_map(mode, "WIDE.MAP".into(), 29)
+            .unwrap();
+        for row in 2..29 {
+            room.choose_network_row_kind(row, NetworkRowKind::Closed)
+                .unwrap();
+        }
+        assert_eq!(room.network_people_limit(), Some(4));
+        assert_eq!(room.network_people_capacity(), Some(3));
+        assert_eq!(room.network_join_row(true), Some((29, true)));
+        let mut watcher = room.network_setup().unwrap().humans[1].clone();
+        watcher.name = "Watcher".into();
+        watcher.raw_slot_index = Some(29);
+        watcher.set_observer(true);
+        room.add_network_participant(watcher).unwrap();
+        assert_eq!(room.network_people_capacity(), Some(3));
+        assert_eq!(room.network_join_row(false), None);
+        assert_eq!(room.network_newcomer_ai_seat(), None);
+
+        // A computer is replaceable and an opened player seat is usable.
+        room.choose_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+            .unwrap();
+        assert_eq!(room.network_people_capacity(), Some(4));
+        assert_eq!(room.network_newcomer_ai_seat(), Some(2));
+        room.choose_network_row_kind(3, NetworkRowKind::Open)
+            .unwrap();
+        assert_eq!(room.network_people_capacity(), Some(4));
+        room.set_network_people_limit(30).unwrap();
+        assert_eq!(room.network_people_capacity(), Some(5));
+        assert_eq!(room.network_join_row(false), Some((3, false)));
+    }
+}
+
+#[test]
+fn leaving_a_former_extra_row_releases_a_player_seat_on_the_larger_map() {
+    use super::{NetworkReturnContext, NetworkRowKind, NetworkVacancy};
+    use crate::skirmish_launch::{LaunchStartPosition, LaunchTeam};
+    for context in [NetworkReturnContext::LanLobby, NetworkReturnContext::Wol] {
+        let mut room = two_player_room(context, Some(2));
+        room.set_network_people_limit(5).unwrap();
+        let mut watcher = room.network_setup().unwrap().humans[1].clone();
+        watcher.set_observer(true);
+        watcher.slot.start_position = LaunchStartPosition::Auto;
+        for row in [2, 3, 4] {
+            watcher.name = format!("Watcher{row}");
+            watcher.raw_slot_index = Some(row);
+            room.add_network_participant(watcher.clone()).unwrap();
+        }
+        room.remove_network_participant(2).unwrap();
+        assert_eq!(room.network_vacancy(2), Some(NetworkVacancy::Closed));
+        // The last spectator moves from row 4 to row 2 and keeps
+        // participant index 3. The new map makes row 2 a player seat.
+        let mut slot = watcher.slot.clone();
+        slot.team = LaunchTeam::Team(0);
+        slot.color_random = true;
+        if context == NetworkReturnContext::Wol {
+            room.accept_network_peer_choices(3, slot, false, None)
+                .unwrap();
+        } else {
+            room.accept_lan_peer_choices(3, slot, false).unwrap();
+        }
+        let launch = room.network_setup().unwrap();
+        assert_eq!(launch.humans[3].raw_slot_index, Some(2));
+        assert!(!launch.humans[3].is_observer());
+        room.select_network_map(launch.mode.clone(), "THREE.MAP".into(), 3)
+            .unwrap();
+        room.set_network_teams(None).unwrap();
+
+        let mut closed = room.clone();
+        closed
+            .choose_network_row_kind(2, NetworkRowKind::Closed)
+            .unwrap();
+        closed.remove_network_participant(3).unwrap();
+        assert_eq!(closed.network_vacancy(2), Some(NetworkVacancy::Closed));
+        room.remove_network_participant(3).unwrap();
+        assert_eq!(
+            room.network_setup().unwrap().humans[2].raw_slot_index,
+            Some(3)
+        );
+        assert_eq!(room.network_vacancy(2), Some(NetworkVacancy::Open));
+        assert_eq!(room.network_join_row(false), Some((2, false)));
+    }
+}
+
+#[test]
+fn the_spectator_on_the_last_playable_seat_can_join_in_place() {
+    use super::{NetworkReturnContext, NetworkRowKind};
+    use crate::skirmish_launch::{AiDifficulty, LaunchStartPosition, LaunchTeam};
+    for context in [NetworkReturnContext::LanLobby, NetworkReturnContext::Wol] {
+        let mut room = two_player_room(context, None);
+        let mut watcher = room.network_setup().unwrap().humans[1].clone();
+        watcher.name = "Watcher".into();
+        watcher.raw_slot_index = Some(2);
+        watcher.set_observer(true);
+        watcher.slot.start_position = LaunchStartPosition::Auto;
+        watcher.slot.color_random = true;
+        let choices = watcher.slot.clone();
+        room.add_network_participant(watcher).unwrap();
+        let join = |room: &mut MatchSession| {
+            if context == NetworkReturnContext::Wol {
+                room.accept_network_peer_choices(2, choices.clone(), false, None)
+                    .unwrap()
+            } else {
+                room.accept_lan_peer_choices(2, choices.clone(), false)
+                    .unwrap()
+            }
+        };
+        // Two occupied starts on the small map. Keep the request queued.
+        join(&mut room);
+        assert_eq!(room.network_queue_place(2), Some(1));
+        assert_eq!(room.network_queue_next(), None);
+        let mode = room.network_setup().unwrap().mode.clone();
+        room.select_network_map(mode, "THIRTY.MAP".into(), 30)
+            .unwrap();
+        for row in 3..30 {
+            room.choose_network_row_kind(row, NetworkRowKind::Ai(AiDifficulty::Normal))
+                .unwrap();
+        }
+        assert!(room.network_no_open_player_row());
+        assert_eq!(room.network_join_row(false), None);
+        assert_eq!(room.network_queue_next(), Some(2));
+        let change = join(&mut room);
+        assert!(change.roster && change.options);
+        assert!(room.network_queue().is_empty());
+        let launch = room.network_setup().unwrap();
+        assert!(!launch.humans[2].is_observer());
+        assert_eq!(launch.humans[2].raw_slot_index, Some(2));
+        assert_eq!(launch.humans[2].slot.team, LaunchTeam::None);
+        assert_eq!(
+            launch.human_start_owners().count() + launch.opponents.len(),
+            30
+        );
+        super::validate_network_rows(launch).unwrap();
+    }
+}
+
+#[test]
+fn watching_from_a_dedicated_host_row_does_not_supply_a_start() {
+    use super::{NetworkReturnContext, NetworkRowKind};
+    use crate::skirmish_launch::AiDifficulty;
+    let mut launch = network_fixture();
+    launch.local_player_index = 0;
+    launch.humans[0].set_observer(true);
+    let mode = launch.mode.clone();
+    let mut room = MatchSession::default();
+    room.enter_network(NetworkReturnContext::LanLobby);
+    room.accept_network_setup(launch, true, Some(0), true)
+        .unwrap();
+    room.select_network_map(mode, "TWO.MAP".into(), 2).unwrap();
+    room.set_network_teams(None).unwrap();
+    assert_eq!(room.network_player_row_limit(), 3);
+    room.choose_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+        .unwrap();
+    let slot = room.network_setup().unwrap().local_player().slot.clone();
+    room.move_network_host(slot, false).unwrap();
+    assert!(room.network_setup().unwrap().local_player().is_observer());
+    assert_eq!(room.network_queue_place(0), Some(1));
+    assert_eq!(room.network_queue_next(), None);
+    room.choose_network_row_kind(2, NetworkRowKind::Open)
+        .unwrap();
+    assert_eq!(room.network_queue_next(), Some(0));
+    let slot = room.network_setup().unwrap().local_player().slot.clone();
+    let mut small = room.clone();
+    small.move_network_host(slot.clone(), false).unwrap();
+    assert!(!small.network_setup().unwrap().local_player().is_observer());
+    assert_eq!(small.network_free_row(false), None);
+    let mode = room.network_setup().unwrap().mode.clone();
+    room.set_network_spectators(true).unwrap();
+    let mut watcher = room.network_setup().unwrap().humans[1].clone();
+    watcher.name = "Watcher".into();
+    watcher.raw_slot_index = Some(3);
+    watcher.set_observer(true);
+    room.add_network_participant(watcher.clone()).unwrap();
+    room.select_network_map(mode, "LARGE.MAP".into(), 29)
+        .unwrap();
+    room.move_network_host(slot, false).unwrap();
+    for row in 0..30 {
+        if room.network_vacancy(row) == Some(super::NetworkVacancy::Open) {
+            room.choose_network_row_kind(row, NetworkRowKind::Ai(AiDifficulty::Normal))
+                .unwrap();
+        }
+    }
+    let launch = room.network_setup().unwrap();
+    assert_eq!(
+        launch.human_start_owners().count() + launch.opponents.len(),
+        29
+    );
+    room.accept_lan_peer_choices(2, watcher.slot, false)
+        .unwrap();
+    assert_eq!(room.network_queue_place(2), Some(1));
+    assert_eq!(room.network_queue_next(), None);
+}
+
+#[test]
+fn the_host_observer_row_cannot_keep_an_extra_army_on_a_smaller_map() {
+    use super::{NetworkReturnContext, NetworkRowKind, SeatPick};
+    use crate::skirmish_launch::{
+        AiDifficulty,
+        LaunchStartPosition::{Auto, Position},
+    };
+    let mut launch = network_fixture();
+    launch.local_player_index = 0;
+    launch.humans[0].set_observer(true);
+    let mode = launch.mode.clone();
+    let mut room = MatchSession::default();
+    room.enter_network(NetworkReturnContext::Wol);
+    room.accept_network_setup(launch, true, Some(0), true)
+        .unwrap();
+    room.select_network_map(mode.clone(), "TWO.MAP".into(), 2)
+        .unwrap();
+    room.set_network_teams(None).unwrap();
+    room.set_network_spectators(true).unwrap();
+    let slot = room.network_setup().unwrap().local_player().slot.clone();
+    room.move_network_host(slot, false).unwrap();
+    room.select_network_map(mode.clone(), "FOUR.MAP".into(), 4)
+        .unwrap();
+    assert_eq!(room.network_ai_seat(), Some(0));
+    let ai = NetworkRowKind::Ai(AiDifficulty::Normal);
+    let mut computers = room.clone();
+    computers.choose_network_row_kind(0, ai).unwrap();
+    computers
+        .select_network_map(mode.clone(), "TWO.MAP".into(), 2)
+        .unwrap();
+    let setup = computers.network_setup().unwrap();
+    assert_eq!(setup.human_start_owners().count(), 2);
+    assert!(setup.opponents.is_empty());
+    assert_eq!(setup.ai_player_count, 0);
+
+    // The last guest can be on a lower row than the host. Keep the
+    // existing pair together when a computer can give up its place.
+    let mut guest = room.network_setup().unwrap().humans[1].clone();
+    guest.name = "Extra".into();
+    guest.raw_slot_index = Some(0);
+    guest.slot.start_position = Auto;
+    room.add_network_participant(guest).unwrap();
+    let mut shared = room.clone();
+    shared
+        .set_network_seat_picks(&[1, 2].map(|row| (row, SeatPick::Start(Position(0)))))
+        .unwrap();
+    shared.choose_network_row_kind(3, ai).unwrap();
+    shared
+        .select_network_map(mode.clone(), "TWO.MAP".into(), 2)
+        .unwrap();
+    let setup = shared.network_setup().unwrap();
+    assert!(setup.humans.iter().all(|person| !person.is_observer()));
+    assert!(setup.opponents.is_empty());
+    assert_eq!(setup.human_start_owners().count(), 2);
+
+    room.set_network_teams(Some(2)).unwrap();
+    room.select_network_map(mode, "TWO.MAP".into(), 2).unwrap();
+    assert!(
+        room.network_setup()
+            .unwrap()
+            .humans
+            .iter()
+            .all(|person| !person.is_observer())
+    );
+    room.set_network_teams(None).unwrap();
+    let setup = room.network_setup().unwrap();
+    assert_eq!(setup.human_start_owners().count(), 2);
+    assert!(!setup.local_player().is_observer());
+    assert!(setup.humans[2].is_observer());
+    assert_eq!(setup.humans[2].raw_slot_index, Some(0));
+}
+
+#[test]
+fn selecting_a_large_map_again_keeps_the_same_players_after_the_host_joins() {
+    use super::{NetworkReturnContext, NetworkRowKind};
+    use crate::skirmish_launch::AiDifficulty;
+    for teams in [None, Some(2)] {
+        let mut launch = network_fixture();
+        launch.local_player_index = 0;
+        launch.humans[0].set_observer(true);
+        let mode = launch.mode.clone();
+        let mut room = MatchSession::default();
+        room.enter_network(NetworkReturnContext::LanLobby);
+        room.accept_network_setup(launch, true, Some(0), true)
+            .unwrap();
+        room.select_network_map(mode.clone(), "THIRTY.MAP".into(), 30)
+            .unwrap();
+        room.set_network_teams(None).unwrap();
+        room.set_network_spectators(true).unwrap();
+        let host = room.network_setup().unwrap().local_player().slot.clone();
+        room.move_network_host(host, false).unwrap();
+        let mut sparse = room.clone();
+        sparse
+            .select_network_map(mode.clone(), "SPARSE.MAP".into(), 29)
+            .unwrap();
+        assert_eq!(sparse.network_free_row(true), Some(29));
+        assert_eq!(sparse.network_join_row(true), Some((29, true)));
+        assert_eq!(sparse.network_people_capacity(), Some(30));
+        assert_eq!(sparse.network_ai_seat(), Some(0));
+        room.choose_network_row_kind(0, NetworkRowKind::Ai(AiDifficulty::Normal))
+            .unwrap();
+        let mut guest = room.network_setup().unwrap().humans[1].clone();
+        for row in 3..30 {
+            guest.name = format!("Guest{row}");
+            guest.raw_slot_index = Some(row);
+            guest.slot.color_random = true;
+            room.add_network_participant(guest.clone()).unwrap();
+        }
+        room.set_network_teams(teams).unwrap();
+        for file in ["LARGE.MAP", "ANOTHER.MAP"] {
+            assert!(
+                room.select_network_map(mode.clone(), file.into(), 29)
+                    .unwrap()
+                    .is_empty()
+            );
+            room.set_network_teams(None).unwrap();
+            let setup = room.network_setup().unwrap();
+            assert_eq!(setup.human_start_owners().count(), 29);
+            assert!(setup.opponents.is_empty());
+            assert_eq!(setup.humans.last().unwrap().raw_slot_index, Some(29));
+            assert_eq!(room.network_people_capacity(), Some(30));
+            assert_eq!(room.network_join_row(true), Some((0, true)));
+            assert_eq!(room.network_free_row(false), None);
+        }
+    }
+}
+
+#[test]
+fn splitting_a_shared_start_leaves_one_of_two_watching_players_a_seat() {
+    use super::{NetworkReturnContext, NetworkRowKind, SeatPick};
+    use crate::skirmish_launch::{
+        AiDifficulty,
+        LaunchStartPosition::{Auto, Position},
+    };
+    let mut room = two_player_room(NetworkReturnContext::Wol, Some(2));
+    room.set_network_seat_picks(&[(1, SeatPick::Start(Position(0)))])
+        .unwrap();
+    let mut watcher = room.network_setup().unwrap().humans[1].clone();
+    watcher.set_observer(true);
+    watcher.slot.start_position = Auto;
+    for row in 2..4 {
+        watcher.name = format!("Watcher{row}");
+        watcher.raw_slot_index = Some(row);
+        room.add_network_participant(watcher.clone()).unwrap();
+    }
+    for row in 4..30 {
+        room.choose_network_row_kind(row, NetworkRowKind::Ai(AiDifficulty::Normal))
+            .unwrap();
+    }
+    let mode = room.network_setup().unwrap().mode.clone();
+    room.select_network_map(mode, "FOUR.MAP".into(), 4).unwrap();
+    room.set_network_teams(None).unwrap();
+    assert_eq!(room.network_setup().unwrap().opponents.len(), 1);
+    room.set_network_seat_picks(&[(1, SeatPick::Start(Auto))])
+        .unwrap();
+    for index in [3, 2] {
+        room.accept_network_peer_choices(index, watcher.slot.clone(), false, None)
+            .unwrap();
+    }
+    let launch = room.network_setup().unwrap();
+    assert!(!launch.humans[3].is_observer());
+    assert_eq!(launch.humans[3].raw_slot_index, Some(3));
+    assert_eq!(room.network_queue_place(2), Some(1));
+    assert_eq!(room.network_queue_next(), None);
+    assert_eq!(
+        launch.human_start_owners().count() + launch.opponents.len(),
+        4
+    );
+}
+
+#[test]
+fn moving_a_spectator_past_new_starts_skips_ai_and_pending_joins() {
+    use super::{NetworkPhase, NetworkReturnContext, NetworkRowKind, NetworkVacancy};
+    use crate::skirmish_launch::AiDifficulty;
+
+    for context in [NetworkReturnContext::LanLobby, NetworkReturnContext::Wol] {
+        let mut room = two_player_room(context, Some(2));
+        let mut watcher = room.network_setup().unwrap().humans[1].clone();
+        watcher.set_observer(true);
+        for (row, name) in [(29, "Earlier"), (2, "Next")] {
+            watcher.raw_slot_index = Some(row);
+            watcher.name = name.into();
+            room.add_network_participant(watcher.clone()).unwrap();
+        }
+        assert_eq!(room.network_ai_seat(), Some(3));
+        room.choose_network_row_kind(3, NetworkRowKind::Ai(AiDifficulty::Normal))
+            .unwrap();
+        let NetworkPhase::Setup { vacancies, .. } = &mut room.network.as_mut().unwrap().phase
+        else {
+            panic!("editable room")
+        };
+        vacancies[4] = NetworkVacancy::Waiting;
+        let mode = room.network_setup().unwrap().mode.clone();
+        let removed = room
+            .select_network_map(mode, "THREE.MAP".into(), 3)
+            .unwrap();
+        assert!(removed.is_empty());
+        let setup = room.network_setup().unwrap();
+        super::validate_network_rows(setup).unwrap();
+        assert_eq!(setup.humans[2].raw_slot_index, Some(29));
+        assert!(setup.humans[3].is_observer());
+        assert_eq!(setup.humans[3].raw_slot_index, Some(5));
+        assert_eq!(room.network_vacancy(2), Some(NetworkVacancy::Open));
+        assert_eq!(room.network_display_ai(3), Some(AiDifficulty::Normal));
+        assert_eq!(room.network_vacancy(4), Some(NetworkVacancy::Waiting));
+    }
+}

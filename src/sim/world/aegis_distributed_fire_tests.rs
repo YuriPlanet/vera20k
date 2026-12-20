@@ -997,3 +997,193 @@ fn distributed_collection_flat_entry_clears_but_class_early_return_preserves() {
         [Some(TargetKind::Entity(victim))]
     );
 }
+
+/// Load the full diamond, then use its allocation for a flat naval arena.
+/// The deliberately smaller visible rectangle must not set the bucket size.
+fn water_scene(size: u16, center: u16, cells: &[(u16, u16)], rules: &RuleSet) -> GuardScene {
+    use crate::map::map_file::MapFile;
+    use crate::map::resolved_terrain::ResolvedTerrainGrid;
+    use crate::map::tile_variant_selector::TileVariantSelectorCache;
+
+    // Keep (45,40) inside the lower playfield margin on the smallest maps.
+    let w = if size < 70 { 20 } else { size / 2 };
+    let h = size - w;
+    let map = MapFile::from_bytes(
+        format!(
+            "[Map]\nTheater=TEMPERATE\nSize=0,0,{w},{h}\nLocalSize=2,5,{},{}\n\
+             [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n",
+            w - 4,
+            h - 11,
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let mut cache = TileVariantSelectorCache::default();
+    let grid = ResolvedTerrainGrid::build_with_variant_selector(
+        &map,
+        None,
+        None,
+        None,
+        None,
+        None,
+        false,
+        0,
+        &mut |low, _| low,
+        &mut cache.begin_load(&mut || 0),
+    );
+    assert_eq!((grid.width(), grid.height()), (size, size));
+    let mut sim = crate::sim::arena_fixture::rival_water_arena(rules, 1284, grid.width());
+    sim.install_playfield_from_map_header(&map.header);
+    sim.fog = crate::sim::vision::FogState::new(grid.width(), grid.height());
+    let owner = sim.interner.intern("Americans");
+    sim.session.set_current_house_for_test(Some(owner));
+    let aegis = sim
+        .spawn_object("AEGIS", "Americans", center, center, 0, rules)
+        .unwrap();
+    let mut targets = Vec::new();
+    for &(x, y) in cells {
+        let id = sim
+            .spawn_object_at_height("ZEP", "Russians", x, y, 0, 6, rules)
+            .unwrap();
+        crate::sim::arena_fixture::discover(&mut sim, id);
+        sim.fog.mark_visible_for_owner(owner, x, y);
+        targets.push(id);
+    }
+    GuardScene {
+        sim,
+        rules: rules.clone(),
+        aegis,
+        targets,
+    }
+}
+
+#[test]
+fn full_map_span_controls_air_acquisition_and_blast_membership() {
+    use crate::sim::combat::{RAD_NO_ATTACKER, world_receiver::apply_area_damage};
+    use crate::sim::projectile::ProjectileCoord;
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    for (size, bucket, reached) in [
+        (59, 399, true),
+        (60, 399, true),
+        (61, 275, false),
+        (79, 275, false),
+        (80, 275, false),
+        (81, 211, true),
+    ] {
+        let mut scene = water_scene(size, 38, &[(45, 40)], rules);
+        let id = scene.targets[0];
+        let sim = &mut scene.sim;
+        assert_eq!(
+            sim.substrate.entities.get(id).unwrap().air_spatial_bucket(),
+            Some(bucket),
+            "grid {size}"
+        );
+        assert_eq!(
+            eligible_air_target(sim, rules, scene.aegis),
+            reached.then_some(id),
+            "grid {size}"
+        );
+        let health = |sim: &Simulation| sim.substrate.entities.health(id).unwrap().current();
+        let before = health(sim);
+        let nuke = sim.interner.intern("NUKE");
+        let center = 38 * 256 + 128;
+        apply_area_damage(
+            sim,
+            rules,
+            None,
+            ProjectileCoord::new(center, center, 624),
+            240,
+            rules.warhead("NUKE").unwrap(),
+            true,
+            (RAD_NO_ATTACKER, None, nuke),
+            &mut FrameEffects::default(),
+        );
+        assert_eq!(health(sim) < before, reached, "grid {size}");
+    }
+}
+
+#[test]
+fn full_map_span_breaks_equal_kirov_scores_in_search_order() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    for (size, winner) in [(119, 1), (120, 1), (121, 0)] {
+        let mut scene = water_scene(size, 60, &[(60, 65), (65, 60)], &retail.rules);
+        assert_eq!(
+            scene.next_shot().target,
+            TargetKind::Entity(scene.targets[winner]),
+            "grid {size}"
+        );
+    }
+}
+
+#[test]
+fn air_tracker_restore_keeps_entry_order_and_continues_across_bucket_boundary() {
+    use crate::sim::snapshot::GameSnapshot;
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let scene = water_scene(80, 38, &[(45, 40), (44, 40)], &retail.rules);
+    let (a, b) = (scene.targets[0], scene.targets[1]);
+    let mut sim = scene.sim;
+    let order = sim
+        .substrate
+        .entities
+        .get(a)
+        .unwrap()
+        .air_spatial_enter_order();
+    let next = sim.substrate.next_air_tracker_order.current();
+    for saved in [275, 211] {
+        // Current and legacy membership for the retained cell (45,40).
+        sim.substrate
+            .entities
+            .set_air_membership(a, Some(saved), order);
+        let bytes = GameSnapshot::save(&sim, 0, 0, "tracker", 0);
+        let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
+        loaded.restore_after_snapshot_load().unwrap();
+        let entity = loaded.substrate.entities.get(a).unwrap();
+        assert_eq!(entity.air_spatial_bucket(), Some(275));
+        assert_eq!(entity.air_spatial_enter_order(), order);
+        assert_eq!(loaded.substrate.next_air_tracker_order.current(), next);
+        Simulation::aircraft_tracker_update_cell(
+            &loaded.session,
+            &mut loaded.substrate,
+            a,
+            (46, 40),
+        );
+        assert_eq!(
+            loaded
+                .substrate
+                .entities
+                .get(a)
+                .unwrap()
+                .air_spatial_enter_order(),
+            order
+        );
+        Simulation::aircraft_tracker_update_cell(
+            &loaded.session,
+            &mut loaded.substrate,
+            a,
+            (44, 40),
+        );
+        let entities = &loaded.substrate.entities;
+        assert_eq!(entities.get(a).unwrap().air_spatial_bucket(), Some(274));
+        assert!(
+            entities.get(a).unwrap().air_spatial_enter_order()
+                > entities.get(b).unwrap().air_spatial_enter_order()
+        );
+        let cell = crate::map::resolved_terrain::test_flat_cell(44, 40);
+        let center = crate::sim::cell_rect::CellRef::Real(&cell);
+        assert_eq!(
+            entities
+                .airborne_in_query_order(&center, 1, (80, 80))
+                .collect::<Vec<_>>(),
+            [b, a]
+        );
+    }
+}

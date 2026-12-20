@@ -1161,7 +1161,6 @@ function renderAll(): void {
       } else {
         renderSkirmishPreview(stage, {
           renderAll,
-          setOriginalAi: engineCtrl.setOriginalAi,
           getPreflightSnapshot,
           getPreflightBannerHandlers,
           addSkirmishAiToTeam: (teamIdx, maxSeats, diff) =>

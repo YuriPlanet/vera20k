@@ -164,6 +164,52 @@ pub(crate) fn queried_flight_height_with_quiet(
     on_bridge: bool,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> (i32, bool) {
+    sample_height(entity, on_bridge, cells, |cells, x, y| {
+        cells.lookup_world(x, y)
+    })
+}
+
+/// Read just the attack decision for a target. The non-stamping lookup
+/// below lets a selection share the map without allocating a private
+/// fallback cell for every attacker.
+#[inline]
+pub fn above_manual_attack_cutoff(
+    entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> bool {
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    above_manual_target_cutoff(entity, on_bridge, cells.as_ref())
+}
+
+/// Object attacks and ordinary vehicle repairs require a height strictly above
+/// -20, even under force fire. A pointer query must never stamp a missing cell.
+#[inline]
+pub fn above_manual_target_cutoff(
+    entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+) -> bool {
+    use crate::map::cell_index::NativeCellIdentity;
+    let (height, _) = sample_height(entity, on_bridge, cells, |cells, x, y| {
+        cells
+            .find_world(x, y)
+            .map_or(NativeCellIdentity::Dummy, NativeCellIdentity::Real)
+    });
+    height > -20
+}
+
+#[inline]
+fn sample_height(
+    entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    resolve: impl FnOnce(
+        &crate::map::resolved_terrain::NativeCellQuery<'_>,
+        i32,
+        i32,
+    ) -> crate::map::cell_index::NativeCellIdentity,
+) -> (i32, bool) {
     let Some(z) = entity.position.exact_z_leptons() else {
         return (0, true);
     };
@@ -172,7 +218,7 @@ pub(crate) fn queried_flight_height_with_quiet(
     };
     let [x, y] = super::ground_pose::position_world_xy(&entity.position);
     let coord = DriveCoord { x, y, z };
-    let cell = cells.lookup_world(x, y);
+    let cell = resolve(cells, x, y);
     let quiet = matches!(cell, crate::map::cell_index::NativeCellIdentity::Real(_));
     (height_in_resolved_cell(coord, on_bridge, cells, cell), quiet)
 }
@@ -496,6 +542,49 @@ pub(crate) mod tests {
         let height = || object_height_in_query(point, true, Some(&cells));
         assert_eq!(height(), 0);
         assert!(!object_flight_predicate(true, height, true));
+
+        let mut tank = GameEntity::test_default(1, "MTNK", "Americans", 6, 7);
+        for depth in [19, 20] {
+            tank.position
+                .set_exact_z_leptons_for_test(Some(point.z - depth));
+            assert_eq!(
+                above_manual_target_cutoff(&tank, true, Some(&cells)),
+                depth == 19
+            );
+        }
+    }
+
+    #[test]
+    fn manual_depth_uses_the_local_slope_and_leaves_missing_cells_untouched() {
+        use crate::map::resolved_terrain::{NativeCellQuery, test_flat_cell, test_grid};
+        let terrain = test_grid(12, 12, |x, y| {
+            let mut cell = test_flat_cell(x, y);
+            cell.level = 3;
+            cell.slope_type = 1;
+            cell
+        });
+        terrain.stamp_dummy_cell_requested_coord(21, -47);
+        terrain.test_set_dummy_cell_level_slope(2, 0);
+        let cells = NativeCellQuery::canonical(&terrain);
+        let _guard = terrain.shared_cell_dummy().guard_canonical_writes();
+        for (x, level, slope) in [(7, 3, 1), (18, 2, 0)] {
+            let mut tank = GameEntity::test_default(1, "MTNK", "Americans", x, 6);
+            let [wx, wy] = crate::sim::movement::ground_pose::position_world_xy(&tank.position);
+            let surface = crate::util::lepton::ground_height_leptons(level, slope, wx, wy).unwrap();
+            for depth in [19, 20] {
+                tank.position
+                    .set_exact_z_leptons_for_test(Some(surface - depth));
+                assert_eq!(
+                    above_manual_target_cutoff(&tank, false, Some(&cells)),
+                    depth == 19
+                );
+                assert_eq!(
+                    above_manual_attack_cutoff(&tank, false, Some(&terrain)),
+                    depth == 19
+                );
+                assert_eq!(terrain.dummy_cell_requested_coord(), (21, -47));
+            }
+        }
     }
 
     #[test]
