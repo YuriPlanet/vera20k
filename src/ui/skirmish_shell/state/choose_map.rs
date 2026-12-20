@@ -784,7 +784,17 @@ impl ChooseMapModalState {
         if self.selected_mode.online_category().is_some() && !self.online_folders.has_categories() {
             self.selected_mode = ONLINE_MAPS_ROW.into();
         }
-        self.sync_group_rows(layout);
+        // New library data can add or remove category rows. Leave the
+        // player's scroll position alone while browsing the same rows.
+        if self.expanded == Some(Group::OnlineMaps)
+            && self.online_folders.has_categories()
+                != self
+                    .mode_rows
+                    .last()
+                    .is_some_and(|row| row.online_category().is_some())
+        {
+            self.sync_group_rows(layout);
+        }
         if self.row_labels.is_none() {
             self.rebuild_keeping_highlight(modes, records, layout);
         }
@@ -1557,6 +1567,10 @@ mod tests {
         assert!(!modal.click_mode_row(2, &layout, &modes, &records, &mut last));
         assert_eq!(modal.selected_mode_row(), Some(final_row));
         assert_eq!(modal.mode_top_index, modal.mode_geometry(&layout).max_top);
+        modal.mode_top_index = 3;
+        modal.refresh(&modes, &records, &layout);
+        assert_eq!(modal.mode_top_index, 3);
+        assert_eq!(modal.accept_selection(), Some(pick));
     }
 
     #[test]
