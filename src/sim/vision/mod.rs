@@ -2248,8 +2248,9 @@ impl FogState {
         let (first, next) = cell_shroud_lattice(terrain, (rx, ry));
         let sees = |cell| match cell {
             crate::map::cell_index::NativeCellIdentity::Real(index) => {
-                let cell = &terrain.cells()[index];
-                shown(cell.rx, cell.ry)
+                let (x, y) = terrain
+                    .native_cell_coord(crate::map::cell_index::NativeCellIdentity::Real(index));
+                shown(x as u16, y as u16)
             }
             crate::map::cell_index::NativeCellIdentity::Dummy => {
                 !current_sight_only && self.is_dummy_ground_unshrouded(viewer)
@@ -3508,7 +3509,16 @@ pub fn cell_shroud_lattice(
     use crate::map::cell_index::NativeCellIdentity::{Dummy, Real};
     let lookup = |(x, y)| terrain.native_fixed_cell_index(x, y).map_or(Dummy, Real);
     let point = match lookup((cell.0 as i16, cell.1 as i16)) {
-        Real(index) => crate::sim::sim_geo::CellRef::Real(&terrain.cells()[index]).get_coords(),
+        real @ Real(index) => {
+            let (x, y) = terrain.native_cell_coord(real);
+            let hot = terrain.hot_cell(index);
+            crate::sim::sim_geo::cell_coords_or_flat(
+                i32::from(x),
+                i32::from(y),
+                hot.level,
+                hot.slope_type,
+            )
+        }
         Dummy => {
             let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
             crate::sim::movement::navcom_state::target_cell_coord(cell.0, cell.1, Some(&cells))
@@ -3573,8 +3583,9 @@ pub fn cell_ground_mapped(
 ) -> bool {
     match cell {
         crate::map::cell_index::NativeCellIdentity::Real(index) => {
-            let cell = &terrain.cells()[index];
-            fog.is_cell_revealed(viewer, cell.rx, cell.ry)
+            let (x, y) =
+                terrain.native_cell_coord(crate::map::cell_index::NativeCellIdentity::Real(index));
+            fog.is_cell_revealed(viewer, x as u16, y as u16)
         }
         crate::map::cell_index::NativeCellIdentity::Dummy => fog.is_dummy_ground_unshrouded(viewer),
     }

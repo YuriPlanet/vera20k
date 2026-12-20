@@ -154,29 +154,34 @@ pub(crate) fn build_bridge_body_instances_inner_with_smooth(
     // decoded simulation damage state. Frozen overlays retain these live
     // fields. The sweep orders the bodies (bridge_body_render.json scenes[0]).
     let admitted = |window: CellWindow| {
-        window.terrain_cells(terrain).filter_map(move |cell| {
-            if cell.bridge_facts.raw_flags & crate::map::bridge_facts::BRIDGE_FLAG_ANCHOR_SELF == 0
-            {
-                return None;
-            }
-            let (rx, ry) = (cell.rx, cell.ry);
-            let live = live_grid?.cell(rx, ry);
-            let overlay = live.overlay_id?;
-            let name = overlay_names.get(&overlay)?;
-            if !is_high_bridge_body_identity(overlay, name) {
-                return None;
-            }
-            let frame = compute_bridge_body_shp_frame(live.overlay_data, rx, ry);
-            let y_offset =
-                cell_overlay_y_offset(overlay, cell.bridge_facts.raw_flags, live.overlay_data);
-            // Get_Draw_Offset (0x00480110) projects the signed base level.
-            // On a corrected span the artwork retains its built-in deck lift.
-            let base_level = cell.high_bridge_art_base_level();
-            let (sx, sy) = terrain::iso_to_screen(rx, ry, base_level);
-            let sy = sy + y_offset;
-            in_view(sx, sy, 120.0, 120.0, cam_x, cam_y, sw, sh, 120.0)
-                .then_some((cell, name, frame, sx, sy, base_level))
-        })
+        window
+            .terrain_cells_where(terrain, move |rx, ry| {
+                live_grid.is_some_and(|grid| grid.cell(rx, ry).overlay_id.is_some())
+            })
+            .filter_map(move |cell| {
+                if cell.bridge_facts.raw_flags & crate::map::bridge_facts::BRIDGE_FLAG_ANCHOR_SELF
+                    == 0
+                {
+                    return None;
+                }
+                let (rx, ry) = (cell.rx, cell.ry);
+                let live = live_grid?.cell(rx, ry);
+                let overlay = live.overlay_id?;
+                let name = overlay_names.get(&overlay)?;
+                if !is_high_bridge_body_identity(overlay, name) {
+                    return None;
+                }
+                let frame = compute_bridge_body_shp_frame(live.overlay_data, rx, ry);
+                let y_offset =
+                    cell_overlay_y_offset(overlay, cell.bridge_facts.raw_flags, live.overlay_data);
+                // Get_Draw_Offset (0x00480110) projects the signed base level.
+                // On a corrected span the artwork retains its built-in deck lift.
+                let base_level = cell.high_bridge_art_base_level();
+                let (sx, sy) = terrain::iso_to_screen(rx, ry, base_level);
+                let sy = sy + y_offset;
+                in_view(sx, sy, 120.0, 120.0, cam_x, cam_y, sw, sh, 120.0)
+                    .then_some((cell, name, frame, sx, sy, base_level))
+            })
     };
     // The cull above admits anchors inside its 120 px box and margin, moved
     // up by at most the state 9..=17 body offset from the projected base.
@@ -361,7 +366,9 @@ pub(crate) fn build_bridge_shadow_instances_inner(
         [sx, sy]
     };
     let mut cells: Vec<_> = window
-        .terrain_cells(terrain)
+        .terrain_cells_where(terrain, move |rx, ry| {
+            live_grid.is_some_and(|grid| grid.cell(rx, ry).overlay_id.is_some())
+        })
         .filter_map(|cell| {
             let live = live_grid?.cell(cell.rx, cell.ry);
             let overlay = live.overlay_id?;

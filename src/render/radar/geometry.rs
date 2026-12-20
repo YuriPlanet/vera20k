@@ -56,16 +56,16 @@ impl NativeRadarSurfaceGeometry {
         // mode 1 to `MapClass::IsCellInPlayfield @ 0x00578460`. This is
         // deliberately distinct from the mode-zero terrain/overlay surface.
         let valid_cells: Vec<(i32, i32)> = terrain
-            .iter()
-            .filter(|cell| {
+            .surface_cells()
+            .filter(|&((x, y), cell)| {
                 bounds.contains_height_aware_packed(
-                    i32::from(cell.rx),
-                    i32::from(cell.ry),
+                    i32::from(x),
+                    i32::from(y),
                     cell.level as i8,
                     cell.slope_type,
                 )
             })
-            .map(|cell| (i32::from(cell.rx as i16), i32::from(cell.ry as i16)))
+            .map(|((x, y), _)| (i32::from(x as i16), i32::from(y as i16)))
             .collect();
         let raw_offset_y = valid_cells.iter().map(|&(x, y)| x.wrapping_add(y)).min()?;
 

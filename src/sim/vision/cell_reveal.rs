@@ -504,8 +504,8 @@ impl OwnerVisibility {
         let coord = match terrain {
             Some(terrain) => match terrain.native_fixed_cell_index(cell.0 as i16, cell.1 as i16) {
                 Some(identity) => {
-                    let source = &terrain.cells()[identity];
-                    (source.rx, source.ry)
+                    let (x, y) = terrain.native_cell_coord(NativeCellIdentity::Real(identity));
+                    (x as u16, y as u16)
                 }
                 None => return VisibilityCell::Dummy,
             },
@@ -525,9 +525,9 @@ impl OwnerVisibility {
         }
         let coord = match cells {
             Some(cells) => match cells.lookup((cell.0 as i16, cell.1 as i16)) {
-                NativeCellIdentity::Real(identity) => {
-                    let source = &cells.terrain().cells()[identity];
-                    (source.rx, source.ry)
+                id @ NativeCellIdentity::Real(_) => {
+                    let (x, y) = cells.coord(id);
+                    (x as u16, y as u16)
                 }
                 NativeCellIdentity::Dummy => return MapCellLookup::Dummy,
             },

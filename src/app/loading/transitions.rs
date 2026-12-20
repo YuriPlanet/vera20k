@@ -302,19 +302,28 @@ pub(crate) fn install_world_presentation(
             live,
             map.lighting_events.as_deref(),
         );
-    let minimap = build_minimap(renderer, match_state);
-    match_state.match_presentation.radar_mut().set_minimap(minimap);
+    let world_only = platform.capture.world_only_preview();
+    if !world_only {
+        let minimap = build_minimap(renderer, match_state);
+        match_state.match_presentation.radar_mut().set_minimap(minimap);
+    }
+    // This atlas also supplies unit rank marks and water and ore sparkles,
+    // which can appear in a picture with nothing selected.
     let selection_overlay = Some(build_selection_overlay(
         renderer,
         match_state,
         process_assets,
     ));
-    let beacon_art = build_beacon_art(
-        renderer,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets,
-    );
+    let beacon_art = if world_only {
+        None
+    } else {
+        build_beacon_art(
+            renderer,
+            match_state,
+            crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+            process_assets,
+        )
+    };
     let shroud_buffer =
         build_shroud_buffer(config, renderer, frontend, match_state, process_assets);
     match_state
@@ -548,7 +557,9 @@ pub(crate) fn build_shroud_buffer(
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) -> Option<crate::render::shroud_buffer::ShroudBuffer> {
     process_assets.manager().and_then(|assets| {
-        let grid = match_state.sim_runtime.runtime()?.simulation.path_grid()?;
+        // The shroud also shades the outer edge of a fully revealed map.
+        // Read its actual cell dimensions even when no path grid exists.
+        let grid = match_state.sim_runtime.runtime()?.simulation.resolved_terrain()?;
         let shp =
             crate::assets::shp_file::ShpFile::from_bytes(assets.get_ref("shroud.shp")?).ok()?;
         let (frame_pixels, cw, ch) = crate::render::shroud_buffer::extract_shp_brightness(&shp);
@@ -740,26 +751,29 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             .session
             .retake_mode_from_world(outgoing.simulation.session().game_mode());
     }
+    let runtime = incoming.map(|(mut simulation, rules)| {
+        simulation.install_fresh_process_main(state.random.main());
+        simulation.publish_scenario_started();
+        if state.platform.capture.scenario_purpose() == crate::sim::runtime::ScenarioPurpose::Play {
+            simulation.batch_path_searches();
+            simulation.batch_target_scans();
+            simulation.sleep_idle_objects_in_match();
+        }
+        simulation.present_effect_anims();
+        simulation.separate_turn_streams(true);
+        crate::sim::runtime::SimRuntime {
+            simulation,
+            resources: crate::sim::runtime::SimResources {
+                terrain_template: result.scenario.resolved_terrain,
+                rules,
+            }
+            .into(),
+        }
+    });
     state
         .match_state
         .sim_runtime
-        .install(incoming.map(|(mut simulation, rules)| {
-            simulation.install_fresh_process_main(state.random.main());
-            simulation.publish_scenario_started();
-            simulation.batch_path_searches();
-            simulation.batch_target_scans();
-            simulation.present_effect_anims();
-            simulation.separate_turn_streams(true);
-            simulation.sleep_idle_objects_in_match();
-            crate::sim::runtime::SimRuntime {
-                simulation,
-                resources: crate::sim::runtime::SimResources {
-                    terrain_template: result.scenario.resolved_terrain,
-                    rules,
-                }
-                .into(),
-            }
-        }));
+        .install_for(runtime, state.platform.capture.scenario_purpose());
     if let Some(runtime) = state.match_state.sim_runtime.runtime() {
         state
             .match_state

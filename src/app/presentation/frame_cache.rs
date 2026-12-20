@@ -110,7 +110,7 @@ impl PresentationFrameCache {
     /// last write.
     pub fn frame(&self, host: &SimHost) -> Option<Arc<PresentationFrame>> {
         let mut slot = self.slot.borrow_mut();
-        if host.is_lent() {
+        if host.is_lent() || host.has_picture_scene() {
             return slot.frame.as_ref().map(|captured| Arc::clone(&captured.frame));
         }
         let scenario_gen = host.scenario_generation();
@@ -219,13 +219,13 @@ impl PresentationFrameCache {
             return;
         }
         slot.sidebar_types = slot.sidebar_types.union(types);
-        if !host.is_lent() {
+        if !host.is_lent() && !host.has_picture_scene() {
             slot.retire_frame();
         }
     }
 
     fn invalidate_home(&mut self, host: &SimHost) {
-        if !host.is_lent() {
+        if !host.is_lent() && !host.has_picture_scene() {
             self.retire_frame();
         }
     }
@@ -286,6 +286,24 @@ mod tests {
     use super::*;
     use crate::sim::runtime::SimRuntime;
     use crate::sim::world::Simulation;
+
+    #[test]
+    fn compact_picture_keeps_one_frame_until_the_world_is_replaced() {
+        let mut host = SimHost::without_drivers_for_test();
+        let mut cache = PresentationFrameCache::default();
+        host.install(Some(SimRuntime::from_simulation(Simulation::with_seed(3))));
+        let frame = cache.frame(&host).unwrap();
+        frame.display_members(&host.runtime().unwrap().simulation);
+        host.freeze_map_picture(true);
+        assert!(host.is_installed());
+        assert!(host.home_runtime().is_none());
+        assert!(host.presentation().is_some());
+        cache.ensure_frame(&mut host);
+        assert!(Arc::ptr_eq(&frame, &cache.frame(&host).unwrap()));
+        host.install(Some(SimRuntime::from_simulation(Simulation::with_seed(4))));
+        assert!(!host.has_picture_scene());
+        assert!(!Arc::ptr_eq(&frame, &cache.frame(&host).unwrap()));
+    }
 
     #[test]
     fn removing_world_retires_cached_presentation_frame() {

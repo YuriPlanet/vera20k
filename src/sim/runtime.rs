@@ -11,7 +11,7 @@
 //! Dependency rules: part of sim/; never depends on render/, ui/,
 //! audio/ or net/.
 
-use crate::map::resolved_terrain::TerrainTileAnimation;
+use crate::map::resolved_terrain::{ResolvedTerrainGrid, TerrainTileAnimation};
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::scalar_delete_load_terrain_anims;
@@ -20,6 +20,7 @@ use crate::sim::campaign_carry_over::restore_stage_carry_over;
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::native_identity::next_native_load_id;
 use crate::sim::native_identity::take_native_map_tubes_receipt;
+pub use crate::sim::scenario_post_map::ScenarioPurpose;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::install_authored_cell_trigger_tags;
@@ -108,6 +109,16 @@ impl SimRuntime {
             simulation: self.simulation.presentation_copy(viewer, reuse),
             resources: self.resources.clone(),
         }
+    }
+
+    /// Static drawing normally reads the base grid. A map picture has just
+    /// one, never advanced, so it can use that grid for slopes, lighting
+    /// and ore effects without allocating a restore template.
+    pub fn presentation_terrain(&self) -> Option<&ResolvedTerrainGrid> {
+        self.resources
+            .terrain_template
+            .as_ref()
+            .or_else(|| self.simulation.resolved_terrain())
     }
 
     /// Immutable read facade for presentation and diagnostics.
@@ -986,9 +997,10 @@ where
 {
     let overlay_registry = rules.overlay_registry();
     populate_staged_scenario_inner(
+        ScenarioPurpose::Play,
         sim,
         map_data,
-        resolved_terrain,
+        std::borrow::Cow::Borrowed(resolved_terrain),
         theater_name,
         crate::sim::terrain_spawn::TerrainConstructionRules::Projected(rules),
         Some(overlay_registry),
@@ -1034,9 +1046,10 @@ where
     F: FnOnce(&mut Simulation),
 {
     populate_staged_scenario_inner(
+        ScenarioPurpose::Play,
         sim,
         map_data,
-        resolved_terrain,
+        std::borrow::Cow::Borrowed(resolved_terrain),
         theater_name,
         crate::sim::terrain_spawn::TerrainConstructionRules::Projected(rules),
         overlay_registry,
@@ -1050,9 +1063,10 @@ where
 }
 
 fn populate_staged_scenario_inner<F>(
+    purpose: ScenarioPurpose,
     sim: &mut Simulation,
     map_data: &crate::map::map_file::MapFile,
-    resolved_terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
+    terrain_input: std::borrow::Cow<'_, ResolvedTerrainGrid>,
     theater_name: &str,
     mut construction_rules: crate::sim::terrain_spawn::TerrainConstructionRules<'_>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1112,7 +1126,12 @@ where
             );
         }
     }
-    let mut terrain = resolved_terrain.clone();
+    // Authored Fill can hand its cells straight to the world. Only a
+    // borrowed generated/fixture grid has a separate caller-owned source.
+    let (mut terrain, source) = match terrain_input {
+        std::borrow::Cow::Owned(grid) => (grid, None),
+        std::borrow::Cow::Borrowed(grid) => (grid.clone(), Some(grid)),
+    };
     // VERA terrain deformation follows the scenario's rules before any zone
     // is built from this grid.
     terrain.set_terrain_deformation(rules.combat_damage.terrain_deformation);
@@ -1143,9 +1162,12 @@ where
         .special_flags
         .effective_destroyable_bridges(bridge_destroyability_mode);
     let bridge_strength = rules.bridge_rules.strength;
+    let bridge_terrain = source
+        .or_else(|| sim.resolved_terrain())
+        .expect("installed terrain");
     sim.install_bridge_runtime(
         crate::sim::bridge_state::BridgeRuntimeState::from_resolved_terrain_with_map_size(
-            resolved_terrain,
+            bridge_terrain,
             bridge_destroyable,
             bridge_strength,
             (map_data.header.width as i32, map_data.header.height as i32),
@@ -1181,7 +1203,12 @@ where
     if constructed > 0 {
         log::info!("Constructed {constructed} map terrain objects before map entities");
     }
-    if let Some(overlay_registry) = authored_overlay_registry {
+    if purpose == ScenarioPurpose::MapPicture {
+        // A still frame never grows or spreads ore. Keep the rule gates,
+        // and let the ordered final sweep validate and value each overlay.
+        sim.ore_growth_config
+            .reload_for_scenario(&map_data.basic, &sim.session);
+    } else if let Some(overlay_registry) = authored_overlay_registry {
         // Authored queues see the live grid after Terrain and before Technos.
         let stats = initialize_native_tiberium_queues(
             &sim.substrate.occupancy,
@@ -1204,15 +1231,22 @@ where
             );
         }
     }
-    let authored_entity_terrain =
-        authored_overlay_registry.and_then(|_| sim.map.resolved_terrain.as_ref().cloned());
-    let entity_terrain = authored_entity_terrain.as_ref().unwrap_or(resolved_terrain);
     if !map_data.entities.is_empty() || generated_inits.is_some() {
+        // Placements read the pre-placement heights while mutating the
+        // live grid. Release that snapshot before the final terrain sweep.
+        let snapshot = authored_overlay_registry.and_then(|_| {
+            let terrain = sim.map.resolved_terrain.as_mut()?;
+            Some(match purpose {
+                ScenarioPurpose::MapPicture => terrain.picture_placement_snapshot(),
+                ScenarioPurpose::Play => terrain.clone(),
+            })
+        });
+        let entity_terrain = snapshot.as_ref().or(source);
         let _count: u32 = project_map_entities(
             sim,
             &map_data.entities,
             rules,
-            Some(entity_terrain),
+            entity_terrain,
             overlay_registry,
             generated_inits,
         )?;
@@ -1225,7 +1259,9 @@ where
         &mut sim.substrate.phobos_limbo_control,
         rules.phobos(),
     );
-    if authored_overlay_registry.is_none() && !resolved_terrain.tile_animations().is_empty() {
+    if let Some(resolved_terrain) = source
+        && !resolved_terrain.tile_animations().is_empty()
+    {
         let spawned = spawn_terrain_tile_animations(sim, rules, resolved_terrain.tile_animations());
         log::info!(
             "Spawned {} terrain-attached animations after map objects",
@@ -1311,8 +1347,11 @@ pub enum AuthoredScenarioLoadError {
 /// One `LoadCellRecalcState` and one native-ID cursor span raw Tubes,
 /// OverlayPack + first Recalc, Terrain/queues/Technos/Smudges, scalar deletion,
 /// and the final anti-diagonal Recalc sweep.
-pub fn finalize_and_populate_staged_authored_scenario<F>(
-    sim: &mut Simulation,
+/// The final terrain belongs to the world. Callers that support snapshot
+/// restore can take a template here, before starting forces are installed.
+pub fn finalize_and_populate_staged_authored_scenario<'s, F>(
+    purpose: ScenarioPurpose,
+    sim: &'s mut Simulation,
     map_data: &mut crate::map::map_file::MapFile,
     terrain_fill: crate::map::resolved_terrain::AuthoredTerrainFill,
     theater_data: &crate::map::theater::TheaterData,
@@ -1329,7 +1368,7 @@ pub fn finalize_and_populate_staged_authored_scenario<F>(
     descriptor: &crate::sim::scenario_session::ScenarioDescriptor,
     smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
     initialize_houses_before_objects: F,
-) -> Result<crate::map::resolved_terrain::ResolvedTerrainGrid, AuthoredScenarioLoadError>
+) -> Result<&'s ResolvedTerrainGrid, AuthoredScenarioLoadError>
 where
     F: FnOnce(&mut Simulation, &RuleSet),
 {
@@ -1355,7 +1394,7 @@ where
         overlay_registry,
         lat_enabled,
         cliff_back_impassability,
-        terrain.cells().len(),
+        terrain.slot_count(),
         sim.session.pixel_conversion_bounds(),
     );
     let shape = crate::map::authored_overlay::NativeOverlayMapShape::new(
@@ -1387,9 +1426,10 @@ where
     let overlay_grid = crate::sim::overlay_grid::OverlayGrid::from_finalized_map_payload(payload);
 
     populate_staged_scenario_inner(
+        purpose,
         sim,
         map_data,
-        &terrain,
+        std::borrow::Cow::Owned(terrain),
         theater_name,
         crate::sim::terrain_spawn::TerrainConstructionRules::Authored {
             rules,
@@ -1461,8 +1501,7 @@ where
         bounds,
         &mut terrain,
         shape
-            .recalc_cells()
-            .into_iter()
+            .recalc_walk()
             .map(|(x, y)| (i32::from(x), i32::from(y))),
     );
     {
@@ -1473,7 +1512,7 @@ where
             theater_ext,
             theater_name,
         );
-        for (x, y) in shape.recalc_cells() {
+        for (x, y) in shape.recalc_walk() {
             let Some(index) = terrain.native_fixed_cell_index(x, y) else {
                 debug_assert!(false, "final authored iterator reached an unallocated cell");
                 continue;
@@ -1513,11 +1552,10 @@ where
             (map_data.header.width as i32, map_data.header.height as i32),
         );
 
-    let final_terrain = terrain.clone();
     sim.install_resolved_terrain_for_new_map(terrain);
     sim.map.overlay_grid = Some(overlay_grid);
     install_bridge_runtime(&mut sim.map.bridge_state, bridge_state);
-    Ok(final_terrain)
+    Ok(sim.resolved_terrain().expect("installed final terrain"))
 }
 
 /// A building as the map-wall owner search measures it: its GetCoords
@@ -1566,6 +1604,30 @@ pub enum ScenarioFinalizeError {
 /// spawned structures, smudge-grid seeding, then
 /// the authoritative post-map tail (`ScenarioClass::Post_Map_Init` cone).
 pub fn finalize_constructed_scenario(
+    sim: &mut Simulation,
+    map_data: &crate::map::map_file::MapFile,
+    rules: &RuleSet,
+    house_roster: &crate::map::houses::HouseRoster,
+    construction_rules: RulePolicy,
+    skirmish_session: Option<&crate::sim::scenario_bootstrap::MatchLaunchDescriptor>,
+    stage_carry_over: Option<&crate::sim::campaign_carry_over::StageCarryOver>,
+) -> Result<crate::sim::scenario_post_map::ScenarioPostMapOutput, ScenarioFinalizeError> {
+    finalize_constructed_scenario_for(
+        ScenarioPurpose::Play,
+        sim,
+        map_data,
+        rules,
+        house_roster,
+        construction_rules,
+        skirmish_session,
+        stage_carry_over,
+    )
+}
+
+/// A map picture keeps every visible starting effect, including the
+/// random stream used by crate placement and ore twinkles.
+pub fn finalize_constructed_scenario_for(
+    purpose: ScenarioPurpose,
     sim: &mut Simulation,
     map_data: &crate::map::map_file::MapFile,
     rules: &RuleSet,
@@ -1671,8 +1733,9 @@ pub fn finalize_constructed_scenario(
     // The caller submits one immutable initialization command; Simulation owns
     // every match-affecting write and Scenario RNG draw in the post-map tail.
     let campaign_map = sim.session.campaign_mission_counter().map(|_| map_data);
-    let output =
-        sim.finalize_scenario_post_map(crate::sim::scenario_post_map::ScenarioPostMapInput {
+    let output = sim.finalize_scenario_post_map_for(
+        purpose,
+        crate::sim::scenario_post_map::ScenarioPostMapInput {
             map_width: map_data.header.width as u16,
             map_height: map_data.header.height as u16,
             fill_silos: map_data.basic.fill_silos.unwrap_or(false),
@@ -1685,7 +1748,8 @@ pub fn finalize_constructed_scenario(
             stage_home_global: stage_carry_over
                 .and_then(|record| record.globals())
                 .map(|globals| globals[0]),
-        })?;
+        },
+    )?;
     sim.initialize_fog_of_war(crate::sim::world::UninitContext::new(rules));
     if let Some(record) = stage_carry_over {
         restore_stage_carry_over(

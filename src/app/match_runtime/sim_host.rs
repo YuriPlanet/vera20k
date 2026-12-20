@@ -76,6 +76,9 @@ pub enum SimWrite {
 pub struct SimHost {
     /// `None` while uninstalled or lent.
     runtime: Option<SimRuntime>,
+    /// A one-shot picture can retire the live world after capturing its
+    /// frame. Only shared reads can reach the remaining scene.
+    picture: Option<Box<SimRuntime>>,
     /// Plain IonBlast records from the last world while no world is installed.
     dominator_ripples: crate::sim::world::RetainedDominatorRipples,
     /// Whether the runtime is on the simulation thread.
@@ -165,6 +168,7 @@ impl SimHost {
     pub fn new(drivers: SimDrivers) -> Self {
         Self {
             runtime: None,
+            picture: None,
             dominator_ripples: Default::default(),
             lent: false,
             job_result: None,
@@ -226,7 +230,24 @@ impl SimHost {
         if self.lent {
             return self.presentation.as_deref();
         }
-        self.runtime.as_ref()
+        self.picture.as_deref().or(self.runtime.as_ref())
+    }
+
+    /// Called after the presentation frame and its display membership have
+    /// been captured. Scripted layouts keep their live object callbacks.
+    pub fn freeze_map_picture(&mut self, world_only: bool) {
+        if let Some(runtime) = self.runtime.as_mut() {
+            self.presentation = None;
+            self.spare = None;
+            if world_only {
+                runtime.simulation.discard_picture_gameplay();
+                self.picture = self.runtime.take().map(Box::new);
+            }
+        }
+    }
+
+    pub fn has_picture_scene(&self) -> bool {
+        self.picture.is_some()
     }
 
     /// The installed world's rules, if any.
@@ -296,7 +317,7 @@ impl SimHost {
     }
 
     pub fn is_installed(&self) -> bool {
-        self.lent || self.runtime.is_some()
+        self.lent || self.runtime.is_some() || self.has_picture_scene()
     }
 
     /// Whether a job holds the runtime on the simulation thread.
@@ -631,7 +652,7 @@ impl SimHost {
     /// objects while one stands for the current world, else the live world.
     /// The objects are the frame's.
     pub fn presentation(&self) -> Option<&SimRuntime> {
-        self.presentation.as_deref().or(self.runtime.as_ref())
+        self.presentation.as_deref().or_else(|| self.runtime())
     }
 
     /// The [`SimWrite::Tick`] route: the installed runtime and the checksum
@@ -664,7 +685,17 @@ impl SimHost {
     /// drivers ([`Self::new`]) plugged in: every match the client starts or
     /// loads passes here. A loaded save has them already:
     /// `StagedPlayerSave::load` takes them for its restore.
-    pub fn install(&mut self, mut runtime: Option<SimRuntime>) {
+    pub fn install(&mut self, runtime: Option<SimRuntime>) {
+        self.install_for(runtime, crate::sim::runtime::ScenarioPurpose::Play);
+    }
+
+    /// A frozen scene is always drawn from the home world. It cannot
+    /// lend a tick, so it needs no spare copy of the world.
+    pub fn install_for(
+        &mut self,
+        mut runtime: Option<SimRuntime>,
+        purpose: crate::sim::runtime::ScenarioPurpose,
+    ) {
         drop(self.take_runtime());
         if let Some(incoming) = &mut runtime {
             incoming.simulation.attach_drivers(self.drivers);
@@ -676,7 +707,8 @@ impl SimHost {
         // The first copy of the world is a whole one, tens of milliseconds
         // at 20,000 objects. Taken while the scenario loads, the first lent
         // tick only brings it up to date.
-        if self.thread_enabled()
+        if purpose == crate::sim::runtime::ScenarioPurpose::Play
+            && self.thread_enabled()
             && let Some(runtime) = self.runtime.as_mut()
         {
             let viewer = runtime.simulation.session().current_house();
@@ -694,6 +726,7 @@ impl SimHost {
         self.scenario_generation = self.scenario_generation.wrapping_add(1);
         self.lent_factory_slots = None;
         self.spare = None;
+        self.picture = None;
         let mut runtime = self.runtime.take()?;
         self.dominator_ripples.take_from(&mut runtime.simulation);
         Some(runtime)

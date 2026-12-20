@@ -166,7 +166,12 @@ pub fn build_atlas(
         uv_map,
         pictures,
         left_out,
-    } = build_atlas_cpu_with_options(tiles, max_texture_dim, preserve_hd_headroom);
+    } = build_atlas_cpu_with_options(
+        tiles,
+        max_texture_dim,
+        preserve_hd_headroom,
+        batch.world_mip_levels(),
+    );
     let total_gpu_bytes = base_rgba.len() + mip_chain_rgba.len();
 
     log::info!(
@@ -274,7 +279,7 @@ impl BuiltAtlasCpu {
 /// Build all CPU-side atlas buffers without HD-twin headroom constraints.
 #[cfg(all(test, tests_render_s_z))]
 fn build_atlas_cpu(tiles: &HashMap<TileKey, TileImage>, max_texture_dim: u32) -> BuiltAtlasCpu {
-    build_atlas_cpu_with_options(tiles, max_texture_dim, false)
+    build_atlas_cpu_with_options(tiles, max_texture_dim, false, MAX_MIP_LEVELS)
 }
 
 /// Build all CPU-side atlas buffers: unmodified level-0 RGBA, multi-level
@@ -283,6 +288,7 @@ fn build_atlas_cpu_with_options(
     tiles: &HashMap<TileKey, TileImage>,
     max_texture_dim: u32,
     preserve_hd_headroom: bool,
+    max_mip_levels: u32,
 ) -> BuiltAtlasCpu {
     let sorted_keys = packing_order(tiles.keys().copied());
     let sizes: Vec<[u32; 2]> = sorted_keys
@@ -293,7 +299,7 @@ fn build_atlas_cpu_with_options(
         &sizes,
         atlas_mips::AtlasLayoutOptions {
             padding: TILE_PADDING,
-            max_mip_levels: MAX_MIP_LEVELS,
+            max_mip_levels,
             max_texture_dim,
             preserve_hd_headroom,
             needs_mips: None,
@@ -535,6 +541,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn static_preview_keeps_base_colour_and_depth_without_mipmaps() {
+        let key = TileKey {
+            tile_id: 7,
+            sub_tile: 0,
+            variant: 0,
+        };
+        let tile = diamond_tile(60, 55, |x, y| [x as u8, y as u8, 90], [0, 0, 252]);
+        let tiles = HashMap::from([(key, tile)]);
+        let normal = build_atlas_cpu(&tiles, 4096);
+        let preview = build_atlas_cpu_with_options(&tiles, 4096, false, 1);
+        assert_eq!(preview.mip_levels, 1);
+        assert!(preview.mip_chain_rgba.is_empty());
+        let frame = |atlas: &BuiltAtlasCpu| {
+            let uv = atlas.uv_map[&key];
+            let x = (uv.uv_origin[0] * atlas.width as f32).round() as usize;
+            let y = (uv.uv_origin[1] * atlas.height as f32).round() as usize;
+            let mut bytes = Vec::new();
+            for row in y..y + 55 {
+                let start = row * atlas.width as usize + x;
+                bytes.extend_from_slice(&atlas.base_rgba[4 * start..4 * (start + 60)]);
+                bytes.extend_from_slice(&atlas.depth_buf[start..start + 60]);
+            }
+            bytes
+        };
+        assert_eq!(frame(&preview), frame(&normal));
+    }
+
     /// Multi-level mipmaps align every tile slot to `2^(mip_levels - 1)` so no
     /// two tiles share a mip texel at any level, and adjacent high-contrast
     /// tiles never bleed into each other.
@@ -761,7 +795,7 @@ mod tests {
 
         // With preserve_hd_headroom=true at max_dim=512 (hd_limit=256), the
         // same 36 tiles step down to 5 mip levels so the 2x HD twin stays <= 512.
-        let hd_built = build_atlas_cpu_with_options(&tiles, 512, true);
+        let hd_built = build_atlas_cpu_with_options(&tiles, 512, true, MAX_MIP_LEVELS);
         assert_eq!(hd_built.left_out, 0);
         assert_eq!(hd_built.uv_map.len(), 36);
         assert_eq!(hd_built.mip_levels, 5);

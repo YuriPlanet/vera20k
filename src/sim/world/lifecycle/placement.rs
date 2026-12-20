@@ -688,6 +688,14 @@ pub(super) fn mark_building_base_reservation_with_arg(
 ) -> bool {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
+    // Only base planning uses the reservation grid and perimeter lists.
+    // Occupation, visibility and the building's light are independent.
+    if resolved_terrain
+        .as_ref()
+        .is_some_and(ResolvedTerrainGrid::is_picture)
+    {
+        return false;
+    }
     let Some((owner, rect)) =
         base_reservation_writer(&substrate.entities, resolved_terrain.as_ref(), stable_id)
     else {
@@ -850,6 +858,12 @@ pub(super) fn clear_building_base_reservation_and_repair(
     stable_id: u64,
     mut context: UninitContext<'_>,
 ) -> bool {
+    if resolved_terrain
+        .as_ref()
+        .is_some_and(ResolvedTerrainGrid::is_picture)
+    {
+        return false;
+    }
     let Some((entity, status)) = substrate.entities.get_with_status(stable_id) else {
         return false;
     };

@@ -69,6 +69,7 @@ pub fn prepare_sprite_atlas(
     cell_palette: Option<&Palette>,
     existing: Option<&SpriteAtlas>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    static_animations: Option<&HashSet<String>>,
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     anim_demand: &crate::render::sprite_atlas_demand::AnimDemand,
 ) -> PreparedSpriteAtlas {
@@ -716,8 +717,15 @@ pub fn prepare_sprite_atlas(
                         .and_then(|registry| registry.anim_runtime_config(name));
                     let shadow = config.is_some_and(|config| config.shadow);
                     // Keep body timing separate from shadow-frame residency.
+                    // A frozen scene never spawns combat effects. Preserve
+                    // frame counts, palette selection and every explicit key
+                    // (buildings, remaps, terrain), skipping only speculative
+                    // residency of animations absent from this scene.
+                    let resident = *kind != ShpImageKind::Animation
+                        || required_cell_drawer
+                        || static_animations.is_none_or(|live| live.contains(&name_upper));
                     let count = register_effect_anim_frames(
-                        &mut needed,
+                        resident.then_some(&mut needed),
                         &mut active_anim_frame_counts,
                         name,
                         raw_count,
