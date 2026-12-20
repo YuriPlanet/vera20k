@@ -87,9 +87,15 @@ pub struct SpriteInstance {
     /// an RGBA page. Voxel pages use 0 for the theater/house palette and
     /// 1 for the native global UNITSNO palette, bypassing house substitution.
     pub source_palette: u32,
+    /// VERA-only: the quad's 2x2 shape about its top left, as its offset
+    /// from identity `[a, b, c, d]`: a quad point `(x, y)` from the top left
+    /// lands at `(x + a*x + b*y, y + c*x + d*y)`. Zero draws the plain
+    /// rectangle; HD art's level pictures use it to lean with a slope.
+    pub affine: [f32; 4],
 }
 
-/// Number of vertex attributes in SpriteInstance: 7 base, 4 DrawState fields,
+/// Number of vertex attributes in SpriteInstance: 7 base (tint and alpha read
+/// as one, the affine in alpha's old slot), 4 DrawState fields,
 /// 3 native-Z fields (z_adjust, z_gradient, zshape_origin / voxel z_rect), the
 /// PaletteLight and the source palette row: the WebGPU default limit of 16.
 /// A shader that also takes `vertex_index` declares at most 15 of them, or the
@@ -112,8 +118,9 @@ pub const SPRITE_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; INSTANCE_ATTRIBUTE
     instance_attribute!(2, Float32x2, uv_origin),
     instance_attribute!(3, Float32x2, uv_size),
     instance_attribute!(4, Float32, depth),
-    instance_attribute!(5, Float32x3, tint),
-    instance_attribute!(6, Float32, alpha),
+    // `tint` and the `alpha` after it, read as one vec4.
+    instance_attribute!(5, Float32x4, tint),
+    instance_attribute!(6, Float32x4, affine),
     instance_attribute!(7, Uint32, draw_state.remap_row),
     instance_attribute!(8, Uint32, draw_state.fx_flags),
     instance_attribute!(9, Float32x4, draw_state.fx_params),
