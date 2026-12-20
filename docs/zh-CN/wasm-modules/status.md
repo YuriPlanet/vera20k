@@ -253,6 +253,12 @@ RFC 0001 第 6j 节：每个电脑座位可以放一个机器人模块，不同�
 - 启动：`SkirmishLaunchSession::bot_seats`（文件名和 SHA-256，只通过 `set_bot_seats` 写入，为空时不出现在 JSON 里）。`bot_files::read_verified` 读取设置文件夹的 `Bots`（浏览器中是 `import_bot_file` 填充的 `/bots`）并核对摘要。`spawn.ini` 的 `[HouseBots]` 与 `[HouseBotDigests]`（带 `[Relay] Room` 时按房间的 `bot_seats`，见 `SpawnRoom::apply`）；`--probe` 的 `house_bots` 和 `bots`；遭遇战的电脑行列出 `BotChoices`；`vera20k-play --bot`；`sim-bench --bot`（每个座位一份报告：停止、操作数、域和对自己阵营的帮助）；`tools/spawn` 的 `BOTS=`。
 - 测试：`ext_modules_bot_tests.rs`（零售对战中两个机器人上座、各种拒绝、存档读档、陷入陷阱的机器人；普通、冷酷和 VERA AI 座位上停止的机器人由原生 AI 接管；普通和冷酷机器人座位与原生电脑同场时按玩家的经济规则玩，读档后和更早的启动信息也验证）、`bot_seats_take_the_players_*` 和 `bot_seats_keep_the_players_*`（`scenario_vera_ai_retail_tests.rs`）、`spawn_ini_tests.rs` 的 `house_bots_seat_a_bot_with_its_digest`、探测的键列表。文档：RFC 6j、[机器人教程](bot-tutorial.md)、两份 SDK 参考的“机器人”一节、`spawn.md`。
 
+## 已完成（读取机器人座位，RFC 0.6.8）
+
+- 所属方属性 `BotStatus`、`BotSeat`、`BotFile`、`BotDigest`、`BotFrameOps`（243..247）追加到 `PROPERTIES`（`crates/wasm-ext/abi/src/lib.rs`），没有新增导入或布局；由 `src/sim/ext_modules/bots.rs` 从声明表的座位（`DomainClaims::bot_seat`，`src/sim/ext_state/claims.rs`）和座位的槽位读取。调用期间槽位不在列表里，所以 `with_ext_module` 在此期间把调用中机器人的信息放在 `ExtRuntime::calling`（`bots::CallingBot`）；机器人能读自己的座位，它的调用引发的决策也能读。两个字符串属性走 `property_text`（`src/sim/ext_modules/props.rs`）。所属方的 `Difficulty` 由 `HouseState::difficulty` 换算为 0 简单、1 普通、2 困难。客户端读取：`Difficulty` 公开，`Bot*` 列入 `SIM_HOUSE`（`src/sim/ext_modules/client_reads.rs`）。
+- 测试：`houses_tell_which_bot_plays_them`（`ext_modules_bot_tests.rs`：机器人在自己的调用中读自己的座位，另一个机器人的等待、运行和停止，原生电脑，`find` 子句，存档）和 `house_difficulty_is_public_and_bot_properties_are_the_simulations`（`client_reads_tests.rs`）。
+- 待办：两个 SDK 中这五个属性的具名常量（wasm-sdk 仓库；在那之前可用 `Prop::named` 按名字查找），以及客户端读取 `Bot*`（展示副本里没有槽位和声明）。
+
 ## 残留
 
 - MCV 上的 `Deployed` 和 `DeployAllowed`，以及其建造场和建筑幸存者的 `Birth`，没有引擎测试（决斗场景的 MCV 不部署；幸存者判定是随机抽取）；Control Bench 在一场战役中覆盖它们（`movement.DeployMcv`、`movement.BirthYard`、`movement.BirthSurvivor`）。载具乘员的 `Birth` 两者都未测试。

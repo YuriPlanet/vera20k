@@ -1122,6 +1122,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 | 231..234 | 0.3.0：7.2 可修饰、7.5 所属方、7.7 类型 | 231 `BuildTimeMultiplier`, 232 `IgnorePrerequisites`, 233 `InstantProduction`, 234 `ProductionQueued` |
 | 240 | 0.5.0：7.8 全局引用（RFC 6j；235..239 见英文版） | 240 `SeatHouse` |
 | 241..242 | 0.6.0：7.1 对象、7.6 地格 | 241 `OnBridge`、242 `BridgeDeck` |
+| 243..247 | 0.6.8：7.5 所属方（RFC 6j） | 243 `BotStatus`、244 `BotSeat`、245 `BotFile`、246 `BotDigest`、247 `BotFrameOps` |
 
 `TargetArmor`（7.2，preview）没有 ID：0.1.0 未实现。
 
@@ -1296,6 +1297,12 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `Factory.<Kind>.Queued` | int | R | own | v1 | 队列中的条目数 |
 | `Relation` | enum `Relation` | R（视点） | all | v1 | 盟友和敌人用带 `Relation` 子句的 `find` 列出 |
 | `PowerOutage` | bool | R | own | later | 可修饰（7.2） |
+| `Difficulty` | enum `Difficulty` | R | all | preview | 0.6.8：该所属方的难度，即电脑座位的等级（0 简单、1 普通、2 困难）。与全局属性共用 ID（7.8） |
+| `BotStatus` | int | R | sim | preview | 0.6.8（[RFC 6j](0001-wasm-extension-modules.md#6j-机器人座位)“读取座位”）：0 没有机器人在玩该所属方，1 机器人已入座、还没跑第一帧，2 正在玩，3 已停止、由原生 AI 接管 |
+| `BotSeat` | int | R | sim | preview | 0.6.8：座位的 `raw_slot_index`（玩家看到的是座位号 + 1），机器人停止后不变；没有机器人时为 −1 |
+| `BotFile` | string | R | sim | preview | 0.6.8：机器人的文件名，与启动信息一致。没有机器人时返回 `NotFound` |
+| `BotDigest` | string | R | sim | preview | 0.6.8：机器人字节的 SHA-256，64 位小写十六进制。没有机器人时返回 `NotFound` |
+| `BotFrameOps` | int | R | sim | preview | 0.6.8：机器人上一次 `on_frame` 用掉的运算次数，来自各运行时计数一致的加载期计量器；第一帧之前和没有机器人时为 0 |
 
 ### 7.6 格子
 
@@ -1562,7 +1569,7 @@ Ares 和 Phobos 的键尚未分类。
 | 11 | `Layer` | `Underground`、`Surface`、`Ground`、`Air`、`Top`（水面是地形类型，不是层） |
 | 12 | `LandType` | `Clear`、`Road`、`Water`、`Rock`、`Wall`、`Tiberium`、`Beach`、`Rough`、`Ice`、`Railroad`、`Tunnel`、`Weeds` |
 | 13 | `SpeedType` | INI 键 `SpeedType` 的取值；每个对应一个 `Passable.<SpeedType>` 格子属性 |
-| 14 | `Difficulty` | `Easy`、`Normal`、`Hard`（全局引用的 `Difficulty` 属性；触发器难度用 `TriggerDef.difficulty` 掩码） |
+| 14 | `Difficulty` | `Easy`、`Normal`、`Hard`（全局引用和所属方的 `Difficulty` 属性；触发器难度用 `TriggerDef.difficulty` 掩码） |
 | 15 | `TagRepeat` | 0 `OneTimeOr`、1 `OneTimeAnd`、2 `Repeating`（原版标签的重复类型） |
 | 16 | `Rank` | 0 `Rookie`、1 `Veteran`、2 `Elite` |
 | 17 | `Outcome` | 0 `Win`、1 `Lose` |

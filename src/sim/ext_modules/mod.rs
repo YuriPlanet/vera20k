@@ -94,6 +94,7 @@ pub use crate::sim::ext_state::{
 };
 
 pub mod actions;
+mod bots;
 mod cells;
 pub mod chains;
 pub mod claims;
@@ -115,6 +116,7 @@ mod triggers;
 mod writes;
 
 pub use actions::{ActionContext, run_action};
+pub use bots::{BOT_NONE, BOT_PLAYING, BOT_STOPPED, BOT_WAITING};
 pub use orders::{CheckedOrder, check_client_order};
 pub use props::{View, type_property};
 use rules::check_notify_collision;
@@ -295,6 +297,10 @@ pub(crate) struct ExtRuntime {
     pub(crate) notify_count: [(u32, u32); 2],
     /// What each bot did for its own house ([`BotHelp`]), in slot order.
     pub(crate) bot_help: Vec<(ModuleSource, BotHelp)>,
+    /// The bots whose calls run, outermost first, each slot out of
+    /// [`Self::slots`] meanwhile ([`SimExtRuntime::with_ext_module`]), for
+    /// the `Bot*` house properties ([`bots`]).
+    pub(crate) calling: Vec<bots::CallingBot>,
 }
 
 impl ExtRuntimeBackend for ExtRuntime {
@@ -1545,6 +1551,13 @@ const READABLE: &[&str] = &[
     "AutomationAllowed",
     // The house a bot plays (RFC 0001 6j, `Host::get`).
     "SeatHouse",
+    // The bot playing a house (RFC 0001 6j, 0.6.8; bots.rs) and a house's
+    // difficulty.
+    "BotStatus",
+    "BotSeat",
+    "BotFile",
+    "BotDigest",
+    "BotFrameOps",
     // Cells (cells.rs): Zone.<MovementZone>, Obstructed, Passable.<SpeedType>.
     "Zone.Normal",
     "Zone.Crusher",
@@ -1774,6 +1787,9 @@ impl Reader<'_> {
         let Some(house) = self.houses.get(&id) else {
             return (0, Status::Gone);
         };
+        if let Some(answer) = self.bot_property(index, name) {
+            return answer;
+        }
         let power = self.power_states.get(&id);
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
@@ -1785,6 +1801,9 @@ impl Reader<'_> {
             "IsDefeated" => i64::from(house.is_defeated()),
             "IsHuman" => i64::from(house.is_human()),
             "TechLevel" => i64::from(house.tech_level()),
+            // `Difficulty` (appendix 8.3): 0 easy, 1 normal, 2 hard, from
+            // the native hardest-first row the seat's level picked.
+            "Difficulty" => 2 - house.difficulty().table_index() as i64,
             "ControlDomains" => self.ext_modules.claims().mask(index),
             "IgnorePrerequisites" => i64::from(u32::try_from(index).is_ok_and(|i| {
                 self.ext_modules
@@ -2516,6 +2535,11 @@ impl SimExtRuntime for Simulation {
         f: impl FnOnce(&mut SimModule, &mut Host<'_, '_>) -> R,
     ) -> R {
         let mut slot = ext_slots_mut(self.ext_modules_mut()).remove(index);
+        let calling = bots::CallingBot::of(&slot);
+        let pushed = calling.is_some();
+        ext_runtime_mut(self.ext_modules_mut())
+            .calling
+            .extend(calling);
         let rules_ini = self.ext_modules_mut().lend_rules_ini();
         let source = slot.source;
         let mut host = Host {
@@ -2534,6 +2558,9 @@ impl SimExtRuntime for Simulation {
         // removes a slot for good, so `index` is where this one was.
         let at = index.min(ext_slots(self.ext_modules()).len());
         ext_slots_mut(self.ext_modules_mut()).insert(at, slot);
+        if pushed {
+            ext_runtime_mut(self.ext_modules_mut()).calling.pop();
+        }
         self.ext_modules_mut().return_rules_ini(rules_ini);
         result
     }

@@ -406,6 +406,28 @@ fn has_kind_adds_the_client_tables() {
     ));
 }
 
+/// A house's `Difficulty` is public, as the lobby shows each seat's level;
+/// the `Bot*` properties are the simulation's only, the own house's too.
+#[test]
+fn house_difficulty_is_public_and_bot_properties_are_the_simulations() {
+    let scene = scene();
+    let view = scene.player();
+    for house in [scene.americans, scene.british, scene.russians] {
+        assert_eq!(
+            read(&view, house_ref(house), "Difficulty"),
+            (1, Status::Ok),
+            "house {house} plays the normal row"
+        );
+        for name in ["BotStatus", "BotSeat", "BotFile", "BotDigest", "BotFrameOps"] {
+            assert_eq!(
+                read(&view, house_ref(house), name),
+                (0, Status::Refused),
+                "house {house} {name}"
+            );
+        }
+    }
+}
+
 #[test]
 fn house_money_property_includes_ares_stored_ore() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);

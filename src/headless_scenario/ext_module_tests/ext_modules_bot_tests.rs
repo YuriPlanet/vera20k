@@ -4,8 +4,10 @@
 
 use vera20k_wasm_ext::{DOMAIN_ALL, Status};
 
-use super::tests::{ext_hash, install, mem_i32, mem_i64, prop, saved_and_loaded, vars_section};
-use super::{ACTION_ADD_MONEY, BotHelp, ModuleSource, PreparedExtModules, house_ref};
+use super::tests::{
+    ext_hash, install, mem_i32, mem_i64, memory_at, prop, saved_and_loaded, vars_section,
+};
+use super::{ACTION_ADD_MONEY, BotHelp, ModuleSource, PreparedExtModules, SimExtModulesExt, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::scenario_bootstrap::MatchLaunchDescriptor;
 use crate::skirmish_launch::{AiDifficulty, BotSeat, LaunchCountry};
@@ -324,6 +326,253 @@ fn two_bots_each_play_their_own_seat() {
     assert_eq!(mem_i32(&scene, 0, 0), Status::Refused as i32);
     assert_eq!(mem_i32(&scene, 0, 4), Status::Refused as i32);
     assert_eq!(scene.sim().ext_modules().claims().mask(seats[1]), 0);
+}
+
+/// A bot that reads the `Bot*` house properties each frame. `on_frame`
+/// counts its calls at 52 and traps on call `trap_at` (never for -1), then
+/// reads its own house (`SeatHouse` at 0): `BotStatus` (status at 8, value
+/// at 16), `BotSeat` (24, 32), and `BotFile` and `BotDigest` through
+/// `name_of` ([`read_text`] at 64 and 192). For houses 0..[`READ_HOUSES`]
+/// it reads `BotStatus` (status at 512 + 16i, value at 520 + 16i).
+/// Houses [`bot_reader`] reads `BotStatus` of.
+const READ_HOUSES: usize = 12;
+
+fn bot_reader(trap_at: i32) -> Vec<u8> {
+    let (seat_house, status, seat) = (prop("SeatHouse"), prop("BotStatus"), prop("BotSeat"));
+    let (file, digest) = (prop("BotFile"), prop("BotDigest"));
+    let string = vera20k_wasm_ext::NAME_STRING;
+    let houses: String = (0..READ_HOUSES)
+        .map(|i| {
+            format!(
+                "(i32.store (i32.const {}) (call $get (i64.const {}) (i32.const {status}) (i32.const {})))\n",
+                512 + 16 * i,
+                house_ref(i),
+                520 + 16 * i,
+            )
+        })
+        .collect();
+    wat::parse_str(format!(
+        r#"(module
+  (import "vera:sim@1.0" "get" (func $get (param i64 i32 i32) (result i32)))
+  (import "vera:sim@1.0" "name_of" (func $name_of (param i32 i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (func $text (param $house i64) (param $prop i32) (param $at i32)
+    (i32.store (local.get $at)
+      (call $get (local.get $house) (local.get $prop) (i32.add (local.get $at) (i32.const 8))))
+    (if (i32.eqz (i32.load (local.get $at)))
+      (then (i32.store (i32.add (local.get $at) (i32.const 16))
+        (call $name_of (i32.const {string}) (i32.load (i32.add (local.get $at) (i32.const 8)))
+          (i32.add (local.get $at) (i32.const 32)) (i32.const 64)
+          (i32.add (local.get $at) (i32.const 20)))))))
+  (func (export "on_frame") (local $own i64)
+    (i32.store (i32.const 52) (i32.add (i32.load (i32.const 52)) (i32.const 1)))
+    (if (i32.eq (i32.load (i32.const 52)) (i32.const {trap_at})) (then unreachable))
+    (drop (call $get (i64.const {GLOBAL}) (i32.const {seat_house}) (i32.const 0)))
+    (local.set $own (i64.load (i32.const 0)))
+    (i32.store (i32.const 8) (call $get (local.get $own) (i32.const {status}) (i32.const 16)))
+    (i32.store (i32.const 24) (call $get (local.get $own) (i32.const {seat}) (i32.const 32)))
+    (call $text (local.get $own) (i32.const {file}) (i32.const 64))
+    (call $text (local.get $own) (i32.const {digest}) (i32.const 192))
+    {houses}))"#
+    ))
+    .expect("test bot parses")
+}
+
+/// The text [`bot_reader`] wrote at `at` in bot `slot`'s memory: `get`'s
+/// status at `at`, `name_of`'s at `at + 16`, the length at `at + 20` and
+/// the text from `at + 32`.
+fn read_text(scene: &HeadlessScenario, slot: usize, at: usize) -> String {
+    assert_eq!(mem_i32(scene, slot, at), Status::Ok as i32, "get at {at}");
+    assert_eq!(mem_i32(scene, slot, at + 16), Status::Ok as i32, "name_of at {at}");
+    let len = mem_i32(scene, slot, at + 20) as usize;
+    let text: [u8; 64] = memory_at(scene, slot, at + 32);
+    String::from_utf8(text[..len].to_vec()).expect("UTF-8")
+}
+
+/// One house's `Bot*` properties and `Difficulty` as `get` reads them, the
+/// two strings through `name_of`.
+#[derive(Debug, PartialEq, Eq)]
+struct BotReading {
+    seat: i64,
+    status: i64,
+    difficulty: i64,
+    file: (String, Status),
+    digest: (String, Status),
+}
+
+/// [`BotReading`] of `house` for the module `source` sees, and its
+/// `BotFrameOps`.
+fn bot_reading(
+    scene: &mut HeadlessScenario,
+    source: ModuleSource,
+    house: usize,
+) -> (BotReading, i64) {
+    use vera20k_wasm_ext::{NAME_STRING, SimHost};
+    let crate::sim::runtime::SimRuntime {
+        simulation: sim,
+        resources,
+    } = &mut scene.runtime;
+    sim.with_module_host(&resources.rules, source, |host| {
+        let reference = house_ref(house);
+        let mut value = |name: &str| {
+            let (value, status) = host.get(reference, prop(name)).expect("get");
+            assert_eq!(status, Status::Ok, "house {house} {name}");
+            value
+        };
+        let (seat, status, difficulty) =
+            (value("BotSeat"), value("BotStatus"), value("Difficulty"));
+        let ops = value("BotFrameOps");
+        let mut text = |name: &str| match host.get(reference, prop(name)).expect("get") {
+            (id, Status::Ok) => host.name_of(NAME_STRING, id as i32).expect("name_of"),
+            (id, status) => {
+                assert_eq!(id, 0, "house {house} {name}: the empty value");
+                (String::new(), status)
+            }
+        };
+        let (file, digest) = (text("BotFile"), text("BotDigest"));
+        (
+            BotReading {
+                seat,
+                status,
+                difficulty,
+                file,
+                digest,
+            },
+            ops,
+        )
+    })
+}
+
+/// Every module reads which bot plays a house: its seat, its file and code
+/// digest, whether it waits for its first frame, plays or stopped, and
+/// what its latest frame cost; a house's `Difficulty` is its seat's level.
+/// A bot reads its own seat in its own call, and `find` clauses read the
+/// properties too. A save keeps every reading.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn houses_tell_which_bot_plays_them() {
+    use super::{BOT_NONE, BOT_PLAYING, BOT_STOPPED, BOT_WAITING};
+    use vera20k_wasm_ext::{Area, Clause, ClauseSubject, MAX_SCAN, Op, Query, SCOPE_HOUSES, SimHost};
+    const COUNTRIES: [LaunchCountry; 3] = [
+        LaunchCountry::Russia,
+        LaunchCountry::Cuba,
+        LaunchCountry::Libya,
+    ];
+    let (alpha, beta) = (bot_reader(-1), bot_reader(3));
+    let digests = [
+        crate::util::sha256::sha256_hex(&alpha),
+        crate::util::sha256::sha256_hex(&beta),
+    ];
+    let bots = [
+        ("alpha.wasm", alpha, AiDifficulty::Easy),
+        ("beta.wasm", beta, AiDifficulty::Hard),
+    ];
+    let Some(mut scene) =
+        battle_of_bots_and_computers(&bots, &[AiDifficulty::Normal], &COUNTRIES, |launch| launch)
+    else {
+        return;
+    };
+    let seats = ["Computer1", "Computer2"].map(|name| house_index(&scene, name));
+    let computer = house_index(&scene, "Computer3");
+    let observer = house_index(&scene, "Player");
+    let statuses = |scene: &HeadlessScenario, slot: usize| -> Vec<i64> {
+        [seats[0], seats[1], computer, observer]
+            .iter()
+            .map(|&house| {
+                assert!(house < READ_HOUSES, "house {house} beyond the bot's reads");
+                assert_eq!(mem_i32(scene, slot, 512 + 16 * house), Status::Ok as i32);
+                mem_i64(scene, slot, 520 + 16 * house)
+            })
+            .collect()
+    };
+
+    // Alpha runs first, so on its first frame beta waits for its own.
+    scene.tick();
+    for (slot, (&own, file)) in seats.iter().zip(["alpha.wasm", "beta.wasm"]).enumerate() {
+        assert_eq!(mem_i64(&scene, slot, 0), house_ref(own));
+        assert_eq!(mem_i32(&scene, slot, 8), Status::Ok as i32);
+        assert_eq!(mem_i64(&scene, slot, 16), BOT_PLAYING, "bot {slot} plays");
+        assert_eq!(mem_i32(&scene, slot, 24), Status::Ok as i32);
+        assert_eq!(mem_i64(&scene, slot, 32), slot as i64 + 1, "bot {slot}'s seat");
+        assert_eq!(read_text(&scene, slot, 64), file);
+        assert_eq!(read_text(&scene, slot, 192), digests[slot]);
+    }
+    assert_eq!(statuses(&scene, 0), [BOT_PLAYING, BOT_WAITING, BOT_NONE, BOT_NONE]);
+    assert_eq!(statuses(&scene, 1), [BOT_PLAYING, BOT_PLAYING, BOT_NONE, BOT_NONE]);
+
+    // Beta traps on its third frame; alpha sees it stopped on the next.
+    for _ in 0..3 {
+        scene.tick();
+    }
+    assert!(scene.sim().ext_modules().status()[1].1.is_some(), "beta stopped");
+    assert_eq!(statuses(&scene, 0), [BOT_PLAYING, BOT_STOPPED, BOT_NONE, BOT_NONE]);
+
+    let expected = |seat: i64, status: i64, difficulty: i64, bot: Option<usize>| BotReading {
+        seat,
+        status,
+        difficulty,
+        file: bot.map_or((String::new(), Status::NotFound), |bot| {
+            (["alpha.wasm", "beta.wasm"][bot].to_owned(), Status::Ok)
+        }),
+        digest: bot.map_or((String::new(), Status::NotFound), |bot| {
+            (digests[bot].clone(), Status::Ok)
+        }),
+    };
+    let readings = [
+        (seats[0], expected(1, BOT_PLAYING, 0, Some(0))),
+        (seats[1], expected(2, BOT_STOPPED, 2, Some(1))),
+        (computer, expected(-1, BOT_NONE, 1, None)),
+    ];
+    for (house, expected) in &readings {
+        let (reading, ops) = bot_reading(&mut scene, ModuleSource::Map, *house);
+        assert_eq!(&reading, expected, "house {house}");
+        assert_eq!(ops > 0, *house != computer, "house {house} BotFrameOps {ops}");
+    }
+    // Alpha's own seat, read while its call holds its slot.
+    let (own, _) = bot_reading(&mut scene, ModuleSource::Bot(1), seats[0]);
+    assert_eq!(own, readings[0].1);
+    // A clause reads `BotStatus`.
+    let playing = {
+        let crate::sim::runtime::SimRuntime {
+            simulation: sim,
+            resources,
+        } = &mut scene.runtime;
+        sim.with_module_host(&resources.rules, ModuleSource::Map, |host| {
+            let query = Query {
+                scope: SCOPE_HOUSES,
+                area: Area::Map,
+                type_ref: 0,
+                owner: 0,
+                viewpoint: 0,
+                after: 0,
+                clauses: vec![Clause {
+                    subject: ClauseSubject::Property(prop("BotStatus")),
+                    op: Op::Eq,
+                    value: BOT_PLAYING,
+                }],
+                max_scan: MAX_SCAN,
+            };
+            let (page, status) = host.find(&query, 16).expect("find");
+            assert_eq!(status, Status::Ok);
+            page.found
+                .iter()
+                .map(|&(_, reference)| reference)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(playing, [house_ref(seats[0])]);
+
+    let mut loaded = saved_and_loaded(&scene);
+    assert_eq!(ext_hash(&loaded), ext_hash(&scene));
+    for (house, expected) in &readings {
+        let (reading, _) = bot_reading(&mut loaded, ModuleSource::Map, *house);
+        assert_eq!(&reading, expected, "loaded house {house}");
+    }
+    assert_eq!(
+        bot_reading(&mut loaded, ModuleSource::Map, seats[0]).1,
+        bot_reading(&mut scene, ModuleSource::Map, seats[0]).1,
+        "a save keeps alpha's latest frame cost"
+    );
 }
 
 /// A bot never runs at the rules stage and declares no variables.

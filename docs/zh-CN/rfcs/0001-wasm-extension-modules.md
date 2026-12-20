@@ -15,7 +15,7 @@ lang: zh-CN
 | 创建日期 | 2026-11-16 |
 | 涉及的 API | `vera:sim@1.0`、`vera:client@1.0`（预览） |
 
-**译文说明。** 本译文对应英文版 0.3.1，另加英文版 0.5.0 新增的第 6j 节（机器人座位）、0.5.1 的触发器和修饰器句柄、0.5.2 的机器人帮自己所属方的权限、0.5.3 的原生 AI 接管、0.5.4 的 `random` 宽跨度修正、0.5.5 的占领和 C4 指令、0.5.6 的基地遇袭响应和电脑方 Hunt 分支、0.6.0 的桥状态读取、0.6.1 的机器人座位经济、0.6.2 的计划模式指令、0.6.3 的预算余量查询、0.6.4 的客户端指令反馈与实时 `ControlGroup`、0.6.5 的引擎侧微操例程（`AttachRoutine`/`DetachRoutine`）及相关条目。英文版 0.4.0 至 0.4.3 的修订（图片文件、航点、`OnMap`、座位视野等）尚未翻译；两者不一致时以[英文版](../../en/rfcs/0001-wasm-extension-modules.md)为准。
+**译文说明。** 本译文对应英文版 0.3.1，另加英文版 0.5.0 新增的第 6j 节（机器人座位）、0.5.1 的触发器和修饰器句柄、0.5.2 的机器人帮自己所属方的权限、0.5.3 的原生 AI 接管、0.5.4 的 `random` 宽跨度修正、0.5.5 的占领和 C4 指令、0.5.6 的基地遇袭响应和电脑方 Hunt 分支、0.6.0 的桥状态读取、0.6.1 的机器人座位经济、0.6.2 的计划模式指令、0.6.3 的预算余量查询、0.6.4 的客户端指令反馈与实时 `ControlGroup`、0.6.5 的引擎侧微操例程（`AttachRoutine`/`DetachRoutine`）、0.6.8 的机器人座位属性和流程第 6 步的扩展原则及相关条目。英文版 0.4.0 至 0.4.3 的修订（图片文件、航点、`OnMap`、座位视野等）尚未翻译；两者不一致时以[英文版](../../en/rfcs/0001-wasm-extension-modules.md)为准。
 
 **实现状态。** 0.1.0 版描述引擎已实现的样子：第 1 阶段（`rules.wasm`，含控制点）和第 2 阶段（`ui.wasm` 客户端模块）都已进入引擎，随附 Rust SDK 和 [TypeScript SDK](../wasm-modules/ts-sdk.md)。引擎与早先草案不一致之处，本文以引擎为准。尚未实现的设计保留在文中，标为“0.1.0 未实现”，或在附录中标为 `later`。API 处于 `0.x` 预览期（流程第 4 步）：版本 1 冻结之前，编号、上限和布局仍可能变化。
 
@@ -807,6 +807,8 @@ vera20k_sdk::init!(init);           // 导出 vera_init
 
 **座位的经济。** 不论启动信息给它的座位什么难度，机器人的所属方都按玩家的经济和战斗规则玩，不拿电脑的任何加成：没有开局赠款（`MultiplayerAICM=`），矿石和宝石不计虚拟精炼器（`AIVirtualPurifiers=`），出售像玩家一样按 `RefundPercent=` 退款，对局里有第二个人类时难度也不上调（`CompEasyBonus=`）。它的单位开火、建筑维修都用玩家的 `[Normal]` 一行。要给所属方更多，由机器人自己用上面的调用（`AddMoney`、`InstantProduction`、`IgnorePrerequisites`）选择。座位的难度仍决定机器人交还的领域里原生 AI 读取的表。更早版本的存档和回放保留录制时电脑的经济规则。
 
+**读取座位（0.6.8）。** 每个模拟模块（包括机器人）都能通过所属方属性读出某个所属方由哪个机器人在玩（[附录 7.5](0001-wasm-extension-modules-api.md#75-所属方)）：`BotStatus`（0 没有机器人，1 已入座、还没跑第一帧，2 正在玩，3 已停止、由原生 AI 接管），`BotSeat`（座位的 `raw_slot_index`，玩家看到的是座位号 + 1；没有机器人时为 −1），字符串属性 `BotFile` 和 `BotDigest`（启动信息里的文件名，以及机器人字节的 SHA-256，64 位小写十六进制，用 `name_of(String, id)` 取文本），以及 `BotFrameOps`（它上一次 `on_frame` 用掉的运算次数）。所属方属性 `Difficulty` 是该座位的难度。`get_many` 一次调用就能读多个所属方的这些属性，对所属方的 `find` 也能按它们过滤。它们只读各台机器上完全一致的状态：停止原因不在其中，因为状态哈希只覆盖机器人是否停止，而故障描述在不同运行时下可能不同。对客户端模块来说它们是 `sim` 属性；`Difficulty` 例外，房间里人人都能看到每个座位的难度。
+
 机器人能读取整个模拟，如第 6i 节所述。引擎不会隐藏机器人座位看不到的东西。公平的机器人用自己视角的 `Visible` 和 `Revealed` 约束自己，它们由座位的视野图回答（英文版第 6i 节“Seat sight”）。为奖品而战的两个机器人应在规则里约定这一点。
 
 **停止的机器人。** 陷阱、超出预算或其他故障（第 3 节）只停止这一个机器人，所有机器在同一帧停止它。玩家会看到座位、机器人文件和原因。它的认领和其他停止的模块一样被释放（第 3 节），所以原生 AI 在同一帧接管它的所属方，接手机器人留下的基地、单位和资金，一直打到对局结束，所属方仍按玩家的经济规则玩。机器人设置的 `InstantProduction` 和 `IgnorePrerequisites` 仍然生效，接管的原生 AI 会沿用这些设置。机器人留下的生产订单轮到队首时会被取消并按正常规则退款，指挥官的订单会保留。因此机器人之间的对局即使有一个机器人停止，也能打完。这个所属方仍是机器人的座位：其他模块不能认领它的领域，也不能给它下指令。要把停止算作输的比赛，可以看停止提示，所有机器在同一帧给出它。其他机器人和模块继续运行。
@@ -1152,7 +1154,7 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 3. **接受。** 维护者把某个版本标为已接受，此后才开始开发。第 1、2 阶段是在本文仍为草案时以预览形式实现的；0.1.0 版让本文与实现一致，接受仍待定。
 4. **预览。** API 以 `0.x` 发布，允许破坏性变更并记入变更日志；预览版不是已发布的版本（第 12 节）。至少用它重做一个真实任务或模式，并请外部 modder 试用。
 5. **稳定。** 冻结 `vera:sim@1` 和 `vera:client@1` 的函数。表只含附录中标为 `v1` 的条目：它们必须已实现、在每个构建和每个受支持平台上语义一致、由 `has_kind` 如实报告，并各有一个兼容性用例；做不到的改标 `later`，以后在次版本中追加。`DamageIncoming` 和 `TargetArmor` 只有通过第 6f 节的护盾用例后才冻结。兼容性测试用例加入 CI。
-6. **增长。** 每批新的表项（事件种类、动作种类、属性）或新函数是一个小的后续 RFC 和一个新的次版本。
+6. **增长。** 每批新的表项（事件种类、动作种类、属性）或新函数是一个小的后续 RFC 和一个新的次版本。新数据和新功能优先加进表里：新的读取做成属性，用现有的 `get`、`get_many`、`find` 子句读取，文本再用 `name_of(String, id)`；新的时机做成事件种类；新的效果做成动作种类。只有没有任何表项能承载这个功能时，才修改导入、导出、它们的签名或固定布局。新增表项不会让之前构建的任何模块失效；用到它的模块可以先用 `has_kind` 或 `lookup` 探测，在旧引擎上不用它也能运行；而导入了新函数的模块在旧引擎上根本无法加载。
 
 接受之后的计划顺序：
 
@@ -1214,6 +1216,7 @@ SDK 与模板按对象或所属方错开周期任务。读多个对象或属性�
 
 ## 修订记录
 
+- **0.6.8**（2026-12-20）：读取机器人座位（第 6j 节“读取座位”，[附录 7.5](0001-wasm-extension-modules-api.md#75-所属方)）。新增所属方属性 `BotStatus`（243：0 没有机器人，1 等待第一帧，2 正在玩，3 已停止）、`BotSeat`（244：座位的 `raw_slot_index`，没有机器人时为 −1）、`BotFile`（245，字符串：启动信息里的文件名）、`BotDigest`（246，字符串：机器人字节的 SHA-256，64 位小写十六进制）和 `BotFrameOps`（247：上一次 `on_frame` 用掉的运算次数），每个模拟模块都可通过 `get`、`get_many`、`find` 子句和 `name_of(String, id)` 读取。机器人在自己的调用中也能读自己的座位。`Difficulty`（133）现在也可用于所属方引用：该座位的难度，0 简单、1 普通、2 困难；客户端模块可读每个所属方的 `Difficulty`，`Bot*` 属性则只限模拟。没有新增导入、导出或固定布局；流程第 6 步写明优先新增表项而不是新函数和布局。存档、回放和状态哈希不变。
 - **0.6.7**（2026-12-14）：开放“允许自动操作”界面开关与玩家自选副驾驶客户端模块槽位（第 6i、10 节）。在“选项 → 游戏玩法 / 扩展”、遭遇战“游戏选项”（默认显示并可由配置方案调整）与联机房间“游戏选项”（`ALLOW_AUTOMATION`，旧版大厅自动回退并提示 `VERA:AllowAutomationNotTaken`，战役与无房主 `-SPAWN` 联机对局保持关闭）暴露 `[VERA] AutomationAllowed=`（默认关闭）。新增第三类客户端来源 `Source::Player = 2`（`Limits::PLAYER` = 32 MiB，固定 `CLIENT_FRAME_BUDGET` = 500,000 运算/渲染帧），按 `[VERA] Copilot=`（选项 → 扩展，纯本地偏好不计入规则摘要）从 `<settings_dir>/Copilots/<file>.wasm` 加载，不受 `[VeraWasm] MapUI=no` 限制，并使用独立的 `wasm-storage/copilots/<名称>-<哈希>/store.bin` 存储目录。未加载副驾驶时，mod 与地图模块保持原有非宿主节点上限各占一半；加载副驾驶时为其分配 `share / 6` 节点配额（其余由 mod/地图平分），状态模板上限为 8 个模板与 4 个新增变量绑定。副驾驶仅可在 `Layer::Overlay` 创建与修改自身节点（mod/地图模块也不可修改玩家节点），不可通过 `Decoration` 的 `Tint`/`HideAnchor` 重绘单位，不可隐藏原生状态条，不可调用 `client_send_message`（返回 `Refused`），且变量查询仅解析带 `mod.`/`map.` 前缀的已声明变量。存档、回放与网络布局不变。
 - **0.6.6**（2026-12-14）：客户端规则查询导入 `client_rules_get`（客户端导入 23）（第 10 节，[附录 2.1](0001-wasm-extension-modules-api.md#21-导入)）。允许 `ui.wasm` 模块从当前对局的合并规则文本读取原始 INI 字符串（有模拟模块时优先读 `Simulation::ext_modules().rules_ini()`，否则读 `NativeRulesProcessOwner::saved_scenario_rules().ini()`，在无模拟模块和读档后均可用）。沿用 `rules_get` 的 7 参数签名、`len_out` 长度探测和 50 次运算基础费加按字节计费，同时提前校验 `out..out+cap` 边界，并在所有非 `Ok` 状态（`NotFound`、`Refused`、`Unsupported`）下向 `len_out` 写入 −1 且不写 `out`；在 `client_init` 或对局无合并规则文本时返回 `Unsupported`。为保持第 10 节反开图与仅限模拟侧的边界且避免逐次扫描，`UiModules::install` 预先构建 O(1) 动态段表（`ClientRulesGate`），拒绝地图放置对象/几何/打包段（`Units`、`Infantry`、`Structures`、`Aircraft`、`Terrain`、`Smudge`、`VeraDerelicts`、`IsoMapPack5`、`OverlayPack`、`OverlayDataPack`、`Preview`、`PreviewPack`、`Tubes`）、脚本/触发器/小队/AI/所属方/路径点段（`Triggers`、`Events`、`Actions`、`Tags`、`CellTags`、`TeamTypes`、`TaskForces`、`ScriptTypes`、`AITriggerTypes`、`AITriggerTypesEnable`、`VariableNames`、`Houses`、`Waypoints`，以及按原生截断长度和完整长度匹配的各动态小队/特遣队/脚本/纯场景所属方段）、内嵌包段（`Digest`、`VeraWasmRulesPack`、`VeraWasmUIPack`）及共享国家/所属方段上的场景所属方键（`IQ`、`Edge`、`Allies`、`Country`、`Credits`、`PlayerControl`、`TechLevel`、`PercentBuilt`、`NodeCount`、`RatioTeam*`、`RatioAITriggerTeam`、`Degrades` 及数字基地节点）。存档、回放与网络布局不变。
 - **0.6.5**（2026-12-14）：引擎侧微操例程 `AttachRoutine`（1043）和 `DetachRoutine`（1044，仅代码），新增 `RoutineKind`（枚举 29：`Retreat`、`Kite`、`SpyApproach`、`AirSplit`）（第 6i 节、第 6j 节，[附录 5.3](0001-wasm-extension-modules-api.md#53-原子动作)、[8.3](0001-wasm-extension-modules-api.md#83-枚举)）。例程保存在 `ActionHeld::routines` 中，随玩家存档保存，并计入模拟状态哈希与联机帧校验（无例程时零开销，即使存在其他持有状态也不改变哈希与校验）。每个来源（`Mod`、`Map` 及每个机器人座位）各有 512 个例程配额且来源隔离（不可覆盖或解除其他来源的例程）。到期例程每帧在模块阶段（精确 `hold_frames` 间隔，首次最多 4 帧确定性错开）通过可复用空间威胁网格、座位视野/隐形/伪装过滤（遵循 `DetectDisguise=`）、原生武器选择/AA/AG/最小射程/`Range=-2`、撤退格通行性检查、`SpyApproach` 中立可占领建筑支持与主动规避、`AirSplit` 多机分火与弹药/回巢等待以及重复指令去重步进，发出 `CommandIssuer` 为 2（`SimModule`）的所属方指令，并在完成/回退、易主、战败、切回人类/玩家控制、死亡/limbo、卡滞/规避上限、连续 4 次被拒或模块停用时自动解除。旧版存档平滑迁移为空例程表。
