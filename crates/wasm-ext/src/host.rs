@@ -12,6 +12,7 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use crate::infer_host::Inference;
 pub(crate) use crate::infer_host::{infer_info, infer_run, infer_submit, infer_take};
 use crate::sections::Sections;
 use crate::triggers::{ActionDef, NAME_MODULE_ACTION, TriggerDef};
@@ -47,6 +48,9 @@ pub(crate) struct Ctx {
     pub session: Arc<[u8]>,
     /// Decoder modules: the lines `log` wrote, the latest [`MAX_DECODER_LOG`].
     pub decoder_log: Vec<String>,
+    /// Simulation modules: the inference imports' state, moved in for the
+    /// duration of a call ([`crate::SimModuleOn`] keeps it between calls).
+    pub infer: Inference,
 }
 
 /// The decoder log lines a context keeps.
@@ -73,6 +77,7 @@ impl Ctx {
             rng: 1,
             session: Arc::from(&[][..]),
             decoder_log: Vec::new(),
+            infer: Inference::default(),
         }
     }
 }
@@ -144,7 +149,7 @@ fn enter<'a>(g: &'a mut dyn Guest, extra: u64) -> R<&'a mut dyn SimHost> {
     host(g)
 }
 
-fn host<'a>(g: &'a mut dyn Guest) -> R<&'a mut dyn SimHost> {
+pub(crate) fn host(g: &mut dyn Guest) -> R<&mut dyn SimHost> {
     match g.ctx().host {
         // SAFETY: see `Ctx::host`.
         Some(mut host) => Ok(unsafe { host.as_mut() }),

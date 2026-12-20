@@ -1,10 +1,80 @@
 //! The `vera:sim@1.1` inference imports (RFC 0003 section 1). A module
 //! reaches them only through `vera:sim@1.1`; `model` is an index into its
 //! `vera.models` section, and an index past it is an invalid argument.
+//!
+//! The sandbox evaluates the bound packages itself, so every runtime and
+//! every host gives the same bytes. A request `infer_submit` queues is
+//! evaluated when `infer_take` takes it, which gives the bytes evaluating
+//! it in the frame of the submit would.
 
-use crate::host::Guest;
-use crate::host::{R, charge, fail};
-use crate::{HOST_CALL_COST, Invalid, Status};
+use std::sync::Arc;
+
+use vera20k_int_infer::Package;
+
+use crate::host::{Guest, R, charge, check_buffer, count_arg, fail, host, read, write};
+use crate::{
+    Export, HOST_CALL_COST, INFER_FRAME_BYTES, INFER_FRAME_WORK, INFER_INFO_BYTES,
+    INFER_INFO_OUTPUT_BYTES, INFER_PENDING_BYTES, INFER_RUN_WORK, INFER_WORK_PER_OP, InferRequest,
+    InferState, Invalid, MAX_INFER_ROWS, ModelDecl, Status,
+};
+
+/// What a module's inference imports keep: the bound packages, the
+/// requests waiting and this frame's use of the limits.
+#[derive(Debug, Default)]
+pub(crate) struct Inference {
+    /// One per `vera.models` entry; `None` for an optional model the match
+    /// does not bind.
+    pub models: Vec<Option<Arc<Package>>>,
+    pub state: InferState,
+    /// The frame the counts below belong to. Saves resume at frame
+    /// boundaries, so they are not saved.
+    frame: Option<i32>,
+    /// Static work of every call this frame, and of `infer_run` calls.
+    work: u64,
+    run_work: u64,
+    /// Request and response bytes of this frame's calls.
+    bytes: u64,
+}
+
+impl Inference {
+    fn roll_to(&mut self, frame: i32) {
+        if self.frame != Some(frame) {
+            self.frame = Some(frame);
+            self.work = 0;
+            self.run_work = 0;
+            self.bytes = 0;
+        }
+    }
+}
+
+/// Whether `package` has the interface `decl` declares: format, contract,
+/// request row and outputs.
+pub(crate) fn matches(decl: &ModelDecl, package: &Package) -> Result<(), String> {
+    use vera20k_int_infer::package::{CONTRACT, FORMAT};
+    if (decl.package_format, decl.contract) != (FORMAT, CONTRACT) {
+        return Err(format!(
+            "{} wants package format {} and contract {}, the engine runs {FORMAT} and {CONTRACT}",
+            decl.name, decl.package_format, decl.contract
+        ));
+    }
+    let model = &package.model;
+    let tensor = |index: usize| {
+        let value = model.values()[index];
+        (value.dtype.bits(), value.len as u64)
+    };
+    let declared = |t: &crate::ModelTensor| (t.bits, u64::from(t.len));
+    let outputs: Vec<_> = model.outputs().iter().map(|o| tensor(*o)).collect();
+    let wanted: Vec<_> = decl.outputs.iter().map(declared).collect();
+    if tensor(0) != declared(&decl.input) || outputs != wanted {
+        return Err(format!(
+            "{} declares input {:?} and outputs {wanted:?} (bits, length); the package has {:?} and {outputs:?}",
+            decl.name,
+            declared(&decl.input),
+            tensor(0),
+        ));
+    }
+    Ok(())
+}
 
 /// The declared model `model`, or an invalid argument.
 fn declared(g: &mut dyn Guest, model: i32) -> R<usize> {
@@ -18,46 +88,256 @@ fn declared(g: &mut dyn Guest, model: i32) -> R<usize> {
     }
 }
 
+fn bound(g: &dyn Guest, model: usize) -> Option<Arc<Package>> {
+    g.ctx().infer.models.get(model).cloned().flatten()
+}
+
+/// `on_rules` has no inference; `vera_init` only `infer_info`.
+fn unavailable(g: &dyn Guest, in_init: bool) -> bool {
+    match g.ctx().export {
+        Some(Export::Rules) => true,
+        Some(Export::Init) => in_init,
+        _ => false,
+    }
+}
+
+/// `submit` and `take` queue state, a write unavailable in `on_decide`.
+fn deny_in_decide(g: &mut dyn Guest, import: &str) -> R<()> {
+    if g.ctx().export == Some(Export::Decide) {
+        return Err(fail(
+            g,
+            Invalid(format!("{import} is unavailable in on_decide")),
+        ));
+    }
+    Ok(())
+}
+
+fn check(g: &mut dyn Guest, ptr: i32, len: usize) -> R<()> {
+    check_buffer(g, ptr, len, 1).map_err(|e| fail(g, e))?;
+    Ok(())
+}
+
 pub(crate) fn infer_info(
     g: &mut dyn Guest,
     model: i32,
-    _out: i32,
-    _cap: i32,
-    _len_out: i32,
+    out: i32,
+    cap: i32,
+    len_out: i32,
 ) -> R<i32> {
-    declared(g, model)?;
+    let cap = count_arg(cap, "capacity").map_err(|e| fail(g, e))?;
+    check(g, out, cap)?;
+    check(g, len_out, 4)?;
+    let model = declared(g, model)?;
+    if unavailable(g, false) {
+        return Ok(Status::Unsupported as i32);
+    }
     charge(g, HOST_CALL_COST)?;
-    Ok(Status::Unsupported as i32)
+    let Some(package) = bound(g, model) else {
+        return Ok(Status::NotFound as i32);
+    };
+    let record = info_record(&package);
+    charge(g, record.len() as u64)?;
+    write(g, len_out, &(record.len() as i32).to_le_bytes())?;
+    if record.len() > cap {
+        return Ok(Status::Refused as i32);
+    }
+    write(g, out, &record)?;
+    Ok(Status::Ok as i32)
+}
+
+/// `InferInfo` (appendix, "Inference layouts").
+pub(crate) fn info_record(package: &Package) -> Vec<u8> {
+    use vera20k_int_infer::package::{CONTRACT, FORMAT};
+    let model = &package.model;
+    let input = model.input();
+    let outputs = model.outputs();
+    let mut b = Vec::with_capacity(INFER_INFO_BYTES + outputs.len() * INFER_INFO_OUTPUT_BYTES);
+    b.extend_from_slice(&FORMAT.to_le_bytes());
+    b.extend_from_slice(&CONTRACT.to_le_bytes());
+    b.extend_from_slice(&[input.dtype.bits(), 0]);
+    b.extend_from_slice(&(outputs.len() as u16).to_le_bytes());
+    b.extend_from_slice(&(input.len as u32).to_le_bytes());
+    b.extend_from_slice(&input.scale.to_le_bytes());
+    b.extend_from_slice(&model.static_work().to_le_bytes());
+    b.extend_from_slice(&MAX_INFER_ROWS.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    for o in outputs {
+        let value = model.values()[*o];
+        b.extend_from_slice(&[value.dtype.bits(), 0, 0, 0]);
+        b.extend_from_slice(&(value.len as u32).to_le_bytes());
+        b.extend_from_slice(&value.scale.to_le_bytes());
+    }
+    b
+}
+
+/// A request that passed the checks every evaluation shares, with its
+/// input copied and the evaluation charged.
+struct Accepted {
+    package: Arc<Package>,
+    rows: u32,
+    input: Vec<u8>,
+    out_len: usize,
+}
+
+/// The common part of `infer_run` and `infer_submit`, after the argument
+/// checks: `Err(status)` refuses the call, which keeps running.
+fn accept(
+    g: &mut dyn Guest,
+    model: usize,
+    rows: i32,
+    input: i32,
+    in_len: usize,
+    cap: Option<usize>,
+) -> R<Result<Accepted, Status>> {
+    charge(g, HOST_CALL_COST)?;
+    let Some(package) = bound(g, model) else {
+        return Ok(Err(Status::NotFound));
+    };
+    let m = &package.model;
+    let Some(rows) = u32::try_from(rows)
+        .ok()
+        .filter(|r| (1..=MAX_INFER_ROWS).contains(r))
+    else {
+        return Ok(Err(Status::Refused));
+    };
+    let out_len = rows as usize * m.output_row_bytes();
+    if in_len != rows as usize * m.input_row_bytes() || cap.is_some_and(|cap| cap < out_len) {
+        return Ok(Err(Status::Refused));
+    }
+    // The frame's limits, before anything is copied.
+    let frame = host(g)?.frame();
+    let work = u64::from(rows) * m.static_work();
+    let bytes = (in_len + out_len) as u64;
+    let pending = cap.is_none().then(|| g.ctx().infer.state.pending_bytes());
+    let infer = &mut g.ctx_mut().infer;
+    infer.roll_to(frame);
+    let run_work = if cap.is_some() { work } else { 0 };
+    if infer.work + work > INFER_FRAME_WORK
+        || infer.run_work + run_work > INFER_RUN_WORK
+        || infer.bytes + bytes > INFER_FRAME_BYTES
+        || pending.is_some_and(|p| p + in_len as u64 > INFER_PENDING_BYTES)
+    {
+        return Ok(Err(Status::Refused));
+    }
+    charge(g, in_len as u64)?;
+    let range = check_buffer(g, input, in_len, 1).map_err(|e| fail(g, e))?;
+    let data = read(g, range);
+    if m.check_input(&data).is_err() {
+        return Ok(Err(Status::Refused));
+    }
+    charge(g, work.div_ceil(INFER_WORK_PER_OP))?;
+    let infer = &mut g.ctx_mut().infer;
+    infer.work += work;
+    infer.run_work += run_work;
+    infer.bytes += bytes;
+    Ok(Ok(Accepted {
+        package,
+        rows,
+        input: data,
+        out_len,
+    }))
+}
+
+/// Evaluates checked rows.
+fn evaluate(package: &Package, input: &[u8], out_len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(out_len);
+    // The input was checked when it was accepted, and a package does not
+    // change during a match.
+    let _ = package.model.run(input, &mut out);
+    out
 }
 
 pub(crate) fn infer_run(
     g: &mut dyn Guest,
     model: i32,
-    _rows: i32,
-    _input: i32,
-    _in_len: i32,
-    _out: i32,
-    _cap: i32,
+    rows: i32,
+    input: i32,
+    in_len: i32,
+    out: i32,
+    cap: i32,
 ) -> R<i32> {
-    declared(g, model)?;
-    charge(g, HOST_CALL_COST)?;
-    Ok(Status::Unsupported as i32)
+    let in_len = count_arg(in_len, "input length").map_err(|e| fail(g, e))?;
+    let cap = count_arg(cap, "capacity").map_err(|e| fail(g, e))?;
+    check(g, input, in_len)?;
+    check(g, out, cap)?;
+    let model = declared(g, model)?;
+    if unavailable(g, true) {
+        return Ok(Status::Unsupported as i32);
+    }
+    let accepted = match accept(g, model, rows, input, in_len, Some(cap))? {
+        Ok(accepted) => accepted,
+        Err(status) => return Ok(status as i32),
+    };
+    let result = evaluate(&accepted.package, &accepted.input, accepted.out_len);
+    charge(g, result.len() as u64)?;
+    write(g, out, &result)?;
+    Ok(Status::Ok as i32)
 }
 
 pub(crate) fn infer_submit(
     g: &mut dyn Guest,
     model: i32,
-    _rows: i32,
-    _input: i32,
-    _in_len: i32,
-    _ticket_out: i32,
+    rows: i32,
+    input: i32,
+    in_len: i32,
+    ticket_out: i32,
 ) -> R<i32> {
-    declared(g, model)?;
-    charge(g, HOST_CALL_COST)?;
-    Ok(Status::Unsupported as i32)
+    deny_in_decide(g, "infer_submit")?;
+    let in_len = count_arg(in_len, "input length").map_err(|e| fail(g, e))?;
+    check(g, input, in_len)?;
+    check(g, ticket_out, 4)?;
+    let model = declared(g, model)?;
+    if unavailable(g, true) {
+        return Ok(Status::Unsupported as i32);
+    }
+    let accepted = match accept(g, model, rows, input, in_len, None)? {
+        Ok(accepted) => accepted,
+        Err(status) => return Ok(status as i32),
+    };
+    let frame = host(g)?.frame();
+    let state = &mut g.ctx_mut().infer.state;
+    let ticket = state.next_ticket;
+    // Wraps past u32::MAX requests, skipping 0.
+    state.next_ticket = ticket.checked_add(1).unwrap_or(1);
+    state.pending.push(InferRequest {
+        ticket,
+        model: model as u32,
+        rows: accepted.rows,
+        frame,
+        input: accepted.input,
+    });
+    write(g, ticket_out, &ticket.to_le_bytes())?;
+    Ok(Status::Ok as i32)
 }
 
-pub(crate) fn infer_take(g: &mut dyn Guest, _ticket: i32, _out: i32, _cap: i32) -> R<i32> {
+pub(crate) fn infer_take(g: &mut dyn Guest, ticket: i32, out: i32, cap: i32) -> R<i32> {
+    deny_in_decide(g, "infer_take")?;
+    let cap = count_arg(cap, "capacity").map_err(|e| fail(g, e))?;
+    check(g, out, cap)?;
+    if unavailable(g, true) {
+        return Ok(Status::Unsupported as i32);
+    }
     charge(g, HOST_CALL_COST)?;
-    Ok(Status::Unsupported as i32)
+    let ticket = ticket as u32;
+    let frame = host(g)?.frame();
+    let infer = &g.ctx().infer;
+    let Some(index) = infer.state.pending.iter().position(|r| r.ticket == ticket) else {
+        return Ok(Status::Gone as i32);
+    };
+    let request = &infer.state.pending[index];
+    if request.frame >= frame {
+        return Ok(Status::Refused as i32);
+    }
+    let Some(package) = infer.models.get(request.model as usize).cloned().flatten() else {
+        return Ok(Status::Gone as i32);
+    };
+    let out_len = request.rows as usize * package.model.output_row_bytes();
+    if cap < out_len {
+        return Ok(Status::Refused as i32);
+    }
+    let request = g.ctx_mut().infer.state.pending.remove(index);
+    let result = evaluate(&package, &request.input, out_len);
+    charge(g, result.len() as u64)?;
+    write(g, out, &result)?;
+    Ok(Status::Ok as i32)
 }

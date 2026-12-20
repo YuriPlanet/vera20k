@@ -4939,6 +4939,7 @@ dependencies = [
  "js-sys",
  "security-framework",
  "serde",
+ "vera20k-int-infer",
  "vera20k-wasm-ext-abi",
  "wasm-bindgen",
  "wasm-encoder 0.245.1",

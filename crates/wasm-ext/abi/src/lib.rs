@@ -10,6 +10,7 @@ pub mod client;
 pub mod decide;
 pub mod decoder;
 mod event_kinds;
+mod infer;
 pub mod sections;
 pub mod triggers;
 
@@ -19,6 +20,11 @@ pub use action_kinds::{
 pub use client::{ClientEvent, ClientEventRecord, ClientHost, NodeInit, Source};
 pub use decide::DecideRecord;
 pub use event_kinds::{DELIVERED_EVENTS, FIRST_DELIVERED_EVENT, STOCK_EVENTS, event_kind_id};
+pub use infer::{
+    INFER_FRAME_BYTES, INFER_FRAME_WORK, INFER_INFO_BYTES, INFER_INFO_OUTPUT_BYTES,
+    INFER_PENDING_BYTES, INFER_RUN_WORK, INFER_WORK_PER_OP, InferRequest, InferState,
+    MAX_INFER_ROWS,
+};
 pub use sections::{
     Delivery, MAX_MODEL_OUTPUTS, MAX_MODELS, MAX_NOTIFY_NAMES, MAX_VARS, ModelDecl, ModelTensor,
     VarDecl, VarScope, Visibility, notify_collision, notify_id,

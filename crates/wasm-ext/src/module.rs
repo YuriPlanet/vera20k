@@ -5,17 +5,20 @@
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use vera20k_int_infer::Package;
 use wasmparser::{FuncType, Payload, TypeRef, ValType, Validator, WasmFeatures};
 
 use crate::client::{CLIENT_IMPORT_MODULE, CLIENT_IMPORTS};
 use crate::decide::{DecideRecord, ResultArea};
 use crate::decoder::{DECODER_IMPORT_MODULE, DECODER_IMPORTS};
 use crate::host::Ctx;
+use crate::infer_host::{self, Inference};
 use crate::instrument::{self, DEPTH, METER, STOP, STOP_BUDGET, STOP_DEPTH};
 use crate::sections::{self, Delivery, Sections};
 use crate::{
-    EventRecord, Export, Fault, IMPORTS, INFER_IMPORTS, Limits, LoadError, MAX_MESSAGE_BYTES,
-    ModelDecl, ModuleState, PAGE_BYTES, SIM_IMPORT_MODULE, SIM_IMPORT_MODULE_1_1, SimHost, VarDecl,
+    EventRecord, Export, Fault, IMPORTS, INFER_IMPORTS, InferState, Limits, LoadError,
+    MAX_MESSAGE_BYTES, ModelDecl, ModuleState, PAGE_BYTES, SIM_IMPORT_MODULE,
+    SIM_IMPORT_MODULE_1_1, SimHost, VarDecl,
 };
 
 /// Which world a module belongs to (RFC section 1): it decides the import
@@ -172,6 +175,9 @@ pub struct SimModuleOn<R> {
     /// Their raw bits after the latest call, so a save or hash reads them
     /// without a mutable store.
     global_bits: Vec<u64>,
+    /// The bound models and the requests waiting (RFC 0003), moved into
+    /// the imports' context for each call.
+    infer: Inference,
 }
 
 #[allow(private_bounds)]
@@ -251,6 +257,7 @@ impl<R: Runtime> SimModuleOn<R> {
             delivery,
             globals: rewritten.mutable_globals,
             global_bits: Vec::new(),
+            infer: Inference::default(),
         };
         module.read_globals();
         Ok(module)
@@ -325,6 +332,76 @@ impl<R: Runtime> SimModuleOn<R> {
     /// argument is an index into them.
     pub fn models(&self) -> &[ModelDecl] {
         &self.sections.models
+    }
+
+    /// Binds one package, or none for an unbound optional model, to each
+    /// declared model, in section order (RFC 0003 section 3). Refuses a
+    /// wrong count, an unbound required model and a package whose
+    /// interface differs from the declaration.
+    pub fn bind_models(&mut self, models: Vec<Option<Arc<Package>>>) -> Result<(), String> {
+        let declared = &self.sections.models;
+        if models.len() != declared.len() {
+            return Err(format!(
+                "{} models bound, the module declares {}",
+                models.len(),
+                declared.len()
+            ));
+        }
+        for (decl, package) in declared.iter().zip(&models) {
+            match package {
+                Some(package) => infer_host::matches(decl, package)?,
+                None if !decl.optional => {
+                    return Err(format!("required model {} is not bound", decl.name));
+                }
+                None => {}
+            }
+        }
+        self.infer.models = models;
+        Ok(())
+    }
+
+    /// The next ticket and the requests waiting, which saves carry.
+    pub fn inference(&self) -> &InferState {
+        &self.infer.state
+    }
+
+    /// Puts back a state taken with [`SimModuleOn::inference`], after
+    /// [`SimModuleOn::bind_models`]. Refuses a request for a model that is
+    /// not bound or whose rows do not fit it.
+    pub fn restore_inference(&mut self, state: InferState) -> Result<(), String> {
+        for request in &state.pending {
+            let package = self
+                .infer
+                .models
+                .get(request.model as usize)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| {
+                    format!("ticket {} names model {}", request.ticket, request.model)
+                })?;
+            let row = package.model.input_row_bytes();
+            if request.rows == 0 || request.input.len() != request.rows as usize * row {
+                return Err(format!(
+                    "ticket {} holds {} bytes for {} rows",
+                    request.ticket,
+                    request.input.len(),
+                    request.rows
+                ));
+            }
+        }
+        self.infer.state = state;
+        Ok(())
+    }
+
+    /// Discards the requests submitted before `frame`: called after the
+    /// module phase of `frame`, it drops those of frame − 1 that were not
+    /// taken (RFC 0003 section 1).
+    pub fn discard_inference_before(&mut self, frame: i32) {
+        self.infer.state.pending.retain(|r| r.frame >= frame);
+    }
+
+    /// Discards every request waiting, as when the module stops.
+    pub fn clear_inference(&mut self) {
+        self.infer.state.pending.clear();
     }
 
     /// The notification names the module's `vera.notify` declares, with
@@ -531,14 +608,17 @@ impl<R: Runtime> SimModuleOn<R> {
         let host: NonNull<dyn SimHost + '_> = NonNull::from(host);
         // SAFETY: only the lifetime changes; `host` is cleared below.
         let host: NonNull<dyn SimHost> = unsafe { std::mem::transmute(host) };
+        let infer = std::mem::take(&mut self.infer);
         self.rt.with_ctx(|ctx| {
             ctx.host = Some(host);
             ctx.export = Some(export);
+            ctx.infer = infer;
         });
         let result = invoke(&mut self.rt, export.name(), args, budget);
-        self.rt.with_ctx(|ctx| {
+        self.infer = self.rt.with_ctx(|ctx| {
             ctx.host = None;
             ctx.export = None;
+            std::mem::take(&mut ctx.infer)
         });
         self.read_globals();
         result

@@ -60,6 +60,13 @@ pub use vera20k_wasm_ext_abi::{
     property_name, refuse_reason, routine_kind, triggers,
 };
 
+pub use vera20k_int_infer as int_infer;
+pub use vera20k_wasm_ext_abi::{
+    INFER_FRAME_BYTES, INFER_FRAME_WORK, INFER_INFO_BYTES, INFER_INFO_OUTPUT_BYTES,
+    INFER_PENDING_BYTES, INFER_RUN_WORK, INFER_WORK_PER_OP, InferRequest, InferState,
+    MAX_INFER_ROWS,
+};
+
 pub use client_module::ClientModuleOn;
 pub use decoder_module::DecoderModuleOn;
 pub use module::{MAX_BATCH, SimModuleOn};
@@ -107,3 +114,6 @@ mod message_tests;
 
 #[cfg(test)]
 mod models_tests;
+
+#[cfg(test)]
+mod infer_tests;

@@ -11,6 +11,8 @@ path = "src/lib.rs"
 
 [dependencies]
 vera20k-wasm-ext-abi = { path = "abi" }
+# The models of vera:sim@1.1 (RFC 0003).
+vera20k-int-infer = { path = "../int-infer" }
 # Saved module state (memory pages, globals) travels in the game snapshot.
 serde = { workspace = true }
 # Load checks and the load-time rewrite (metering, call depth, NaN

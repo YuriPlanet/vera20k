@@ -2469,8 +2469,11 @@ impl SimExtRuntime for Simulation {
         }
         clear_stopped_bot_house_queues(self, rules, frame_effects);
         // This frame's share of every module's memory digests, a stopped
-        // module's frozen memory included (RFC 15.1, item 7).
+        // module's frozen memory included (RFC 15.1, item 7). Inference
+        // requests of earlier frames that were not taken are discarded
+        // first (RFC 0003 section 1).
         for slot in ext_slots_mut(self.ext_modules_mut()) {
+            slot.module.discard_inference_before(frame as i32);
             let module = &slot.module;
             slot.digests
                 .refresh(module.memory_len(), frame, |at, page| {
@@ -2706,9 +2709,10 @@ pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fa
     };
     log::warn!(target: "ext_module", "{reason}");
     slot.disabled = Some(reason.clone());
-    // Its queued orders, triggers and queued records go with it (RFC
-    // section 3).
+    // Its queued orders, inference requests, triggers and queued records
+    // go with it (RFC section 3, RFC 0003 section 1).
     slot.orders.clear();
+    slot.module.clear_inference();
     let source = slot.source;
     // Its house domain claims; the native AI takes them back (RFC 6i).
     // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
