@@ -1296,7 +1296,7 @@ All are `preview`. A projectile reference is an object handle (kind 0) sharing t
 | `Relation` | enum `Relation` | R (viewpoint) | all | v1 | List allies and enemies with a `Relation` clause in `find` |
 | `PowerOutage` | bool | R | own | later | Modifiable (7.2) |
 | `Difficulty` | enum `Difficulty` | R | all | preview | 0.6.10: the difficulty the house plays with (0 easy, 1 normal, 2 hard): a computer seat's level, one step harder under `CompEasyBonus=` with more than one human in the match (never for a bot seat); a campaign player's house reads the chosen difficulty, as the global property does. It shares the global property's ID (7.8) |
-| `BotStatus` | int | R | sim | preview | 0.6.10 ([RFC 6j](0001-wasm-extension-modules.md#6j-bot-seats), "Reading the seats"): 0 no bot plays the house, 1 its bot is seated and has not had its first frame, 2 it plays, 3 it stopped and the native AI plays the house |
+| `BotStatus` | int | R | sim | preview | 0.6.10 ([RFC 6j](0001-wasm-extension-modules.md#6j-bot-seats), "Reading the seats"): 0 no bot plays the house, 1 its bot is seated and has not had its first frame, 2 it plays, 3 it stopped. Native AI normally takes over. Saves from before RFC 0.5.3 may retain the stopped bot’s claims |
 | `BotSeat` | int | R | sim | preview | 0.6.10: the seat's `raw_slot_index` (players see it as seat + 1), also after its bot stopped; −1 for a house no bot plays |
 | `BotFile` | string | R | sim | preview | 0.6.10: the bot's file name, as the launch names it. `NotFound` for a house no bot plays; `Unsupported` in a save made before slots kept file names |
 | `BotDigest` | string | R | sim | preview | 0.6.10: the SHA-256 of the bot's bytes, 64 lowercase hex digits. `NotFound` for a house no bot plays |
