@@ -1,7 +1,5 @@
-//! A bot seat's house keeps an own or allied target as a human house does
-//! while the bot holds its `Forces`; the allied-target drop of
-//! `TechnoClass::AI_Update` (`0x006FA30C..0x006FA46C`) still runs for every
-//! other computer house, one the mod's module claims included.
+//! A bot holding `Forces` may keep its own and allied targets. Other computer
+//! houses follow the normal targeting rules, including those a mod controls.
 
 use vera20k_wasm_ext_abi::{DOMAIN_ALL, DOMAIN_FORCES, Status};
 
