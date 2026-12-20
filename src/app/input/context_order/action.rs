@@ -575,9 +575,14 @@ pub(super) fn below_attack_depth(sim: &crate::sim::world::Simulation, id: u64) -
     let Some((target, status)) = sim.entities().get_with_status(id) else {
         return false;
     };
+    // A target without an exact height rests on its surface. Avoid
+    // creating a private cell query for each selected attacker in that case.
+    if target.position.exact_z_leptons().is_none() {
+        return false;
+    }
     let cells = sim
         .resolved_terrain()
-        .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     !crate::sim::movement::air_movement::above_manual_target_cutoff(
         target,
         status.on_bridge(),
