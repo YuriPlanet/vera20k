@@ -335,7 +335,8 @@ fn read_op(code: u16, r: &mut Reader<'_>, values: &[Value]) -> Result<Op, Packag
 }
 
 impl Package {
-    /// Reads and checks a package file.
+    /// Reads and checks a package file. A package that parses encodes back
+    /// to the same bytes ([`Package::encode`]), so its digest is the file's.
     pub fn parse(bytes: &[u8]) -> Result<Self, PackageError> {
         if bytes.len() > MAX_PACKAGE_BYTES {
             return err(format!(
@@ -435,7 +436,12 @@ impl Package {
                 ));
             }
         }
-        Ok(Self { model, names })
+        let package = Self { model, names };
+        // Saves store and digest `encode()`; it must be the file itself.
+        if package.encode() != bytes {
+            return err("the package does not encode back to its own bytes");
+        }
+        Ok(package)
     }
 
     /// The package file.
