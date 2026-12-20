@@ -355,26 +355,11 @@ pub fn can_issue_local_command_with(
     )
 }
 
-/// Whether a pack-up or sale order on Construction Yard `id` of a house no
-/// human controls stands for that house's player, so the pack-up gates
-/// admit it as a human owner's (`HouseClass::IsControlledByHuman @
-/// 0x0050B730`, which Sell `0x0044A8DF` and `Active_Click_With 0x0044375E`
-/// ask; [`crate::sim::production::SellOrder::DelegatedRedeploy`]). VERA
-/// grants it to:
-/// - a player's order under FullControl of the house (`granted_source`);
-/// - a Wasm module's order (`module_order`, [`CommandSender::ModuleOrder`])
-///   for a house whose `Production` a module claims (RFC 0001 6i, 6j): the
-///   module builds the house's base as its player would, MCV deploy included
-///   (`mcv_deploy::owner_builds_its_own_base`), so packing the yard back up
-///   is its call as well. A bot seat holds the claim while it plays.
-///
-/// VERA AI's commander's own orders ([`CommandSender::HouseOrder`]) and a
-/// module's order for an unclaimed computer house keep the computer's
-/// refusal. The pack-up's own gates (a multiplayer game, `MCVRedeploy`, a
-/// mind controller) still apply to every admitted order.
-///
-/// [`CommandSender::ModuleOrder`]: crate::sim::command::CommandSender::ModuleOrder
-/// [`CommandSender::HouseOrder`]: crate::sim::command::CommandSender::HouseOrder
+/// Treat a computer's Construction Yard as player-controlled for this
+/// order when the player has FullControl or a module issues the order
+/// while a module holds Production (RFC 0001, sections 6i and 6j).
+/// Modules can see unplaced factory products, so only a live yard on the
+/// map qualifies. Match rules and mind control still govern redeployment.
 #[allow(
     clippy::too_many_arguments,
     reason = "disjoint narrow borrows of the receiver"
@@ -393,7 +378,7 @@ pub(super) fn command_delegates_yard_redeploy(
     if granted_source.is_none() && !module_order {
         return false;
     }
-    entities.get(id).is_some_and(|yard| {
+    entities.get_with_status(id).is_some_and(|(yard, status)| {
         let owner = yard.owner();
         !owner_is_human(session, houses, owner)
             && interner
@@ -403,6 +388,8 @@ pub(super) fn command_delegates_yard_redeploy(
                 control_scope_for_source(session, houses, source, owner)
                     == ControlScope::FullControl
             }) || (module_order
+                && status.is_active()
+                && !status.in_limbo()
                 && crate::sim::ext_modules::module_claims(
                     houses,
                     ext_modules,

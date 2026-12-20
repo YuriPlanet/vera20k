@@ -208,6 +208,28 @@ fn a_module_order_packs_up_a_claimed_computer_yard_as_its_player() {
     }
 }
 
+#[test]
+fn a_module_cannot_pack_up_a_yard_awaiting_placement() {
+    let rules = rules();
+    let (mut sim, _, yard) = scene(&rules, "YARD", true);
+    assert_eq!(
+        sim.claim_for_test(COMPUTER, DOMAIN_PRODUCTION as u8, &rules),
+        vera20k_wasm_ext_abi::Status::Ok
+    );
+    sim.substrate
+        .entities
+        .status_mut_for_test(yard)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
+    assert!(sim.entities().is_object_alive(yard));
+    assert_eq!(
+        order(&mut sim, &rules, CommandSender::ModuleOrder, COMPUTER, yard),
+        Err(CommandRefusal::Other)
+    );
+    assert!(!selling(&sim, yard));
+}
+
 /// The cell-click undeploy (an ARCHIVE cell, then SELL: native events
 /// 1E/16) from a module on the computer's Construction Yard: under a
 /// `Production` claim the SELL takes the player's sale, which packs the
