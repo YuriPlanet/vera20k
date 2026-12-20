@@ -16,12 +16,9 @@
 //! after committed input-method text; native's head loop
 //! (`0x0055E42C..0x0055E465`) leaves that to the next key.
 //!
-//! RESIDUAL: WOL's chat commands, which take a line before the send block
-//! (page `0x0078A6B0`, online `0x0078A470`, reply `0x0078A8F0`), and its relay
-//! mask (`0x0055F056`) are WOL backend. Reply also takes a line that starts
-//! with `TXT_REPLY_COMMAND_SHORT`; a port must leave VERA's `/pause` and
-//! `/resume` lines ([`pause_command`]) to the send block, which sends them like
-//! any line before they ask for the shared pause. Typed text arrives as the
+//! Online page, reply and status commands stay local during battle. Match
+//! whole words so the short reply command leaves `/resume` available to
+//! [`pause_command`]. Typed text arrives as the
 //! key event's text, every UTF-16 unit of it, and input-method text through
 //! [`commit_text`]. Native WM_CHAR delivers one ANSI byte per character
 //! (`0x0054F56C`), and Shift/Ctrl+Backspace delete twice or append `0x7F`
@@ -270,6 +267,14 @@ pub enum ChatTarget {
     Watcher,
 }
 
+impl ChatTarget {
+    fn online_chat(self, mode: SessionMode) -> bool {
+        self == Self::Watcher
+            || (mode == SessionMode::Wol
+                && matches!(self, Self::All | Self::Allies | Self::Listeners))
+    }
+}
+
 /// The chat target and the chat mask. Init_Game (`0x0052CAC8`) and
 /// Post_Map_Init (`0x00686B08`) set every mask byte, so a new scenario
 /// starts from `default()`.
@@ -283,6 +288,8 @@ pub struct ChatState {
     mute_watchers: bool,
     /// Locks the kind of the full line when the editor starts emitting chunks.
     overflow: Option<LineKind>,
+    /// A possible lobby command split inside the first word.
+    held_word: String,
 }
 
 impl Default for ChatState {
@@ -292,6 +299,7 @@ impl Default for ChatState {
             muted: Default::default(),
             mute_watchers: false,
             overflow: None,
+            held_word: String::new(),
         }
     }
 }
@@ -316,6 +324,12 @@ enum WatcherPost {
 }
 
 impl ChatState {
+    fn begin_line(&mut self, target: ChatTarget) {
+        self.target = target;
+        self.overflow = None;
+        self.held_word.clear();
+    }
+
     /// The first chunk determines whether this whole input is chat or a slash
     /// command. An overflowing command cannot execute from a partial line.
     fn skirmish_post(&mut self, result: EditInput) -> Option<SkirmishPost> {
@@ -466,13 +480,11 @@ pub fn watcher_key_edge(
     }
     for key in edit_keys(edge) {
         let font = ctx.bit_font;
-        let (list, chat) = ctx.messages.list_and_chat_mut();
-        let result = list.input(key, &|text| font.text_width(text) as i32);
-        match chat.watcher_post(result) {
-            Some(WatcherPost::Message(line)) => effects.watcher_chats.push(line),
-            Some(WatcherPost::SetMuted(muted)) => apply_watcher_mute(ctx, muted),
-            None => {}
-        }
+        let result = ctx
+            .messages
+            .list_mut()
+            .input(key, &|text| font.text_width(text) as i32);
+        watcher_input(ctx, strings, key, result, effects);
     }
     true
 }
@@ -537,8 +549,7 @@ pub fn key_edge(
             {
                 let (list, chat) = ctx.messages.list_and_chat_mut();
                 if list.add_edit("", [1.0; 3], true) {
-                    chat.target = ChatTarget::Skirmish;
-                    chat.overflow = None;
+                    chat.begin_line(ChatTarget::Skirmish);
                     effects.cancel_skirmish_spawn = true;
                     apply_input(
                         ctx,
@@ -679,6 +690,11 @@ fn follow_label(
     typed: Option<Vec<u16>>,
     radar_events: &mut Vec<(u16, u16)>,
 ) {
+    // A visible online draft may still be a private command. Only
+    // preview a label in the dedicated hidden editor during online play.
+    if messages.chat().target.online_chat(session_mode) {
+        return;
+    }
     let mut text = typed
         .or_else(|| {
             let list = messages.list();
@@ -776,8 +792,7 @@ fn open_watcher_edit(
     let rgb = crate::app::input::messages::observer_chat_rgb(ctx.rules);
     let (list, chat) = ctx.messages.list_and_chat_mut();
     if list.add_edit(&prefix, rgb, false) {
-        chat.target = ChatTarget::Watcher;
-        chat.overflow = None;
+        chat.begin_line(ChatTarget::Watcher);
         true
     } else {
         false
@@ -871,6 +886,19 @@ pub fn send_line(
         return;
     }
     let editing = ctx.messages.editing();
+    // The touch HUD submits a separate line. Check it before touching
+    // the selected beacon or appending to a pending keyboard draft.
+    let target = if editing {
+        Some(ctx.messages.chat().target)
+    } else {
+        touch_chat_target(watching, ctx.replay_playback, skirmish_available)
+    };
+    if target.is_some_and(|target| target.online_chat(session_mode))
+        && lobby_command(strings, text, false)
+    {
+        lobby_notice(ctx);
+        return;
+    }
     if text.trim().is_empty()
         || (!editing
             && !open_touch_edit(
@@ -1002,8 +1030,7 @@ fn open_edit(
     );
     let (list, chat) = ctx.messages.list_and_chat_mut();
     if list.add_edit(&prefix, rgb, true) {
-        chat.target = target;
-        chat.overflow = None;
+        chat.begin_line(target);
         if target == ChatTarget::Skirmish {
             effects.cancel_skirmish_spawn = true;
         }
@@ -1011,10 +1038,8 @@ fn open_edit(
     true
 }
 
-/// The beacon branch `0x0055E4F0..0x0055E5F8`: a `TXT_BEACON_MESSAGE` edit
-/// in the player's colour, hidden (`0x0055E5C1`), without overflow
-/// (`0x0055E5CA`) and with the chat target untouched; the selected beacon's
-/// label becomes the bare cursor.
+/// Start a hidden edit in the player’s color without a chat audience.
+/// The selected beacon starts with an empty label and a cursor.
 fn open_beacon_edit(
     ctx: &mut MessageCtx<'_>,
     session: &mut MatchSession,
@@ -1033,9 +1058,10 @@ fn open_beacon_edit(
         ctx.rules,
         local,
     );
-    let list = ctx.messages.list_mut();
+    let (list, chat) = ctx.messages.list_and_chat_mut();
     if list.add_edit(&prefix, rgb, false) {
         list.hide_edit();
+        chat.begin_line(ChatTarget::None);
     }
     let cursor = [u16::from(b'_')];
     edit_beacon_and_apply(
@@ -1071,13 +1097,9 @@ fn apply_input(
         .unwrap_or_default();
     let font = ctx.bit_font;
     let (list, chat) = ctx.messages.list_and_chat_mut();
-    let result = list.input(key, &|text| font.text_width(text) as i32);
+    let mut result = list.input(key, &|text| font.text_width(text) as i32);
     if chat.target == ChatTarget::Watcher {
-        match chat.watcher_post(result) {
-            Some(WatcherPost::Message(line)) => effects.watcher_chats.push(line),
-            Some(WatcherPost::SetMuted(muted)) => apply_watcher_mute(ctx, muted),
-            None => {}
-        }
+        watcher_input(ctx, strings, key, result, effects);
         return;
     }
     if chat.target == ChatTarget::Skirmish {
@@ -1117,6 +1139,13 @@ fn apply_input(
             }
             None => {}
         }
+        return;
+    }
+    // A beacon can be selected while a normal edit is open. Reserve
+    // online commands before either route can broadcast those edits.
+    if chat.target.online_chat(session_mode)
+        && reserve_lobby_command(ctx, strings, key, &mut result)
+    {
         return;
     }
     let typed = match &result {
@@ -1165,6 +1194,14 @@ fn apply_input(
     // 0x0055E77B..0x0055E7AE: results 3 and 4 with an own beacon selected
     // send the buffer as its label, and no line.
     if matches!(result, EditInput::Sent(_) | EditInput::Overflowed(_)) && own {
+        // With a beacon selected, an overflow would broadcast the new
+        // remainder, which can itself start a command.
+        if matches!(result, EditInput::Overflowed(_))
+            && ctx.messages.chat().target.online_chat(session_mode)
+            && lobby_command(strings, &String::from_utf16_lossy(&typed), true)
+        {
+            return;
+        }
         edit_beacon_and_apply(
             beacons,
             ctx.sim_runtime,
@@ -1225,6 +1262,150 @@ fn apply_input(
             );
         }
         _ => {}
+    }
+}
+
+/// The lobby still handles these commands. During a match the pager is
+/// unavailable, so neither their arguments nor an automatic continuation
+/// may enter the public chat queue.
+fn lobby_command(strings: &Strings, line: &str, partial: bool) -> bool {
+    let line = line.trim_start();
+    let word = line.split_whitespace().next().unwrap_or_default();
+    let incomplete = partial && word == line;
+    if word.is_empty() {
+        return incomplete;
+    }
+    let word = word.to_lowercase();
+    if incomplete && ("/resume".starts_with(&word) || "/pause".starts_with(&word)) {
+        return true;
+    }
+    let matches = |command: &str| {
+        let command = command.trim().to_lowercase();
+        if incomplete {
+            command.starts_with(&word)
+        } else {
+            command == word
+        }
+    };
+    [
+        ("TXT_PAGE_COMMAND", "/page"),
+        ("TXT_REPLY_COMMAND", "/reply"),
+        ("TXT_REPLY_COMMAND_SHORT", "/r"),
+        ("TXT_ONLINE_COMMAND", "/on"),
+    ]
+    .into_iter()
+    .any(|(key, default)| {
+        matches(default)
+            || strings
+                .table()
+                .and_then(|table| table.get(key))
+                .is_some_and(matches)
+    })
+}
+
+fn lobby_notice(ctx: &mut MessageCtx<'_>) {
+    crate::app::input::messages::post_silent_grey_notice(
+        ctx,
+        &crate::i18n::tr("VERA:LobbyCommandOnly"),
+    );
+}
+
+fn watcher_input(
+    ctx: &mut MessageCtx<'_>,
+    strings: &Strings,
+    key: EditKey,
+    mut result: EditInput,
+    effects: &mut ChatEffects,
+) {
+    if reserve_lobby_command(ctx, strings, key, &mut result) {
+        return;
+    }
+    match ctx.messages.chat_mut().watcher_post(result) {
+        Some(WatcherPost::Message(line)) => effects.watcher_chats.push(line),
+        Some(WatcherPost::SetMuted(muted)) => apply_watcher_mute(ctx, muted),
+        None => {}
+    }
+}
+
+/// Inspect each new line before automatic delivery. A very narrow
+/// lane can wrap even between the slash and the command. Keep just that
+/// undecided prefix until a word boundary or a mismatch.
+fn reserve_lobby_command(
+    ctx: &mut MessageCtx<'_>,
+    strings: &Strings,
+    key: EditKey,
+    result: &mut EditInput,
+) -> bool {
+    let (list, chat) = ctx.messages.list_and_chat_mut();
+    match result {
+        EditInput::Overflowed(chunk) => {
+            if chat.overflow == Some(LineKind::Command) {
+                return true;
+            }
+            chunk.insert_str(0, &chat.held_word);
+            chat.held_word.clear();
+            let tail = list.edit_typed().unwrap_or_default();
+            let mut line = chunk.clone();
+            line.push_str(&String::from_utf16_lossy(tail));
+            if !lobby_command(strings, &line, true) {
+                return false;
+            }
+            if line.trim_start().contains(char::is_whitespace) {
+                chat.overflow = Some(LineKind::Command);
+            } else {
+                chat.held_word.push_str(chunk.trim_start());
+            }
+            true
+        }
+        EditInput::Sent(text) => {
+            text.insert_str(0, &chat.held_word);
+            chat.held_word.clear();
+            if chat.overflow == Some(LineKind::Command) || lobby_command(strings, text, false) {
+                chat.begin_line(ChatTarget::None);
+                lobby_notice(ctx);
+                return true;
+            }
+            false
+        }
+        EditInput::Unchanged if chat.overflow != Some(LineKind::Command) => {
+            if let EditKey::Unit(unit) = key
+                && (matches!(unit, 9..=13) || (chat.target == ChatTarget::Watcher && unit >= 0x20))
+            {
+                // Pasted tabs and newlines still separate the word even
+                // though the editor drops them. A watcher can lose the
+                // slash to clipping but fit a thin letter from the body.
+                let mut candidate = chat.held_word.clone();
+                candidate.push_str(&String::from_utf16_lossy(
+                    list.edit_typed().unwrap_or_default(),
+                ));
+                candidate
+                    .push(char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER));
+                if !candidate.trim().is_empty() && lobby_command(strings, &candidate, true) {
+                    chat.overflow = Some(LineKind::Command);
+                }
+            }
+            false
+        }
+        EditInput::Deleted if list.edit_typed() == Some(&[]) => {
+            chat.held_word.clear();
+            // A watcher has no hidden continuations after clearing the
+            // visible line. A player can still have a private prefix.
+            if chat.target == ChatTarget::Watcher {
+                chat.overflow = None;
+            }
+            false
+        }
+        EditInput::Ended => {
+            chat.held_word.clear();
+            if chat.overflow == Some(LineKind::Command) && key == EditKey::Enter {
+                chat.begin_line(ChatTarget::None);
+                lobby_notice(ctx);
+                return true;
+            }
+            chat.overflow = None;
+            false
+        }
+        _ => false,
     }
 }
 
@@ -1474,6 +1655,9 @@ pub fn receive_packet(
 fn local_house(sim_runtime: &SimHost) -> Option<InternedId> {
     sim_runtime.runtime()?.simulation.session().current_house()
 }
+
+#[cfg(all(test, tests_app_input_a_c))]
+mod online_tests;
 
 #[cfg(all(test, tests_app_input_a_c))]
 mod tests {
@@ -1962,7 +2146,7 @@ mod tests {
         assert_eq!(touch_chat_target(false, false, false), Some(ChatTarget::Listeners));
     }
 
-    fn test_message_ctx<'a>(
+    pub(super) fn test_message_ctx<'a>(
         messages: &'a mut MatchMessagesState,
         bit_font: &'a crate::render::bit_font::BitFont,
         sim_runtime: &'a SimHost,
