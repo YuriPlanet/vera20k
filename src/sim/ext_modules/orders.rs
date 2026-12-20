@@ -10,7 +10,7 @@
 //! commands its house's player would send, executed by the same receiver
 //! (`apply_command_with_overlays`) that executes received player commands,
 //! so it passes the same checks against the state at that moment. A module
-//! order is its house's own sender (`CommandSender::HouseOrder`): under
+//! order is its house's own sender (`CommandSender::ModuleOrder`): under
 //! custom control grants (shared houses) its house-wide commands need no
 //! granted source, and its `QueueProduction` asks the prerequisites the
 //! house's player would be asked (`production::buildable_by_player`), which
@@ -30,6 +30,10 @@
 //!   Harvest, the cell as destination);
 //! - `Enter` is the entry click on the object: MEGAMISSION Enter, or Eaten
 //!   at a `Grinding=` building, the object as destination;
+//! - `UndeployBuilding` is the player's undeploy order; a Construction
+//!   Yard's pack-up admits it as the house's player's while a module claims
+//!   the house's `Production` (`CommandSender::ModuleOrder`,
+//!   `world_commands::admission::command_delegates_yard_redeploy`);
 //! - `SuspendProduction` is SUSPEND for the production category of the
 //!   type (`production::category_for_object`);
 //! - `TakeProduct` is the mobile PLACE (`Command::PlaceProducedMobile`,
@@ -883,7 +887,9 @@ impl SimExtOrders for Simulation {
             let serial = self.ext_modules_mut().command_serial(frame, key);
             let issuer = match sender {
                 CommandSender::Player(_) => command_issuer::PLAYER,
-                CommandSender::HouseOrder => command_issuer::SIM_MODULE,
+                CommandSender::HouseOrder | CommandSender::ModuleOrder => {
+                    command_issuer::SIM_MODULE
+                }
             };
             for &actor in &request.actors {
                 let event = ModuleEvent {

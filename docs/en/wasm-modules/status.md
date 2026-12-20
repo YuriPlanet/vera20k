@@ -483,6 +483,12 @@ seat budgets are separate work).
     infantry, `Mission_Hunt`'s computer undeploy, the computer capture arm
     (engineer capture, spy infiltration, garrisoning).
   - `SuperWeapons`: `AI_TryFireSW` (`superweapon::ai_fire::try_fire`).
+- With `Production` claimed (0.6.8), a module may use `UndeployBuilding`
+  to pack up a computer-controlled Construction Yard on the map. The usual
+  multiplayer, MCV redeployment and mind-control checks apply. VERA AI's
+  own orders keep the normal computer restrictions. The scenario
+  `a_bot_packs_up_its_construction_yard_as_a_player` covers both settings
+  of the redeployment option.
 - Residuals (also in `claims.rs`): the strategy tick's enemy search, anger and timer
   draw keep running; a building already in the yard when `Production` is claimed is
   still placed; the production mode still steps at exits; `Abilities` has no

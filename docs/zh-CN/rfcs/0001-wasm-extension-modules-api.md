@@ -1615,7 +1615,7 @@ Ares 和 Phobos 的键尚未分类。
 | 29 | `PlanConnect` | 该所属方已计划的路点所在的格子或对象 | — | 单位 |
 | 30 | `PlanCommit` | — | — | 无 |
 
-`Scatter` 让单位向旁边让开一小段，和散开键一样。`TogglePrimaryFactory` 切换工厂的主工厂标记，和点击一座非主工厂一样。`Enter` 登上运输载具，或进入碉堡、维修厂、矿石精炼厂、回收厂（Grinder），和点击目标一样。
+`UndeployBuilding` 把建筑收回成它的 `UndeploysInto=` 单位，和玩家点击收起一样。建造厂只为其所属方的玩家收起，且只在多人对局、开启基地车重新部署时；模块认领了该所属方的 `Production` 时（机器人在自己座位上就是如此），`order` 算作该玩家的指令（0.6.8）。`Scatter` 让单位向旁边让开一小段，和散开键一样。`TogglePrimaryFactory` 切换工厂的主工厂标记，和点击一座非主工厂一样。`Enter` 登上运输载具，或进入碉堡、维修厂、矿石精炼厂、回收厂（Grinder），和点击目标一样。
 
 `PlanWaypoint`、`PlanConnect` 和 `PlanCommit` 是玩家的计划模式，只用于 `order`（[RFC 第 6g 节](0001-wasm-extension-modules.md#6g-所属方指令)）。`PlanWaypoint` 在每个单位的路径上加一个路点，和在计划模式中用 `value` 里的命令点击一样：单位在那里执行这条命令，然后走向下一个路点。`PlanConnect` 是点击一个已计划的路点：在单位自己的路径上就在那里闭合成循环，没有路径的单位则从这个路点起加入那条路径。`PlanCommit` 退出计划模式：所属方的路径开始执行。
 
