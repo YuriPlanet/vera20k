@@ -932,8 +932,8 @@ each other while people watch.
   `Prop::Money` (`available_money()` including stored ore) with player rules.
   Earlier saves and replays keep the flag off and the computer's economy; a match without
   bots plays and hashes as before, and a bot's house adds `house-bot-player-economy-v1`.
-- A bot holding `Forces` retains own and allied targets (RFC 0.6.9), including
-  targets that change sides. This applies to both active and resting units.
+- A bot holding `Forces` retains own and allied targets (RFC 0.6.9).
+  This applies to both active and resting units.
   Releasing `Forces` restores the usual computer rules. Map and mod claims
   keep their existing behavior. The scenario
   `a_bot_seat_attacks_its_own_and_its_allys_units` covers both kinds of target.
