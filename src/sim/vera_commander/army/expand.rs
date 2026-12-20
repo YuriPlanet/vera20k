@@ -9,10 +9,8 @@
 //!    land (`!land_reach`), the house has no Naval Yard yet, and no standing
 //!    Construction Yard can place a Naval Yard within `AINavalYardAdjacency=`,
 //!    build a second MCV and drive it to the nearest deployable coastal cell so
-//!    it can build a Naval Yard and amphibious transports. It never packs up a
-//!    Construction Yard for this: the game lets only a human's yard pack up
-//!    (`HouseClass::IsControlledByHuman @ 0x0050B730`), and a VERA AI seat is a
-//!    computer house.
+//!    it can build a Naval Yard and amphibious transports. A computer house
+//!    cannot order its own Construction Yard to pack up.
 //! 2. **Remote ore expansion**: on land maps when home ore runs low and the
 //!    economy and army are healthy (`frame >= 15000`, `money >= 3500`,
 //!    `own_army >= 8000`, `yards < 2`, non-Slave-Miner faction), build a second

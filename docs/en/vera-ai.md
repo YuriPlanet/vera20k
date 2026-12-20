@@ -245,19 +245,17 @@ In a LAN game, turns between command frames run at the next one.
   Yuri Slave Miners without double-queuing, skips wall spam, and sends up to
   two engineers in parallel for nearby tech buildings); where no land path leads
   to the enemy, a naval yard, then a radar and a battle lab without waiting for
-  money to spare. With `ExpandBases=yes`, it expands and relocates with MCVs:
-  on water/island starts where no standing Construction Yard can reach water
-  for a Naval Yard, it builds a second MCV and steers it to the nearest
-  deployable shoreline and re-opens naval production (it never packs up a
-  Construction Yard: the game lets only a human's yard pack up); on land maps
-  when home ore runs low and its army and credits are healthy, it builds a
-  second MCV, deploys beside a safe remote ore field, and places subsequent
-  Refineries near the ore-rich yard. With `ShoreCheck=yes` (on only in
-  `vera_ai_adaptive.ini`), it builds the MCV for the shore only when no way by
-  land to the enemy can be opened: not while the army can break through a
-  wall or an engineer can reach a hut that repairs a broken bridge; and it
-  goes only to water that comes within 14 cells of the enemy's base. VERA AI
-  first builds
+  money to spare. With `ExpandBases=yes`, a base cut off by water can build
+  a second MCV if its Construction Yard cannot reach a site for a Naval Yard.
+  It drives the MCV to a suitable shore and reopens naval production. A
+  computer house cannot order its own Construction Yard to pack up.
+  With `ShoreCheck=yes`, VERA AI first checks whether it can reach the enemy
+  by breaking through a wall or repairing a bridge. It orders the coastal MCV
+  only if land access remains blocked and the water reaches within 14 cells
+  of the enemy base. Older benchmark files can still use `ShorePackCheck=`
+  when `ShoreCheck=` is absent. On land, a base with low ore, enough money
+  and a strong army sends a second MCV to a safe, rich ore field and places
+  its next refineries near the new yard. VERA AI first builds
   the building its MCV's `Prerequisite=` lacks, such as the service depot the
   retail MCVs need and the original AI's base plan leaves out
   (`McvPrerequisites=`). VERA AI (`RebuildBarracks=yes` in
@@ -756,6 +754,10 @@ Online rooms and the launcher keep the existing codes. The room sends
 respectively. Both choices use native Hard difficulty. The synchronized
 world hash distinguishes the profiles at launch. All players need a compatible
 build.
+
+Older diagnostic recordings of island games can report a full-state hash
+mismatch where the commander recorded a rejected order to pack up its yard.
+Use the recording's original build to verify those hashes.
 
 ## Head-to-head matches
 

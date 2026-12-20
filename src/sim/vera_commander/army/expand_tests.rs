@@ -239,18 +239,13 @@ fn wants_shore_mcv(
     )
 }
 
-/// A VERA AI seat is a computer house, and the game lets only a human's
-/// construction yard pack up (`HouseClass::IsControlledByHuman @
-/// 0x0050B730`): cut off by water, with or without `ShoreCheck=`, VERA AI
-/// does not order its yard to pack up but wants an MCV for the shore, and
-/// an order to pack up, given as its commander gives orders, leaves the
-/// yard standing. The same order packs the yard up once a human plays the
-/// house.
+/// The commander requests another MCV when cut off by water. The same
+/// pack-up order fails for the computer house and works under human control.
 #[test]
 fn a_computer_houses_yard_never_packs_up_for_the_shore() {
     use crate::sim::scenario_session::ScenarioGameMode;
     let mut rules = rules();
-    // A yard with a Buildup sells, so packs up (`Sell_Back @ 0x00447110`).
+    // The yard needs a buildup animation to pack up.
     rules.set_buildup_control_for_test("NACNST", [0, 17, 3]);
     let (mut sim, owner, yard, enemy) = arena(&rules, Split::Channel);
     let mode = ScenarioGameMode::Skirmish;
@@ -324,6 +319,32 @@ fn a_computer_houses_yard_never_packs_up_for_the_shore() {
         human.entities().get(yard).is_none(),
         "a human's yard packs up on the same order"
     );
+}
+
+/// Older saves may still record the last rejected pack-up attempt.
+#[test]
+fn a_saved_yard_order_does_not_prevent_coastal_expansion() {
+    let rules = rules();
+    let (mut sim, owner, yard, enemy) = arena(&rules, Split::Channel);
+    let mut state = cut_off_state(&sim, enemy);
+    state.army.orders.insert(
+        yard,
+        crate::sim::commander_state::LastOrder {
+            kind: 9,
+            target: yard,
+            frame: 5999,
+        },
+    );
+    let json = serde_json::to_string(&state).unwrap();
+    let mut loaded: CommanderState = serde_json::from_str(&json).unwrap();
+    assert_eq!(loaded, state);
+    let issued = orders(&mut sim, &rules, owner, true, &mut loaded, 6000);
+    assert!(
+        !issued
+            .iter()
+            .any(|cmd| matches!(cmd, Command::UndeployBuilding { .. }))
+    );
+    assert!(wants_shore_mcv(&sim, &rules, owner, true, &loaded));
 }
 
 /// Only walls part the land: the army can break through, so no MCV goes for

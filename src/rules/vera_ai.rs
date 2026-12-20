@@ -746,7 +746,11 @@ impl BrainTuning {
             refineries_per_field: section
                 .read_bool("RefineriesPerField", default.refineries_per_field),
             refinery_needs_ore: section.read_bool("RefineryNeedsOre", default.refinery_needs_ore),
-            shore_check: section.read_bool("ShoreCheck", default.shore_check),
+            // Older benchmark profiles supply the entire tuning file.
+            shore_check: section.read_bool(
+                "ShoreCheck",
+                section.read_bool("ShorePackCheck", default.shore_check),
+            ),
             tech_siting: section.read_bool("TechSiting", default.tech_siting),
             tech_walls: section.read_bool("TechWalls", default.tech_walls),
             harvester_route: section.read_bool("HarvesterRoute", default.harvester_route),
@@ -1262,8 +1266,7 @@ mod tests {
         );
     }
 
-    /// The shore check is VERA AI's: the historical commanders keep going
-    /// for the shore as before, so their replays and saves stay as they were.
+    /// The adaptive profile checks land access before building a coastal MCV.
     #[test]
     fn shore_check_is_on_for_vera_ai_only() {
         assert!(!BrainTuning::default().shore_check);
@@ -1273,6 +1276,18 @@ mod tests {
                 .brain_tuning()
                 .shore_check
         );
+    }
+
+    #[test]
+    fn shore_check_takes_precedence_over_the_older_benchmark_key() {
+        let read = |text: &str| {
+            VeraAiRules::adaptive_settings(Some(text))
+                .brain_tuning()
+                .shore_check
+        };
+        assert!(read("[VeraAIBrain]\nShorePackCheck=yes\n"));
+        assert!(!read("[VeraAIBrain]\nShorePackCheck=yes\nShoreCheck=no\n"));
+        assert!(read("[VeraAIBrain]\nShoreCheck=yes\nShorePackCheck=no\n"));
     }
 
     /// Air routes are VERA AI's: the historical commanders keep striking

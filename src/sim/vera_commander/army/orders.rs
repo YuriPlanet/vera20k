@@ -355,16 +355,18 @@ impl<'a> Orders<'a> {
 
     /// MCV `unit` deploys into a Construction Yard (throttled per cell so an
     /// active deploy animation is not spammed every think).
-    fn deployment(&mut self, state: &mut ArmyState, entity_id: u64, kind: u8, target: u64) -> bool {
+    fn deployment(&mut self, state: &mut ArmyState, entity_id: u64, target: u64) -> bool {
         if state.orders.get(&entity_id).is_some_and(|last| {
-            last.kind == kind && last.target == target && self.frame.saturating_sub(last.frame) < 90
+            last.kind == DEPLOY_MCV
+                && last.target == target
+                && self.frame.saturating_sub(last.frame) < 90
         }) {
             return false;
         }
         state.orders.insert(
             entity_id,
             LastOrder {
-                kind,
+                kind: DEPLOY_MCV,
                 target,
                 frame: self.frame,
             },
@@ -395,7 +397,7 @@ impl<'a> Orders<'a> {
     }
 
     pub(crate) fn deploy_mcv(&mut self, state: &mut ArmyState, unit: &Own) {
-        self.deployment(state, unit.id, DEPLOY_MCV, cell_key(unit.cell));
+        self.deployment(state, unit.id, cell_key(unit.cell));
     }
 
     pub(crate) fn capture(&mut self, state: &mut ArmyState, unit: &Own, target: u64) {
@@ -420,7 +422,7 @@ impl<'a> Orders<'a> {
 
     pub(crate) fn toggle_simple_deploy(&mut self, state: &mut ArmyState, unit: &Own) -> bool {
         self.hold(unit.id);
-        self.deployment(state, unit.id, DEPLOY_MCV, unit.id)
+        self.deployment(state, unit.id, unit.id)
     }
 
     pub(crate) fn launch_super_weapon(&mut self, sw_type_id: InternedId, cell: Cell) {
