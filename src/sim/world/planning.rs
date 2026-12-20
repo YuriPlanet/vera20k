@@ -1643,6 +1643,26 @@ pub fn planning_draw_graph(
     })
 }
 
+/// Most actors get a token at spawn, even if they never have a plan.
+/// Only Deliberate can draw from that token alone. Check token membership
+/// later, once we know which actors actually need a full row.
+fn planning_draw_candidates(entities: &EntityStore, planning: &PlanningState) -> Vec<u64> {
+    let mut ids: Vec<_> = entities
+        .selected_or_on_mission_ids(crate::sim::mission::MissionType::Deliberate)
+        .collect();
+    if !planning.paths.is_empty() {
+        ids.extend(
+            planning
+                .paths
+                .iter()
+                .filter_map(|(&actor, path)| (!path.nodes.is_empty()).then_some(actor)),
+        );
+        ids.sort_unstable();
+        ids.dedup();
+    }
+    ids
+}
+
 fn build_planning_draw_graph(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -1815,18 +1835,8 @@ fn build_planning_draw_graph(
         });
     }
     let mut actors = Vec::new();
-    // Every emitted actor has either a planning path, a planning token (for
-    // the Deliberate branch), or is selected; collect those candidates in
-    // ascending stable-ID order instead of walking the whole entity store.
-    let mut candidate_ids =
-        Vec::with_capacity(planning.paths.len() + planning.token_positions.len());
-    candidate_ids.extend(planning.paths.keys().copied());
-    candidate_ids.extend(planning.token_positions.keys().copied());
-    candidate_ids.extend(entities.selected_ids());
-    candidate_ids.sort_unstable();
-    candidate_ids.dedup();
     use crate::sim::mission::MissionType;
-    for actor_id in candidate_ids {
+    for actor_id in planning_draw_candidates(entities, planning) {
         let Some((entity, hot)) = entities.get_with_hot(actor_id) else {
             continue;
         };

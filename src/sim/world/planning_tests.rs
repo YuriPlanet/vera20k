@@ -1004,9 +1004,12 @@ fn planning_restore_retains_stale_encounter_entries_after_member_detach() {
     assert_eq!(sim.planning.paths[&3].nodes, sim.planning.paths[&2].nodes);
 }
 
-#[test]
-fn two_planned_move_legs_progress_through_spawn_and_master_frame_lifecycle() {
-    use crate::sim::command::CommandEnvelope;
+fn planning_spawn_fixture() -> (
+    Simulation,
+    RuleSet,
+    crate::rules::overlay_types::OverlayTypeRegistry,
+    InternedId,
+) {
     let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
         "[VehicleTypes]\n0=PLANNER\n[PLANNER]\nStrength=100\nSpeed=8\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
     );
@@ -1016,6 +1019,58 @@ fn two_planned_move_legs_progress_through_spawn_and_master_frame_lifecycle() {
             owner, 0, None, true, 0, 10,
         ));
     sim.session.set_current_house_for_test(Some(owner));
+    (sim, rules, registry, owner)
+}
+
+#[test]
+fn idle_spawn_tokens_do_not_expand_the_draw_candidates() {
+    use crate::sim::mission::{MissionId, MissionType};
+    let (mut sim, rules, registry, owner) = planning_spawn_fixture();
+    let mut ids = Vec::new();
+    for y in 13..21 {
+        for x in 13..21 {
+            ids.push(
+                sim.spawn_object_with_overlay_registry(
+                    "PLANNER",
+                    "Americans",
+                    x,
+                    y,
+                    0,
+                    &rules,
+                    &registry,
+                )
+                .unwrap(),
+            );
+        }
+    }
+    assert!(
+        ids.iter()
+            .all(|id| sim.planning.token_positions.contains_key(id))
+    );
+    let candidates =
+        |sim: &Simulation| super::planning_draw_candidates(&sim.substrate.entities, &sim.planning);
+    assert!(candidates(&sim).is_empty());
+    sim.substrate.entities.set_selected_for_test(ids[31], true);
+    assert_eq!(candidates(&sim), [ids[31]]);
+
+    let waiting = MissionId::from_known(MissionType::Deliberate);
+    let queued = sim.substrate.entities.mission_mut_for_test(ids[3]).unwrap();
+    queued.set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+    queued.write_queue_and_clear_b8(waiting);
+    sim.substrate
+        .entities
+        .mission_mut_for_test(ids[60])
+        .unwrap()
+        .set_current_for_test(waiting, 0);
+    append(&mut sim, &rules, owner, ids[31], (22, 16));
+    append(&mut sim, &rules, owner, ids[9], (22, 16));
+    assert_eq!(candidates(&sim), [ids[3], ids[9], ids[31], ids[60]]);
+}
+
+#[test]
+fn two_planned_move_legs_progress_through_spawn_and_master_frame_lifecycle() {
+    use crate::sim::command::CommandEnvelope;
+    let (mut sim, rules, registry, owner) = planning_spawn_fixture();
     let actor = sim
         .spawn_object_with_overlay_registry("PLANNER", "Americans", 15, 15, 0, &rules, &registry)
         .unwrap();
