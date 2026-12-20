@@ -590,9 +590,8 @@ impl MatchSession {
     }
 
     /// The most people a VERA room takes, the join limit its host gives the
-    /// online lobby: its Max players, and when no one else may watch, no
-    /// more than the people in it and the seats a newcomer can take, an
-    /// AI's among them ([`Self::free_network_seat_for_newcomer`]).
+    /// online lobby. Count only the places a newcomer can take, including
+    /// a replaceable AI ([`Self::free_network_seat_for_newcomer`]).
     pub fn network_people_capacity(&self) -> Option<i32> {
         let Some(NetworkPhase::Setup {
             launch,
@@ -615,9 +614,20 @@ impl MatchSession {
             );
         }
         if self.network_spectators_welcome() {
-            // Spectators fill the rows the players and AI leave.
+            // Spectators can fill spare rows beyond the map, but not
+            // player seats closed by the host. Count each extra row
+            // once even when a player can also share a base there.
+            let first_extra = self.network_player_row_limit();
+            let players = self
+                .network_open_player_rows()
+                .take_while(|&row| row < first_extra)
+                .count();
+            let spectators = (first_extra..NETWORK_PLAYER_SLOT_COUNT as u8)
+                .filter(|&row| self.unoccupied_extra_row(row))
+                .count();
+            let places = launch.humans.len() + players + spectators + launch.opponents.len();
             let rows = NETWORK_PLAYER_SLOT_COUNT.saturating_sub(launch.opponents.len());
-            return Some(limit.min(rows as i32));
+            return Some(limit.min(rows.min(places) as i32));
         }
         // A newcomer can replace an AI in any row, even past the map's
         // numbered seats when people are sharing a start.

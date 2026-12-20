@@ -799,6 +799,45 @@ fn a_spectator_gap_respects_waiting_rows_player_closures_and_a_final_ai() {
 }
 
 #[test]
+fn a_closed_player_seat_is_not_advertised_as_a_spectator_vacancy() {
+    use super::{NetworkReturnContext, NetworkRowKind};
+    use crate::skirmish_launch::AiDifficulty;
+    for teams in [None, Some(2)] {
+        let mut room = two_player_room(NetworkReturnContext::Wol, teams);
+        let mode = room.network_setup().unwrap().mode.clone();
+        room.select_network_map(mode, "WIDE.MAP".into(), 29)
+            .unwrap();
+        for row in 2..29 {
+            room.choose_network_row_kind(row, NetworkRowKind::Closed)
+                .unwrap();
+        }
+        assert_eq!(room.network_people_limit(), Some(4));
+        assert_eq!(room.network_people_capacity(), Some(3));
+        assert_eq!(room.network_join_row(true), Some((29, true)));
+        let mut watcher = room.network_setup().unwrap().humans[1].clone();
+        watcher.name = "Watcher".into();
+        watcher.raw_slot_index = Some(29);
+        watcher.set_observer(true);
+        room.add_network_participant(watcher).unwrap();
+        assert_eq!(room.network_people_capacity(), Some(3));
+        assert_eq!(room.network_join_row(false), None);
+        assert_eq!(room.network_newcomer_ai_seat(), None);
+
+        // A computer is replaceable and an opened player seat is usable.
+        room.choose_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+            .unwrap();
+        assert_eq!(room.network_people_capacity(), Some(4));
+        assert_eq!(room.network_newcomer_ai_seat(), Some(2));
+        room.choose_network_row_kind(3, NetworkRowKind::Open)
+            .unwrap();
+        assert_eq!(room.network_people_capacity(), Some(4));
+        room.set_network_people_limit(30).unwrap();
+        assert_eq!(room.network_people_capacity(), Some(5));
+        assert_eq!(room.network_join_row(false), Some((3, false)));
+    }
+}
+
+#[test]
 fn leaving_a_former_extra_row_releases_a_player_seat_on_the_larger_map() {
     use super::{NetworkReturnContext, NetworkRowKind, NetworkVacancy};
     use crate::skirmish_launch::{LaunchStartPosition, LaunchTeam};
