@@ -477,6 +477,54 @@ fn unequal_ammo_retarget_cancels_and_empties_entire_sortie() {
 }
 
 #[test]
+fn only_the_current_designator_hands_off_a_building_marker_on_stop() {
+    let rules = RuleSet::empty_for_test();
+    assert!(!rules.phobos());
+    let mut sim = Simulation::new();
+    let target = 4;
+    let mut building = GameEntity::test_default(target, "GAPOWR", "Americans", 15, 12);
+    building.set_category_for_test(EntityCategory::Structure);
+    sim.entities_mut_for_test().insert(building);
+    for (id, house) in [(1, "Russians"), (2, "Arabs"), (3, "Africans")] {
+        let mut unit = GameEntity::test_default(id, "BORIS", house, 12, 12);
+        unit.set_category_for_test(EntityCategory::Infantry);
+        unit.seldom.airstrike.attach_link(id);
+        let mut strike = AirstrikeManager::new(Default::default());
+        strike.aim_at(target);
+        unit.seldom.airstrike.install_manager(strike);
+        sim.entities_mut_for_test().insert(unit);
+    }
+    // The most recent designation need not be the last manager created.
+    for id in [3, 1, 2] {
+        Simulation::airstrike_mark_target(&sim.session, &mut sim.substrate, id, target, rules);
+    }
+    assert_eq!(airstrike_target_owner(sim.entities(), target), Some(2));
+    for stops in [
+        [(1, Some(2)), (2, Some(3)), (3, None)],
+        // With two replacements, the last manager created takes over.
+        [(2, Some(3)), (3, Some(1)), (1, None)],
+    ] {
+        let mut sim = sim.clone();
+        for (id, expected) in stops {
+            airstrike_clear_target(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                id,
+                rules,
+            );
+            assert_eq!(sim.substrate.airstrike_manager(id).unwrap().target(), None);
+            assert_eq!(airstrike_target_owner(sim.entities(), target), expected);
+            assert_eq!(sim.airstrike_tint_active(target), expected.is_some());
+        }
+    }
+}
+
+#[test]
 #[ignore = "slow; run when changing what it covers"]
 fn marker_restoration_uses_last_other_manager_even_after_its_sortie_finished() {
     let Some(mut f) = Fixture::new() else { return };
