@@ -603,6 +603,8 @@ impl Simulation {
                     ge,
                     hot,
                     map_ent.health,
+                    init.is_none() && map_ent.category == EntityCategory::Infantry,
+                    resolved_terrain,
                     rules,
                     overlay_registry,
                 );
