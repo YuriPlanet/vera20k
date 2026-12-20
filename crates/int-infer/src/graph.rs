@@ -631,9 +631,17 @@ fn requant_item(
     })
 }
 
+/// `LayerNorm`'s largest square root input, `d · 255² / d + 1`, the same
+/// for every length `d`.
+pub(crate) const LN_ISQRT_IN: u64 = 255 * 255 + 1;
+/// [`isqrt_trace`] of [`LN_ISQRT_IN`], which a test recomputes: loading a
+/// package must not run the loop once per `LayerNorm`.
+pub(crate) const LN_ISQRT_TRACE: (u64, u64) = (65_026, 255);
+
 /// The largest intermediate of [`isqrt`]'s 16-bit restoring loop over every
 /// input `0..=v_max`, and the largest root.
-fn isqrt_trace(v_max: u32) -> (u64, u64) {
+#[cfg(test)]
+pub(crate) fn isqrt_trace(v_max: u32) -> (u64, u64) {
     let (mut top, mut root_max) = (0u64, 0u64);
     for v in 0..=v_max {
         let (mut rem, mut res, mut one) = (u64::from(v), 0u64, 1u64 << 14);
@@ -737,7 +745,8 @@ fn prove(op: &Op, values: &[Value]) -> Result<Vec<ProofItem>, String> {
             let d = d as u64;
             let sum_sq = d * 255 * 255;
             let v_max = sum_sq / d + 1;
-            let (top, sigma) = isqrt_trace(v_max as u32);
+            debug_assert_eq!(v_max, LN_ISQRT_IN);
+            let (top, sigma) = LN_ISQRT_TRACE;
             let cg = 255 * gamma;
             let mut items = vec![
                 item(key::LN_SUM_MAX, d * 128, i32_max),

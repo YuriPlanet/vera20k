@@ -820,3 +820,9 @@ fn sizes_past_a_32_bit_usize_are_refused_on_every_target() {
     );
     assert!(err.contains("response row of 4294967296 bytes"), "{err}");
 }
+
+#[test]
+fn the_layer_norm_square_root_trace_is_the_constant() {
+    use crate::graph::{LN_ISQRT_IN, LN_ISQRT_TRACE, isqrt_trace};
+    assert_eq!(isqrt_trace(LN_ISQRT_IN as u32), LN_ISQRT_TRACE);
+}
