@@ -30,12 +30,17 @@ impl Changes {
                 watching.push(old.name.clone());
             }
         }
-        let computers: Vec<_> = before
-            .opponents
-            .iter()
-            .map(|ai| ai.raw_slot_index)
-            .filter(|&row| !after.opponents.iter().any(|ai| ai.raw_slot_index == row))
-            .collect();
+        let computers = if before.mode.class.uses_cooperative_setup() {
+            // Mission opponents are part of the co-op launch only.
+            Vec::new()
+        } else {
+            before
+                .opponents
+                .iter()
+                .map(|ai| ai.raw_slot_index)
+                .filter(|&row| !after.opponents.iter().any(|ai| ai.raw_slot_index == row))
+                .collect()
+        };
         if removed.is_empty() && watching.is_empty() && computers.is_empty() {
             return None;
         }
