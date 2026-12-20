@@ -150,17 +150,20 @@ impl MatchSession {
         )
     }
 
-    /// The participant the host's join queue seats next: its first
-    /// spectator, while a seat is free. The host's game seats it as the
-    /// host's Seat does (`service::move_player`).
+    /// The first queued spectator eligible for the host's Seat action.
     pub fn network_queue_next(&self) -> Option<usize> {
-        if !self.host || self.network_no_open_player_row() {
+        let launch = self.network_setup()?;
+        if !self.host || launch.options.queue.is_empty() {
             return None;
         }
-        let launch = self.network_setup()?;
+        let eligible = self.network_playable_spectator_rows();
         launch.options.queue.iter().find_map(|name| {
             launch.humans.iter().position(|human| {
-                human.name == *name && human.is_observer() && human.raw_slot_index.is_some()
+                human.name == *name
+                    && human.is_observer()
+                    && human
+                        .raw_slot_index
+                        .is_some_and(|row| eligible.contains(&row))
             })
         })
     }
@@ -894,28 +897,83 @@ impl MatchSession {
         })
     }
 
-    /// Both the advertised limit and the allocator use this order. A player
-    /// can remain past the map's rows after a co-controller leaves. Their
-    /// start then consumes the opening in the earlier rows.
+    fn open_map_rows(&self, first: u8) -> impl Iterator<Item = u8> + '_ {
+        (0..first).filter(|&row| self.network_vacancy(row) == Some(NetworkVacancy::Open))
+    }
+
+    fn dedicated_host_row(&self, first: u8) -> bool {
+        self.network_setup_capacity()
+            .is_some_and(|capacity| capacity < i32::from(first))
+    }
+
+    /// Keep the sign. An extra controller can still be using a start
+    /// after its partner changes starts. Freeing one more player row
+    /// can then leave no spare start at all.
+    fn spare_starts(&self, first: u8) -> i32 {
+        let rows = NETWORK_PLAYER_SLOT_COUNT as u8;
+        if self.campaign_room().is_some() || !self.network_several_observers() {
+            return self.open_map_rows(first).count() as i32;
+        }
+        if self.network_shares_bases() {
+            return i32::from(rows);
+        }
+        let used = (first..rows)
+            .filter(|&row| !self.unoccupied_extra_row(row) && !self.network_row_for_observer(row))
+            .count();
+        // The host keeps the same row numbering after switching from
+        // watching to playing. If row zero opens or hosts another player,
+        // it still cannot add a start to the map.
+        let extra = self.dedicated_host_row(first)
+            && matches!(self.network_vacancy(0), Some(NetworkVacancy::Open) | None)
+            && !self.network_row_for_observer(0);
+        (self.open_map_rows(first).count() + self.shared_start_rows()) as i32
+            - used as i32
+            - i32::from(extra)
+    }
+
+    /// The current spectators who can play, by row. With a spare start
+    /// any watcher can play, even when all rows are occupied. Otherwise
+    /// only a watcher already on a playable seat can join in place.
+    /// A dedicated host observer row supplies no start.
+    pub fn network_playable_spectator_rows(&self) -> std::ops::Range<u8> {
+        let first = self.network_player_row_limit();
+        let starts = self.spare_starts(first);
+        if starts > 0 {
+            return 0..NETWORK_PLAYER_SLOT_COUNT as u8;
+        }
+        let Some(launch) = self.network_setup() else {
+            return 0..0;
+        };
+        if !self.network_several_observers()
+            || self.campaign_room().is_some()
+            || !launch.mode.class.policy().observers_allowed
+        {
+            return 0..0;
+        }
+        let seats = u8::from(self.dedicated_host_row(first))..first;
+        // Several spectators can occupy player rows. One extra army
+        // may use one of those starts without consuming them all.
+        let watching = launch
+            .humans
+            .iter()
+            .filter(|human| {
+                human.is_observer() && human.raw_slot_index.is_some_and(|row| seats.contains(&row))
+            })
+            .count();
+        if starts + watching as i32 > 0 {
+            seats
+        } else {
+            0..0
+        }
+    }
+
+    /// Both the advertised limit and the allocator use this order.
     fn network_open_player_rows(&self) -> impl Iterator<Item = u8> + '_ {
         let rows = NETWORK_PLAYER_SLOT_COUNT as u8;
         let first = self.network_player_row_limit();
-        let open =
-            (0..first).filter(|&row| self.network_vacancy(row) == Some(NetworkVacancy::Open));
-        let available = if self.campaign_room().is_some() || !self.network_several_observers() {
-            open.clone().count()
-        } else if self.network_shares_bases() {
-            usize::from(rows)
-        } else {
-            let used = (first..rows)
-                .filter(|&row| {
-                    !self.unoccupied_extra_row(row) && !self.network_row_for_observer(row)
-                })
-                .count();
-            (open.clone().count() + self.shared_start_rows()).saturating_sub(used)
-        };
-        open.chain((first..rows).filter(move |&row| self.unoccupied_extra_row(row)))
-            .take(available)
+        self.open_map_rows(first)
+            .chain((first..rows).filter(move |&row| self.unoccupied_extra_row(row)))
+            .take(self.spare_starts(first).max(0) as usize)
     }
 
     /// A joining node's row and role: [`Self::network_free_row`] for what it

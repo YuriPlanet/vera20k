@@ -469,12 +469,16 @@ pub fn view(
     let starting = super::start_phase(ctx.protocol).in_progress();
     let placed = local.raw_slot_index.is_some();
     let seated = placed && !local.is_observer();
-    let seat_free = !session.network_no_open_player_row();
+    let eligible = session.network_playable_spectator_rows();
+    let local_seat = seated
+        || local
+            .raw_slot_index
+            .is_some_and(|row| eligible.contains(&row));
     let watch_free = session.network_free_row(true).is_some();
     let queued = session
         .network_queue_place(launch.local_player_index)
         .is_some();
-    let queue = !seated && !seat_free && session.network_queue_open();
+    let queue = !local_seat && session.network_queue_open();
     let ai_seat = (host && ai_allowed)
         .then(|| session.network_ai_seat())
         .flatten();
@@ -518,7 +522,7 @@ pub fn view(
                     if queue {
                         (crate::i18n::tr("VERA:JoinQueue"), !queued)
                     } else {
-                        (crate::i18n::tr("VERA:Join"), seated || seat_free)
+                        (crate::i18n::tr("VERA:Join"), local_seat)
                     }
                 };
                 let (caption, button) = match group {
@@ -754,7 +758,7 @@ pub fn view(
             if host && human.is_some() && !is_local {
                 // VERA's host seats a spectator, or moves a player to the
                 // spectators, as their own Side list would.
-                if observer && seat_free {
+                if observer && eligible.contains(&row) {
                     players.push(item(GIVE_SEAT, crate::i18n::tr("VERA:GiveSeat")));
                 }
                 if !observer && watch_free {
@@ -885,7 +889,7 @@ pub fn view(
         }
         // A spectator in a room with teams plays by joining a team.
         let sides = if switching && observer {
-            !grouped && !session.network_no_open_player_row()
+            !grouped && local_seat
         } else {
             !observer
         };
