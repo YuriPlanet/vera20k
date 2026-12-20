@@ -1,5 +1,5 @@
 //! Full states0/3 calls, unlike the older selected-range-branch corpus.
-use super::tests::{assert_reengagement, reengagement_fixture_with_art};
+use super::tests::{check_aircraft_dispatch, reengagement_fixture_with_art};
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::{build_attacker_snapshot, fire_coord};
@@ -157,13 +157,7 @@ fn aircraft_approach_matches_original_dispatch_and_restored_continuation() {
     assert_eq!(rows.len(), 49);
     for row in rows {
         let (mut sim, rules) = fixture(&row["input"]);
-        let saved = GameSnapshot::save(&sim, 0, 0, "aircraft approach", 0);
-        let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-        restored.restore_after_snapshot_load().unwrap();
-        // Snapshot-envelope seed policy is separate from persisted mission inputs.
-        restored.scenario_rng = sim.scenario_rng.clone();
-        assert_eq!(sim.state_hash(), restored.state_hash());
-        for world in [&mut sim, &mut restored] {
+        check_aircraft_dispatch(&mut sim, &row, |world| {
             // GetFLH reads the headings before this visit changes SecondaryFacing.
             assert_flh(world, &rules, &row);
             crate::sim::aircraft::tick_aircraft_missions(world, &rules);
@@ -171,9 +165,7 @@ fn aircraft_approach_matches_original_dispatch_and_restored_continuation() {
             let hash = world.state_hash();
             crate::sim::aircraft::tick_aircraft_missions(world, &rules);
             assert_eq!(world.state_hash(), hash, "same-frame dispatch must wait");
-            assert_reengagement(world, &row);
-        }
-        assert_eq!(sim.state_hash(), restored.state_hash());
+        });
     }
 }
 

@@ -3,6 +3,7 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::command::SelectionKind;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -189,29 +190,183 @@ pub fn local_takes_rally_point_with(
 /// members retain their existing admission, and only genuinely new members run
 /// through `ObjectClass::Select`.
 ///
-/// RESIDUAL: the input ledger resolves a mutation's Select calls, their
-/// planning expansion (`0x00637840`) and Unselect_All drains included; the
-/// command handler then Selects only the final new members, in vector order,
-/// with the `0x00AC4CF6` guard clear. So (a) a Select a partner's Selected tag
-/// event (33) starts expands its own tail node, where native's guard returns
-/// early; (b) an object Selected and then drained within one mutation, or a
-/// selected object drained and Selected again within it, raises no event 33
-/// (native raises one per Select, `0x006FBFE4`; the re-Selected object keeps
-/// its bit here, so `try_select_object` sees it already selected); (c) the new
-/// members' events run in vector order, not call order. Trigger: a tag with
-/// event 33 on a planning partner (a); on an object a later Select of the same
-/// mutation drains, which takes another house's object on the player's
-/// planning node (b); or on two objects one mutation selects (c). Effect:
-/// extra partners selected, or a missing or reordered event 33 and the actions
-/// it runs (RNG draws included). Frequency: rare; needs Selected triggers, and
-/// (a, b) Planning Mode. Downstream risk: the selection's later orders, and
-/// whatever those trigger actions change.
+/// Snapshots retain their historical payload order. Input that can run
+/// selection callbacks instead supplies the original gesture.
 pub(super) fn deselect_omitted_snapshot_members(entities: &mut EntityStore, stable_ids: &[u64]) {
     let requested: BTreeSet<u64> = stable_ids.iter().copied().collect();
     entities.deselect_where_without_waking(|id| requested.contains(&id), |_| {});
 }
 
 impl Simulation {
+    pub fn selection_inserts_at_front(&self, id: u64, rules: &RuleSet) -> bool {
+        self.entities()
+            .get(id)
+            .and_then(|entity| self.interner().object_type(entity.type_ref(), rules))
+            .is_some_and(|object| object.select_at_front)
+    }
+
+    /// A predicted partner may actually join later through its own contact.
+    /// The latest live front insertion leads. Otherwise retained members
+    /// precede this frame's back insertions, each at its last successful call.
+    fn team_center_leader(&mut self, order: &[u64], rules: &RuleSet) -> Option<u64> {
+        let mut appended = std::collections::HashSet::new();
+        let mut first_appended = None;
+        for id in self
+            .lifecycle_outputs
+            .iter()
+            .rev()
+            .filter_map(|e| e.selection_contact())
+        {
+            if !self.entities().is_selected(id) {
+                continue;
+            }
+            if self.selection_inserts_at_front(id, rules) {
+                return Some(id);
+            }
+            if appended.insert(id) {
+                first_appended = Some(id);
+            }
+        }
+        order
+            .iter()
+            .copied()
+            .find(|id| !appended.contains(id) && self.entities().is_selected(*id))
+            .or(first_appended)
+            .or_else(|| self.substrate.entities.first_selected_id())
+    }
+
+    /// Input owns voice, follow and priority. An attached tag may change
+    /// ownership or remove a planning path before the partner walk.
+    pub(super) fn apply_selection_gesture(
+        &mut self,
+        mutation: &crate::sim::command::SelectionMutation,
+        planning: bool,
+        rules: &RuleSet,
+        effects: &mut super::super::FrameEffects<'_>,
+    ) {
+        if mutation.kind == SelectionKind::Toggle {
+            // A Shift click is a single toggle. Input predicted a removal
+            // or an addition against the group visible when it was picked.
+            let Some(&id) = mutation.select.first().or(mutation.deselect.first()) else {
+                return;
+            };
+            let first = self.substrate.entities.first_selected_id();
+            let joins_local = first
+                .and_then(|id| self.entities().get(id))
+                .is_some_and(|actor| self.control_projection().can_order(actor.owner()));
+            if !joins_local {
+                self.substrate.entities.clear_selection_without_waking();
+            } else if self.entities().is_selected(id) {
+                self.substrate
+                    .entities
+                    .set_selected_without_waking(id, false);
+                return;
+            }
+            self.select_with_partners(id, &mutation.kind, planning, rules, effects);
+            return;
+        }
+        let clear = if let SelectionKind::CenterTeam { group, order } = &mutation.kind {
+            self.team_center_leader(order, rules)
+                .and_then(|id| self.entities().get(id))
+                .is_some_and(|actor| !actor.category().is_foot() || actor.control_group() != *group)
+        } else {
+            mutation.clear
+        };
+        let entities = &mut self.substrate.entities;
+        if clear {
+            entities.clear_selection_without_waking();
+        } else {
+            for &id in &mutation.deselect {
+                entities.set_selected_without_waking(id, false);
+            }
+        }
+        if let SelectionKind::TypeBand { starts } = &mutation.kind {
+            // Each type collects its owned members before any of them can
+            // fire a tag. A later type sees the results of the earlier one.
+            let mut begin = 0;
+            let mut members = Vec::new();
+            for end in starts
+                .iter()
+                .map(|&start| start as usize)
+                .chain([mutation.select.len()])
+            {
+                let Some(group) = mutation.select.get(begin..end) else {
+                    continue;
+                };
+                members.clear();
+                let control = self.control_projection();
+                members.extend(group.iter().copied().filter(|&id| {
+                    self.entities()
+                        .get(id)
+                        .is_some_and(|actor| control.can_select(actor.owner()))
+                }));
+                for &id in &members {
+                    self.select_with_partners(id, &SelectionKind::Direct, planning, rules, effects);
+                }
+                begin = end;
+            }
+        } else {
+            for &id in &mutation.select {
+                self.select_with_partners(id, &mutation.kind, planning, rules, effects);
+            }
+        }
+    }
+
+    fn select_with_partners(
+        &mut self,
+        id: u64,
+        kind: &SelectionKind,
+        planning: bool,
+        rules: &RuleSet,
+        effects: &mut super::super::FrameEffects<'_>,
+    ) {
+        if self.select_contact(id, kind, rules, effects)
+            && planning
+            && let Some(partners) = self.planning.begin_select_expansion(id, true)
+        {
+            for partner in partners {
+                if !self.substrate.entities.is_selected(partner) {
+                    // The box ownership filter applies to the primary only.
+                    self.select_contact(partner, &SelectionKind::Direct, rules, effects);
+                }
+            }
+            self.planning.end_select_expansion();
+        }
+    }
+
+    fn select_contact(
+        &mut self,
+        id: u64,
+        kind: &SelectionKind,
+        rules: &RuleSet,
+        effects: &mut super::super::FrameEffects<'_>,
+    ) -> bool {
+        if !contact_admitted(self.entities(), &self.session, &self.houses, id, kind) {
+            return false;
+        }
+        // Even a large group normally has just a few tagged members.
+        // Check again after each callback, which can move or destroy tags.
+        let notify = self.trigger_runtime.object_event_listened(id, 33);
+        let selected = object_select(
+            &mut self.substrate.entities,
+            &self.substrate.spawn_managers,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_outputs,
+            &self.houses,
+            id,
+            SelectSource::Gesture { notify },
+            super::super::UninitContext::new(rules).with_effects(effects),
+        );
+        if selected {
+            self.apply_call_follow_ups(rules, effects);
+        }
+        selected
+    }
+
     /// Object5F6C30 (+138), with Foot4DFA50's +6AD guard for mobile objects.
     /// Its disguise arm (+C8 with a NULL +D0(1)) is
     /// [`crate::sim::game_entity::GameEntity::disguise_hides_house_from`]; it
@@ -362,7 +517,7 @@ pub(crate) fn try_select_object(
         lifecycle_outputs,
         houses,
         stable_id,
-        false,
+        SelectSource::Snapshot,
         context.reborrow(),
     )
 }
@@ -398,10 +553,32 @@ pub fn techno_select_admits(
     houses: &Houses,
     stable_id: u64,
 ) -> bool {
-    entities.get(stable_id).is_some_and(|entity| {
-        entity.seldom.discovery.discovered_by_current_house()
-            || control_projection(session, houses).native_current_player(entity.owner())
-    })
+    contact_admitted(entities, session, houses, stable_id, &SelectionKind::Direct)
+}
+
+fn contact_admitted(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    stable_id: u64,
+    kind: &SelectionKind,
+) -> bool {
+    let Some(entity) = entities.get(stable_id) else {
+        return false;
+    };
+    let owner = entity.owner();
+    let control = control_projection(session, houses);
+    if !entity.seldom.discovery.discovered_by_current_house()
+        && !control.native_current_player(owner)
+    {
+        return false;
+    }
+    // A tag on an earlier contact can change this actor's owner.
+    match kind {
+        SelectionKind::Band => control.can_order(owner),
+        SelectionKind::Team | SelectionKind::CenterTeam { .. } => control.can_select(owner),
+        SelectionKind::Direct | SelectionKind::Toggle | SelectionKind::TypeBand { .. } => true,
+    }
 }
 
 impl Simulation {
@@ -459,15 +636,18 @@ pub(crate) fn object_deselect(
     }
 }
 
-/// `ObjectClass::Select @ 0x005F4520` and the Selected tag event that
-/// `TechnoClass::Select` raises after it (`0x006FBFD0..0x006FBFE4`). A
-/// Select the game makes itself (`logic`) first runs Unselect_All
-/// (`0x0048DC90`: Deselect `0x005F44A0` of every selected object, each
-/// releasing Follow, [`LifecycleOutput::FollowReleased`]) when
-/// [`Self::select_unselects_all`] says so, then reports its insertion
-/// into the current-objects vector ([`LifecycleOutput::ObjectSelected`]),
-/// before the tag event can Select anything else. An input Select arrives
-/// as a snapshot its owner already resolved.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectSource {
+    Snapshot,
+    Gesture { notify: bool },
+    Logic,
+}
+
+/// A live selection clears incompatible members before inserting the new
+/// actor and raising its tag. Only a simulation selection reports
+/// [`LifecycleOutput::FollowReleased`] and [`LifecycleOutput::ObjectSelected`].
+/// Input has its own local ledger. A legacy snapshot supplies membership
+/// with the owner conflicts already resolved.
 ///
 /// The simulation keeps selected bytes, not the vector's order, so this
 /// reads the first selected object in store order as `[0]`. Every
@@ -506,7 +686,7 @@ fn object_select(
     >,
     houses: &Houses,
     stable_id: u64,
-    logic: bool,
+    source: SelectSource,
     context: super::super::UninitContext<'_>,
 ) -> bool {
     if !can_select_object(
@@ -523,21 +703,22 @@ fn object_select(
     {
         return false;
     }
-    if logic {
+    if source != SelectSource::Snapshot {
         let first = entities.first_selected_id();
         if first.is_some_and(|first| {
             select_unselects_all(&*entities, session, houses, first, stable_id)
         }) {
-            // Deselect writes only the visited object's client-local selection
-            // and the output channel, so the store is walked in place, in id
-            // order, without waking sleeping/steady/quiet entities.
-            let outputs = &mut *lifecycle_outputs;
-            entities.deselect_where_without_waking(
-                |_| false,
-                |stable_id| {
-                    outputs.emit(crate::sim::world::LifecycleOutput::FollowReleased { stable_id });
-                },
-            );
+            if source == SelectSource::Logic {
+                entities.deselect_where_without_waking(
+                    |_| false,
+                    |stable_id| {
+                        lifecycle_outputs
+                            .emit(crate::sim::world::LifecycleOutput::FollowReleased { stable_id });
+                    },
+                );
+            } else {
+                entities.clear_selection_without_waking();
+            }
         }
     }
     if entities
@@ -546,13 +727,17 @@ fn object_select(
     {
         return false;
     }
-    if logic {
+    if source == SelectSource::Logic {
         lifecycle_outputs.emit(super::super::LifecycleOutput::ObjectSelected { stable_id });
+    } else if matches!(source, SelectSource::Gesture { .. }) {
+        lifecycle_outputs.emit(super::super::LifecycleOutput::GestureSelected { stable_id });
     }
     // Selection has already changed when the synchronous Tag actions run.
     // They may change ownership, remove the Tag, or retire the object.
     // The raise ends the Select: left for the world caller.
-    if !session.execution_topology().is_lockstep() {
+    if !session.execution_topology().is_lockstep()
+        && !matches!(source, SelectSource::Gesture { notify: false })
+    {
         call_follow_ups.tag(crate::sim::trigger_runtime::TagNote::object(
             stable_id,
             33,
@@ -642,7 +827,7 @@ pub(crate) fn techno_select(
             lifecycle_outputs,
             houses,
             stable_id,
-            true,
+            SelectSource::Logic,
             context,
         )
     {

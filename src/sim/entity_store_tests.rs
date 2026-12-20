@@ -27,6 +27,12 @@ fn selection_membership_follows_live_slots_and_never_wakes_an_actor() {
     store.deselect_where_without_waking(|id| id == 5, |id| removed.push(id));
     assert_eq!(removed, [2, 8]);
     assert_eq!(store.first_selected_id(), Some(5));
+    store.clear_selection_without_waking();
+    store.clear_selection_without_waking();
+    assert!(store.selected_ids().next().is_none());
+    assert_eq!(store.first_selected_id(), None);
+    store.set_selected_for_test(5, true);
+    assert_eq!(store.first_selected_id(), Some(5));
     assert_eq!(store.sleep_marks_for_test(8), marks);
     assert_eq!(store.take_looks(), Touched::Ids(Vec::new()));
     assert_eq!(

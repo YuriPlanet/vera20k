@@ -2260,10 +2260,6 @@ mod tests {
         }
     }
 
-    // ---- GetWeapon ---------------------------------------------------------
-
-    // ---- Naval selector ----------------------------------------------------
-
     // ---- Ladder arms -------------------------------------------------------
 
     /// Every row of the original `What_Weapon_Should_I_Use`
@@ -2481,15 +2477,8 @@ mod tests {
         assert_eq!((select(2), select(1), select(0)), (0, 1, 1));
     }
 
-    // ---- Class overrides ---------------------------------------------------
-
-    // ---- GetWeapon of the selected slot ------------------------------------
-
-    // ---- Facts builders ----------------------------------------------------
-
-    /// SelectWeapon6F3330's Object-ID arm: an id that is neither an object nor
-    /// a live terrain object is a target that is gone, which ends the
-    /// selection (`None`); a terrain object enters the ladder.
+    /// A missing target stops weapon selection. A live terrain object
+    /// still goes through the selection rules.
     #[test]
     fn a_gone_target_ends_selection_and_a_terrain_object_enters_the_ladder() {
         struct Terrain(Option<u64>);
@@ -2535,6 +2524,4 @@ mod tests {
             "a terrain object is selected against"
         );
     }
-
-    // ---- Garrison ----------------------------------------------------------
 }

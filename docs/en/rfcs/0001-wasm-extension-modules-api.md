@@ -1618,7 +1618,7 @@ Where numbers are omitted, the interface definition assigns values in declaratio
 | 29 | `PlanConnect` | Cell or object of a waypoint the house planned | — | Units |
 | 30 | `PlanCommit` | — | — | None |
 
-`Scatter` moves units a short distance aside, as the scatter key does. `TogglePrimaryFactory` toggles a factory's primary flag, as clicking a factory that is not primary does. `Enter` boards a transport or enters a bunker, repair depot, refinery or Grinder, as clicking it does.
+`UndeployBuilding` packs a building up into its `UndeploysInto=` unit, as the player's undeploy click does. A Construction Yard packs up only for its house's player, in a multiplayer game with MCV redeploy on; an `order` counts as that player's where a module claims the house's `Production`, as a bot does on its seat (0.6.8). `Scatter` moves units a short distance aside, as the scatter key does. `TogglePrimaryFactory` toggles a factory's primary flag, as clicking a factory that is not primary does. `Enter` boards a transport or enters a bunker, repair depot, refinery or Grinder, as clicking it does.
 
 `PlanWaypoint`, `PlanConnect` and `PlanCommit` are the player's Planning Mode, for `order` only ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). `PlanWaypoint` adds a waypoint to each unit's path, as a Planning Mode click with the command in `value` does: the unit carries out that command there, then goes on to the next waypoint. `PlanConnect` is a click on a planned waypoint: on the units' own path it closes a loop there, and a unit with no path joins that path from the waypoint on. `PlanCommit` leaves Planning Mode: the house's paths start.
 

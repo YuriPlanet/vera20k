@@ -176,6 +176,19 @@ draws its combined turret-and-barrel picture at the offset turret pivot
 light, cloaking and shadow are the voxel's, and nothing else changes: the type
 stays a voxel type in the simulation.
 
+The voxel gun on a building (`TurretAnimIsVoxel=`: a Sentry Gun, a Grand
+Cannon, a deployed Slave Miner) takes one picture too, placed at its
+`TurretAnimX=`/`TurretAnimY=` point. It is named by its turret's VXL followed
+by its barrel's when it has one (`GTGCANTUR.VXL`, then `GTGCANBARL.VXL`), or
+by the only VXL it loads (`SAM.VXL`). It moves with the turret's recoil, not
+with a barrel's own. For that, give the turret and the barrel a file each,
+named by its own VXL. When the pack has both, the barrel recoils independently.
+For pictures with more than 32 frames, the gun's counter advances the whole
+gun or the separate turret by one bank per step. A separate barrel paired
+with a turret always uses bank 0. A Gattling Cannon can therefore use more
+than its VXL's two animation steps in a single gun picture. The building
+under it draws as before.
+
 The frames stream onto HD pages of their own (512 MiB at most) the way
 `Picture=` frames do (`render::hd_voxel`, `render::picture_stream`). When the
 pack has a `voxels` folder, the log names each drawn model it has no picture
@@ -191,6 +204,8 @@ doubled at first, then the pack's picture where it has one, with the 1x
 picture's coverage. While HD art draws, the tile and overlay draws read that
 copy in place of their page; cell lighting, shadows and Z stay the draw's
 own. A copy past the GPU's texture limit is left out, and its page stays 1x.
+A ground tile keeps its 1x outline at every zoom: the copy gives only the
+colour, so tiles that meet at a corner leave no hole between them.
 
 The pictures are in the pack's `terrain` folder: `<hash>.png`, exactly 2x
 the tile's rectangle, the hash being FNV-1a 64 over the tile's width and
