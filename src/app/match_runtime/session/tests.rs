@@ -799,6 +799,35 @@ fn a_spectator_gap_respects_waiting_rows_player_closures_and_a_final_ai() {
 }
 
 #[test]
+fn a_pending_departure_cannot_spend_an_ai_seat_before_admission_is_possible() {
+    use super::{NetworkReturnContext, NetworkRowKind};
+    use crate::skirmish_launch::AiDifficulty;
+    for context in [NetworkReturnContext::LanLobby, NetworkReturnContext::Wol] {
+        let mut room = two_player_room(context, None);
+        let mode = room.network_setup().unwrap().mode.clone();
+        room.select_network_map(mode, "FULL.MAP".into(), 30)
+            .unwrap();
+        room.set_network_spectators(false).unwrap();
+        assert!(
+            room.choose_network_row_kind(1, NetworkRowKind::Open)
+                .unwrap()
+                .is_some()
+        );
+        for row in 1..30 {
+            room.choose_network_row_kind(row, NetworkRowKind::Ai(AiDifficulty::Normal))
+                .unwrap();
+        }
+        let before = room.clone();
+        assert_eq!(room.network_join_row(false), None);
+        assert_eq!(room.free_network_seat_for_newcomer().unwrap(), None);
+        assert_eq!(room, before);
+        room.remove_network_participant(1).unwrap();
+        assert_eq!(room.free_network_seat_for_newcomer().unwrap(), Some(29));
+        assert_eq!(room.network_join_row(false), Some((29, false)));
+    }
+}
+
+#[test]
 fn a_closed_player_seat_is_not_advertised_as_a_spectator_vacancy() {
     use super::{NetworkReturnContext, NetworkRowKind};
     use crate::skirmish_launch::AiDifficulty;

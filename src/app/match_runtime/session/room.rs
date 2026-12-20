@@ -646,6 +646,9 @@ impl MatchSession {
         }
         let launch = self.network_setup()?;
         if launch.humans.len() >= usize::from(self.network_people_limit()?)
+            // A kicked guest still owns an admission until departure.
+            // Filling its former row can leave more entries than slots.
+            || launch.humans.len() + launch.opponents.len() > NETWORK_PLAYER_SLOT_COUNT
             || !self.network_no_open_player_row()
         {
             return None;
