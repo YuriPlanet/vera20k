@@ -1110,6 +1110,19 @@ const HISTORY: &[Writer] = &[
         after: &[0xECAC_4C4A],
         adds: &[Fields("GameEntity", &["kratos_aircraft_attitude"])],
     },
+    // Actor selection priority. Older saves retain the final-damage rule.
+    Writer {
+        layout: 0xFA17_197B,
+        after: &[0xE752_322A],
+        adds: &[Fields("WeaponSlots", &["select_at_front"])],
+    },
+    // Older bombs retain their first 64 sight bits. Further houses get
+    // their first reading on the next sight refresh.
+    Writer {
+        layout: 0x951D_508B,
+        after: &[0xFA17_197B],
+        adds: &[Fields("Bomb", &["seen_by_extra"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

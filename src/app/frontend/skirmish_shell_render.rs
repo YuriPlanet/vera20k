@@ -553,9 +553,9 @@ pub fn render_skirmish_shell_to_target(
     let message_box_up = validation.is_some() || message_box.is_some();
     // The boxes on their widgets on the shell controller before they paint,
     // Use Map's raised as its input raises it.
-    let prompt_box = message_box
-        .as_ref()
-        .map(|prompt| shell_box::choose_map_prompt_shell_box(maps, strings, prompt));
+    let prompt_box = skirmish_shell_state
+        .choose_map_modal()
+        .and_then(|modal| shell_box::choose_map_prompt_shell_box(maps, strings, modal));
     let size = renderer.window_chrome_size(chrome.screen());
     let validation_parts = validation
         .as_ref()

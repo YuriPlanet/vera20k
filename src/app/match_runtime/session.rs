@@ -44,6 +44,7 @@ mod start;
 pub use cooperative_round::{
     CooperativeRoundEvent, CooperativeRoundOptions, CooperativeRoundState, CooperativeRoundStep,
 };
+pub use network_map::NetworkMapChange;
 pub use stage_result::{CampaignResult, StageHandoff, StageProgress};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -825,6 +825,23 @@ impl EntityStore {
             .map(move |(i, _)| ids[i])
     }
 
+    /// Live IDs in stable order, reading just the selection and mission
+    /// columns. A queued mission can matter even while another is current.
+    pub fn selected_or_on_mission_ids(
+        &self,
+        mission: MissionType,
+    ) -> impl Iterator<Item = u64> + '_ {
+        self.check_attached();
+        let wanted = MissionId::from_known(mission);
+        let hot = &self.cols.hot;
+        let ids = self.cols.slots.ids();
+        self.cols.slots.live_indices().filter_map(move |i| {
+            let order = &hot.missions[i];
+            (hot.selected[i] || order.current() == wanted || order.queued() == wanted)
+                .then(|| ids[i])
+        })
+    }
+
     #[inline]
     pub fn is_selected(&self, id: u64) -> bool {
         self.slot(id)

@@ -456,6 +456,7 @@ impl Simulation {
             }
         }
         restore_object_references(self)?;
+        self.restore_air_tracker_buckets();
 
         // EntityStore already restored its indexes during Deserialize (Clone
         // retains them too). Reference restoration above changes no indexed identity.

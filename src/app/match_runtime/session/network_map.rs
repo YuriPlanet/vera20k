@@ -2,12 +2,21 @@
 //! and random-map sources, prepared filenames, `SelectScenario` and
 //! `ChooseMap` selection, and the mode's AI preparation.
 
-use crate::skirmish_launch::{NETWORK_PLAYER_SLOT_COUNT, SkirmishAiSlot, SkirmishLaunchSession};
+use crate::skirmish_launch::{
+    NETWORK_PLAYER_SLOT_COUNT, SkirmishAiSlot, SkirmishHumanSlot, SkirmishLaunchMode,
+    SkirmishLaunchSession,
+};
 
 use super::{
     MatchSession, NetworkMapMetadata, NetworkPhase, NetworkRowKind, NetworkSession, NetworkVacancy,
     host_extra_row, native_network_row_defaults, row_capacity, validate_network_rows,
 };
+
+/// What the network service must do after the host accepts a map.
+pub struct NetworkMapChange {
+    pub verify_map: bool,
+    pub removed: Vec<SkirmishHumanSlot>,
+}
 
 impl MatchSession {
     pub fn network_map_metadata(&self) -> Option<&NetworkMapMetadata> {
@@ -264,6 +273,63 @@ impl MatchSession {
         file: String,
         capacity: i32,
     ) -> anyhow::Result<Vec<crate::skirmish_launch::SkirmishHumanSlot>> {
+        let (candidate, removed) = self.prepare_network_map(mode, file, capacity)?;
+        *self = candidate;
+        Ok(removed)
+    }
+
+    /// Inspect just the proposed seats. The room can change while the
+    /// chooser stays open, so never give the shell a pending room to install.
+    pub fn preview_network_map(
+        &self,
+        mode: SkirmishLaunchMode,
+        file: String,
+        capacity: i32,
+    ) -> anyhow::Result<SkirmishLaunchSession> {
+        let (candidate, _) = self.prepare_network_map(mode, file, capacity)?;
+        let Some(NetworkSession {
+            phase: NetworkPhase::Setup { launch, .. },
+            ..
+        }) = candidate.network
+        else {
+            anyhow::bail!("no proposed setup");
+        };
+        Ok(launch)
+    }
+
+    /// Revalidate the choice against the current participants and install
+    /// the map, roster and metadata together only with the host's approval.
+    pub fn choose_network_map(
+        &mut self,
+        mode: SkirmishLaunchMode,
+        file: String,
+        capacity: i32,
+        metadata: NetworkMapMetadata,
+        approve: impl FnOnce(&SkirmishLaunchSession, &SkirmishLaunchSession) -> bool,
+    ) -> anyhow::Result<Option<NetworkMapChange>> {
+        let (mut candidate, removed) = self.prepare_network_map(mode, file, capacity)?;
+        let (Some(before), Some(after)) = (self.network_setup(), candidate.network_setup()) else {
+            anyhow::bail!("no network setup");
+        };
+        if !approve(before, after) {
+            return Ok(None);
+        }
+        // Reselecting the same source keeps its preview and marker bounds.
+        let verify_map = self.network_map_requires_verification(after, &metadata)?;
+        candidate.accept_network_map_metadata(metadata, None, true)?;
+        *self = candidate;
+        Ok(Some(NetworkMapChange {
+            verify_map,
+            removed,
+        }))
+    }
+
+    fn prepare_network_map(
+        &self,
+        mode: SkirmishLaunchMode,
+        file: String,
+        capacity: i32,
+    ) -> anyhow::Result<(Self, Vec<SkirmishHumanSlot>)> {
         anyhow::ensure!(self.host, "only host may choose the map");
         anyhow::ensure!(
             !file.is_empty() && capacity > 0,
@@ -400,18 +466,19 @@ impl MatchSession {
                     continue;
                 }
                 let setup = candidate.network_setup().unwrap();
-                let seated = |row: u8| {
-                    setup
-                        .humans
-                        .iter()
-                        .position(|human| human.raw_slot_index == Some(row))
-                };
-                if let Some(index) = seated(row) {
-                    // Its spectators move on past the new players.
-                    let free = (new_rows as u8..NETWORK_PLAYER_SLOT_COUNT as u8)
-                        .find(|row| seated(*row).is_none())
-                        .filter(|_| several && setup.humans[index].is_observer());
-                    let Some(free) = free else {
+                if let Some(index) = setup
+                    .humans
+                    .iter()
+                    .position(|human| human.raw_slot_index == Some(row))
+                {
+                    if !several || !setup.humans[index].is_observer() {
+                        continue;
+                    }
+                    // Growing the map should never put a spectator on
+                    // another person's row, an AI, or a pending join.
+                    let Some(free) = (new_rows as u8..NETWORK_PLAYER_SLOT_COUNT as u8)
+                        .find(|&row| candidate.unoccupied_extra_row(row))
+                    else {
                         continue;
                     };
                     candidate.editable_network_setup()?.humans[index].raw_slot_index = Some(free);
@@ -525,8 +592,7 @@ impl MatchSession {
         }
         candidate.keep_spectator_row()?;
         candidate.keep_players_on_teams()?;
-        *self = candidate;
-        Ok(removed)
+        Ok((candidate, removed))
     }
 
     /// Mode+68 Cooperative5C30C0 commits its count before stage validation;

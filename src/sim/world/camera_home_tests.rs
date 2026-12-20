@@ -433,3 +433,51 @@ fn opening_view_averages_player_technos_else_takes_the_base() {
         None
     );
 }
+
+#[test]
+fn opening_view_keeps_both_axes_for_a_large_starting_force() {
+    use crate::sim::{combat::Health, game_entity::GameEntity};
+
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(owner, 0, None, true, 0, 10));
+    sim.session.set_current_house_for_test(Some(owner));
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    sim.session.set_map_width_for_test(1016);
+    sim.session.set_map_height_for_test(1016);
+    sim.set_playfield_bounds_for_test(Some(
+        crate::map::playfield::PlayfieldBounds::from_normalized_local_size(504, 2, 5, 500, 500),
+    ));
+    let kind = sim.interner.intern("MTNK");
+    // A map can give the local house units before the opening camera runs.
+    // Both sums exceed i32 even though every unit fits in the playable area.
+    for id in 0..20_000u16 {
+        let (mut tank, mut hot) = GameEntity::new_at_frame_zero_for_test(
+            u64::from(id) + 1,
+            450 + id % 200,
+            450 + id / 200,
+            0,
+            0,
+            owner,
+            Health::new(300),
+            kind,
+            EntityCategory::Unit,
+            0,
+            5,
+            true,
+        );
+        tank.seldom
+            .discovery
+            .set_owned_by_current_house_for_test(true);
+        hot.status_mut_for_test()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        sim.substrate.entities.insert_pair((tank, hot));
+    }
+    assert_eq!(
+        opening_view_on_player_technos(&sim.substrate.entities, &sim.session, &sim.houses, None),
+        Some(([140_800, 128_000, 0], (550, 500)))
+    );
+}

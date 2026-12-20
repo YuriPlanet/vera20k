@@ -5,8 +5,8 @@ In Skirmish, LAN and online rooms the host can choose **Easy**, **Medium**,
 Bulk Seat Actions can fill the open seats with VERA AI. Random difficulty
 still draws from the three original choices.
 
-- **Easy and Medium** use the existing team AI and their normal difficulty rules.
-- **Brutal** uses Westwood’s original Hard AI, including the match’s AI teams,
+- **Easy**, **Medium** and **Brutal** use Westwood’s original AI at Easy,
+  Normal and Hard difficulty, respectively. They use the match’s AI teams,
   build rules and difficulty bonuses.
 - **VERA AI** uses the adaptive commander. It can change production and attack
   plans as the battle unfolds, support an ally or make a last stand. Its
@@ -28,17 +28,15 @@ handicap used during development never applies in normal play.
 
 ## Which rules apply
 
-Brutal always uses the original AI. The **Original AI** option applies that
-controller to the other choices in offline skirmish as well. A VERA AI seat
-then plays Original AI at Hard difficulty.
+Each computer follows the choice in its own slot. Select **VERA AI** for the
+adaptive commander, including on maps and mods with their own rules. Pick
+**Easy**, **Medium** or **Brutal** for opponents that follow a mod’s AI scripts.
+A saved lobby setup starts a new game with these choices. Older player settings
+and the historical `[General] VeraAI=` key cannot change them.
 
-Campaign missions, human houses and map-defined houses keep the original
-game's rules. [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
-fixes code bugs in the original AI for every computer house, Original AI and
-map-defined houses included: code that does not do what it plainly means,
-not the AI's choices themselves. Mods that provide their own `rulesmd.ini` use the original AI
-unless they opt in with `[General] VeraAI=yes`. A mod that only supplies maps
-or artwork keeps the usual computer opponents.
+Campaign missions and map-defined houses keep their authored behavior.
+[Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes) applies its
+corrections independently of the opponent selected.
 
 ## In RA2 Mode
 
@@ -50,26 +48,6 @@ Red Alert 2’s rules. Two differences affect VERA AI’s settings.
   never `ThirdBaseDefenseCounts=`.
 - Red Alert 2 reads no `AISuperDefenseProbability=`, so VERA AI keeps the
   match's.
-
-Set `[General] VeraAI=no` in the match rules to use Red Alert 2's original AI.
-For an offline match, you can also select the Original AI box.
-
-## Turning it off
-
-- **Options, Game Options, Original AI** (`[VERA] OriginalAI=yes` in VERA.INI):
-  the computers of the next offline match, a launcher's one-human match among
-  them, play the original game's AI. Online rooms and a launcher's network matches
-  ignore the local box and use the room’s choices. The launcher probe's rules digest leaves the box out, as it
-  leaves out the Building Production Queue, so a one-human launch that checks
-  it (`ExpectedRulesDigest`) is refused while either is on, with the reason.
-- **`[General] VeraAI=no`** in a mod's `rulesmd.ini` or a map turns VERA AI off
-  for every computer in that game, online too. The Original AI box writes this
-  key into the rules each offline scenario starts from.
-
-```ini
-[General]
-VeraAI=no   ; default yes
-```
 
 ## What it changes
 
@@ -174,8 +152,8 @@ computer stops building harvesters until its next look. It does not destroy
 walls or expand to other islands to reach ore: ore behind a wall or across
 water counts once a way leads to it. Original AI keeps the original game's
 behavior, unless [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
-is on: then every computer, Brutal and the Original AI box's included, ignores
-the factory miss and looks for ore again in the same way.
+is on. With that option every computer ignores the factory miss and looks
+for ore again in the same way.
 
 ## How VERA AI plays
 
@@ -471,6 +449,10 @@ In a LAN game, turns between command frames run at the next one.
   leaves tank bunkers out of its base defenses: it does not drive its
   vehicles into them, so they would stand empty (`SkipTankBunkers=`).
   Its attack-moving infantry passes empty civilian buildings along the route.
+  A unit it mind-controls gets the fate the game rolls for a computer house
+  (`[General] AICapture*=`). VERA AI (`vera_ai_adaptive.ini`; the historical
+  commanders keep it off) lets one sent into its own Grinder or Bio Reactor
+  go there instead of ordering it into its army (`KeepCaptureFate=`).
 - **Watches for spies (`SpyWatch=`, the VERA AI seat only).** A disguised
   spy is hidden from the commander and from every unit and defense of its
   house that does not see through disguises, as from a player's, so neither
@@ -732,10 +714,9 @@ could eliminate the entire force before it moved.
 ## Saves, replays and online play
 
 A saved game keeps the controller each computer was using. Replays record
-which seats use Original AI and which use a commander. Older recordings of
-Hard seats retain the VERA commander or earlier team AI that played them.
-Loading a saved lobby setup starts a new match, so its Brutal seats now use
-Westwood’s AI.
+which seats use Original AI and which use a commander. Older recordings
+retain their earlier team AI, commander or recorded override, including
+the VERA team settings once used for Easy and Medium.
 
 Online rooms and the launcher keep the existing codes. The room sends
 `Hard` for Brutal and `Vera` for VERA AI. The launcher and LAN use 0 and 3,
@@ -909,9 +890,8 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   `miner/miner_system.rs`) and the no-ore rescan (`miner/no_ore_rescan.rs`, run
   from the house update in `world/house_defeat.rs`); `takes_no_ore_fixes` there
   also gives both to Original AI under Fix Original Gameplay Bugs.
-- `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
-  box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
-  composed into the scenario's rules root.
+- `SkirmishLaunchSession::computer_profile` selects the controller for each
+  seat. The replay loader restores older selections from the recording.
 - `src/sim/vera_commander/`: The VERA AI commander. `view.rs` shares a survey
   across the commanders due this frame, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
   `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
