@@ -277,7 +277,8 @@ mod tests {
             assert!(ini.contains("Ticket=fresh\n"));
             assert!(!ini.contains("obsolete"));
             match_rejoin::forget(&dir, ID);
-            std::fs::remove_dir(dir).unwrap();
+            // The recovery lock file remains so every launcher uses the same lock.
+            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }

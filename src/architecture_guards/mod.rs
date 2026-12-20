@@ -542,6 +542,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "net/web_socket.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
+                // Only the local launcher's reconnect offer uses this file's
+                // heartbeat and expiry. Neither enters simulation or checksums.
+                "util/match_rejoin.rs",
                 // The browser file system's modification times.
                 "util/file_system.rs",
                 // A mod append checks directory modification times to detect

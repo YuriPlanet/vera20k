@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 /// A private local folder supplied only to the spawned player process.
 pub const DIRECTORY_ENV: &str = "VERA20K_REJOIN_DIRECTORY";
 const FILE_NAME: &str = "match-v1.json";
+const LOCK_NAME: &str = "match-v1.lock";
 const SIGNED_OUT: &str = "signed-out";
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const WINDOW: Duration = Duration::from_secs(600);
@@ -24,8 +25,22 @@ pub struct Record<T> {
     pub pings: Vec<u32>,
 }
 
-fn locked(dir: &Path) -> io::Result<File> {
-    let file = super::file_system::regular_file(&dir.join(FILE_NAME))?;
+/// Every reader and writer locks the same empty file. Windows can reject
+/// replacement of a record that is still open. Keep the lock across the
+/// replacement and leave its file in place so contenders share one lock.
+fn lock(dir: &Path) -> io::Result<File> {
+    let metadata = dir.symlink_metadata()?;
+    if !metadata.is_dir() || super::file_system::is_link(&metadata) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let path = dir.join(LOCK_NAME);
+    let file = match File::create_new(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            super::file_system::regular_file(&path)?
+        }
+        Err(e) => return Err(e),
+    };
     file.try_lock().map_err(io::Error::from)?;
     Ok(file)
 }
@@ -39,15 +54,13 @@ fn read<T: DeserializeOwned>(file: &File) -> io::Result<Record<T>> {
     serde_json::from_slice(&bytes).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-/// Take the new lock before publishing, so a second launcher cannot catch a
-/// live game between its timing write and its lock.
+/// The caller holds the directory's recovery lock until publication completes.
 fn publish(dir: &Path, record: &Record<impl Serialize>) -> io::Result<File> {
     let bytes = serde_json::to_vec(record)?;
     if bytes.len() as u64 > MAX_BYTES {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let mut stage = tempfile::NamedTempFile::new_in(dir)?;
-    stage.as_file().try_lock().map_err(io::Error::from)?;
     stage.write_all(&bytes)?;
     stage.as_file().sync_all()?;
     Ok(stage.persist(dir.join(FILE_NAME))?)
@@ -61,15 +74,12 @@ pub fn prepare(dir: &Path, match_id: &str, launch: impl Serialize) -> io::Result
         builder.mode(0o700);
     }
     builder.recursive(true).create(dir)?;
-    let metadata = dir.symlink_metadata()?;
-    if !metadata.is_dir() || super::file_system::is_link(&metadata) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let _previous = match locked(dir) {
-        Ok(file) => Some(file),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+    let _lock = lock(dir)?;
+    match super::file_system::regular_file(&dir.join(FILE_NAME)) {
+        Ok(file) => drop(file),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
-    };
+    }
     publish(
         dir,
         &Record {
@@ -91,7 +101,7 @@ pub fn sign_out(dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     super::file_system::write_regular_atomic(dir.join(SIGNED_OUT), b"")?;
-    if let Ok(_unused) = locked(dir) {
+    if let Ok(_lock) = lock(dir) {
         super::file_system::remove_regular_file(dir.join(FILE_NAME))?;
     }
     Ok(())
@@ -102,14 +112,17 @@ pub fn candidate<T: DeserializeOwned>(
     dir: &Path,
     now: SystemTime,
 ) -> Option<(Record<T>, SystemTime)> {
-    let file = locked(dir).ok()?;
+    let _lock = lock(dir).ok()?;
+    let file = super::file_system::regular_file(&dir.join(FILE_NAME)).ok()?;
     let heard = file.metadata().ok()?.modified().ok()?;
     let expires = heard.checked_add(WINDOW)?;
     if now < heard || now >= expires || dir.join(SIGNED_OUT).try_exists().ok()? {
+        drop(file);
         let _ = fs::remove_file(dir.join(FILE_NAME));
         return None;
     }
     let Ok(record) = read(&file) else {
+        drop(file);
         let _ = fs::remove_file(dir.join(FILE_NAME));
         return None;
     };
@@ -120,9 +133,11 @@ pub fn candidate<T: DeserializeOwned>(
 }
 
 pub fn forget(dir: &Path, match_id: &str) {
-    if let Ok(file) = locked(dir)
+    if let Ok(_lock) = lock(dir)
+        && let Ok(file) = super::file_system::regular_file(&dir.join(FILE_NAME))
         && read::<serde::de::IgnoredAny>(&file).is_ok_and(|record| record.match_id == match_id)
     {
+        drop(file);
         let _ = fs::remove_file(dir.join(FILE_NAME));
     }
 }
@@ -130,13 +145,16 @@ pub fn forget(dir: &Path, match_id: &str) {
 pub struct LiveMatch {
     dir: PathBuf,
     file: File,
+    _lock: File,
     last_write: Instant,
 }
 
 impl LiveMatch {
     pub fn confirm(dir: PathBuf, match_id: &str, pings: &[i32]) -> io::Result<Self> {
-        let previous = locked(&dir)?;
+        let lock = lock(&dir)?;
+        let previous = super::file_system::regular_file(&dir.join(FILE_NAME))?;
         let mut record: Record<serde_json::Value> = read(&previous)?;
+        drop(previous);
         if record.match_id != match_id
             || pings.is_empty()
             || !pings.iter().all(|p| (0..=30000).contains(p))
@@ -152,6 +170,7 @@ impl LiveMatch {
         Ok(Self {
             dir,
             file,
+            _lock: lock,
             last_write: Instant::now(),
         })
     }
@@ -168,6 +187,7 @@ impl LiveMatch {
     }
 
     pub fn finish(self) {
+        drop(self.file);
         let _ = fs::remove_file(self.dir.join(FILE_NAME));
     }
 }
@@ -175,6 +195,27 @@ impl LiveMatch {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_the_record_keeps_one_exclusive_lock_until_exit() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        prepare(dir, "abandoned", "first").unwrap();
+        prepare(dir, "playing", "second").unwrap();
+        let game = LiveMatch::confirm(dir.to_owned(), "playing", &[4, 8]).unwrap();
+        assert!(lock(dir).is_err());
+        assert!(candidate::<String>(dir, SystemTime::now()).is_none());
+        assert!(prepare(dir, "other", "third").is_err());
+        drop(game);
+        let (record, _) = candidate::<String>(dir, SystemTime::now()).unwrap();
+        assert_eq!(record.launch, "second");
+        assert_eq!(record.pings, [4, 8]);
+        LiveMatch::confirm(dir.to_owned(), "playing", &[4, 8])
+            .unwrap()
+            .finish();
+        assert!(lock(dir).is_ok());
+        assert!(!dir.join(FILE_NAME).exists());
+    }
 
     #[test]
     fn restart_uses_confirmed_timing_and_last_contact_even_after_a_long_game() {

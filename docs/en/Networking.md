@@ -754,8 +754,8 @@ Signing out or signing into a new session cancels recovery on this computer.
 
 The launcher keeps one private recovery file in its local application data.
 It contains the current lobby session, roster, seed, map location, mod and
-room settings. The player process adds the agreed timing, locks the file
-during play and updates its timestamp while connected. Recovery requires
+room settings. The player process adds the agreed timing, holds a separate
+lock during play and updates the record's timestamp while connected. Recovery requires
 the same lobby and a fresh grant for the original match and seat. The
 launcher discards the file on expiry when it next checks, on dismissal or
 when the lobby refuses the session or match. A normal quit or a final
