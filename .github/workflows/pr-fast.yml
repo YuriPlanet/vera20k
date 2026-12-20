@@ -55,6 +55,11 @@ jobs:
           else
             python -m tools.pr_fast_plan --all --github-output "$GITHUB_OUTPUT"
           fi
+      - name: Assess blast radius and canon drift (advisory)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          python -m tools.code_index --no-cache pr-assess --pr-merge-head --summary-out "$GITHUB_STEP_SUMMARY"
 
   quick-checks:
     name: Quick checks

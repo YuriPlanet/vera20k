@@ -1,6 +1,6 @@
 # Code Index & PR Blast-Radius Pipeline Plan
 
-Status: **Proposed** (design & rollout plan; `tools/code_index.py` not yet implemented)  
+Status: **Implemented (Tier 1: P1–P3)** — `tools/code_index.py`, `tools/tests/test_code_index.py`, and advisory `pr-fast.yml` summary step are live; Tier 2 (ColGREP) remains deferred/optional.  
 Baseline measured at commit `3e42e10ae1` (`2026-12-20`)
 
 ---
