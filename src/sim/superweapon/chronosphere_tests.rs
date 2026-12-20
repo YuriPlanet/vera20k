@@ -441,6 +441,57 @@ fn retail_chrono_warp_telefrags_the_unit_at_the_destination() {
 /// `TeleportLocomotionClass_MakeRoom_OccupationFix` (hook `0x71872C`).
 #[cfg(tests_sim_superweapon)]
 #[test]
+fn chronosphere_provider_loss_only_blocks_a_pending_warp_with_the_fix() {
+    for fix in [false, true] {
+        let Some((mut rules, mut sim, owner)) = retail_world() else {
+            return;
+        };
+        rules.general.fix_original_bugs = fix;
+        let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
+        let sphere = charge_chronosphere(&mut sim, owner);
+        click(&mut sim, &rules, owner, "ChronoSphereSpecial", SOURCE);
+        let source = sim.super_weapons.instance_mut(&owner, &sphere).unwrap();
+        assert_eq!(source.chrono_cell(), SOURCE);
+        source.deactivate();
+        assert!(!source.is_suspended());
+        click(&mut sim, &rules, owner, "ChronoWarpSpecial", TARGET);
+        assert_eq!(sim.entities().get(tank).unwrap().chrono_warp_latch(), !fix);
+        let warp = sim.interner.get("ChronoWarpSpecial").unwrap();
+        assert_eq!(
+            sim.super_weapons[&owner][&warp].chrono_cell(),
+            if fix { (0, 0) } else { SOURCE }
+        );
+    }
+}
+
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn chronosphere_provider_loss_with_a_second_provider() {
+    let Some((mut rules, mut sim, owner)) = retail_world() else {
+        return;
+    };
+    rules.general.fix_original_bugs = true;
+    sim.power_states.map_mut_for_test().entry(owner).or_default();
+    let first = sim
+        .spawn_object("GACSPH", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let other = sim
+        .spawn_object("GACSPH", "Americans", 30, 30, 0, &rules)
+        .unwrap();
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
+    let sphere = charge_chronosphere(&mut sim, owner);
+    click(&mut sim, &rules, owner, "ChronoSphereSpecial", SOURCE);
+    sim.uninit_with_rules(first, &rules);
+    sim.process_pending_delete_with(&rules, &mut Default::default(), 1, false);
+    assert!(!sim.entities().contains(first));
+    assert!(sim.entities().contains(other));
+    assert!(sim.super_weapons[&owner][&sphere].is_active());
+    click(&mut sim, &rules, owner, "ChronoWarpSpecial", TARGET);
+    assert!(sim.entities().get(tank).unwrap().chrono_warp_latch());
+}
+
+#[cfg(tests_sim_superweapon)]
+#[test]
 fn fix_original_bugs_a_chrono_warp_killed_by_the_iron_curtain_leaves_no_mark() {
     for fix in [false, true] {
         let Some(mut rules) = retail_rules() else {

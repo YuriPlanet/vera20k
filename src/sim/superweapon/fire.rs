@@ -12,7 +12,7 @@
 //!
 //! A `PostClick=` type (retail ChronoWarpSpecial) pairs with the Super at its
 //! `PreDependent=` index: Fire_SW copies that Super's map cell before the
-//! click (`0x004FAE6C..0x004FAE8F`) and afterwards clears its charge
+//! click (`0x004FAE7F..0x004FAE82`) and afterwards clears its charge
 //! (`SuperClass::SetReadiness @ 0x006CB820`) and releases its anim
 //! (`SuperClass::StopPreclickAnim @ 0x006CB830`), which restarts its
 //! recharge. Every house holds one Super per `[SuperWeaponTypes]` entry from
@@ -295,6 +295,18 @@ impl Simulation {
             .then(|| post_click_source(self))
             .flatten()
             .and_then(|(name, pre)| Some((self.interner.get(name)?, pre)));
+        // Losing the last provider deactivates the Sphere (0x006CB7B0)
+        // without changing its hold. Refuse the destination before Fire_SW
+        // copies the retained source cell (0x004FAE7F).
+        if rules.fixes_original_bugs()
+            && sw.kind == SuperWeaponKind::ChronoWarp
+            && let Some((source, pre)) = paired
+            && pre.kind == SuperWeaponKind::ChronoSphere
+            && super_instance(&mut self.super_weapons, owner, source)
+                .is_some_and(|sphere| !sphere.is_active())
+        {
+            return false;
+        }
         // NPATCH (NPExt bug-fix changelog item 11, issue #2936): Fire_SW
         // 0x004FAE50 launches a PostClick= warp through ClickFire's PostClick
         // exemption (0x006CB933..0x006CB95F) even while its paired Sphere is
