@@ -466,18 +466,19 @@ impl MatchSession {
                     continue;
                 }
                 let setup = candidate.network_setup().unwrap();
-                let seated = |row: u8| {
-                    setup
-                        .humans
-                        .iter()
-                        .position(|human| human.raw_slot_index == Some(row))
-                };
-                if let Some(index) = seated(row) {
-                    // Its spectators move on past the new players.
-                    let free = (new_rows as u8..NETWORK_PLAYER_SLOT_COUNT as u8)
-                        .find(|row| seated(*row).is_none())
-                        .filter(|_| several && setup.humans[index].is_observer());
-                    let Some(free) = free else {
+                if let Some(index) = setup
+                    .humans
+                    .iter()
+                    .position(|human| human.raw_slot_index == Some(row))
+                {
+                    if !several || !setup.humans[index].is_observer() {
+                        continue;
+                    }
+                    // Growing the map should never put a spectator on
+                    // another person's row, an AI, or a pending join.
+                    let Some(free) = (new_rows as u8..NETWORK_PLAYER_SLOT_COUNT as u8)
+                        .find(|&row| candidate.unoccupied_extra_row(row))
+                    else {
                         continue;
                     };
                     candidate.editable_network_setup()?.humans[index].raw_slot_index = Some(free);

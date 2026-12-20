@@ -797,3 +797,41 @@ fn a_spectator_gap_respects_waiting_rows_player_closures_and_a_final_ai() {
     assert_eq!(room.network_vacancy(1), Some(NetworkVacancy::Closed));
     assert_eq!(room.network_vacancy(2), Some(NetworkVacancy::Waiting));
 }
+
+#[test]
+fn moving_a_spectator_past_new_starts_skips_ai_and_pending_joins() {
+    use super::{NetworkPhase, NetworkReturnContext, NetworkRowKind, NetworkVacancy};
+    use crate::skirmish_launch::AiDifficulty;
+
+    for context in [NetworkReturnContext::LanLobby, NetworkReturnContext::Wol] {
+        let mut room = two_player_room(context, Some(2));
+        let mut watcher = room.network_setup().unwrap().humans[1].clone();
+        watcher.set_observer(true);
+        for (row, name) in [(29, "Earlier"), (2, "Next")] {
+            watcher.raw_slot_index = Some(row);
+            watcher.name = name.into();
+            room.add_network_participant(watcher.clone()).unwrap();
+        }
+        assert_eq!(room.network_ai_seat(), Some(3));
+        room.choose_network_row_kind(3, NetworkRowKind::Ai(AiDifficulty::Normal))
+            .unwrap();
+        let NetworkPhase::Setup { vacancies, .. } = &mut room.network.as_mut().unwrap().phase
+        else {
+            panic!("editable room")
+        };
+        vacancies[4] = NetworkVacancy::Waiting;
+        let mode = room.network_setup().unwrap().mode.clone();
+        let removed = room
+            .select_network_map(mode, "THREE.MAP".into(), 3)
+            .unwrap();
+        assert!(removed.is_empty());
+        let setup = room.network_setup().unwrap();
+        super::validate_network_rows(setup).unwrap();
+        assert_eq!(setup.humans[2].raw_slot_index, Some(29));
+        assert!(setup.humans[3].is_observer());
+        assert_eq!(setup.humans[3].raw_slot_index, Some(5));
+        assert_eq!(room.network_vacancy(2), Some(NetworkVacancy::Open));
+        assert_eq!(room.network_display_ai(3), Some(AiDifficulty::Normal));
+        assert_eq!(room.network_vacancy(4), Some(NetworkVacancy::Waiting));
+    }
+}
