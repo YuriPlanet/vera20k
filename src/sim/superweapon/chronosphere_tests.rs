@@ -432,13 +432,6 @@ fn retail_chrono_warp_telefrags_the_unit_at_the_destination() {
     assert_eq!(cell(&sim, tank), TARGET);
 }
 
-/// A unit warped onto an Iron-Curtained one is killed by it (Update_Position
-/// `0x0071840F`), and Update_Position's tail still puts its raw occupation
-/// down (`0x0071872C..0x00718789`) after the kill's UnInit took it off the
-/// map, so its vehicle bit stays behind with nobody to clear it: an
-/// invisible obstacle. Under Fix Original Gameplay Bugs the tail skips the
-/// put for a dead owner, as Phobos's
-/// `TeleportLocomotionClass_MakeRoom_OccupationFix` (hook `0x71872C`).
 #[cfg(tests_sim_superweapon)]
 #[test]
 fn chronosphere_provider_loss_only_blocks_a_pending_warp_with_the_fix() {
@@ -490,6 +483,13 @@ fn chronosphere_provider_loss_with_a_second_provider() {
     assert!(sim.entities().get(tank).unwrap().chrono_warp_latch());
 }
 
+/// A unit warped onto an Iron-Curtained one is killed by it (Update_Position
+/// `0x0071840F`), and Update_Position's tail still puts its raw occupation
+/// down (`0x0071872C..0x00718789`) after the kill's UnInit took it off the
+/// map, so its vehicle bit stays behind with nobody to clear it: an
+/// invisible obstacle. Under Fix Original Gameplay Bugs the tail skips the
+/// put for a dead owner, as Phobos's
+/// `TeleportLocomotionClass_MakeRoom_OccupationFix` (hook `0x71872C`).
 #[cfg(tests_sim_superweapon)]
 #[test]
 fn fix_original_bugs_a_chrono_warp_killed_by_the_iron_curtain_leaves_no_mark() {
