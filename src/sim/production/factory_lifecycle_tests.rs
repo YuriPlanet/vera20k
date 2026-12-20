@@ -1974,3 +1974,55 @@ fn battle_lab_loss_uses_a_factory_link_changed_during_the_frame() {
         ]
     );
 }
+
+#[test]
+fn a_full_aircraft_count_blocks_fresh_orders_but_keeps_an_accepted_one() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::command::CommandRefusal;
+    use crate::sim::world::FrameEffects;
+
+    let mut ini = manager_ini();
+    ini.merge(&IniFile::from_str(
+        "[General]\nPadAircraft=ORCA\n[ORCA]\nAirportBound=yes\n\
+         [GAAIRC]\nStrength=1000\nNumberOfDocks=4\n[Clear]\nBuildable=yes\n",
+    ));
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 316);
+    let owner = sim.intern("Americans");
+    let jet = sim.intern("ORCA");
+    let category = ProductionCategory::Aircraft;
+    sim.spawn_object("GAAIRC", owner, 10, 14, 0, &rules)
+        .unwrap();
+    let set_airborne = |sim: &mut Simulation, count| {
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .tracking_mut_for_test()
+            .set_active_for_test(EntityCategory::Aircraft, jet, count);
+    };
+    let order = |sim: &mut Simulation| {
+        enqueue_by_type(sim, &rules, owner, jet, &mut FrameEffects::default(), false)
+    };
+    set_airborne(&mut sim, 4);
+    assert_eq!(order(&mut sim), Err(CommandRefusal::QueueFull));
+    set_airborne(&mut sim, 2);
+    order(&mut sim).unwrap();
+    order(&mut sim).unwrap();
+    assert_eq!(order(&mut sim), Err(CommandRefusal::QueueFull));
+    set_airborne(&mut sim, 4);
+    let cancelled = held_id(&sim, owner, category);
+    assert!(cancel_production_for_owner(
+        &mut sim,
+        &rules,
+        owner,
+        super::ProductionCancellation::Category(category),
+        false,
+        &mut FrameEffects::default()
+    ));
+    let next = sim.production.factories().view(owner, category).unwrap();
+    assert_ne!(held_id(&sim, owner, category), cancelled);
+    assert!(!sim.entities().contains(cancelled));
+    assert!(next.is_running());
+    assert_eq!(next.object.unwrap().type_id, jet);
+    assert!(next.queue.is_empty());
+}
