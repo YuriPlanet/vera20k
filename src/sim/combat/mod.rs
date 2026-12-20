@@ -40,7 +40,7 @@ pub use vera20k_sim_combat_core::sim::combat::cell_spread;
 pub mod combat_aoe;
 pub mod damage_text;
 pub(crate) mod combat_targeting;
-pub mod combat_weapon;
+pub use vera20k_sim_combat_core::sim::combat::combat_weapon;
 pub(crate) mod crit;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod crit_tests;
@@ -79,7 +79,7 @@ mod techno_death;
 use vera20k_sim_world::sim::combat::threat_mask;
 pub use threat_mask::quarry_mask;
 use vera20k_sim_combat_core::sim::combat::threat_posed;
-pub(crate) mod threat_range;
+pub(crate) use vera20k_sim_combat_core::sim::combat::threat_range;
 mod unit_damage_response;
 pub use vera20k_sim_combat_core::sim::combat::veterancy;
 pub mod world_fire;
@@ -161,6 +161,8 @@ mod ts_web_tests;
 mod unit_damage_response_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod walk_attack_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod weapon_selection_world_tests;
 
 pub use attack_target::object_distance_to;
 pub use attack_target::{TarCom, TargetKind};

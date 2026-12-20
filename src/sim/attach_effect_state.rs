@@ -1271,3 +1271,128 @@ impl AttachEffectInstance {
         self.source = source;
     }
 }
+
+/// Phobos `GeneralUtils::SafeMultiply(int, double)`: the product clamped to
+/// the `int` range, then MSVC's cast. The Wasm module range multiplier uses
+/// it in every build.
+fn safe_multiply(value: i32, multiplier: f64) -> i32 {
+    let product = f64::from(value) * multiplier;
+    if product > f64::from(i32::MAX) {
+        i32::MAX
+    } else if product < f64::from(i32::MIN) {
+        i32::MIN
+    } else {
+        cpp_i32(product)
+    }
+}
+
+/// Choose whose range effects apply to a shot. An open-topped transport
+/// can lend its modifiers while the boarding link survives, including
+/// after aircraft unload. Cargo and garrison membership alone never
+/// qualify. The type setting overrides the global default.
+pub fn range_modifier_source<'a>(
+    entity: &'a crate::sim::game_entity_state::GameEntity,
+    entities: Option<&'a crate::sim::entity_store::EntityStore>,
+    rules: &crate::rules::ruleset::RuleSet,
+    interner: &crate::sim::intern::StringInterner,
+) -> &'a crate::sim::game_entity_state::GameEntity {
+    if !rules.phobos() {
+        return entity;
+    }
+    let Some(entities) = entities else {
+        return entity;
+    };
+    let Some(transport_id) = entity.passenger_role().transporter() else {
+        return entity;
+    };
+    let Some(transport) = entities.get(transport_id) else {
+        return entity;
+    };
+    let Some(kind) = interner.object_type(transport.type_ref(), rules) else {
+        return entity;
+    };
+    let enabled = kind.open_topped_use_transport_range_modifiers().unwrap_or(
+        rules
+            .attach_effect_globals()
+            .open_topped_use_transport_range_modifiers,
+    );
+    if enabled && kind.open_topped {
+        transport
+    } else {
+        entity
+    }
+}
+
+/// Phobos `WeaponTypeExt::GetRangeWithModifiers`'s AttachEffect arm: every
+/// active effect whose weapon lists admit `weapon` multiplies the range (in
+/// leptons, clamped) and sums its `WeaponRange.ExtraRange`; the summed cells
+/// are converted to leptons and added after every multiplier, and the result
+/// floors at zero. The `-512` always-in-range sentinel returns before the
+/// fold, and a type with nothing to add leaves the range untouched.
+/// `entity` is the fold source [`range_modifier_source`] resolved.
+///
+/// Wasm module `WeaponRangeMultiplier` and `WeaponRangeExtra` modifiers on
+/// `entity` (`ext_modules::modifiers`) compose as one more effect for every
+/// weapon: their multiplier after the effects' multipliers, their leptons
+/// beside the summed extra range, then the same floor. With the Phobos switch
+/// off and no modules, the range reads as before.
+pub fn range_with_attach_effects(
+    entity: &crate::sim::game_entity_state::GameEntity,
+    weapon: &str,
+    range: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> i32 {
+    const WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS: i32 = -512;
+    if range == WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS {
+        return range;
+    }
+    // VERA's Extra Upgrade Crates: the Range crates taken, before the
+    // effects; none leaves the range untouched.
+    let crates = &entity.seldom.crate_multipliers;
+    let range = if range > 0 && crates.has_range() {
+        (f64::from(range) * crates.range_factor()).min(f64::from(i32::MAX / 2)) as i32
+    } else {
+        range
+    };
+    let module = entity.module_range_terms();
+    if rules.phobos() && entity.phobos_stat_multipliers().has_range_modifier {
+        let effects = rules.attach_effect_types().types();
+        let mut range = range;
+        let mut extra_range = 0.0;
+        for (_, effect) in entity.phobos_attach_effects().active_effects(effects) {
+            if !effect.has_range_modifier() {
+                continue;
+            }
+            if !effect.weapon_range_allow_weapons.is_empty()
+                && !effect
+                    .weapon_range_allow_weapons
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(weapon))
+            {
+                continue;
+            }
+            if effect
+                .weapon_range_disallow_weapons
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(weapon))
+            {
+                continue;
+            }
+            range = safe_multiply(range, effect.weapon_range_multiplier.max(0.0));
+            extra_range += effect.weapon_range_extra_range;
+        }
+        let (range, module_extra) = match module {
+            Some((multiplier, extra)) => (safe_multiply(range, multiplier), extra),
+            None => (range, 0),
+        };
+        // `Math::max(range, 0)` (`WeaponType/Body.cpp:467`).
+        return range
+            .wrapping_add(cpp_i32(extra_range * 256.0))
+            .wrapping_add(module_extra)
+            .max(0);
+    }
+    match module {
+        None => range,
+        Some((multiplier, extra)) => safe_multiply(range, multiplier).wrapping_add(extra).max(0),
+    }
+}
