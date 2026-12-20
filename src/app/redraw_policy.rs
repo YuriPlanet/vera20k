@@ -135,7 +135,7 @@ pub(crate) fn still_frame<R>(
                 || crate::app::radar_movie::has_pending(&match_state.match_presentation)
                 || presentation.effects().chrono_screen().active()
                 || presentation.sidebar().power_bar_anim().in_motion()
-                || match_state.messages.revealing()
+                || message_needs_draw(platform, match_state, diag)
                 || detail.threshold_wraps()
                 // Ares' FPS counter line shows each new sample's average.
                 || (presentation.toggles().ares_fps_counter()
@@ -176,6 +176,42 @@ pub(crate) fn still_frame<R>(
         }
         _ => None,
     }
+}
+
+/// A typing message can request a draw when the picture would otherwise
+/// stand. Camera changes, unit motion and input keep their usual deadlines.
+fn message_needs_draw(
+    platform: &PlatformState,
+    match_state: &MatchState,
+    diag: &DiagnosticsState,
+) -> bool {
+    let messages = &match_state.messages;
+    if messages.messages().is_empty() {
+        return false;
+    }
+    if platform.capture.running() || platform.redraw_gate.auditing() {
+        return messages.revealing();
+    }
+    let frame_ms = crate::app::match_runtime::network_match::game_frame_ms(
+        &platform.frame_pacer,
+        match_state.live_network.as_ref(),
+        &match_state.sim_runtime,
+    );
+    // Use the same clock as advance_messages, including its wraparound.
+    let now = match_state
+        .match_diagnostics
+        .presentation_now_ms(diag, &match_state.sim_runtime);
+    messages
+        .list()
+        .reveal_due(now as u32, reveal_interval_ms(frame_ms))
+}
+
+/// A paint consumes whole 16 ms typing steps and drops any remainder.
+/// Round down so a 22 ms network frame still permits a step at 16 ms.
+/// An unlimited game has no extra wait.
+fn reveal_interval_ms(game_frame_ms: Option<f32>) -> u32 {
+    let bucket = FRAME_BUCKET.as_millis() as u32;
+    game_frame_ms.unwrap_or_default() as u32 / bucket * bucket
 }
 
 /// The picture of a shell page outside a match, when it can stay on screen
@@ -284,7 +320,6 @@ pub(crate) fn draw_limits<R>(
             &match_state.sim_runtime,
         ),
         picture_interval,
-        !platform.capture.running() && match_state.messages.revealing(),
     )
 }
 
@@ -294,7 +329,6 @@ fn page_limits(
     os_cursor: bool,
     game_frame_ms: Option<f32>,
     picture_interval: Duration,
-    message_reveal: bool,
 ) -> DrawLimits {
     let picture = match page {
         // Each pass runs one slice of the load.
@@ -307,13 +341,6 @@ fn page_limits(
                 MENU_INTERVAL
             }
         }
-        // A revealing message repaints on every draw. Keep those draws on the
-        // match's game frame: typing must not double the battlefield's full
-        // draw rate beyond what its ticks already present (issue #6658). The
-        // reveal is wall-clock based, so it still types at the same speed.
-        ScreenPage::Battlefield if message_reveal => game_frame_ms.map_or(picture_interval, |ms| {
-            picture_interval.max(Duration::from_millis(ms as u64))
-        }),
         _ => picture_interval,
     };
     let pointer = os_cursor.then(|| match page {
@@ -381,14 +408,7 @@ mod tests {
     #[test]
     fn menus_battles_and_loads_have_their_own_limits() {
         let limits = |page, status_step, os_cursor| {
-            page_limits(
-                page,
-                status_step,
-                os_cursor,
-                Some(48.0),
-                PICTURE_INTERVAL,
-                false,
-            )
+            page_limits(page, status_step, os_cursor, Some(48.0), PICTURE_INTERVAL)
         };
         assert_eq!(
             limits(ScreenPage::MainMenu, false, true),
@@ -415,49 +435,93 @@ mod tests {
         );
         assert_eq!(limits(ScreenPage::Battlefield, false, false).pointer, None);
         assert_eq!(
-            page_limits(
-                ScreenPage::Battlefield,
-                false,
-                true,
-                None,
-                PICTURE_INTERVAL,
-                false
-            )
-            .pointer,
+            page_limits(ScreenPage::Battlefield, false, true, None, PICTURE_INTERVAL).pointer,
             Some(FRAME_BUCKET * 2),
             "unlimited speed has no game frame to wait for"
         );
     }
 
     #[test]
-    fn message_reveal_draws_at_the_game_frame_not_every_refresh() {
-        let reveal = |game_frame_ms| {
-            page_limits(
-                ScreenPage::Battlefield,
-                false,
-                true,
-                game_frame_ms,
-                PICTURE_INTERVAL,
-                true,
-            )
-            .picture
-        };
-        assert_eq!(reveal(Some(32.0)), Duration::from_millis(32));
-        assert_eq!(reveal(Some(48.0)), Duration::from_millis(48));
-        assert_eq!(reveal(None), PICTURE_INTERVAL);
-        assert_eq!(reveal(Some(8.0)), PICTURE_INTERVAL);
-        assert_eq!(
-            page_limits(
-                ScreenPage::Battlefield,
-                false,
-                true,
-                Some(48.0),
-                PICTURE_INTERVAL,
-                false,
-            )
-            .picture,
-            PICTURE_INTERVAL,
-            "an idle or fully shown message keeps the ordinary picture limit"
+    fn a_typing_message_only_wakes_a_still_battlefield_when_due() {
+        use crate::app::match_runtime::redraw_gate::{ProbeVerdict, RedrawGate};
+        use crate::ui::messages::{MessageList, MessagePost};
+        use crate::util::time::Instant;
+
+        let mut messages = MessageList::new(3, 0, 6, 500);
+        messages.add_message(
+            &MessagePost {
+                prefix: None,
+                text: "Reinforcements",
+                rgb: [1.0; 3],
+                timeout_ms: None,
+                silent: false,
+            },
+            0,
+            &|text| text.len() as i32 * 10,
         );
+        let delay = reveal_interval_ms(Some(32.0));
+        assert!(messages.reveal_due(100, delay), "first paint");
+        messages.advance_reveal(100);
+        assert!(!messages.reveal_due(116, delay));
+        assert!(messages.reveal_due(132, delay));
+        messages.advance_reveal(132);
+        assert_eq!(messages.messages()[0].reveal_count(), 3);
+        assert!(messages.reveal_due(148, reveal_interval_ms(Some(22.0))));
+        assert!(!messages.reveal_due(148, reveal_interval_ms(Some(96.0))));
+        assert_eq!(reveal_interval_ms(None), 0);
+        assert_eq!(reveal_interval_ms(Some(8.0)), 0);
+
+        let t = Instant::now();
+        let mut gate = RedrawGate::default();
+        let picture = |x, now| {
+            if messages.reveal_due(now, reveal_interval_ms(Some(96.0))) {
+                return None;
+            }
+            Some(StillFrame::Battlefield {
+                revision: Some(1),
+                composite: 1,
+                camera: [x, 0, 0],
+                shake_px: None,
+                tooltip: None,
+                sidebar_view: 0,
+                messages: 1,
+                detail_fps: 15,
+                talk_bubble: false,
+                atlas_growths: 0,
+                modules: None,
+                cheat_panel: 0,
+                panel_due: false,
+                fonts: 0,
+            })
+        };
+        let limits = page_limits(
+            ScreenPage::Battlefield,
+            false,
+            true,
+            Some(96.0),
+            PICTURE_INTERVAL,
+        );
+        gate.record_presented(picture(0, 132), t, limits);
+        let next = t + PICTURE_INTERVAL;
+        assert_eq!(
+            gate.probe_verdict(picture(0, 148), next, false),
+            ProbeVerdict::Stands
+        );
+        assert_eq!(
+            gate.probe_verdict(picture(1, 148), next, false),
+            ProbeVerdict::Draw
+        );
+        assert_eq!(
+            gate.probe_verdict(picture(0, 148), next, true),
+            ProbeVerdict::DrawMotion
+        );
+
+        assert_eq!(
+            gate.probe_verdict(picture(0, 228), t + Duration::from_millis(96), false),
+            ProbeVerdict::Draw
+        );
+
+        messages.advance_reveal(1_000);
+        assert!(!messages.reveal_due(1_100, delay), "finished message");
     }
 }
