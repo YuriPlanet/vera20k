@@ -76,6 +76,21 @@ pub struct BundledFont {
     pub baseline_shift: f32,
 }
 
+impl BundledFont {
+    /// Consumers outside the text engine, such as the replay exporter, need
+    /// the original font file even when registration is deferred.
+    pub fn embedded_bytes(&self) -> Option<std::borrow::Cow<'static, [u8]>> {
+        use std::borrow::Cow;
+        if let Some(data) = self.data {
+            return Some(Cow::Borrowed(data));
+        }
+        #[cfg(packed_fonts)]
+        return Some(Cow::Owned(unpack(self.file)));
+        #[cfg(not(packed_fonts))]
+        None
+    }
+}
+
 /// One embedded font file, as a `static` so the bytes exist once however many
 /// codegen units inline the function that asks for them. A browser build
 /// fetches its fonts (`web_fonts`), and the Android map-picture helper, built
