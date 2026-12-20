@@ -175,7 +175,7 @@ impl Simulation {
                         self,
                         rules,
                         stable_id,
-                        passenger::garrison_eject::GarrisonEjectMode::Release,
+                        passenger::garrison_eject::GarrisonEjectMode::Destroyed,
                         uninit_context.effects(),
                     );
                 }

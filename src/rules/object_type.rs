@@ -3188,6 +3188,8 @@ pub struct ObjectType {
     /// ReadBool default across reached rules layers. Executed controls:
     /// tools/input_oracle/selection_navigation.{json,meta.json,md}.
     pub is_selectable_combatant: bool,
+    /// Add at the head of the selection, as decided on the last actor read.
+    pub select_at_front: bool,
 
     /// `CanBeHidden=` (TechnoType `+0x724`): constructor `0x00711229` writes
     /// true; ReadINI (`0x007121EB..0x00712202`) reads it with ReadBool from

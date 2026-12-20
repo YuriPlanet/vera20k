@@ -41,6 +41,8 @@ pub enum ChooseMapLeave {
     UseSavedSeed(SavedSeedFile),
     /// Slide Choose Map out and commit the selection stored in `modal.use_selection`.
     UseSelection,
+    /// Finish an already closed editor after its room confirms or declines.
+    FinishGeneration { accept: bool },
     /// Slide Choose Map out and close it without changing selection.
     Cancel,
     /// Slide Choose Map out and open the Random Map setup modal.
@@ -1666,8 +1668,8 @@ fn choose_map_button(
     }
 }
 
-/// Show the AI-eject confirmation box when occupied AI rows exceed the map's
-/// player capacity.
+/// Ask before Use Map takes a seat away, including after downloading
+/// or generating a map.
 pub fn prompt_choose_map_eject(
     window: &crate::app::state::PlatformWindow,
     chrome: &ShellChromeOwner,
@@ -1676,7 +1678,51 @@ pub fn prompt_choose_map_eject(
     session: &MatchSession,
     selection: ChooseMapSelection,
 ) -> bool {
-    if !choose_map_would_eject_ai(chrome, skirmish_shell, maps, session, selection) {
+    let prompted = ask_about_map_seats(chrome, skirmish_shell, maps, session, selection);
+    if prompted {
+        window.request_redraw();
+    }
+    prompted
+}
+
+/// Preview a choice before starting the transition away from Choose Map.
+/// Return true when the chooser must stay open for confirmation.
+pub fn ask_about_map_seats(
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &mut SkirmishShellState,
+    maps: &Maps,
+    session: &MatchSession,
+    selection: ChooseMapSelection,
+) -> bool {
+    if chrome.shell_route() == ShellRoute::NetworkSetup {
+        let Some((index, file)) = resolve_choose_map_record(maps, selection) else {
+            return false;
+        };
+        let Some(mode) = selection.mode.resolve(maps.modes()) else {
+            return false;
+        };
+        let capacity = maps.catalog().shell_maps()[index].player_capacity;
+        let mode = crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode);
+        let (Some(before), Ok(after)) = (
+            session.network_setup(),
+            session.preview_network_map(mode, file, capacity),
+        ) else {
+            return false;
+        };
+        return chooser(skirmish_shell)
+            .is_some_and(|modal| modal.prompt_seat_changes(selection, before, &after));
+    }
+    let Some(limit) = selection
+        .record_index
+        .and_then(|record| maps.catalog().records().get(record))
+        .map(|record| record.player_capacity)
+    else {
+        return false;
+    };
+    if !crate::ui::skirmish_shell::ai_rows_beyond_limit_occupied(
+        skirmish_shell.opponents(),
+        limit.saturating_add(i32::from(skirmish_shell.player_observer())),
+    ) {
         return false;
     }
     if let Some(modal) = chooser(skirmish_shell) {
@@ -1685,36 +1731,7 @@ pub fn prompt_choose_map_eject(
             kind: ChooseMapPromptKind::EjectAi,
         });
     }
-    window.request_redraw();
     true
-}
-
-fn choose_map_would_eject_ai(
-    chrome: &ShellChromeOwner,
-    skirmish_shell: &SkirmishShellState,
-    maps: &Maps,
-    session: &MatchSession,
-    selection: ChooseMapSelection,
-) -> bool {
-    let Some(limit) = selection
-        .record_index
-        .and_then(|record| maps.catalog().records().get(record))
-        .map(|record| record.player_capacity)
-    else {
-        return false;
-    };
-    if chrome.shell_route() == ShellRoute::NetworkSetup {
-        return session.network_setup().is_some_and(|launch| {
-            launch
-                .opponents
-                .iter()
-                .any(|ai| i32::from(ai.raw_slot_index) >= limit.max(0))
-        });
-    }
-    crate::ui::skirmish_shell::ai_rows_beyond_limit_occupied(
-        skirmish_shell.opponents(),
-        limit.saturating_add(i32::from(skirmish_shell.player_observer())),
-    )
 }
 
 fn sync_choose_map_prompt(
@@ -1805,10 +1822,13 @@ pub fn answer_choose_map_prompt(
     ok: bool,
 ) -> Option<ChooseMapLeave> {
     use crate::ui::skirmish_shell::ChooseMapPromptAnswer as Answer;
+    if skirmish_shell.answer_deferred_generator(ok) {
+        return Some(ChooseMapLeave::FinishGeneration { accept: ok });
+    }
     match prompt.answer(ok) {
         Answer::UseMap => {
             if let Some(modal) = chooser(skirmish_shell) {
-                modal.message_box = None;
+                modal.accept_map_prompt();
             }
             if prompt.kind == ChooseMapPromptKind::Downloaded
                 && prompt_choose_map_eject(

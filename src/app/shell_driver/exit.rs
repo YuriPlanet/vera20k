@@ -362,6 +362,7 @@ impl ShellExitThen {
             Self::StartCampaign(selection) => App::commit_campaign_start(state, selection),
             Self::CancelRandomMap => crate::app::shell_random_map::cancel_random_map_setup(
                 state.config.game_config(),
+                &state.match_state.session,
                 &mut state.frontend.skirmish_shell_state,
                 &mut state.frontend.skirmish_aux,
                 &mut state.frontend.multiplayer_shell_runtime,

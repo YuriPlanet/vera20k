@@ -274,8 +274,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // the twelve absent Option fields of a saved processed type's DropPod
         // overrides, the four-byte parasite default read state and the
         // nine-byte jumpjet override default read state on that type, the
-        // two zeroed parasite rules scalars, and the one-byte `None` tag of
-        // that type's detached anim report.
+        // two zeroed parasite rules scalars, and the one-byte `None` tags for
+        // that type's detached anim report and selection priority.
         assert_eq!(
             bytes.len(),
             original_len
@@ -285,7 +285,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + PARASITE_DEFAULT_READ.len()
                 + JUMPJET_DEFAULT_READ.len()
                 + 2
-                + NONE_OPTION.len()
+                + 2 * NONE_OPTION.len()
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });

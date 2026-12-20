@@ -3,6 +3,45 @@
 use super::*;
 
 #[test]
+fn saved_selection_priority_round_trips_and_older_games_keep_their_order() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=First\n1=Last\n[First]\nPrimary=Gun\n[Last]\nPrimary=Cannon\n\
+         [Gun]\nDamage=10\n[Cannon]\nDamage=12\n",
+    ));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[First]\nStrength=100\n[Gun]\nDamage=0\n"),
+    );
+    let processed = layers.process().unwrap();
+    let priorities = |processed: &ProcessedRulesLayers| {
+        let rules = RuleSet::from_processed_rules(processed).unwrap();
+        ["First", "Last"].map(|name| rules.object(name).unwrap().select_at_front)
+    };
+    let bytes = save_codec::serialize(&processed).unwrap();
+    assert_eq!(
+        priorities(&save_codec::deserialize(&bytes).unwrap()),
+        [true, false]
+    );
+
+    // The old writer stored the weapons alone and always used final damage.
+    let previous = previous_layout(0xE752_322A).unwrap();
+    let old = save_codec::serialize_previous(&processed, &previous).unwrap();
+    let (restored, rest): (ProcessedRulesLayers, _) =
+        save_codec::deserialize_previous(&old, previous, &mut Vec::new()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(priorities(&restored), [false, true]);
+    let resaved = save_codec::serialize(&restored).unwrap();
+    assert_eq!(
+        priorities(&save_codec::deserialize(&resaved).unwrap()),
+        [false, true]
+    );
+}
+
+#[test]
 fn anim_crater_detached_report_converts_zero_for_older_writers() {
     use crate::rules::native_processing::processed_type::AnimTypeReferences;
 
