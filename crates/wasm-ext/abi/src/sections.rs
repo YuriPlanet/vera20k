@@ -15,6 +15,8 @@ pub const MODELS: &str = "vera.models";
 
 /// Models one module may declare.
 pub const MAX_MODELS: usize = 8;
+/// Longest model name, in bytes: what a launch's binding admits.
+pub const MAX_MODEL_NAME: usize = 64;
 
 /// The type and length of a model's request row or of one of its outputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

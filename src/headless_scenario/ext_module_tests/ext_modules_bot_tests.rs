@@ -867,6 +867,11 @@ fn a_bot_is_seated_only_with_the_models_it_declares() {
     modules
         .add_bot_with_models(1, "infer.wasm", &bytes, bind("POLICY", &package))
         .expect("names compare without case");
+    // A launch binds every name a module may declare, and no longer one.
+    assert_eq!(
+        crate::skirmish_launch::MAX_MODEL_NAME,
+        vera20k_wasm_ext::MAX_MODEL_NAME
+    );
 }
 
 /// A mod's or map's module gets no packages: one that declares a required

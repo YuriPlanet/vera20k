@@ -422,7 +422,7 @@ bytes: u32,               // Size of delivery area in bytes
 // vera.models (RFC 0003 section 3)
 format: u8,               // 1
 count: u32,               // At most 8
-[{ name_len: u16, name: [u8; name_len],   // Logical model name, unique
+[{ name_len: u16, name: [u8; name_len],   // Logical model name: ASCII, 1..64 bytes, unique ignoring case
    package_format: u16,   // 1
    contract: u16,         // Arithmetic contract version, 1
    optional: u8,          // 0 required, 1 optional

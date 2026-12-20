@@ -149,6 +149,10 @@ fn the_section_layout_is_checked() {
     assert!(bad((8, 1), &[(8, 0)], 0).contains("0 × 8 bits"));
     assert!(bad((8, 1), &[], 0).contains("0 outputs"));
     assert!(bad((8, 1), &[(8, 1)], 2).contains("optional byte"));
-    assert!(load(&[section(&[entry("", (8, 1), &[(8, 1)], 0)])]).contains("empty name"));
+    let named = |name: &str| load(&[section(&[entry(name, (8, 1), &[(8, 1)], 0)])]);
+    assert!(named("").contains("a name of 0 bytes"));
+    assert!(named(&"m".repeat(65)).contains("a name of 65 bytes, must be 1 to 64"));
+    let longest = section(&[entry(&"m".repeat(64), (8, 1), &[(8, 1)], 0)]);
+    assert!(module(&[(V11, INFO.0, INFO.1)], &[longest]).is_ok());
     assert!(load(&[one[..one.len() - 1].to_vec()]).contains("truncated"));
 }

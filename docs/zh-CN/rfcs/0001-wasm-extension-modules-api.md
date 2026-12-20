@@ -428,7 +428,7 @@ bytes: u32,               // 投递区的字节数
 // vera.models（RFC 0003 第 3 节）
 format: u8,               // 1
 count: u32,               // 至多 8
-[{ name_len: u16, name: [u8; name_len],   // 逻辑模型名，不得重复
+[{ name_len: u16, name: [u8; name_len],   // 逻辑模型名：ASCII，1..64 字节，不分大小写不得重复
    package_format: u16,   // 1
    contract: u16,         // 算术契约版本，1
    optional: u8,          // 0 必需，1 可选

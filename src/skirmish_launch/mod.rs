@@ -1134,6 +1134,10 @@ pub struct BotSeat {
 /// The longest bot file name a launch admits, in bytes.
 pub const MAX_BOT_FILE_NAME: usize = 64;
 
+/// Longest model name of a [`ModelBinding`], in bytes: the longest a
+/// module's `vera.models` section may declare.
+pub const MAX_MODEL_NAME: usize = 64;
+
 /// VERA: a model package a bot seat's module evaluates (RFC 0003 section
 /// 3): the module's declared logical `name` bound to a file of the Bots
 /// folder and its SHA-256. Every machine reads the file and refuses the
@@ -1143,8 +1147,8 @@ pub const MAX_BOT_FILE_NAME: usize = 64;
 pub struct ModelBinding {
     /// The bot seat's `raw_slot_index`.
     pub raw_slot_index: u8,
-    /// A `vera.models` name of the seat's module: ASCII, compared
-    /// case-insensitively.
+    /// A `vera.models` name of the seat's module: ASCII, at most
+    /// [`MAX_MODEL_NAME`] bytes, compared case-insensitively.
     pub name: String,
     /// A bare file name ending in `.scim` ([`valid_model_file_name`]).
     pub file: String,
@@ -1674,7 +1678,7 @@ impl SkirmishLaunchSession {
                 return Err(format!("model binding of seat {number}, which has no bot"));
             }
             let name = &binding.name;
-            if name.is_empty() || name.len() > 64 || !name.is_ascii() {
+            if name.is_empty() || name.len() > MAX_MODEL_NAME || !name.is_ascii() {
                 return Err(format!("bot seat {number}: {name:?} is not a model name"));
             }
             if index > 0 && {

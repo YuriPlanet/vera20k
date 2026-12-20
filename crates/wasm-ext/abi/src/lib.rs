@@ -26,8 +26,8 @@ pub use infer::{
     MAX_INFER_ROWS,
 };
 pub use sections::{
-    Delivery, MAX_MODEL_OUTPUTS, MAX_MODELS, MAX_NOTIFY_NAMES, MAX_VARS, ModelDecl, ModelTensor,
-    VarDecl, VarScope, Visibility, notify_collision, notify_id,
+    Delivery, MAX_MODEL_NAME, MAX_MODEL_OUTPUTS, MAX_MODELS, MAX_NOTIFY_NAMES, MAX_VARS, ModelDecl,
+    ModelTensor, VarDecl, VarScope, Visibility, notify_collision, notify_id,
 };
 pub use triggers::{EventRecord, TriggerDef};
 

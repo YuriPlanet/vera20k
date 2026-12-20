@@ -11,9 +11,9 @@
 //! and are rejected: a module declares each section in one place.
 
 pub use vera20k_wasm_ext_abi::sections::{
-    ACTIONS, DELIVERY, Delivery, MAX_MODEL_OUTPUTS, MAX_MODELS, MAX_NOTIFY_NAMES, MAX_VARS, MODELS,
-    ModelDecl, ModelTensor, NOTIFY, VARS, VarDecl, VarScope, Visibility, notify_collision,
-    notify_id,
+    ACTIONS, DELIVERY, Delivery, MAX_MODEL_NAME, MAX_MODEL_OUTPUTS, MAX_MODELS, MAX_NOTIFY_NAMES,
+    MAX_VARS, MODELS, ModelDecl, ModelTensor, NOTIFY, VARS, VarDecl, VarScope, Visibility,
+    notify_collision, notify_id,
 };
 
 /// What a module's custom sections declare.
@@ -262,7 +262,7 @@ fn parse_notify(data: &[u8]) -> Result<Vec<(String, i32)>, String> {
 /// u16, contract: u16, optional: u8, in_bits: u8, in_len: u32,
 /// output_count: u16, [{ bits: u8, len: u32 }; output_count] }; count]`
 /// (RFC 0003 section 3). Also rejects more than [`MAX_MODELS`] entries, an
-/// empty or repeated name, an input other than 8 or 16 bits, no outputs or
+/// empty or repeated name or one longer than [`MAX_MODEL_NAME`] bytes, an input other than 8 or 16 bits, no outputs or
 /// more than [`MAX_MODEL_OUTPUTS`], an output other than 8, 16 or 32 bits,
 /// a zero length and an `optional` byte other than 0 or 1.
 fn parse_models(data: &[u8]) -> Result<Vec<ModelDecl>, String> {
@@ -275,8 +275,11 @@ fn parse_models(data: &[u8]) -> Result<Vec<ModelDecl>, String> {
     let mut models: Vec<ModelDecl> = Vec::with_capacity(count as usize);
     for index in 0..count {
         let name = reader.name()?;
-        if name.is_empty() {
-            return Err(format!("model {index} has an empty name"));
+        if name.is_empty() || name.len() > MAX_MODEL_NAME {
+            return Err(format!(
+                "model {index} has a name of {} bytes, must be 1 to {MAX_MODEL_NAME}",
+                name.len()
+            ));
         }
         if models.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
             return Err(format!("duplicate name {name}"));
