@@ -359,11 +359,15 @@ impl MatchSession {
                     },
                 return_context,
                 room,
+                campaign_room,
                 ..
             }) = candidate.network.as_mut()
             else {
                 anyhow::bail!("network setup is not editable");
             };
+            // Preview and approval both need the new map's seats. Keep the
+            // mission limit on the live room until the host accepts the switch.
+            *campaign_room = None;
             // VERA: a guest sends K again for another map or mode (the
             // 5E4F49 mapsame test), which is news to the host's room.
             let old_file = launch.selected_map_file.as_deref().unwrap_or("");

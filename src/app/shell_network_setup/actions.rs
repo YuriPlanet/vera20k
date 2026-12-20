@@ -1781,8 +1781,6 @@ pub fn commit_map_selection(
         return Ok(false);
     };
     if leaving_campaign {
-        let speed = super::campaign_room::speed_and_options(session)?;
-        session.accept_campaign_room(None, speed)?;
         super::invalidate_network_agreement(protocol, session)?;
     }
     for human in change.removed {

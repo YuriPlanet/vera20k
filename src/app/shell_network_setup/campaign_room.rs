@@ -589,7 +589,7 @@ pub fn online_map_metadata(
     ))
 }
 
-pub(super) fn speed_and_options(session: &MatchSession) -> Result<i32> {
+fn speed_and_options(session: &MatchSession) -> Result<i32> {
     session
         .network_setup()
         .map(|launch| launch.options.game_speed)
