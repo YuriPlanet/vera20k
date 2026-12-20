@@ -6,9 +6,8 @@ import {
   loadMatchDefaults,
   offlineCheats,
   skirmishSpeed,
-  writeOriginalAi,
 } from '../state/matchDefaults';
-import { playText, replayFormatMessage } from '../features/playText';
+import { replayFormatMessage } from '../features/playText';
 import {
   exportDiagnosticsZip,
   isTauriRuntime,
@@ -1141,25 +1140,7 @@ export function createEngineController(deps: EngineControllerDeps) {
     openAccountModal();
   }
 
-  async function setOriginalAi(enabled: boolean): Promise<void> {
-    if (state.engine.savingSkirmishRules || state.engine.running || state.engine.probing) return;
-    state.engine.savingSkirmishRules = true;
-    renderAll();
-    try {
-      if (await writeOriginalAi(enabled) && !(await ensureSkirmishRulesReady(true))) {
-        showToast(tr().engineUi.skirmishRulesRefreshFailed, 'warning');
-      }
-    } catch {
-      await loadMatchDefaults(true);
-      showToast(playText('saveError'), 'warning');
-    } finally {
-      state.engine.savingSkirmishRules = false;
-      renderAll();
-    }
-  }
-
   async function triggerRealSkirmishLaunch(rematch?: LastLaunchMeta): Promise<void> {
-    if (state.engine.savingSkirmishRules) return;
     if (!(await ensureSkirmishRulesReady())) {
       showToast(tr().engineUi.skirmishRulesRefreshFailed, 'warning');
       return;
@@ -1383,7 +1364,6 @@ export function createEngineController(deps: EngineControllerDeps) {
     handleEngineExit,
     triggerRealCampaignLaunch,
     triggerRealSkirmishLaunch,
-    setOriginalAi,
     triggerRealDirectLaunch,
     triggerRealReplayLaunch,
   };

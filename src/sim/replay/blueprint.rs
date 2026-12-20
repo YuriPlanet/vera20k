@@ -66,8 +66,8 @@ pub struct AuthoredMatchStart {
     humans: Vec<SkirmishHumanSlot>,
     local_player_index: usize,
     opponents: Vec<SkirmishAiSlot>,
-    /// Before Brutal selected Westwood's AI, a Hard seat without a
-    /// commander marker meant the earlier VERA team AI.
+    /// Record every Westwood seat so older games without its marker
+    /// can still restore their VERA team AI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     original_ai_slots: Vec<u8>,
     constructor_roster: PreFillHouseRoster,
@@ -288,15 +288,15 @@ impl MatchStartBlueprint {
             options,
         );
         session.ai_player_count = facts.options.ai_players;
-        // Old replays have no Original AI marker. A Hard commander in one
-        // of those recordings predates the separate VERA AI choice.
+        // Older Easy and Medium seats lack an Original AI marker. A Medium
+        // seat could even have a commander after the multiplayer bonus.
         for seat in &session.opponents {
             let slot = seat.raw_slot_index;
             if facts.original_ai_slots.contains(&slot) {
                 session.original_ai_slots.push(slot);
             } else if !vera_commander_slots.contains(&slot) {
                 session.previous_vera_slots.push(slot);
-            } else if seat.difficulty == crate::skirmish_launch::AiDifficulty::Hard {
+            } else if seat.difficulty != crate::skirmish_launch::AiDifficulty::Vera {
                 session.legacy_commander_slots.push(slot);
             }
         }

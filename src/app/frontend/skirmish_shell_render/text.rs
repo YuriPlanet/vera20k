@@ -1098,6 +1098,7 @@ pub fn choose_map_prompt_labels(
     maps: &Maps,
     strings: &Strings,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
+    modal: &crate::ui::skirmish_shell::ChooseMapModalState,
 ) -> (String, String) {
     use crate::ui::skirmish_shell::ChooseMapPromptKind;
     let record = prompt
@@ -1139,10 +1140,14 @@ pub fn choose_map_prompt_labels(
             tr_fill("VERA:MapSaveFailed", &[("name", &name)])
         }
         (ChooseMapPromptKind::RandomMapFailed, _) => tr("VERA:RandomMapSaveFailed"),
+        (ChooseMapPromptKind::EjectPlayers, _) => modal
+            .seat_change_notice()
+            .unwrap_or_else(|| strings.label("GUI:EjectPlayers", "This map will remove players.")),
         _ => strings.label("GUI:EjectAIPlayers", "GUI:EjectAIPlayers"),
     };
     let ok = match prompt.kind {
         ChooseMapPromptKind::EjectAi
+        | ChooseMapPromptKind::EjectPlayers
         | ChooseMapPromptKind::Downloaded
         | ChooseMapPromptKind::RandomMapFailed => strings.label("GUI:Ok", "OK"),
         _ => tr("VERA:Download"),

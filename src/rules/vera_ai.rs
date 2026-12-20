@@ -161,12 +161,6 @@ pub struct BrainTuning {
     pub air_routes: bool,
     /// Once it found the enemy, a cheap unit keeps scouting all match.
     pub keep_scouting: bool,
-    /// A scout out that finds no way it lives through to any place it would
-    /// look at waits at the rally point this many frames before it heads out
-    /// again. 0: it heads out again as soon as a way seems clear. Off in the
-    /// stable profile; on for the selectable VERA AI
-    /// (`vera_ai_adaptive.ini`).
-    pub scout_turn_back: i32,
     /// It finds the land ways into its base from the enemy, posts a cheap
     /// unit at each one its army does not watch, and answers an enemy at
     /// one as a raid.
@@ -296,6 +290,12 @@ pub struct BrainTuning {
     /// fills and which stand empty. Off in the stable profile; on for the
     /// selectable VERA AI (`vera_ai_adaptive.ini`).
     pub skip_tank_bunkers: bool,
+    /// A unit it mind-controlled that the game sends into its own Grinder or
+    /// Bio Reactor (the capture fate, `[General] AICapture*=`) is left to go
+    /// there, out of its army, instead of taking orders of its own. Off in
+    /// the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub keep_capture_fate: bool,
     /// Its factories weigh the enemy's fliers as a front of their own, by
     /// their share of the worth of the enemy units it knows, so that
     /// anti-air answers the fliers it has seen.
@@ -346,9 +346,7 @@ pub struct BrainTuning {
     pub reach_refresh: bool,
     /// Its engineers mend first the bridge that opens the most: the way to
     /// the enemy, then a way to ore or to its refineries, also far from its
-    /// base; with the way to the enemy cut at a broken bridge whose hut it has
-    /// not seen, it trains an engineer and sends it to look for the hut. Off
-    /// in the stable profile; on for the selectable VERA AI.
+    /// base. Off in the stable profile; on for the selectable VERA AI.
     pub mend_routes: bool,
     /// It follows the enemy groups it sees, where each heads and what it is
     /// worth: it meets a group on its way to its buildings or miners before
@@ -547,7 +545,6 @@ impl Default for BrainTuning {
             routes: true,
             air_routes: false,
             keep_scouting: true,
-            scout_turn_back: 0,
             guard: true,
             guard_percent: 100,
             home_guard_percent: 0,
@@ -574,6 +571,7 @@ impl Default for BrainTuning {
             hidden_army: false,
             rate_garrisons: true,
             skip_tank_bunkers: false,
+            keep_capture_fate: false,
             air_front: true,
             balance_fronts: true,
             hold_drones: true,
@@ -659,7 +657,6 @@ impl BrainTuning {
             routes: section.read_bool("Routes", default.routes),
             air_routes: section.read_bool("AirRoutes", default.air_routes),
             keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
-            scout_turn_back: int("ScoutTurnBack", default.scout_turn_back).max(0),
             guard: section.read_bool("Guard", default.guard),
             guard_percent: int("GuardPercent", default.guard_percent).max(0),
             home_guard_percent: int("HomeGuardPercent", default.home_guard_percent).max(0),
@@ -686,6 +683,7 @@ impl BrainTuning {
             hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
             rate_garrisons: section.read_bool("RateGarrisons", default.rate_garrisons),
             skip_tank_bunkers: section.read_bool("SkipTankBunkers", default.skip_tank_bunkers),
+            keep_capture_fate: section.read_bool("KeepCaptureFate", default.keep_capture_fate),
             air_front: section.read_bool("AirFront", default.air_front),
             balance_fronts: section.read_bool("BalanceFronts", default.balance_fronts),
             hold_drones: section.read_bool("HoldDrones", default.hold_drones),
@@ -852,12 +850,9 @@ impl VeraAiRules {
     }
 }
 
-/// The scenario root a selected mod supplies: its computers play Original AI
-/// (`[General] VeraAI=no`) unless the root sets `VeraAI=`. VERA AI's values
-/// are tuned for the original game's rules, and a mod's own rules set its own
-/// AI keys; a mod that wants VERA AI writes `VeraAI=yes`. A mod that ships no
-/// rules plays the original game's, and VERA AI with them. The Original AI
-/// switch, composed before this, already sets the key.
+/// Preserve the historical rules root for mods with their own rules.
+/// Old recordings can depend on this default and the resulting rules digest.
+/// New skirmish choices select their controller independently.
 pub(crate) fn mod_scenario_root(root: Cow<'_, IniFile>) -> Cow<'_, IniFile> {
     if root
         .section("General")
@@ -1008,20 +1003,6 @@ mod tests {
         assert!(!BrainTuning::default().kite_air);
         assert!(!VeraAiRules::built_in().brain_tuning().kite_air);
         assert!(VeraAiRules::adaptive_settings(None).brain_tuning().kite_air);
-    }
-
-    /// A turned-back scout's wait is VERA AI's: the historical commanders
-    /// scout as they did, so their replays and saves stay as they were.
-    #[test]
-    fn scout_turn_back_is_on_for_vera_ai_only() {
-        assert_eq!(BrainTuning::default().scout_turn_back, 0);
-        assert_eq!(VeraAiRules::built_in().brain_tuning().scout_turn_back, 0);
-        assert_eq!(
-            VeraAiRules::adaptive_settings(None)
-                .brain_tuning()
-                .scout_turn_back,
-            1500
-        );
     }
 
     /// Repairable reach, the refresh and the mending by what a bridge opens
@@ -1276,6 +1257,18 @@ mod tests {
         assert!(!stable.skip_tank_bunkers);
         let adaptive = VeraAiRules::adaptive_settings(None).brain_tuning().clone();
         assert!(adaptive.skip_tank_bunkers);
+    }
+
+    /// Keeping the capture fate is VERA AI's: the historical commanders keep
+    /// ordering their captured units as before, so their replays and saves
+    /// stay as they were.
+    #[test]
+    fn capture_fates_are_kept_by_vera_ai_only() {
+        assert!(!BrainTuning::default().keep_capture_fate);
+        let stable = VeraAiRules::built_in().brain_tuning().clone();
+        assert!(!stable.keep_capture_fate);
+        let adaptive = VeraAiRules::adaptive_settings(None).brain_tuning().clone();
+        assert!(adaptive.keep_capture_fate);
     }
 
     /// The island-map keys are VERA AI's: the historical commanders keep

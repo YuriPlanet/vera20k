@@ -1093,12 +1093,13 @@ spread of the middle half of the round trips, null without a reply, 0 or null wi
 else `0..=2000`. With three replies or more, both leave out the first `HELLO`'s, which may
 wait on the path setting up. An address no longer among the lobby's relays is ignored.
 
-The lobby keeps a session's last three reports of each relay for 30 minutes. They decide
-what is the player's alone: their federation home, the relay they watch from, and their
-room pings, 9999 at a relay they could not reach. Where players share a choice, as the
-match relay and whether a match federates, a report counts only as evidence that a relay
-is better for its player, so no report can rule a relay out or put another player on a
-relay whose country list leaves them out (lobby README, "Relay probes"). A request from
+The lobby keeps a session's last three reports per relay for 30 minutes. They help select
+the player's federation home and watch relay. Room pings show 9999 if the player could
+not reach the selected relay. A single miss cannot move a shared match. After two full
+checks fail at one relay while another answers, the lobby can choose an alternative
+that answered every player's latest check. The change must stay within 20 ms of the
+original route's score for each player without repeated failures. A reply ends the
+failure streak. Matches already in progress keep their routes. A request from
 another country than the last report, or 200 km or more from it, clears the session's
 reports; unless that request was the report, the lobby then sends the session
 `relay_probes_cleared`, and the game probes again without showing it.

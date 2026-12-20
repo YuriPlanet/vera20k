@@ -58,8 +58,8 @@ use crate::sim::movement::ground_pose::{
     position_world_coord, query_object_cell, terrain_projection_differs,
 };
 use crate::sim::movement::infantry_action::{
-    ActionInput, DO_PARADROP, DefaultArm, default_arm_request, movement_request, sequence_complete,
-    sequencer_takes_default_arm,
+    ActionInput, DO_PARADROP, DefaultArm, default_arm_request, guard_outside_map, movement_request,
+    sequence_complete, sequencer_takes_default_arm,
 };
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_GROUND, STATE_TRANSLATE};
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
@@ -1349,6 +1349,13 @@ fn compute_pure_infantry(
     let mission = world.entities.mission_at(slot);
     if !shared_foot_tail_is_pure(view, entity, status, quiet)
         || world.entities.ion_blast_lift_pixels_at(slot) != 0
+        || guard_outside_map(
+            entity,
+            mission,
+            world.playfield_bounds,
+            world.playfield_size_height,
+            world.terrain,
+        )
     {
         return PostTurnPlan::Deferred;
     }

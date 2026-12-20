@@ -277,6 +277,9 @@ pub const MEGAMISSION_OWNED_PAYLOAD_LEN: usize = 23;
 
 pub const ABSTRACT_OBJECT_TARGET_KIND: u8 = 0x34;
 pub const CELL_TARGET_KIND: u8 = 0x0b;
+/// VERA orders v1. The kind distinguishes two cell words from every
+/// retail token, including noncanonical signed values in old recordings.
+pub const EXTENDED_CELL_TARGET_KIND_V1: u8 = 0x8b;
 pub const NULL_TARGET_KIND: u8 = 0;
 const MOVE_ACTION: u8 = 2;
 const AREA_GUARD_ACTION: u8 = 11;
@@ -1306,7 +1309,7 @@ impl ArchiveRecord {
         // only the second token is additional. Flags and tail stay untouched.
         record.write_object_target(ARCHIVE_OPCODE, self.house_id, self.frame, self.entity_id);
         if self.house_id >= 0 {
-            let (value, kind) = self.target.token()?;
+            let (value, kind) = self.target.order_token()?;
             record.payload_mut()[5..9].copy_from_slice(&value.to_le_bytes());
             record.payload_mut()[9] = kind;
         }
@@ -1321,8 +1324,8 @@ impl ArchiveRecord {
         // Target6E6E20's unrecognized/NULL kind returns NULL (6E6F0F),
         // which ARCHIVE stores. Object existence is resolved only at dispatch.
         let target = match record.payload()[9] {
-            CELL_TARGET_KIND | ABSTRACT_OBJECT_TARGET_KIND => {
-                MegaMissionTarget::from_token(value, record.payload()[9])?
+            CELL_TARGET_KIND | EXTENDED_CELL_TARGET_KIND_V1 | ABSTRACT_OBJECT_TARGET_KIND => {
+                MegaMissionTarget::from_order_token(value, record.payload()[9])?
             }
             _ => MegaMissionTarget::Null,
         };
@@ -1497,13 +1500,42 @@ pub enum MegaMissionTarget {
     Object { id: i32 },
 }
 
+fn extended_order_cell(x: i16, y: i16) -> bool {
+    // Only the last columns can overflow the decimal row. Row zero
+    // lies outside every allocated map diamond.
+    let side = crate::map::cell_index::MAX_CELL_SIDE as i16;
+    (CELL_TOKEN_ROW_STRIDE as i16..side).contains(&x) && (1..side).contains(&y)
+}
+
 impl MegaMissionTarget {
+    /// The retail token, also used by compatibility interfaces.
     pub fn token(self) -> Result<(i32, u8), MegaMissionCellTokenError> {
         match self {
             Self::Null => Ok((0, NULL_TARGET_KIND)),
             Self::Cell { x, y } => Ok((encode_megamission_cell_token(x, y)?, CELL_TARGET_KIND)),
             Self::Object { id } => Ok((id, ABSTRACT_OBJECT_TARGET_KIND)),
         }
+    }
+
+    /// Orders and waypoints use the retail bytes wherever possible. On
+    /// larger maps the remaining columns use X in the low word and Y in
+    /// the high word, keeping the same five-byte record field.
+    pub fn order_token(self) -> Result<(i32, u8), MegaMissionCellTokenError> {
+        match self.token() {
+            Err(MegaMissionCellTokenError { x, y }) if extended_order_cell(x, y) => {
+                let value = (i32::from(y) << 16) | i32::from(x);
+                Ok((value, EXTENDED_CELL_TARGET_KIND_V1))
+            }
+            result => result,
+        }
+    }
+
+    pub fn from_order_token(value: i32, kind: u8) -> Option<Self> {
+        if kind == EXTENDED_CELL_TARGET_KIND_V1 {
+            let (x, y) = (value as i16, (value >> 16) as i16);
+            return extended_order_cell(x, y).then_some(Self::Cell { x, y });
+        }
+        Self::from_token(value, kind)
     }
 
     pub fn from_token(value: i32, kind: u8) -> Option<Self> {
@@ -1575,11 +1607,11 @@ impl MegaMissionRecord {
                 destination,
             } => (mission as u8, target, destination),
         };
-        let (target_value, target_kind) = target.token()?;
-        let (destination_value, destination_kind) = destination.token()?;
+        let (target_value, target_kind) = target.order_token()?;
+        let (destination_value, destination_kind) = destination.order_token()?;
         let (auxiliary_value, auxiliary_kind) = match self.auxiliary {
             MegaMissionTarget::Null => (self.source_id, NULL_TARGET_KIND),
-            auxiliary => auxiliary.token()?,
+            auxiliary => auxiliary.order_token()?,
         };
         let payload = &mut record.payload_mut()[..MEGAMISSION_OWNED_PAYLOAD_LEN];
         payload[MEGAMISSION_SOURCE_VALUE_OFFSET..MEGAMISSION_SOURCE_KIND_OFFSET]
@@ -1639,9 +1671,11 @@ impl MegaMissionRecord {
         if payload[MEGAMISSION_SOURCE_KIND_OFFSET] != ABSTRACT_OBJECT_TARGET_KIND {
             return None;
         }
-        let target =
-            MegaMissionTarget::from_token(secondary, payload[MEGAMISSION_SECONDARY_KIND_OFFSET])?;
-        let destination = MegaMissionTarget::from_token(
+        let target = MegaMissionTarget::from_order_token(
+            secondary,
+            payload[MEGAMISSION_SECONDARY_KIND_OFFSET],
+        )?;
+        let destination = MegaMissionTarget::from_order_token(
             destination,
             payload[MEGAMISSION_DESTINATION_KIND_OFFSET],
         )?;
@@ -1651,7 +1685,7 @@ impl MegaMissionRecord {
         let auxiliary = if payload[MEGAMISSION_AUXILIARY_KIND_OFFSET] == NULL_TARGET_KIND {
             MegaMissionTarget::Null
         } else {
-            MegaMissionTarget::from_token(
+            MegaMissionTarget::from_order_token(
                 i32::from_le_bytes(
                     payload[MEGAMISSION_AUXILIARY_VALUE_OFFSET..MEGAMISSION_AUXILIARY_KIND_OFFSET]
                         .try_into()
@@ -2576,6 +2610,60 @@ mod tests {
             .write_into(&mut record),
             Err(MegaMissionCellTokenError { x: 1000, y: 0 })
         );
+    }
+
+    #[test]
+    fn colossal_orders_cover_the_playable_edge_without_changing_retail_tokens() {
+        use super::{CELL_TARGET_KIND, EXTENDED_CELL_TARGET_KIND_V1};
+        use crate::map::playfield::{PlayfieldBounds, size_diamond_contains};
+
+        let field = PlayfieldBounds::from_raw_local_size(504, 512, [2, 5, 500, 500]);
+        let cell = |x, y| MegaMissionTarget::Cell { x, y };
+        assert_eq!(cell(999, 510).order_token(), Ok((510999, CELL_TARGET_KIND)));
+        assert_eq!(
+            MegaMissionTarget::from_order_token(511000, CELL_TARGET_KIND),
+            Some(cell(0, 511))
+        );
+        let wide = EXTENDED_CELL_TARGET_KIND_V1;
+        assert_eq!(
+            cell(1000, 510).order_token(),
+            Ok(((510 << 16) | 1000, wide))
+        );
+        for (level, expected) in [(0, 72), (4, 110), (8, 156)] {
+            let mut covered = 0;
+            for x in 1000..1024 {
+                for y in 1..1024 {
+                    if size_diamond_contains(504, 512, (x, y))
+                        && field.contains_height_aware_packed(x.into(), y.into(), level, 0)
+                    {
+                        let (value, kind) = cell(x, y).order_token().unwrap();
+                        assert_eq!(kind, wide);
+                        assert_eq!(
+                            MegaMissionTarget::from_order_token(value, kind),
+                            Some(cell(x, y))
+                        );
+                        covered += 1;
+                    }
+                }
+            }
+            assert_eq!(covered, expected);
+        }
+        for (x, y) in [(999, 510), (1000, 0), (1024, 510), (1000, -1), (1000, 1024)] {
+            let value = (i32::from(y) << 16) | i32::from(x);
+            assert_eq!(MegaMissionTarget::from_order_token(value, wide), None);
+            if x >= 1000 {
+                assert!(cell(x, y).order_token().is_err());
+            }
+        }
+        let mut record = CommandRecord::encode(0, 0, 0, &[]).unwrap();
+        let rally = ArchiveRecord {
+            house_id: 1,
+            frame: 1,
+            entity_id: 7,
+            target: cell(1000, 510),
+        };
+        rally.write_into(&mut record).unwrap();
+        assert_eq!(ArchiveRecord::decode(&record), Some(rally));
     }
 
     #[test]

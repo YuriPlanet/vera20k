@@ -27,12 +27,12 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::command::{
-    CELL_TARGET_KIND, Command, CommandEnvelope, CommandRecord, MEGAMISSION_ACTION_OFFSET,
-    MEGAMISSION_AUXILIARY_VALUE_OFFSET, MEGAMISSION_DESTINATION_VALUE_OFFSET, MEGAMISSION_OPCODE,
-    MEGAMISSION_PLANNING_OFFSET, MEGAMISSION_SECONDARY_KIND_OFFSET,
-    MEGAMISSION_SECONDARY_VALUE_OFFSET, MEGAMISSION_SOURCE_KIND_OFFSET,
-    MEGAMISSION_SOURCE_VALUE_OFFSET, MegaMissionOrder, MegaMissionRecord, MegaMissionTarget,
-    NULL_TARGET_KIND,
+    CELL_TARGET_KIND, Command, CommandEnvelope, CommandRecord, EXTENDED_CELL_TARGET_KIND_V1,
+    MEGAMISSION_ACTION_OFFSET, MEGAMISSION_AUXILIARY_VALUE_OFFSET,
+    MEGAMISSION_DESTINATION_VALUE_OFFSET, MEGAMISSION_OPCODE, MEGAMISSION_PLANNING_OFFSET,
+    MEGAMISSION_SECONDARY_KIND_OFFSET, MEGAMISSION_SECONDARY_VALUE_OFFSET,
+    MEGAMISSION_SOURCE_KIND_OFFSET, MEGAMISSION_SOURCE_VALUE_OFFSET, MegaMissionOrder,
+    MegaMissionRecord, MegaMissionTarget, NULL_TARGET_KIND,
 };
 use crate::sim::command_queue::DoList;
 use crate::sim::command_queue::LocalCommandStage;
@@ -87,9 +87,10 @@ pub struct PlanningState {
     live_token_count: usize,
     // AC4B84 is independently mutated accounting. Prune/node delete can
     // leave a charge behind even after a path becomes empty.
-    // Retail has 24 slots; extend the same owner to VERA's 30 players plus
-    // Neutral/Special, matching its 32-bit House masks.
+    // Preserve the original save's 32 counters. Authored roles and grants
+    // use registration order, which can put either house beyond those rows.
     house_charges: [i32; 32],
+    extra_house_charges: Vec<i32>,
     /// `0x00AC4CF6`: set while [`PlanningState::begin_select_expansion`]
     /// Selects partners, so their Selects (and any Select their tag events
     /// start) do not expand. Clear between calls; neither saved nor hashed.
@@ -126,7 +127,8 @@ impl Serialize for LiveTokenOrder<'_> {
 impl Serialize for PlanningState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
-        #[serde(rename = "PlanningState")]
+        // The historical writer and reader must agree on the field owner.
+        #[serde(rename = "StoredPlanningState")]
         struct StoredPlanningStateRef<'a> {
             next_node: u64,
             nodes: &'a BTreeMap<u64, PlanningNode>,
@@ -134,6 +136,7 @@ impl Serialize for PlanningState {
             token_order: LiveTokenOrder<'a>,
             house_charges: &'a [i32; 32],
             pending_publication: &'a Vec<CommandRecord>,
+            extra_house_charges: &'a [i32],
         }
         StoredPlanningStateRef {
             next_node: self.next_node,
@@ -145,6 +148,7 @@ impl Serialize for PlanningState {
             },
             house_charges: &self.house_charges,
             pending_publication: &self.pending_publication,
+            extra_house_charges: &self.extra_house_charges,
         }
         .serialize(serializer)
     }
@@ -160,6 +164,8 @@ impl<'de> Deserialize<'de> for PlanningState {
             token_order: Vec<u64>,
             house_charges: [i32; 32],
             pending_publication: Vec<CommandRecord>,
+            #[serde(default)]
+            extra_house_charges: Vec<i32>,
         }
         let stored = StoredPlanningState::deserialize(deserializer)?;
         if crate::util::save_codec::layout::describing() {
@@ -177,6 +183,7 @@ impl<'de> Deserialize<'de> for PlanningState {
             token_positions: LookupMap::default(),
             live_token_count,
             house_charges: stored.house_charges,
+            extra_house_charges: stored.extra_house_charges,
             select_expanding: false,
             unarmed_in_batch: None,
             formation_batch: false,
@@ -409,9 +416,45 @@ impl PlanningPath {
 }
 
 impl PlanningState {
+    fn charge(&self, index: usize) -> i32 {
+        if let Some(&charge) = self.house_charges.get(index) {
+            return charge;
+        }
+        self.extra_house_charges
+            .get(index - self.house_charges.len())
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Allocate only for an actual high-house charge. Drop trailing zeroes
+    /// so releasing a path restores the same saved and hashed counter state.
+    fn change_charge(&mut self, index: usize, delta: i32) {
+        let value = self.charge(index).saturating_add(delta).max(0);
+        if let Some(charge) = self.house_charges.get_mut(index) {
+            *charge = value;
+            return;
+        }
+        let offset = index - self.house_charges.len();
+        if offset >= self.extra_house_charges.len() {
+            if value == 0 {
+                return;
+            }
+            self.extra_house_charges.resize(offset + 1, 0);
+        }
+        self.extra_house_charges[offset] = value;
+        while self.extra_house_charges.last() == Some(&0) {
+            self.extra_house_charges.pop();
+        }
+    }
+
     /// The location index is derived from authoritative nodes. Reject broken
     /// graph references before restored plans can reach connect/consume.
     fn restore_index(&mut self) -> Result<(), &'static str> {
+        if self.extra_house_charges.last() == Some(&0)
+            || self.extra_house_charges.iter().any(|&charge| charge < 0)
+        {
+            return Err("invalid extended planning charges");
+        }
         for record in &self.pending_publication {
             if !planning_dispatch_record(record)
                 || MegaMissionRecord::decode_planned(record).is_none()
@@ -512,6 +555,7 @@ impl PlanningState {
             && self.paths.is_empty()
             && self.live_token_count == 0
             && self.house_charges.iter().all(|charge| *charge == 0)
+            && self.extra_house_charges.is_empty()
             && self.pending_publication.is_empty()
         {
             return;
@@ -548,6 +592,10 @@ impl PlanningState {
         debug_assert_eq!(live_tokens.len(), self.live_token_count);
         live_tokens.hash(hasher);
         self.house_charges.hash(hasher);
+        if !self.extra_house_charges.is_empty() {
+            b"extra-house-charges".hash(hasher);
+            self.extra_house_charges.hash(hasher);
+        }
         for (actor, path) in &self.paths {
             actor.hash(hasher);
             (
@@ -808,6 +856,14 @@ pub(crate) fn validate_planning_references(
     houses: &Houses,
     planning: &crate::sim::world::planning::PlanningState,
 ) -> Result<(), &'static str> {
+    if planning.extra_house_charges.len()
+        > houses
+            .order()
+            .len()
+            .saturating_sub(planning.house_charges.len())
+    {
+        return Err("missing house for planning charges");
+    }
     let validate_house = |record: &CommandRecord| {
         command_sender_owner(session, houses, record.house_id())
             .map(|_| ())
@@ -963,9 +1019,7 @@ pub fn planning_house_has_capacity(
 ) -> bool {
     let retained = houses
         .index_of(owner)
-        .and_then(|index| planning.house_charges.get(index))
-        .copied()
-        .unwrap_or(0);
+        .map_or(0, |index| planning.charge(index));
     let additional = selected
         .iter()
         .filter(|actor| {
@@ -995,7 +1049,9 @@ pub fn planning_selection_has_capacity(
         let Some(authority) = local_planning_authority(session, houses, owner) else {
             return false;
         };
-        let mut charges = planning.house_charges;
+        // Tally the fresh actors of each permitted house before queuing any.
+        let mut fresh: smallvec::SmallVec<[i32; 128]> =
+            smallvec::smallvec![0; houses.order().len()];
         for &actor in selected {
             if !authority.permits(entities, interner, session, houses, actor)
                 || planning
@@ -1005,37 +1061,21 @@ pub fn planning_selection_has_capacity(
             {
                 continue;
             }
-            let Some(charge) = entities
+            let Some(index) = entities
                 .get(actor)
                 .and_then(|entity| houses.index_of(entity.owner()))
-                .and_then(|index| charges.get_mut(index))
             else {
                 return false;
             };
-            *charge = charge.saturating_add(1);
-            if *charge > PLANNING_UNIT_LIMIT {
+            fresh[index] = fresh[index].saturating_add(1);
+            if planning.charge(index).saturating_add(fresh[index]) > PLANNING_UNIT_LIMIT {
                 return false;
             }
         }
         return true;
     }
     let player = session.current_house().unwrap_or(owner);
-    let retained = houses
-        .index_of(player)
-        .and_then(|index| planning.house_charges.get(index))
-        .copied()
-        .unwrap_or(0);
-    let additional = selected
-        .iter()
-        .filter(|actor| {
-            entities.contains(**actor)
-                && planning
-                    .paths
-                    .get(*actor)
-                    .is_none_or(|path| path.nodes.is_empty())
-        })
-        .count();
-    additional <= PLANNING_UNIT_LIMIT.saturating_sub(retained).max(0) as usize
+    planning_house_has_capacity(entities, houses, planning, player, selected)
 }
 
 impl Simulation {
@@ -1152,7 +1192,7 @@ pub fn encode_house_planning_record(
             .ok()?;
             record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
             record.payload_mut()[4] = kind;
-            let (value, kind) = target.token().ok()?;
+            let (value, kind) = target.order_token().ok()?;
             record.payload_mut()[5..9].copy_from_slice(&value.to_le_bytes());
             record.payload_mut()[9] = kind;
             record
@@ -1406,7 +1446,7 @@ fn planning_connect_record_to_node(
     .ok()?;
     record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
     record.payload_mut()[4] = kind;
-    let (value, kind) = planning.nodes[&node].target()?.token().ok()?;
+    let (value, kind) = planning.nodes[&node].target()?.order_token().ok()?;
     record.payload_mut()[5..9].copy_from_slice(&value.to_le_bytes());
     record.payload_mut()[9] = kind;
     Some(record)
@@ -1490,7 +1530,7 @@ fn planning_delete_record_for_node(
     node: u64,
 ) -> Option<CommandRecord> {
     let mut record = planning_header(session, houses, owner, 0x2c)?;
-    let (value, kind) = planning.nodes[&node].target()?.token().ok()?;
+    let (value, kind) = planning.nodes[&node].target()?.order_token().ok()?;
     record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
     record.payload_mut()[4] = kind;
     Some(record)
@@ -1641,6 +1681,26 @@ pub fn planning_draw_graph(
             retained_highlighted_node,
         )
     })
+}
+
+/// Most actors get a token at spawn, even if they never have a plan.
+/// Only Deliberate can draw from that token alone. Check token membership
+/// later, once we know which actors actually need a full row.
+fn planning_draw_candidates(entities: &EntityStore, planning: &PlanningState) -> Vec<u64> {
+    let mut ids: Vec<_> = entities
+        .selected_or_on_mission_ids(crate::sim::mission::MissionType::Deliberate)
+        .collect();
+    if !planning.paths.is_empty() {
+        ids.extend(
+            planning
+                .paths
+                .iter()
+                .filter_map(|(&actor, path)| (!path.nodes.is_empty()).then_some(actor)),
+        );
+        ids.sort_unstable();
+        ids.dedup();
+    }
+    ids
 }
 
 fn build_planning_draw_graph(
@@ -1816,7 +1876,10 @@ fn build_planning_draw_graph(
     }
     let mut actors = Vec::new();
     use crate::sim::mission::MissionType;
-    for (actor_id, entity, hot) in entities.iter_with_hot() {
+    for actor_id in planning_draw_candidates(entities, planning) {
+        let Some((entity, hot)) = entities.get_with_hot(actor_id) else {
+            continue;
+        };
         let path = (!planning.paths.is_empty())
             .then(|| planning.paths.get(&actor_id))
             .flatten();
@@ -2960,12 +3023,8 @@ fn release_planning_charge(
 ) {
     if let Some(index) = planning_actor_house(entities, session, houses, actor)
         .and_then(|house| houses.index_of(house))
-        && let Some(charge) = planning.house_charges.get_mut(index)
     {
-        *charge = charge.wrapping_sub(1);
-        if *charge < 0 {
-            *charge = 0;
-        }
+        planning.change_charge(index, -1);
     }
 }
 
@@ -3497,9 +3556,8 @@ fn planning_append(
     };
     if !planning_has_remaining_nodes(&*planning, actor)
         && let Some(index) = charge_house
-        && let Some(charge) = planning.house_charges.get_mut(index)
     {
-        *charge = charge.wrapping_add(1);
+        planning.change_charge(index, 1);
     }
     // With no tail the actor joins alone (0x00633FA0). Otherwise
     // 0x00639A50 gives every member of that tail, in encounter order, a
@@ -4133,7 +4191,8 @@ fn planning_record_target(record: &CommandRecord) -> Option<MegaMissionTarget> {
 /// event's mission byte (+0xC) and that kind.
 fn planning_continual(mission: u8, kind: u8) -> bool {
     matches!(mission, 1 | 11)
-        && (kind == CELL_TARGET_KIND || (mission == 11 && kind == NULL_TARGET_KIND))
+        && (matches!(kind, CELL_TARGET_KIND | EXTENDED_CELL_TARGET_KIND_V1)
+            || (mission == 11 && kind == NULL_TARGET_KIND))
 }
 
 fn coord_cell(coord: DriveCoord) -> Option<(u16, u16)> {
@@ -4162,7 +4221,7 @@ pub(super) fn planning_record_actor(record: &CommandRecord) -> Option<u64> {
 
 fn read_target(record: &CommandRecord, offset: usize) -> Option<MegaMissionTarget> {
     let payload = record.payload();
-    MegaMissionTarget::from_token(
+    MegaMissionTarget::from_order_token(
         i32::from_le_bytes(payload.get(offset..offset + 4)?.try_into().ok()?),
         *payload.get(offset + 4)?,
     )

@@ -1939,6 +1939,13 @@ impl ResolvedTerrainGrid {
             .filter_map(|(index, cell)| self.is_allocated(index).then_some(cell))
     }
 
+    /// A loaded map has an allocation mask for its Size diamond. Rectangular
+    /// terrain grids have no such boundary, even if a local view is set.
+    #[inline]
+    pub fn has_size_diamond(&self) -> bool {
+        self.native_allocated.is_some()
+    }
+
     /// Whether the cell at storage `index` is allocated, one [`Self::iter`]
     /// yields.
     #[inline]
