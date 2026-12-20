@@ -808,6 +808,10 @@ impl Simulation {
                 }
                 Ok(())
             }
+            Command::SelectGesture { mutation, planning } => {
+                self.apply_selection_gesture(mutation, *planning, rules, frame_effects);
+                Ok(())
+            }
             Command::Scatter { entity_id } => {
                 // Event7 4C7859..4C78D5: clear planning tokens, then Foot,
                 // alive, on-map and untethered. There is no HP/owner/mission

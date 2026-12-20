@@ -2117,13 +2117,52 @@ pub enum Command {
         scope_buildings: Vec<u64>,
         repeat: bool,
     },
+    /// Preserve the original contacts for local selections that can run
+    /// callbacks. Keep the older snapshot variant and its saved index.
+    SelectGesture {
+        mutation: SelectionMutation,
+        planning: bool,
+    },
+}
+
+/// A local selection clears first, removes individual members, then
+/// attempts each contact in encounter order. The client owns group order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectionMutation {
+    pub clear: bool,
+    pub deselect: Vec<u64>,
+    pub select: Vec<u64>,
+    pub kind: SelectionKind,
+}
+
+/// Contact rules that need the membership or ownership at commit time.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SelectionKind {
+    #[default]
+    Direct,
+    Band,
+    Team,
+    /// Later type groups start at these offsets in the encounter list.
+    TypeBand {
+        starts: Vec<u32>,
+    },
+    Toggle,
+    /// Centering keeps the selection only when its live leader is a
+    /// mobile member of this team. Preserve the client's priority order.
+    CenterTeam {
+        group: i32,
+        order: Vec<u64>,
+    },
 }
 
 impl Command {
     pub fn uses_frame_ingress(&self) -> bool {
         matches!(
             self,
-            Self::Select { .. } | Self::SetGameSpeed { .. } | Self::AssignControlGroup { .. }
+            Self::Select { .. }
+                | Self::SelectGesture { .. }
+                | Self::SetGameSpeed { .. }
+                | Self::AssignControlGroup { .. }
         )
     }
 
@@ -2147,6 +2186,7 @@ impl Command {
             }
             Self::PlanningRecord { .. }
             | Self::Select { .. }
+            | Self::SelectGesture { .. }
             | Self::Move { .. }
             | Self::MoveToObject { .. }
             | Self::Stop { .. }
@@ -2198,6 +2238,7 @@ impl Command {
     pub fn consumes_native_outlist_slot(&self) -> bool {
         match self {
             Self::Select { .. }
+            | Self::SelectGesture { .. }
             | Self::AssignControlGroup { .. }
             | Self::SetGameSpeed { .. }
             | Self::MoveFlash { .. }
