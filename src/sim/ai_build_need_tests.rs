@@ -953,7 +953,16 @@ fn bunker_house(
     (sim, rules, owner, ids)
 }
 
-use crate::sim::house_strategy::keeps_manned_bunker as keeps;
+fn keeps(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+    crate::sim::house_strategy::keeps_manned_bunker(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        &sim.type_tech_levels,
+        rules,
+        id,
+    )
+}
 
 fn crew(sim: &Simulation, id: u64) -> usize {
     sim.substrate.entities.get(id).map_or(0, |building| {

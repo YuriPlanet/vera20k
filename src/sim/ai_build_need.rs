@@ -679,7 +679,16 @@ fn sell_node(
     let building = node_building(&sim.substrate, owner, &node);
     // The fallback for a satisfied wall node also removes it from the
     // plan. A protected bunker must keep its node and earn no refund.
-    if building.is_some_and(|id| crate::sim::house_strategy::keeps_manned_bunker(sim, rules, id)) {
+    if building.is_some_and(|id| {
+        crate::sim::house_strategy::keeps_manned_bunker(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            &sim.type_tech_levels,
+            rules,
+            id,
+        )
+    }) {
         return;
     }
     if let Some(id) = building.filter(|&id| rules.ra2() || can_sell_building(sim, rules, id)) {

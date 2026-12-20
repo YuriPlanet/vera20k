@@ -739,14 +739,21 @@ fn commander_has_live_mcv(
 
 /// The adaptive commander's emergency sales leave its occupied Battle
 /// Bunkers and their crews in place. Civilian garrisons still change hands.
-pub(crate) fn keeps_manned_bunker(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    let Some(building) = sim.substrate.entities.get(id) else {
+pub(crate) fn keeps_manned_bunker(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    type_tech_levels: &crate::sim::world::TypeTechLevels,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some(building) = entities.get(id) else {
         return false;
     };
     if building.passenger_role().occupants().is_empty() {
         return false;
     }
-    let Some(house) = sim.houses.get(&building.owner()) else {
+    let Some(house) = houses.get(&building.owner()) else {
         return false;
     };
     house.plays_commander()
@@ -754,12 +761,12 @@ pub(crate) fn keeps_manned_bunker(sim: &Simulation, rules: &RuleSet, id: u64) ->
             .ai_rules(rules)
             .vera_brain_tuning()
             .is_some_and(|tuning| tuning.keep_manned_bunkers)
-        && sim
+        && interner
             .object_type(building.type_ref(), rules)
             .is_some_and(|object| {
                 object.can_be_occupied
                     && !crate::sim::passenger::uses_civilian_garrison_ownership(
-                        &sim.type_tech_levels,
+                        type_tech_levels,
                         building,
                         object,
                     )
@@ -798,7 +805,14 @@ pub(crate) fn fire_sale(
             .entities
             .core_of(id)
             .is_some_and(|core| !core.status().in_limbo() && core.is_alive())
-            && !keeps_manned_bunker(sim, rules, id);
+            && !keeps_manned_bunker(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                &sim.type_tech_levels,
+                rules,
+                id,
+            );
         if sells {
             sell_back(sim, rules, id, SellOrder::Computer, registry, frame_effects);
         }
@@ -869,7 +883,14 @@ pub(crate) fn all_to_hunt(
         }
         if techno.category() == EntityCategory::Structure {
             // VERA: a Battle Bunker keeps its crew (`KeepMannedBunkers=`).
-            if keeps_manned_bunker(sim, rules, id) {
+            if keeps_manned_bunker(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                &sim.type_tech_levels,
+                rules,
+                id,
+            ) {
                 continue;
             }
             // RESIDUAL (invisible): native sells only a building with
