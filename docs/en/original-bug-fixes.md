@@ -18,11 +18,12 @@ so a mod that changed one of these keys keeps its own value.
 
 ## Engine fixes
 
-Each fix was already ported for Ares, NPatch or Phobos games, except the remote Service Depot
-repair, the aircraft double shot, the hover wall slide, the Jumpjet that flies into the map,
-the captured War Factory and the building frozen in fog, which are VERA's own, and the
-two-barrelled vehicle's single shots, VERA's narrower form of NPatch's fix. The switch turns
-on the same code without the rest of those extensions.
+Each fix was already ported for Ares, NPatch or Phobos games, with the following exceptions.
+VERA has its own fixes for remote Service Depot repairs, the airfield attack loop, the
+aircraft double shot, the hover wall slide, the Jumpjet that flies into the map, the captured
+War Factory and the building frozen in fog. For the two-barrelled vehicle's single shots,
+VERA uses a narrower form of NPatch's fix. The switch turns on the same code without the
+rest of those extensions.
 
 Until this box existed, VERA played the last three fixes in the table in every game. They now follow
 the box like the rest, so a game without it plays the original: a captured War Factory keeps its
@@ -64,6 +65,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | An engineer's capture of a mind-controlled building leaves the controller's link | `TechnoClass::ChangeOwner @ 0x007017A0` clears only `+0x2E0`, so the old Yuri keeps the building on his control ring and in his control count. | The capture ends the mind control first. | NPatch plays the same fix (#2969). |
 | Units keep attacking a building their house has just captured, and an ally can plant C4 on it | ChangeOwner resets only the captured building's own orders (`0x00448CEF`), so others keep it as their target, and a C4 charge is not refused on an ally's building. | A captured building is dropped as a target, and a demolition unit refuses an ally's building. | NPatch plays the same fix (#2973). |
 | A unit force-firing a wall keeps shooting the ground after the wall is gone | Only `MapClass::DamageArea` drops a vanished wall as a target (`0x0070D4A0`), and only for the cells of its own spread whose wall is gone (`0x004896B2..0x004896BA`). `CellClass::DestroyOverlay` (`0x00480EF3..0x00480F03`) and the removal of an isolated damaged wall in `PostDestructionWallCleanup` (`0x004808A2..0x0048095F`) clear the wall without it. A wall that falls to its neighbour's destruction, to a crusher (`0x0073B056`) or to the Dolphin's sonic wave (`0x0075F46E`) therefore stays the target of whoever force-fires it, and they keep firing at the empty ground. | Every wall a blast, a crusher or a wave destroys is dropped as a target at once, as `DamageArea` drops its own cells. | Phobos plays the same fix. Neither Ares nor NPatch fixes it. |
+| An airfield on an attack loop reloads aircraft early and lets two share a pad | Connecting the airfield to a planning node (`0x00639800`) copies the loop. Each new order can break the first pad's radio link (`0x004C72F8`) while the aircraft stays there and restart Repair before its reload delay (`0x0044C937..0x0044C948`) expires. | An unarmed airfield cannot join an existing path. Its aircraft keep their pads and reload on schedule. | Ares gives each pad its own timer (`0x0044C844`, Ares `10014190`), preventing early reloads but leaving the pad conflict. Neither NPatch nor Phobos alone prevents either problem. |
 | Stop frees a landed aircraft's pad, and another aircraft lands on top of it | Stop (`EventClass::RespondTo`, IDLE) sends BREAK to every radio contact (`0x004C75E0`). An aircraft sleeping or guarding on its pad loses the pad but stays on it, and an aircraft waiting for a pad there takes it and lands on the same spot. | An aircraft on its pad keeps the pad through Stop; everything else Stop does is unchanged. | Phobos plays the same fix (Phobos's wider Stop rework is not ported). Neither Ares nor NPatch fixes it. |
 | A built Psychic Sensor detects nothing, and removing it takes away detection it never added | `BuildingClass::AddSensorArrayAt @ 0x00455820` refuses the Construction mission the new building still holds, so nothing is stamped; removal re-reads the owner and radius and subtracts them anyway, so the count goes negative or wipes a captor's coverage. | The built sensor stamps its circles, and removal takes back exactly what was stamped. | NPatch plays the same fix (#2972). A game whose Rules are read the Ares way counts `SensorArray=` activations instead (`BuildingClass_SensorArrayActivate`, hook `0x455828`) and keeps that; its `DetectDisguise=` circle keeps the native path, so that half of the bug stays there. |
 | Several Secret Labs repeat a technology, or grant nothing when they outnumber the technologies | `0x0068C112..0x0068C1B5` removes a drawn slot from a temporary list but indexes the original arrays by the drawn position, and returns early once the labs outnumber the choices. | Each lab draws evenly from the technologies not yet granted; when they run out, the list refills. | NPatch plays the same fix (#2933). |
