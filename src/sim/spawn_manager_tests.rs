@@ -1422,13 +1422,9 @@ fn missile_spawn_attack_cell_can_restore_the_object_destination() {
     );
 }
 
-/// V3, Dreadnought and Boomer rockets impact through `RocketLocomotionClass`
-/// (`0x006632B8..0x006632C7`), which passes the rocket itself as the area
-/// damage source. An armed AI building outside the launcher's weapon range
-/// takes `BuildingClass::ReceiveDamage`'s Aircraft-source arm
-/// (`0x00442A73`): one Scenario `Random::Next` draw sets the turret's desired
-/// direction. A launcher source would instead go through `SetTarget`, stay
-/// out of range, and neither turn nor draw.
+/// The rocket deals the damage. An armed AI building hit by a missile
+/// turns its turret using one scenario draw. If the launcher caused the hit,
+/// the building would try to target it and make no draw at this distance.
 #[test]
 fn v3_missile_hit_turns_armed_ai_building_and_draws_one_scenario_direction() {
     let text = spawner_rules_text()
