@@ -1,11 +1,9 @@
-//! The `vera:sim@1.1` inference imports (RFC 0003 section 1). A module
-//! reaches them only through `vera:sim@1.1`; `model` is an index into its
-//! `vera.models` section, and an index past it is an invalid argument.
-//!
-//! The sandbox evaluates the bound packages itself, so every runtime and
-//! every host gives the same bytes. A request `infer_submit` queues is
-//! evaluated when `infer_take` takes it, which gives the bytes evaluating
-//! it in the frame of the submit would.
+//! Inference imports for simulation API 1.1 and 1.2 (RFC 0003).
+//! A ticket's frame and input are authoritative. Background evaluation
+//! can save CPU time on the simulation thread without changing charges.
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "horizon", target_os = "wasi")))]
+mod background;
 
 use std::sync::Arc;
 
@@ -26,6 +24,8 @@ pub(crate) struct Inference {
     /// does not bind.
     pub models: Vec<Option<Arc<Package>>>,
     pub state: InferState,
+    #[cfg(not(any(target_arch = "wasm32", target_os = "horizon", target_os = "wasi")))]
+    background: background::Background,
     /// The frame the counts below belong to. Saves resume at frame
     /// boundaries, so they are not saved.
     frame: Option<i32>,
@@ -37,6 +37,48 @@ pub(crate) struct Inference {
 }
 
 impl Inference {
+    pub(crate) fn restore(&mut self, state: InferState) {
+        self.clear();
+        self.frame = None;
+        for request in state.pending {
+            self.enqueue(request);
+        }
+        self.state.next_ticket = state.next_ticket;
+    }
+
+    fn enqueue(&mut self, request: InferRequest) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "horizon", target_os = "wasi")))]
+        if let Some(package) = &self.models[request.model as usize] {
+            self.background.submit(&request, package);
+        }
+        self.state.pending.push(request);
+    }
+
+    pub(crate) fn discard_through(&mut self, frame: i32) {
+        self.state.pending.retain(|r| {
+            if r.due() > i64::from(frame) {
+                return true;
+            }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "horizon", target_os = "wasi")))]
+            self.background.discard(r.ticket);
+            false
+        });
+    }
+
+    pub(crate) fn clear(&mut self) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "horizon", target_os = "wasi")))]
+        self.background.clear();
+        self.state.pending.clear();
+    }
+
+    fn result(&mut self, request: &InferRequest, package: &Package, out_len: usize) -> Vec<u8> {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "horizon", target_os = "wasi")))]
+        if let Some(bytes) = self.background.take(request) {
+            return bytes;
+        }
+        evaluate(package, &request.input, out_len)
+    }
+
     fn roll_to(&mut self, frame: i32) {
         if self.frame != Some(frame) {
             self.frame = Some(frame);
@@ -361,7 +403,7 @@ pub(crate) fn infer_submit_at(
     while state.pending.iter().any(|r| r.ticket == state.next_ticket) {
         state.next_ticket = state.next_ticket.checked_add(1).unwrap_or(1);
     }
-    state.pending.push(InferRequest {
+    g.ctx_mut().infer.enqueue(InferRequest {
         ticket,
         model: model as u32,
         rows: accepted.rows,
@@ -404,7 +446,7 @@ pub(crate) fn infer_take(g: &mut dyn Guest, ticket: i32, out: i32, cap: i32) -> 
     // Within the byte limit of the submit's frame.
     let out_len = out_len as usize;
     let request = g.ctx_mut().infer.state.pending.remove(index);
-    let result = evaluate(&package, &request.input, out_len);
+    let result = g.ctx_mut().infer.result(&request, &package, out_len);
     charge(g, result.len() as u64)?;
     write(g, out, &result)?;
     Ok(Status::Ok as i32)

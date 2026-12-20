@@ -190,7 +190,7 @@ impl<R: Runtime> SimModuleOn<R> {
         // A module evaluating models declares them (RFC 0003 section 3).
         if infer && sections.models.is_empty() {
             return Err(LoadError::Invalid(format!(
-                "imports {SIM_IMPORT_MODULE_1_1} inference without declaring {}",
+                "imports inference without declaring {}",
                 sections::MODELS
             )));
         }
@@ -451,21 +451,18 @@ impl<R: Runtime> SimModuleOn<R> {
         if tickets.contains(&state.next_ticket) || state.pending_bytes() > INFER_PENDING_BYTES {
             return Err("invalid next ticket or excessive pending bytes".into());
         }
-        self.infer.state = state;
+        self.infer.restore(state);
         Ok(())
     }
 
     /// At the end of a frame, discard all tickets due by that frame.
     pub fn discard_inference_before(&mut self, frame: i32) {
-        self.infer
-            .state
-            .pending
-            .retain(|r| r.due() > i64::from(frame));
+        self.infer.discard_through(frame);
     }
 
     /// Discards every request waiting, as when the module stops.
     pub fn clear_inference(&mut self) {
-        self.infer.state.pending.clear();
+        self.infer.clear();
     }
 
     /// The notification names the module's `vera.notify` declares, with
@@ -817,7 +814,7 @@ pub(crate) fn allowed_features() -> WasmFeatures {
 /// not declare `vera.vars`, `vera.notify` or `vera.models`, which are the
 /// simulation's (appendix "Custom sections", RFC 10 "Notifications").
 ///
-/// A simulation module imports from `vera:sim@1.0` or `vera:sim@1.1`, one
+/// A simulation module selects one version from 1.0 through 1.2, using one
 /// of them for all its imports; 1.1 and later have [`INFER_IMPORTS`]. Returns
 /// whether the module imports one of those.
 pub(crate) fn check(bytes: &[u8], world: World) -> Result<bool, LoadError> {

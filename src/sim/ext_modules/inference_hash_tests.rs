@@ -81,3 +81,28 @@ fn saved_requests_keep_distinct_submission_and_due_frames() {
     assert_eq!(restored.pending[0].due(), 67);
     assert_eq!(restored.pending[1].due(), 10);
 }
+
+#[test]
+fn historical_tickets_resume_on_the_next_frame() {
+    use crate::util::save_codec;
+    let previous = save_codec::PreviousLayout {
+        absent_fields: &[("InferRequest", &["delay_minus_one"])],
+        common_absent_fields: &[],
+        always_absent_fields: &[],
+        absent_fills: &[],
+        removed_fields: &[],
+        absent_variants: &[],
+    };
+    let state = InferState {
+        next_ticket: 3,
+        pending: vec![request(1, vec![4, 5]), request(2, vec![6, 7])],
+    };
+    let old = save_codec::serialize_previous(&state, &previous).unwrap();
+    let mut missing = Vec::new();
+    let (restored, rest): (InferState, _) =
+        save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(missing.len(), 2);
+    assert_eq!(restored, state);
+    assert!(restored.pending.iter().all(|r| r.due() == 8));
+}

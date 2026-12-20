@@ -781,3 +781,31 @@ fn deadlines_limit_work_and_bytes_across_submission_frames() {
         assert!(m.restore_inference(bad).is_err());
     }
 }
+
+#[test]
+fn total_pending_work_is_bounded_across_distinct_deadlines() {
+    let mut m = module(&[linear()], false, true, &vec![1; 64 * 256]);
+    let submit = |m: &mut SimModule, f, rows, k| {
+        call(m, f, &[SUBMIT_AT, 0, rows, INPUT, rows * 256, k, 8])
+            .unwrap()
+            .0
+    };
+    assert_eq!(submit(&mut m, 1, 64, 60), OK);
+    assert_eq!(submit(&mut m, 2, 64, 60), OK);
+    assert_eq!(submit(&mut m, 3, 64, 1), OK);
+    // 244 rows fit 16M. The last deadline has room for 122 rows.
+    assert_eq!(submit(&mut m, 3, 52, 1), OK);
+    assert_eq!(submit(&mut m, 3, 1, 1), REFUSED);
+    let mut bad = m.inference().clone();
+    bad.pending[3].rows += 1;
+    bad.pending[3].input.extend([1; 256]);
+    assert!(
+        m.restore_inference(bad)
+            .unwrap_err()
+            .contains("pending inference limit")
+    );
+    m.discard_inference_before(4);
+    assert_eq!(submit(&mut m, 5, 1, 1), OK);
+    m.clear_inference();
+    assert!(m.inference().pending.is_empty());
+}
