@@ -20,6 +20,26 @@ pub struct NetworkMapChange {
 }
 
 impl MatchSession {
+    /// Seats the host can choose and save. After cancelling a co-op
+    /// countdown the launch can still hold the mission's own armies.
+    /// Keep those intact for the game and count only the room here.
+    pub fn network_lobby_setup(&self) -> Option<std::borrow::Cow<'_, SkirmishLaunchSession>> {
+        let mut setup = std::borrow::Cow::Borrowed(self.network_setup()?);
+        if setup.mode.class.uses_cooperative_setup()
+            && (setup.ai_player_count != 0 || !setup.opponents.is_empty())
+        {
+            self.keep_lobby_computers(setup.to_mut());
+        }
+        Some(setup)
+    }
+
+    fn keep_lobby_computers(&self, launch: &mut SkirmishLaunchSession) {
+        launch
+            .opponents
+            .retain(|ai| self.network_display_ai(ai.raw_slot_index).is_some());
+        launch.ai_player_count = launch.opponents.len() as i32;
+    }
+
     pub fn network_map_metadata(&self) -> Option<&NetworkMapMetadata> {
         self.network.as_ref()?.map_metadata.as_ref()
     }
@@ -399,10 +419,7 @@ impl MatchSession {
                 // A cancelled co-op countdown leaves its prepared mission
                 // opponents in the launch data. Do not promote them to
                 // lobby computers when more seats open on the next map.
-                launch
-                    .opponents
-                    .retain(|ai| self.network_display_ai(ai.raw_slot_index).is_some());
-                launch.ai_player_count = launch.opponents.len() as i32;
+                self.keep_lobby_computers(launch);
             }
             launch.mode = mode;
             launch.selected_map_file = Some(file);

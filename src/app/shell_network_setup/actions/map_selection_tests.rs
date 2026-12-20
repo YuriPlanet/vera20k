@@ -468,8 +468,7 @@ fn a_human_keeps_the_start_freed_by_a_forbidden_computer() {
     assert_eq!(setup.human_start_owners().count(), 2);
 }
 
-#[test]
-fn leaving_coop_after_an_aborted_start_discards_only_the_mission_opponents() {
+fn mission_opponents() -> Vec<crate::skirmish_launch::SkirmishAiSlot> {
     let mut stage = battle_session(
         "COOP.MAP",
         &[(LaunchCountry::Russia, AiDifficulty::Normal); 2],
@@ -479,6 +478,12 @@ fn leaving_coop_after_an_aborted_start_discards_only_the_mission_opponents() {
         ai.raw_slot_index += 1;
         ai.color_index += 2;
     }
+    stage
+}
+
+#[test]
+fn leaving_coop_after_an_aborted_start_discards_only_the_mission_opponents() {
+    let stage = mission_opponents();
     for modern in [false, true] {
         for mode in [1, 4] {
             for prepared in [None, Some(stage.clone())] {
@@ -516,6 +521,77 @@ fn leaving_coop_after_an_aborted_start_discards_only_the_mission_opponents() {
             }
         }
     }
+}
+
+#[test]
+fn retrying_coop_counts_and_saves_only_the_room_seats() {
+    use crate::app::input::multiplayer_setup::{StartPress, start_press};
+    use crate::app::shell_network_setup::{remember_setup, teams::starts_needed};
+    let mut room = Room::open(true, 2, None);
+    assert!(room.commit(choice(3, 1)));
+    room.requests();
+    room.session
+        .apply_network_ai_preparation(Some(2), Some(mission_opponents()))
+        .unwrap();
+    let before = room.session.clone();
+    let lobby = room.session.network_lobby_setup().unwrap();
+    for flavor in [SetupFlavor::Wol, SetupFlavor::Lan] {
+        assert_eq!(starts_needed(&lobby, false, flavor), 2);
+        let full = room.session.network_setup().unwrap();
+        assert_eq!(starts_needed(full, false, flavor), 4);
+    }
+
+    // The next modern online room can open on Battle, even after
+    // remembering a co-op room on Back or another Start.
+    let mut runtime = MultiplayerShellRuntime::initialize(
+        17,
+        &mut ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false),
+        None,
+        None,
+        None,
+        skirmish_global_defaults(&room.shell),
+    );
+    let layout = ShellLayout::default();
+    remember_setup(
+        None,
+        &mut runtime,
+        &layout,
+        &room.maps,
+        &room.session,
+        SessionMode::Wol,
+    );
+    let (next, _) = runtime
+        .new_network_setup(
+            SetupProfile::Wol,
+            true,
+            room.maps.catalog(),
+            room.maps.modes(),
+            lobby.options.clone(),
+            room.shell.trackbar_bounds(),
+            false,
+            Default::default(),
+        )
+        .unwrap();
+    assert_eq!(next.mode.id, 1);
+    assert!(next.opponents.is_empty());
+    assert_eq!(room.session, before);
+
+    // A mission opponent cannot stand in for a partner who left.
+    room.session.remove_network_participant(1).unwrap();
+    let mut ui = MultiplayerSetupOwner::default();
+    ui.set(Some(MultiplayerSetupState::default()));
+    assert!(matches!(
+        start_press(
+            None,
+            &mut ui,
+            &mut room.protocol,
+            &layout,
+            &room.session,
+            SessionMode::Lan
+        ),
+        StartPress::TooFewArmies
+    ));
+    assert!(!ui.as_ref().unwrap().start_counting());
 }
 
 #[test]
