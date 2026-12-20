@@ -1543,5 +1543,6 @@ fn push_terrain_aoe_damage(
     }
 }
 
-#[cfg(all(test, tests_sim_combat_a_c))]
+// Changes to cell spread also run sim-combat-d-z. Keep the ring order test in that run.
+#[cfg(all(test, any(tests_sim_combat_a_c, tests_sim_combat_d_z)))]
 mod tests;

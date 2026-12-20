@@ -269,7 +269,19 @@ In a LAN game, turns between command frames run at the next one.
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and
-  battle lab. VERA AI (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
+  battle lab. With `ExpandBases=yes` and `ExpandEarly=yes`, the adaptive
+  commander can expand to safe remote ore fields from frame 7,200, up to
+  three Construction Yards in total. It needs its first two refineries,
+  a war factory, an army worth at least 3,000 credits and 1,200 frames
+  without a raid. The wait starts over when it leaves defense. It skips
+  early expansion in a last stand. The usual late expansion rule for low
+  home ore remains separate and can still request a second yard.
+  For early expansion the commander pauses ordinary combat purchases until
+  the MCV enters production, unless income has stopped and the MCV is
+  unaffordable. Extra harvesters can go ahead of combat vehicles when the
+  house can pay for them. Historical profiles keep early expansion disabled.
+  VERA AI
+  (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
   historical commanders keep it off) puts a new refinery by the ore: at the
   site off the ore, its middle within 20 cells across and down of the middle
   of one of its construction yards and within 10 of one of its buildings,
@@ -531,8 +543,11 @@ In a LAN game, turns between command frames run at the next one.
   seat in an IFV against walking beside it as though the IFV fired nothing,
   and walking infantry by its speed's share of the carrier's: what an IFV's
   missiles give up to its gunner is for its anti-aircraft and unit mix to
-  answer, so a Sniper or a GI boards its IFV against tanks and aircraft too,
-  and the factories pair a carrier only with infantry that would board it.
+  answer, so a Sniper boards its IFV against tanks too. Only a Sniper, a
+  Navy SEAL or Tanya without a charge to plant, or a Shock Trooper mans an
+  IFV, besides the engineers that mend; a GI or a Guardian GI never does.
+  With more than ten IFVs more than half stay empty for their missiles, and
+  the factories pair a carrier only with infantry that would board it.
   Its Terror Drones wait behind the army, out
   of reach of the defenses it knows, and go for the vehicles that come near
   (`HoldDrones=`). Two to six of its fast vehicles hunt enemy miners,

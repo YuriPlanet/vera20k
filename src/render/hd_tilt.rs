@@ -839,7 +839,7 @@ fn draw(
         .iter()
         .enumerate()
         .max_by_key(|&(_, size)| size)
-        .map_or(0, |(index, _)| index as u32 + 1);
+        .map(|(index, _)| index as u32 + 1)?;
     let solid: Vec<bool> = part.iter().map(|&part| part == largest).collect();
     let around = blur(&hit_map, area, 2.0);
     let close = blur(&hit_map, area, 1.6);
@@ -1242,6 +1242,9 @@ impl TiltedFrames {
             .shape(frame)?
             .bounds(camera(self.slope, Self::step(frame)))?;
         let [width, height] = self.canvas().map(|side| side as f32);
+        if width == 0.0 || height == 0.0 {
+            return None;
+        }
         let low = |value: f32, side: f32| (value + side / 2.0 - MARGIN).floor().clamp(0.0, side);
         let high = |value: f32, side: f32| (value + side / 2.0 + MARGIN).ceil().clamp(0.0, side);
         let origin = [low(left, width), low(top, height)];
@@ -1261,7 +1264,14 @@ impl MadeFrames for TiltedFrames {
             .iter()
             .map(|shape| shape.radius)
             .fold(0.0, f32::max);
-        [2 * (radius.ceil() as u32 + 5); 2]
+        // The model transform comes from the art files. If its padded
+        // bounds exceed the HD picture limit, keep the level picture.
+        let side = 2.0 * (radius.ceil() + 5.0);
+        if side.is_finite() && side <= super::hd_voxel::MAX_SIDE as f32 {
+            [side as u32; 2]
+        } else {
+            [0; 2]
+        }
     }
 
     fn scale(&self) -> u32 {

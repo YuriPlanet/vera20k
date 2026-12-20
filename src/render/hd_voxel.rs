@@ -52,7 +52,7 @@ pub const HEADINGS: usize = 32;
 const SCALE: u32 = 4;
 
 /// A picture's game pixels per side at most.
-const MAX_SIDE: u32 = 256;
+pub(super) const MAX_SIDE: u32 = 256;
 
 /// An HD page's mip levels: 4x and 2x. The pictures draw only at zoom 1 or
 /// above (`hd_art::HD_MIN_ZOOM`), where a target pixel spans at most two

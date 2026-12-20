@@ -1192,6 +1192,80 @@ fn local_player_change_triggers_full_entity_atlas_check() {
     );
 }
 
+#[test]
+fn custom_effects_sharing_an_image_keep_their_own_palette_on_every_frame() {
+    use crate::rules::ini_parser::IniFile;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let dir = StoredFrameTestDirectory::new();
+    std::fs::write(dir.0.join("FLARE.SHP"), raw_shp(&[([2, 2], 16); 2])).unwrap();
+    // Index 16 belongs to the custom palette, even in the house colour band.
+    for (file, rgb) in [
+        ("HOT.PAL", [60u8, 5, 0]),
+        ("ICESNO.PAL", [0, 8, 55]),
+        ("ANIM.PAL", [5, 20, 7]),
+    ] {
+        let mut palette = [0; 768];
+        palette[48..51].copy_from_slice(&rgb);
+        std::fs::write(dir.0.join(file), palette).unwrap();
+    }
+    let ini =
+        IniFile::from_str("[General]\nWarpIn=Spark\n[Animations]\n0=SPARK\n1=FROST\n2=SMOKE\n");
+    let art_ini = IniFile::from_str(
+        "[SPARK]\nImage=FLARE\nCustomPalette=hot.pal\n\
+         [FROST]\nImage=FLARE\nCustomPalette=ice~~~.pal\n\
+         [SMOKE]\nImage=FLARE\nCustomPalette=missing.pal\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).unwrap();
+    let mut art = ArtRegistry::from_ini(&art_ini);
+    for name in ["SPARK", "FROST", "SMOKE"] {
+        art.bind_anim_frame_count_for_test(name, 2);
+    }
+    rules.install_art_data(art);
+    let assets = AssetManager::from_loose_root_for_test(&dir.0);
+    let prepared = prepare_sprite_atlas(
+        8192,
+        &crate::sim::entity_store::EntityStore::new(),
+        false,
+        &assets,
+        &Palette::from_rgb(|_| [0; 3]),
+        "sno",
+        "SNOW",
+        Some(&rules),
+        Some(rules.art()),
+        &HouseColorMap::new(),
+        &[],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        None,
+    );
+    let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
+        panic!("expected a raster job for the three effects");
+    };
+    let (rendered, _, rows) = upload.drawn(work.render()).unwrap();
+    for (name, custom, rgb) in [
+        ("SPARK", true, [240u8, 20, 0]),
+        ("FROST", true, [0, 32, 220]),
+        ("SMOKE", false, [20, 80, 28]),
+    ] {
+        for frame in 0..2 {
+            let sprite = rendered
+                .iter()
+                .find(|sprite| {
+                    sprite.key.palette_context == ShpPaletteContext::GlobalAnim
+                        && sprite.key.type_id == name
+                        && sprite.key.frame == frame
+                })
+                .unwrap_or_else(|| panic!("missing {name} frame {frame}"));
+            assert_eq!(sprite.custom_palette, custom, "{name}");
+            assert_eq!(rows.colors[sprite.palette as usize][64..67], rgb, "{name}");
+        }
+    }
+}
+
 /// Free-animation atlas preparation registers the `IsVeins=yes` player
 /// scheme key and does not add the unused `AnimCell` key even with
 /// `TheaterPalette=yes` and `ShouldUseCellDrawer=yes`.

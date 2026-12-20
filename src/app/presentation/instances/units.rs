@@ -1318,14 +1318,21 @@ pub(crate) fn unit_visitor<'a>(
                 // has pictures of its own there; the nearest one ready leans
                 // the rest of the way to the ground. A tunnelling dig tilt
                 // keeps its voxel.
-                let level = ground_pose.is_none_or(|pose| pose.tunnel_tilt.is_none());
-                let tilts = super::hd_units::picture_tilts(
-                    stable_slope_for_key(slope_state),
-                    slope_blend_for_render_state(slope_state),
-                );
+                let level =
+                    ground_pose.is_none() && matches!(slope_state, UnitRenderSlopeState::Stable(0));
+                let use_pictures = model.body_pictures.is_some()
+                    && ground_pose.is_none_or(|pose| pose.tunnel_tilt.is_none());
+                let tilts = if use_pictures {
+                    super::hd_units::picture_tilts(
+                        stable_slope_for_key(slope_state),
+                        slope_blend_for_render_state(slope_state),
+                    )
+                } else {
+                    [crate::render::hd_voxel::Tilt::Slope(0); 4]
+                };
                 let lean = |drawn| {
                     hd_voxels
-                        .filter(|_| level)
+                        .filter(|_| use_pictures)
                         .and_then(|_| {
                             super::hd_units::slope_affine(
                                 drawn,
@@ -1344,7 +1351,7 @@ pub(crate) fn unit_visitor<'a>(
                         .unwrap_or_default()
                 };
                 let picture = |pictures: Option<usize>, tilt, pitch, step, frame| {
-                    let (hd, pictures) = hd_voxels.zip(pictures).filter(|_| level)?;
+                    let (hd, pictures) = hd_voxels.zip(pictures).filter(|_| use_pictures)?;
                     match tilt {
                         crate::render::hd_voxel::Tilt::Slope(0) => {
                             hd.entry(pictures, step, frame, hc)

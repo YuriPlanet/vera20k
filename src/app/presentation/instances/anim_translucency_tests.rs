@@ -726,13 +726,41 @@ fn free_anim_material_transport_preserves_special_draw_fallbacks() {
     }
 }
 
+#[test]
+fn mixed_case_free_effect_draws_the_custom_palette_and_its_shadow() {
+    let (sim, rules, id, source) = fixture("dEbRis", "Shadow=yes\n", 0x600, 0);
+    let mut key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::GlobalAnim,
+        type_id: "dEbRis".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(0),
+    };
+    let entry = ShpSpriteEntry {
+        custom_palette: true,
+        source_palette: 11,
+        ..*source.get(&key).unwrap()
+    };
+    key.type_id = "DEBRIS".into();
+    let atlas = SpriteAtlas::from_test_entries(HashMap::from([
+        (key.clone(), entry),
+        (ShpSpriteKey { frame: 10, ..key }, entry),
+    ]));
+    let out = emit(&sim, &rules, id, &atlas);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].pieces.len(), 2);
+    for piece in &out[0].pieces {
+        assert_eq!(piece.instance.source_palette, 11);
+    }
+}
+
 /// The free-anim caller hands DrawIt's Tiled column AC + Start (423055) and
 /// the view's top, 70 rows above the point: frame 0 is 10 tall, so the rows
 /// climb by 10 from 65 below that top, and the eighth, 5 above it, is last.
 #[test]
 fn a_free_tiled_anim_draws_its_start_frame_column_through_anim_pal() {
     use crate::render::sprite_atlas::tiled_anim_key;
-    let (sim, rules, id, _) = fixture("TILED", "Tiled=yes\nStart=1\n", 0x600, 0);
+    let (sim, rules, id, _) = fixture("Tiled", "Tiled=yes\nStart=1\n", 0x600, 0);
     let entry = ShpSpriteEntry {
         custom_palette: false,
         uv_origin: [0.25, 0.125],

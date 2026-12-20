@@ -217,6 +217,16 @@ fn a_tilted_picture_stays_in_its_rectangle() {
     }
 }
 
+#[test]
+fn an_oversized_model_keeps_its_level_picture() {
+    let mut made = tilted(slope(2), [0.0; 2]);
+    for radius in [f32::INFINITY, 1.0e8, super::super::hd_voxel::MAX_SIDE as f32] {
+        Arc::get_mut(&mut made.shapes).unwrap()[0].radius = radius;
+        assert!(made.rect(0).is_none());
+        assert!(made.make(0).is_none());
+    }
+}
+
 /// The nearest marked pixel, against every pair.
 #[test]
 fn the_nearest_marked_pixel_is_the_nearest() {

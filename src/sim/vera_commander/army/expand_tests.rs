@@ -555,3 +555,25 @@ fn coastal_mcv_site_rejects_a_distant_pond_nearest_the_enemy() {
         "with enemy_water_only a pond 18+ cells from enemy must be rejected"
     );
 }
+
+/// `ExpandEarly=`'s gate: past frame 7200 with its first refineries, a war
+/// factory and an army worth 3000, no raid on its base in the last 1200
+/// frames, not defending.
+#[test]
+fn early_expansion_waits_for_its_economy_core_an_army_and_quiet() {
+    use super::{EARLY_EXPAND_ARMY, EARLY_EXPAND_FRAME, EARLY_EXPAND_RAID_FRAMES, early_expansion};
+    let ready = |frame, refineries, factories, army, raid, defending| {
+        early_expansion(frame, refineries, 2, factories, army, raid, defending)
+    };
+    let (f, a) = (EARLY_EXPAND_FRAME, EARLY_EXPAND_ARMY);
+    assert!(ready(f, 2, 1, a, None, false));
+    assert!(!ready(f - 1, 2, 1, a, None, false), "too early");
+    assert!(!ready(f, 1, 1, a, None, false), "one refinery");
+    assert!(!ready(f, 2, 0, a, None, false), "no war factory");
+    assert!(!ready(f, 2, 1, a - 1, None, false), "army too small");
+    assert!(!ready(f, 2, 1, a, None, true), "defending");
+    let raid = f + 100;
+    let after = raid + EARLY_EXPAND_RAID_FRAMES;
+    assert!(!ready(after - 1, 2, 1, a, Some(raid), false), "raid lately");
+    assert!(ready(after, 2, 1, a, Some(raid), false), "raid long ago");
+}

@@ -111,6 +111,7 @@ const OTHER_SOURCES: &[&str] = &[
     "bin/vera20k-play.rs",
     "i18n_build.rs",
     "ice_build.rs",
+    "pack_resource.rs",
     "play_cli/",
     "map_in_core/",
     "render_build.rs",
@@ -546,6 +547,10 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("render/overlay_assets.rs", "OnceLock", 2, PROCESS_INPUT),
     ("render/overlay_atlas.rs", "OnceLock", 1, PROCESS_INPUT),
     ("render/text_audit.rs", "LazyLock", 1, LOG_ONCE),
+    ("render/text_engine/fnt_fill.rs", "LazyLock", 1, BUILT_ONCE),
+    // Android chooses preview mode once in the separate service process.
+    ("render/text_engine/fonts.rs", "Atomic*", 1, PROCESS_INPUT),
+    ("render/text_engine/fonts.rs", "LazyLock", 1, BUILT_ONCE),
     ("render/text_engine/fonts.rs", "other", 1, BUILT_ONCE),
     ("render/text_engine/web_fonts.rs", "Atomic*", 1, NO_RECEIVER),
     ("render/text_engine/web_fonts.rs", "LazyLock", 1, BUILT_ONCE),

@@ -20,7 +20,7 @@ use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, 
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::render::batch::SpriteInstance;
-use crate::render::hd_voxel::{HdVoxels, Tilt};
+use crate::render::hd_voxel::{HdVoxels, Parts, Tilt};
 use crate::render::sprite_atlas::ShpSpriteEntry;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::rules::object_type::ObjectType;
@@ -156,6 +156,54 @@ pub(super) fn gun_pictures(
     }
 }
 
+/// The VXL images of a building's voxel gun that one picture stands for:
+/// its turret and then its barrel, or the only one it has. A `TurretAnim=`
+/// name without `TUR` (Patriot's `SAM`) loads as a barrel alone
+/// (`voxel_frame_catalog::building_voxel_pair_names`).
+fn building_gun_parts(turret: Option<SmolStr>, barrel: Option<SmolStr>) -> Option<Parts> {
+    match (turret, barrel) {
+        (Some(turret), barrel) => Some([turret, barrel.unwrap_or_default()]),
+        (None, Some(barrel)) => Some([barrel, SmolStr::default()]),
+        (None, None) => None,
+    }
+}
+
+/// What stands for a building's voxel gun: one picture of all of it, or its
+/// turret's and its barrel's, so the barrel recoils on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BuildingGun<T> {
+    Whole(T),
+    Parts { turret: T, barrel: T },
+}
+
+/// The ready pictures of building `type_id`'s voxel gun at facing `step`:
+/// a turret's and a barrel's own when the pack has both, else the one of the
+/// whole gun. `frame` is the gun's running HVA counter (`+0x148`), so a
+/// picture can hold more animation frames than the VXL; a barrel beside a
+/// turret keeps frame 0, as its VXL does.
+pub(super) fn building_gun_pictures(
+    hd: &HdVoxels,
+    rules: &crate::rules::ruleset::RuleSet,
+    type_id: &str,
+    step: u8,
+    frame: u32,
+    house: crate::rules::house_colors::HouseColorIndex,
+) -> Option<BuildingGun<ShpSpriteEntry>> {
+    let voxel = rules.loaded_voxel_model(type_id)?;
+    let [turret, barrel] = [voxel.auxiliary(), voxel.barrel()].map(|part| part.map(image_name));
+    if let (Some(turret), Some(barrel)) = (&turret, &barrel) {
+        let own = |image: &SmolStr| hd.model([image.clone(), SmolStr::default()]);
+        if let (Some(turret), Some(barrel)) = (own(turret), own(barrel)) {
+            return Some(BuildingGun::Parts {
+                turret: hd.entry(turret, step, frame, house)?,
+                barrel: hd.entry(barrel, step, 0, house)?,
+            });
+        }
+    }
+    let gun = hd.model(building_gun_parts(turret, barrel)?)?;
+    hd.entry(gun, step, frame, house).map(BuildingGun::Whole)
+}
+
 /// Pair a unit's body picture with its gun picture when all present VXL parts
 /// have HD pictures ready; returns `None` rather than mixing HD and voxels.
 pub(super) fn turret_pictures(
@@ -212,7 +260,10 @@ pub(super) fn nearest_ready<T>(
     pictures: impl Fn(Tilt) -> Option<T>,
 ) -> Option<(T, Tilt)> {
     let mut ready = None;
-    for tilt in tilts {
+    for (index, tilt) in tilts.into_iter().enumerate() {
+        if tilts[..index].contains(&tilt) {
+            continue;
+        }
         let drawn = pictures(tilt);
         ready = ready.or_else(|| Some((drawn?, tilt)));
     }
@@ -271,6 +322,21 @@ pub(super) fn push_picture(
     center: [f32; 2],
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
+    let (target, instance) = picture_instance(picture, voxel, center);
+    pieces.push(ObjectPieceInstance {
+        target,
+        render_z: RenderZPolicy::ReadOnly,
+        instance,
+    });
+}
+
+/// `picture` at the draw point `center` with everything but its place and
+/// texels as the voxel image `voxel` it stands for.
+pub(super) fn picture_instance(
+    picture: ShpSpriteEntry,
+    voxel: SpriteInstance,
+    center: [f32; 2],
+) -> (ObjectTexture, SpriteInstance) {
     // Cached unclipped voxel bodies carry their native (top, height) rect in
     // `zshape_origin` without the view-clip bit; tag the SHP shader so it keeps
     // that rect instead of falling back to the HD picture's padded quad.
@@ -284,27 +350,42 @@ pub(super) fn push_picture(
     };
     let [a, b, c, d] = voxel.affine;
     let (ox, oy) = (picture.offset_x, picture.offset_y);
-    pieces.push(ObjectPieceInstance {
-        target: ObjectTexture::ShpPage(usize::from(picture.page)),
-        render_z: RenderZPolicy::ReadOnly,
-        instance: SpriteInstance {
-            position: [
-                center[0] + ox + a * ox + b * oy,
-                center[1] + oy + c * ox + d * oy,
-            ],
-            size: picture.pixel_size,
-            uv_origin: picture.uv_origin,
-            uv_size: picture.uv_size,
-            source_palette: picture.source_palette,
-            z_gradient,
-            ..voxel
-        },
-    });
+    let instance = SpriteInstance {
+        position: [
+            center[0] + ox + a * ox + b * oy,
+            center[1] + oy + c * ox + d * oy,
+        ],
+        size: picture.pixel_size,
+        uv_origin: picture.uv_origin,
+        uv_size: picture.uv_size,
+        source_palette: picture.source_palette,
+        z_gradient,
+        ..voxel
+    };
+    (ObjectTexture::ShpPage(usize::from(picture.page)), instance)
 }
 
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
     use super::*;
+
+    /// A building gun's picture is named by its turret and barrel, or by the
+    /// only one it loads, whichever slot that is.
+    #[test]
+    fn a_building_gun_picture_takes_whichever_parts_it_loads() {
+        let name = |name: &str| Some(SmolStr::from(name));
+        let parts = |a: &str, b: &str| Some([SmolStr::from(a), SmolStr::from(b)]);
+        assert_eq!(
+            building_gun_parts(name("GTGCANTUR"), name("GTGCANBARL")),
+            parts("GTGCANTUR", "GTGCANBARL")
+        );
+        assert_eq!(
+            building_gun_parts(name("SMINTUR"), None),
+            parts("SMINTUR", "")
+        );
+        assert_eq!(building_gun_parts(None, name("SAM")), parts("SAM", ""));
+        assert_eq!(building_gun_parts(None, None), None);
+    }
 
     /// A unit driving on to a slope draws its level picture, then the one
     /// halfway, then the slope's, each leaned the rest of the way: never by
@@ -335,6 +416,13 @@ mod tests {
         let level = Tilt::Slope(0);
         let (between, standing) = (Tilt::Between(0, 3), Tilt::Slope(3));
         assert_eq!(picture_tilts(0, None), [level; 4]);
+        let requests = std::cell::Cell::new(0);
+        let flat = nearest_ready([level; 4], |_| {
+            requests.set(requests.get() + 1);
+            Some(())
+        });
+        assert_eq!(flat, Some(((), level)));
+        assert_eq!(requests.get(), 1);
         assert_eq!(picture_tilts(3, None), [standing, level, level, level]);
         assert_eq!(picture_tilts(11, None)[0], Tilt::Slope(7));
         // Nearest first, whichever of them are ready: from one slope to the
@@ -404,6 +492,16 @@ mod tests {
         assert_eq!((drawn.depth, drawn.z_adjust), (voxel.depth, voxel.z_adjust));
         assert_eq!(drawn.z_gradient, voxel.z_gradient);
         assert_eq!(drawn.zshape_origin, voxel.zshape_origin);
+
+        // Tilt the picture around its own draw point, including its offset.
+        let tilted = SpriteInstance {
+            affine: [0.0, 0.5, -0.25, 0.0],
+            ..voxel
+        };
+        let (target, drawn) = picture_instance(picture, tilted, [100.0, 200.0]);
+        assert_eq!(target, ObjectTexture::ShpPage(7));
+        assert_eq!(drawn.position, [60.0, 176.25]);
+        assert_eq!(drawn.affine, tilted.affine);
     }
 
     #[test]
