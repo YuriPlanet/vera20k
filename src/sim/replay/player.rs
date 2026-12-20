@@ -135,6 +135,9 @@ pub struct ReplayStartup {
     /// Opening unit IDs depend on when each house received its support units.
     #[serde(default)]
     per_house_starting_armies: bool,
+    /// Map marks influence both the initial hash and later random draws.
+    #[serde(default)]
+    direct_map_smudges: bool,
     /// Raw computer slots that used either VERA commander at frame zero.
     /// A replay from before the commander has none and uses the old team AI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -183,6 +186,15 @@ impl ReplayStartup {
 
     pub fn recorded_game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
         self.session().game_mode()
+    }
+
+    pub fn smudge_placement(&self) -> crate::sim::smudge_grid::MapSmudgePlacement {
+        use crate::sim::smudge_grid::MapSmudgePlacement;
+        if self.direct_map_smudges {
+            MapSmudgePlacement::Authored
+        } else {
+            MapSmudgePlacement::LegacyReplay
+        }
     }
 
     pub fn rule_policy(&self) -> crate::rules::rule_policy::RulePolicy {
@@ -289,6 +301,7 @@ impl ReplayStartup {
         Ok(Self {
             version: REPLAY_STARTUP_VERSION,
             per_house_starting_armies: true,
+            direct_map_smudges: true,
             room_inis: None,
             phobos_setting,
             vera_commander_slots: match launch {
