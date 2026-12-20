@@ -591,6 +591,46 @@ fn add_action(map: &[u8], trigger: &str, tag: &str, seconds: u8, action: &str) -
 }
 
 #[test]
+#[ignore = "requires retail archives for recording and replaying a Battle start"]
+fn older_recordings_rebuild_base_ids_before_support_units() {
+    let (root, _) = crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");
+    let mut launch = battle_session(BATTLE_MAP, &[(LaunchCountry::Russia, AiDifficulty::Normal)]);
+    launch.options.bases = true;
+    launch.options.unit_count = 6;
+    let descriptor = MatchLaunchDescriptor::from_resolved(launch)
+        .unwrap()
+        .with_legacy_base_order_for_replay();
+    let mut recording = AuthoredReplay::begin(
+        &root,
+        BATTLE_MAP,
+        descriptor,
+        ScenarioGameMode::Skirmish,
+        Default::default(),
+    );
+    let sim = recording.scene.sim();
+    let houses = &sim.houses().order()[..2];
+    let owners: Vec<_> = sim
+        .entities()
+        .values_sorted()
+        .map(|e| e.owner())
+        .filter(|owner| houses.contains(owner))
+        .take(3)
+        .collect();
+    assert_eq!(owners, [houses[0], houses[1], houses[0]]);
+    for _ in 0..3 {
+        recording.frame(&[]);
+    }
+    let mut json = serde_json::to_value(recording.roundtrip()).unwrap();
+    let startup = json["startup"].as_object_mut().unwrap();
+    assert_eq!(
+        startup.remove("per_house_starting_armies"),
+        Some(true.into())
+    );
+    let prior = ReplayLog::decode_json(&serde_json::to_vec(&json).unwrap()).unwrap();
+    recording.verify(&root, BATTLE_MAP, &prior);
+}
+
+#[test]
 #[ignore = "slow; retail Skirmish diagnostic replay with an authored cutscene and terminal score"]
 fn authored_stock_skirmish_replays_an_in_place_cutscene_and_terminal_score() {
     let (root, assets) = crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");

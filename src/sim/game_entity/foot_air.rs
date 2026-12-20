@@ -13,8 +13,34 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use vera20k_sim_world::sim::game_entity::foot_air_state::NATIVE_NULL_CELL;
+use vera20k_sim_world::sim::occupancy_buckets::migrated_air_bucket;
 
 impl Simulation {
+    /// Older saves used the entire allocation for air buckets. Re-index only
+    /// changed memberships from the retained flight cell, which can differ
+    /// from the current position. Keep the original entry order and counter.
+    pub(crate) fn restore_air_tracker_buckets(&mut self) {
+        let width = self.session.map_width();
+        let height = self.session.map_height();
+        let entities = &mut self.substrate.entities;
+        let changes: Vec<_> = entities
+            .airborne_ids()
+            .filter_map(|id| {
+                let entity = entities.get(id)?;
+                let bucket = migrated_air_bucket(
+                    entity.air_tracker_cell(),
+                    entity.air_spatial_bucket()?,
+                    width,
+                    height,
+                )?;
+                Some((id, bucket, entity.air_spatial_enter_order()))
+            })
+            .collect();
+        for (id, bucket, order) in changes {
+            entities.set_air_membership(id, Some(bucket), order);
+        }
+    }
+
     /// AircraftTracker::Add4134A0 appends the current Cell's bucket and invokes
     /// Foot's virtual+2F8 callback41C160 at4134CA, retaining that Cell in+560.
     /// BeginTakeoff4CF9B9 and Jumpjet State0 call this for an untracked Foot.
@@ -156,9 +182,9 @@ mod tests {
 
     fn native_control_world() -> Simulation {
         let mut sim = Simulation::new();
-        // Composed native controls initialize the tracker with extent40x40.
-        sim.session.set_map_width_for_test(40);
-        sim.session.set_map_height_for_test(40);
+        // A 40 by 40 tracking span plus storage for index zero.
+        sim.session.set_map_width_for_test(41);
+        sim.session.set_map_height_for_test(41);
         for (id, rx) in [(1, 10), (2, 12)] {
             sim.substrate.entities.insert(GameEntity::test_default(
                 id,

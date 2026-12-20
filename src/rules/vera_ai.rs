@@ -290,6 +290,12 @@ pub struct BrainTuning {
     /// fills and which stand empty. Off in the stable profile; on for the
     /// selectable VERA AI (`vera_ai_adaptive.ini`).
     pub skip_tank_bunkers: bool,
+    /// A unit it mind-controlled that the game sends into its own Grinder or
+    /// Bio Reactor (the capture fate, `[General] AICapture*=`) is left to go
+    /// there, out of its army, instead of taking orders of its own. Off in
+    /// the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub keep_capture_fate: bool,
     /// Its factories weigh the enemy's fliers as a front of their own, by
     /// their share of the worth of the enemy units it knows, so that
     /// anti-air answers the fliers it has seen.
@@ -565,6 +571,7 @@ impl Default for BrainTuning {
             hidden_army: false,
             rate_garrisons: true,
             skip_tank_bunkers: false,
+            keep_capture_fate: false,
             air_front: true,
             balance_fronts: true,
             hold_drones: true,
@@ -676,6 +683,7 @@ impl BrainTuning {
             hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
             rate_garrisons: section.read_bool("RateGarrisons", default.rate_garrisons),
             skip_tank_bunkers: section.read_bool("SkipTankBunkers", default.skip_tank_bunkers),
+            keep_capture_fate: section.read_bool("KeepCaptureFate", default.keep_capture_fate),
             air_front: section.read_bool("AirFront", default.air_front),
             balance_fronts: section.read_bool("BalanceFronts", default.balance_fronts),
             hold_drones: section.read_bool("HoldDrones", default.hold_drones),
@@ -1249,6 +1257,18 @@ mod tests {
         assert!(!stable.skip_tank_bunkers);
         let adaptive = VeraAiRules::adaptive_settings(None).brain_tuning().clone();
         assert!(adaptive.skip_tank_bunkers);
+    }
+
+    /// Keeping the capture fate is VERA AI's: the historical commanders keep
+    /// ordering their captured units as before, so their replays and saves
+    /// stay as they were.
+    #[test]
+    fn capture_fates_are_kept_by_vera_ai_only() {
+        assert!(!BrainTuning::default().keep_capture_fate);
+        let stable = VeraAiRules::built_in().brain_tuning().clone();
+        assert!(!stable.keep_capture_fate);
+        let adaptive = VeraAiRules::adaptive_settings(None).brain_tuning().clone();
+        assert!(adaptive.keep_capture_fate);
     }
 
     /// The island-map keys are VERA AI's: the historical commanders keep

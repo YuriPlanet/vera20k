@@ -520,3 +520,66 @@ fn planning_flags_use_the_production_group_destination_distributor() {
         assert!(entity.navigation.nav_com().is_some());
     }
 }
+
+#[test]
+fn colossal_formation_crosses_the_decimal_boundary_and_keeps_the_planning_click() {
+    use crate::sim::command::{MegaMissionOrder, MegaMissionRecord, MegaMissionTarget};
+
+    let (sim, _, entity_id) = Simulation::walk_cell_input_test_scene(false);
+    let owner = sim.interner.get("Local").unwrap();
+    let clicked = (1000, 510);
+    let move_to = |target_rx| Command::Move {
+        entity_id,
+        target_rx,
+        target_ry: clicked.1,
+    };
+    let mut record = sim
+        .encode_planning_order_record(owner, &move_to(1000), Some(clicked))
+        .unwrap();
+    for x in [1000, 999, 1001] {
+        super::write_formation_destination(&mut record, (x, 510));
+        let (planned, flag) = MegaMissionRecord::decode_planned(&record).unwrap();
+        assert_eq!(flag, 1);
+        assert_eq!(
+            planned.auxiliary,
+            MegaMissionTarget::Cell { x: 1000, y: 510 }
+        );
+        assert_eq!(
+            planned.order,
+            MegaMissionOrder::Move {
+                target_x: x,
+                target_y: 510
+            }
+        );
+        let key = super::record_key(&record).unwrap();
+        assert_eq!(key, formation_key(&move_to(x as u16)).unwrap());
+    }
+    for command in [
+        move_to(1000),
+        Command::AttackMove {
+            entity_id,
+            target: None,
+            destination: Some(TargetKind::Cell(1000, 510)),
+        },
+        Command::ForceAttackCell {
+            attacker_id: entity_id,
+            target_rx: 1000,
+            target_ry: 510,
+        },
+        Command::Guard {
+            entity_id,
+            target: Some(TargetKind::Cell(1000, 510)),
+        },
+    ] {
+        let record = sim.encode_megamission_record(owner, &command).unwrap();
+        let decoded = decode_native_command_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &record,
+            1,
+        )
+        .unwrap();
+        assert_eq!(decoded.payload, command);
+    }
+}
