@@ -123,6 +123,15 @@
 //! - `SuperWeapons`: `HouseClass::AI_TryFireSW @ 0x005098F0`
 //!   (`superweapon::ai_fire::try_fire`), choosing and firing.
 //!
+//! Where a claim stands for the house's player: under `Production`, a
+//! module's order to pack up the house's Construction Yard
+//! (`CommandSender::ModuleOrder`) is admitted as its player's
+//! (`world_commands::admission::command_delegates_yard_redeploy`), where
+//! `HouseClass::IsControlledByHuman @ 0x0050B730` refuses a computer house's.
+//! The pack-up's game checks (a multiplayer game, `MCVRedeploy`, a mind
+//! controller) still apply. VERA AI's commander's own orders stay the
+//! computer's.
+//!
 //! Residuals:
 //! - The strategy tick still runs for a claimed house: the enemy search, the
 //!   anger nodes and its timer draw keep their place; only the decisions

@@ -483,6 +483,16 @@ seat budgets are separate work).
     infantry, `Mission_Hunt`'s computer undeploy, the computer capture arm
     (engineer capture, spy infiltration, garrisoning).
   - `SuperWeapons`: `AI_TryFireSW` (`superweapon::ai_fire::try_fire`).
+- Where a claim stands for the house's player (0.6.8): under `Production`, a module's
+  order to pack up the house's Construction Yard (`CommandSender::ModuleOrder`,
+  command 7 `UndeployBuilding`) is admitted as its player's
+  (`world_commands::admission::command_delegates_yard_redeploy`, the
+  `SellOrder::DelegatedRedeploy` route a FullControl grant uses), where
+  `IsControlledByHuman` refuses a computer house's; MCV redeploy and the multiplayer
+  and mind-control checks still apply. VERA AI's commander's orders
+  (`CommandSender::HouseOrder`) stay the computer's. Tests:
+  `world_commands/yard_redeploy_tests.rs`,
+  `a_bot_packs_up_its_construction_yard_as_a_player`.
 - Residuals (also in `claims.rs`): the strategy tick's enemy search, anger and timer
   draw keep running; a building already in the yard when `Production` is claimed is
   still placed; the production mode still steps at exits; `Abilities` has no
