@@ -371,20 +371,33 @@ pub(crate) fn enqueue_selected<'k>(
         sim.apply_call_follow_ups(rules, effects);
     }
     let cost = cost_of(&sim.interner, &sim.houses, owner_id, obj, rules);
-    let at_build_limit = check_build_limit(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
-        rules,
-        owner_id,
-        obj,
-    );
+    // A plane already admitted to this queue keeps its place if dock
+    // capacity falls. The producer search above still decides whether it
+    // can start or must wait on hold. Ares has its own combined limit.
+    let promoting_pad_aircraft = force
+        && obj.category == ObjectCategory::Aircraft
+        && obj.airport_bound
+        && !rules.ares_form()
+        && sim
+            .production
+            .factories()
+            .view(owner_id, category)
+            .is_some_and(|factory| factory.object.is_none());
+    let at_build_limit = !promoting_pad_aircraft
+        && check_build_limit(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner_id,
+            obj,
+        );
     let outcome = sim.production.enqueue(
         owner_id,
         category,
