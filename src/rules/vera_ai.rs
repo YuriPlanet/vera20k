@@ -146,6 +146,11 @@ pub struct BrainTuning {
     /// Its infantry garrisons a building it fires on that it may occupy, as
     /// the original AI's does; else it stays with its army.
     pub garrison: bool,
+    /// The house's own sales (the economy rebuild's, the fire sale, the
+    /// all-to-hunt) leave its Battle Bunker standing while infantry is
+    /// inside, so the sale does not pull the crew out. Off in the stable
+    /// profile; on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub keep_manned_bunkers: bool,
     /// Its units go around the enemy fire they know of, by turns a player
     /// would set: terror drones, engineers, scouts, and the army by the way
     /// its defenses least hurt it.
@@ -555,6 +560,7 @@ impl Default for BrainTuning {
             search_map: true,
             ferry_transports: 6,
             garrison: false,
+            keep_manned_bunkers: false,
             routes: true,
             air_routes: false,
             keep_scouting: true,
@@ -669,6 +675,8 @@ impl BrainTuning {
             search_map: section.read_bool("SearchMap", default.search_map),
             ferry_transports: int("FerryTransports", default.ferry_transports).max(1),
             garrison: section.read_bool("Garrison", default.garrison),
+            keep_manned_bunkers: section
+                .read_bool("KeepMannedBunkers", default.keep_manned_bunkers),
             routes: section.read_bool("Routes", default.routes),
             air_routes: section.read_bool("AirRoutes", default.air_routes),
             keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
@@ -1409,6 +1417,23 @@ mod tests {
                 .brain_tuning()
                 .power_margin
         );
+    }
+
+    /// `RaidLandFirst=`, `RebuildBarracks=` and `KeepMannedBunkers=` are VERA
+    /// AI's: the historical commanders keep them off, so their replays and
+    /// saves stay as they were.
+    #[test]
+    fn raid_barracks_and_bunker_fixes_are_on_for_vera_ai_only() {
+        let default = BrainTuning::default();
+        let built_in = VeraAiRules::built_in();
+        let adaptive = VeraAiRules::adaptive_settings(None);
+        for tuning in [&default, built_in.brain_tuning()] {
+            assert!(!tuning.raid_land_first);
+            assert!(!tuning.rebuild_barracks);
+            assert!(!tuning.keep_manned_bunkers);
+        }
+        let on = adaptive.brain_tuning();
+        assert!(on.raid_land_first && on.rebuild_barracks && on.keep_manned_bunkers);
     }
 
     /// The production changes for maps where money runs out are VERA AI's:

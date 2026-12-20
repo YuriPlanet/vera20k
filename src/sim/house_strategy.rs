@@ -757,11 +757,20 @@ pub(crate) fn fire_sale(
         else {
             break;
         };
+        // VERA: a Battle Bunker keeps its crew (`KeepMannedBunkers=`).
         let sells = sim
             .substrate
             .entities
             .core_of(id)
-            .is_some_and(|core| !core.status().in_limbo() && core.is_alive());
+            .is_some_and(|core| !core.status().in_limbo() && core.is_alive())
+            && !crate::sim::commander_bridge::keeps_manned_bunker(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                &sim.type_tech_levels,
+                rules,
+                id,
+            );
         if sells {
             sell_back(sim, rules, id, SellOrder::Computer, registry, frame_effects);
         }
@@ -831,6 +840,17 @@ pub(crate) fn all_to_hunt(
             continue;
         }
         if techno.category() == EntityCategory::Structure {
+            // VERA: a Battle Bunker keeps its crew (`KeepMannedBunkers=`).
+            if crate::sim::commander_bridge::keeps_manned_bunker(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                &sim.type_tech_levels,
+                rules,
+                id,
+            ) {
+                continue;
+            }
             // RESIDUAL (invisible): native sells only a building with
             // occupants (0x005014F9); this also clears an empty building's
             // CurrentFireIdx.

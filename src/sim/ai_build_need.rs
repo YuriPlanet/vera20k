@@ -667,8 +667,19 @@ fn sell_node(
     effects: &mut FrameEffects<'_>,
 ) {
     let node = sim.houses[&owner].base_plan().nodes()[index];
+    // VERA: a Battle Bunker keeps its crew (`KeepMannedBunkers=`).
     let building = node_building(&sim.substrate, owner, &node)
-        .filter(|&id| rules.ra2() || can_sell_building(sim, rules, id));
+        .filter(|&id| rules.ra2() || can_sell_building(sim, rules, id))
+        .filter(|&id| {
+            !crate::sim::commander_bridge::keeps_manned_bunker(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                &sim.type_tech_levels,
+                rules,
+                id,
+            )
+        });
     if let Some(id) = building {
         sell_back(sim, rules, id, SellOrder::Computer, registry, effects);
         let gate = sim

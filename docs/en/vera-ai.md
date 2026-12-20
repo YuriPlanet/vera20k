@@ -192,6 +192,10 @@ weapon firing interval. Sales pay the player's refund, and each production
 category can work on one item at a time. If a factory is lost, its order keeps
 its progress while another eligible factory remains. The commander can retry a
 shipyard when a suitable shoreline comes within its construction radius.
+VERA AI (`KeepMannedBunkers=yes` in `vera_ai_adaptive.ini`; the historical
+commanders keep it off) leaves its Battle Bunker standing while infantry is
+inside when the house sells buildings on its own (the economy rebuild's sale,
+the fire sale, the all-to-hunt): such a sale would pull the crew out.
 
 The commander reevaluates its next actions every `ThinkFrames=` frames.
 Commanders first think in house order, starting at frame zero and wrapping
