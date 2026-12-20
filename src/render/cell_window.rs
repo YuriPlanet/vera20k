@@ -164,21 +164,16 @@ impl CellWindow {
             })
     }
 
-    /// The window's allocated cells of `terrain`, in storage order. The whole
-    /// window is exactly [`ResolvedTerrainGrid::iter`].
-    pub fn terrain_cells<'a>(
+    /// Visit matching cells in storage order. Check the overlay first so a
+    /// picture needs positioned terrain records only for actual anchors.
+    pub fn terrain_cells_where<'a>(
         self,
         terrain: &'a ResolvedTerrainGrid,
+        mut include: impl FnMut(u16, u16) -> bool + 'a,
     ) -> impl Iterator<Item = &'a ResolvedTerrainCell> + 'a {
-        let whole = (self == Self::Whole).then(|| terrain.iter());
-        let banded = (self != Self::Whole).then(|| {
-            self.cells(terrain.width(), terrain.height())
-                .filter_map(|(rx, ry)| terrain.cell(rx, ry))
-        });
-        whole
-            .into_iter()
-            .flatten()
-            .chain(banded.into_iter().flatten())
+        self.cells(terrain.width(), terrain.height())
+            .filter(move |&(rx, ry)| include(rx, ry))
+            .filter_map(move |(rx, ry)| terrain.cell(rx, ry))
     }
 }
 

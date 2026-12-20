@@ -7,8 +7,8 @@
 //! map's own preview ([`super::placement`]), its ore and gem fields marked
 //! ([`resource_fields`]); `--area view` keeps all of it unmarked, with the
 //! start markers' JSON when asked ([`write_markers`]). Either is
-//! written as a PNG. Nothing here touches simulation state; the process ends
-//! with the picture.
+//! written as a PNG. Once a static scene is captured, the helper can retire
+//! its actors. The process ends with the picture.
 
 use anyhow::{Context, Result, bail, ensure};
 
@@ -191,6 +191,25 @@ impl MapPictureSession {
         }
         if self.plan.is_none() {
             self.plan = Some(self.plan(platform, renderer, screen, match_state, settings)?);
+            if platform.capture.scenario_purpose()
+                == crate::sim::runtime::ScenarioPurpose::MapPicture
+            {
+                let world_only = platform.capture.world_only_preview();
+                let host = &mut match_state.sim_runtime;
+                if world_only {
+                    let frame = match_state
+                        .match_presentation
+                        .frame(host)
+                        .context("map picture requires an object frame")?;
+                    frame.display_members(
+                        &host
+                            .runtime()
+                            .context("missing map picture world")?
+                            .simulation,
+                    );
+                }
+                host.freeze_map_picture(world_only);
+            }
             // The battle starts with the cursor at the battlefield's centre
             // (`loading::transitions`); it rests on the sidebar instead,
             // outside every frame's battlefield.

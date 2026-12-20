@@ -997,6 +997,7 @@ where
 {
     let overlay_registry = rules.overlay_registry();
     populate_staged_scenario_inner(
+        ScenarioPurpose::Play,
         sim,
         map_data,
         std::borrow::Cow::Borrowed(resolved_terrain),
@@ -1045,6 +1046,7 @@ where
     F: FnOnce(&mut Simulation),
 {
     populate_staged_scenario_inner(
+        ScenarioPurpose::Play,
         sim,
         map_data,
         std::borrow::Cow::Borrowed(resolved_terrain),
@@ -1061,6 +1063,7 @@ where
 }
 
 fn populate_staged_scenario_inner<F>(
+    purpose: ScenarioPurpose,
     sim: &mut Simulation,
     map_data: &crate::map::map_file::MapFile,
     terrain_input: std::borrow::Cow<'_, ResolvedTerrainGrid>,
@@ -1226,7 +1229,13 @@ where
     if !map_data.entities.is_empty() || generated_inits.is_some() {
         // Placements read the pre-placement heights while mutating the
         // live grid. Release that snapshot before the final terrain sweep.
-        let snapshot = authored_overlay_registry.and_then(|_| sim.resolved_terrain().cloned());
+        let snapshot = authored_overlay_registry.and_then(|_| {
+            let terrain = sim.map.resolved_terrain.as_mut()?;
+            Some(match purpose {
+                ScenarioPurpose::MapPicture => terrain.picture_placement_snapshot(),
+                ScenarioPurpose::Play => terrain.clone(),
+            })
+        });
         let entity_terrain = snapshot.as_ref().or(source);
         let _count: u32 = project_map_entities(
             sim,
@@ -1336,6 +1345,7 @@ pub enum AuthoredScenarioLoadError {
 /// The final terrain belongs to the world. Callers that support snapshot
 /// restore can take a template here, before starting forces are installed.
 pub fn finalize_and_populate_staged_authored_scenario<'s, F>(
+    purpose: ScenarioPurpose,
     sim: &'s mut Simulation,
     map_data: &mut crate::map::map_file::MapFile,
     terrain_fill: crate::map::resolved_terrain::AuthoredTerrainFill,
@@ -1411,6 +1421,7 @@ where
     let overlay_grid = crate::sim::overlay_grid::OverlayGrid::from_finalized_map_payload(payload);
 
     populate_staged_scenario_inner(
+        purpose,
         sim,
         map_data,
         std::borrow::Cow::Owned(terrain),

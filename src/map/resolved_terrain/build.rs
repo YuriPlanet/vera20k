@@ -431,10 +431,12 @@ impl ResolvedTerrainGrid {
                 .push(overlay);
         }
 
-        let mut cells: Vec<ResolvedTerrainCell> =
-            Vec::with_capacity(width as usize * height as usize);
-        let mut radar_color_valid = Vec::with_capacity(cells.capacity());
-        let mut damaged_radar_metadata = Vec::with_capacity(cells.capacity());
+        // Fill the final chunks directly. Converting a temporary flat array
+        // would keep two complete cell arrays alive at the load peak.
+        let count = usize::from(width) * usize::from(height);
+        let mut cells = crate::util::synced::ChunkedVec::new();
+        let mut radar_color_valid = Vec::with_capacity(count);
+        let mut damaged_radar_metadata = Vec::with_capacity(count);
         let mut cliff_back_eligibility: Vec<CliffBackEligibility> =
             Vec::with_capacity(width as usize * height as usize);
         let mut tile_animations: Vec<TerrainTileAnimation> = Vec::new();
@@ -694,7 +696,7 @@ impl ResolvedTerrainGrid {
                 let is_wood_bridge_repair_tile =
                     is_wood_bridge_repair_tile(theater_data, stored_final_tile_index);
                 radar_color_valid.push(metadata.subtile_entry_valid == Some(true));
-                damaged_radar_metadata.push(damaged_radar.map(Ok));
+                damaged_radar_metadata.push(damaged_radar.map(|m| Box::new(Ok(m))));
                 cells.push(ResolvedTerrainCell {
                     rx,
                     ry,
@@ -984,7 +986,7 @@ impl ResolvedTerrainGrid {
             width,
             height,
             level_span: LevelSpan::of_terrain(cells.iter()),
-            cells: super::terrain_cells::TerrainCells::new(cells),
+            cells: super::terrain_cells::TerrainCells::from_chunks(cells),
             land_speed_costs: land_speed_cost_profiles(None),
             overlay_passability: Default::default(),
             native_tmp_draw_heights: Default::default(),

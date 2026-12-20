@@ -1104,6 +1104,7 @@ fn load_with_inputs(
     let signed_new_ini_format = map.basic.new_ini_format.unwrap_or(0);
     let cliff_back_impassability = rules.general.cliff_back_impassability;
     crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+        crate::sim::runtime::ScenarioPurpose::Play,
         &mut sim,
         &mut map,
         terrain_fill,

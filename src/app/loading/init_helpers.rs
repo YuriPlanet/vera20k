@@ -579,12 +579,18 @@ pub(crate) fn finish_presentation_assets(
             crate::render::building_zshape::buildngz_file()
         );
     }
-    let lighting_grid = crate::app::presentation::lighting::rebuild_lighting_grid_from_sim(
-        resolved_terrain,
-        lighting_config,
-        Some(simulation),
-        detail_level,
-    );
+    // The one-shot picture installs its light grid from ordered startup
+    // events. Do not build a second, immediately replaced grid here.
+    let lighting_grid = if resolved_terrain.is_picture() {
+        crate::map::lighting::CellLightGrid::new()
+    } else {
+        crate::app::presentation::lighting::rebuild_lighting_grid_from_sim(
+            resolved_terrain,
+            lighting_config,
+            Some(simulation),
+            detail_level,
+        )
+    };
     // Keep the layout that determines the camera rectangle, along with
     // every world atlas and lighting table. The hidden helper never
     // displays a sidebar, cursor, end screen or command bar.

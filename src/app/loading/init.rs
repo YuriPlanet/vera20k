@@ -3409,6 +3409,7 @@ fn load_map_first_step(
                                                 &map_data.header.theater,
                                             );
                                             let terrain = crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+                services.purpose,
                 &mut staged_simulation,
                 &mut map_data,
                 fill,
@@ -3739,6 +3740,30 @@ fn load_map_first_step(
         unit_palette.as_ref(),
         overlay_iso_palette.as_ref(),
     );
+                                                        // The manifest and pre-crate overlay list now own their inputs. A
+                                                        // picture can finish scenario writes and release the live grid before
+                                                        // allocating the rest of the atlases. Ordinary loads retain their pump
+                                                        // order. Crate entries are still appended after overlay art selection.
+                                                        let picture_start = if services.purpose == crate::sim::runtime::ScenarioPurpose::MapPicture {
+                                                            let output = crate::sim::runtime::finalize_constructed_scenario_for(
+                                                                services.purpose,
+                                                                &mut staged_simulation,
+                                                                &map_data,
+                                                                &rules,
+                                                                &house_roster,
+                                                                rule_policy,
+                                                                match_launch_descriptor.as_ref(),
+                                                                startup.authored_campaign().map(|campaign| campaign.start.carry_over()),
+                                                            )?;
+                                                            staged_simulation.freeze_picture_terrain();
+                                                            map_data.cells = Vec::new();
+                                                            map_data.iso_map_pack_lookups = Vec::new();
+                                                            map_data.entities = Vec::new();
+                                                            map_data.overlays = Vec::new();
+                                                            Some(output)
+                                                        } else {
+                                                            None
+                                                        };
                                                         // Display-only workers do not own the native Rules/process lease or
                                                         // advance the staged world. Browser picture uploads must yield to the network event loop.
                                                         let (manifest, pending_atlases) = if matches!(
@@ -3815,16 +3840,19 @@ fn load_map_first_step(
                                                                         if let Some(sim) =
                                                                             &mut simulation
                                                                         {
-                                                                            let output = crate::sim::runtime::finalize_constructed_scenario_for(
-            services.purpose,
-            sim,
-            &map_data,
-            rules_for_post_map,
-            &house_roster,
-            rule_policy,
-            match_launch_descriptor.as_ref(),
-            startup.authored_campaign().map(|campaign| campaign.start.carry_over()),
-        )?;
+                                                                            let output = match picture_start {
+                                                                                Some(output) => output,
+                                                                                None => crate::sim::runtime::finalize_constructed_scenario_for(
+                                                                                    services.purpose,
+                                                                                    sim,
+                                                                                    &map_data,
+                                                                                    rules_for_post_map,
+                                                                                    &house_roster,
+                                                                                    rule_policy,
+                                                                                    match_launch_descriptor.as_ref(),
+                                                                                    startup.authored_campaign().map(|campaign| campaign.start.carry_over()),
+                                                                                )?,
+                                                                            };
                                                                             if let LoadingStartup::AuthoredCampaignReplay { native_id_prefix, .. } = &startup {
             anyhow::ensure!(
                 sim.native_identity_prefix_checkpoint() == Some(*native_id_prefix),

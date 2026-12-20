@@ -750,11 +750,13 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     let runtime = incoming.map(|(mut simulation, rules)| {
         simulation.install_fresh_process_main(state.random.main());
         simulation.publish_scenario_started();
-        simulation.batch_path_searches();
-        simulation.batch_target_scans();
+        if state.platform.capture.scenario_purpose() == crate::sim::runtime::ScenarioPurpose::Play {
+            simulation.batch_path_searches();
+            simulation.batch_target_scans();
+            simulation.sleep_idle_objects_in_match();
+        }
         simulation.present_effect_anims();
         simulation.separate_turn_streams(true);
-        simulation.sleep_idle_objects_in_match();
         crate::sim::runtime::SimRuntime {
             simulation,
             resources: crate::sim::runtime::SimResources {

@@ -502,9 +502,11 @@ impl ResolvedTerrainGrid {
     /// Resolve artwork and elevation together from the current cell. If the
     /// current family cannot select a variant, keep the cell's saved one.
     pub fn tactical_draw_tile(&self, rx: u16, ry: u16) -> Option<(TileKey, u8)> {
-        let cell = self.cell(rx, ry)?;
+        let cell = self.draw_attributes(rx, ry)?;
         let (tile_id, sub_tile) = self.presentation_tile(cell);
-        let variant = self.tactical_variant_for(cell).unwrap_or(cell.variant);
+        let variant = self
+            .tactical_variant_for(cell, rx, ry)
+            .unwrap_or(cell.variant);
         let key = TileKey {
             tile_id,
             sub_tile,
@@ -514,7 +516,7 @@ impl ResolvedTerrainGrid {
     }
 
     pub fn tactical_draw_variant(&self, rx: u16, ry: u16) -> Option<u8> {
-        self.tactical_variant_for(self.cell(rx, ry)?)
+        self.tactical_variant_for(self.draw_attributes(rx, ry)?, rx, ry)
     }
 
     /// Cell480389..4803FA selects the CURRENT TMP's file count/damaged gate
@@ -524,7 +526,7 @@ impl ResolvedTerrainGrid {
     /// process table and never initializes it or consumes Main RNG.
     /// Native caller/file controls: bridge_recalc_presentation.json and
     /// tmp_clear_render.json; raw instructions480389..480499.
-    fn tactical_variant_for(&self, cell: &ResolvedTerrainCell) -> Option<u8> {
+    fn tactical_variant_for(&self, cell: &ResolvedTerrainCell, rx: u16, ry: u16) -> Option<u8> {
         if self.tile_registry_len.is_none() {
             // Explicit from_cells/synthetic authority has no physical registry.
             return Some(if cell.has_damaged_data {
@@ -546,7 +548,7 @@ impl ResolvedTerrainGrid {
             return Some(u8::from(cell.pavement_damaged()));
         }
         catalog.selector.select_initialized_variant(
-            (i32::from(cell.rx), i32::from(cell.ry)),
+            (i32::from(rx), i32::from(ry)),
             cell.final_sub_tile,
             (source.template_width_cells, source.template_height_cells),
             count,
@@ -721,7 +723,7 @@ impl ResolvedTerrainGrid {
         cell.variant = metadata.variant;
         cell.filled_clear = clear_fallback;
         self.radar_color_valid[index] = metadata.radar.valid;
-        self.damaged_radar_metadata[index] = metadata.damaged_radar;
+        self.damaged_radar_metadata[index] = metadata.damaged_radar.map(Box::new);
         Ok(())
     }
 
@@ -747,7 +749,7 @@ impl ResolvedTerrainGrid {
                 fallback,
                 catalog.saved_variant(tile, cell.variant),
             )?;
-            self.damaged_radar_metadata[index] = metadata.damaged_radar;
+            self.damaged_radar_metadata[index] = metadata.damaged_radar.map(Box::new);
         }
         Ok(())
     }
