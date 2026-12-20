@@ -2984,6 +2984,28 @@ impl Simulation {
         {
             return MegaMissionExecution::RepeatedEnter;
         }
+        // In RA2 an Enter order can break the factory contact before
+        // the door opens. Keep the normal exit track until the unit is out.
+        if mission == MissionType::Enter
+            && rules.general.fix_original_bugs
+            && rules.ra2()
+            && let Some(combat::TargetKind::Entity(id)) = destination
+            && self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|b| super::entity_object_type(&self.interner, b, rules))
+                .is_some_and(|ty| ty.unit_repair)
+            && crate::sim::production::production_spawn::unit_in_contact_war_factory(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                entity_id,
+                rules,
+            )
+        {
+            return MegaMissionExecution::TokenRefused;
+        }
         // Assign_Target_Command reads the event tokens only for mission 29.
         // The destination/radio owners handle any existing dock contact.
         queue_megamission(

@@ -20,10 +20,11 @@ so a mod that changed one of these keys keeps its own value.
 
 Each fix was already ported for Ares, NPatch or Phobos games, with the following exceptions.
 VERA has its own fixes for remote Service Depot repairs, the airfield attack loop, the
-Dreadnought missile that flies past its target, the aircraft double shot, the hover wall
-slide, the Jumpjet that flies into the map, the captured War Factory and the building frozen
-in fog. For the two-barrelled vehicle's single shots, VERA uses a narrower form of NPatch's
-fix. The switch turns on the same code without the rest of those extensions.
+Dreadnought missile that flies past its target, off-centre tanks leaving a Tank Bunker
+or an RA2 War Factory, the aircraft double shot, the hover wall slide, the Jumpjet that
+flies into the map, the captured War Factory and the building frozen in fog. For the
+two-barrelled vehicle's single shots, VERA uses a narrower form of NPatch's fix. The
+switch turns on the same code without the rest of those extensions.
 
 Until this box existed, VERA played the last three fixes in the table in every game. They now follow
 the box like the rest, so a game without it plays the original: a captured War Factory keeps its
@@ -78,6 +79,8 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | The Stop key calms a unit a Chaos Drone has turned berserk | Every click-issued order refuses a berserk unit (`0x006FFEC9`, `0x004D74E0`), but the Stop walk (`0x00730ECD..0x00730EE3`) does not. | The Stop key passes over a berserk unit. | Ares plays the same fix (`1005D110`, hook `0x730EE5`). |
 | A building destroyed while it packs up for sale lets its crew out twice | `BuildingClass::Mission_Selling` lets the survivors out at the end of stage 1 (`0x0044A8A2..0x0044A8B5`) but leaves the building's NoSurvivor byte clear, so its death during the pack-up spawns them again. | Stage 1 marks the survivors out. | Ares plays the same fix (`1005C530`, hook `0x44A8A2`). |
 | A Tank Bunker stays occupied after its tank is chronoshifted or removed | `UnitClass::Remove` keeps the unit's bunker link (`0x007440BD`). | A removed unit lets go of its bunker (`BuildingClass::ClearBunker @ 0x00459470`). | Ares plays the same fix (`1005D610`, hook `0x7440BD`). |
+| A tank pulled out during Tank Bunker entry drives along cell corners | The bunker sends the tank to the centre of its foundation (`0x00459101..0x004591CE`). On a 2×2 bunker this is a cell corner. Drive adds each step to that position (`0x004B32AF`), so the tank can fire from farther away in some directions. | The first ordinary drive out of the bunker counts from the cell centre. | No matching fix is documented. [Phobos](phobos-tank-bunker-improvements.md) changes entry for odd-width bunkers. |
+| A tank ordered to a Service Depot gets stuck inside its War Factory in RA2 mode | An Enter order can interrupt the exit and let the tank drive out sideways, keeping the factory's off-centre exit position (`game.exe 0x00706601..0x007066E4`, corresponding War Factory check in `gamemd.exe 0x00742D46..0x00742E41`). | The tank ignores depot orders while still inside and linked to the factory. It takes them again outside. | No matching fix is documented. [NPatch](npatch-fixes-buildings.md) holds vehicles in unfinished factories. |
 | A Chrono Legionnaire who boards mid-warp leaves an invisible blocked cell | `InfantryClass::Remove` keeps his Teleport locomotor's Marked coordinate (`+0x28`, `0x0051DF27`), so the cell it marked stays occupied. | Limbo clears the Marked coordinate. | Ares plays the same fix (`1005CD50`, hook `0x51DF27`). |
 | An amphibious unit chronoshifted onto water sinks | After a warp the sink-or-swim test (`0x00718871`) asks only `Naval=` (and Hover), not the MovementZone. | An Amphibious, AmphibiousCrusher, AmphibiousDestroyer or WaterBeach unit floats. | Ares plays the same fix (`1005D420`, hook `0x718871`). |
 | A Terror Drone stays behind when its host is moved | `FootClass::SetLocation` (`0x004DB87E`) does not move the parasite eating the Foot. | The parasite takes the host's new Location. | Ares plays the same fix (`1005CA50`, hook `0x4DB87E`). |

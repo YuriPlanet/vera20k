@@ -918,3 +918,42 @@ fn mission_repair(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i32 {
         .dispatch_timer()
         .delay()
 }
+
+#[test]
+fn fix_original_bugs_tank_exit_blocks_ra2_depot_enter_only_inside_factory() {
+    for (ra2, fix, inside) in [
+        (true, false, true),
+        (true, true, true),
+        (true, true, false),
+        (false, true, true),
+    ] {
+        let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+        else {
+            return;
+        };
+        rules.set_ra2_for_test(ra2);
+        let mut sim = rival_arena_with_size(&rules, 2, ARENA);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        rules.general.fix_original_bugs = fix;
+        let factory = spawn(&mut sim, &rules, "GAWEAP", "Americans", 12, 12);
+        let depot = spawn(&mut sim, &rules, "GADEPT", "Americans", 22, 10);
+        let y = if inside { 12 } else { 18 };
+        let tank = sim.with_object_placement_scope(|sim| {
+            spawn(sim, &rules, "MTNK", "Americans", 14, y)
+        });
+        if inside {
+            sim.mark_war_factory_spawn_contact_for_test(&rules, factory, tank);
+        }
+        let enter = crate::sim::command::Command::clicked_mission(
+            tank,
+            MissionType::Enter,
+            TargetKind::Entity(depot),
+        );
+        assert_eq!(
+            sim.apply_command("Americans", &enter, Some(&rules)),
+            !(ra2 && fix && inside),
+            "ra2={ra2} fix={fix} inside={inside}"
+        );
+    }
+}
