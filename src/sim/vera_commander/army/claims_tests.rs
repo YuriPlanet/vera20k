@@ -1,11 +1,8 @@
-//! The order its infantry mans garrisons in (`ClaimEachGarrison=`), from
-//! sites and sightings given directly; no frame is advanced.
+//! Garrison priorities and the contacts considered by a new survey.
 use super::*;
-use crate::rules::ruleset::RuleSet;
-use crate::sim::arena_fixture::clear_ground_ini;
-use crate::sim::intern::InternedId;
+use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
 use crate::sim::vera_commander::army::tests::huts_view;
-use crate::sim::vera_commander::view::Remembered;
+use crate::sim::vera_commander::view::{FrameWorldIndex, Seen};
 
 fn site(id: u64, cell: (u16, u16)) -> Site {
     Site {
@@ -86,10 +83,9 @@ fn claims_go_to_ways_in_then_key_buildings_then_bridge_heads_then_the_nearest() 
     );
 }
 
-/// No lone claimer walks to an empty building enemy units were seen near
-/// lately; a house it holds there still takes more.
+/// No lone soldier goes to a building with a nearby enemy.
 #[test]
-fn no_claimer_walks_to_a_building_enemies_were_seen_near() {
+fn no_claimer_walks_to_a_threatened_building() {
     let threatened = Site {
         threatened: true,
         gate: true,
@@ -100,8 +96,7 @@ fn no_claimer_walks_to_a_building_enemies_were_seen_near() {
     assert_eq!(ids(&sites, &claim_order(&sites)), vec![(2, 1)]);
 }
 
-/// A house it holds takes up to two; one enemy units came within reach of
-/// lately is filled, and comes first. A full one takes none.
+/// Reinforce threatened houses first. Quiet houses take at most two.
 #[test]
 fn held_houses_take_two_unless_enemies_came_in_reach() {
     let quiet = Site {
@@ -136,98 +131,72 @@ fn held_houses_take_two_unless_enemies_came_in_reach() {
     );
 }
 
-const RULES: &str = "\
-[Countries]
-0=Americans
-1=Russians
-[InfantryTypes]
-0=E2
-[VehicleTypes]
-0=HTNK
-[AircraftTypes]
-0=ZEP
-[BuildingTypes]
-0=NAPOWR
-[E2]
-Strength=125
-Cost=100
-Primary=M1Carbine
-[HTNK]
-Strength=400
-Cost=900
-Primary=M1Carbine
-[ZEP]
-Strength=2000
-Cost=2000
-Primary=M1Carbine
-[NAPOWR]
-Strength=750
-Cost=600
-[M1Carbine]
-Damage=10
-ROF=20
-Range=4
-Warhead=SA
-Projectile=BULLET
-[BULLET]
-AG=yes
-AA=yes
-[Warheads]
-0=SA
-[SA]
-Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
-";
-
-/// Enemy ground units it remembers within the cells and the last
-/// [`LATELY_FRAMES`] count; buildings, aircraft, older sightings and those
-/// farther off do not.
 #[test]
-fn enemies_near_lately_are_ground_units_seen_within_the_minute() {
-    let rules = RuleSet::from_ini(&clear_ground_ini(RULES)).unwrap();
-    let mut interner = crate::sim::intern::StringInterner::new();
-    for name in ["E2", "HTNK", "ZEP", "NAPOWR"] {
-        interner.intern(name);
-    }
-    let profiles = Profiles::new(&interner, &rules);
-    let id = |name: &str| interner.get(name).unwrap();
-    let frame = 5000;
-    let view = huts_view(frame, Vec::new(), Vec::new());
-    let within = |radius, objects: Vec<Remembered>| {
-        let mut memory = Memory::default();
-        for (i, o) in objects.into_iter().enumerate() {
-            memory.objects.insert(i as u64, o);
-        }
-        enemy_near_lately(&view, &memory, &profiles, (30, 30), radius)
-    };
-    let near = |objects| within(CLAIM_SAFE, objects);
-    let seen = |name: &str, cell: (u16, u16), at: u32, building: bool| Remembered {
-        owner: InternedId::default(),
-        type_id: id(name),
+fn garrisons_count_surface_combatants_inside_the_search_radius() {
+    let mut view = huts_view(5000, Vec::new(), Vec::new());
+    let threat = |kind, cell| Seen {
+        id: 1,
+        owner: Default::default(),
+        type_id: Default::default(),
+        kind,
         cell,
         hp: 100,
-        seen: at,
-        building,
-        lost: false,
+        on_bridge: false,
         cargo: Vec::new(),
+        invulnerable: false,
     };
-    assert!(near(vec![seen("E2", (36, 36), frame - 10, false)]));
-    let distant = || vec![seen("HTNK", (41, 30), frame, false)];
-    assert!(within(i32::MAX, distant()));
-    assert!(!within(i32::MIN, distant()));
-    assert!(near(vec![seen(
-        "HTNK",
-        (40, 30),
-        frame - LATELY_FRAMES + 1,
-        false
-    )]));
-    assert!(!near(vec![seen(
-        "HTNK",
-        (40, 30),
-        frame - LATELY_FRAMES,
-        false
-    )]));
-    assert!(!near(vec![seen("HTNK", (41, 30), frame, false)]));
-    assert!(!near(vec![seen("ZEP", (30, 30), frame, false)]));
-    assert!(!near(vec![seen("NAPOWR", (30, 30), frame, true)]));
-    assert!(!near(Vec::new()));
+    for (kind, expected) in [
+        (Kind::Infantry, true),
+        (Kind::Naval, true),
+        (Kind::Vehicle, true),
+        (Kind::Air, false),
+        (Kind::Defense, false),
+        (Kind::Building, false),
+    ] {
+        view.seen = vec![threat(kind, (40, 30))];
+        assert_eq!(enemy_near(&view, (30, 30), CLAIM_SAFE), expected);
+    }
+    view.seen = vec![threat(Kind::Vehicle, (41, 30))];
+    assert!(!enemy_near(&view, (30, 30), CLAIM_SAFE));
+    assert!(enemy_near(&view, (30, 30), i32::MAX));
+    assert!(!enemy_near(&view, (30, 30), i32::MIN));
+}
+
+#[test]
+fn a_group_member_guards_the_building_only_while_present() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=300\nCost=700\nSight=1\nSpeed=6\nPrimary=Gun\n\
+         [Gun]\nDamage=50\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 50, 96);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    sim.spawn_object("TANK", "Russians", 8, 8, 0, &rules)
+        .unwrap();
+    let lead = sim
+        .spawn_object("TANK", "Americans", 49, 55, 0, &rules)
+        .unwrap();
+    let near = sim
+        .spawn_object("TANK", "Americans", 64, 55, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut world = FrameWorldIndex::default();
+    for (frame, threatened) in [(5000, true), (5060, false)] {
+        sim.session_mut_for_test().set_binary_frame_for_test(frame);
+        world.rebuild(&sim, &rules, &profiles, true);
+        let view =
+            View::read_with_index(&sim, &rules, &profiles, owner, true, false, &world).unwrap();
+        assert_eq!(view.seen.len(), 1);
+        assert_eq!(view.seen[0].id, lead);
+        let mut farm = site(3, (67, 55));
+        farm.threatened = enemy_near(&view, farm.cell, CLAIM_SAFE);
+        assert_eq!(claim_order(&[farm]).is_empty(), threatened);
+        if threatened {
+            sim.despawn_entity_for_test(near);
+        }
+    }
 }

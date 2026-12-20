@@ -292,15 +292,9 @@ pub struct BrainTuning {
     /// `OccupyROFMultiplier=`), behind its armor. Infantry at home also
     /// defends owned bunkers and visible civilian garrisons near the base.
     pub rate_garrisons: bool,
-    /// Its infantry at home mans the garrisons near its base in order of
-    /// use: its own Battle Bunkers first, filled; then one infantryman into
-    /// each empty civilian building no enemy was seen near lately, those on
-    /// a way into the base, by its refineries or tech buildings, or at a
-    /// bridge's head first; then at most two in each civilian building it
-    /// holds, as many as fit where enemy units came within reach lately.
-    /// Off: its own first, in no order, filled, then the nearest empty
-    /// civilian buildings. Off in the stable profile; on for the selectable
-    /// VERA AI (`vera_ai_adaptive.ini`).
+    /// Fill Battle Bunkers, then claim safe civilian buildings and reinforce
+    /// occupied ones using the current positions of enemy combat units.
+    /// Enabled for the selectable VERA AI only.
     pub claim_each_garrison: bool,
     /// Its base defenses leave out tank bunkers (`Bunker=`), which it never
     /// fills and which stand empty. Off in the stable profile; on for the

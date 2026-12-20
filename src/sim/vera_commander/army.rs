@@ -724,7 +724,6 @@ fn man_bunkers(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
-    memory: &Memory,
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
@@ -735,7 +734,7 @@ fn man_bunkers(
 ) -> Vec<u64> {
     let reach = tuning.base_radius + MANNED_REACH;
     let bunkers = if tuning.claim_each_garrison {
-        let sites = claims::sites(sim, rules, view, memory, profiles, state, reach);
+        let sites = claims::sites(sim, rules, view, profiles, state, reach);
         claims::claim_order(&sites)
             .into_iter()
             .filter_map(|(index, free)| {
@@ -1714,7 +1713,6 @@ pub(crate) fn think_keeping(
             sim,
             rules,
             view,
-            memory,
             profiles,
             tuning,
             state,
@@ -1883,8 +1881,8 @@ pub(crate) fn think_keeping(
                             .map(|p| p.range)
                             .max()
                             .unwrap_or(0);
-                        let reach = profile.range.max(cargo_range) + 1;
-                        reach * reach
+                        let reach = profile.range.max(cargo_range).saturating_add(1);
+                        reach.saturating_mul(reach)
                     } else {
                         100
                     };

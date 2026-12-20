@@ -1,23 +1,16 @@
-//! The order in which its infantry at home mans the garrisons near its base
-//! with `ClaimEachGarrison=` (docs/en/vera-ai.md, "Guards its base"): its
-//! own Battle Bunkers first, filled; then one infantryman into each empty
-//! civilian building, the most useful first; then a few more into the
-//! civilian buildings it holds. Everything is read afresh from the view and
-//! the commander's memory each think: nothing is kept between thinks.
+//! Fill Battle Bunkers, claim safe civilian buildings, then reinforce the
+//! civilian buildings already held. The commander reevaluates threats from
+//! the current survey on each decision.
 
 use super::bridges::deck_at;
-use super::{ArmyState, Memory, Profiles, View, distance_sq};
+use super::{ArmyState, Profiles, View, distance_sq};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::vera_commander::model::Kind;
 use crate::sim::world::Simulation;
 
-/// The most infantry it puts in a civilian building it holds, unless enemy
-/// units came within the building's reach lately.
+/// Cap on a civilian garrison outside enemy contact.
 pub(super) const TOPUP_MOST: usize = 2;
-/// Frames an enemy sighting counts as lately.
-pub(super) const LATELY_FRAMES: u32 = 900;
-/// How near an empty civilian building, in cells, enemy units seen lately
-/// keep a lone claimer from walking to it.
+/// An enemy within this many cells keeps a lone soldier from claiming a building.
 pub(super) const CLAIM_SAFE: i32 = 10;
 /// How near one of the ways into the base, in cells, a building blocks it.
 pub(super) const GATE_NEAR: i32 = 6;
@@ -38,9 +31,9 @@ pub(super) struct Site {
     pub bunker: bool,
     pub inside: usize,
     pub most: usize,
-    /// Enemy units stood within its occupants' reach lately.
+    /// An enemy is within the garrison's search radius.
     pub hot: bool,
-    /// Enemy units stood within [`CLAIM_SAFE`] cells lately.
+    /// An enemy is within [`CLAIM_SAFE`] cells.
     pub threatened: bool,
     /// It stands on one of the ways into the base, by its refinery or a
     /// tech building, at a bridge's head.
@@ -51,13 +44,9 @@ pub(super) struct Site {
     pub distance: i32,
 }
 
-/// The sites to man in order, each with the infantry it still takes: own
-/// Battle Bunkers to the full, nearest first; one claimer for each empty
-/// civilian building no enemy was seen near lately, those on a way in, then
-/// by its refinery or tech buildings, then at a bridge's head first, nearest
-/// first among equals; last its own civilian buildings, up to
-/// [`TOPUP_MOST`] occupants, or to the full where enemy units came within
-/// reach lately, those first.
+/// Return site indexes and open slots. Priority goes to bunkers, then
+/// empty civilian buildings near approaches, key buildings or bridges.
+/// Reinforce held buildings last, starting with those under threat.
 pub(super) fn claim_order(sites: &[Site]) -> Vec<(usize, usize)> {
     let mut bunkers: Vec<usize> = Vec::new();
     let mut claims: Vec<usize> = Vec::new();
@@ -99,24 +88,15 @@ pub(super) fn claim_order(sites: &[Site]) -> Vec<(usize, usize)> {
     order
 }
 
-/// Whether enemy land or naval combat units were seen within `cells`
-/// of `cell` in the last [`LATELY_FRAMES`].
-pub(super) fn enemy_near_lately(
-    view: &View,
-    memory: &Memory,
-    profiles: &Profiles,
-    cell: (u16, u16),
-    cells: i32,
-) -> bool {
-    // A mod can set a weapon range whose square exceeds i32.
-    let radius_sq = i64::from(cells.max(0)).pow(2);
-    memory.objects.values().any(|enemy| {
-        view.frame.saturating_sub(enemy.seen) < LATELY_FRAMES
-            && i64::from(distance_sq(enemy.cell, cell)) <= radius_sq
-            && profiles
-                .get(enemy.type_id)
-                .is_some_and(|profile| profile.kind.fights() && profile.kind != Kind::Air)
-    })
+/// Include individual positions even when a formation has a single
+/// strategic contact. The area query saturates the squared radius for
+/// modded weapons with extreme ranges.
+fn enemy_near(view: &View, cell: (u16, u16), cells: i32) -> bool {
+    !view
+        .nearby(std::iter::once((cell, cells.max(0))), |enemy| {
+            enemy.kind.fights() && enemy.kind != Kind::Air
+        })
+        .is_empty()
 }
 
 /// Whether a bridge's deck lies within [`BRIDGE_NEAR`] cells of `cell`.
@@ -134,15 +114,10 @@ fn at_bridge_head(sim: &Simulation, cell: (u16, u16)) -> bool {
 
 /// The sites within `reach` cells of the base center: its own buildings
 /// infantry fires out of and the empty civilian buildings it sees.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the think's inputs, kept explicit"
-)]
 pub(super) fn sites(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
-    memory: &Memory,
     profiles: &Profiles,
     state: &ArmyState,
     reach: i32,
@@ -185,8 +160,8 @@ pub(super) fn sites(
                 bunker: own && !civilian,
                 inside: usize::try_from(building.passenger_role().occupants().count()).unwrap_or(0),
                 most: usize::try_from(profile.occupants_most).unwrap_or(0),
-                hot: own && enemy_near_lately(view, memory, profiles, cell, in_reach),
-                threatened: !own && enemy_near_lately(view, memory, profiles, cell, CLAIM_SAFE),
+                hot: own && civilian && enemy_near(view, cell, in_reach),
+                threatened: !own && enemy_near(view, cell, CLAIM_SAFE),
                 gate: state
                     .gates
                     .iter()
