@@ -179,14 +179,13 @@ pub enum SkirmishControlKey {
     FixOriginalBugs,
     UnitRebalance,
     Pathfinding,
-    OriginalAi,
     BuildingProductionQueue,
     AutoRepair,
 }
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 17] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
@@ -202,7 +201,6 @@ impl SkirmishControlKey {
         Self::FixOriginalBugs,
         Self::Pathfinding,
         Self::UnitRebalance,
-        Self::OriginalAi,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
     ];
@@ -242,7 +240,6 @@ impl SkirmishControlKey {
             Self::FixOriginalBugs => "FixOriginalBugs",
             Self::UnitRebalance => "UnitRebalance",
             Self::Pathfinding => "Pathfinding",
-            Self::OriginalAi => "OriginalAI",
             Self::BuildingProductionQueue => "BuildingProductionQueue",
             Self::AutoRepair => "AutoRepair",
         }
@@ -282,7 +279,6 @@ impl SkirmishControlKey {
             Self::FixOriginalBugs => "VERA:FixOriginalBugs",
             Self::UnitRebalance => "VERA:UnitRebalance",
             Self::Pathfinding => "VERA:Pathfinding",
-            Self::OriginalAi => "VERA:OriginalAI",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
             Self::AutoRepair => "VERA:AutoRepair",
         }
@@ -305,7 +301,6 @@ impl SkirmishControlKey {
             Self::FixOriginalBugs => "VERA:FixOriginalBugsHelp",
             Self::UnitRebalance => "VERA:UnitRebalanceHelp",
             Self::Pathfinding => "VERA:PathfindingHelp",
-            Self::OriginalAi => "VERA:OriginalAIHelp",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
             Self::AutoRepair => "VERA:AutoRepairHelp",
         }
@@ -676,7 +671,6 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::FixOriginalBugs),
         Self::Rule(SkirmishControlKey::Pathfinding),
         Self::Rule(SkirmishControlKey::UnitRebalance),
-        Self::Rule(SkirmishControlKey::OriginalAi),
         Self::Rule(SkirmishControlKey::BuildingProductionQueue),
         Self::Rule(SkirmishControlKey::AutoRepair),
         Self::Options(OptionsControlKey::EnhancementsPage),
@@ -809,7 +803,6 @@ const VERA_RULES_ELEMENTS: &[UiElement] = &[
     UiElement::Rule(SkirmishControlKey::FixOriginalBugs),
     UiElement::Rule(SkirmishControlKey::UnitRebalance),
     UiElement::Rule(SkirmishControlKey::Pathfinding),
-    UiElement::Rule(SkirmishControlKey::OriginalAi),
     UiElement::Rule(SkirmishControlKey::BuildingProductionQueue),
     UiElement::Rule(SkirmishControlKey::AutoRepair),
     UiElement::Rule(SkirmishControlKey::SkirmishCheats),
@@ -1357,16 +1350,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: Some(SkirmishControlKey::SkirmishCheats),
     },
     SettingSpec {
-        key: "OriginalAI",
-        label_key: "VERA:OriginalAI",
-        help_key: "VERA:OriginalAIHelp",
-        category: SettingCategory::SkirmishRules,
-        scope: SettingScope::Skirmish,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: Some(SkirmishControlKey::OriginalAi),
-    },
-    SettingSpec {
         key: "BuildingProductionQueue",
         label_key: "VERA:BuildingProductionQueue",
         help_key: "VERA:BuildingProductionQueueHelp",
@@ -1817,7 +1800,7 @@ pub struct PlayProfile {
     pub hud_layout: Option<String>,
     /// For recognizing an unchanged mod on upgrade. Never serialized or copied
     /// into a personal profile.
-    pub legacy_mod_fingerprint: Option<String>,
+    pub legacy_mod_fingerprints: Vec<String>,
 }
 
 /// Errors produced when decoding or encoding external profile files or share codes.
@@ -2283,7 +2266,7 @@ impl PlayProfile {
             superweapon_limits: None,
             visible: VisibleControls::default(),
             hud_layout: None,
-            legacy_mod_fingerprint: None,
+            legacy_mod_fingerprints: Vec::new(),
         }
     }
 
@@ -2317,7 +2300,6 @@ impl PlayProfile {
     pub fn classic_yr_preset() -> Self {
         let mut settings = BTreeMap::new();
         settings.insert("VeraPathfinding".to_owned(), SettingValue::Bool(false));
-        settings.insert("OriginalAI".to_owned(), SettingValue::Bool(true));
         settings.insert(
             "HealthBars".to_owned(),
             SettingValue::Choice(String::from("Original")),
@@ -2341,7 +2323,7 @@ impl PlayProfile {
             id: CLASSIC_YR_PROFILE_ID.to_owned(),
             name: String::from("Classic YR"),
             description: String::from(
-                "Original Yuri's Revenge rules and AI with a compact Skirmish menu.",
+                "Original Yuri's Revenge rules with a compact Skirmish menu.",
             ),
             author: String::from("VERA20k"),
             built_in_preset: true,
@@ -2349,7 +2331,7 @@ impl PlayProfile {
             superweapon_limits: Some(BTreeMap::new()),
             visible: VisibleControls::default(),
             hud_layout: None,
-            legacy_mod_fingerprint: None,
+            legacy_mod_fingerprints: Vec::new(),
         }
     }
 
@@ -2392,7 +2374,7 @@ impl PlayProfile {
                 hide: BTreeSet::new(),
             },
             hud_layout: None,
-            legacy_mod_fingerprint: None,
+            legacy_mod_fingerprints: Vec::new(),
         }
     }
 
@@ -2429,7 +2411,7 @@ impl PlayProfile {
             copy.author.clear();
         }
         copy.built_in_preset = false;
-        copy.legacy_mod_fingerprint = None;
+        copy.legacy_mod_fingerprints.clear();
         copy
     }
 
@@ -2594,23 +2576,35 @@ impl PlayProfile {
             superweapon_limits,
             visible,
             hud_layout,
-            legacy_mod_fingerprint: None,
+            legacy_mod_fingerprints: Vec::new(),
         };
         if mod_fallback.is_some() {
-            profile.legacy_mod_fingerprint = profile.previous_mod_fingerprint(&wire.settings);
+            profile.legacy_mod_fingerprints = profile.previous_mod_fingerprints(&wire.settings);
         }
         Ok(profile)
     }
 
-    /// Older versions counted these five booleans in a mod's fingerprint.
-    /// Reconstruct only that fingerprint, without admitting the values to the
-    /// active settings, the editor, or share codes.
-    fn previous_mod_fingerprint(
-        &self,
-        raw: &BTreeMap<String, serde_json::Value>,
-    ) -> Option<String> {
+    /// Recognize the last two portable setting lists without putting
+    /// retired values into the active profile, the editor or share codes.
+    fn previous_mod_fingerprints(&self, raw: &BTreeMap<String, serde_json::Value>) -> Vec<String> {
         use OptionsControlKey::*;
-        let mut previous = None;
+        let mut fingerprints = Vec::new();
+        let mut previous = self.clone();
+        // The most recent list still included OriginalAI. Match the
+        // regular parser's case folding and last valid value.
+        for (key, value) in raw {
+            if key.eq_ignore_ascii_case("OriginalAI")
+                && let Some(value) = normalize_bool(value)
+            {
+                previous.settings.insert("OriginalAI".to_owned(), value);
+            }
+        }
+        if previous.settings.len() != self.settings.len() {
+            fingerprints.push(previous.overlay_fingerprint());
+        }
+
+        // Earlier builds also included these five global controls.
+        let count = previous.settings.len();
         for (key, value) in raw {
             if let Some(
                 key @ (RightClickOrders | MouseWheelZoom | ScrollWheelQueue | ShiftQueue
@@ -2618,13 +2612,13 @@ impl PlayProfile {
             ) = OptionsControlKey::parse(key)
                 && let Some(value) = normalize_bool(value)
             {
-                previous
-                    .get_or_insert_with(|| self.clone())
-                    .settings
-                    .insert(key.as_str().to_owned(), value);
+                previous.settings.insert(key.as_str().to_owned(), value);
             }
         }
-        previous.map(|profile| profile.overlay_fingerprint())
+        if previous.settings.len() != count {
+            fingerprints.push(previous.overlay_fingerprint());
+        }
+        fingerprints
     }
 
     /// Encode this profile as a compact `VP1-…` share code for clipboard exchange.
@@ -3966,6 +3960,26 @@ mod tests {
         let code = parsed.to_share_code().unwrap();
         let decoded = PlayProfile::from_share_code(&code).unwrap();
         assert_eq!(decoded.visible, parsed.visible);
+    }
+
+    #[test]
+    fn retired_original_ai_is_ignored_in_saved_settings_and_menu_layouts() {
+        let old = br#"{
+            "version":1,"name":"Custom",
+            "settings":{"OriginalAI":true,"AutoRepair":true},
+            "visible":{"skirmish_game_options":["OriginalAI","AutoRepair"]}
+        }"#;
+        let profile = PlayProfile::from_json_bytes(old).unwrap();
+        assert_eq!(profile.settings.len(), 1);
+        assert_eq!(profile.settings["AutoRepair"], SettingValue::Bool(true));
+        assert!(SkirmishControlKey::parse("OriginalAI").is_none());
+        assert!(setting_spec("OriginalAI").is_none());
+        assert_eq!(
+            profile.visible.show,
+            [UiElement::Rule(SkirmishControlKey::AutoRepair)].into()
+        );
+        let classic = PlayProfile::classic_yr_preset();
+        assert!(!classic.settings.contains_key("OriginalAI"));
     }
 
     #[test]

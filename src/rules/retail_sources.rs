@@ -270,8 +270,8 @@ pub struct RetailRulesSources {
     /// The player's Phobos setting (AssetManager::phobos_setting), which
     /// every game this owner loads carries into RuleSet::phobos.
     phobos_setting: crate::util::phobos_launch::PhobosSetting,
-    /// The selected mod supplies the rules root (`AssetManager::mod_supplies`):
-    /// its computers play Original AI unless that root sets `[General] VeraAI=`.
+    /// Whether a mod supplied the rules root, for the historical
+    /// `[General] VeraAI=` default used by older recordings.
     mod_rules: bool,
 }
 
