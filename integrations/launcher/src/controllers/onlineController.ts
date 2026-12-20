@@ -7,6 +7,8 @@ import {
   fetchLobbyStats,
   fetchOnlineMapCatalog,
   fetchRememberedAccount,
+  fetchRejoinOffer,
+  rejoinSavedMatch,
   isTauriRuntime,
   joinLobbyRoom,
   joinPairedQuickMatch,
@@ -166,6 +168,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   let initialSnapshotSeq = 0;
   let pendingLeaderboard: { url: string; season: number | null } | null = null;
   let watchLaunchPending = false;
+  let offerExpiry: ReturnType<typeof setTimeout> | undefined;
 
   function requestLadderForNames(names: string[]): void {
     const needed: string[] = [];
@@ -1483,10 +1486,32 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  async function refreshRejoinOffer(): Promise<boolean> {
+    if (!isLiveOnline() || state.engine.running || state.online.resumableMatch) return false;
+    const base = state.online.lobbyUrl;
+    const player = state.online.playerId;
+    const offer = await fetchRejoinOffer().catch(() => null);
+    if (base !== state.online.lobbyUrl || player !== state.online.playerId ||
+        state.engine.running || state.online.resumableMatch) return false;
+    clearTimeout(offerExpiry);
+    state.online.rejoinOffer = offer && offer.expiresEpochMs > Date.now() ? offer : null;
+    if (offer && state.online.rejoinOffer) {
+      offerExpiry = setTimeout(() => {
+        if (state.online.rejoinOffer !== offer) return;
+        state.online.rejoinOffer = null;
+        // Let the native owner expire the file, unless a new game holds it.
+        void fetchRejoinOffer().catch(() => {});
+        renderAll();
+      }, offer.expiresEpochMs - Date.now());
+    }
+    return Boolean(state.online.rejoinOffer);
+  }
+
   async function triggerResumeOnlineMatch(): Promise<void> {
     const rmMatch = state.online.resumableMatch;
-    if (!rmMatch) return;
-    if (!isTauriRuntime() || !state.online.connected) {
+    const match = rmMatch ?? state.online.rejoinOffer;
+    if (!match || state.online.rejoining || state.engine.running || state.online.signInBusy) return;
+    if (!isTauriRuntime() || (rmMatch && !state.online.connected)) {
       openOnlineAuthModal('signin');
       return;
     }
@@ -1504,6 +1529,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       openAccountModal('install');
       return;
     }
+    state.online.rejoining = true;
+    renderAll();
     try {
       showToast(
         L(
@@ -1516,19 +1543,33 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         'info'
       );
       state.engine.lastLaunchMeta = null;
-      const res = await resumeOnlineMatch(
-        state.engine.veraBin,
-        state.engine.ra2Dir,
-        onlineRoomModFolder(rmMatch.backToRoom === false || state.online.room.isQuickMatch),
-        rmMatch.matchId,
-        rmMatch.gameStarted,
-        rmMatch.hostOptions,
-        rmMatch.pings,
-        rmMatch.mapPath,
-        rmMatch.backToRoom ?? !state.online.room.isQuickMatch,
-        rmMatch.tournament ?? (state.online.room.tournament ?? (state.online.room.isQuickMatch ? 1 : 0))
-      );
-      state.online.room.activeMatchId = rmMatch.matchId;
+      const res = rmMatch
+        ? await resumeOnlineMatch(
+            state.engine.veraBin,
+            state.engine.ra2Dir,
+            onlineRoomModFolder(rmMatch.backToRoom === false || state.online.room.isQuickMatch),
+            rmMatch.matchId,
+            rmMatch.gameStarted,
+            rmMatch.hostOptions,
+            rmMatch.pings,
+            rmMatch.mapPath,
+            rmMatch.backToRoom ?? !state.online.room.isQuickMatch,
+            rmMatch.tournament ?? (state.online.room.tournament ?? (state.online.room.isQuickMatch ? 1 : 0))
+          )
+        : await rejoinSavedMatch(state.engine.veraBin, state.engine.ra2Dir, match.matchId);
+      if ('backToRoom' in res) {
+        // Restore the host's starting point before room_reopened rebuilds
+        // the returning roster. The lobby omits options if anyone left.
+        const rm = state.online.room;
+        rm.isQuickMatch = !res.backToRoom;
+        if (res.backToRoom) {
+          rm.localMapPath = res.mapPath;
+          rm.officialRuleset = res.officialRuleset;
+          hydrateActiveRoomFromHostOptions(0, res.hostOptions);
+        }
+      }
+      state.online.rejoinOffer = null;
+      state.online.room.activeMatchId = match.matchId;
       showToast(
         L(
           `Reconnected to active match (PID ${res.pid})`,
@@ -1539,11 +1580,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ),
         'success'
       );
-      renderAll();
     } catch (err) {
       const msg = String(err);
       showToast(msg, 'warning');
-      if (msg.toLowerCase().includes('unknown_match') || msg.toLowerCase().includes('404') || msg.toLowerCase().includes('409')) {
+      if (!rmMatch) {
+        await refreshRejoinOffer();
+      } else if (msg.toLowerCase().includes('unknown_match') || msg.toLowerCase().includes('404') || msg.toLowerCase().includes('409')) {
         state.online.resumableMatch = null;
         if (state.online.room.inRoom && state.online.room.isQuickMatch) {
           clearLiveRoomState();
@@ -1555,6 +1597,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         }
         renderAll();
       }
+    } finally {
+      state.online.rejoining = false;
+      renderAll();
     }
   }
 
@@ -3137,6 +3182,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   async function performSignIn(
     req: Partial<LobbySignInRequest> & { mode: 'guest' | 'password' | 'remembered' }
   ): Promise<string | null> {
+    if (state.online.rejoining) return L('Reconnecting…', '正在重连…', 'Verbindung wird wiederhergestellt…', 'กำลังเชื่อมต่อใหม่…', 'Đang kết nối lại…');
     if (!isTauriRuntime()) {
       showToast(
         L(
@@ -3170,6 +3216,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         uiLang: state.lang,
         veraChanges: buildVeraChangesJson(state.engine.liveProbeJson, activeModTitle),
       });
+      state.online.rejoinOffer = null;
       state.online.maintenanceMessage = null;
       state.online.upgradeRequiredMessage = null;
       state.online.chatLines = [];
@@ -3282,6 +3329,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     state.online.liveMatches = [];
     state.online.liveRunning = [];
     state.online.resumableMatch = null;
+    state.online.rejoinOffer = null;
     state.online.lastPageSender = null;
     state.online.qm.inQueue = false;
     stopQuickMatchSearchTimer();
@@ -3295,8 +3343,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (live) {
       try {
         await signOutLobby();
-      } catch {
-        // Still clear the local session when the server is unavailable.
+      } catch (err) {
+        // The native owner tolerates an offline lobby but refuses to claim
+        // sign-out if it could not revoke local recovery.
+        showToast(String(err), 'warning');
+        return;
       }
     } else {
       // Leaving the development fixture must never sign out a real account.
@@ -3401,6 +3452,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     resolveRoomRandomPicksBeforeStart,
     startOnlineRoomMatch,
     handleGameStartedEvent,
+    refreshRejoinOffer,
     triggerResumeOnlineMatch,
     getOfficialQuickMatchMaps,
     applyResolvedQuickMatchSetup,

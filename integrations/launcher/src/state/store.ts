@@ -30,6 +30,7 @@ import {
   type MapCardPreview,
   type OnlineMapCatalogResponse,
   type ProbeResult,
+  type RejoinOffer,
   type RememberedInfo,
   type RetailArchiveStatus,
   type RoomMapProbeResult,
@@ -226,6 +227,8 @@ export interface LauncherOnlineState {
   maintenanceMessage: string | null;
   upgradeRequiredMessage: string | null;
   resumableMatch: ResumableMatchInfo | null;
+  rejoinOffer: RejoinOffer | null;
+  rejoining: boolean;
   room: LauncherOnlineRoomState;
   qm: LauncherOnlineQmState;
 }
@@ -654,6 +657,8 @@ export function createInitialLauncherState(): LauncherState {
       maintenanceMessage: null,
       upgradeRequiredMessage: null,
       resumableMatch: null,
+      rejoinOffer: null,
+      rejoining: false,
       room: {
         inRoom: false,
         channelName: '',
