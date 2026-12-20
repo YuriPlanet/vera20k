@@ -1163,6 +1163,130 @@ fn shared_starts_use_cells_even_when_gather_reuses_a_waypoint_number() {
     assert!(!assignment.has_shared_start_cell(&slots));
 }
 
+#[test]
+fn blocked_base_ends_the_army_pass_but_a_support_shortage_pays_the_refund() {
+    use crate::skirmish_launch::{AiDifficulty, SkirmishLaunchMode, battle_session};
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&launch_fixture_ini(
+        "[General]\nBaseUnit=AMCV,SMCV\n[Clear]\nBuildable=yes\n[Water]\nTrack=0%\nWheel=0%\nFoot=0%\n\
+         [VehicleTypes]\n0=AMCV\n1=SMCV\n[InfantryTypes]\n0=GI\n\
+         [AMCV]\nOwner=Americans\nStrength=500\nSpeed=4\nCost=3000\nTechLevel=1\n\
+         [SMCV]\nOwner=Russians\nStrength=500\nSpeed=4\nCost=3000\nTechLevel=1\n\
+         [GI]\nOwner=Americans,Russians\nSpeed=4\nStrength=100\nCost=100\nTechLevel=1\nAllowedToStartInMultiplayer=yes\n",
+    )).unwrap();
+    let map = prefix_map_with_starts(&[
+        Waypoint {
+            index: 0,
+            rx: 24,
+            ry: 36,
+        },
+        Waypoint {
+            index: 1,
+            rx: 64,
+            ry: 48,
+        },
+    ]);
+    // The second player has plenty of dry land, beyond the first player's
+    // entire search. A single dry cell only holds one base vehicle.
+    for (unholy, island, extras) in [
+        (false, false, 0),
+        (false, false, 4),
+        (true, true, 4),
+        (false, true, 4),
+    ] {
+        let mut session = battle_session(
+            "island.map",
+            &[(LaunchCountry::Russia, AiDifficulty::Normal)],
+        );
+        if unholy {
+            session.mode = SkirmishLaunchMode::stock(4).unwrap();
+        }
+        session.options.bases = true;
+        session.options.unit_count = extras;
+        session.options.starting_credits = 10000;
+        session.humans[0].slot.start_position = LaunchStartPosition::Position(0);
+        session.opponents[0].start_position = LaunchStartPosition::Position(1);
+        let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+        let mut sim = techno_constructor_start_sim(123, 96);
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+        sim.install_playfield_from_map_header(&map.header);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        crate::sim::arena_fixture::flood(
+            &mut sim,
+            &rules,
+            96,
+            (0..=56)
+                .flat_map(|x| (0..96).map(move |y| (x, y)))
+                .filter(|&cell| !island || cell != (24, 36)),
+        );
+        let terrain = sim.resolved_terrain().unwrap().clone();
+        let roster = HouseRoster::default();
+        initialize_skirmish_launch_houses(&mut sim, &roster, &rules, &launch);
+        let first = sim.houses.order()[0];
+        let second = sim.houses.order()[1];
+        let mut control = sim.clone();
+        control.bind_shared_cell_dummy(sim.effective_shared_cell_dummy().fork_query_identity());
+        let result = apply_explicit_skirmish_launch_session(
+            &mut sim, &map, &roster, &rules, &terrain, &launch,
+        );
+        let credits = sim.houses[&first].economy().credits();
+        if island && !unholy {
+            assert_eq!(result.spawned_mcvs, 2);
+            assert_eq!(credits, 10400);
+            assert_eq!(
+                sim.entities()
+                    .values_sorted()
+                    .filter(|e| e.owner() == second)
+                    .count(),
+                5
+            );
+            continue;
+        }
+        assert_eq!(result.spawned_mcvs, u32::from(island));
+        assert_eq!(credits, 10000);
+        assert!(sim.entities().values_sorted().all(|e| e.owner() == first));
+        // Only the first house's base attempts may advance the stream.
+        let bounds = native_start_bounds_from_session(control.session(), &terrain);
+        let owner = sim.interner.resolve(first);
+        if unholy {
+            assert_eq!(
+                place_unholy_base_units(
+                    &mut control,
+                    owner,
+                    24,
+                    36,
+                    bounds,
+                    &rules,
+                    &terrain,
+                    None
+                ),
+                (1, false)
+            );
+        } else {
+            assert_eq!(
+                place_starting_mcv(
+                    &mut control,
+                    "AMCV",
+                    owner,
+                    24,
+                    36,
+                    bounds,
+                    &rules,
+                    &terrain,
+                    None
+                ),
+                None
+            );
+        }
+        assert_eq!(
+            sim.scenario_rng.native_state_hex(),
+            control.scenario_rng.native_state_hex()
+        );
+    }
+}
+
 fn techno_constructor_start_rules() -> RuleSet {
     RuleSet::from_ini(&launch_fixture_ini(
         "[InfantryTypes]\n\n\

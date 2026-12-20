@@ -690,18 +690,23 @@ fn apply_resolved_skirmish_launch_session(
     // Protect a shared start from being filled by support units before
     // all the houses assigned to it have received their bases.
     let per_house = visit_houses
-        && budget > 0
         && !ares
         && !descriptor.legacy_base_order
         && !(session.shares_bases() && start_assignment.has_shared_start_cell(&slots));
+    let mut armies_complete = true;
     if visit_houses {
+        enum BasePlacement {
+            Skipped,
+            Placed,
+            Blocked,
+        }
         let mut place_base = |sim: &mut Simulation, owner: &str, waypoint: &Waypoint| {
             let Some(country) =
                 crate::sim::house_state::house_state_for_owner(&sim.houses, owner, &sim.interner)
                     .and_then(|house| house.country())
                     .and_then(|name| rules.country_index(sim.interner.resolve(name)))
             else {
-                return;
+                return BasePlacement::Skipped;
             };
             // GenerateStartingUnits5D6EF0..5D6EF8 skips passive Countries
             // before either the MCV (+C8) or extra-unit (+CC) callback.
@@ -709,7 +714,7 @@ fn apply_resolved_skirmish_launch_session(
                 .country_name(country)
                 .is_some_and(|name| rules.country_multiplay_passive(name))
             {
-                return;
+                return BasePlacement::Skipped;
             }
             // 1001ED60 keeps BaseSpawnCell (+0x5490) from before the callback.
             let saved_spawn_cell = if ares {
@@ -731,8 +736,7 @@ fn apply_resolved_skirmish_launch_session(
                 );
                 spawned_mcvs += placed;
                 if !complete {
-                    // The callback fails (0x005CB523..0x005CB52B).
-                    return;
+                    return BasePlacement::Blocked;
                 }
             } else if session.options.bases {
                 // Ares 3.0 1001F0B0 (hook 0x5D7048): a WithConst country's
@@ -751,8 +755,7 @@ fn apply_resolved_skirmish_launch_session(
                 };
                 if let Some(placed) = yard {
                     if !placed {
-                        // The callback fails (0x5D70DB).
-                        return;
+                        return BasePlacement::Blocked;
                     }
                     spawned_mcvs += 1;
                 } else {
@@ -764,7 +767,8 @@ fn apply_resolved_skirmish_launch_session(
                         LaunchCountry::from_country_index(u32::from(country.0)),
                         rules,
                     ) else {
-                        return;
+                        // Keep custom armies without an eligible base type playable.
+                        return BasePlacement::Skipped;
                     };
                     if place_starting_mcv(
                         sim,
@@ -789,7 +793,7 @@ fn apply_resolved_skirmish_launch_session(
                             waypoint.rx,
                             waypoint.ry
                         );
-                        return;
+                        return BasePlacement::Blocked;
                     }
                 }
             }
@@ -809,6 +813,7 @@ fn apply_resolved_skirmish_launch_session(
                     rules,
                 );
             }
+            BasePlacement::Placed
         };
         for (slot_idx, waypoint) in assignments {
             let Some(slot) = slots.get(*slot_idx) else {
@@ -817,9 +822,17 @@ fn apply_resolved_skirmish_launch_session(
             if slot.observer {
                 continue;
             }
-            place_base(sim, &slot.owner_name, waypoint);
+            let placement = place_base(sim, &slot.owner_name, waypoint);
             if per_house {
-                seed_extras(sim, std::slice::from_ref(slot));
+                // A failed base ends army creation before this house's support
+                // or refund. Exhausting support placement attempts is a success.
+                if matches!(placement, BasePlacement::Blocked) {
+                    armies_complete = false;
+                    break;
+                }
+                if budget > 0 {
+                    seed_extras(sim, std::slice::from_ref(slot));
+                }
             }
         }
 
@@ -836,9 +849,10 @@ fn apply_resolved_skirmish_launch_session(
         seed_extras(sim, &slots);
     }
 
-    // The selected-mode starting-force orchestrator advances Scenario RNG once
-    // after the complete house pass, including zero-budget runs.
-    let _ = sim.scenario_rng.next_range_u32_inclusive(0, 0xffff);
+    if armies_complete {
+        // Even a successful zero-budget opening takes the final draw.
+        let _ = sim.scenario_rng.next_range_u32_inclusive(0, 0xffff);
+    }
 
     apply_launch_shroud_option(sim, crate::sim::world::UninitContext::new(rules));
 
