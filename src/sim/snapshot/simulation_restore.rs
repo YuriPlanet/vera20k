@@ -165,6 +165,15 @@ pub fn retains_snapshot_continuation(session: &ScenarioSession) -> bool {
     !session.has_stock_rule_policy() || session.has_custom_control_grants()
 }
 
+/// A stock load drops temporary targeting lists and the shared formation
+/// click. Each mobile unit keeps its own destination and queued route.
+pub(super) fn clear_transient_orders_after_load(entity: &mut crate::sim::game_entity::GameEntity) {
+    entity.clear_distributed_fire_after_load();
+    if entity.category().is_foot() {
+        entity.navigation.clear_nav_com_aux();
+    }
+}
+
 impl Simulation {
     /// Validate and re-register a deserialized simulation before it can resume.
     ///
@@ -445,14 +454,11 @@ impl Simulation {
         }
 
         validate_passenger_size_tables(&self.substrate.entities)?;
-        // Concrete Unit74451C/Aircraft41B4DC/Infantry521A0C/Building453ECF
-        // Load reconstructs Techno's three empty vectors through NoInit
-        //6F43AB..6F4410. Their raw headers have no element swizzles; discard
-        // them before validating strong references, retaining real TarCom.
+        // Only the surviving references must resolve in the restored world.
         if !retain_continuation {
             // Each reset writes only its own object, so visit order is free.
             for entity in self.substrate.entities.values_mut() {
-                entity.clear_distributed_fire_after_load();
+                clear_transient_orders_after_load(entity);
             }
         }
         restore_object_references(self)?;
