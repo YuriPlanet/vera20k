@@ -273,11 +273,14 @@ In a LAN game, turns between command frames run at the next one.
   commander can expand to safe remote ore fields from frame 7,200, up to
   three Construction Yards in total. It needs its first two refineries,
   a war factory, an army worth at least 3,000 credits and 1,200 frames
-  without a raid. It waits while defending or making a last stand.
-  It can save for an expansion MCV while home ore is plentiful. It pauses
-  ordinary combat purchases until the MCV enters production, unless income
-  has stopped and the MCV is unaffordable. Harvesters no longer wait for
-  combat vehicles. Historical profiles keep early expansion disabled. VERA AI
+  without a raid. The wait starts over when it leaves defense. It skips
+  early expansion in a last stand. The usual late expansion rule for low
+  home ore remains separate and can still request a second yard.
+  For early expansion the commander pauses ordinary combat purchases until
+  the MCV enters production, unless income has stopped and the MCV is
+  unaffordable. Extra harvesters can go ahead of combat vehicles when the
+  house can pay for them. Historical profiles keep early expansion disabled.
+  VERA AI
   (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
   historical commanders keep it off) puts a new refinery by the ore: at the
   site off the ore, its middle within 20 cells across and down of the middle

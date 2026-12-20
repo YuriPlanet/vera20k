@@ -6283,3 +6283,37 @@ fn early_expansion_stops_at_three_yards() {
         assert_eq!(state.plan.unit.contains(&mcv), expands);
     }
 }
+
+#[test]
+fn a_small_raid_delays_expansion_without_prolonging_defense() {
+    let (rules, mut sim, owner, mcv, _) = early_expansion_arena();
+    let tuning = BrainTuning {
+        next_gen: true,
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    sim.spawn_object("HTNK", "Americans", 13, 22, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut state = CommanderState::default();
+    state.army.land_reach = Some(true);
+    state.army.strategy.approach = Approach::Defend;
+    state.army.strategy.since = 7_600;
+    state.army.strategy.last_alarm = 7_600;
+    for frame in [8_000, 8_180, 8_200] {
+        sim.session_mut_for_test().set_binary_frame_for_test(frame);
+        think(
+            &sim,
+            &rules,
+            &profiles,
+            &tuning,
+            owner,
+            &mut state,
+            Dice::new(1),
+            true,
+        );
+        assert!(!state.plan.unit.contains(&mcv));
+    }
+    assert_ne!(state.army.strategy.approach, Approach::Defend);
+    assert_eq!(state.army.strategy.last_alarm, 8_200);
+}

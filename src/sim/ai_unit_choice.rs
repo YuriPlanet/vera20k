@@ -675,7 +675,9 @@ fn smart_macro_defers_harvester(
     }
 
     if gatherers >= 2 {
-        if reserve > 0 && money < reserve.saturating_add(harvester_cost) {
+        // The early economy can skip the vehicle quota, but an extra miner
+        // the house cannot pay for must not lock up the vehicle queue.
+        if (reserve > 0 || !waits_for_vehicles) && money < reserve.saturating_add(harvester_cost) {
             return true;
         }
         if waits_for_vehicles && money < harvester_cost.saturating_mul(2) {

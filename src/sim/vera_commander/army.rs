@@ -1792,7 +1792,11 @@ pub(crate) fn think_keeping(
         .map(|enemy| enemy.cell);
     // A smaller follow-up raid still interrupts expansion. Keep the peak
     // raid and its original time for the guard and allied reinforcements.
-    if tuning.early_expansion_enabled() && threat.value > 0 {
+    // During defense only the strategy's urgent alarm controls its duration.
+    if tuning.early_expansion_enabled()
+        && threat.value > 0
+        && state.strategy.approach != Approach::Defend
+    {
         state.strategy.last_alarm = frame;
     }
     // The biggest raid lately, for the guard an attack leaves home.

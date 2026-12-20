@@ -907,6 +907,7 @@ fn think_with_cache(
             vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         );
     if plans_strategy {
+        let was_defending = state.army.strategy.approach == Approach::Defend;
         army::strategy::assess(
             sim,
             rules,
@@ -917,6 +918,14 @@ fn think_with_cache(
             team_brief,
             &mut log,
         );
+        // Start the expansion quiet period after the defense ends. A minor
+        // intrusion must never prolong defense just to delay an MCV.
+        if was_defending
+            && tuning.early_expansion_enabled()
+            && state.army.strategy.approach != Approach::Defend
+        {
+            state.army.strategy.last_alarm = frame;
+        }
     }
     if plans_strategy && state.army.strategy.approach == Approach::LastStand {
         let mut orders = army::Orders::new(owner, sim.session().tick(), frame)

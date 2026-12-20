@@ -621,10 +621,12 @@ fn expand_early_harvesters_do_not_wait_for_fighting_vehicles() {
          [AI]\nBuildRefinery=NAREFN\n\
          [Countries]\n0=Russians\n1=Americans\n\
          [Russians]\nSide=Nod\n[Americans]\nSide=GDI\n\
-         [VehicleTypes]\n0=HARV\n\
+         [VehicleTypes]\n0=HARV\n1=HTNK\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=6\nOwner=Russians\nTechLevel=1\n\
          [HARV]\nStrength=600\nCost=1400\nSpeed=4\nOwner=Russians\nTechLevel=1\nHarvester=yes\nResourceGatherer=yes\n\
-         [BuildingTypes]\n0=NAREFN\n\
-         [NAREFN]\nStrength=900\nCost=2000\nOwner=Russians\nTechLevel=1\nRefinery=yes\n",
+         [BuildingTypes]\n0=NAREFN\n1=NAWEAP\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Russians\nTechLevel=1\nFactory=UnitType\n\
+         [NAREFN]\nStrength=900\nCost=2000\nOwner=Russians\nTechLevel=1\nRefinery=yes\nResourceDestination=yes\n",
     ))
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 71, 48);
@@ -666,4 +668,43 @@ fn expand_early_harvesters_do_not_wait_for_fighting_vehicles() {
         !defers(&mut sim, AiProfile::Adaptive),
         "with ExpandEarly= it does not"
     );
+
+    // With room for an extra harvester, exercise the chooser itself. It
+    // can start the tank with the remaining credits, then the miner when
+    // enough cash arrives.
+    sim.spawn_object("NAREFN", "Russians", 8, 14, 0, &rules)
+        .unwrap();
+    sim.spawn_object("NAWEAP", "Russians", 18, 14, 0, &rules)
+        .unwrap();
+    let tank = rules
+        .type_array_index(ObjectCategory::Vehicle, "HTNK")
+        .unwrap();
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.vera_commander_mut().unwrap().plan_mut_for_test().unit = vec![tank];
+    for (money, expected) in [(1_000, tank), (1_400, harv_idx)] {
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.economy_mut_for_test().set_credits_for_test(money);
+        house.ai_unit_choices_mut().clear(UnitChoiceKind::Unit);
+        choose(
+            &TeamDemand::new(&*sim.team_script_vm, &sim.substrate.entities, owner),
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            &rules,
+            UnitChoiceKind::Unit,
+        );
+        assert_eq!(
+            sim.houses[&owner]
+                .ai_unit_choices()
+                .get(UnitChoiceKind::Unit),
+            expected,
+            "credits {money}"
+        );
+    }
 }
