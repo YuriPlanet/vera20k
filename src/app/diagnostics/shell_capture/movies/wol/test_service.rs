@@ -54,7 +54,10 @@ impl WolCapture {
                 modal.campaigns_selected() && modal.selected_record_index().is_none(),
                 "campaigns selected a regular map"
             );
-            let index = if self.target == WolTarget::ModernCampaigns(CampaignPage::SovietMissions) {
+            let index = if matches!(
+                self.target,
+                WolTarget::ModernCampaigns(CampaignPage::SovietMissions | CampaignPage::SovietRoom)
+            ) {
                 (0..modal.map_row_count())
                     .find(|&i| {
                         modal.mission_row(i).is_some_and(|row| {
@@ -85,7 +88,9 @@ impl WolCapture {
         }
         if matches!(
             self.target,
-            WolTarget::ModernCampaigns(CampaignPage::Room | CampaignPage::BackToMaps)
+            WolTarget::ModernCampaigns(
+                CampaignPage::Room | CampaignPage::SovietRoom | CampaignPage::BackToMaps
+            )
         ) {
             click_chooser(host, center(layout.rect(0x6C5)));
             self.phase = WolPhase::CampaignRoom;

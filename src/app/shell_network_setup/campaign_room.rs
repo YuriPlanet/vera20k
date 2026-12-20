@@ -32,7 +32,10 @@ use crate::ui::skirmish_shell::map_browser::{Campaigns, MissionPick};
 use crate::util::config::GameConfig;
 use crate::util::file_system;
 
+mod briefing;
 mod installed;
+use briefing::MissionKeys;
+pub use briefing::{RoomBriefing, room_briefing};
 
 const CAMPAIGNS: &str = "campaigns";
 const MANIFEST: &str = "campaign.ini";
@@ -41,7 +44,7 @@ pub(super) struct CampaignSeries {
     id: String,
     manifest: CampaignManifest,
     installed_label: Option<String>,
-    mission_keys: Vec<String>,
+    mission_keys: Vec<MissionKeys>,
 }
 
 impl CampaignSeries {
@@ -65,9 +68,13 @@ impl CampaignSeries {
     }
 
     fn mission_title(&self, index: usize, strings: &Strings, locale: &str) -> String {
-        if let Some(key) = self.mission_keys.get(index).filter(|key| !key.is_empty())
+        if let Some(keys) = self
+            .mission_keys
+            .get(index)
+            .filter(|keys| !keys.title.is_empty())
             && let Some(csf) = strings.table()
         {
+            let key = &keys.title;
             // The short title after the campaign/number in a save name fits
             // the room's narrow caption. Other translations keep their UI name.
             let save_key = format!("{key}Sav");
@@ -898,6 +905,17 @@ pub(super) fn role_choices(
     stage_role_choices(visible_stage(protocol, session), assigned, room)
 }
 
+/// A stage with no assignable roles has one caption for the entire roster.
+pub fn fixed_role(stage: &CampaignStage) -> Option<&'static str> {
+    stage.roles.is_empty().then(|| {
+        if stage_player_limit(stage) > 1 {
+            "VERA:CampaignSharedHouse"
+        } else {
+            "VERA:CampaignOwnHouse"
+        }
+    })
+}
+
 fn stage_role_choices(
     stage: Option<&CampaignStage>,
     assigned: Option<&PlayingSource>,
@@ -906,12 +924,7 @@ fn stage_role_choices(
     Vec<crate::ui::multiplayer_setup::SetupChoice>,
     Option<usize>,
 ) {
-    if let Some(stage) = stage.filter(|stage| stage.roles.is_empty()) {
-        let label = if stage_player_limit(stage) > 1 {
-            "VERA:CampaignSharedHouse"
-        } else {
-            "VERA:CampaignOwnHouse"
-        };
+    if let Some(label) = stage.and_then(fixed_role) {
         return (vec![choice(-1, crate::i18n::tr(label))], Some(0));
     }
     let mut choices = stage.map_or_else(Vec::new, |stage| {

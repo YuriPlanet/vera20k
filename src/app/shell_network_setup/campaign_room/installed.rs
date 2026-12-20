@@ -2,7 +2,7 @@
 //! Only the local campaign registry supplies filenames. A peer can select
 //! an entry and prove the same content, never supply a path for us to open.
 
-use super::{CampaignManifest, CampaignSeries, ProcessAssets, is_logical_name};
+use super::{CampaignManifest, CampaignSeries, MissionKeys, ProcessAssets, is_logical_name};
 use crate::app::campaign_victory_plan::{MapSelectPick, map_select, map_select_stage_of};
 use crate::rules::campaigns::CampaignDefinition;
 use crate::rules::ini_parser::IniFile;
@@ -58,8 +58,13 @@ pub(super) fn series(process: &ProcessAssets) -> Vec<CampaignSeries> {
                 .section_names()
                 .into_iter()
                 .filter_map(|name| {
-                    let key = source.ini.section(name)?.read_string("UIName", "", 32);
-                    (!key.is_empty()).then(|| (name.to_ascii_uppercase(), key))
+                    let section = source.ini.section(name)?;
+                    let keys = MissionKeys {
+                        title: section.read_string("UIName", "", 32),
+                        briefing: section.read_string("Briefing", "", 256),
+                        objectives: section.read_string("LSLoadBriefing", "", 31),
+                    };
+                    Some((name.to_ascii_uppercase(), keys))
                 })
                 .collect()
         })

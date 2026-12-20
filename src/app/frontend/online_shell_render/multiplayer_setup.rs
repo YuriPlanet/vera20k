@@ -55,6 +55,8 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
 use vera20k_gui::NodeId;
 
+mod campaign;
+
 pub fn render_multiplayer_setup(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
@@ -456,6 +458,20 @@ pub fn render_multiplayer_setup(
         ..room_style
     };
     if !leaving && ui.notice.is_none() {
+        if let Some(panels) = layout.campaign {
+            campaign::paint(
+                &mut controls,
+                &mut texts,
+                atlas,
+                font,
+                &layout,
+                panels,
+                &view,
+                protocol.as_ref(),
+                session,
+                strings,
+            );
+        }
         let statics = paint_node(
             nodes.labels,
             GuiStyle {
