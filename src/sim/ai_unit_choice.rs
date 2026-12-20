@@ -593,7 +593,8 @@ fn harvester_choice(
 /// - With `>= 2` gatherers: respects the commander's non-defense building
 ///   reserve (`Plan::reserve`), and prioritizes basic combat vehicle presence
 ///   (`combat_vehicles < gatherers`) before queuing extra harvesters unless
-///   credits exceed twice the harvester's cost.
+///   credits exceed twice the harvester's cost; with `ExpandEarly=` it does
+///   not wait for combat vehicles.
 fn smart_macro_defers_harvester(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -606,13 +607,15 @@ fn smart_macro_defers_harvester(
     let Some(house) = houses.get(&owner) else {
         return false;
     };
-    if !house
+    let Some(brain) = house
         .ai_rules(rules)
         .vera_brain_tuning()
-        .is_some_and(|brain| brain.smart_macro)
-    {
+        .filter(|brain| brain.smart_macro)
+    else {
         return false;
-    }
+    };
+    // `ExpandEarly=`: its harvesters do not wait for fighting vehicles.
+    let waits_for_vehicles = !brain.early_expansion_enabled();
     let gatherers = house.tracking().resource_gatherers();
     if gatherers <= 0 {
         return false;
@@ -672,10 +675,12 @@ fn smart_macro_defers_harvester(
     }
 
     if gatherers >= 2 {
-        if reserve > 0 && money < reserve.saturating_add(harvester_cost) {
+        // The early economy can skip the vehicle quota, but an extra miner
+        // the house cannot pay for must not lock up the vehicle queue.
+        if (reserve > 0 || !waits_for_vehicles) && money < reserve.saturating_add(harvester_cost) {
             return true;
         }
-        if money < harvester_cost.saturating_mul(2) {
+        if waits_for_vehicles && money < harvester_cost.saturating_mul(2) {
             let combat_vehicles = entities
                 .owned_ids(owner, EntityCategory::Unit)
                 .iter()
