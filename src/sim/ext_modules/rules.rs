@@ -320,15 +320,18 @@ impl PreparedExtModules {
     /// Reads the bots of `launch`'s seats (`bot_files::read_verified`) into
     /// these modules ([`Self::add_bot_with_models`]), in seat order: only
     /// seats whose computer the launch still seats, the ones its houses will
-    /// be given to. Each seat's model packages are read
-    /// (`bot_files::read_verified_model`) and checked once per digest
-    /// (RFC 0003 section 2): at most [`MAX_MATCH_MODELS`] distinct packages
-    /// of [`MAX_MATCH_MODEL_BYTES`] in all.
+    /// be given to. Every bound model file is read and checked against its
+    /// digest (`bot_files::read_verified_model`), once per file and digest,
+    /// so a missing or different file refuses the match whichever seat
+    /// names it. Packages are parsed and counted once per digest (RFC 0003
+    /// section 2): at most [`MAX_MATCH_MODELS`] distinct packages of
+    /// [`MAX_MATCH_MODEL_BYTES`] in all.
     pub fn add_launch_bots(
         &mut self,
         launch: &crate::skirmish_launch::SkirmishLaunchSession,
     ) -> Result<(), String> {
         let mut packages: Vec<(String, Arc<Package>)> = Vec::new();
+        let mut verified: Vec<(&str, &str)> = Vec::new();
         let mut total = 0usize;
         for (seat, _) in launch.bot_houses() {
             let bytes = crate::bot_files::read_verified(seat)?;
@@ -338,11 +341,11 @@ impl PreparedExtModules {
                 .iter()
                 .filter(|b| b.raw_slot_index == seat.raw_slot_index)
             {
-                let known = packages.iter().find(|(sha, _)| *sha == binding.sha256);
-                let package = match known {
-                    Some((_, package)) => Arc::clone(package),
-                    None => {
-                        let file = crate::bot_files::read_verified_model(binding)?;
+                let key = (binding.file.as_str(), binding.sha256.as_str());
+                if !verified.contains(&key) {
+                    let file = crate::bot_files::read_verified_model(binding)?;
+                    verified.push(key);
+                    if !packages.iter().any(|(sha, _)| *sha == binding.sha256) {
                         total += file.len();
                         if packages.len() == MAX_MATCH_MODELS || total > MAX_MATCH_MODEL_BYTES {
                             return Err(format!(
@@ -358,10 +361,14 @@ impl PreparedExtModules {
                                 binding.file
                             )
                         })?;
-                        packages.push((binding.sha256.clone(), Arc::clone(&package)));
-                        package
+                        packages.push((binding.sha256.clone(), package));
                     }
-                };
+                }
+                let package = packages
+                    .iter()
+                    .find(|(sha, _)| *sha == binding.sha256)
+                    .map(|(_, package)| Arc::clone(package))
+                    .expect("a package is parsed when its first file is read");
                 models.push((binding.name.clone(), package));
             }
             self.add_bot_with_models(seat.raw_slot_index, &seat.file, &bytes, models)?;

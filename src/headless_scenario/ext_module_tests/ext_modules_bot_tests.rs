@@ -972,4 +972,47 @@ fn a_bot_evaluates_its_bound_model_and_a_save_keeps_its_requests() {
             "{error}"
         );
     }
+
+}
+
+/// Two seats bind the same package from two files: each file is read and
+/// checked, whichever seat comes first, and the seats share the package.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn two_seats_check_both_files_of_one_package() {
+    const COUNTRIES: [LaunchCountry; 2] = [LaunchCountry::Russia, LaunchCountry::Cuba];
+    let package = policy(FEATURES);
+    let file = package.encode();
+    let sha256 = crate::util::sha256::sha256_hex(&file);
+    let bot = inferring_bot(&package);
+    let bots = [
+        ("infer.wasm", bot.clone(), AiDifficulty::Easy),
+        ("infer2.wasm", bot, AiDifficulty::Easy),
+    ];
+    let on = |seat: u8, file: &'static str, bytes: Option<&Vec<u8>>| ModelFile {
+        seat,
+        name: "policy",
+        file,
+        bytes: bytes.cloned(),
+        sha256: sha256.clone(),
+    };
+    for (missing, first, second) in [
+        ("copy.scim in", Some(&file), None),
+        ("policy.scim in", None, Some(&file)),
+    ] {
+        let models = [on(1, "policy.scim", first), on(2, "copy.scim", second)];
+        let Some(refused) = battle_with_models(&bots, &models, &[], &COUNTRIES, |l| l) else {
+            return;
+        };
+        let error = refused.err().expect("a missing file refuses the match");
+        assert!(error.contains(missing), "{error}");
+    }
+    let models = [
+        on(1, "policy.scim", Some(&file)),
+        on(2, "copy.scim", Some(&file)),
+    ];
+    let Some(shared) = battle_with_models(&bots, &models, &[], &COUNTRIES, |l| l) else {
+        return;
+    };
+    shared.expect("both files hold the package");
 }
