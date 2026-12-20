@@ -472,18 +472,9 @@ pub(crate) fn prepare_presentation_manifest(
             .extend(startup_crate_anim_remap_keys(rules));
     }
     let sprite_work = palette.map(|pal| {
-        let static_animations = batch.static_preview_atlases().then(|| {
-            let mut live = sprite_atlas::static_animation_types(sim);
-            // Crates are placed after this phase. Their cell animations,
-            // including the unremapped fallback, need to be ready too.
-            if let Some(rules) = rules {
-                let registry = rules.overlay_registry();
-                live.extend(startup_crate_ids(rules).filter_map(|id| {
-                    Some(registry.flags(id)?.cell_anim.as_deref()?.trim().to_ascii_uppercase())
-                }));
-            }
-            live
-        });
+        let static_animations = batch
+            .static_preview_atlases()
+            .then(|| sprite_atlas::static_animation_types(sim));
         sprite_atlas::prepare_sprite_atlas(
             gpu.device().limits().max_texture_dimension_2d,
             sim.entities(),

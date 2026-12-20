@@ -1010,6 +1010,52 @@ fn spawn_free_anim_fixture(
     (sim, rules, id)
 }
 
+#[test]
+fn static_preview_keeps_the_ore_effect_added_at_scenario_start() {
+    // The post-map pass adds a free animation. No unit, building or
+    // cell-drawer key would otherwise make this effect resident.
+    let (mut sim, rules, _) =
+        spawn_free_anim_fixture("OREGLOW", "Shadow=no\n", "OreTwinkle=OREGLOW\n");
+    sim.freeze_picture_terrain();
+    let live = static_animation_types(&sim);
+    let name = rules.general.ore_twinkle.as_deref().unwrap();
+    assert!(live.contains(name));
+
+    let dir = StoredFrameTestDirectory::new();
+    std::fs::write(dir.0.join("OREGLOW.SHP"), raw_shp(&[([2, 2], 16); 20])).unwrap();
+    let prepared = prepare_sprite_atlas(
+        8192,
+        sim.entities(),
+        false,
+        &AssetManager::from_loose_root_for_test(&dir.0),
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &HouseColorMap::new(),
+        &[],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        Some(sim.interner()),
+        Some(&live),
+    );
+    let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
+        panic!("expected the ore effect in the preview atlas");
+    };
+    let (sprites, _, _) = upload.drawn(work.render()).unwrap();
+    for frame in 0..20 {
+        assert!(sprites.iter().any(|sprite| {
+            sprite.key.type_id == name
+                && sprite.key.palette_context == ShpPaletteContext::GlobalAnim
+                && sprite.key.frame == frame
+        }));
+    }
+}
+
 /// A free `IsVeins` animation uses the same player scheme as a building
 /// slot, except that a tiled draw never needs a scheme variant.
 #[test]

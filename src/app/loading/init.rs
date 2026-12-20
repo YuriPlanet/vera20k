@@ -3724,27 +3724,9 @@ fn load_map_first_step(
                                                             }
                                                         }
 
-                                                        // F09 seam: presentation derives from the one staged Simulation and never
-                                                        // feeds state back into it. The entity atlases are built once, after the
-                                                        // launch session has seeded its starting MCVs and units (and any debug
-                                                        // spawns): one pack then holds what the opening world draws, and later
-                                                        // arrivals grow it.
-                                                        let prepared_manifest = crate::app::loading::init_helpers::prepare_presentation_manifest(
-        &staged_simulation,
-        services.asset_manager,
-        services.gpu,
-        services.batch,
-        theater_ext,
-        &map_data.header.theater,
-        Some(&rules),
-        &house_color_map,
-        unit_palette.as_ref(),
-        overlay_iso_palette.as_ref(),
-    );
-                                                        // The manifest and pre-crate overlay list now own their inputs. A
-                                                        // picture can finish scenario writes and release the live grid before
-                                                        // allocating the rest of the atlases. Ordinary loads retain their pump
-                                                        // order. Crate entries are still appended after overlay art selection.
+                                                        // A preview selects animation frames from the finished scene. Start-up
+                                                        // crates, ore twinkles and their follow-ups can introduce new types.
+                                                        // The pre-crate overlay list is already captured for art selection.
                                                         let picture_start = if services.purpose == crate::sim::runtime::ScenarioPurpose::MapPicture {
                                                             let output = crate::sim::runtime::finalize_constructed_scenario_for(
                                                                 services.purpose,
@@ -3765,6 +3747,20 @@ fn load_map_first_step(
                                                         } else {
                                                             None
                                                         };
+                                                        // Playable maps prepare their initial atlases before the post-map
+                                                        // steps and can grow them as new objects appear.
+                                                        let prepared_manifest = crate::app::loading::init_helpers::prepare_presentation_manifest(
+        &staged_simulation,
+        services.asset_manager,
+        services.gpu,
+        services.batch,
+        theater_ext,
+        &map_data.header.theater,
+        Some(&rules),
+        &house_color_map,
+        unit_palette.as_ref(),
+        overlay_iso_palette.as_ref(),
+    );
                                                         // Display-only workers do not own the native Rules/process lease or
                                                         // advance the staged world. Browser picture uploads must yield to the network event loop.
                                                         let (manifest, pending_atlases) = if matches!(
