@@ -52,6 +52,7 @@ fn rules() -> RuleSet {
 struct Arena {
     sim: Simulation,
     owner: InternedId,
+    enemy_plant: u64,
     grinder: u64,
     reactor: u64,
     tanks: [u64; 2],
@@ -78,7 +79,8 @@ fn arena(rules: &RuleSet, profile: AiProfile) -> Arena {
     }
     sim.spawn_object("NAPOWR", "Russians", 12, 12, 0, rules)
         .unwrap();
-    sim.spawn_object("NAPOWR", "Americans", 24, 12, 0, rules)
+    let enemy_plant = sim
+        .spawn_object("NAPOWR", "Americans", 24, 12, 0, rules)
         .unwrap();
     let grinder = sim
         .spawn_object("YAGRND", "Russians", 16, 8, 0, rules)
@@ -96,6 +98,7 @@ fn arena(rules: &RuleSet, profile: AiProfile) -> Arena {
     Arena {
         sim,
         owner,
+        enemy_plant,
         grinder,
         reactor,
         tanks,
@@ -103,8 +106,7 @@ fn arena(rules: &RuleSet, profile: AiProfile) -> Arena {
     }
 }
 
-/// The capture fate "Put in Grinder" for `unit`, as DecideUnitFate runs it:
-/// the seek, then the notes it left (Eaten queued for the unit's next frame).
+/// Seek a Grinder and queue Eaten for the next frame.
 fn send_to_grinder(sim: &mut Simulation, rules: &RuleSet, unit: u64) {
     assert!(sim.foot_enter_grinder(unit, rules), "a Grinder takes it");
     sim.apply_call_follow_ups_for_test(rules);
@@ -168,9 +170,9 @@ fn think_once(
     rules: &RuleSet,
     owner: InternedId,
     profile: AiProfile,
+    state: &mut crate::sim::vera_commander::CommanderState,
 ) -> Vec<Command> {
     let tuning = rules.ai_rules(profile).vera_brain_tuning().unwrap().clone();
-    let mut state = crate::sim::vera_commander::CommanderState::default();
     let profiles = Profiles::new(sim.interner(), rules);
     crate::sim::vera_commander::think(
         sim,
@@ -178,7 +180,7 @@ fn think_once(
         &profiles,
         &tuning,
         owner,
-        &mut state,
+        state,
         crate::sim::vera_commander::Dice::new(1),
         true,
     )
@@ -186,6 +188,20 @@ fn think_once(
     .flatten()
     .map(|envelope| envelope.payload)
     .collect()
+}
+
+#[test]
+fn a_retained_raid_cannot_redirect_a_tank_bound_for_the_grinder() {
+    let rules = rules();
+    let profile = AiProfile::Adaptive;
+    let mut arena = arena(&rules, profile);
+    let tank = arena.tanks[0];
+    let mut state = crate::sim::vera_commander::CommanderState::default();
+    state.army.raiders.insert(tank, arena.enemy_plant);
+    send_to_grinder(&mut arena.sim, &rules, tank);
+    let commands = think_once(&arena.sim, &rules, arena.owner, profile, &mut state);
+    assert!(!ordered(&commands).contains(&tank), "{commands:?}");
+    assert!(!state.army.raiders.contains_key(&tank));
 }
 
 /// In a match: a tank the game sends into its owner's Grinder (the capture
@@ -203,7 +219,13 @@ fn a_tank_sent_to_the_grinder_is_ground_under_vera_ai() {
         assert_eq!(mission(&arena.sim, tank), Some(MissionType::Eaten));
         // The first think's orders: the tank's only without the key; the
         // other tank's either way.
-        let commands = think_once(&arena.sim, &rules, arena.owner, profile);
+        let commands = think_once(
+            &arena.sim,
+            &rules,
+            arena.owner,
+            profile,
+            &mut Default::default(),
+        );
         let ordered = ordered(&commands);
         assert_eq!(!ordered.contains(&tank), keeps, "{profile:?}: {commands:?}");
         assert!(
@@ -254,7 +276,7 @@ fn only_a_unit_on_its_way_into_its_own_grinder_or_reactor_is_bound() {
     let mut view = View::read(&arena.sim, &rules, &profiles, owner, false, false).unwrap();
     let army = |view: &View| view.army().map(|unit| unit.id).collect::<Vec<_>>();
     assert!(army(&view).contains(&tank) && army(&view).contains(&infantry));
-    super::leave_to_fate(&mut view, &arena.sim, &rules, owner);
+    super::leave_to_fate(&mut view, &arena.sim, &rules, &mut Default::default());
     assert_eq!(army(&view), vec![other]);
     // A player's move order on the tank: on its way elsewhere now.
     assert!(arena.sim.apply_command(

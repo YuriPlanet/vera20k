@@ -1,14 +1,9 @@
-//! Own units on their way to the fate the game chose when the house
-//! captured them (`KeepCaptureFate=`).
-//!
-//! A computer house's mind-controlled unit gets a fate by roll
-//! (`CaptureManagerClass::DecideUnitFate`, `[General] AICapture*=`): join the
-//! controller's team, hunt, walk into the house's Grinder (mission Eaten),
-//! or into its Bio Reactor (mission Enter). The commander reads the unit as
-//! one of its own the next think. One entering a Bio Reactor is usually in
-//! radio contact with it already and so left alone, but one bound for a
-//! Grinder is not: without the key the commander gives it an order of its own
-//! and the unit is never ground.
+//! A computer house uses its `[General] AICapture*=` settings to decide whether
+//! a mind-controlled unit joins a team, hunts, or enters its own Grinder or
+//! Bio Reactor. With `KeepCaptureFate=` enabled, the commander lets an entry
+//! order finish even before the building has made radio contact.
+
+use std::collections::BTreeMap;
 
 use super::view::View;
 use crate::map::entities::EntityCategory;
@@ -32,9 +27,18 @@ pub(crate) fn bound_for_fate(
     id: u64,
 ) -> bool {
     let entities = sim.entities();
-    let Some((unit, hot)) = entities.get_with_hot(id) else {
+    let Some((unit, _, mission)) = entities.get_with_core_and_mission(id) else {
         return false;
     };
+    let mission = if mission.queued() == MissionId::NONE {
+        mission.current()
+    } else {
+        mission.queued()
+    };
+    let mission = mission.known();
+    if !matches!(mission, Some(MissionType::Eaten | MissionType::Enter)) {
+        return false;
+    }
     let Some(NavTargetRef::Object { id: target }) = unit.navigation.nav_com() else {
         return false;
     };
@@ -47,13 +51,7 @@ pub(crate) fn bound_for_fate(
     let Some(kind) = sim.interner().object_type(building.type_ref(), rules) else {
         return false;
     };
-    let mission = hot.mission();
-    let mission = if mission.queued() == MissionId::NONE {
-        mission.current()
-    } else {
-        mission.queued()
-    };
-    match mission.known() {
+    match mission {
         Some(MissionType::Eaten) => kind.grinding,
         Some(MissionType::Enter) if unit.category() == EntityCategory::Infantry => {
             kind.infantry_absorb
@@ -63,12 +61,18 @@ pub(crate) fn bound_for_fate(
     }
 }
 
-/// Leaves `owner`'s units bound for their fate out of the commander's
-/// hands for this think, as it leaves a team's members.
-pub(super) fn leave_to_fate(view: &mut View, sim: &Simulation, rules: &RuleSet, owner: InternedId) {
-    for unit in view.own.iter_mut() {
-        if !unit.in_team && bound_for_fate(sim, rules, owner, unit.id) {
+/// Reserve the unit for this decision. A raid can outlive a brief change
+/// of owner and issue orders by ID even to a unit outside the free army.
+pub(super) fn leave_to_fate(
+    view: &mut View,
+    sim: &Simulation,
+    rules: &RuleSet,
+    raiders: &mut BTreeMap<u64, u64>,
+) {
+    for unit in &mut view.own {
+        if bound_for_fate(sim, rules, view.owner, unit.id) {
             unit.in_team = true;
+            raiders.remove(&unit.id);
         }
     }
 }

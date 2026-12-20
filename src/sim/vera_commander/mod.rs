@@ -868,7 +868,7 @@ fn think_with_cache(
         return (Vec::new(), Vec::new());
     };
     if tuning.keep_capture_fate {
-        capture_fate::leave_to_fate(&mut view, sim, rules, owner);
+        capture_fate::leave_to_fate(&mut view, sim, rules, &mut state.army.raiders);
     }
     view.remember(&mut state.memory);
     state.army.scout = None;
