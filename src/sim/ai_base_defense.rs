@@ -427,8 +427,34 @@ impl<'r> DefenseChoice<'r> {
         owner: InternedId,
         index: usize,
     ) -> Option<Self> {
+        let node_type = houses
+            .get(&owner)?
+            .base_plan()
+            .nodes()
+            .get(index)?
+            .type_or_control;
+        Self::of_house_node(
+            entities,
+            interner,
+            type_tech_levels,
+            houses,
+            rules,
+            owner,
+            node_type,
+        )
+    }
+
+    /// [`Self::of_house`] for a node of type `node_type`.
+    fn of_house_node(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        type_tech_levels: &TypeTechLevels,
+        houses: &Houses,
+        rules: &'r RuleSet,
+        owner: InternedId,
+        node_type: i32,
+    ) -> Option<Self> {
         let house = houses.get(&owner)?;
-        let node_type = house.base_plan().nodes().get(index)?.type_or_control;
         let buildings = house
             .base_projection()
             .buildings()
@@ -476,6 +502,32 @@ impl<'r> DefenseChoice<'r> {
             fudge,
             node_type,
         })
+    }
+
+    /// VERA improvement (`TowerCaps=`): leaves out the candidates past the
+    /// caps of house `owner` at `frame` ([`crate::sim::ai_tower_caps`]).
+    fn cap_towers(
+        &mut self,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        houses: &Houses,
+        owner: InternedId,
+        frame: u32,
+    ) {
+        let rules = self.rules;
+        let towers = crate::sim::ai_tower_caps::Towers::of_house(
+            entities, interner, houses, rules, owner, frame,
+        );
+        self.candidates
+            .retain(|&(object, _)| towers.allows(rules, object));
+    }
+
+    /// Whether any list holds a candidate.
+    fn any_candidate(&self) -> bool {
+        let owned = self.owned_types();
+        Category::ALL
+            .iter()
+            .any(|&category| !self.candidates(category, &owned).is_empty())
     }
 
     /// The types the candidate lists walk, with `tech_level`'s answer for
@@ -712,6 +764,43 @@ fn weighted_pick<'r>(
         .map(|(&ty, _)| ty)
 }
 
+/// VERA improvement (`TowerCaps=`): whether house `owner`'s generic
+/// defense nodes wait at `frame`: it caps its towers, and of the base
+/// defenses it could choose for one, none fits those caps and its power.
+/// With none to choose at all, a node goes on as without the key.
+pub(crate) fn capped_defenses_wait(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    frame: u32,
+) -> bool {
+    if !houses
+        .get(&owner)
+        .is_some_and(|house| house.commander_caps_towers(rules))
+    {
+        return false;
+    }
+    let Some(mut choice) = DefenseChoice::of_house_node(
+        entities,
+        interner,
+        type_tech_levels,
+        houses,
+        rules,
+        owner,
+        -1,
+    ) else {
+        return false;
+    };
+    if !choice.any_candidate() {
+        return false;
+    }
+    choice.cap_towers(entities, interner, houses, owner, frame);
+    !choice.any_candidate()
+}
+
 /// `HouseClass::AI_ChooseNextProduction @ 0x00506EF0` for house `owner`'s
 /// node at `index`, without a perimeter vector: whether the node now holds
 /// a defense (or the WallTower its cell).
@@ -738,7 +827,7 @@ pub(crate) fn choose_next_production(
     owner: InternedId,
     index: usize,
 ) -> bool {
-    let Some(choice) = DefenseChoice::of_house(
+    let Some(mut choice) = DefenseChoice::of_house(
         entities,
         interner,
         type_tech_levels,
@@ -749,6 +838,14 @@ pub(crate) fn choose_next_production(
     ) else {
         return false;
     };
+    // VERA AI's commander leaves out the defenses past the caps the threat
+    // it has seen sets, or without power for them (`TowerCaps=`).
+    if houses
+        .get(&owner)
+        .is_some_and(|house| house.commander_caps_towers(rules))
+    {
+        choice.cap_towers(entities, interner, &*houses, owner, session.binary_frame());
+    }
     let Some(pick) = choice.pick(|low, high| rng.next_range_i32_inclusive(low, high)) else {
         return false;
     };

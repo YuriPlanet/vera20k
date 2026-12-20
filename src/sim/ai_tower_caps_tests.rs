@@ -1,0 +1,454 @@
+//! `AirDefense=`'s threat and `TowerCaps=`'s caps, branch by branch.
+use super::*;
+use crate::rules::vera_ai::AiProfile;
+use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+use crate::sim::commander_state::Remembered;
+use crate::sim::house_state::HouseDifficulty;
+use crate::sim::world::Simulation;
+
+/// A power plant and a yard; a flak cannon that hits only aircraft, a
+/// gattling cannon that hits both, a prism tower (1500, draws 75), a
+/// pillbox, a dear cannon that draws no power, a tank bunker and a wall; a
+/// jet that reloads at an airfield, a Kirov-like flier, a rocketeer (a
+/// jumpjet with a 4-cell gun) and an unarmed flier.
+const RULES: &str = "\
+[Countries]
+0=Americans
+1=Russians
+[Americans]
+Side=GDI
+[Russians]
+Side=Nod
+[BuildingTypes]
+0=YARD
+1=POWR
+2=FLAK
+3=GATL
+4=PRISM
+5=PILL
+6=TBNK
+7=WALL
+8=BIG
+[InfantryTypes]
+0=ROCK
+[AircraftTypes]
+0=JET
+1=ZEP
+2=SPY
+[Warheads]
+0=AP
+[YARD]
+Strength=1000
+Cost=2500
+ConstructionYard=yes
+TechLevel=1
+[POWR]
+Strength=750
+Cost=800
+Power=200
+TechLevel=1
+[FLAK]
+Strength=900
+Cost=1000
+Power=-50
+IsBaseDefense=yes
+Primary=FlakGun
+TechLevel=1
+[GATL]
+Strength=900
+Cost=1000
+Power=-50
+IsBaseDefense=yes
+Primary=FlakGun
+Secondary=Gun
+TechLevel=1
+[PRISM]
+Strength=600
+Cost=1500
+Power=-75
+IsBaseDefense=yes
+Primary=Gun
+TechLevel=1
+[PILL]
+Strength=400
+Cost=500
+IsBaseDefense=yes
+Primary=Gun
+TechLevel=1
+[TBNK]
+Strength=1000
+Cost=400
+IsBaseDefense=yes
+Bunker=yes
+TechLevel=1
+[WALL]
+Strength=300
+Cost=100
+IsBaseDefense=yes
+Wall=yes
+Primary=Gun
+TechLevel=1
+[BIG]
+Strength=1000
+Cost=2000
+IsBaseDefense=yes
+Primary=Gun
+TechLevel=1
+[ROCK]
+Strength=125
+Cost=600
+JumpJet=yes
+Primary=Short
+TechLevel=1
+[JET]
+Strength=150
+Cost=1200
+Ammo=1
+AirportBound=yes
+Primary=Gun
+TechLevel=1
+[ZEP]
+Strength=2000
+Cost=2000
+Primary=Short
+TechLevel=1
+[SPY]
+Strength=100
+Cost=500
+TechLevel=1
+[FlakGun]
+Damage=50
+ROF=20
+Range=8
+Projectile=FlakProj
+Warhead=AP
+[Gun]
+Damage=90
+ROF=65
+Range=6
+Projectile=Cannon
+Warhead=AP
+[Short]
+Damage=30
+ROF=30
+Range=4
+Projectile=Cannon
+Warhead=AP
+[Cannon]
+AG=yes
+[FlakProj]
+AA=yes
+AG=no
+[AP]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+";
+
+struct Base {
+    sim: Simulation,
+    rules: RuleSet,
+    owner: InternedId,
+    enemy: InternedId,
+}
+
+/// The Russians (VERA AI, adaptive) with a yard at (6, 6) and a power plant
+/// at (10, 6); the Americans are the enemy.
+fn base() -> Base {
+    let rules = RuleSet::from_ini(&clear_ground_ini(RULES)).unwrap();
+    let mut sim = rival_arena(&rules, 7);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let enemy = sim.interner().get("Americans").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
+    }
+    sim.spawn_object("YARD", "Russians", 6, 6, 0, &rules)
+        .unwrap();
+    sim.spawn_object("POWR", "Russians", 10, 6, 0, &rules)
+        .unwrap();
+    Base {
+        sim,
+        rules,
+        owner,
+        enemy,
+    }
+}
+
+impl Base {
+    fn ty(&self, name: &str) -> &ObjectType {
+        self.rules.object(name).unwrap()
+    }
+
+    fn spawn(&mut self, name: &str, cell: (u16, u16)) {
+        self.sim
+            .spawn_object(name, "Russians", cell.0, cell.1, 0, &self.rules)
+            .unwrap();
+    }
+
+    /// Its commander remembers an enemy `name` at `cell` with `hp`.
+    fn remember(&mut self, id: u64, name: &str, cell: (u16, u16), hp: i32) {
+        let type_id = self.sim.interner().get(name).unwrap();
+        let enemy = self.enemy;
+        let commander = self.sim.vera_commander_mut(self.owner).unwrap();
+        commander.memory.objects.insert(
+            id,
+            Remembered {
+                owner: enemy,
+                type_id,
+                cell,
+                hp,
+                seen: 0,
+                building: false,
+                lost: false,
+                cargo: Vec::new(),
+            },
+        );
+    }
+
+    fn threat(&self) -> AirThreat {
+        let memory = &self.sim.houses()[&self.owner]
+            .vera_commander()
+            .unwrap()
+            .memory;
+        air_threat(
+            self.sim.entities(),
+            self.sim.interner(),
+            &self.rules,
+            self.owner,
+            memory,
+        )
+    }
+
+    fn towers(&self, frame: u32) -> Towers {
+        Towers::of_house(
+            self.sim.entities(),
+            self.sim.interner(),
+            self.sim.houses(),
+            &self.rules,
+            self.owner,
+            frame,
+        )
+    }
+}
+
+/// The kinds: a defense that costs 1500 or more and draws power; one that
+/// hits aircraft (and the ground too); any other defense; none for a tank
+/// bunker, a wall or a building that is no defense.
+#[test]
+fn towers_are_power_hungry_anti_aircraft_or_other() {
+    let base = base();
+    let kind = |name| tower(&base.rules, base.ty(name));
+    assert_eq!(kind("PRISM"), Some(Tower::Powered));
+    assert_eq!(kind("FLAK"), Some(Tower::AntiAir { ground: false }));
+    assert_eq!(kind("GATL"), Some(Tower::AntiAir { ground: true }));
+    assert_eq!(kind("PILL"), Some(Tower::Other));
+    assert_eq!(kind("BIG"), Some(Tower::Other), "dear, but draws no power");
+    assert_eq!(kind("TBNK"), None);
+    assert_eq!(kind("WALL"), None);
+    assert_eq!(kind("POWR"), None);
+    assert_eq!(air_reach(&base.rules, base.ty("GATL")), 8);
+    assert_eq!(air_reach(&base.rules, base.ty("PILL")), 0);
+}
+
+/// A jet that reloads at an airfield threatens within 20 cells of a
+/// building; another flier only within its reach (4) and 3 cells; an
+/// unarmed one never. Health scales the worth.
+#[test]
+fn the_air_threat_counts_fliers_by_their_reach() {
+    let mut base = base();
+    assert_eq!(base.threat(), AirThreat::default());
+    // The power plant stands at (10, 6): 15 cells off, the jet counts.
+    base.remember(1, "JET", (25, 6), 150);
+    assert_eq!(base.threat().value, 1200);
+    // A rocketeer 8 cells off waits; 7 cells off threatens.
+    base.remember(2, "ROCK", (18, 6), 125);
+    assert_eq!(base.threat().value, 1200);
+    base.remember(2, "ROCK", (17, 6), 125);
+    assert_eq!(base.threat().value, 1800);
+    // A Kirov at half health over the yard.
+    base.remember(3, "ZEP", (6, 8), 1000);
+    assert_eq!(base.threat().value, 2800);
+    base.remember(4, "SPY", (6, 7), 100);
+    assert_eq!(base.threat().value, 2800);
+}
+
+/// What the threat hits is covered once two defenses that hit aircraft
+/// reach it; one is not enough, nor are two that do not reach it.
+#[test]
+fn a_threatened_building_is_covered_by_two_anti_aircraft_defenses() {
+    let mut base = base();
+    base.remember(1, "ZEP", (6, 8), 2000);
+    assert!(!base.threat().covered);
+    base.spawn("FLAK", (6, 12));
+    assert!(!base.threat().covered);
+    // 20 cells off: out of its 8-cell reach.
+    base.spawn("FLAK", (26, 6));
+    assert!(!base.threat().covered);
+    base.spawn("GATL", (2, 6));
+    assert!(base.threat().covered);
+}
+
+impl Base {
+    /// Power plants enough for any tower the test spawns.
+    fn power(&mut self) {
+        for x in [30, 34, 38, 42] {
+            self.spawn("POWR", (x, 30));
+        }
+    }
+
+    fn allows(&self, name: &str, frame: u32) -> bool {
+        self.towers(frame).allows(&self.rules, self.ty(name))
+    }
+
+    fn raid(&mut self, raid: i64, raid_frame: u32) {
+        let army = &mut self.sim.vera_commander_mut(self.owner).unwrap().army;
+        army.raid = raid;
+        army.raid_frame = raid_frame;
+    }
+}
+
+/// Defenses that hit aircraft: one per 1500 of the threat, rounded up, at
+/// least one and at most four; a gattling cannon counts. None while what
+/// the threat hits is covered.
+#[test]
+fn anti_aircraft_defenses_follow_the_threat_up_to_four() {
+    let mut base = base();
+    base.power();
+    assert_eq!(base.towers(0).anti_air_cap(), 1);
+    assert!(base.allows("FLAK", 0), "one with no threat");
+    base.spawn("FLAK", (40, 4));
+    assert_eq!(base.towers(0).anti_air, 1);
+    assert!(!base.allows("FLAK", 0), "only one with no threat");
+    // A Kirov (2000) over the yard calls for two.
+    base.remember(1, "ZEP", (6, 8), 2000);
+    assert_eq!(base.towers(0).anti_air_cap(), 2);
+    assert!(base.allows("FLAK", 0));
+    base.spawn("GATL", (40, 8));
+    assert_eq!(base.towers(0).anti_air, 2, "a gattling cannon counts");
+    assert!(!base.allows("FLAK", 0));
+    // Two Kirovs and a jet (5200) call for four; five Kirovs, still four.
+    base.remember(2, "ZEP", (8, 8), 2000);
+    base.remember(3, "JET", (20, 6), 150);
+    assert_eq!(base.towers(0).anti_air_cap(), 4);
+    for id in 4..7 {
+        base.remember(id, "ZEP", (8, 9), 2000);
+    }
+    assert_eq!(base.towers(0).anti_air_cap(), AIR_MOST);
+    base.spawn("FLAK", (40, 12));
+    assert!(base.allows("FLAK", 0));
+    base.spawn("FLAK", (40, 16));
+    assert!(!base.allows("FLAK", 0), "four at most");
+    // Under the cap, but covered.
+    let mut covered = self::base();
+    covered.power();
+    covered.remember(1, "ZEP", (6, 8), 2000);
+    covered.spawn("FLAK", (6, 12));
+    assert!(covered.allows("FLAK", 0));
+    covered.spawn("FLAK", (2, 6));
+    assert_eq!(covered.towers(0).anti_air_cap(), 2);
+    covered.remember(2, "ZEP", (8, 8), 2000);
+    assert_eq!(covered.towers(0).anti_air_cap(), 3);
+    assert!(!covered.allows("FLAK", 0), "two reach all it threatens");
+}
+
+/// Power-hungry defenses: one per 5000 of its biggest raid of the last
+/// 5400 frames, rounded up, at least one and at most three.
+#[test]
+fn power_hungry_defenses_follow_the_raid_up_to_three() {
+    let mut base = base();
+    base.power();
+    assert!(base.allows("PRISM", 0), "one with no raid");
+    base.spawn("PRISM", (40, 4));
+    assert_eq!(base.towers(0).powered, 1);
+    assert!(!base.allows("PRISM", 0), "only one with no raid");
+    base.raid(8000, 1000);
+    assert_eq!(base.towers(1000 + RAID_FRAMES).raid, 8000);
+    assert_eq!(base.towers(1000).powered_cap(), 2);
+    assert!(base.allows("PRISM", 1000 + RAID_FRAMES));
+    assert!(!base.allows("PRISM", 1001 + RAID_FRAMES), "the raid is old");
+    base.spawn("PRISM", (40, 8));
+    assert!(!base.allows("PRISM", 1000), "8000 calls for two");
+    base.raid(40_000, 1000);
+    assert_eq!(base.towers(1000).powered_cap(), POWERED_MOST);
+    assert!(base.allows("PRISM", 1000));
+    base.spawn("PRISM", (40, 12));
+    assert!(!base.allows("PRISM", 1000), "three at most");
+}
+
+/// Other defenses: one per 3000 of the raid, rounded up, at least two and
+/// at most four. A gattling cannon counts among them too, and may go up
+/// while either cap has room. Tank bunkers and walls are never capped.
+#[test]
+fn other_defenses_follow_the_raid_up_to_four() {
+    let mut base = base();
+    base.power();
+    base.spawn("PILL", (40, 4));
+    assert!(base.allows("PILL", 0));
+    base.spawn("PILL", (40, 8));
+    assert_eq!(base.towers(0).other, 2);
+    assert!(!base.allows("PILL", 0), "two with no raid");
+    base.raid(7000, 0);
+    assert_eq!(base.towers(0).other_cap(), 3);
+    assert!(base.allows("PILL", 0));
+    // The gattling cannon fills the anti-aircraft cap (one) and the third
+    // other place.
+    assert!(base.allows("GATL", 0));
+    base.spawn("GATL", (40, 12));
+    assert_eq!(base.towers(0).other, 3);
+    assert!(!base.allows("PILL", 0));
+    assert!(!base.allows("GATL", 0), "both caps are full");
+    assert!(!base.allows("FLAK", 0));
+    base.raid(10_000, 0);
+    assert!(base.allows("GATL", 0), "the other cap has room");
+    assert!(!base.allows("FLAK", 0));
+    base.raid(90_000, 0);
+    assert_eq!(base.towers(0).other_cap(), OTHER_MOST);
+    base.spawn("PILL", (40, 16));
+    assert!(!base.allows("PILL", 0), "four at most");
+    for x in [44, 48, 52] {
+        base.spawn("TBNK", (x, 4));
+    }
+    assert_eq!(base.towers(0).other, 4);
+    assert!(base.allows("TBNK", 0));
+    assert!(base.allows("WALL", 0));
+}
+
+/// A raid counts for [`RAID_FRAMES`] frames, nothing after.
+#[test]
+fn a_raid_counts_for_5400_frames() {
+    assert_eq!(recent_raid(6000, 100, 100), 6000);
+    assert_eq!(recent_raid(6000, 100, 100 + RAID_FRAMES), 6000);
+    assert_eq!(recent_raid(6000, 100, 101 + RAID_FRAMES), 0);
+    assert_eq!(recent_raid(-5, 100, 100), 0);
+}
+
+/// No tower while the power has no room for what it draws.
+#[test]
+fn towers_wait_for_power() {
+    let mut base = base();
+    assert_eq!(base.towers(0).spare_power, 200);
+    base.raid(20_000, 0);
+    base.spawn("PRISM", (14, 14));
+    base.spawn("PILL", (14, 18));
+    let towers = base.towers(0);
+    assert_eq!(towers.spare_power, 125);
+    assert!(towers.power_for(base.ty("PRISM")));
+    assert!(base.allows("PRISM", 0));
+    assert!(base.allows("FLAK", 0));
+    base.spawn("PRISM", (18, 14));
+    let towers = base.towers(0);
+    assert_eq!(towers.spare_power, 50);
+    assert!(!towers.power_for(base.ty("PRISM")));
+    assert!(!base.allows("PRISM", 0), "under the cap, short of power");
+    assert!(base.allows("FLAK", 0));
+    base.spawn("FLAK", (18, 18));
+    let towers = base.towers(0);
+    assert!(!towers.power_for(base.ty("FLAK")));
+    assert!(
+        !base.allows("GATL", 0),
+        "under the other cap, short of power"
+    );
+    assert!(base.allows("PILL", 0));
+}

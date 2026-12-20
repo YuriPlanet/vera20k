@@ -1628,15 +1628,32 @@ fn think_with_cache(
     let power_plant = |low: bool| power.filter(|need| need.low == low).and_then(|_| wanted_power());
     // While the enemy aircraft it remembers near its base outweigh its
     // anti-aircraft defenses, one more goes ahead of the rest
-    // (`AirDefense=`).
+    // (`AirDefense=`). With `TowerCaps=`, the fliers that threaten its
+    // buildings weigh, and only while its towers' cap and power have room
+    // for one (`sim::ai_tower_caps`).
     let air_defense = || {
         if !tuning.air_defense || tuning.turtle {
             return None;
         }
-        let raid = army::air_raid(&view, &state.memory, profiles, tuning);
-        (raid.value > anti_air_defenses(&view, profiles))
-            .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, Some(&roster)))
-            .flatten()
+        if !tuning.tower_caps {
+            let raid = army::air_raid(&view, &state.memory, profiles, tuning);
+            return (raid.value > anti_air_defenses(&view, profiles))
+                .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, Some(&roster)))
+                .flatten();
+        }
+        let towers = crate::sim::ai_tower_caps::Towers::of(
+            sim.entities(),
+            sim.interner(),
+            rules,
+            owner,
+            Some(&state.memory),
+            crate::sim::ai_tower_caps::recent_raid(state.army.raid, state.army.raid_frame, frame),
+        );
+        if towers.air.value <= anti_air_defenses(&view, profiles) || !towers.anti_air_room() {
+            return None;
+        }
+        anti_air_defense_with_roster(sim, rules, &view, profiles, Some(&roster))
+            .filter(|&index| rules.building_type_at(index).is_some_and(|ty| towers.power_for(ty)))
     };
     // Low power first (AA defenses go dark without it), then the first war
     // factory and anti-aircraft defense, then spare power, a field's refinery,
