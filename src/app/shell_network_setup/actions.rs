@@ -1,6 +1,8 @@
 //! BC/BD and C2/C9 commands after the shared window/control input owner
 //! admits them.
 
+#[cfg(all(test, tests_app_online))]
+mod map_selection_tests;
 mod start;
 use super::*;
 use crate::app::frontend::frontend_owners::SkirmishAuxOwner;
@@ -1671,12 +1673,13 @@ pub fn open_choose_map(
 }
 
 /// Use Map commits the shared chooser transaction into the admitted session.
-/// Cancel never calls this path and leaves every accepted choice untouched.
+/// Cancel leaves every accepted choice untouched. False keeps the chooser
+/// open to confirm a change in who would lose a seat.
 pub fn commit_map_selection(
     game_config: Option<&GameConfig>,
     shell_art: &mut ShellArt,
     wol: Option<&WolVisit>,
-    skirmish_shell_state: &SkirmishShellState,
+    skirmish_shell_state: &mut SkirmishShellState,
     skirmish_aux: &mut SkirmishAuxOwner,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
     protocol: &mut Option<NetworkSetupProtocol>,
@@ -1688,7 +1691,7 @@ pub fn commit_map_selection(
     mode_id: i32,
     map_index: usize,
     row: Option<usize>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     anyhow::ensure!(
         protocol.as_ref().is_some_and(|p| !p.locked),
         "setup is locked"
@@ -1712,19 +1715,23 @@ pub fn commit_map_selection(
         || session
             .network_map_metadata()
             .is_none_or(|current| current.display_name != metadata.display_name);
-    // Use Map can reselect an already-uploaded source. Ask the same map
-    // identity owner as received HostSetup before replacing its selection;
-    // unchanged physical/effective bytes retain their image and marker bounds.
-    let mut selected = session
-        .network_setup()
-        .ok_or_else(|| anyhow::anyhow!("no admitted setup"))?
-        .clone();
-    selected.mode = crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode);
-    selected.selected_map_file = Some(file.clone());
-    let map_changed = session.network_map_requires_verification(&selected, &metadata)?;
-    let removed = session.select_network_map(selected.mode, file.clone(), map.player_capacity)?;
-    session.accept_network_map_metadata(metadata, None, true)?;
-    for human in removed {
+    // A guest can join while the question is open or the chooser slides out.
+    // Only approve the changes the host actually saw.
+    let selection = crate::ui::skirmish_shell::ChooseMapSelection {
+        mode: mode_id.into(),
+        record_index: Some(map_index),
+    };
+    let Some(change) = session.choose_network_map(
+        crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode),
+        file.clone(),
+        map.player_capacity,
+        metadata,
+        |before, after| skirmish_shell_state.accepts_map_seat_changes(selection, before, after),
+    )?
+    else {
+        return Ok(false);
+    };
+    for human in change.removed {
         queue(
             protocol,
             NetworkSetupRequest::Kick {
@@ -1737,7 +1744,7 @@ pub fn commit_map_selection(
     multiplayer_shell_runtime.set_preferred_game_mode(mode_id);
     shell_art.clear_map_preview();
     if let Some(protocol) = protocol.as_mut() {
-        protocol.invalidate_received_preview(map_changed);
+        protocol.invalidate_received_preview(change.verify_map);
     }
     if super::dialog(wol, shell_layout, session, session_mode).wol() {
         // C2 ChooseMap 0x790F68: acceptance clears only for a new
@@ -1764,7 +1771,7 @@ pub fn commit_map_selection(
     if session.network_several_observers() {
         queue(protocol, NetworkSetupRequest::PublishRoster);
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(all(test, tests_app_online))]
