@@ -350,7 +350,6 @@ mod k200000 {
     }
 
     #[test]
-    #[ignore = "slow; CI runs it"]
     fn generated_package_rows_and_responses_match_the_reference_digests() {
         let suite = sums("SHA256SUMS");
         let package = package();
