@@ -1815,8 +1815,21 @@ fn build_planning_draw_graph(
         });
     }
     let mut actors = Vec::new();
+    // Every emitted actor has either a planning path, a planning token (for
+    // the Deliberate branch), or is selected; collect those candidates in
+    // ascending stable-ID order instead of walking the whole entity store.
+    let mut candidate_ids =
+        Vec::with_capacity(planning.paths.len() + planning.token_positions.len());
+    candidate_ids.extend(planning.paths.keys().copied());
+    candidate_ids.extend(planning.token_positions.keys().copied());
+    candidate_ids.extend(entities.selected_ids());
+    candidate_ids.sort_unstable();
+    candidate_ids.dedup();
     use crate::sim::mission::MissionType;
-    for (actor_id, entity, hot) in entities.iter_with_hot() {
+    for actor_id in candidate_ids {
+        let Some((entity, hot)) = entities.get_with_hot(actor_id) else {
+            continue;
+        };
         let path = (!planning.paths.is_empty())
             .then(|| planning.paths.get(&actor_id))
             .flatten();
