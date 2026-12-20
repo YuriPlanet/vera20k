@@ -1270,6 +1270,7 @@ fn custom_effects_sharing_an_image_keep_their_own_palette_on_every_frame() {
         None,
         None,
         None,
+        None,
     );
     let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
         panic!("expected a raster job for the three effects");

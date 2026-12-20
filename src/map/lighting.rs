@@ -500,19 +500,24 @@ impl CellLightGrid {
             samples: vec![None; 256],
         };
         for (cell @ (x, y), z) in terrain.heights() {
-            // The origin has its own neutral sample even when other
-            // allocated cells have exactly the same height.
-            if cell == (0, 0) {
+            let index = usize::from(y) * width + usize::from(x);
+            if cell != (0, 0)
+                && usize::from(x) < width
+                && let Some(level) = picture.levels.get_mut(index)
+                && let Some(sample) = picture.samples.get_mut(usize::from(z))
+            {
+                *level = u16::from(z);
+                sample.get_or_insert_with(|| {
+                    sample_cell_light(cell, z, profile, &[])
+                        .finalize(&mut grid.profiles, grid.detail_level)
+                });
+            } else {
+                // Keep the neutral origin and any cell outside the dense
+                // rectangle as individual samples in encounter order.
                 let sample = sample_cell_light(cell, z, profile, &[]);
                 let light = sample.finalize(&mut grid.profiles, grid.detail_level);
                 grid.insert_light(cell, light);
-                continue;
             }
-            picture.levels[usize::from(y) * width + usize::from(x)] = u16::from(z);
-            picture.samples[usize::from(z)].get_or_insert_with(|| {
-                sample_cell_light(cell, z, profile, &[])
-                    .finalize(&mut grid.profiles, grid.detail_level)
-            });
         }
         grid.picture = Some(Box::new(picture));
         grid
