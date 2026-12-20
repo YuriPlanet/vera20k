@@ -1004,6 +1004,165 @@ fn shell_allocated_country_is_readmitted_against_post_reset_process_rules() {
     }
 }
 
+fn two_opening_armies(shared: bool) -> Simulation {
+    use crate::skirmish_launch::{AiDifficulty, battle_session};
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let mut ini = String::from(
+        "[General]\nBaseUnit=MCV\n[Clear]\nBuildable=yes\n\
+         [VehicleTypes]\n0=MCV\n1=T1\n2=T2\n[InfantryTypes]\n0=GI\n1=CON\n\
+         [MCV]\nOwner=Americans,Russians\nStrength=500\nSpeed=4\nCost=3000\nTechLevel=1\n",
+    );
+    for name in ["T1", "T2", "GI", "CON"] {
+        ini.push_str(&format!(
+            "[{name}]\nOwner=Americans,Russians\nSpeed=5\nStrength=100\nCost=100\n\
+             Sight=1\nTechLevel=1\nAllowedToStartInMultiplayer=yes\n"
+        ));
+    }
+    let rules = RuleSet::from_ini(&launch_fixture_ini(&ini)).unwrap();
+    let mut map = prefix_map_with_starts(&[
+        Waypoint {
+            index: 0,
+            rx: 12,
+            ry: 13,
+        },
+        Waypoint {
+            index: 1,
+            rx: 18,
+            ry: 19,
+        },
+    ]);
+    map.header = crate::map::map_file::parse_header(&IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\nLocalSize=0,0,16,16\nTheater=TEMPERATE\n",
+    ))
+    .unwrap();
+    let mut session = battle_session(
+        "start.map",
+        &[(LaunchCountry::Russia, AiDifficulty::Normal)],
+    );
+    session.options.starting_credits = 10000;
+    session.options.bases = true;
+    session.options.unit_count = 4;
+    session.humans[0].slot.start_position = LaunchStartPosition::Position(0);
+    session.opponents[0].start_position = LaunchStartPosition::Position(if shared { 0 } else { 1 });
+    session.options.teams = shared.then_some(2);
+    let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+    let mut sim = Simulation::with_seed(2);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let terrain = sim.resolved_terrain().unwrap().clone();
+    let result = apply_explicit_skirmish_launch_session(
+        &mut sim,
+        &map,
+        &HouseRoster::default(),
+        &rules,
+        &terrain,
+        &launch,
+    );
+    assert_eq!(result.spawned_mcvs, 2);
+    sim
+}
+
+#[test]
+fn each_house_receives_its_support_before_the_next_base_is_created() {
+    use crate::sim::mission::MissionType::{AreaGuard, Guard};
+    let sim = two_opening_armies(false);
+    let human = sim.houses.order()[0];
+    let ai = sim.houses.order()[1];
+    // Every support vehicle must move out to a ring around its base.
+    // The two vehicle types cost the same, so the final draw alone cannot
+    // distinguish which army was picked first.
+    let troops: Vec<_> = sim
+        .substrate
+        .entities
+        .iter_with_hot()
+        .map(|(_, e, hot)| {
+            (
+                e.owner(),
+                sim.interner.resolve(e.type_ref()),
+                e.position.rx(),
+                e.position.ry(),
+                hot.current_mission(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        troops,
+        [
+            (human, "MCV", 12, 13, Guard),
+            (human, "T2", 8, 17, Guard),
+            (human, "T2", 8, 13, Guard),
+            (human, "T2", 16, 13, Guard),
+            (human, "CON", 12, 9, Guard),
+            (ai, "MCV", 18, 19, Guard),
+            (ai, "T2", 18, 15, AreaGuard),
+            (ai, "T2", 22, 15, AreaGuard),
+            (ai, "T1", 14, 23, AreaGuard),
+            (ai, "GI", 14, 19, AreaGuard),
+        ]
+    );
+    for owner in [human, ai] {
+        assert_eq!(sim.houses[&owner].economy().credits(), 10000);
+        assert_eq!(sim.houses[&owner].stats().built(), 0);
+    }
+    assert_eq!(sim.scenario_rng.clone().next_u32(), 1_470_074_715);
+}
+
+#[test]
+fn teammates_sharing_a_start_keep_both_bases_ahead_of_support_units() {
+    let sim = two_opening_armies(true);
+    let houses = &sim.houses.order()[..2];
+    assert_eq!(
+        sim.houses[&houses[0]].base_center(),
+        sim.houses[&houses[1]].base_center()
+    );
+    let first: Vec<_> = sim
+        .entities()
+        .values_sorted()
+        .take(2)
+        .map(|e| (e.owner(), sim.interner.resolve(e.type_ref())))
+        .collect();
+    assert_eq!(first, [(houses[0], "MCV"), (houses[1], "MCV")]);
+    assert_eq!(sim.entities().len(), 10);
+}
+
+#[test]
+fn shared_starts_use_cells_even_when_gather_reuses_a_waypoint_number() {
+    use crate::skirmish_launch::{AiDifficulty, battle_session};
+    let map = MapFile::from_bytes(
+        b"[Map]\nSize=0,0,64,64\nLocalSize=0,0,64,64\n\
+          [Waypoints]\n0=40040\n2=80080\n3=60060\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n",
+    )
+    .unwrap();
+    let mut session = battle_session(
+        "sparse.map",
+        &[(LaunchCountry::Russia, AiDifficulty::Normal); 2],
+    );
+    session.options.teams = Some(2);
+    let mut slots = normalized_launch_slots(&session);
+    let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+    let plan =
+        prepare_stock_offline_scenario_prefix_plan(&launch, &map, &map.waypoints, 17).unwrap();
+    let mut assignment = plan.assignment().clone();
+    assert_eq!(
+        assignment
+            .placements
+            .iter()
+            .filter(|(_, w)| w.index == 2)
+            .count(),
+        2
+    );
+    assert!(!assignment.has_shared_start_cell(&slots));
+    let (observer, start) = assignment.placements[0];
+    assignment.placements[1].1.rx = start.rx;
+    assignment.placements[1].1.ry = start.ry;
+    assert!(assignment.has_shared_start_cell(&slots));
+    slots[observer].observer = true;
+    assert!(!assignment.has_shared_start_cell(&slots));
+}
+
 fn techno_constructor_start_rules() -> RuleSet {
     RuleSet::from_ini(&launch_fixture_ini(
         "[InfantryTypes]\n\n\

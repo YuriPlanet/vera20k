@@ -590,33 +590,21 @@ pub fn seed_starting_extra_units(
     unit_count: i32,
     initial_veteran: bool,
 ) -> u32 {
-    seed_starting_extra_units_with_overlay_registry(
+    let budget = launch_unit_budget(sim, rules, unit_count);
+    seed_starting_extra_units_from_budget(
         sim,
         slots,
         rules,
         resolved_terrain,
         bounds,
-        unit_count,
+        budget,
         initial_veteran,
         None,
     )
 }
 
-pub(super) fn seed_starting_extra_units_with_overlay_registry(
-    sim: &mut Simulation,
-    slots: &[NormalizedSkirmishSlot],
-    rules: &RuleSet,
-    resolved_terrain: &ResolvedTerrainGrid,
-    bounds: NativeStartBounds,
-    unit_count: i32,
-    initial_veteran: bool,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-) -> u32 {
-    if unit_count <= 0 {
-        return 0;
-    }
-    let ares = rules.ares_form();
-    let budget = starting_unit_budget(
+pub(super) fn launch_unit_budget(sim: &Simulation, rules: &RuleSet, unit_count: i32) -> i32 {
+    starting_unit_budget(
         rules,
         sim.houses.values().filter_map(|house| {
             house
@@ -625,10 +613,23 @@ pub(super) fn seed_starting_extra_units_with_overlay_registry(
         }),
         sim.session.game_options().tech_level,
         unit_count,
-    );
+    )
+}
+
+pub(super) fn seed_starting_extra_units_from_budget(
+    sim: &mut Simulation,
+    slots: &[NormalizedSkirmishSlot],
+    rules: &RuleSet,
+    resolved_terrain: &ResolvedTerrainGrid,
+    bounds: NativeStartBounds,
+    budget: i32,
+    initial_veteran: bool,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+) -> u32 {
     if budget <= 0 {
         return 0;
     }
+    let ares = rules.ares_form();
     let mut spawned = 0;
 
     for slot in slots {
