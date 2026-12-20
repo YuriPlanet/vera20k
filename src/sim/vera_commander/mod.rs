@@ -907,6 +907,7 @@ fn think_with_cache(
             vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         );
     if plans_strategy {
+        let was_defending = state.army.strategy.approach == Approach::Defend;
         army::strategy::assess(
             sim,
             rules,
@@ -917,6 +918,14 @@ fn think_with_cache(
             team_brief,
             &mut log,
         );
+        // Start the expansion quiet period after the defense ends. A minor
+        // intrusion must never prolong defense just to delay an MCV.
+        if was_defending
+            && tuning.early_expansion_enabled()
+            && state.army.strategy.approach != Approach::Defend
+        {
+            state.army.strategy.last_alarm = frame;
+        }
     }
     if plans_strategy && state.army.strategy.approach == Approach::LastStand {
         let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
@@ -1224,7 +1233,64 @@ fn think_with_cache(
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     let own_army = production::own_force(&view, profiles);
     let own_army_value = own_army.value;
-    let wants_mcv = (!has_yard && !has_mcv)
+    let expand_early = tuning.early_expansion_enabled();
+    let last_raid = (state.army.raid > 0)
+        .then_some(state.army.raid_frame)
+        .max((state.army.strategy.last_alarm > 0).then_some(state.army.strategy.last_alarm));
+    // Check pending and queued vehicles even when a raid has just interrupted
+    // expansion. Another factory must not order the same replacement MCV.
+    let mut vehicle_busy = false;
+    let mut ship_busy = false;
+    let mut mcv_coming = false;
+    for (_, factory) in sim.production().factories().holders_insertion_ordered() {
+        if factory.owner() != owner {
+            continue;
+        }
+        match factory.category() {
+            crate::sim::production::ProductionCategory::Vehicle => {
+                vehicle_busy |= factory.object().is_some()
+            }
+            crate::sim::production::ProductionCategory::Ship => {
+                ship_busy |= factory.object().is_some()
+            }
+            _ => continue,
+        }
+        if expand_early && !has_mcv && !mcv_coming {
+            mcv_coming = factory
+                .object()
+                .map(|object| object.type_id)
+                .into_iter()
+                .chain(factory.queue().iter().map(|queued| queued.type_id))
+                .any(|id| profiles.get(id).is_some_and(|p| p.kind == model::Kind::Mcv));
+        }
+    }
+    let committed_mcv = has_mcv || mcv_coming;
+    let early_mcv = expand_early
+        && army::expand::early_expansion(
+            frame,
+            refineries,
+            REFINERIES_FIRST,
+            factories.war_factories,
+            own_army_value,
+            last_raid,
+            matches!(
+                state.army.strategy.approach,
+                Approach::Defend | Approach::LastStand
+            ),
+        )
+        && army::expand::wants_early_expansion_mcv(
+            sim,
+            &view,
+            &state.memory,
+            rules,
+            &state.army,
+            land_reach,
+            yard_count,
+            committed_mcv,
+            slave_miner_economy,
+        );
+    let wants_mcv = early_mcv
+        || (!has_yard && !committed_mcv)
         || (tuning.expand_bases
             && army::expand::wants_expansion_mcv(
                 sim,
@@ -1236,7 +1302,7 @@ fn think_with_cache(
                 factories.naval_yards,
                 factories.war_factories,
                 yard_count,
-                has_mcv,
+                committed_mcv,
                 slave_miner_economy,
                 money,
                 own_army_value,
@@ -1353,6 +1419,7 @@ fn think_with_cache(
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
+        save_for_mcv: early_mcv,
         income_inactive: !army::strategy::income_active(
             &view,
             sim,
@@ -1368,23 +1435,6 @@ fn think_with_cache(
                 profiles,
                 &state.army.strategy,
             );
-            let mut vehicle_busy = false;
-            let mut ship_busy = false;
-            for factory in sim
-                .production()
-                .factories()
-                .iter_insertion_ordered()
-                .into_iter()
-            {
-                if factory.owner() != owner || factory.object().is_none() {
-                    continue;
-                }
-                match factory.category() {
-                    crate::sim::production::ProductionCategory::Vehicle => vehicle_busy = true,
-                    crate::sim::production::ProductionCategory::Ship => ship_busy = true,
-                    _ => {}
-                }
-            }
             let unit_factory_idle = if rules.npatch() {
                 (factories.war_factories > 0 && !vehicle_busy)
                     || (factories.naval_yards > 0 && !ship_busy)
