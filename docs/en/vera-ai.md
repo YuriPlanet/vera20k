@@ -92,7 +92,7 @@ Retail column lists what each difficulty plays, hardest first.
 | `ThirdBaseDefenseCounts=` | 30,24,6 | 25,22,6 | The same for Yuri. |
 | `RepairDelay=` | .01,.015,.05 | .02,.02,.05 | Minutes a damaged building waits before the house decides on its repair again. Retail has one value in each difficulty section. |
 | `AISuperDefenseProbability=` | 100,80,25 | 90,50,10 | Percent chance to raise a Force Shield when a superweapon is aimed at its base. |
-| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Team AI's chance of spotting a Mirage Tank that has just fired. The VERA AI commander uses player detection rules. |
+| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Percent chance, per target scan, that a unit sees through a Mirage Tank that has just fired. Only houses that do not play by the player's rules roll (Medium and Easy, and games saved before those rules); the units of a Brutal VERA AI house never target a disguised Mirage on their own, as a player's do not. |
 | `AIAutoDeployFrameDelay=` | 5,15,60 | 15,25,100 | Frames its guarding infantry wait before they deploy. |
 
 VERA AI also reads `MinimumAIDefensiveTeams=` and `MaximumAIDefensiveTeams=`
