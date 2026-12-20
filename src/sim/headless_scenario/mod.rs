@@ -823,7 +823,13 @@ fn load_with_inputs(
     smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
-        HeadlessLaunch::Mission { .. } => (None, None, None, None, None),
+        HeadlessLaunch::Mission { .. } => (
+            None,
+            None,
+            None,
+            None,
+            Some(crate::map::source::portable_map_name(map_file_name)),
+        ),
         HeadlessLaunch::Slots(launch) => (Some(launch), None, None, None, None),
         HeadlessLaunch::Campaign {
             launch,
@@ -832,6 +838,7 @@ fn load_with_inputs(
             logical_map,
         } => (None, Some(launch.start), manifest, game_speed, logical_map),
     };
+    let logical_map = logical_map.unwrap_or(map_file_name);
     let loaded_map =
         crate::map::source::load_map_by_name_or_path_with_assets(retail_dir, map_file_name, assets)
             .map_err(|error| match manifest {
@@ -902,15 +909,26 @@ fn load_with_inputs(
         &assets,
         slot_launch.map(|launch| launch.session().mode.override_file.as_str()),
     )?;
+    // Solo missions run the optional scenario INI through the campaign
+    // prepass. Lockstep starts use only their agreed inputs, never a local
+    // file that happens to share the map's name.
+    let named_ini = if matches!(launch, HeadlessLaunch::Mission { .. }) {
+        let name = Path::new(logical_map).with_extension("INI");
+        let name = name.to_string_lossy();
+        assets
+            .resolve_ref(&name)
+            .map(|_| crate::rules::retail_sources::select_ini(assets, &name))
+            .transpose()?
+            .map(|selected| selected.ini)
+    } else {
+        None
+    };
     let rules_prefix = match slot_launch {
-        None => crate::rules::process_owner::NativeScenarioRulesPrefix::Campaign(None),
+        None => crate::rules::process_owner::NativeScenarioRulesPrefix::Campaign(named_ini.as_ref()),
         Some(_) => crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(
             mode_override.as_ref(),
         ),
     };
-    // This headless entry has no MainMenuTypedCodes owner or THETEAM input.
-    // It shares the process Rules owner; this no-mod entry skips LANGRULE
-    // and cannot admit Full_Init's mode-5 TMCJ4F route.
     // Wasm extension modules (RFC 0001): the mod's rules.wasm, then the
     // map's. Their `on_rules` runs at their layers of this rules load.
     let mut ext_modules = plugins.prepare_modules(
@@ -1007,7 +1025,7 @@ fn load_with_inputs(
         .ok_or_else(|| "fresh cell-array extent overflow".to_string())?;
     let descriptor = ScenarioDescriptor {
         seed,
-        map_name: logical_map.unwrap_or(map_file_name).to_string(),
+        map_name: logical_map.to_string(),
         theater: map.header.theater.clone(),
         rule_policy,
         free_radar: map.basic.free_radar.unwrap_or(false),

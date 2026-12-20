@@ -4,9 +4,13 @@
 //! RETAIL and MOD are directories. MAP is a loose path or archive entry.
 //! A mission starts fresh without campaign carry-over. Battle uses one
 //! American player and one normal Russian AI. Both use seed 0x5eed.
-//! The JSON summary reports the first frame (one-based) for each localized
-//! message label. No player commands are issued.
-use anyhow::{Context, Result, ensure};
+//! Battle uses the mod's Battle mode (prefer ID 1, then the first Battle row).
+//! FRAMES is an upper bound. A victory or defeat ends the run immediately.
+//! The JSON reports committed frames and the first step (one-based) for each
+//! message, including effects on the final step even if it did not commit.
+//! No player commands are issued.
+use anyhow::{Context, Result};
+use std::num::NonZeroU32;
 use std::path::Path;
 use vera20k_core::{
     GameAssetManager,
@@ -14,9 +18,7 @@ use vera20k_core::{
         asset_manager::{MediaArchiveMode, mod_resources},
         mod_definition::ModDefinition,
     },
-    headless_scenario::{self, SelectedScenario},
-    sim::scenario_bootstrap::MatchLaunchDescriptor,
-    skirmish_launch::{AiDifficulty, LaunchCountry},
+    headless_scenario::check_selected,
     util::mod_package::ModFolder,
 };
 
@@ -40,11 +42,11 @@ fn main() -> Result<()> {
     };
     let kind = kind.to_str().context("scenario kind must be UTF-8")?;
     let map = map.to_str().context("map name must be UTF-8")?;
-    let frames: u32 = frames
+    let frames: NonZeroU32 = frames
         .to_str()
         .context("frame count must be UTF-8")?
-        .parse()?;
-    ensure!(frames > 0, "expected a positive frame count");
+        .parse()
+        .context("expected a positive frame count")?;
     let difficulty = mission_difficulty(kind)?;
     let retail = Path::new(retail);
     let folder = ModFolder::open(Path::new(folder), None)?;
@@ -79,60 +81,7 @@ fn main() -> Result<()> {
     );
     assets.set_phobos_setting(phobos);
     assets.open_for_play();
-    let descriptor;
-    let scenario = match difficulty {
-        Some(difficulty) => SelectedScenario::Mission { difficulty },
-        None => {
-            let session = headless_scenario::battle_session(
-                map,
-                &[(LaunchCountry::Russia, AiDifficulty::Normal)],
-            );
-            descriptor =
-                MatchLaunchDescriptor::from_resolved(session).map_err(anyhow::Error::msg)?;
-            SelectedScenario::Battle(&descriptor)
-        }
-    };
-    let mut scene = headless_scenario::load_selected(retail, map, 0x5eed, &mut assets, scenario)
-        .map_err(anyhow::Error::msg)?;
-    let start = scene.sim().session().tick();
-    ensure!(
-        scene.sim().session().current_house().is_some(),
-        "no player house"
-    );
-    let mut effect_count = 0usize;
-    let mut messages = std::collections::BTreeMap::<String, u32>::new();
-    for i in 0..frames {
-        use vera20k_core::sim::{
-            trigger_runtime::TriggerEffect,
-            world::{FrameEffects, TickLane},
-        };
-        let step = scene.runtime.advance_frame(
-            &[],
-            headless_scenario::SIM_TICK_MS,
-            TickLane::Ordinary,
-            &mut FrameEffects::default(),
-        )?;
-        effect_count += step.trigger_effects.len();
-        for effect in step.trigger_effects {
-            if let TriggerEffect::LocalizedMessage { csf_label } = effect {
-                messages.entry(csf_label).or_insert(i + 1);
-            }
-        }
-    }
-    let committed = scene.sim().session().tick() - start;
-    let rules = &scene.runtime.resources.rules;
-    println!(
-        "{}",
-        serde_json::json!({
-            "map":map, "rules":assets.ini_roots().rules(), "ares":rules.ares(), "phobos":rules.phobos(),
-            "houses":scene.sim().houses().len(), "theater":scene.map.header.theater,
-            "triggers":scene.map.ini.section_or_empty("Triggers").entry_count(),
-            "frames":committed, "local_trigger_effects":effect_count, "first_messages":messages,
-        })
-    );
-    ensure!(
-        committed == u64::from(frames),
-        "only {committed}/{frames} frames advanced"
-    );
+    let report = check_selected(&mut assets, map, difficulty, frames)?;
+    println!("{}", serde_json::to_string(&report)?);
     Ok(())
 }

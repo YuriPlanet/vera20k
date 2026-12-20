@@ -97,7 +97,9 @@ pub fn attach_snapshot_drivers(snapshot: &mut crate::sim::snapshot::GameSnapshot
     snapshot.attach_drivers(sim_drivers());
 }
 
+mod scenario_check;
 pub use loader::SelectedScenario;
+pub use scenario_check::{ScenarioCheck, check_selected};
 
 /// Load a map from a selected mod with the same drivers as a retail game.
 pub fn load_selected(
