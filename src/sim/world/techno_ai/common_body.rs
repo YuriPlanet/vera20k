@@ -1768,9 +1768,8 @@ pub(in crate::sim::world) fn target_reach_acts(
 /// allied with (`HouseClass::Is_Ally_ByObject @ 0x004F9AF0`). The deciding
 /// house is the controller's when the object rides a mind-controlled
 /// `OpenTopped=` transport (`+0x11C`, `+0x5E4`, `+0x2C0`), else its own; a
-/// human house never drops (`0x0050B730`), and neither does a bot seat's
-/// house while the bot holds its `Forces` (RFC 0001 6j): its objects keep an
-/// own or allied target, as a player's do. It keeps the target when
+/// human house keeps the target, as does a bot seat while the bot holds
+/// `Forces` (RFC 0001, section 6j). Other houses keep the target when
 /// - it is an infantryman and the target a building that would admit it as an
 ///   occupant (`0x00457CE0`);
 /// - it is an `Engineer=` infantryman (`+0xEC3`);
