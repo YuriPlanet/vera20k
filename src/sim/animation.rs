@@ -47,17 +47,6 @@ pub use vera20k_sim_world::sim::animation_state::{
     tick_foot_body_frame_counter,
 };
 
-fn sequence_set_for_type<'a>(
-    rules: &'a crate::rules::ruleset::RuleSet,
-    type_name: &str,
-) -> Option<&'a SequenceSet> {
-    let sequences = rules.animation_sequences();
-    sequences.get(type_name).or_else(|| {
-        let canonical = rules.object(type_name)?.id.as_str();
-        sequences.get(canonical)
-    })
-}
-
 /// One SHP Unit block's image: its start, the bucket times the block's
 /// frames, and the step within it (`0x0073C65B..0x0073C71D`).
 fn vehicle_block_frame(def: &SequenceDef, slot: i32, frame_index: i32) -> i32 {
@@ -238,8 +227,17 @@ pub(crate) fn tick_non_dying_animations(
 
             let type_ref = entity.type_ref();
             let category = entity.category();
+            let object_category = match category {
+                Unit => crate::rules::object_type::ObjectCategory::Vehicle,
+                Aircraft => crate::rules::object_type::ObjectCategory::Aircraft,
+                _ => unreachable!("filter only admits Unit and Aircraft"),
+            };
             let (anim, facing) = entry.into_sprite_mut();
-            let Some(set) = sequence_set_for_type(rules, interner.resolve(type_ref)) else {
+            let Some(set) = (match interner.type_handle_in_category(type_ref, object_category, rules)
+            {
+                Some(handle) => rules.animation_sequence_by_handle(handle),
+                None => interner.animation_sequence(type_ref, rules),
+            }) else {
                 return;
             };
             let Some(def) = set.get(&anim.sequence()) else {
