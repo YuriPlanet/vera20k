@@ -1130,12 +1130,13 @@ fn commit_row(
 ) -> anyhow::Result<()> {
     session.set_network_row_choices(row, slot.clone())?;
     let launch = session.network_setup().expect("editable setup");
-    if launch.local_player().raw_slot_index == Some(row) {
+    let local = launch.local_player().raw_slot_index == Some(row);
+    if local {
         multiplayer_shell_runtime.update_local_preferences(launch.local_player(), launch.mode.id);
     }
     if session.host() {
-        // The host's own Watch, or Join from the spectators.
-        if launch.local_player().is_observer() != observer {
+        // An AI country pick says nothing about the host's own role.
+        if local && launch.local_player().is_observer() != observer {
             let index = launch.local_player_index;
             let change = super::service::place_player(
                 wol,
@@ -1776,6 +1777,65 @@ pub fn commit_map_selection(
 #[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
+
+    fn watching_host(full: bool) -> (MatchSession, Option<NetworkSetupProtocol>) {
+        use crate::app::match_runtime::session::NetworkReturnContext;
+        let mut launch = crate::skirmish_launch::battle_session("TWO.MAP", &[]);
+        launch.humans[0].set_observer(true);
+        let mode = launch.mode.clone();
+        let mut room = MatchSession::default();
+        room.enter_network(NetworkReturnContext::LanLobby);
+        room.accept_network_setup(launch, true, Some(0), true)
+            .unwrap();
+        room.select_network_map(mode, "TWO.MAP".into(), 2).unwrap();
+        room.set_network_teams(None).unwrap();
+        room.set_network_spectators(true).unwrap();
+        for row in 1..=if full { 2 } else { 1 } {
+            room.choose_network_row_kind(row, NetworkRowKind::Ai(AiDifficulty::Normal))
+                .unwrap();
+        }
+        let mut protocol = NetworkSetupProtocol::new(
+            SetupDialog {
+                flavor: SetupFlavor::Lan,
+                host: true,
+                modern: true,
+            },
+            false,
+        );
+        protocol.take_service_requests();
+        (room, Some(protocol))
+    }
+
+    #[test]
+    fn editing_an_ai_country_neither_seats_nor_queues_a_watching_host() {
+        for full in [true, false] {
+            let (mut room, mut protocol) = watching_host(full);
+            let before = room.network_setup().unwrap().local_player().clone();
+            let mut slot = room.network_row_choices(1).unwrap();
+            slot.country = LaunchCountry::from_country_index(1);
+            slot.country_random = false;
+            commit_row(
+                None,
+                &mut protocol,
+                &mut MultiplayerShellRuntime::new_for_test_with_lan_ini(b""),
+                &ShellLayout::default(),
+                &mut room,
+                SessionMode::Lan,
+                None,
+                1,
+                slot.clone(),
+                false,
+            )
+            .unwrap();
+            assert_eq!(room.network_row_choices(1), Some(slot));
+            assert_eq!(room.network_setup().unwrap().local_player(), &before);
+            assert!(room.network_queue().is_empty());
+            assert_eq!(
+                protocol.as_mut().unwrap().take_service_requests(),
+                [NetworkSetupRequest::PublishOptions]
+            );
+        }
+    }
 
     /// VERA's online host keeps its room still from its Start click, as C2
     /// does once StartGame is out, but may leave or kick a stalled guest
