@@ -636,9 +636,11 @@ The rally point stays near home even after a distant capture. With
 `HomeRally=yes` in `vera_ai_adaptive.ini`, VERA AI gathers near its defenses
 between attacks. It aims three cells beyond the front building, normally
 between `RallyDistance` and `BaseRadius` plus three cells from the base
-center. If the enemy is close, the army gathers at 33% of the distance
-to the enemy, rounded down to at least one cell. Historical commanders
-keep `HomeRally` off.
+center. It caps the forward distance at 33% of the way to the enemy,
+rounded down with a minimum of one cell. The army can gather to either
+side, shift to reachable terrain or keep a nearby rally point. A shorter
+rally distance also narrows the area the commander counts as home when
+assessing its defenders. Historical commanders keep `HomeRally` off.
 
 On long approaches, reinforcements follow the group at the next waypoint
 even if a detour leaves others behind. Distant units count less when the
