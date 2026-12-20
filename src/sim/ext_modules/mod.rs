@@ -372,11 +372,8 @@ impl ExtRuntimeBackend for ExtRuntime {
             .iter()
             .map(|slot| {
                 let globals = slot.module.globals().iter().flat_map(|g| g.to_le_bytes());
-                fnv1a(
-                    globals
-                        .chain(slot.digests.bytes())
-                        .chain(inference_bytes(slot)),
-                )
+                let inference = inference_bytes(&slot.model_digests, slot.module.inference());
+                fnv1a(globals.chain(slot.digests.bytes()).chain(inference))
             })
             .collect()
     }
@@ -399,7 +396,7 @@ impl ExtRuntimeBackend for ExtRuntime {
             // The bound packages and the inference requests, left out
             // while there are none, so a game without models hashes as it
             // did before them (RFC 0003 section 5).
-            if !slot.model_digests.is_empty() {
+            if slot.model_digests.iter().any(Option::is_some) {
                 slot.model_digests.hash(&mut h);
             }
             let inference = slot.module.inference();
@@ -2614,20 +2611,32 @@ fn model_digests(module: &SimModule) -> Vec<Option<[u8; 32]>> {
 }
 
 /// What the multiplayer checksum adds for a slot's models and inference
-/// requests: nothing while there are none (RFC 0003 section 5).
-fn inference_bytes(slot: &Slot) -> Vec<u8> {
+/// requests: nothing while it binds no package and its state is the
+/// initial one (RFC 0003 section 5). Counts and lengths come before what
+/// they count, so no two states give the same bytes.
+fn inference_bytes(models: &[Option<[u8; 32]>], state: &InferState) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for digest in &slot.model_digests {
-        bytes.extend_from_slice(digest.as_ref().map_or(&[0; 32], |d| d));
+    if models.iter().any(Option::is_some) {
+        bytes.extend_from_slice(&(models.len() as u32).to_le_bytes());
+        for digest in models {
+            match digest {
+                Some(digest) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(digest);
+                }
+                None => bytes.push(0),
+            }
+        }
     }
-    let state = slot.module.inference();
     if *state != InferState::default() {
         bytes.extend_from_slice(&state.next_ticket.to_le_bytes());
+        bytes.extend_from_slice(&(state.pending.len() as u32).to_le_bytes());
         for request in &state.pending {
             bytes.extend_from_slice(&request.ticket.to_le_bytes());
             bytes.extend_from_slice(&request.model.to_le_bytes());
             bytes.extend_from_slice(&request.rows.to_le_bytes());
             bytes.extend_from_slice(&request.frame.to_le_bytes());
+            bytes.extend_from_slice(&(request.input.len() as u32).to_le_bytes());
             bytes.extend_from_slice(&request.input);
         }
     }
@@ -2870,3 +2879,7 @@ pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fa
     // the bot left (`clear_stopped_bot_house_queues`, RFC 0001 6j).
     sim.retire_ext_module_source(source, reason);
 }
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "inference_hash_tests.rs"]
+mod inference_hash_tests;
