@@ -24,8 +24,8 @@ pub mod package;
 
 pub use arith::{Requant, div_trunc, isqrt, requant, saturate, saturation};
 pub use graph::{
-    Embedding, LayerNorm, Linear, MaskedSum, Model, ModelError, Op, ProofItem, Refusal, Softmax,
-    Value, key,
+    BatchMatMul, Embedding, LayerNorm, Linear, MaskedSum, Model, ModelError, Op, ProofItem,
+    Refusal, Softmax, Value, key,
 };
 pub use package::{MAX_PACKAGE_BYTES, Package, PackageError};
 

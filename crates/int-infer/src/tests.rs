@@ -826,3 +826,117 @@ fn the_layer_norm_square_root_trace_is_the_constant() {
     use crate::graph::{LN_ISQRT_IN, LN_ISQRT_TRACE, isqrt_trace};
     assert_eq!(isqrt_trace(LN_ISQRT_IN as u32), LN_ISQRT_TRACE);
 }
+
+fn matrix(inner: usize) -> BatchMatMul {
+    BatchMatMul {
+        a: 0,
+        b: 0,
+        dst: 1,
+        batch: 1,
+        rows: 1,
+        inner,
+        cols: 1,
+        requant: Requant { m: 32768, n: 15 },
+    }
+}
+
+#[test]
+fn batched_products_and_contract_round_trip() {
+    let model = Model::new(
+        vec![Value::new(Dtype::I8, 8), Value::new(Dtype::I8, 8)],
+        vec![Op::BatchMatMul(BatchMatMul {
+            batch: 2,
+            rows: 2,
+            cols: 2,
+            ..matrix(2)
+        })],
+        vec![1],
+    )
+    .unwrap();
+    assert_eq!(model.static_work(), 16);
+    let package = Package {
+        model,
+        names: vec![Default::default()],
+    };
+    let mut bytes = package.encode();
+    assert_eq!(bytes[6], 2);
+    let parsed = Package::parse(&bytes).unwrap();
+    assert_eq!(parsed, package);
+    let mut out = Vec::new();
+    parsed
+        .model
+        .run(&[1, 2, 3, 4, 128, 0, 0, 2], &mut out)
+        .unwrap();
+    assert_eq!(out, [7, 10, 15, 22, 127, 0, 0, 4]);
+    bytes[6] = 1;
+    assert!(Package::parse(&bytes).is_err());
+}
+
+#[test]
+fn batch_product_full_range_limits() {
+    let build = |m: BatchMatMul| {
+        Model::new(
+            vec![Value::new(Dtype::I8, m.inner), Value::new(Dtype::I8, 1)],
+            vec![Op::BatchMatMul(m)],
+            vec![1],
+        )
+    };
+    assert!(build(matrix(131071)).is_ok());
+    assert!(build(matrix(131072)).unwrap_err().why.contains("bound"));
+    assert!(
+        build(BatchMatMul {
+            batch: usize::MAX,
+            ..matrix(2)
+        })
+        .is_err()
+    );
+    assert!(
+        build(BatchMatMul {
+            cols: 0,
+            ..matrix(2)
+        })
+        .is_err()
+    );
+    assert!(
+        build(BatchMatMul {
+            requant: Requant { m: 0, n: 15 },
+            ..matrix(2)
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn probability_times_value() {
+    let build = |k| {
+        Model::new(
+            vec![
+                Value::new(Dtype::I8, k),
+                Value::new(Dtype::I16, k),
+                Value::new(Dtype::I8, 1),
+            ],
+            vec![
+                Op::Softmax(Softmax {
+                    src: 0,
+                    dst: 1,
+                    shift: 0,
+                    lut: Box::new([1; 256]),
+                }),
+                Op::BatchMatMul(BatchMatMul {
+                    a: 1,
+                    dst: 2,
+                    requant: Requant { m: 32768, n: 30 },
+                    ..matrix(k)
+                }),
+            ],
+            vec![2],
+        )
+    };
+    assert!(build(511).is_ok());
+    assert!(build(512).unwrap_err().why.contains("bound"));
+    let model = build(64).unwrap();
+    assert_eq!(model.proofs()[1][1].value, 268435456);
+    let mut out = Vec::new();
+    model.run(&[128; 64], &mut out).unwrap();
+    assert_eq!(out, [129]);
+}

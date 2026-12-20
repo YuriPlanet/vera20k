@@ -142,9 +142,24 @@ pub struct LayerNorm {
     pub requant: Requant,
 }
 
-/// One operator of the closed set (`ops-full-v1`).
+/// Row-major [batch, rows, inner] × [batch, inner, cols].
+/// The left side may carry i16 probabilities. The right side is i8.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchMatMul {
+    pub a: usize,
+    pub b: usize,
+    pub dst: usize,
+    pub batch: usize,
+    pub rows: usize,
+    pub inner: usize,
+    pub cols: usize,
+    pub requant: Requant,
+}
+
+/// One operator of the closed set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
+    BatchMatMul(BatchMatMul),
     Linear(Linear),
     Relu {
         src: usize,
@@ -178,7 +193,8 @@ impl Op {
     /// The value this operator writes.
     pub fn dst(&self) -> usize {
         match self {
-            Op::Linear(Linear { dst, .. })
+            Op::BatchMatMul(BatchMatMul { dst, .. })
+            | Op::Linear(Linear { dst, .. })
             | Op::Relu { dst, .. }
             | Op::Lut { dst, .. }
             | Op::Softmax(Softmax { dst, .. })
@@ -198,7 +214,7 @@ impl Op {
             | Op::Lut { src, .. }
             | Op::Softmax(Softmax { src, .. })
             | Op::LayerNorm(LayerNorm { src, .. }) => vec![*src],
-            Op::ResAdd { a, b, .. } => vec![*a, *b],
+            Op::BatchMatMul(BatchMatMul { a, b, .. }) | Op::ResAdd { a, b, .. } => vec![*a, *b],
             Op::MaskedSum(m) => vec![m.src, m.mask],
             Op::Concat { parts, .. } => parts.clone(),
             Op::Embedding(_) => vec![0],
@@ -488,6 +504,20 @@ fn check(op: &Op, values: &[Value]) -> Result<u64, String> {
     };
     let elems = |len: usize| len as u64;
     match op {
+        Op::BatchMatMul(m) => {
+            let (a, b, y) = (values[m.a], values[m.b], values[m.dst]);
+            narrow(y, "matrix output")?;
+            let size = |r: usize, c: usize| m.batch.checked_mul(r)?.checked_mul(c);
+            if b.dtype != Dtype::I8
+                || m.inner > MAX_DOT
+                || size(m.rows, m.inner) != Some(a.len)
+                || size(m.inner, m.cols) != Some(b.len)
+                || size(m.rows, m.cols) != Some(y.len)
+            {
+                return Err("invalid batch matrix dimensions or right operand type".into());
+            }
+            Ok(elems(y.len) * elems(m.inner))
+        }
         Op::Linear(l) => {
             let (x, y) = (values[l.src], values[l.dst]);
             let (k, c) = (x.len, y.len);
@@ -675,6 +705,16 @@ fn prove(op: &Op, values: &[Value]) -> Result<Vec<ProofItem>, String> {
     let item = |key: u32, value: u64, limit: u64| ProofItem { key, value, limit };
     let i32_max = i32::MAX as u64;
     Ok(match op {
+        Op::BatchMatMul(m) => {
+            // The triangle inequality also bounds every partial sum.
+            let k = m.inner as u64;
+            let bound = k * a_max(values[m.a]) * a_max(values[m.b]);
+            vec![
+                item(key::K, k, MAX_DOT as u64),
+                item(key::DOT_MAX, bound, FAST_BOUND),
+                requant_item(core::iter::once(bound), &[m.requant])?,
+            ]
+        }
         Op::Linear(l) => {
             let (x, y) = (values[l.src], values[l.dst]);
             let (k, a) = (x.len, a_max(x));
@@ -815,6 +855,22 @@ fn row_sum(weights: &[i8]) -> u64 {
 /// Evaluates one checked operator for one row.
 fn eval(op: &Op, row: &[Vec<i32>], values: &[Value]) -> Vec<i32> {
     match op {
+        Op::BatchMatMul(m) => {
+            let y = values[m.dst];
+            let mut result = Vec::with_capacity(y.len);
+            for (i, left) in row[m.a].chunks_exact(m.inner).enumerate() {
+                let base = (i / m.rows) * m.inner * m.cols;
+                for j in 0..m.cols {
+                    let dot: i32 = left
+                        .iter()
+                        .enumerate()
+                        .map(|(k, x)| x * row[m.b][base + k * m.cols + j])
+                        .sum();
+                    result.push(requant(i64::from(dot), m.requant, y.dtype));
+                }
+            }
+            result
+        }
         Op::Linear(l) => linear(l, &row[l.src], values[l.dst].dtype),
         Op::Relu { src, .. } => row[*src].iter().map(|v| (*v).max(0)).collect(),
         Op::Lut { src, table, .. } => row[*src]

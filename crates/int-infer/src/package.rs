@@ -15,15 +15,16 @@ use core::fmt;
 use crate::Dtype;
 use crate::arith::Requant;
 use crate::graph::{
-    Embedding, LayerNorm, Linear, MAX_CONCAT, MAX_DOT, MAX_NORM, MAX_OPS, MAX_OUTPUTS, MAX_TABLE,
-    MAX_VALUES, MaskedSum, Model, ModelError, Op, ProofItem, Softmax, Value, key,
+    BatchMatMul, Embedding, LayerNorm, Linear, MAX_CONCAT, MAX_DOT, MAX_NORM, MAX_OPS, MAX_OUTPUTS,
+    MAX_TABLE, MAX_VALUES, MaskedSum, Model, ModelError, Op, ProofItem, Softmax, Value, key,
 };
 
 pub const MAGIC: [u8; 4] = *b"SCIM";
 /// The package layout version this engine reads.
 pub const FORMAT: u16 = 1;
-/// The arithmetic contract version (RFC 0003 section 4) this engine runs.
+/// Original arithmetic contract.
 pub const CONTRACT: u16 = 1;
+pub const CONTRACT_V2: u16 = 2;
 /// Largest package file.
 pub const MAX_PACKAGE_BYTES: usize = 32 << 20;
 /// Bytes of the header.
@@ -63,6 +64,7 @@ mod opcode {
     pub const MASKED_SUM: u16 = 7;
     pub const CONCAT: u16 = 8;
     pub const EMBEDDING: u16 = 9;
+    pub const BATCH_MAT_MUL: u16 = 10;
 }
 
 fn err<T>(why: impl Into<String>) -> Result<T, PackageError> {
@@ -180,6 +182,23 @@ fn same(recorded: Dtype, value: Option<&Value>, what: &str) -> Result<(), Packag
 /// One record's body, read into its operator.
 fn read_op(code: u16, r: &mut Reader<'_>, values: &[Value]) -> Result<Op, PackageError> {
     Ok(match code {
+        opcode::BATCH_MAT_MUL => {
+            let op = BatchMatMul {
+                a: r.index()?,
+                b: r.index()?,
+                dst: r.index()?,
+                batch: r.index()?,
+                rows: r.index()?,
+                inner: r.index()?,
+                cols: r.index()?,
+                requant: Requant {
+                    m: r.u16()?,
+                    n: r.u8()?,
+                },
+            };
+            r.zero(1)?;
+            Op::BatchMatMul(op)
+        }
         opcode::LINEAR => {
             let (src, dst) = (r.index()?, r.index()?);
             let in_dtype = r.bits(false)?;
@@ -349,7 +368,7 @@ impl Package {
             return err("not a model package");
         }
         let (format, contract) = (r.u16()?, r.u16()?);
-        if format != FORMAT || contract != CONTRACT {
+        if format != FORMAT || !matches!(contract, CONTRACT | CONTRACT_V2) {
             return err(format!(
                 "format {format}, contract {contract}; this game reads format {FORMAT}, contract {CONTRACT}"
             ));
@@ -437,11 +456,30 @@ impl Package {
             }
         }
         let package = Self { model, names };
+        if package.contract() != contract {
+            return err(format!(
+                "contract {contract} disagrees with the operator set"
+            ));
+        }
         // Saves store and digest `encode()`; it must be the file itself.
         if package.encode() != bytes {
             return err("the package does not encode back to its own bytes");
         }
         Ok(package)
+    }
+
+    /// Canonical minimum contract for this graph.
+    pub fn contract(&self) -> u16 {
+        if self
+            .model
+            .ops()
+            .iter()
+            .any(|op| matches!(op, Op::BatchMatMul(_)))
+        {
+            CONTRACT_V2
+        } else {
+            CONTRACT
+        }
     }
 
     /// The package file.
@@ -450,7 +488,7 @@ impl Package {
         let mut out = Vec::new();
         out.extend_from_slice(&MAGIC);
         out.extend_from_slice(&FORMAT.to_le_bytes());
-        out.extend_from_slice(&CONTRACT.to_le_bytes());
+        out.extend_from_slice(&self.contract().to_le_bytes());
         out.extend_from_slice(&0u64.to_le_bytes()); // file length, below
         for n in [
             model.values().len(),
@@ -507,6 +545,12 @@ fn write_op(op: &Op, values: &[Value]) -> (u16, Vec<u8>) {
     };
     let bits = |v: usize| values[v].dtype.bits();
     let code = match op {
+        Op::BatchMatMul(m) => {
+            u32s(&mut b, &[m.a, m.b, m.dst, m.batch, m.rows, m.inner, m.cols]);
+            b.extend_from_slice(&m.requant.m.to_le_bytes());
+            b.extend_from_slice(&[m.requant.n, 0]);
+            opcode::BATCH_MAT_MUL
+        }
         Op::Linear(l) => {
             let (k, c) = (values[l.src].len, values[l.dst].len);
             u32s(&mut b, &[l.src, l.dst]);

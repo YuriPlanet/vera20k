@@ -50,11 +50,14 @@ impl Inference {
 /// Whether `package` has the interface `decl` declares: format, contract,
 /// request row and outputs.
 pub(crate) fn matches(decl: &ModelDecl, package: &Package) -> Result<(), String> {
-    use vera20k_int_infer::package::{CONTRACT, FORMAT};
-    if (decl.package_format, decl.contract) != (FORMAT, CONTRACT) {
+    use vera20k_int_infer::package::FORMAT;
+    if (decl.package_format, decl.contract) != (FORMAT, package.contract()) {
         return Err(format!(
-            "{} wants package format {} and contract {}, the engine runs {FORMAT} and {CONTRACT}",
-            decl.name, decl.package_format, decl.contract
+            "{} wants package format {} and contract {}, the package has {FORMAT} and {}",
+            decl.name,
+            decl.package_format,
+            decl.contract,
+            package.contract()
         ));
     }
     let model = &package.model;
@@ -147,13 +150,13 @@ pub(crate) fn infer_info(
 
 /// `InferInfo` (appendix, "Inference layouts").
 pub(crate) fn info_record(package: &Package) -> Vec<u8> {
-    use vera20k_int_infer::package::{CONTRACT, FORMAT};
+    use vera20k_int_infer::package::FORMAT;
     let model = &package.model;
     let input = model.input();
     let outputs = model.outputs();
     let mut b = Vec::with_capacity(INFER_INFO_BYTES + outputs.len() * INFER_INFO_OUTPUT_BYTES);
     b.extend_from_slice(&FORMAT.to_le_bytes());
-    b.extend_from_slice(&CONTRACT.to_le_bytes());
+    b.extend_from_slice(&package.contract().to_le_bytes());
     b.extend_from_slice(&[input.dtype.bits(), 0]);
     b.extend_from_slice(&(outputs.len() as u16).to_le_bytes());
     b.extend_from_slice(&(input.len as u32).to_le_bytes());
