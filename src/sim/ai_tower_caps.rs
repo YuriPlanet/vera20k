@@ -9,7 +9,8 @@
 //!
 //! - those that hit aircraft (Patriot missiles, flak cannons, gattling
 //!   cannons): one per [`AIR_WORTH`] of the enemy fliers that threaten its
-//!   buildings ([`air_threat`]), at least one, at most [`AIR_MOST`]; none
+//!   buildings ([`air_threat`]; a spawned flier at its spawner's share,
+//!   [`flier_worth`]), at least one, at most [`AIR_MOST`]; none
 //!   while each building they threaten already lies in the reach of
 //!   [`AIR_COVER`] of them;
 //! - those that cost [`POWERED_COST`] or more and draw power (prism towers,
@@ -158,6 +159,31 @@ fn flies(ty: &ObjectType) -> bool {
     ty.category == ObjectCategory::Aircraft || ty.jumpjet || ty.considered_aircraft
 }
 
+/// What one `ty` flier weighs in the air threat: its `Cost=`; for one a
+/// spawner launches (`Spawned=`: a Carrier's Hornet, a Dreadnought's or a
+/// Boomer's missile), the most any type that `Spawns=`
+/// it pays per spawn (`Cost=` / `SpawnsNumber=`) when that is more. A
+/// Hornet costs 50, but its Carrier's 2000 buys three. It is read from the
+/// rules by type, so a flier weighs the same whether its spawner is seen,
+/// unknown or dead; one that no type spawns weighs its own `Cost=`.
+pub fn flier_worth(rules: &RuleSet, ty: &ObjectType) -> i64 {
+    let own = i64::from(ty.cost.max(0));
+    if !ty.spawned {
+        return own;
+    }
+    rules
+        .all_objects()
+        .filter(|spawner| {
+            spawner.spawns_number > 0
+                && spawner
+                    .spawns
+                    .as_deref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&ty.id))
+        })
+        .map(|spawner| i64::from(spawner.cost.max(0)) / i64::from(spawner.spawns_number))
+        .fold(own, i64::max)
+}
+
 fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i32 {
     let dx = i32::from(a.0) - i32::from(b.0);
     let dy = i32::from(a.1) - i32::from(b.1);
@@ -167,7 +193,7 @@ fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i32 {
 /// The enemy fliers its commander knows that threaten its buildings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AirThreat {
-    /// Their worth: `Cost=` scaled by their health.
+    /// Their worth ([`flier_worth`]) scaled by their health.
     pub value: i64,
     /// Each building they threaten lies in the reach of [`AIR_COVER`] or
     /// more of its defenses that hit aircraft (none threatened: false).
@@ -223,7 +249,8 @@ fn air_threat_of(
         if !flies(ty) {
             continue;
         }
-        let Some(reach) = ground_reach(rules, ty) else {
+        // A missile has no weapon of its own: it strikes where it lands.
+        let Some(reach) = ground_reach(rules, ty).or_else(|| ty.missile_spawn.then_some(0)) else {
             continue;
         };
         let near = if ty.airport_bound {
@@ -246,7 +273,7 @@ fn air_threat_of(
         if threatens {
             let health = i64::from(object.hp.max(0));
             let most = i64::from(ty.strength.max(1));
-            value += i64::from(ty.cost.max(0)) * health.min(most) / most;
+            value += flier_worth(rules, ty) * health.min(most) / most;
         }
     }
     let defenses: Vec<((u16, u16), i32)> = own
@@ -277,7 +304,8 @@ fn air_threat_of(
 /// The enemy fliers in its commander's `memory` that threaten house
 /// `owner`'s buildings: an aircraft that reloads at an airfield
 /// within [`AIR_REACH`] cells of one, any other flier armed against the
-/// ground within its weapons' reach and [`AIR_MARGIN`] cells. Their worth,
+/// ground within its weapons' reach and [`AIR_MARGIN`] cells (a missile
+/// within [`AIR_MARGIN`] cells). Their worth ([`flier_worth`]),
 /// and whether each building in their reach (and [`AIR_MARGIN`], at least
 /// twice that) is already covered.
 pub fn air_threat(

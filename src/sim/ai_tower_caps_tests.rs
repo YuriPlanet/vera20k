@@ -10,7 +10,11 @@ use crate::sim::world::Simulation;
 /// gattling cannon that hits both, a prism tower (1500, draws 75), a
 /// pillbox, a dear cannon that draws no power, a tank bunker and a wall; a
 /// jet that reloads at an airfield, a Kirov-like flier, a rocketeer (a
-/// jumpjet with a 4-cell gun) and an unarmed flier.
+/// jumpjet with a 4-cell gun) and an unarmed flier. Spawned fliers: a
+/// Hornet (50) its Carrier (2000) launches three at a time, a missile
+/// (unarmed, 50) two launchers fire (2000 for two, and 2400 for two named in
+/// lower case), a spawned flier nothing launches, and one whose launcher pays
+/// less per spawn than it costs; a launcher with no spawn count.
 const RULES: &str = "\
 [Countries]
 0=Americans
@@ -31,10 +35,20 @@ Side=Nod
 8=BIG
 [InfantryTypes]
 0=ROCK
+[VehicleTypes]
+0=CARRIER
+1=DRED
+2=LAUNCH
+3=EMPTY
+4=TOY
 [AircraftTypes]
 0=JET
 1=ZEP
 2=SPY
+3=HORNET
+4=DMISL
+5=ORPHAN
+6=CHEAP
 [Warheads]
 0=AP
 [YARD]
@@ -115,6 +129,60 @@ TechLevel=1
 [SPY]
 Strength=100
 Cost=500
+TechLevel=1
+[CARRIER]
+Strength=800
+Cost=2000
+Spawns=HORNET
+SpawnsNumber=3
+TechLevel=1
+[DRED]
+Strength=800
+Cost=2000
+Spawns=DMISL
+SpawnsNumber=2
+TechLevel=1
+[LAUNCH]
+Strength=800
+Cost=2400
+Spawns=dmisl
+SpawnsNumber=2
+TechLevel=1
+[EMPTY]
+Strength=800
+Cost=9000
+Spawns=HORNET
+SpawnsNumber=0
+TechLevel=1
+[TOY]
+Strength=100
+Cost=100
+Spawns=CHEAP
+SpawnsNumber=2
+TechLevel=1
+[HORNET]
+Strength=100
+Cost=50
+Spawned=yes
+Primary=Short
+TechLevel=1
+[DMISL]
+Strength=50
+Cost=50
+Spawned=yes
+MissileSpawn=yes
+TechLevel=1
+[ORPHAN]
+Strength=100
+Cost=300
+Spawned=yes
+Primary=Short
+TechLevel=1
+[CHEAP]
+Strength=100
+Cost=300
+Spawned=yes
+Primary=Short
 TechLevel=1
 [FlakGun]
 Damage=50
@@ -272,6 +340,45 @@ fn the_air_threat_counts_fliers_by_their_reach() {
     assert_eq!(base.threat().value, 2800);
     base.remember(4, "SPY", (6, 7), 100);
     assert_eq!(base.threat().value, 2800);
+}
+
+/// A spawned flier weighs the most its launchers pay per spawn: a Hornet
+/// its Carrier's 2000 / 3, a missile 2400 / 2 (names match in any case)
+/// over 2000 / 2. A launcher with no spawn count adds nothing. One that
+/// nothing launches, or whose launcher pays less per spawn, weighs its own
+/// cost, as any other flier does.
+#[test]
+fn a_spawned_flier_weighs_its_launchers_share() {
+    let base = base();
+    let worth = |name| flier_worth(&base.rules, base.ty(name));
+    assert_eq!(worth("HORNET"), 666);
+    assert_eq!(worth("DMISL"), 1200);
+    assert_eq!(worth("ORPHAN"), 300);
+    assert_eq!(worth("CHEAP"), 300);
+    assert_eq!(worth("ZEP"), 2000);
+    assert_eq!(worth("SPY"), 500);
+}
+
+/// Spawned fliers threaten at their launchers' share: three Hornets over
+/// the yard call for two defenses that hit aircraft, not one; a missile,
+/// unarmed, within 3 cells of a building, not 4. Health still scales them.
+#[test]
+fn hornets_and_missiles_threaten_at_their_launchers_share() {
+    let mut base = base();
+    for id in 1..4 {
+        base.remember(id, "HORNET", (6, 8), 100);
+    }
+    assert_eq!(base.threat().value, 1998);
+    assert_eq!(base.towers(0).anti_air_cap(), 2);
+    base.remember(3, "HORNET", (6, 8), 50);
+    assert_eq!(base.threat().value, 1665);
+    // The yard stands at (6, 6).
+    base.remember(4, "DMISL", (6, 10), 50);
+    assert_eq!(base.threat().value, 1665);
+    base.remember(4, "DMISL", (6, 9), 50);
+    assert_eq!(base.threat().value, 2865);
+    base.remember(5, "DMISL", (6, 9), 50);
+    assert_eq!(base.towers(0).anti_air_cap(), 3);
 }
 
 /// What the threat hits is covered once two defenses that hit aircraft

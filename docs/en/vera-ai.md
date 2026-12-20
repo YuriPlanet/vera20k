@@ -529,9 +529,12 @@ In a LAN game, turns between command frames run at the next one.
   buildings draw, has no room for it. Walls, gates and tank bunkers are not
   capped. An aircraft threatens a building within its weapon's reach and 3
   cells; one that reloads at an airfield, within 20 cells; rocketeers
-  waiting out of reach do not count. A defense node past the caps waits in
-  the plan, and `AirDefense=` asks for no anti-aircraft defense past that
-  cap.
+  waiting out of reach do not count. A spawned aircraft weighs what its
+  launcher costs per spawn, not its own price: a Carrier's Hornet a third
+  of the Carrier's 2000, a Dreadnought's missile half of its 2000. A
+  missile threatens within 3 cells of where it is seen. A defense node past
+  the caps waits in the plan, and `AirDefense=` asks for no anti-aircraft
+  defense past that cap.
 - **Uses each unit for what it does.** Its GIs and Guardian GIs deploy
   where an enemy their deployed weapon hurts more is in reach (a Guardian
   GI's missiles: vehicles and aircraft), hold there while one is, and

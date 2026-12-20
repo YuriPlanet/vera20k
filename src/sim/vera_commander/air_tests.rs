@@ -9,7 +9,8 @@ use crate::sim::house_state::HouseDifficulty;
 /// A construction yard, an airfield and a power plant; a flak cannon and a
 /// dearer missile site that hit aircraft, a cheaper pillbox that does not;
 /// a lab that draws much power; a jet that reloads at the airfield; the
-/// enemy's Kirov-like bomber and rocketeers (jumpjets).
+/// enemy's Kirov-like bomber, rocketeers (jumpjets) and a Carrier's
+/// Hornets (50 each, three for its 2000).
 const RULES: &str = "\
 [Countries]
 0=Americans
@@ -28,9 +29,12 @@ Side=Nod
 6=LAB
 [InfantryTypes]
 0=ROCK
+[VehicleTypes]
+0=CARRIER
 [AircraftTypes]
 0=JET
 1=ZEP
+2=HORNET
 [Warheads]
 0=AP
 1=FlakWH
@@ -92,6 +96,20 @@ TechLevel=1
 Strength=125
 Cost=600
 JumpJet=yes
+Owner=Americans,Russians
+Primary=Gun
+TechLevel=1
+[CARRIER]
+Strength=800
+Cost=2000
+Owner=Americans,Russians
+Spawns=HORNET
+SpawnsNumber=3
+TechLevel=1
+[HORNET]
+Strength=75
+Cost=50
+Spawned=yes
 Owner=Americans,Russians
 Primary=Gun
 TechLevel=1
@@ -314,6 +332,50 @@ fn kirovs_want_no_flak_past_four() {
     assert!(wants_flak(&base_with(&far[..3])));
     assert!(!wants_flak(&base_with(&far)));
     assert!(wants_flak_with(&base_with(&far), false));
+}
+
+/// Through a commander think (`AirDefense=` with `TowerCaps=`): a
+/// Carrier's three Hornets over its base weigh its 2000, not their own 150.
+/// That calls for two defenses that hit aircraft: with one flak cannon
+/// standing out of their reach it wants a second, with two none.
+#[test]
+fn a_carriers_hornets_raise_the_anti_aircraft_cap() {
+    let base_with = |flaks: &[(u16, u16)]| {
+        let mut base = base();
+        for x in 8..11 {
+            base.sim
+                .spawn_object("HORNET", "Americans", x, 8, 0, &base.rules)
+                .unwrap();
+        }
+        for &(x, y) in flaks {
+            base.sim
+                .spawn_object("NAFLAK", "Russians", x, y, 0, &base.rules)
+                .unwrap();
+        }
+        base
+    };
+    let far = [(22, 2), (22, 10)];
+    let one = base_with(&far[..1]);
+    let mut state = CommanderState::default();
+    one.think(
+        &BrainTuning {
+            tower_caps: true,
+            ..tuning(true, false)
+        },
+        &mut state,
+    );
+    let towers = crate::sim::ai_tower_caps::Towers::of(
+        one.sim.entities(),
+        one.sim.interner(),
+        &one.rules,
+        one.owner,
+        Some(&state.memory),
+        0,
+    );
+    assert_eq!(towers.air.value, 1998);
+    assert_eq!(towers.anti_air_cap(), 2);
+    assert_eq!(state.wanted_building, Some(one.index("NAFLAK")));
+    assert!(!wants_flak(&base_with(&far)));
 }
 
 /// Through a commander think (`AirDefense=`): rocketeers waiting 12 cells
