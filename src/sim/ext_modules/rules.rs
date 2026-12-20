@@ -267,11 +267,13 @@ impl PreparedExtModules {
             // A controller mod's module gets memory for each "mod AI" seat
             // of the room (RFC 0001 15.2, 6i).
             let seats = if policy.controller { mod_ai_seats } else { 0 };
+            let mut module = SimModule::load(bytes, ModuleSource::Mod.limits().with_seats(seats))
+                .map_err(|e| format!("the mod's rules.wasm: {e}"))?;
+            super::bind_no_models(&mut module).map_err(|e| format!("the mod's rules.wasm: {e}"))?;
             modules.push(PreparedModule {
                 source: ModuleSource::Mod,
                 name: None,
-                module: SimModule::load(bytes, ModuleSource::Mod.limits().with_seats(seats))
-                    .map_err(|e| format!("the mod's rules.wasm: {e}"))?,
+                module,
                 initialized: false,
                 memory_seats: seats,
             });
@@ -284,11 +286,14 @@ impl PreparedExtModules {
                      ([VeraWasm] MapWasm=no); choose another map or play without the mod"
                     .to_owned());
             }
+            let mut module = SimModule::load(&bytes, ModuleSource::Map.limits())
+                .map_err(|e| format!("the map's rules module: {e}"))?;
+            super::bind_no_models(&mut module)
+                .map_err(|e| format!("the map's rules module: {e}"))?;
             modules.push(PreparedModule {
                 source: ModuleSource::Map,
                 name: None,
-                module: SimModule::load(&bytes, ModuleSource::Map.limits())
-                    .map_err(|e| format!("the map's rules module: {e}"))?,
+                module,
                 initialized: false,
                 memory_seats: 0,
             });

@@ -869,6 +869,33 @@ fn a_bot_is_seated_only_with_the_models_it_declares() {
         .expect("names compare without case");
 }
 
+/// A mod's or map's module gets no packages: one that declares a required
+/// model cannot start, an optional one answers `NotFound`.
+#[test]
+fn a_rules_module_with_a_required_model_is_refused() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::ext_modules::SimExtModulesExt;
+    let package = policy(FEATURES);
+    let required = inferring_bot(&package);
+    let empty = IniFile::empty();
+    let error = PreparedExtModules::load(&empty, Some(&required), &empty, 0, 0)
+        .err()
+        .expect("the mod module is refused");
+    assert!(
+        error.contains("rules.wasm") && error.contains("required model policy is not bound"),
+        "{error}"
+    );
+    let mut sim = crate::sim::world::Simulation::new();
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&empty).expect("empty rules");
+    let error = sim
+        .install_ext_module(&rules, ModuleSource::Map, &required)
+        .unwrap_err();
+    assert!(
+        error.contains("required model policy is not bound"),
+        "{error}"
+    );
+}
+
 /// A bot evaluates the package its seat binds (RFC 0003): `infer_run`
 /// returns what the model computes and a request submitted in one frame is
 /// taken in the next. A save made while the request waits holds the package

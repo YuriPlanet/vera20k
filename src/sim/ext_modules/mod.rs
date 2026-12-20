@@ -2272,7 +2272,8 @@ impl SimExtRuntime for Simulation {
         source: ModuleSource,
         bytes: &[u8],
     ) -> Result<(), String> {
-        let module = SimModule::load(bytes, source.limits()).map_err(|e| e.to_string())?;
+        let mut module = SimModule::load(bytes, source.limits()).map_err(|e| e.to_string())?;
+        bind_no_models(&mut module)?;
         for slot in ext_slots(self.ext_modules()) {
             let (first, second) = match slot.source < source {
                 true => (&slot.module, &module),
@@ -2592,6 +2593,13 @@ fn bot_code_digest(source: ModuleSource, module: &SimModule) -> Option<[u8; 32]>
         .then(|| crate::util::sha256::sha256_bytes(module.bytes()))
 }
 
+/// Binds no package to any model a module declares: what a module the
+/// launch binds nothing to (a mod's or map's) gets. Refuses a required
+/// model (RFC 0003 section 3).
+pub(crate) fn bind_no_models(module: &mut SimModule) -> Result<(), String> {
+    module.bind_models(vec![None; module.models().len()])
+}
+
 /// [`Slot::model_digests`]: the SHA-256 of each bound package's bytes.
 fn model_digests(module: &SimModule) -> Vec<Option<[u8; 32]>> {
     module
@@ -2686,13 +2694,18 @@ pub fn restore_ext_modules(
         let limits = saved.source.limits().with_seats(saved.memory_seats);
         let mut module = SimModule::restore(&saved.bytes, limits, &saved.state)
             .map_err(|e| format!("{:?} module: {e}", saved.source))?;
-        if !saved.models.is_empty() {
+        // A module that declares models is bound, also by a save that
+        // lists none for it: a required model must then be refused.
+        if !saved.models.is_empty() || !module.models().is_empty() {
             let mut bound = Vec::with_capacity(saved.models.len());
             for digest in &saved.models {
                 bound.push(match digest {
                     Some(sha256) => Some(saved_package(&packages, &mut parsed, sha256)?),
                     None => None,
                 });
+            }
+            if saved.models.is_empty() {
+                bound.resize(module.models().len(), None);
             }
             module
                 .bind_models(bound)
