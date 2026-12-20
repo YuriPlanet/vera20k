@@ -292,6 +292,10 @@ pub struct BrainTuning {
     /// `OccupyROFMultiplier=`), behind its armor. Infantry at home also
     /// defends owned bunkers and visible civilian garrisons near the base.
     pub rate_garrisons: bool,
+    /// Fill Battle Bunkers, then claim safe civilian buildings and reinforce
+    /// occupied ones using the current positions of enemy combat units.
+    /// Enabled for the selectable VERA AI only.
+    pub claim_each_garrison: bool,
     /// Its base defenses leave out tank bunkers (`Bunker=`), which it never
     /// fills and which stand empty. Off in the stable profile; on for the
     /// selectable VERA AI (`vera_ai_adaptive.ini`).
@@ -577,6 +581,7 @@ impl Default for BrainTuning {
             air_lessons: false,
             hidden_army: false,
             rate_garrisons: true,
+            claim_each_garrison: false,
             skip_tank_bunkers: false,
             keep_capture_fate: false,
             air_front: true,
@@ -690,6 +695,8 @@ impl BrainTuning {
             air_lessons: section.read_bool("AirLessons", default.air_lessons),
             hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
             rate_garrisons: section.read_bool("RateGarrisons", default.rate_garrisons),
+            claim_each_garrison: section
+                .read_bool("ClaimEachGarrison", default.claim_each_garrison),
             skip_tank_bunkers: section.read_bool("SkipTankBunkers", default.skip_tank_bunkers),
             keep_capture_fate: section.read_bool("KeepCaptureFate", default.keep_capture_fate),
             air_front: section.read_bool("AirFront", default.air_front),
@@ -1177,6 +1184,20 @@ mod tests {
         assert_eq!(
             (clamped.home_guard_percent, clamped.air_guard_percent),
             (0, 0)
+        );
+    }
+
+    /// Claiming each nearby garrison is VERA AI's: the historical commanders
+    /// keep manning them as before, so their replays and saves stay as they
+    /// were.
+    #[test]
+    fn claim_each_garrison_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().claim_each_garrison);
+        assert!(!VeraAiRules::built_in().brain_tuning().claim_each_garrison);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .claim_each_garrison
         );
     }
 

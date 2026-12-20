@@ -1811,6 +1811,196 @@ fn ra2_farmhouse_claimed(ra2: bool) -> bool {
     false
 }
 
+/// Yuri's Revenge-style garrisons: civilian farmhouses (`TechLevel=-1`, they
+/// change hands with their occupants) and a Soviet Battle Bunker.
+const CLAIM_RULES: &str = "\
+[Countries]
+0=Americans
+1=Russians
+2=Neutral
+[Sides]
+GDI=Americans
+Nod=Russians
+Civilian=Neutral
+[Neutral]
+MultiplayPassive=true
+Side=Civilian
+[CombatDamage]
+OccupyDamageMultiplier=1.2
+OccupyROFMultiplier=1.2
+OccupyWeaponRange=5
+[BuildingTypes]
+0=NAPOWR
+1=GAPOWR
+2=CAFRMA
+3=NABNKR
+[InfantryTypes]
+0=E2
+[NAPOWR]
+Strength=750
+Cost=600
+Owner=Russians
+TechLevel=1
+Power=100
+[GAPOWR]
+Strength=750
+Cost=600
+Owner=Americans
+TechLevel=1
+Power=100
+[CAFRMA]
+Strength=400
+TechLevel=-1
+CanBeOccupied=yes
+CanOccupyFire=yes
+MaxNumberOccupants=10
+[NABNKR]
+Strength=600
+Cost=500
+Owner=Russians
+TechLevel=1
+CanBeOccupied=yes
+CanOccupyFire=yes
+MaxNumberOccupants=5
+[E2]
+Strength=125
+Cost=100
+Speed=4
+Sight=9
+Owner=Russians
+TechLevel=1
+Occupier=yes
+Primary=M1Carbine
+OccupyWeapon=UCM1Carbine
+[M1Carbine]
+Damage=10
+ROF=20
+Range=4
+Warhead=SA
+Projectile=BULLET
+[UCM1Carbine]
+Damage=20
+ROF=20
+Range=4
+Warhead=SA
+Projectile=BULLET
+[BULLET]
+AG=yes
+[Warheads]
+0=SA
+[SA]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+";
+
+/// The VERA AI seat (`ClaimEachGarrison=yes`) claims both farmhouses by its
+/// base with one Conscript each, adds one more to each, and mans the Battle
+/// Bunker it gets later with the share of its infantry that is left; the
+/// stable profile crams that share into the farmhouse it took first and
+/// leaves the bunker empty. Synthetic rules: no retail data needed.
+#[test]
+fn vera_ai_claims_each_farmhouse_and_fills_its_battle_bunker() {
+    use crate::rules::vera_ai::AiProfile;
+    let (farms, bunker) = garrisons_manned(AiProfile::Adaptive);
+    assert!(
+        farms.iter().all(|&inside| (1..=2).contains(&inside)),
+        "VERA AI: each farmhouse holds one or two, got {farms:?}"
+    );
+    assert!(bunker >= 2, "VERA AI: the bunker is manned, got {bunker}");
+    let (farms, bunker) = garrisons_manned(AiProfile::Vera);
+    assert!(
+        farms.iter().any(|&inside| inside > 2),
+        "stable profile: a farmhouse is crammed, got {farms:?}"
+    );
+    assert_eq!(bunker, 0, "stable profile: the bunker stays empty");
+}
+
+/// The occupants of each farmhouse and of the Battle Bunker after a VERA
+/// house of `profile` with 21 Conscripts at home has played 900 frames, the
+/// bunker standing from frame 600 (before its army sets out).
+fn garrisons_manned(profile: crate::rules::vera_ai::AiProfile) -> (Vec<usize>, usize) {
+    use crate::sim::house_state::{HouseDifficulty, HouseState};
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::{FrameEffects, TickLane};
+
+    let rules =
+        RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(CLAIM_RULES)).unwrap();
+    let rules = &rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 379, 56);
+    let ai = sim.intern("Russians");
+    let player = sim.intern("Americans");
+    let neutral = sim.intern("Neutral");
+    let mut civilians = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    crate::sim::commander_bridge::fixtures::resolve_multiplay_passive(
+        &mut civilians,
+        rules,
+        Some("Neutral"),
+    );
+    sim.register_house(civilians);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(player));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(56, 56);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let house = sim.houses_mut_for_test().get_mut(&ai).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(profile, rules, 0, 0);
+    crate::sim::commander_bridge::fixtures::set_base_center(house, (12, 16));
+    sim.spawn_object("NAPOWR", "Russians", 12, 16, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 48, 48, 0, rules)
+        .unwrap();
+    let farms = [
+        sim.spawn_object("CAFRMA", "Neutral", 17, 16, 0, rules)
+            .unwrap(),
+        sim.spawn_object("CAFRMA", "Neutral", 12, 21, 0, rules)
+            .unwrap(),
+    ];
+    for x in 5..12 {
+        for y in [10, 11, 12] {
+            sim.spawn_object("E2", "Russians", x, y, 0, rules).unwrap();
+        }
+    }
+    attach(&mut sim);
+    let mut bunker = None;
+    for frame in 0..900 {
+        if frame == 600 {
+            bunker = Some(
+                sim.spawn_object("NABNKR", "Russians", 7, 17, 0, rules)
+                    .unwrap(),
+            );
+        }
+        sim.advance_app_frame(
+            &[],
+            rules,
+            33,
+            TickLane::Ordinary,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+    }
+    let inside = |id: u64| {
+        sim.entities()
+            .get(id)
+            .unwrap()
+            .passenger_role()
+            .occupants()
+            .ids()
+            .iter()
+            .filter(|&&soldier| {
+                sim.entities()
+                    .get(soldier)
+                    .is_some_and(|soldier| soldier.owner() == ai)
+            })
+            .count()
+    };
+    (
+        farms.iter().map(|&farm| inside(farm)).collect(),
+        inside(bunker.unwrap()),
+    )
+}
+
 #[test]
 fn smart_macro_wants_ore_purifier_without_starving_opening_infantry() {
     use crate::rules::vera_ai::AiProfile;
