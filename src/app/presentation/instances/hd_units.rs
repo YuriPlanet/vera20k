@@ -20,7 +20,7 @@ use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, 
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::render::batch::SpriteInstance;
-use crate::render::hd_voxel::HdVoxels;
+use crate::render::hd_voxel::{HdVoxels, Parts};
 use crate::render::sprite_atlas::ShpSpriteEntry;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::rules::object_type::ObjectType;
@@ -153,6 +153,31 @@ pub(super) fn gun_pictures(
     }
 }
 
+/// The VXL images of a building's voxel gun that one picture stands for:
+/// its turret and then its barrel, or the only one it has. A `TurretAnim=`
+/// name without `TUR` (Patriot's `SAM`) loads as a barrel alone
+/// (`voxel_frame_catalog::building_voxel_pair_names`).
+fn building_gun_parts(turret: Option<SmolStr>, barrel: Option<SmolStr>) -> Option<Parts> {
+    match (turret, barrel) {
+        (Some(turret), barrel) => Some([turret, barrel.unwrap_or_default()]),
+        (None, Some(barrel)) => Some([barrel, SmolStr::default()]),
+        (None, None) => None,
+    }
+}
+
+/// The pictures of building `type_id`'s voxel gun, for [`HdVoxels::entry`].
+pub(super) fn building_gun_pictures(
+    hd: &HdVoxels,
+    rules: &crate::rules::ruleset::RuleSet,
+    type_id: &str,
+) -> Option<usize> {
+    let voxel = rules.loaded_voxel_model(type_id)?;
+    hd.model(building_gun_parts(
+        voxel.auxiliary().map(image_name),
+        voxel.barrel().map(image_name),
+    )?)
+}
+
 /// Pair a unit's body picture with its gun picture when all present VXL parts
 /// have HD pictures ready; returns `None` rather than mixing HD and voxels.
 pub(super) fn turret_pictures(
@@ -168,14 +193,29 @@ pub(super) fn turret_pictures(
     }
 }
 
-/// Draw `picture` at the draw point `center` with everything but its place
-/// and texels as the voxel image `voxel` it stands for.
+/// Draw `picture` at the draw point `center` in place of the voxel image
+/// `voxel` ([`picture_instance`]).
 pub(super) fn push_picture(
     picture: ShpSpriteEntry,
     voxel: SpriteInstance,
     center: [f32; 2],
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
+    let (target, instance) = picture_instance(picture, voxel, center);
+    pieces.push(ObjectPieceInstance {
+        target,
+        render_z: RenderZPolicy::ReadOnly,
+        instance,
+    });
+}
+
+/// `picture` at the draw point `center` with everything but its place and
+/// texels as the voxel image `voxel` it stands for.
+pub(super) fn picture_instance(
+    picture: ShpSpriteEntry,
+    voxel: SpriteInstance,
+    center: [f32; 2],
+) -> (ObjectTexture, SpriteInstance) {
     // Cached unclipped voxel bodies carry their native (top, height) rect in
     // `zshape_origin` without the view-clip bit; tag the SHP shader so it keeps
     // that rect instead of falling back to the HD picture's padded quad.
@@ -187,24 +227,39 @@ pub(super) fn push_picture(
     } else {
         voxel.z_gradient
     };
-    pieces.push(ObjectPieceInstance {
-        target: ObjectTexture::ShpPage(usize::from(picture.page)),
-        render_z: RenderZPolicy::ReadOnly,
-        instance: SpriteInstance {
-            position: [center[0] + picture.offset_x, center[1] + picture.offset_y],
-            size: picture.pixel_size,
-            uv_origin: picture.uv_origin,
-            uv_size: picture.uv_size,
-            source_palette: picture.source_palette,
-            z_gradient,
-            ..voxel
-        },
-    });
+    let instance = SpriteInstance {
+        position: [center[0] + picture.offset_x, center[1] + picture.offset_y],
+        size: picture.pixel_size,
+        uv_origin: picture.uv_origin,
+        uv_size: picture.uv_size,
+        source_palette: picture.source_palette,
+        z_gradient,
+        ..voxel
+    };
+    (ObjectTexture::ShpPage(usize::from(picture.page)), instance)
 }
 
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
     use super::*;
+
+    /// A building gun's picture is named by its turret and barrel, or by the
+    /// only one it loads, whichever slot that is.
+    #[test]
+    fn a_building_gun_picture_takes_whichever_parts_it_loads() {
+        let name = |name: &str| Some(SmolStr::from(name));
+        let parts = |a: &str, b: &str| Some([SmolStr::from(a), SmolStr::from(b)]);
+        assert_eq!(
+            building_gun_parts(name("GTGCANTUR"), name("GTGCANBARL")),
+            parts("GTGCANTUR", "GTGCANBARL")
+        );
+        assert_eq!(
+            building_gun_parts(name("SMINTUR"), None),
+            parts("SMINTUR", "")
+        );
+        assert_eq!(building_gun_parts(None, name("SAM")), parts("SAM", ""));
+        assert_eq!(building_gun_parts(None, None), None);
+    }
     use crate::render::native_z::{ZGradient, pack_voxel_z_gradient};
 
     /// A picture is placed from its own draw point and reads its own page in

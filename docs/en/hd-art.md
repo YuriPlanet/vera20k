@@ -176,6 +176,13 @@ draws its combined turret-and-barrel picture at the offset turret pivot
 light, cloaking and shadow are the voxel's, and nothing else changes: the type
 stays a voxel type in the simulation.
 
+The voxel gun on a building (`TurretAnimIsVoxel=`: a Sentry Gun, a Grand
+Cannon, a deployed Slave Miner) takes one picture too, placed at its
+`TurretAnimX=`/`TurretAnimY=` point. It is named by its turret's VXL followed
+by its barrel's when it has one (`GTGCANTUR.VXL`, then `GTGCANBARL.VXL`), or
+by the only VXL it loads (`SAM.VXL`). It moves with the turret's recoil; a
+barrel's own recoil does not show. The building under it draws as before.
+
 The frames stream onto HD pages of their own (512 MiB at most) the way
 `Picture=` frames do (`render::hd_voxel`, `render::picture_stream`). When the
 pack has a `voxels` folder, the log names each drawn model it has no picture

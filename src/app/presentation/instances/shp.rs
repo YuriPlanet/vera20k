@@ -1628,6 +1628,11 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                     rules_obj.turret_anim_x,
                     rules_obj.turret_anim_y,
                     rules_obj.turret_anim_z_adjust,
+                    |step, frame| {
+                        let hd = input.atlas?.hd_voxels()?;
+                        let gun = super::hd_units::building_gun_pictures(hd, rules?, type_str)?;
+                        hd.entry(gun, step, frame, hc)
+                    },
                     &mut building_pieces,
                 );
             }
@@ -2080,6 +2085,12 @@ pub(super) fn building_gun_frames(
 /// `TurretAnimIsVoxel` (+32 leptons) and `Gate` (-16 leptons), so the turret
 /// keeps the building's own sort depth. Folding the adjustment into the sort key
 /// instead would pull the turret over units standing in front of the building.
+///
+/// VERA-only: `picture` gives HD art's picture of the whole gun at a voxel
+/// facing step and HVA frame (`hd_units::building_gun_pictures`). It draws
+/// once in place of the parts, from the turret's draw point (a lone barrel's
+/// without one), over the rows they cover together. The voxel images are
+/// still looked up, so the image cache keeps its native history.
 fn emit_building_turret_vxl(
     poses: &mut crate::render::unit_pose_cache::VxlPoseFrameCache,
     unit_atlas: &crate::render::unit_atlas::UnitAtlas,
@@ -2103,6 +2114,7 @@ fn emit_building_turret_vxl(
     anim_x: i32,
     anim_y: i32,
     anim_z_adjust: i32,
+    picture: impl FnOnce(u8, u32) -> Option<crate::render::sprite_atlas::ShpSpriteEntry>,
     pieces: &mut Vec<PlannedBuildingPieceInstance>,
 ) {
     let frame_count = |layer| unit_atlas.frame_count(type_id, layer, 0);
@@ -2153,6 +2165,15 @@ fn emit_building_turret_vxl(
     } else {
         [[0.0; 2]; 2]
     };
+    let picture = picture(
+        crate::render::vxl_raster::voxel_facing_step_u16(turret_facing),
+        if has_turret {
+            turret_frame
+        } else {
+            barrel_frame
+        },
+    );
+    let parts_start = pieces.len();
     for (key, image, [ox, oy]) in super::units::native_turret_barrel_order(
         turret_facing,
         (&turret_key, turret_image, offsets[0]),
@@ -2210,6 +2231,37 @@ fn emit_building_turret_vxl(
                 zshape_origin,
                 ..Default::default()
             },
+        });
+    }
+    if let Some(picture) = picture
+        && let Some(first) = pieces.get(parts_start).cloned()
+    {
+        let rows = |piece: &PlannedBuildingPieceInstance| {
+            let [top, height] = piece.instance.zshape_origin;
+            [top, top + height]
+        };
+        let [top, bottom] = pieces[parts_start..]
+            .iter()
+            .map(rows)
+            .fold(rows(&first), |[top, bottom], [t, b]| {
+                [top.min(t), bottom.max(b)]
+            });
+        let (target, instance) = super::hd_units::picture_instance(
+            picture,
+            SpriteInstance {
+                zshape_origin: [top, bottom - top],
+                ..first.instance
+            },
+            [
+                building_sx + anim_x as f32 + offsets[0][0],
+                building_sy + anim_y as f32 + offsets[0][1],
+            ],
+        );
+        pieces.truncate(parts_start);
+        pieces.push(PlannedBuildingPieceInstance {
+            target,
+            instance,
+            ..first
         });
     }
 }
