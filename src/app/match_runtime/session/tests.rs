@@ -799,6 +799,57 @@ fn a_spectator_gap_respects_waiting_rows_player_closures_and_a_final_ai() {
 }
 
 #[test]
+fn leaving_a_former_extra_row_releases_a_player_seat_on_the_larger_map() {
+    use super::{NetworkReturnContext, NetworkRowKind, NetworkVacancy};
+    use crate::skirmish_launch::{LaunchStartPosition, LaunchTeam};
+    for context in [NetworkReturnContext::LanLobby, NetworkReturnContext::Wol] {
+        let mut room = two_player_room(context, Some(2));
+        room.set_network_people_limit(5).unwrap();
+        let mut watcher = room.network_setup().unwrap().humans[1].clone();
+        watcher.set_observer(true);
+        watcher.slot.start_position = LaunchStartPosition::Auto;
+        for row in [2, 3, 4] {
+            watcher.name = format!("Watcher{row}");
+            watcher.raw_slot_index = Some(row);
+            room.add_network_participant(watcher.clone()).unwrap();
+        }
+        room.remove_network_participant(2).unwrap();
+        assert_eq!(room.network_vacancy(2), Some(NetworkVacancy::Closed));
+        // The last spectator moves from row 4 to row 2 and keeps
+        // participant index 3. The new map makes row 2 a player seat.
+        let mut slot = watcher.slot.clone();
+        slot.team = LaunchTeam::Team(0);
+        slot.color_random = true;
+        if context == NetworkReturnContext::Wol {
+            room.accept_network_peer_choices(3, slot, false, None)
+                .unwrap();
+        } else {
+            room.accept_lan_peer_choices(3, slot, false).unwrap();
+        }
+        let launch = room.network_setup().unwrap();
+        assert_eq!(launch.humans[3].raw_slot_index, Some(2));
+        assert!(!launch.humans[3].is_observer());
+        room.select_network_map(launch.mode.clone(), "THREE.MAP".into(), 3)
+            .unwrap();
+        room.set_network_teams(None).unwrap();
+
+        let mut closed = room.clone();
+        closed
+            .choose_network_row_kind(2, NetworkRowKind::Closed)
+            .unwrap();
+        closed.remove_network_participant(3).unwrap();
+        assert_eq!(closed.network_vacancy(2), Some(NetworkVacancy::Closed));
+        room.remove_network_participant(3).unwrap();
+        assert_eq!(
+            room.network_setup().unwrap().humans[2].raw_slot_index,
+            Some(3)
+        );
+        assert_eq!(room.network_vacancy(2), Some(NetworkVacancy::Open));
+        assert_eq!(room.network_join_row(false), Some((2, false)));
+    }
+}
+
+#[test]
 fn moving_a_spectator_past_new_starts_skips_ai_and_pending_joins() {
     use super::{NetworkPhase, NetworkReturnContext, NetworkRowKind, NetworkVacancy};
     use crate::skirmish_launch::AiDifficulty;
