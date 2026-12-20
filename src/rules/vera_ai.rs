@@ -72,6 +72,12 @@ pub struct BrainTuning {
     pub rally_distance: i32,
     /// How close to the gathering point a unit counts as gathered.
     pub rally_radius: i32,
+    /// The army waits for its next attack at the edge of its base, towards
+    /// the way the enemy comes in: a few cells past its front building, at
+    /// most a few past `BaseRadius=` and a third of the way to the enemy,
+    /// not out past its base. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub home_rally: bool,
     /// How far from its own buildings an enemy counts as inside its base.
     pub base_radius: i32,
     /// An attack sets out once the army outweighs what defends the target,
@@ -515,6 +521,7 @@ impl Default for BrainTuning {
             think_frames: 30,
             rally_distance: 14,
             rally_radius: 9,
+            home_rally: false,
             base_radius: 13,
             attack_percent: 140,
             min_attack_value: 6000,
@@ -624,6 +631,7 @@ impl BrainTuning {
             think_frames: int("ThinkFrames", default.think_frames).max(1),
             rally_distance: int("RallyDistance", default.rally_distance),
             rally_radius: int("RallyRadius", default.rally_radius).max(1),
+            home_rally: section.read_bool("HomeRally", default.home_rally),
             base_radius: int("BaseRadius", default.base_radius),
             attack_percent: int("AttackPercent", default.attack_percent),
             min_attack_value: int("MinAttackValue", default.min_attack_value),
@@ -1081,6 +1089,22 @@ mod tests {
                 .brain_tuning()
                 .mcv_prerequisites
         );
+    }
+
+    /// The rally point at the base's edge is VERA AI's
+    /// (`vera_ai_adaptive.ini`): the built-in file leaves it off, so the
+    /// historical commanders keep their replays and saves.
+    #[test]
+    fn home_rally_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().home_rally);
+        assert!(!VeraAiRules::built_in().brain_tuning().home_rally);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .home_rally
+        );
+        let on = VeraAiRules::from_text("[VeraAIBrain]\nHomeRally=yes\n");
+        assert!(on.brain_tuning().home_rally);
     }
 
     /// Each key the built-in file sets reads as a list for the three
