@@ -104,7 +104,8 @@ const ENTER: u8 = 5;
 const DEPLOY: u8 = 6;
 const FIRE_CELL: u8 = 7;
 const DEPLOY_MCV: u8 = 8;
-const UNDEPLOY_BUILDING: u8 = 9;
+// 9 was a Construction Yard's pack-up, which the game takes only from a
+// human's house: VERA AI never orders it.
 const PLANT_C4: u8 = 10;
 pub(super) const SIEGE_IDLE: u8 = 11;
 pub(super) const GUARD_AREA: u8 = 12;
@@ -2258,19 +2259,7 @@ pub(crate) fn think_keeping(
 
     // MCV deployment, coastal Naval Yard relocation, and remote ore expansion.
     expand::manage_mcv(
-        sim,
-        view,
-        memory,
-        profiles,
-        rules,
-        tuning,
-        dangers,
-        state,
-        orders,
-        enemy_home,
-        land_open,
-        raided,
-        alarms.is_empty(),
+        sim, view, memory, profiles, rules, tuning, dangers, state, orders, enemy_home, land_open,
         log,
     );
 

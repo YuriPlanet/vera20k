@@ -8,20 +8,16 @@
 //! 1. **Coastal Naval Yard relocation**: when the enemy cannot be reached by
 //!    land (`!land_reach`), the house has no Naval Yard yet, and no standing
 //!    Construction Yard can place a Naval Yard within `AINavalYardAdjacency=`,
-//!    either build a second MCV or (when safely established with a War Factory
-//!    and Refinery, unraided, idle Building queue, and low cash) pack up the
-//!    Construction Yard and drive it to the nearest deployable coastal cell so
-//!    it can build a Naval Yard and amphibious transports.
+//!    build a second MCV and drive it to the nearest deployable coastal cell so
+//!    it can build a Naval Yard and amphibious transports. A computer house
+//!    cannot order its own Construction Yard to pack up.
 //! 2. **Remote ore expansion**: on land maps when home ore runs low and the
 //!    economy and army are healthy (`frame >= 15000`, `money >= 3500`,
 //!    `own_army >= 8000`, `yards < 2`, non-Slave-Miner faction), build a second
 //!    MCV, drive it to the safest rich remote ore field, and deploy a second
 //!    Construction Yard so new Refineries place right beside the fresh ore.
 
-use super::{
-    ArmyState, Orders, Reach, UNDEPLOY_BUILDING, army_way, reach_at, reach_of, reaches,
-    turns_before_end,
-};
+use super::{ArmyState, Orders, Reach, army_way, reach_at, reach_of, reaches, turns_before_end};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
@@ -50,25 +46,18 @@ const REMOTE_ORE_MIN_DIST: i32 = 26;
 const REMOTE_ORE_MIN_CELLS: u32 = 24;
 /// Minimum clearance from known enemy buildings/defenses for a safe expansion.
 const EXPAND_ENEMY_CLEARANCE: i32 = 22;
-/// Maximum drive distance when packing up a single Construction Yard to reach water.
-const UNDEPLOY_COAST_MAX_DIST: i32 = 35;
-
 /// Maximum drive distance when shifting a starting MCV (0 yards) toward water
 /// on frame 0 so it stays near its starting ore field.
 const START_MCV_COAST_MAX_DIST: i32 = 16;
 
-/// `ShorePackCheck=`: frames it waits after ordering a Construction Yard to
-/// pack up before it orders that yard again; a yard still standing then did
-/// not take the order.
-const SHORE_PACK_RETRY_FRAMES: u32 = 3_000;
-/// `ShorePackCheck=`: water reaches the enemy when it comes this near the
+/// `ShoreCheck=`: water reaches the enemy when it comes this near the
 /// enemy's base, as for the army's reach by water.
 const ENEMY_WATER_CELLS: i32 = 14;
-/// `ShorePackCheck=`: how near an end of a broken bridge a repair hut it
+/// `ShoreCheck=`: how near an end of a broken bridge a repair hut it
 /// has seen stands for the hut to be the bridge's.
 const BRIDGE_HUT_CELLS: i32 = 16;
 
-/// `ShorePackCheck=`: whether a way by land from `from` to the enemy base at
+/// `ShoreCheck=`: whether a way by land from `from` to the enemy base at
 /// `to` is open or can be opened, as far as it knows: by ground that only
 /// walls or crushable things block (they can be broken), or across broken
 /// bridges its engineers can mend. Engineers walk, so a bridge counts only
@@ -463,7 +452,7 @@ pub(crate) fn coastal_mcv_site(
 
     // Prefer water reachable toward the enemy if a water zone near the enemy
     // base or start place is known; fall back to any navigable water footprint
-    // (`ShorePackCheck=`: to water that comes near the enemy's base).
+    // (`ShoreCheck=`: to water that comes near the enemy's base).
     let enemy_cell = enemy_home.or_else(|| view.rival_start());
     let mut water_reaches_enemy: Vec<(u32, bool)> = Vec::new();
     let mut zone_reaches_enemy = |zone: u32| -> bool {
@@ -696,7 +685,7 @@ pub(crate) fn wants_expansion_mcv(
     slave_miner_economy: bool,
     money: i32,
     own_army_value: i64,
-    enemy_water_only: bool,
+    tuning: &BrainTuning,
 ) -> bool {
     let enemy_home = enemy_home_hint(sim, rules, view, memory);
     if has_mcv || yard_count == 0 || yard_count >= 2 || war_factories == 0 {
@@ -708,11 +697,16 @@ pub(crate) fn wants_expansion_mcv(
     let reach = reach_at(sim, MovementZone::Normal, view.base_center);
 
     // 1. Coastal MCV: enemy is across water, no Naval Yard yet, standing yard
-    //    cannot reach water, and a reachable coastal deploy site exists.
+    //    cannot reach water, and a reachable coastal deploy site exists
+    //    (`ShoreCheck=`: and no way by land to the enemy can be opened; with
+    //    `RepairableReach=` its land reach already counts walls and bridges).
     if !land_reach
         && naval_yards == 0
         && !yard_can_build_naval(sim, rules, view.owner)
         && (money >= 2_000 || view.frame >= 3_000)
+        && (!tuning.shore_check
+            || tuning.repairable_reach
+            || enemy_home.is_some_and(|home| !land_way_can_open(sim, view, view.base_center, home)))
         && coastal_mcv_site(
             sim,
             view,
@@ -723,7 +717,7 @@ pub(crate) fn wants_expansion_mcv(
             view.base_center,
             45,
             enemy_home,
-            enemy_water_only,
+            tuning.shore_check,
         )
         .is_some()
     {
@@ -771,9 +765,8 @@ pub(crate) fn wants_expansion_mcv(
     false
 }
 
-/// Steers owned MCVs to coastal or remote-ore deploy sites, deploys them via
-/// `Command::DeployMcv`, and (on inland water-map starts without a Naval Yard)
-/// can pack up an established single Construction Yard to relocate near water.
+/// Steers owned MCVs to coastal or remote-ore deploy sites and deploys them
+/// via `Command::DeployMcv`.
 #[allow(
     clippy::too_many_arguments,
     reason = "mirrors army::think inputs explicitly without adding ArmyState fields"
@@ -790,8 +783,6 @@ pub(super) fn manage_mcv(
     orders: &mut Orders<'_>,
     enemy_home: Option<(u16, u16)>,
     land_reach: bool,
-    raided: bool,
-    alarms_empty: bool,
     log: &mut Vec<String>,
 ) {
     if !tuning.expand_bases {
@@ -825,96 +816,6 @@ pub(super) fn manage_mcv(
     let needs_coastal_yard =
         !land_reach && naval_yards == 0 && !yard_can_build_naval(sim, rules, view.owner);
 
-    // Pack up a single inland Construction Yard to relocate to the shore on
-    // water/island maps when a War Factory and Refinery already stand, the base
-    // is quiet, the Building factory is idle, and cash is too tight for a 2nd MCV.
-    // `ShorePackCheck=`: not again while an order to pack this yard up is
-    // fresh (a yard still standing did not take it).
-    let pack_fresh = |yard: &Own| {
-        tuning.shore_pack_check
-            && state.orders.get(&yard.id).is_some_and(|last| {
-                last.kind == UNDEPLOY_BUILDING
-                    && view.frame.saturating_sub(last.frame) < SHORE_PACK_RETRY_FRAMES
-            })
-    };
-    if needs_coastal_yard
-        && mcvs.is_empty()
-        && yards.len() == 1
-        && !raided
-        && alarms_empty
-        && !pack_fresh(yards[0])
-    {
-        let yard = yards[0];
-        let has_war_factory = view.own.iter().any(|object| {
-            object.kind.building()
-                && profiles.get(object.type_id).is_some_and(|p| {
-                    p.factory == Some(crate::rules::object_type::FactoryType::UnitType)
-                        && !p.naval_factory
-                })
-        });
-        let has_refinery = view.own.iter().any(|object| {
-            object.kind.building()
-                && profiles
-                    .get(object.type_id)
-                    .is_some_and(|p| p.refinery)
-        });
-        let has_harvester = view.own.iter().any(|object| object.kind == Kind::Harvester);
-        let building_busy = sim
-            .production()
-            .factories()
-            .iter_insertion_ordered()
-            .into_iter()
-            .any(|factory| {
-                factory.owner() == view.owner
-                    && matches!(
-                        factory.category(),
-                        crate::sim::production::ProductionCategory::Building
-                            | crate::sim::production::ProductionCategory::Defense
-                    )
-                    && factory.object().is_some()
-            });
-        let money = crate::sim::credit_income::available_money(sim.houses(), view.owner);
-        let yard_ty = sim.interner().object_type(yard.type_id, rules);
-        let can_undeploy = yard_ty.is_some_and(|ty| ty.undeploys_into.is_some());
-        if has_war_factory
-            && has_refinery
-            && has_harvester
-            && !building_busy
-            && money < 3_500
-            && can_undeploy
-            && let Some(yard_ty) = yard_ty
-        {
-            let reach = reach_at(sim, MovementZone::Normal, yard.cell);
-            // `ShorePackCheck=`: only while no way by land can be opened. When
-            // `RepairableReach=` is already on, `land_open` already accounts
-            // for breakable walls and repairable low/high bridges accurately.
-            let cut_off = !tuning.shore_pack_check
-                || tuning.repairable_reach
-                || enemy_home.is_some_and(|home| !land_way_can_open(sim, view, yard.cell, home));
-            if cut_off
-                && let Some(site) = coastal_mcv_site(
-                    sim,
-                    view,
-                    rules,
-                    reach,
-                    None,
-                    yard_ty,
-                    yard.cell,
-                    UNDEPLOY_COAST_MAX_DIST,
-                    enemy_home,
-                    tuning.shore_pack_check,
-                )
-            {
-                log.push(format!(
-                    "conyard {} packs up to relocate near water at {:?}",
-                    yard.id, site
-                ));
-                orders.undeploy_building(state, yard);
-                return;
-            }
-        }
-    }
-
     let has_buildings = view.own.iter().any(|object| object.kind.building());
 
     // Steer and deploy each owned MCV.
@@ -946,7 +847,7 @@ pub(super) fn manage_mcv(
                     mcv.cell,
                     coast_radius,
                     enemy_home,
-                    tuning.shore_pack_check,
+                    tuning.shore_check,
                 ) {
                     (Some(site), "coastal naval yard")
                 } else if yards.is_empty() {

@@ -3062,140 +3062,6 @@ fn mcv_prerequisite_is_the_first_missing_entry() {
 }
 
 #[test]
-fn expand_bases_packs_up_single_inland_conyard_unless_raided_or_disabled() {
-    use crate::rules::vera_ai::AiProfile;
-    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
-    use crate::sim::command::Command;
-    use crate::sim::house_state::HouseDifficulty;
-
-    let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[General]\nShipyard=NAYARD\nBaseUnit=SMCV\nAINavalYardAdjacency=10\n\
-         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
-         [Countries]\n0=Americans\n1=Russians\n\
-         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [Water]\nFloat=100%\n\
-         [BuildingTypes]\n0=NACNST\n1=NAYARD\n2=NAREFN\n3=NAWEAP\n\
-         [VehicleTypes]\n0=SMCV\n1=HARV\n2=HTNK\n\
-         [Warheads]\n0=AP\n\
-         [NACNST]\nStrength=1000\nCost=2500\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
-         [NAYARD]\nStrength=1500\nCost=1000\nOwner=Americans,Russians\nPrerequisite=NACNST\nNaval=yes\nWaterBound=yes\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
-         [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
-         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
-         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nDeploysInto=NACNST\nTechLevel=1\n\
-         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
-         [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
-         [Cannon]\nDamage=90\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
-         [SHELL]\nAG=yes\n\
-         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
-    .unwrap();
-    let mut sim = rival_arena_with_size(&rules, 2, 64);
-    flood(
-        &mut sim,
-        &rules,
-        64,
-        (0..64).flat_map(|y| (40..64).map(move |x| (x, y))),
-    );
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    let owner = sim.interner().get("Russians").unwrap();
-    {
-        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
-        house.set_country_for_test(Some(owner));
-        house.set_difficulty_for_test(HouseDifficulty::Hard);
-        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
-        house.set_base_center_for_test(Some((18, 20)));
-        house.economy_mut().add_credits(500);
-    }
-    let yard = sim
-        .spawn_object("NACNST", "Russians", 18, 20, 0, &rules)
-        .unwrap();
-    sim.spawn_object("NAREFN", "Russians", 14, 24, 0, &rules)
-        .unwrap();
-    sim.spawn_object("NAWEAP", "Russians", 22, 24, 0, &rules)
-        .unwrap();
-    sim.spawn_object("HARV", "Russians", 14, 28, 0, &rules)
-        .unwrap();
-
-    let profiles = model::Profiles::new(sim.interner(), &rules);
-    let enabled = BrainTuning {
-        expand_bases: true,
-        ..BrainTuning::default()
-    };
-    let mut state = CommanderState::default();
-    state.army.land_reach = Some(false);
-    let groups = think(
-        &sim,
-        &rules,
-        &profiles,
-        &enabled,
-        owner,
-        &mut state,
-        Dice::new(1),
-        true,
-    );
-    let undeployed = groups.iter().flatten().any(|env| {
-        matches!(
-            env.payload,
-            Command::UndeployBuilding { entity_id } if entity_id == yard
-        )
-    });
-    assert!(
-        undeployed,
-        "established inland base with idle building queue should pack up ConYard to reach water: {:?}",
-        groups
-    );
-
-    // With ExpandBases=no, it never packs up the ConYard.
-    let disabled = BrainTuning {
-        expand_bases: false,
-        ..BrainTuning::default()
-    };
-    let mut off_state = CommanderState::default();
-    off_state.army.land_reach = Some(false);
-    let off_groups = think(
-        &sim,
-        &rules,
-        &profiles,
-        &disabled,
-        owner,
-        &mut off_state,
-        Dice::new(1),
-        true,
-    );
-    assert!(
-        !off_groups
-            .iter()
-            .flatten()
-            .any(|env| matches!(env.payload, Command::UndeployBuilding { .. })),
-        "ExpandBases=no must not pack up ConYard"
-    );
-
-    // When an enemy raids the base, ConYard stays deployed.
-    sim.spawn_object("HTNK", "Americans", 20, 22, 0, &rules)
-        .unwrap();
-    let mut raid_state = CommanderState::default();
-    raid_state.army.land_reach = Some(false);
-    let raid_groups = think(
-        &sim,
-        &rules,
-        &profiles,
-        &enabled,
-        owner,
-        &mut raid_state,
-        Dice::new(1),
-        true,
-    );
-    assert!(
-        !raid_groups
-            .iter()
-            .flatten()
-            .any(|env| matches!(env.payload, Command::UndeployBuilding { .. })),
-        "ConYard must not pack up while the base is under attack"
-    );
-}
-
-#[test]
 fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
     use crate::rules::terrain_rules::LandType;
     use crate::rules::vera_ai::AiProfile;
@@ -3275,7 +3141,7 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
             false,
             4_500,
             9_000,
-            false,
+            &BrainTuning::default(),
         ),
         "rich remote ore field with low home ore and healthy army/credits should request an expansion MCV"
     );
