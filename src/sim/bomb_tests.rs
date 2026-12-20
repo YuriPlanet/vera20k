@@ -1018,8 +1018,11 @@ fn a_second_campaign_house_keeps_the_primary_planters_sight_on_load() {
         ScenarioGameMode::Skirmish,
     ] {
         restored.session.set_game_mode(mode);
-        assert!(restored.bomb_seen_by(tank, player));
-        assert!(!restored.bomb_seen_by(tank, second));
+        for viewer in [Some(player), Some(second), None] {
+            restored.session.set_current_house_for_test(viewer);
+            assert!(restored.bomb_seen_by(tank, player));
+            assert!(!restored.bomb_seen_by(tank, second));
+        }
     }
 }
 
