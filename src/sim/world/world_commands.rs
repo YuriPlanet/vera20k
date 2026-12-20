@@ -666,7 +666,7 @@ impl Simulation {
                 )
                 .result(),
             Command::PlanningRecord { record } => {
-                CommandRefusal::Other.unless(apply_planning_record(
+                let edit = apply_planning_record(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
                     &self.substrate.miners,
@@ -683,7 +683,12 @@ impl Simulation {
                     command_owner,
                     record,
                     rules,
-                ))
+                )
+                .ok_or(CommandRefusal::Other)?;
+                if !house_order {
+                    self.apply_planning_selection(edit, record.house_id(), rules, frame_effects);
+                }
+                Ok(())
             }
             Command::SynchronizedRecord { record } => {
                 if let Some((owner, command, preferred_building)) = superweapon_command_from_record(

@@ -343,6 +343,30 @@ fn fixture() -> (Simulation, RuleSet, InternedId) {
     (sim, rules, owner)
 }
 
+fn assert_planning_refused(sim: &mut Simulation, record: &CommandRecord) {
+    assert!(
+        apply_planning_record(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.substrate.miners,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.lifecycle_outputs,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.planning,
+            None,
+            "Americans".into(),
+            record,
+            crate::rules::ruleset::RuleSet::empty_for_test()
+        )
+        .is_none()
+    );
+}
+
 fn apply(sim: &mut Simulation, rules: &RuleSet, record: CommandRecord) {
     let envelope = decode_native_command_record(
         &sim.substrate.entities,
@@ -1453,24 +1477,7 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
         None,
     )
     .unwrap();
-    assert!(!apply_planning_record(
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &sim.substrate.miners,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &mut sim.lifecycle_outputs,
-        &mut sim.sound_events,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.planning,
-        None,
-        "Americans".into(),
-        &record,
-        crate::rules::ruleset::RuleSet::empty_for_test()
-    ));
+    assert_planning_refused(&mut sim, &record);
     assert_eq!(sim.planning.paths[&1].nodes.len(), 16);
     assert_eq!(
         sim.lifecycle_outputs.as_slice(),
@@ -1508,24 +1515,7 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
         None,
     )
     .unwrap();
-    assert!(!apply_planning_record(
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &sim.substrate.miners,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &mut sim.lifecycle_outputs,
-        &mut sim.sound_events,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.planning,
-        None,
-        "Americans".into(),
-        &record,
-        crate::rules::ruleset::RuleSet::empty_for_test()
-    ));
+    assert_planning_refused(&mut sim, &record);
     assert_eq!(
         sim.lifecycle_outputs.as_slice(),
         [PlanningAppendRefused {
@@ -1533,6 +1523,165 @@ fn planning_append_rejects_exact_sixteen_and_any_loop() {
             message: PostLoop,
         }]
     );
+}
+
+#[test]
+fn close_and_join_each_change_the_local_tail_once_per_update() {
+    use crate::sim::world::LifecycleOutput::FollowReleased;
+    for selected in [&[][..], &[1], &[2], &[1, 2]] {
+        let (mut sim, rules, owner) = fixture();
+        for actor in [2, 1] {
+            append(&mut sim, &rules, owner, actor, (12, 15));
+            sim.entities_mut_for_test()
+                .set_selected_for_test(actor, selected.contains(&actor));
+        }
+        append(&mut sim, &rules, owner, 2, (16, 15));
+        append(&mut sim, &rules, owner, 2, (20, 15));
+        sim.entities_mut_for_test().set_selected_for_test(3, true);
+        let connect = |sim: &mut Simulation, actor| {
+            let record = sim
+                .encode_plan_connect_record(owner, actor, (12, 15))
+                .unwrap();
+            apply(sim, &rules, record);
+        };
+        sim.lifecycle_outputs.clear_for_test();
+        connect(&mut sim, 1);
+        let released: Vec<_> = [2, 1]
+            .into_iter()
+            .filter(|id| selected.contains(id))
+            .map(|stable_id| FollowReleased { stable_id })
+            .collect();
+        assert_eq!(sim.lifecycle_outputs.as_slice(), released);
+        assert_eq!(sim.entities().selected_ids().collect::<Vec<_>>(), [3]);
+
+        // The second member's close still edits its path. A new selection
+        // after the first close must survive that member's record.
+        sim.entities_mut_for_test().set_selected_for_test(2, true);
+        sim.lifecycle_outputs.clear_for_test();
+        connect(&mut sim, 2);
+        assert_eq!(sim.planning.paths[&2].loop_start, Some(0));
+        assert!(sim.entities().is_selected(2));
+        assert!(sim.lifecycle_outputs.as_slice().is_empty());
+
+        // Joining the closed route has its own feedback in the same update.
+        connect(&mut sim, 3);
+        assert_eq!(
+            sim.lifecycle_outputs.as_slice(),
+            [
+                FollowReleased { stable_id: 2 },
+                FollowReleased { stable_id: 3 }
+            ]
+        );
+        assert!(sim.entities().selected_ids().next().is_none());
+        super::prune_invalid_planning_nodes(
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            &mut sim.planning,
+        );
+        sim.entities_mut_for_test().set_selected_for_test(1, true);
+        connect(&mut sim, 1);
+        assert!(!sim.entities().is_selected(1));
+    }
+}
+
+#[test]
+fn a_second_join_edits_the_path_but_waits_an_update_to_select_again() {
+    let (mut sim, rules, owner) = fixture();
+    append(&mut sim, &rules, owner, 1, (12, 15));
+    let join = |sim: &mut Simulation, actor| {
+        let record = sim
+            .encode_plan_connect_record(owner, actor, (12, 15))
+            .unwrap();
+        apply(sim, &rules, record);
+    };
+    join(&mut sim, 2);
+    assert!(sim.entities().is_selected(1));
+    sim.entities_mut_for_test().set_selected_for_test(1, false);
+    join(&mut sim, 3);
+    assert_eq!(sim.planning.paths[&3].nodes, sim.planning.paths[&1].nodes);
+    assert!(!sim.entities().is_selected(1));
+
+    sim.planning_detach_actor(3);
+    super::prune_invalid_planning_nodes(
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.planning,
+    );
+    join(&mut sim, 3);
+    assert!(sim.entities().is_selected(1));
+}
+
+#[test]
+fn only_the_issuing_shared_controller_changes_selection_on_connect() {
+    let (mut sim, rules, primary) = plan_world_at(119, true);
+    for cell in [(12, 15), (16, 15), (20, 15)] {
+        append_shared(&mut sim, &rules, primary, 0, 1, cell);
+    }
+    for actor in [1, 2] {
+        sim.substrate
+            .entities
+            .get_mut(actor)
+            .unwrap()
+            .seldom
+            .discovery
+            .set_discovered_by_current_house_for_test(true);
+    }
+    sim.entities_mut_for_test().set_selected_for_test(2, true);
+    let mut teammate = sim.clone();
+    teammate
+        .session
+        .install_shared_house_sources(vec![0, 0], Some(1));
+    let mut watcher = sim.clone();
+    watcher.session.install_watcher();
+    let mut observer = sim.clone();
+    observer
+        .session
+        .install_observer_houses_for_test(vec![primary]);
+
+    let join = super::planning_connect_record_to_node(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &sim.planning,
+        primary,
+        2,
+        0,
+    )
+    .unwrap();
+    for world in [&mut sim, &mut teammate, &mut watcher, &mut observer] {
+        execute_shared_plan(world, &rules, 0, join.clone());
+        assert_eq!(world.planning.paths[&2].nodes, [0, 1, 2]);
+    }
+    assert!(sim.entities().is_selected(1));
+    for peer in [&teammate, &watcher, &observer] {
+        assert!(!peer.entities().is_selected(1));
+        assert!(peer.entities().is_selected(2));
+        assert_eq!(peer.state_hash(), sim.state_hash());
+    }
+
+    // The other sender controls these units too. Their close clears only
+    // their own selection, while every peer applies the same patrol.
+    let close = super::planning_connect_record_to_node(
+        &teammate.substrate.entities,
+        &teammate.session,
+        &teammate.houses,
+        &teammate.planning,
+        primary,
+        1,
+        0,
+    )
+    .unwrap();
+    for world in [&mut sim, &mut teammate, &mut watcher, &mut observer] {
+        execute_shared_plan(world, &rules, 1, close.clone());
+        assert_eq!(world.planning.paths[&1].loop_start, Some(0));
+    }
+    assert!(!teammate.entities().is_selected(2));
+    for peer in [&sim, &watcher, &observer] {
+        assert!(peer.entities().is_selected(2));
+        assert_eq!(peer.state_hash(), teammate.state_hash());
+    }
 }
 
 #[test]
@@ -1720,24 +1869,7 @@ fn cell_attack_and_area_guard_tails_are_terminal_for_append() {
         )
         .unwrap();
         sim.lifecycle_outputs.clear_for_test();
-        assert!(!apply_planning_record(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.substrate.miners,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &mut sim.lifecycle_outputs,
-            &mut sim.sound_events,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.planning,
-            None,
-            "Americans".into(),
-            &record,
-            crate::rules::ruleset::RuleSet::empty_for_test()
-        ));
+        assert_planning_refused(&mut sim, &record);
         assert_eq!(sim.planning.paths[&1].nodes.len(), 1);
         // 638CE0 answers 2: PostContinualCommand (0x0063831B).
         assert_eq!(
