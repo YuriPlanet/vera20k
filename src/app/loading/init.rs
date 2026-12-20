@@ -2093,7 +2093,7 @@ impl MapLoadInitial {
             &map_data,
             &house_roster,
             &rules,
-            &resolved_terrain,
+            Some(&resolved_terrain),
             &match_launch_descriptor,
             &scenario_prefix_projection,
         );
@@ -2724,6 +2724,7 @@ pub(crate) fn load_map_from_initial(
     loop {
         if let Some(result) = job.step(FreshMapLoadServices {
             world_only_preview: false,
+            purpose: crate::sim::runtime::ScenarioPurpose::Play,
             gpu,
             batch,
             asset_manager,
@@ -3430,7 +3431,11 @@ fn load_map_first_step(
                     }
                 },
             )?;
-                                            resolved_terrain = Some(terrain);
+                                            // A still scene never restores a snapshot. Keep its
+                                            // only persistent terrain grid on the simulation.
+                                            resolved_terrain = (services.purpose
+                                                == crate::sim::runtime::ScenarioPurpose::Play)
+                                                .then(|| terrain.clone());
                                         }
                                         FreshMapMaterialization::AcceptedGenerated => {
                                             let resolved_terrain = resolved_terrain.as_mut().expect(
@@ -3467,9 +3472,7 @@ fn load_map_first_step(
                                         .overlay_grid()
                                         .expect("populated scenario has live overlays")
                                         .occupied_entries();
-                                    let resolved_terrain = resolved_terrain.expect(
-                                "authored or generated materialization produced final terrain",
-                            );
+                                    let terrain_template = resolved_terrain;
 
                                     Ok(FreshMapLoadStep::Continue(FreshMapLoadContinuation::new(
                                         "terrain-presentation",
@@ -3482,7 +3485,9 @@ fn load_map_first_step(
                                     );
                                             let grid: TerrainGrid =
                                                 terrain::build_terrain_grid_from_resolved(
-                                                    &resolved_terrain,
+                                                    terrain_template.as_ref()
+                                                        .or_else(|| staged_simulation.resolved_terrain())
+                                                        .expect("materialized terrain"),
                                                     bridge_middle_tiles,
                                                 );
                                             services.progress.milestone(50)?;
@@ -3562,7 +3567,7 @@ fn load_map_first_step(
             &map_data,
             &house_roster,
             &rules,
-            &resolved_terrain,
+            terrain_template.as_ref(),
             launch,
             projection,
         );
@@ -3810,7 +3815,8 @@ fn load_map_first_step(
                                                                         if let Some(sim) =
                                                                             &mut simulation
                                                                         {
-                                                                            let output = crate::sim::runtime::finalize_constructed_scenario(
+                                                                            let output = crate::sim::runtime::finalize_constructed_scenario_for(
+            services.purpose,
             sim,
             &map_data,
             rules_for_post_map,
@@ -3825,7 +3831,9 @@ fn load_map_first_step(
                 "replay campaign native-ID prefix differs from the reconstructed House roster"
             );
         }
-                                                                            if !output.navigation_published {
+                                                                            if services.purpose == crate::sim::runtime::ScenarioPurpose::Play
+                                                                                && !output.navigation_published
+                                                                            {
             log::error!("Initial navigation rebuild failed: resolved terrain is unavailable");
         }
                                                                             let connected_crates = connect_startup_crate_overlays(&mut overlays_connected, sim);
@@ -3839,6 +3847,10 @@ fn load_map_first_step(
                                                                         } else {
                                                                             (None, None)
                                                                         };
+
+                                                                    let resolved_terrain = terrain_template.as_ref()
+                                                                        .or_else(|| simulation.as_ref()?.resolved_terrain())
+                                                                        .expect("materialized terrain");
 
                                                                     // Campaigns open on the shared post-map owner's HomeCell (684C30,
                                                                     // through `RadarClass::SetTacticalPosition @ 0x00653F70`, a plain
@@ -3879,7 +3891,7 @@ fn load_map_first_step(
         services.asset_manager,
         simulation.as_ref().expect("freshly constructed simulation"),
         &rules,
-        &resolved_terrain,
+        resolved_terrain,
         &lighting_config,
         2,
         tile_atlas,
@@ -3933,7 +3945,7 @@ fn load_map_first_step(
             basic: map_data.basic,
             ranking: map_data.ranking,
             terrain_grid: Some(grid),
-            resolved_terrain: Some(resolved_terrain),
+            resolved_terrain: terrain_template,
             simulation,
             overlays: overlays_connected,
             terrain_objects: map_data.terrain_objects,

@@ -664,7 +664,17 @@ impl SimHost {
     /// drivers ([`Self::new`]) plugged in: every match the client starts or
     /// loads passes here. A loaded save has them already:
     /// `StagedPlayerSave::load` takes them for its restore.
-    pub fn install(&mut self, mut runtime: Option<SimRuntime>) {
+    pub fn install(&mut self, runtime: Option<SimRuntime>) {
+        self.install_for(runtime, crate::sim::runtime::ScenarioPurpose::Play);
+    }
+
+    /// A frozen scene is always drawn from the home world. It cannot
+    /// lend a tick, so it needs no spare copy of the world.
+    pub fn install_for(
+        &mut self,
+        mut runtime: Option<SimRuntime>,
+        purpose: crate::sim::runtime::ScenarioPurpose,
+    ) {
         drop(self.take_runtime());
         if let Some(incoming) = &mut runtime {
             incoming.simulation.attach_drivers(self.drivers);
@@ -676,7 +686,8 @@ impl SimHost {
         // The first copy of the world is a whole one, tens of milliseconds
         // at 20,000 objects. Taken while the scenario loads, the first lent
         // tick only brings it up to date.
-        if self.thread_enabled()
+        if purpose == crate::sim::runtime::ScenarioPurpose::Play
+            && self.thread_enabled()
             && let Some(runtime) = self.runtime.as_mut()
         {
             let viewer = runtime.simulation.session().current_house();

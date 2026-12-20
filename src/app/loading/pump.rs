@@ -1947,6 +1947,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                 );
                 let result = load.step(init::FreshMapLoadServices {
                     world_only_preview: state.platform.capture.world_only_preview(),
+                    purpose: state.platform.capture.scenario_purpose(),
                     gpu: &state.renderer.gpu,
                     batch: &state.renderer.batch_renderer,
                     asset_manager,
@@ -2123,6 +2124,7 @@ fn pump_map_construction(
         let _canonical = shared_cell_dummy.attach_canonical();
         constructing.load.step(init::FreshMapLoadServices {
             world_only_preview: platform.capture.world_only_preview(),
+            purpose: platform.capture.scenario_purpose(),
             gpu: &renderer.gpu,
             batch: &renderer.batch_renderer,
             asset_manager,

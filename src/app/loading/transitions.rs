@@ -553,7 +553,9 @@ pub(crate) fn build_shroud_buffer(
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) -> Option<crate::render::shroud_buffer::ShroudBuffer> {
     process_assets.manager().and_then(|assets| {
-        let grid = match_state.sim_runtime.runtime()?.simulation.path_grid()?;
+        // The shroud also shades the outer edge of a fully revealed map.
+        // Read its actual cell dimensions even when no path grid exists.
+        let grid = match_state.sim_runtime.runtime()?.simulation.resolved_terrain()?;
         let shp =
             crate::assets::shp_file::ShpFile::from_bytes(assets.get_ref("shroud.shp")?).ok()?;
         let (frame_pixels, cw, ch) = crate::render::shroud_buffer::extract_shp_brightness(&shp);
@@ -745,26 +747,27 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             .session
             .retake_mode_from_world(outgoing.simulation.session().game_mode());
     }
+    let runtime = incoming.map(|(mut simulation, rules)| {
+        simulation.install_fresh_process_main(state.random.main());
+        simulation.publish_scenario_started();
+        simulation.batch_path_searches();
+        simulation.batch_target_scans();
+        simulation.present_effect_anims();
+        simulation.separate_turn_streams(true);
+        simulation.sleep_idle_objects_in_match();
+        crate::sim::runtime::SimRuntime {
+            simulation,
+            resources: crate::sim::runtime::SimResources {
+                terrain_template: result.scenario.resolved_terrain,
+                rules,
+            }
+            .into(),
+        }
+    });
     state
         .match_state
         .sim_runtime
-        .install(incoming.map(|(mut simulation, rules)| {
-            simulation.install_fresh_process_main(state.random.main());
-            simulation.publish_scenario_started();
-            simulation.batch_path_searches();
-            simulation.batch_target_scans();
-            simulation.present_effect_anims();
-            simulation.separate_turn_streams(true);
-            simulation.sleep_idle_objects_in_match();
-            crate::sim::runtime::SimRuntime {
-                simulation,
-                resources: crate::sim::runtime::SimResources {
-                    terrain_template: result.scenario.resolved_terrain,
-                    rules,
-                }
-                .into(),
-            }
-        }));
+        .install_for(runtime, state.platform.capture.scenario_purpose());
     if let Some(runtime) = state.match_state.sim_runtime.runtime() {
         state
             .match_state

@@ -157,10 +157,13 @@ impl MapPictureSession {
             && !sections
                 .iter()
                 .any(|name| crate::app::ui_modules::is_map_layout_section(name));
-        if static_art {
+        let purpose = if static_art {
             batch.use_static_preview_atlases();
-        }
-        platform.capture.start_map_picture(world_only);
+            crate::sim::runtime::ScenarioPurpose::MapPicture
+        } else {
+            crate::sim::runtime::ScenarioPurpose::Play
+        };
+        platform.capture.start_map_picture(world_only, purpose);
         log::info!("Map preview: static art={static_art}, world only={world_only}");
         Ok(LoadingRequest::unverified_legacy_skirmish(session, seed))
     }

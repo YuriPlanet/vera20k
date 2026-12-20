@@ -1252,7 +1252,7 @@ fn build_pixel_fx_sparkle_instances(
     };
     let sim = &runtime.simulation;
     let (Some(resolved_terrain), Some(overlays), Some(map_size)) = (
-        runtime.resources.terrain_template.as_ref(),
+        runtime.presentation_terrain(),
         sim.overlay_grid(),
         sim.map_size_diamond(),
     ) else {
