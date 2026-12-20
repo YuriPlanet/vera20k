@@ -1130,6 +1130,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x951D_508B],
         adds: &[Fields("StoredPlanningState", &["extra_house_charges"])],
     },
+    // Older pending selections retain their snapshot and payload order.
+    Writer {
+        layout: 0xE6BC_4DF9,
+        after: &[0x89D3_E5C3],
+        adds: &[Variant("Command", "SelectGesture")],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
