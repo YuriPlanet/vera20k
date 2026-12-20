@@ -668,7 +668,6 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/cloak_disguise.rs", 2),
                 ("sim/combat/aircraft_release.rs", 1),
                 ("sim/combat/world_fire.rs", 1),
-                ("sim/combat/world_receiver/entity_phases.rs", 1),
                 // Campaign Money crates pay PlayerPtr (0x004824B0): mode 0 only.
                 ("sim/crates/pickup.rs", 1),
                 ("sim/flashing.rs", 1),
@@ -807,7 +806,11 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/combat/receiver_death.rs", 1),
                 ("sim/combat/techno_death.rs", 2),
                 ("sim/combat/world_receiver.rs", 1),
-                ("sim/combat/world_receiver/entity_phases.rs", 1),
+                // The yellow VoiceFeedback line (sound, on the unhashed Main
+                // RNG), and the selection a dying selected unit (0x00737C98)
+                // hands its escapees: this client's own; the Selected event
+                // that follows is raised offline only (`object_select`).
+                ("sim/combat/world_receiver/entity_phases.rs", 2),
                 // Campaign Money crates (0x004824A7): mode 0 only, where it
                 // reads the House's own control flags.
                 ("sim/crates/pickup.rs", 2),

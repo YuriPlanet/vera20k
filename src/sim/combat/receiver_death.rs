@@ -482,7 +482,7 @@ pub(crate) fn handle_death(
 
 /// Concrete receiver work after shared Techno death effects return.
 /// Evidence: Infantry517FA0, Unit737C90 and Building442230 base-call order.
-/// `selected_by_player` is the dying unit's local-player selection on
+/// `selected_by_player` is the dying unit's human-player selection on
 /// receiver entry ([`ReceiverRun::selected_units`]), which the kill's Destroy
 /// callback has since cleared.
 fn finish_concrete_death(
