@@ -450,8 +450,10 @@ In a LAN game, turns between command frames run at the next one.
   or naval combat units within 10 cells. It favors approaches to its base,
   then refineries and tech buildings, then bridges. Finally it reinforces
   the civilian buildings it holds. It fills those with enemies in the
-  garrison's search radius and limits the others to two
-  occupants each. A mod controlling the house’s Abilities chooses its garrisons.
+  garrison's search radius. For quiet buildings it stops assigning soldiers
+  once two are inside or on their way. Soldiers already sent can still arrive
+  after the danger passes. A mod controlling the house’s Abilities chooses
+  its garrisons.
   VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
   leaves tank bunkers out of its base defenses: it does not drive its
   vehicles into them, so they would stand empty (`SkipTankBunkers=`).
