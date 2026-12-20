@@ -292,10 +292,6 @@ pub struct BrainTuning {
     /// `OccupyROFMultiplier=`), behind its armor. Infantry at home also
     /// defends owned bunkers and visible civilian garrisons near the base.
     pub rate_garrisons: bool,
-    /// Its base defenses leave out tank bunkers (`Bunker=`), which it never
-    /// fills and which stand empty. Off in the stable profile; on for the
-    /// selectable VERA AI (`vera_ai_adaptive.ini`).
-    pub skip_tank_bunkers: bool,
     /// Its infantry at home mans the garrisons near its base in order of
     /// use: its own Battle Bunkers first, filled; then one infantryman into
     /// each empty civilian building no enemy was seen near lately, those on
@@ -306,6 +302,10 @@ pub struct BrainTuning {
     /// civilian buildings. Off in the stable profile; on for the selectable
     /// VERA AI (`vera_ai_adaptive.ini`).
     pub claim_each_garrison: bool,
+    /// Its base defenses leave out tank bunkers (`Bunker=`), which it never
+    /// fills and which stand empty. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub skip_tank_bunkers: bool,
     /// Its factories weigh the enemy's fliers as a front of their own, by
     /// their share of the worth of the enemy units it knows, so that
     /// anti-air answers the fliers it has seen.
@@ -583,8 +583,8 @@ impl Default for BrainTuning {
             air_lessons: false,
             hidden_army: false,
             rate_garrisons: true,
-            skip_tank_bunkers: false,
             claim_each_garrison: false,
+            skip_tank_bunkers: false,
             air_front: true,
             balance_fronts: true,
             hold_drones: true,
@@ -696,9 +696,9 @@ impl BrainTuning {
             air_lessons: section.read_bool("AirLessons", default.air_lessons),
             hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
             rate_garrisons: section.read_bool("RateGarrisons", default.rate_garrisons),
-            skip_tank_bunkers: section.read_bool("SkipTankBunkers", default.skip_tank_bunkers),
             claim_each_garrison: section
                 .read_bool("ClaimEachGarrison", default.claim_each_garrison),
+            skip_tank_bunkers: section.read_bool("SkipTankBunkers", default.skip_tank_bunkers),
             air_front: section.read_bool("AirFront", default.air_front),
             balance_fronts: section.read_bool("BalanceFronts", default.balance_fronts),
             hold_drones: section.read_bool("HoldDrones", default.hold_drones),
