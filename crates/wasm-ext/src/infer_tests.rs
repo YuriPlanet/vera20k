@@ -411,9 +411,11 @@ fn a_submitted_request_is_taken_once_in_the_next_frame() {
     assert_eq!(call(&mut m, 11, &[TAKE, 1, OUT, 768]).unwrap().0, GONE);
     assert_eq!(call(&mut m, 11, &[TAKE, 9, OUT, 768]).unwrap().0, GONE);
     assert_eq!(call(&mut m, 11, &[TAKE, 0, OUT, 768]).unwrap().0, GONE);
-    // A request not taken in the next frame is discarded.
-    m.discard_inference_before(11);
+    // A request not taken in the next frame is gone, also before the
+    // discard at the end of the frame drops it.
     assert_eq!(call(&mut m, 12, &[TAKE, 2, OUT, 768]).unwrap().0, GONE);
+    assert_eq!(m.inference().pending.len(), 1);
+    m.discard_inference_before(11);
     assert!(m.inference().pending.is_empty());
 }
 
@@ -587,7 +589,10 @@ fn bytes_are_limited_per_frame_and_while_waiting() {
         call(&mut m, 6, &[SUBMIT, 0, 1, INPUT, 1024, 8]).unwrap().0,
         REFUSED
     );
-    assert_eq!(call(&mut m, 6, &[TAKE, 1, OUT, 32_768]).unwrap().0, OK);
+    // Only the request of frame 5 can be taken in frame 6; the others
+    // would have been discarded.
+    assert_eq!(call(&mut m, 6, &[TAKE, 1, OUT, 32_768]).unwrap().0, GONE);
+    assert_eq!(call(&mut m, 6, &[TAKE, 4, OUT, 32_768]).unwrap().0, OK);
     assert_eq!(
         call(&mut m, 6, &[SUBMIT, 0, 1, INPUT, 1024, 8]).unwrap().0,
         OK
@@ -653,10 +658,60 @@ fn the_queue_survives_a_restore() {
     assert_eq!(restored.inference(), &saved);
     assert_eq!(call(&mut restored, 8, &[TAKE, 1, OUT, 16]).unwrap().0, OK);
     assert_eq!(read_bytes(&restored, OUT, 16), expected(&p, &input));
-    // A request that does not fit its model is refused.
-    let mut bad = saved;
-    bad.pending[0].input.pop();
-    let mut other = SimModule::restore(m.bytes(), Limits::BOT, &state).unwrap();
-    other.bind_models(vec![Some(p)]).unwrap();
-    assert!(other.restore_inference(bad).is_err());
+    // A save is checked as the imports check a request.
+    let request = |ticket: u32, rows: u32, frame: i32| crate::InferRequest {
+        ticket,
+        model: 0,
+        rows,
+        frame,
+        input: vec![1; rows as usize * 4],
+    };
+    let with = |next_ticket: u32, pending: Vec<crate::InferRequest>| InferState {
+        next_ticket,
+        pending,
+    };
+    let mut short = request(1, 1, 7);
+    short.input.pop();
+    let mut other_model = request(1, 1, 7);
+    other_model.model = 1;
+    for (bad, why) in [
+        (with(1, vec![short]), "holds 3 bytes for 1 rows"),
+        (with(0, vec![]), "next ticket is 0"),
+        (with(2, vec![request(0, 1, 7)]), "ticket 0 is 0 or repeated"),
+        (
+            with(3, vec![request(1, 1, 7), request(1, 1, 7)]),
+            "ticket 1 is 0 or repeated",
+        ),
+        (with(2, vec![request(1, 0, 7)]), "for 0 rows"),
+        (with(2, vec![request(1, 65, 7)]), "for 65 rows"),
+        (with(2, vec![other_model]), "names model 1"),
+        (
+            with(3, vec![request(1, 1, 7), request(2, 1, 8)]),
+            "ticket 2 is of frame 8",
+        ),
+        (
+            with(
+                200,
+                (1..=129).map(|ticket| request(ticket, 64, 7)).collect(),
+            ),
+            "the requests of one frame need",
+        ),
+    ] {
+        let mut other = SimModule::restore(m.bytes(), Limits::BOT, &state).unwrap();
+        other.bind_models(vec![Some(p.clone())]).unwrap();
+        let error = other.restore_inference(bad).unwrap_err();
+        assert!(error.contains(why), "{error}");
+    }
+    // An index outside its table, which evaluating would refuse.
+    let e = embedding();
+    let m = module(std::slice::from_ref(&e), false, true, &[3, 0]);
+    let state = m.state();
+    let mut restored = SimModule::restore(m.bytes(), Limits::BOT, &state).unwrap();
+    restored.bind_models(vec![Some(e)]).unwrap();
+    let mut outside = request(1, 1, 7);
+    outside.input = vec![4, 0];
+    let error = restored
+        .restore_inference(with(2, vec![outside]))
+        .unwrap_err();
+    assert!(error.contains("outside its model's tables"), "{error}");
 }

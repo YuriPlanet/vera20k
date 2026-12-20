@@ -372,27 +372,63 @@ impl<R: Runtime> SimModuleOn<R> {
     }
 
     /// Puts back a state taken with [`SimModuleOn::inference`], after
-    /// [`SimModuleOn::bind_models`]. Refuses a request for a model that is
-    /// not bound or whose rows do not fit it.
+    /// [`SimModuleOn::bind_models`]. A save may come from anywhere, so this
+    /// checks what the imports ensured when they queued the requests: a
+    /// nonzero next ticket; nonzero, distinct tickets; each request for a
+    /// bound model, of 1 to [`crate::MAX_INFER_ROWS`] whole rows whose
+    /// `Embedding` indices lie in their tables; all from one frame, within
+    /// that frame's work and byte limits and the waiting-bytes limit.
     pub fn restore_inference(&mut self, state: InferState) -> Result<(), String> {
-        for request in &state.pending {
+        use crate::{INFER_FRAME_BYTES, INFER_FRAME_WORK, INFER_PENDING_BYTES, MAX_INFER_ROWS};
+        if state.next_ticket == 0 {
+            return Err("the next ticket is 0".into());
+        }
+        let (mut work, mut bytes) = (0u64, 0u64);
+        for (index, request) in state.pending.iter().enumerate() {
+            let ticket = request.ticket;
+            if ticket == 0 || state.pending[..index].iter().any(|r| r.ticket == ticket) {
+                return Err(format!("ticket {ticket} is 0 or repeated"));
+            }
+            if request.frame != state.pending[0].frame {
+                return Err(format!(
+                    "ticket {ticket} is of frame {}, ticket {} of {}",
+                    request.frame, state.pending[0].ticket, state.pending[0].frame
+                ));
+            }
             let package = self
                 .infer
                 .models
                 .get(request.model as usize)
                 .and_then(Option::as_ref)
-                .ok_or_else(|| {
-                    format!("ticket {} names model {}", request.ticket, request.model)
-                })?;
-            let row = package.model.input_row_bytes() as u64;
-            if request.rows == 0 || request.input.len() as u64 != u64::from(request.rows) * row {
+                .ok_or_else(|| format!("ticket {ticket} names model {}", request.model))?;
+            let model = &package.model;
+            let rows = u64::from(request.rows);
+            let row = model.input_row_bytes() as u64;
+            if !(1..=MAX_INFER_ROWS).contains(&request.rows)
+                || request.input.len() as u64 != rows * row
+            {
                 return Err(format!(
-                    "ticket {} holds {} bytes for {} rows",
-                    request.ticket,
+                    "ticket {ticket} holds {} bytes for {} rows",
                     request.input.len(),
                     request.rows
                 ));
             }
+            if model.check_input(&request.input).is_err() {
+                return Err(format!(
+                    "ticket {ticket} has an index outside its model's tables"
+                ));
+            }
+            work += rows * model.static_work();
+            bytes += request.input.len() as u64 + rows * model.output_row_bytes() as u64;
+        }
+        if work > INFER_FRAME_WORK
+            || bytes > INFER_FRAME_BYTES
+            || state.pending_bytes() > INFER_PENDING_BYTES
+        {
+            return Err(format!(
+                "the requests of one frame need {work} work, {bytes} bytes and {} waiting bytes",
+                state.pending_bytes()
+            ));
         }
         self.infer.state = state;
         Ok(())

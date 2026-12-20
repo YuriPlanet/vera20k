@@ -246,9 +246,10 @@ fn accept(
 /// Evaluates checked rows.
 fn evaluate(package: &Package, input: &[u8], out_len: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(out_len);
-    // The input was checked when it was accepted, and a package does not
-    // change during a match.
-    let _ = package.model.run(input, &mut out);
+    // The input was checked when it was accepted or restored, and a
+    // package does not change during a match.
+    let result = package.model.run(input, &mut out);
+    debug_assert!(result.is_ok(), "a checked request is refused: {result:?}");
     out
 }
 
@@ -332,6 +333,10 @@ pub(crate) fn infer_take(g: &mut dyn Guest, ticket: i32, out: i32, cap: i32) -> 
     let request = &infer.state.pending[index];
     if request.frame >= frame {
         return Ok(Status::Refused as i32);
+    }
+    // Only in the next frame, also if a request outlived its discard.
+    if i64::from(request.frame) + 1 < i64::from(frame) {
+        return Ok(Status::Gone as i32);
     }
     let Some(package) = infer.models.get(request.model as usize).cloned().flatten() else {
         return Ok(Status::Gone as i32);

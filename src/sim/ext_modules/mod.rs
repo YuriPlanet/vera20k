@@ -2689,6 +2689,14 @@ pub fn restore_ext_modules(
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
 ) -> Result<(), String> {
     let packages = ext_modules.take_pending_model_packages();
+    // A save holds at most what a launch may bind (RFC 0003 section 2).
+    let total: usize = packages.iter().map(|p| p.bytes.len()).sum();
+    if packages.len() > rules::MAX_MATCH_MODELS || total > rules::MAX_MATCH_MODEL_BYTES {
+        return Err(format!(
+            "the save holds {} model packages of {total} bytes",
+            packages.len()
+        ));
+    }
     let mut parsed: Vec<([u8; 32], Arc<Package>)> = Vec::new();
     for saved in ext_modules.take_pending_slots() {
         let limits = saved.source.limits().with_seats(saved.memory_seats);
@@ -2711,8 +2719,15 @@ pub fn restore_ext_modules(
                 .bind_models(bound)
                 .map_err(|e| format!("{:?} module: {e}", saved.source))?;
         }
+        let inference = saved.inference.unwrap_or_default();
+        if saved.disabled.is_some() && !inference.pending.is_empty() {
+            return Err(format!(
+                "{:?} module: stopped with inference requests waiting",
+                saved.source
+            ));
+        }
         module
-            .restore_inference(saved.inference.unwrap_or_default())
+            .restore_inference(inference)
             .map_err(|e| format!("{:?} module: {e}", saved.source))?;
         ext_slots_mut(ext_modules).push(Slot {
             source: saved.source,
