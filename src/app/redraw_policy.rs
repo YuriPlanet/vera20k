@@ -284,7 +284,7 @@ pub(crate) fn draw_limits<R>(
             &match_state.sim_runtime,
         ),
         picture_interval,
-        match_state.messages.revealing(),
+        !platform.capture.running() && match_state.messages.revealing(),
     )
 }
 
@@ -310,8 +310,7 @@ fn page_limits(
         // A revealing message repaints on every draw. Keep those draws on the
         // match's game frame: typing must not double the battlefield's full
         // draw rate beyond what its ticks already present (issue #6658). The
-        // reveal is wall-clock based, so the message still types at the same
-        // speed with two units per game frame.
+        // reveal is wall-clock based, so it still types at the same speed.
         ScreenPage::Battlefield if message_reveal => game_frame_ms.map_or(picture_interval, |ms| {
             picture_interval.max(Duration::from_millis(ms as u64))
         }),
