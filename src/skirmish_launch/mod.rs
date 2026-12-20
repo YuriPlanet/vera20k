@@ -1134,6 +1134,33 @@ pub struct BotSeat {
 /// The longest bot file name a launch admits, in bytes.
 pub const MAX_BOT_FILE_NAME: usize = 64;
 
+/// VERA: a model package a bot seat's module evaluates (RFC 0003 section
+/// 3): the module's declared logical `name` bound to a file of the Bots
+/// folder and its SHA-256. Every machine reads the file and refuses the
+/// match when it is missing or differs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelBinding {
+    /// The bot seat's `raw_slot_index`.
+    pub raw_slot_index: u8,
+    /// A `vera.models` name of the seat's module: ASCII, compared
+    /// case-insensitively.
+    pub name: String,
+    /// A bare file name ending in `.scim` ([`valid_model_file_name`]).
+    pub file: String,
+    /// 64 lowercase hex digits.
+    pub sha256: String,
+}
+
+/// A model file name a launch admits: as [`valid_bot_file_name`], ending in
+/// `.scim` instead of `.wasm`.
+pub fn valid_model_file_name(name: &str) -> bool {
+    let stem_len = name.len().saturating_sub(".scim".len());
+    name.get(stem_len..)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(".scim"))
+        && valid_bot_file_name(&format!("{}.wasm", &name[..stem_len]))
+}
+
 /// A bot file name a launch admits: a bare name of at most
 /// [`MAX_BOT_FILE_NAME`] bytes ending in `.wasm` (any case), of ASCII letters,
 /// digits, `-`, `_`, `.` and spaces, starting with a letter or digit. It names
@@ -1191,6 +1218,10 @@ pub struct SkirmishLaunchSession {
     /// empty, so a launch without bots serializes, and so hashes, as before;
     /// with them every network peer's launch carries each seat's digest.
     bot_seats: Vec<BotSeat>,
+    /// VERA: the model packages of the bot seats (RFC 0003 section 3),
+    /// written only through [`Self::set_model_bindings`], in seat and name
+    /// order. Left out while empty, as `bot_seats` is.
+    model_bindings: Vec<ModelBinding>,
 }
 
 #[derive(Debug, Clone)]
@@ -1225,6 +1256,8 @@ struct LaunchSessionView<'a> {
     previous_vera_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_bots")]
     bot_seats: &'a [BotSeat],
+    #[serde(skip_serializing_if = "no_models")]
+    model_bindings: &'a [ModelBinding],
 }
 
 fn no_seats(slots: &&[u8]) -> bool {
@@ -1233,6 +1266,10 @@ fn no_seats(slots: &&[u8]) -> bool {
 
 fn no_bots(seats: &&[BotSeat]) -> bool {
     seats.is_empty()
+}
+
+fn no_models(bindings: &&[ModelBinding]) -> bool {
+    bindings.is_empty()
 }
 
 /// The name the launch gives the house of opponent `index` (in
@@ -1285,6 +1322,8 @@ struct SkirmishLaunchSessionInput {
     previous_vera_slots: Vec<u8>,
     #[serde(default)]
     bot_seats: Vec<BotSeat>,
+    #[serde(default)]
+    model_bindings: Vec<ModelBinding>,
 }
 
 impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
@@ -1351,6 +1390,7 @@ impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
         session.legacy_commander_slots = input.legacy_commander_slots;
         session.previous_vera_slots = input.previous_vera_slots;
         session.set_bot_seats(input.bot_seats)?;
+        session.set_model_bindings(input.model_bindings)?;
         Ok(session)
     }
 }
@@ -1518,6 +1558,7 @@ impl SkirmishLaunchSession {
             legacy_commander_slots: Vec::new(),
             previous_vera_slots: Vec::new(),
             bot_seats: Vec::new(),
+            model_bindings: Vec::new(),
         }
     }
 
@@ -1571,6 +1612,12 @@ impl SkirmishLaunchSession {
                 ));
             }
         }
+        // A seat that loses its bot loses its models.
+        self.model_bindings.retain(|b| {
+            seats
+                .iter()
+                .any(|seat| seat.raw_slot_index == b.raw_slot_index)
+        });
         self.bot_seats = seats;
         Ok(())
     }
@@ -1595,6 +1642,7 @@ impl SkirmishLaunchSession {
             legacy_commander_slots,
             previous_vera_slots,
             bot_seats,
+            model_bindings,
         } = source;
         self.mod_ai_slots = mod_ai_slots.clone();
         self.original_ai_slots = original_ai_slots.clone();
@@ -1603,7 +1651,58 @@ impl SkirmishLaunchSession {
         if !bot_seats.is_empty() {
             self.set_bot_seats(bot_seats.clone())?;
         }
+        if !model_bindings.is_empty() {
+            self.set_model_bindings(model_bindings.clone())?;
+        }
         Ok(())
+    }
+
+    /// Binds model packages to the bot seats' modules (RFC 0003 section 3),
+    /// checked: each on a bot seat of this launch, with a non-empty ASCII
+    /// name of at most 64 bytes that no other binding of the seat has, a
+    /// valid file name and digest. Kept in seat and name order. Whether the
+    /// module declares the names is checked when it loads.
+    pub fn set_model_bindings(&mut self, mut bindings: Vec<ModelBinding>) -> Result<(), String> {
+        bindings.sort_by_key(|b| (b.raw_slot_index, b.name.to_ascii_lowercase()));
+        for (index, binding) in bindings.iter().enumerate() {
+            let number = u16::from(binding.raw_slot_index) + 1;
+            if !self
+                .bot_seats
+                .iter()
+                .any(|seat| seat.raw_slot_index == binding.raw_slot_index)
+            {
+                return Err(format!("model binding of seat {number}, which has no bot"));
+            }
+            let name = &binding.name;
+            if name.is_empty() || name.len() > 64 || !name.is_ascii() {
+                return Err(format!("bot seat {number}: {name:?} is not a model name"));
+            }
+            if index > 0 && {
+                let before = &bindings[index - 1];
+                before.raw_slot_index == binding.raw_slot_index
+                    && before.name.eq_ignore_ascii_case(name)
+            } {
+                return Err(format!("bot seat {number} binds model {name} twice"));
+            }
+            if !valid_model_file_name(&binding.file) {
+                return Err(format!(
+                    "bot seat {number}: {:?} is not a model file name (a .scim file name, no folder)",
+                    binding.file
+                ));
+            }
+            if !crate::util::transfer_digest::valid_source_sha256(&binding.sha256) {
+                return Err(format!(
+                    "bot seat {number}, model {name}: the digest is not 64 lowercase hex digits"
+                ));
+            }
+        }
+        self.model_bindings = bindings;
+        Ok(())
+    }
+
+    /// The model bindings, as [`Self::set_model_bindings`] admitted them.
+    pub fn model_bindings(&self) -> &[ModelBinding] {
+        &self.model_bindings
     }
 
     /// The bot seats, as [`Self::set_bot_seats`] admitted them.
@@ -1663,6 +1762,7 @@ impl SkirmishLaunchSession {
             legacy_commander_slots: &self.legacy_commander_slots,
             previous_vera_slots: &self.previous_vera_slots,
             bot_seats: &self.bot_seats,
+            model_bindings: &self.model_bindings,
         }
     }
 

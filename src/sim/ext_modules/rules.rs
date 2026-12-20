@@ -30,7 +30,10 @@
 //! - The mod's `Api=` and `MapUI=` are read and kept; nothing checks `Api=`
 //!   against a module's import version yet, and `MapUI` waits for phase 2.
 
+use std::sync::Arc;
+
 use vera20k_wasm_ext::client::{CLIENT_FRAME_BUDGET, CLIENT_MAP_FRAME_BUDGET, Source};
+use vera20k_wasm_ext::int_infer::Package;
 use vera20k_wasm_ext::{
     ActionParams, Export, FindPage, Invalid, NAME_MODULE_EVENT, NAME_STRING, NAME_VARIABLE, Query,
     SimHost, SimModule, Status, property_name,
@@ -202,6 +205,11 @@ pub(super) struct PreparedModule {
     pub(super) memory_seats: usize,
 }
 
+/// Distinct model packages one match may bind, and their bytes in all
+/// (RFC 0003 section 2).
+pub const MAX_MATCH_MODELS: usize = 8;
+pub const MAX_MATCH_MODEL_BYTES: usize = 64 << 20;
+
 /// A scenario's modules before the simulation exists: the rules hook.
 #[derive(Default)]
 pub struct PreparedExtModules {
@@ -305,15 +313,53 @@ impl PreparedExtModules {
     }
 
     /// Reads the bots of `launch`'s seats (`bot_files::read_verified`) into
-    /// these modules ([`Self::add_bot`]), in seat order: only seats whose
-    /// computer the launch still seats, the ones its houses will be given to.
+    /// these modules ([`Self::add_bot_with_models`]), in seat order: only
+    /// seats whose computer the launch still seats, the ones its houses will
+    /// be given to. Each seat's model packages are read
+    /// (`bot_files::read_verified_model`) and checked once per digest
+    /// (RFC 0003 section 2): at most [`MAX_MATCH_MODELS`] distinct packages
+    /// of [`MAX_MATCH_MODEL_BYTES`] in all.
     pub fn add_launch_bots(
         &mut self,
         launch: &crate::skirmish_launch::SkirmishLaunchSession,
     ) -> Result<(), String> {
+        let mut packages: Vec<(String, Arc<Package>)> = Vec::new();
+        let mut total = 0usize;
         for (seat, _) in launch.bot_houses() {
             let bytes = crate::bot_files::read_verified(seat)?;
-            self.add_bot(seat.raw_slot_index, &seat.file, &bytes)?;
+            let mut models = Vec::new();
+            for binding in launch
+                .model_bindings()
+                .iter()
+                .filter(|b| b.raw_slot_index == seat.raw_slot_index)
+            {
+                let known = packages.iter().find(|(sha, _)| *sha == binding.sha256);
+                let package = match known {
+                    Some((_, package)) => Arc::clone(package),
+                    None => {
+                        let file = crate::bot_files::read_verified_model(binding)?;
+                        total += file.len();
+                        if packages.len() == MAX_MATCH_MODELS || total > MAX_MATCH_MODEL_BYTES {
+                            return Err(format!(
+                                "the match binds more than {MAX_MATCH_MODELS} model packages \
+                                 or {MAX_MATCH_MODEL_BYTES} bytes of them"
+                            ));
+                        }
+                        let package = Package::parse(&file).map(Arc::new).map_err(|e| {
+                            format!(
+                                "bot seat {}, model {}: {} is refused: {e}",
+                                u16::from(seat.raw_slot_index) + 1,
+                                binding.name,
+                                binding.file
+                            )
+                        })?;
+                        packages.push((binding.sha256.clone(), Arc::clone(&package)));
+                        package
+                    }
+                };
+                models.push((binding.name.clone(), package));
+            }
+            self.add_bot_with_models(seat.raw_slot_index, &seat.file, &bytes, models)?;
         }
         Ok(())
     }
@@ -324,12 +370,26 @@ impl PreparedExtModules {
     /// exports `on_rules` or has `vera.vars` entries cannot be seated. An
     /// error is what the player is told; the match must not start.
     pub fn add_bot(&mut self, seat: u8, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.add_bot_with_models(seat, name, bytes, Vec::new())
+    }
+
+    /// [`Self::add_bot`] with the packages bound to the module's declared
+    /// models, by name (RFC 0003 section 3). A name the module does not
+    /// declare, a required model left unbound or a package whose interface
+    /// differs from the declaration refuses the seat.
+    pub fn add_bot_with_models(
+        &mut self,
+        seat: u8,
+        name: &str,
+        bytes: &[u8],
+        models: Vec<(String, Arc<Package>)>,
+    ) -> Result<(), String> {
         let source = ModuleSource::Bot(seat);
         let label = super::module_label(source, Some(name));
         if self.modules.iter().any(|m| m.source == source) {
             return Err(format!("{label}: the seat already has a bot"));
         }
-        let module =
+        let mut module =
             SimModule::load(bytes, source.limits()).map_err(|e| format!("{label}: {e}"))?;
         if module.has_export(Export::Rules) {
             return Err(format!(
@@ -341,6 +401,27 @@ impl PreparedExtModules {
                 "{label} declares variables (vera.vars); a bot declares none"
             ));
         }
+        if let Some((unknown, _)) = models.iter().find(|(model, _)| {
+            !module
+                .models()
+                .iter()
+                .any(|decl| decl.name.eq_ignore_ascii_case(model))
+        }) {
+            return Err(format!("{label} declares no model {unknown}"));
+        }
+        let bound = module
+            .models()
+            .iter()
+            .map(|decl| {
+                models
+                    .iter()
+                    .find(|(model, _)| decl.name.eq_ignore_ascii_case(model))
+                    .map(|(_, package)| Arc::clone(package))
+            })
+            .collect();
+        module
+            .bind_models(bound)
+            .map_err(|e| format!("{label}: {e}"))?;
         self.modules.push(PreparedModule {
             source,
             name: Some(name.to_owned()),

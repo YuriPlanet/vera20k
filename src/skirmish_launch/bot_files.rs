@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::skirmish_launch::{BotSeat, valid_bot_file_name};
+use crate::skirmish_launch::{BotSeat, ModelBinding, valid_bot_file_name, valid_model_file_name};
 use crate::util::file_system as fs;
 use crate::util::sha256::sha256_hex;
 
@@ -88,6 +88,31 @@ pub fn read_verified(seat: &BotSeat) -> Result<Vec<u8>, String> {
             "bot seat {number}: this game's {} differs from the match's (SHA-256 {}); \
              copy the match's file into the Bots folder",
             seat.file, seat.sha256
+        ));
+    }
+    Ok(bytes)
+}
+
+/// The most bytes a model package may hold (RFC 0003 section 2).
+pub const MAX_MODEL_BYTES: usize = 32 << 20;
+
+/// The bytes of a model package `binding` names, from the Bots folder,
+/// checked against the launch's digest, as [`read_verified`] reads a bot.
+pub fn read_verified_model(binding: &ModelBinding) -> Result<Vec<u8>, String> {
+    let number = u16::from(binding.raw_slot_index) + 1;
+    let what = format!("bot seat {number}, model {}", binding.name);
+    let file = &binding.file;
+    if !valid_model_file_name(file) {
+        return Err(format!("{what}: {file:?} is not a model file name"));
+    }
+    let dir = bots_dir().ok_or_else(|| format!("{what}: this game has no Bots folder"))?;
+    let bytes = read_bounded_to(&dir.join(file), MAX_MODEL_BYTES)
+        .map_err(|error| format!("{what}: {file} in {}: {error}", dir.display()))?;
+    if sha256_hex(&bytes) != binding.sha256 {
+        return Err(format!(
+            "{what}: this game's {file} differs from the match's (SHA-256 {}); \
+             copy the match's file into the Bots folder",
+            binding.sha256
         ));
     }
     Ok(bytes)
@@ -272,6 +297,10 @@ fn read_named(file: &str) -> Result<Vec<u8>, String> {
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    read_bounded_to(path, MAX_BOT_BYTES)
+}
+
+fn read_bounded_to(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let meta = fs::symlink_metadata(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => "not found".to_owned(),
         _ => error.to_string(),
@@ -282,31 +311,31 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     if !meta.is_file() {
         return Err("not a file".to_owned());
     }
-    if meta.len() > MAX_BOT_BYTES as u64 {
-        return Err(format!("larger than {MAX_BOT_BYTES} bytes"));
+    if meta.len() > limit as u64 {
+        return Err(format!("larger than {limit} bytes"));
     }
-    read_regular_bounded(path)
+    read_regular_bounded(path, limit)
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn read_regular_bounded(path: &Path) -> Result<Vec<u8>, String> {
+fn read_regular_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let file = fs::regular_file(path).map_err(|error| error.to_string())?;
     let mut bytes = Vec::new();
-    file.take(MAX_BOT_BYTES as u64 + 1)
+    file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
-    if bytes.len() > MAX_BOT_BYTES {
-        return Err(format!("larger than {MAX_BOT_BYTES} bytes"));
+    if bytes.len() > limit {
+        return Err(format!("larger than {limit} bytes"));
     }
     Ok(bytes)
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-fn read_regular_bounded(path: &Path) -> Result<Vec<u8>, String> {
+fn read_regular_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
-    if bytes.len() > MAX_BOT_BYTES {
-        return Err(format!("larger than {MAX_BOT_BYTES} bytes"));
+    if bytes.len() > limit {
+        return Err(format!("larger than {limit} bytes"));
     }
     Ok(bytes)
 }
