@@ -603,13 +603,19 @@ fn bytes_are_limited_per_frame_and_while_waiting() {
 fn init_and_rules_have_no_evaluation() {
     let mut m = module(&[relu(2)], false, true, &[1, 2]);
     let mut host = Host::default();
-    m.call(Export::Init, 1_000_000, &mut host).unwrap();
+    let init = m.call(Export::Init, 1_000_000, &mut host).unwrap();
     assert_eq!((read_i32(&m, 8), read_i32(&m, 12)), (UNSUPPORTED, OK));
-    m.call(Export::Rules, 1_000_000, &mut host).unwrap();
+    let rules = m.call(Export::Rules, 1_000_000, &mut host).unwrap();
     assert_eq!(
         (read_i32(&m, 32), read_i32(&m, 36)),
         (UNSUPPORTED, UNSUPPORTED)
     );
+    // Every call costs its 50 operations, also where it is unavailable;
+    // `infer_info` in `vera_init` also copies its 44-byte record. The
+    // module's own instructions are the same in both and fewer than 50.
+    let calls = 2 * crate::HOST_CALL_COST;
+    assert!((calls..calls + 50).contains(&rules), "{rules}");
+    assert_eq!(init, rules + 44);
 }
 
 #[test]

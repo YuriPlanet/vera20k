@@ -128,10 +128,10 @@ pub(crate) fn infer_info(
     check(g, out, cap)?;
     check(g, len_out, 4)?;
     let model = declared(g, model)?;
+    charge(g, HOST_CALL_COST)?;
     if unavailable(g, false) {
         return Ok(Status::Unsupported as i32);
     }
-    charge(g, HOST_CALL_COST)?;
     let Some(package) = bound(g, model) else {
         return Ok(Status::NotFound as i32);
     };
@@ -180,7 +180,8 @@ struct Accepted {
 }
 
 /// The common part of `infer_run` and `infer_submit`, after the argument
-/// checks: `Err(status)` refuses the call, which keeps running.
+/// checks and the call's base cost: `Err(status)` refuses the call, which
+/// keeps running.
 fn accept(
     g: &mut dyn Guest,
     model: usize,
@@ -189,7 +190,6 @@ fn accept(
     in_len: usize,
     cap: Option<usize>,
 ) -> R<Result<Accepted, Status>> {
-    charge(g, HOST_CALL_COST)?;
     let Some(package) = bound(g, model) else {
         return Ok(Err(Status::NotFound));
     };
@@ -267,6 +267,7 @@ pub(crate) fn infer_run(
     check(g, input, in_len)?;
     check(g, out, cap)?;
     let model = declared(g, model)?;
+    charge(g, HOST_CALL_COST)?;
     if unavailable(g, true) {
         return Ok(Status::Unsupported as i32);
     }
@@ -293,6 +294,7 @@ pub(crate) fn infer_submit(
     check(g, input, in_len)?;
     check(g, ticket_out, 4)?;
     let model = declared(g, model)?;
+    charge(g, HOST_CALL_COST)?;
     if unavailable(g, true) {
         return Ok(Status::Unsupported as i32);
     }
@@ -320,10 +322,10 @@ pub(crate) fn infer_take(g: &mut dyn Guest, ticket: i32, out: i32, cap: i32) -> 
     deny_in_decide(g, "infer_take")?;
     let cap = count_arg(cap, "capacity").map_err(|e| fail(g, e))?;
     check(g, out, cap)?;
+    charge(g, HOST_CALL_COST)?;
     if unavailable(g, true) {
         return Ok(Status::Unsupported as i32);
     }
-    charge(g, HOST_CALL_COST)?;
     let ticket = ticket as u32;
     let frame = host(g)?.frame();
     let infer = &g.ctx().infer;
