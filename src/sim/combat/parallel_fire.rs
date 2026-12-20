@@ -1944,14 +1944,13 @@ mod tests {
         let target = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("NO_TURR").expect("NO_TURR");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let from = (
             entity.position.rx(),
             entity.position.ry(),
@@ -2011,14 +2010,13 @@ mod tests {
         let target_entity = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("NO_TURR").expect("NO_TURR");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let to = (
             target_entity.position.rx(),
             target_entity.position.ry(),
@@ -2067,14 +2065,13 @@ mod tests {
         let target_entity = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("MTNK").expect("MTNK");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let to = (
             target_entity.position.rx(),
             target_entity.position.ry(),

@@ -43,9 +43,11 @@ pub mod sim {
         pub use vera20k_sim_world::sim::combat::*;
 
         pub mod cell_spread;
+        pub mod combat_weapon;
         pub mod fire_error;
         pub mod line_of_fire;
         pub mod threat_posed;
+        pub mod threat_range;
         pub mod veterancy;
     }
 }
