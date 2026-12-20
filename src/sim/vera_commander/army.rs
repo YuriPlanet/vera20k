@@ -2234,17 +2234,7 @@ pub(crate) fn think_keeping(
 
     // MCV deployment, coastal Naval Yard relocation, and remote ore expansion.
     expand::manage_mcv(
-        sim,
-        view,
-        memory,
-        profiles,
-        rules,
-        tuning,
-        dangers,
-        state,
-        orders,
-        enemy_home,
-        land_open,
+        sim, view, memory, profiles, rules, tuning, dangers, state, orders, enemy_home, land_open,
         log,
     );
 
