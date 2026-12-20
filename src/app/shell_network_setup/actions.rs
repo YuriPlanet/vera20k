@@ -1106,7 +1106,6 @@ fn select(
         shell_layout,
         session,
         session_mode,
-        rules,
         row as u8,
         slot,
         observer,
@@ -1123,7 +1122,6 @@ fn commit_row(
     shell_layout: &ShellLayout,
     session: &mut MatchSession,
     session_mode: SessionMode,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
     row: u8,
     slot: crate::skirmish_launch::SkirmishLocalSlot,
     observer: bool,
@@ -1135,20 +1133,14 @@ fn commit_row(
         multiplayer_shell_runtime.update_local_preferences(launch.local_player(), launch.mode.id);
     }
     if session.host() {
-        // An AI country pick says nothing about the host's own role.
-        if local && launch.local_player().is_observer() != observer {
-            let index = launch.local_player_index;
-            let change = super::service::place_player(
-                wol,
-                multiplayer_shell_runtime,
-                shell_layout,
-                session,
-                session_mode,
-                rules,
-                index,
-                slot,
-                observer,
-            )?;
+        // Leave Queue is the host choosing to watch again. It changes
+        // the queue without changing roles. AI edits do neither.
+        let leaves_queue = observer
+            && session
+                .network_queue_place(launch.local_player_index)
+                .is_some();
+        if local && (launch.local_player().is_observer() != observer || leaves_queue) {
+            let change = session.move_network_host(slot, observer)?;
             super::service::publish_choices(
                 wol,
                 protocol,
@@ -1251,7 +1243,6 @@ fn join(
         shell_layout,
         session,
         session_mode,
-        rules,
         row,
         slot,
         observer,
@@ -1821,7 +1812,6 @@ mod tests {
                 &ShellLayout::default(),
                 &mut room,
                 SessionMode::Lan,
-                None,
                 1,
                 slot.clone(),
                 false,
@@ -1835,6 +1825,58 @@ mod tests {
                 [NetworkSetupRequest::PublishOptions]
             );
         }
+    }
+
+    #[test]
+    fn a_watching_host_can_leave_the_queue_without_seating_or_removing_a_guest() {
+        let (mut room, mut protocol) = watching_host(true);
+        let host = room.network_setup().unwrap().local_player().clone();
+        let mut guest = host.clone();
+        guest.name = "Watcher".into();
+        guest.raw_slot_index = Some(3);
+        room.add_network_participant(guest.clone()).unwrap();
+        let mut runtime = MultiplayerShellRuntime::new_for_test_with_lan_ini(b"");
+        let mut choose = |session: &mut MatchSession, row, observer| {
+            let mut slot = session.network_row_choices(row).unwrap();
+            if row == 1 {
+                slot.color_random = false;
+                slot.color_index = 3;
+            }
+            commit_row(
+                None,
+                &mut protocol,
+                &mut runtime,
+                &ShellLayout::default(),
+                session,
+                SessionMode::Lan,
+                row,
+                slot,
+                observer,
+            )
+            .unwrap();
+            protocol.as_mut().unwrap().take_service_requests()
+        };
+        choose(&mut room, 0, false);
+        room.accept_lan_peer_choices(1, guest.slot, false).unwrap();
+        assert_eq!(room.network_queue_place(0), Some(1));
+        assert_eq!(room.network_queue_place(1), Some(2));
+        // An AI color edit carries the host's current observer flag.
+        assert_eq!(
+            choose(&mut room, 1, true),
+            [NetworkSetupRequest::PublishOptions]
+        );
+        assert_eq!(room.network_row_choices(1).unwrap().color_index, 3);
+        assert_eq!(room.network_queue_place(0), Some(1));
+        assert_eq!(
+            choose(&mut room, 0, true),
+            [NetworkSetupRequest::PublishOptions]
+        );
+        assert_eq!(room.network_setup().unwrap().local_player(), &host);
+        assert_eq!(room.network_queue_place(0), None);
+        assert_eq!(room.network_queue_place(1), Some(1));
+        room.choose_network_row_kind(2, NetworkRowKind::Open)
+            .unwrap();
+        assert_eq!(room.network_queue_next(), Some(1));
     }
 
     /// VERA's online host keeps its room still from its Start click, as C2
