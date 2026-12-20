@@ -111,6 +111,9 @@ pub struct CaptureRun {
     /// A capture's battle zoom and sidebar size in place of the Options
     /// choices; read only while `client_size` is set.
     presentation: CapturePresentation,
+    /// A frozen map helper. Other captures can draw as a map picture
+    /// while still needing an interactive world and the full art library.
+    world_only_preview: bool,
 }
 
 impl CaptureRun {
@@ -138,8 +141,15 @@ impl CaptureRun {
     }
 
     /// A map picture (`app::map_picture`) is about to load its battle.
-    pub fn start_map_picture(&mut self) {
+    pub fn start_map_picture(&mut self, world_only_preview: bool) {
         self.presentation.map_picture = true;
+        self.world_only_preview = world_only_preview;
+    }
+
+    /// Only a still picture whose world will never advance can omit match UI
+    /// and effects that would be created during play.
+    pub fn world_only_preview(&self) -> bool {
+        self.world_only_preview
     }
 }
 
@@ -265,6 +275,7 @@ impl PlatformState {
             capture: CaptureRun {
                 client_size: capture_client_size,
                 presentation: CapturePresentation::default(),
+                world_only_preview: false,
             },
             launch_window: LaunchWindow {
                 recenter_windowed: false,

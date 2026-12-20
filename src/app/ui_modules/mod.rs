@@ -248,7 +248,7 @@ fn status_sections(ini: &IniFile) -> Option<IniFile> {
 }
 
 /// `VeraUI` or `VeraUI.<part>`, case as the INI reader keeps it.
-fn is_map_layout_section(name: &str) -> bool {
+pub fn is_map_layout_section(name: &str) -> bool {
     name.split_at_checked(MAP_LAYOUT_PREFIX.len())
         .is_some_and(|(prefix, rest)| {
             prefix.eq_ignore_ascii_case(MAP_LAYOUT_PREFIX)

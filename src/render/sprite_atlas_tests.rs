@@ -4,6 +4,34 @@ use super::*;
 use crate::assets::asset_manager::MediaArchiveMode;
 use crate::util::save_codec;
 
+#[test]
+fn static_preview_keeps_animation_timing_and_live_shadow_frames() {
+    let mut needed = HashSet::new();
+    let mut counts = HashMap::new();
+    for (name, live) in [("unused", false), ("live", true)] {
+        register_effect_anim_frames(
+            live.then_some(&mut needed),
+            &mut counts,
+            name,
+            8,
+            false,
+            true,
+            ShpPaletteContext::GlobalAnim,
+        );
+        assert_eq!(counts[&name.to_ascii_uppercase()], 4);
+    }
+    assert_eq!(needed.len(), 8);
+    for frame in 0..8 {
+        assert!(needed.contains(&ShpSpriteKey {
+            type_id: "live".into(),
+            frame,
+            facing: 0,
+            palette_context: ShpPaletteContext::GlobalAnim,
+            house_color: HouseColorIndex(0),
+        }));
+    }
+}
+
 /// Whether `atlas` covers every live anim's colour remap, asked as the atlas
 /// check asks it of the anims whose look changed.
 fn atlas_covers_anim_remaps(
@@ -687,6 +715,7 @@ fn phobos_active_anim_keeps_all_frames_and_follows_next_in_the_building_scheme()
         None,
         None,
         None,
+        None,
     );
     let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
         panic!("the building must produce an atlas raster");
@@ -1346,6 +1375,7 @@ fn prepare_sprite_atlas_registers_free_anim_is_veins_player_scheme() {
         None,
         None,
         Some(sim.interner()),
+        None,
     );
     let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
         panic!("synthetic free IsVeins animation must produce an atlas raster");
@@ -1542,6 +1572,7 @@ fn prepare_sprite_atlas_registers_building_slot_alt_palette_default_scheme() {
         &Default::default(),
         &Default::default(),
         &Default::default(),
+        None,
         None,
         None,
         None,
@@ -2236,6 +2267,7 @@ fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
             None,
             old,
             None,
+            None,
         )
     };
     // No GPU pages are needed to exercise the metadata publication owner.
@@ -2333,6 +2365,7 @@ fn a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution() {
         &Default::default(),
         &Default::default(),
         &Default::default(),
+        None,
         None,
         None,
         None,

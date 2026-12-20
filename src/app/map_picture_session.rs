@@ -50,7 +50,7 @@ pub(crate) struct MapPictureSession {
     request: MapPictureRequest,
     started_at: Instant,
     /// `[Header]`'s preview rectangle, when the map has one.
-    header: Option<WorldRect>,
+    header: Option<crate::map::preview::PreviewSourceBounds>,
     /// For the menus' picture, the map's `[Map]` rectangles and its own
     /// preview, when it has one.
     own: Option<(MapHeader, DecodedPreview)>,
@@ -85,6 +85,8 @@ impl MapPictureSession {
     pub(crate) fn prepare(
         &mut self,
         platform: &mut crate::app::PlatformState,
+        batch: &mut crate::render::batch::BatchRenderer,
+        picture_art: bool,
         config: &crate::app::config::Config,
         maps: &crate::app::maps::Maps,
         process_assets: &mut crate::app::process_assets::ProcessAssets,
@@ -98,6 +100,7 @@ impl MapPictureSession {
             self.request.map(),
             assets,
         )?;
+        let mod_active = assets.mod_selected();
         let (_, sha256) = loaded
             .source
             .physical_identity()
@@ -108,9 +111,7 @@ impl MapPictureSession {
             self.request.map()
         );
         self.header =
-            crate::map::scenario_menu::preview_source_bounds_from_verified_source(&loaded.ini)
-                .as_ref()
-                .and_then(WorldRect::of_preview_bounds);
+            crate::map::scenario_menu::preview_source_bounds_from_verified_source(&loaded.ini);
         if self.request.area() == PictureArea::Preview {
             let preview = crate::map::preview::decode_preview_image_from_ini(&loaded.ini)
                 .inspect_err(|error| log::warn!("{}'s own preview: {error}", self.request.map()))
@@ -138,7 +139,29 @@ impl MapPictureSession {
             source: crate::app::match_bootstrap::MatchSeedSource::Controlled,
             seed_authority_certifying: false,
         };
-        platform.capture.start_map_picture();
+        // The batch renderer belongs to this one-shot helper. A map with
+        // client scripts can still use native-scale world art, but its UI
+        // and frame callbacks must run exactly as in a full capture.
+        let sections = loaded.ini.section_names();
+        let static_art = !mod_active
+            && !picture_art
+            && !crate::render::hd_art::pack_available()
+            && !sections
+                .iter()
+                .any(|name| loaded.ini.section_or_empty(name).is_present("Picture"));
+        let world_only = static_art
+            && loaded
+                .ini
+                .section(crate::map::ext_module_pack::SECTION)
+                .is_none()
+            && !sections
+                .iter()
+                .any(|name| crate::app::ui_modules::is_map_layout_section(name));
+        if static_art {
+            batch.use_static_preview_atlases();
+        }
+        platform.capture.start_map_picture(world_only);
+        log::info!("Map preview: static art={static_art}, world only={world_only}");
         Ok(LoadingRequest::unverified_legacy_skirmish(session, seed))
     }
 
@@ -209,11 +232,12 @@ impl MapPictureSession {
         let view = crate::app::input::camera::tactical_view_area(&match_state.sim_runtime)
             .and_then(WorldRect::of_view_area)
             .context("the loaded map has no visible area")?;
+        let fallback = view.preview_fallback(self.header.as_ref());
         let (fallback, candidates) = match (self.request.area(), &self.own) {
             (PictureArea::View, _) => (view, Vec::new()),
-            (PictureArea::Preview, None) => (self.header.unwrap_or(view), Vec::new()),
+            (PictureArea::Preview, None) => (fallback, Vec::new()),
             (PictureArea::Preview, Some((map, preview))) => (
-                self.header.unwrap_or(view),
+                fallback,
                 placement::candidates(map, view, (preview.width, preview.height)),
             ),
         };
@@ -283,6 +307,7 @@ impl MapPictureSession {
     /// Keep this frame once it has settled at its place and draws whole.
     pub(crate) fn observe_after_render(
         &mut self,
+        world_only_preview: bool,
         frontend: &crate::app::frontend::state::FrontendState,
         match_state: &crate::app::match_runtime::state::MatchState,
         output: &GameRenderOutput,
@@ -290,13 +315,17 @@ impl MapPictureSession {
         if self.plan.is_none() || *frontend.chrome.screen() != GameScreen::InGame {
             return Ok(false);
         }
-        if self.settle_frames < SETTLE_FRAMES {
+        // The hidden frame pump waits for atlas publication. Once the
+        // first view has settled, moving across a frozen scene requires
+        // no extra draws. The interactive sidebar is absent in this path.
+        if (!world_only_preview || self.next_tile == 0) && self.settle_frames < SETTLE_FRAMES {
             self.settle_frames += 1;
             return Ok(false);
         }
-        self.readback_armed = output
-            .drawn_sidebar_view(&match_state.match_presentation)
-            .is_some()
+        self.readback_armed = (world_only_preview
+            || output
+                .drawn_sidebar_view(&match_state.match_presentation)
+                .is_some())
             && !match_state.paused()
             && !frontend.main_menu_dialog_open();
         Ok(self.readback_armed)

@@ -302,19 +302,24 @@ pub(crate) fn install_world_presentation(
             live,
             map.lighting_events.as_deref(),
         );
-    let minimap = build_minimap(renderer, match_state);
-    match_state.match_presentation.radar_mut().set_minimap(minimap);
-    let selection_overlay = Some(build_selection_overlay(
-        renderer,
-        match_state,
-        process_assets,
-    ));
-    let beacon_art = build_beacon_art(
-        renderer,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        process_assets,
-    );
+    let (selection_overlay, beacon_art) = if platform.capture.world_only_preview() {
+        (None, None)
+    } else {
+        let minimap = build_minimap(renderer, match_state);
+        match_state.match_presentation.radar_mut().set_minimap(minimap);
+        let selection_overlay = Some(build_selection_overlay(
+            renderer,
+            match_state,
+            process_assets,
+        ));
+        let beacon_art = build_beacon_art(
+            renderer,
+            match_state,
+            crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+            process_assets,
+        );
+        (selection_overlay, beacon_art)
+    };
     let shroud_buffer =
         build_shroud_buffer(config, renderer, frontend, match_state, process_assets);
     match_state

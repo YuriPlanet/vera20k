@@ -111,6 +111,7 @@ pub(super) struct DebugInstances {
 }
 
 /// In-game UI overlays: health bars, placement preview, cursor.
+#[derive(Default)]
 pub(super) struct UiInstances {
     pub software_cursor: Vec<SpriteInstance>,
     /// The frame `software_cursor` was built from, whose texture draws it.
@@ -143,6 +144,7 @@ pub(super) struct UiInstances {
 }
 
 /// Sidebar chrome, cameos, text, minimap, and radar animation.
+#[derive(Default)]
 pub(super) struct SidebarInstances {
     /// The sidebar surface's layers, in layout space (`ui::sidebar::frame`).
     pub chrome: Vec<SpriteInstance>,

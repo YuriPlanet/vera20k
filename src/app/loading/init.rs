@@ -1011,6 +1011,7 @@ pub struct ScenarioLoadInputs {
 /// Presentation assets produced by loading a map (F11): atlases, chrome,
 /// fonts, and derived display tables. Built FROM the constructed scenario;
 /// nothing here feeds back into it.
+#[derive(Default)]
 pub struct PresentationLoadAssets {
     pub tile_atlas: Option<TileAtlas>,
     /// BUILDNGZ z-shape (`.SHA`, or `.SHP` in RA2 Mode) every building body
@@ -2722,6 +2723,7 @@ pub(crate) fn load_map_from_initial(
     );
     loop {
         if let Some(result) = job.step(FreshMapLoadServices {
+            world_only_preview: false,
             gpu,
             batch,
             asset_manager,
@@ -3871,6 +3873,7 @@ fn load_map_first_step(
             (area_x + area_w / 2.0, area_y + area_h / 2.0)
         };
                                                                     let presentation = crate::app::loading::init_helpers::finish_presentation_assets(
+        services.world_only_preview,
         services.gpu,
         services.batch,
         services.asset_manager,

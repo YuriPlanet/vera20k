@@ -99,6 +99,7 @@ impl App {
         let step = App::initialize(
             WindowHost::Headless { size },
             Some(size),
+            true,
             startup_options,
             false,
             None,
