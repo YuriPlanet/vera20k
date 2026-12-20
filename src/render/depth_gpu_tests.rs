@@ -71,6 +71,9 @@ pub struct Layer {
     /// A palette-indexed SHP page: these palette rows take the colour binding
     /// in place of `rgba`, and the instance's `source_palette` picks the row.
     palette_rows: Option<Vec<u8>>,
+    /// `rgba` is a tile page's HD twin: twice `source_size`, premultiplied,
+    /// and sampled linearly.
+    twin: bool,
 }
 
 impl Layer {
@@ -95,6 +98,7 @@ impl Layer {
             skip_rows: Vec::new(),
             palette_override: None,
             palette_rows: None,
+            twin: false,
         }
     }
 
@@ -191,6 +195,11 @@ impl Gpu {
         let sampler = self
             .device
             .create_sampler(&wgpu::SamplerDescriptor::default());
+        let linear = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let color = self.device.create_texture(&wgpu::TextureDescriptor {
             texture_binding_view_dimension: None,
             label: Some("Depth test output"),
@@ -332,7 +341,7 @@ impl Gpu {
                         wgpu::TextureFormat::Rgba8UnormSrgb
                     },
                     &layer.rgba,
-                    layer.source_size,
+                    layer.source_size.map(|side| side << u32::from(layer.twin)),
                 )
             };
             let z_source = self.texture(
@@ -355,7 +364,11 @@ impl Gpu {
             } else {
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
+                    resource: wgpu::BindingResource::Sampler(if layer.twin {
+                        &linear
+                    } else {
+                        &sampler
+                    }),
                 }
             });
             let terrain_mip_placeholder = matches!(layer.shader, Shader::Terrain).then(|| {
@@ -1914,6 +1927,64 @@ pub fn render_terrain_lighting_probe(
         skip_rows: Vec::new(),
         palette_override: None,
         palette_rows: None,
+        twin: false,
     };
     Gpu::new().render_sized(&[layer], [tile.width, tile.height])
+}
+
+/// A tile's HD twin covers exactly the target pixels its 1x page covers at
+/// every zoom-in, so the tiles that meet at a corner leave no hole there,
+/// and takes no colour from the next slot of the atlas.
+#[test]
+#[ignore = "requires a wgpu adapter; run explicitly"]
+fn a_tiles_hd_twin_keeps_its_1x_cutout_at_every_zoom_in() {
+    const ATLAS: [u32; 2] = [72, 40];
+    const SLOT: [u32; 2] = [4, 4];
+    const TILE: [u32; 2] = [60, 29];
+    // The tile diamond: rows of 4, 8 .. 60 .. 8, 4 pixels.
+    let inside = |x: u32, y: u32| {
+        let half = 2 * (y.min(28 - y) + 1);
+        (30 - half..30 + half).contains(&x)
+    };
+    let page = |scale: u32| -> Vec<u8> {
+        (0..ATLAS[1] * scale)
+            .flat_map(|y| (0..ATLAS[0] * scale).map(move |x| [x / scale, y / scale]))
+            .flat_map(|[x, y]| {
+                let local = [x.wrapping_sub(SLOT[0]), y.wrapping_sub(SLOT[1])];
+                if local[0] >= TILE[0] || local[1] >= TILE[1] {
+                    GREEN
+                } else if inside(local[0], local[1]) {
+                    RED
+                } else {
+                    [0; 4]
+                }
+            })
+            .collect()
+    };
+    let layer = |twin: bool| {
+        let mut layer = Layer::solid(Shader::Terrain, RED, 0.0);
+        layer.source_size = ATLAS;
+        layer.z_bytes = vec![0; (ATLAS[0] * ATLAS[1]) as usize];
+        layer.rgba = page(1 << u32::from(twin));
+        layer.twin = twin;
+        layer.instance.position = [3.0, 2.0];
+        layer.instance.size = TILE.map(|side| side as f32);
+        layer.instance.uv_origin = [0, 1].map(|i| SLOT[i] as f32 / ATLAS[i] as f32);
+        layer.instance.uv_size = [0, 1].map(|i| TILE[i] as f32 / ATLAS[i] as f32);
+        layer
+    };
+    let gpu = Gpu::new();
+    for zoom in [1.0, 1.1, 1.25, 1.5, 1.9, 2.0] {
+        let [low, high] =
+            [false, true].map(|twin| gpu.render_sized_zoom(&[layer(twin)], [140, 72], zoom));
+        assert!(low.iter().any(|pixel| pixel[0] > 0), "zoom {zoom}: drawn");
+        for (at, (low, high)) in low.iter().zip(&high).enumerate() {
+            let place = (at % 140, at / 140);
+            assert_eq!(low[0] > 0, high[0] > 0, "zoom {zoom} at {place:?}: cutout");
+            assert_eq!(
+                high[1], 0,
+                "zoom {zoom} at {place:?}: the next slot's colour"
+            );
+        }
+    }
 }

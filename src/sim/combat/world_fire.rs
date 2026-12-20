@@ -3753,6 +3753,7 @@ fn commit_shot(
         world,
         run,
         &emit.damage_events[shot.damage_start..],
+        None,
         rules,
         overlay_registry,
         &mut emit.effects,

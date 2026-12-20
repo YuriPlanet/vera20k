@@ -280,7 +280,10 @@ pub fn can_issue_local_command_with(
     if !session.has_custom_control_grants()
         || matches!(
             command,
-            Command::Select { .. } | Command::MoveFlash { .. } | Command::AssignControlGroup { .. }
+            Command::Select { .. }
+                | Command::SelectGesture { .. }
+                | Command::MoveFlash { .. }
+                | Command::AssignControlGroup { .. }
         )
     {
         return command_subject_can_receive_order(
@@ -628,9 +631,10 @@ fn resolve_command_subject<'a>(
         Command::SynchronizedRecord { record } => {
             resolve_native_command_subject(entities, bombs, houses, record, rules)
         }
-        Command::Select { .. } | Command::MoveFlash { .. } | Command::AssignControlGroup { .. } => {
-            CommandSubject::Local
-        }
+        Command::Select { .. }
+        | Command::SelectGesture { .. }
+        | Command::MoveFlash { .. }
+        | Command::AssignControlGroup { .. } => CommandSubject::Local,
     }
 }
 

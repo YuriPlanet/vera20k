@@ -165,15 +165,18 @@ fn bias_base_center_to_spawn(sim: &mut Simulation, rules: &RuleSet, owner: Inter
     let mut yards = 0usize;
     let mut nearest: Option<(u16, u16)> = None;
     let mut nearest_distance = 131_072_i64;
-    for (_, entity, core) in sim.substrate.entities.iter_with_core() {
+    for &id in sim
+        .substrate
+        .entities
+        .owned_ids(owner, EntityCategory::Structure)
+    {
+        let Some((entity, core)) = sim.substrate.entities.get_with_core(id) else {
+            continue;
+        };
         let status = core.status();
         // `ConYards` holds `BuildingClass` objects; a unit whose type carries
         // `ConstructionYard=` is not one of them.
-        if entity.owner() != owner
-            || entity.category() != EntityCategory::Structure
-            || !status.is_object_alive()
-            || status.in_limbo()
-        {
+        if !status.is_object_alive() || status.in_limbo() {
             continue;
         }
         let Some(ty) = sim.interner.object_type(entity.type_ref(), rules) else {
@@ -713,22 +716,25 @@ fn commander_has_live_mcv(
     if !house.commander_expands_bases(rules) {
         return false;
     }
-    entities.iter_with_core().any(|(_, entity, core)| {
-        entity.owner() == owner
-            && entity.category() == EntityCategory::Unit
-            && entity.is_ai_alive_with(core.status(), core.health())
-            && !core.status().in_limbo()
-            && interner
-                .object_type(entity.type_ref(), rules)
-                .and_then(|ty| ty.deploys_into.as_deref())
-                .and_then(|name| {
-                    rules.object_in_category(
-                        crate::rules::object_type::ObjectCategory::Building,
-                        name,
-                    )
-                })
-                .is_some_and(|yard| yard.build_const_eligible())
-    })
+    entities
+        .owned_ids(owner, EntityCategory::Unit)
+        .iter()
+        .any(|&id| {
+            entities.get_with_core(id).is_some_and(|(entity, core)| {
+                entity.is_ai_alive_with(core.status(), core.health())
+                    && !core.status().in_limbo()
+                    && interner
+                        .object_type(entity.type_ref(), rules)
+                        .and_then(|ty| ty.deploys_into.as_deref())
+                        .and_then(|name| {
+                            rules.object_in_category(
+                                crate::rules::object_type::ObjectCategory::Building,
+                                name,
+                            )
+                        })
+                        .is_some_and(|yard| yard.build_const_eligible())
+            })
+        })
 }
 
 /// IHouse `Fire_Sale @ 0x005013A0`: with any building counted (`+0x2F0`),

@@ -663,6 +663,11 @@ pub enum LifecycleOutput {
     ObjectSelected {
         stable_id: u64,
     },
+    /// A live input contact succeeded. Use it for order reconciliation
+    /// without replaying local selection voices or flashes.
+    GestureSelected {
+        stable_id: u64,
+    },
     /// DispatchPointerExpired7258D0 reaches navigation733160 at7259B1
     /// for a Techno abstract pointer, regardless of announce-control or Alive.
     ObjectPointerExpired {
@@ -680,6 +685,18 @@ pub enum LifecycleOutput {
     ClearRedraw {
         stable_id: u64,
     },
+}
+
+impl LifecycleOutput {
+    /// The successful contacts that determine the current selection order.
+    pub fn selection_contact(&self) -> Option<u64> {
+        match self {
+            Self::ObjectSelected { stable_id } | Self::GestureSelected { stable_id } => {
+                Some(*stable_id)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

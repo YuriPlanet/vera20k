@@ -183,6 +183,7 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
         &descriptor.theater,
         crate::map::basic::BridgeDestroyabilityMode::CampaignOrEditor,
         &descriptor,
+        crate::sim::smudge_grid::MapSmudgePlacement::Authored,
         |_, _| {}, // FreshScenarioPrefix already constructed the authored House roster.
     )
     .expect("physical terrain, objects and their authored Tags");

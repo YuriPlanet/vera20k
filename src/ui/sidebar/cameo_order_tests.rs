@@ -781,9 +781,66 @@ fn a_lit_empty_record_survives_save_and_load() {
 }
 
 #[test]
-fn six_tab_toggle_off_clears_extra_pending_scroll_and_shrink_clamps_extra_row() {
-    let mut strips = CameoStrips::default();
-    strips.set_six_tab_unit_counts(Some([2, 10, 8]));
+fn six_tab_counts_availability_scroll_and_fallback_share_retained_cameos() {
+    let mut interner = StringInterner::new();
+    let mut cameo =
+        |name: &str, category: ProductionCategory, naval: bool, considered_aircraft: bool| Cameo {
+            id: CameoId::Object(category.build_type(interner.intern(name))),
+            tab: SidebarTab::Vehicle,
+            available: true,
+            key: CameoKey::Techno {
+                own_side: true,
+                considered_aircraft,
+                naval,
+                tech_level: 1,
+                cost: 100,
+                name: name.to_string(),
+            },
+        };
+    let vehicles: Vec<_> = (0..2)
+        .map(|i| {
+            cameo(
+                &format!("VEH{i}"),
+                ProductionCategory::Vehicle,
+                false,
+                i == 1,
+            )
+        })
+        .collect();
+    // AircraftType stays Aircraft even when its key carries naval; Kirov-like
+    // ConsideredAircraft VehicleTypes stay Vehicle.
+    let aircraft: Vec<_> = (0..10)
+        .map(|i| {
+            cameo(
+                &format!("AIR{i}"),
+                ProductionCategory::Aircraft,
+                i == 0,
+                false,
+            )
+        })
+        .collect();
+    let naval: Vec<_> = (0..8)
+        .map(|i| cameo(&format!("NAV{i}"), ProductionCategory::Ship, true, false))
+        .collect();
+    let mut entries = Vec::new();
+    entries.extend(vehicles);
+    entries.extend(aircraft.iter().cloned());
+    entries.extend(naval);
+    let mut strips = CameoStrips::from_retained([vec![], vec![], vec![], entries], [0; 4]);
+    strips.set_six_tabs(true);
+    assert_eq!(strips.six_tab_unit_counts(), [2, 10, 8]);
+    for tab in [SidebarTab::Vehicle, SidebarTab::Aircraft, SidebarTab::Naval] {
+        assert!(strips.six_tab_has_entries(tab));
+    }
+    assert_eq!(
+        strips.six_tab_active_tab(SidebarTab::Aircraft, true),
+        SidebarTab::Aircraft
+    );
+    assert_eq!(
+        strips.six_tab_active_tab(SidebarTab::Naval, false),
+        SidebarTab::Vehicle
+    );
+
     assert!(strips.queue_scroll(SidebarTab::Aircraft, true, 2, 3));
     assert!(strips.has_pending_scroll());
     strips.step_pending_scroll(2);
@@ -792,11 +849,25 @@ fn six_tab_toggle_off_clears_extra_pending_scroll_and_shrink_clamps_extra_row() 
     assert!(strips.has_pending_scroll());
 
     // Shrinking Aircraft count to 2 (1 row at 2 columns) clamps extra_scroll_rows.
-    strips.set_six_tab_unit_counts(Some([2, 2, 8]));
+    let removed: HashSet<_> = aircraft[2..].iter().map(|entry| entry.id).collect();
+    strips.retain(2, |id| !removed.contains(&id), false);
+    assert_eq!(strips.six_tab_unit_counts(), [2, 2, 8]);
     assert_eq!(strips.scroll_row(SidebarTab::Aircraft), 0);
+
+    // Losing the last Aircraft entry relocates an Aircraft selection to the
+    // first populated split tab.
+    let removed: HashSet<_> = aircraft[..2].iter().map(|entry| entry.id).collect();
+    strips.retain(2, |id| !removed.contains(&id), false);
+    assert_eq!(strips.six_tab_unit_counts(), [2, 0, 8]);
+    assert!(!strips.six_tab_has_entries(SidebarTab::Aircraft));
+    assert_eq!(
+        strips.six_tab_active_tab(SidebarTab::Aircraft, true),
+        SidebarTab::Vehicle
+    );
 
     // Turning 6-tab mode off clears remaining extra pending scroll so
     // has_pending_scroll does not stay stuck true.
-    strips.set_six_tab_unit_counts(None);
+    strips.set_six_tabs(false);
     assert!(!strips.has_pending_scroll());
+    assert!(!strips.six_tab_has_entries(SidebarTab::Vehicle));
 }

@@ -1,5 +1,5 @@
 //! Retail Engineer/FV cargo selection composed with normal friendly repair input.
-//! Supplied flat-map placement and target damage; no mouse picking or window capture.
+//! Flat-map placement, including a screen-space pick of a sinking ship.
 
 use super::*;
 use crate::app::input::cursor::{capability_cursor_for_hover, cursor_id_for_feedback};
@@ -683,4 +683,133 @@ fn issued_repair_attack_is_not_readmitted_when_health_or_cargo_changes() {
         Some(TargetKind::Entity(tank)),
         "cargo changes do not replace the issued event"
     );
+}
+
+#[cfg(test)]
+fn check_repair_input(sim: &Simulation, rules: &RuleSet, ifv: u64, target: u64, repair: bool) {
+    use crate::render::locomotor_visual::{HighTerrainLift, screen_position};
+    let prior = sim.state_hash();
+    let (x, y) = screen_position(sim.entities().get(target).unwrap(), HighTerrainLift::Native);
+    let hover =
+        crate::app::input::entity_pick::hover_target_at_point(sim, x, y, OWNER, false).unwrap();
+    assert_eq!(hover.stable_id, target);
+    let feedback = capability_cursor_for_hover(
+        sim,
+        &[ifv],
+        Some(ifv),
+        &hover,
+        Some(rules),
+        None,
+        OrderModifier::Normal,
+        false,
+        false,
+        &mut Default::default(),
+    );
+    let cursor = if repair {
+        CursorId::Repair
+    } else {
+        CursorId::Select
+    };
+    assert_eq!(cursor_id_for_feedback(feedback), Some(cursor));
+    let dispatch = unit_repair_branch_orders(
+        sim,
+        rules,
+        &[ifv],
+        &[ifv],
+        &hover,
+        sim.entities().get(ifv).unwrap().owner(),
+        OrderModifier::Normal,
+        OrderMode::Move,
+        false,
+    );
+    assert_eq!(dispatch.consumed, repair);
+    assert_eq!(dispatch.commands.len(), usize::from(repair));
+    assert_eq!(sim.state_hash(), prior);
+}
+
+#[cfg(test)]
+#[test]
+fn repair_input_checks_depth_relative_to_ground_or_deck_only_in_stock_mode() {
+    for ares in [false, true] {
+        let _mode = crate::rules::ares_switch::read_ares_way(ares);
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let rules = &retail.rules;
+        let (mut sim, ifv, tank) = repair_ifv(rules);
+        let sent = repair_click(&sim, rules, ifv, tank);
+        for on_deck in [false, true] {
+            sim.entities_mut_for_test()
+                .status_mut_for_test(tank)
+                .unwrap()
+                .set_on_bridge_for_test(on_deck);
+            let surface = if on_deck { 416 } else { 0 };
+            for height in [-19, -21, -20] {
+                sim.entities_mut_for_test()
+                    .get_mut(tank)
+                    .unwrap()
+                    .position
+                    .set_exact_z_leptons_for_test(Some(surface + height));
+                check_repair_input(&sim, rules, ifv, tank, ares || height == -19);
+            }
+        }
+        // An order already on the wire keeps the target chosen at click time.
+        assert!(sim.apply_command(OWNER, &sent, Some(rules)));
+        assert_eq!(
+            sim.entities().attack_target_of(ifv),
+            Some(TargetKind::Entity(tank))
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_sinking_destroyer_switches_from_repair_to_select_at_minus_twenty() {
+    crate::test_fixture::on_game_stack(|| {
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let rules = &retail.rules;
+        let (mut sim, ifv, _) = repair_ifv(rules);
+        crate::sim::arena_fixture::flood(
+            &mut sim,
+            rules,
+            32,
+            (20..31).flat_map(|x| (1..31).map(move |y| (x, y))),
+        );
+        let ship = sim.spawn_object("DEST", OWNER, 23, 16, 0, rules).unwrap();
+        let ap = sim.intern("AP");
+        crate::sim::combat::world_receiver::apply_area_damage(
+            &mut sim,
+            rules,
+            Some(rules.overlay_registry()),
+            crate::sim::projectile::ProjectileCoord::new(23 * 256 + 128, 16 * 256 + 128, 0),
+            100_000,
+            rules.warhead("AP").unwrap(),
+            false,
+            (crate::sim::combat::RAD_NO_ATTACKER, None, ap),
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let grid = sim.path_grid_snapshot().unwrap();
+        for step in 0..=4 {
+            let (body, core) = sim.entities().get_with_core(ship).unwrap();
+            assert!(body.sinking().is_active());
+            assert_eq!(core.health().current(), 1);
+            let height = crate::sim::movement::air_movement::current_fly_height(
+                body,
+                core.status().on_bridge(),
+                sim.resolved_terrain(),
+            );
+            assert_eq!(height, -5 * step);
+            check_repair_input(&sim, rules, ifv, ship, step < 4);
+            sim.advance_tick(
+                &[],
+                Some(rules),
+                Some(&grid),
+                Some(rules.overlay_registry()),
+                33,
+            );
+        }
+    });
 }

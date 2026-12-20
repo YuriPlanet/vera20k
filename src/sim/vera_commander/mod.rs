@@ -28,6 +28,7 @@
 //! [`HouseState::plays_commander`]: crate::sim::house_state::HouseState::plays_commander
 
 mod army;
+mod capture_fate;
 mod crew_plan;
 mod groups;
 mod harvester_route;
@@ -866,6 +867,9 @@ fn think_with_cache(
     let Some(mut view) = view else {
         return (Vec::new(), Vec::new());
     };
+    if tuning.keep_capture_fate {
+        capture_fate::leave_to_fate(&mut view, sim, rules, &mut state.army.raiders);
+    }
     view.remember(&mut state.memory);
     state.army.scout = None;
     state.army.strategy.scouting = Default::default();
@@ -2349,3 +2353,7 @@ fn shared_thinks_hold_the_period_after_one_phase_change() {
     }
     assert_eq!(next_think(u32::MAX - 2, 30, true), u32::MAX);
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "home_rally_tests.rs"]
+mod home_rally_tests;

@@ -626,7 +626,7 @@ impl Simulation {
         for id in self.substrate.entities.keys_sorted() {
             self.substrate.restore_move_sound_state_after_load(id);
             if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.clear_distributed_fire_after_load();
+                simulation_restore::clear_transient_orders_after_load(entity);
                 if let Some(parasite) = entity.parasite_if_stored_mut() {
                     parasite.restart_timers_after_load(frame);
                 }

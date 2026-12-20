@@ -1178,9 +1178,9 @@ pub struct SkirmishLaunchSession {
     /// so a launch without such seats serializes as before.
     pub mod_ai_slots: Vec<u8>,
     /// Explicit Original AI overrides for comparisons and recorded seats.
-    /// New Brutal seats already use Original AI without an override.
+    /// New Easy, Medium and Brutal seats already use Original AI.
     pub original_ai_slots: Vec<u8>,
-    /// Historical Hard seats played by the earlier VERA commander. Only
+    /// Historical seats played by the earlier VERA commander. Only
     /// replays and controlled comparisons request this profile.
     pub legacy_commander_slots: Vec<u8>,
     /// VERA seats that use the pre-commander team AI. Historical replays
@@ -1521,8 +1521,8 @@ impl SkirmishLaunchSession {
         }
     }
 
-    /// The selected controller, before applying campaign or match-wide
-    /// restrictions. Both Brutal and VERA AI index the Hard difficulty row.
+    /// Fresh matches use the selected opponent. Recorded and benchmark
+    /// seats can explicitly reproduce an older controller.
     pub fn computer_profile(&self, opponent: &SkirmishAiSlot) -> crate::rules::vera_ai::AiProfile {
         use crate::rules::vera_ai::AiProfile;
         let slot = opponent.raw_slot_index;
@@ -1533,9 +1533,8 @@ impl SkirmishLaunchSession {
             return AiProfile::Vera;
         }
         match opponent.difficulty {
-            AiDifficulty::Hard => AiProfile::Original,
+            AiDifficulty::Easy | AiDifficulty::Normal | AiDifficulty::Hard => AiProfile::Original,
             AiDifficulty::Vera => AiProfile::Adaptive,
-            AiDifficulty::Normal | AiDifficulty::Easy => AiProfile::Vera,
         }
     }
 

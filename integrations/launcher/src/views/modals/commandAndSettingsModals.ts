@@ -140,9 +140,9 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         },
         engine: state.engine,
         activeMod: state.user.activeMod,
-        openMode: (id, advanced) => {
+        openMode: (id) => {
           closeModal();
-          if (id === 'skirmish') state.skirmish.moreOptionsOpen = Boolean(advanced);
+          if (id === 'skirmish') state.skirmish.moreOptionsOpen = false;
           if (id === 'multiplayer' && hasActiveRoom()) return openActiveRoom();
           setTopSection(id);
         },

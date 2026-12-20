@@ -654,7 +654,10 @@ fn reload_due_restores_actual_and_estimated_health_from_child_type() {
             &mut crate::sim::world::FrameEffects::default(),
         );
 
-        assert_eq!(sim.substrate.entities.health(child).unwrap().current(), strength);
+        assert_eq!(
+            sim.substrate.entities.health(child).unwrap().current(),
+            strength
+        );
         assert_eq!(
             sim.substrate
                 .entities
@@ -1416,5 +1419,116 @@ fn missile_spawn_attack_cell_can_restore_the_object_destination() {
         destination,
         NavTargetRef::Object { id: target },
         "Phobos off keeps the original object destination"
+    );
+}
+
+/// The rocket deals the damage. An armed AI building hit by a missile
+/// turns its turret using one scenario draw. If the launcher caused the hit,
+/// the building would try to target it and make no draw at this distance.
+#[test]
+fn v3_missile_hit_turns_armed_ai_building_and_draws_one_scenario_direction() {
+    let text = spawner_rules_text()
+        .replace(
+            "[BuildingTypes]\n0=TARGET\n1=FRAGILE\n",
+            "[BuildingTypes]\n0=TARGET\n1=FRAGILE\n2=DEF\n",
+        )
+        .replace(
+            "[MOBILE]\n",
+            "[DEF]\nStrength=1000\nArmor=heavy\nFoundation=1x1\nPrimary=Gun\nTurret=yes\nROT=10\n\n\
+             [Gun]\nDamage=10\nROF=20\nRange=6\nProjectile=Shell\nWarhead=Special\n\n\
+             [Shell]\nAG=yes\n\n[MOBILE]\n",
+        );
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text))
+        .expect("armed building rules");
+    let mut sim = missile_sim();
+    for house in ["Americans", "Russians"] {
+        let id = sim.interner.intern(house);
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                id,
+                0,
+                Some(id),
+                false,
+                5000,
+                10,
+            ));
+    }
+    // The launcher is 10 cells from a Range=6 building, so the launcher
+    // itself is outside the building's weapon range.
+    let building = sim
+        .spawn_object("DEF", "Americans", 20, 10, 0, &rules)
+        .expect("spawn armed building");
+    let v3 = sim
+        .spawn_object("V3", "Russians", 10, 10, 0, &rules)
+        .expect("spawn V3");
+    sim.resolve_type_handles(&rules);
+    let missile = sim
+        .substrate
+        .spawn_manager(v3)
+        .and_then(|m| m.slots()[0].spawn())
+        .expect("missile child");
+    sim.session.set_binary_frame_for_test(1);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(1);
+    for _ in 0..4 {
+        sim.substrate.update_spawn_manager(v3, |manager| {
+            manager.set_target(Some(TargetKind::Entity(building)));
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, v3, &mut FrameEffects::default());
+    }
+    let _ = sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
+    assert!(
+        !sim.substrate.entities.in_limbo(missile),
+        "missile launched"
+    );
+    assert_eq!(
+        sim.substrate.entities.health(building).map(|h| h.current()),
+        Some(1000)
+    );
+    let facing_before = sim
+        .substrate
+        .entities
+        .body_facing(building)
+        .expect("building facing")
+        .destination();
+    let rng_before = sim.scenario_rng.clone();
+    let mut expected_rng = rng_before.clone();
+    let draw = expected_rng.next_u32();
+    let expected_direction = ((draw & 0xFF) as u16) << 8;
+    let mut detonated = None;
+    for frame in 0..512u32 {
+        sim.session.set_binary_frame_for_test(100 + frame);
+        let mut fx = FrameEffects::default();
+        sim.process_rocket(missile, &rules, &mut fx);
+        let _ = sim.apply_call_follow_ups(&rules, &mut fx);
+        if !sim.substrate.entities.is_object_alive(missile) {
+            detonated = Some(frame);
+            break;
+        }
+    }
+    assert!(detonated.is_some(), "the missile detonated");
+    assert_eq!(
+        sim.substrate.entities.health(building).map(|h| h.current()),
+        Some(800),
+        "the rocket damaged the building without destroying it"
+    );
+    assert!(
+        sim.substrate.entities.is_object_alive(building),
+        "the building survives to run its hit response"
+    );
+    assert_eq!(
+        sim.scenario_rng.logical_state(),
+        expected_rng.logical_state(),
+        "the hit drew exactly one Scenario direction"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_facing(building)
+            .expect("building facing")
+            .destination(),
+        expected_direction,
+        "the missile's Aircraft source turned the turret to the drawn direction \
+         (before: {facing_before:#06x}, draw: {draw:#010x})"
     );
 }

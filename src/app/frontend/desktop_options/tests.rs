@@ -27,7 +27,7 @@ fn first_volume_save_imports_selected_installation_and_refreshes_rules() {
         fs::create_dir(&directory).unwrap();
         fs::write(
             directory.join("RA2MD.INI"),
-            format!("[VERA]\nOriginalAI={value}\n[Audio]\nScoreVolume=0.3\n"),
+            format!("[VERA]\nBuildingProductionQueue={value}\n[Audio]\nScoreVolume=0.3\n"),
         )
         .unwrap();
     }
@@ -43,13 +43,13 @@ fn first_volume_save_imports_selected_installation_and_refreshes_rules() {
     let config = load("");
     let legacy = profile_file::legacy_snapshot(&config.paths).unwrap();
     let profile = read(&legacy);
-    assert!(profile.original_ai());
+    assert!(profile.building_production_queue());
     let changes = BTreeMap::from([("Score".into(), json!(60))]);
     let (after, _) = controls::edit(&profile, &changes, &devices()).unwrap();
     assert!(changes_rules(None, &after));
     assert!(!changes_rules(Some(&profile), &after));
     let imported = read(&patch_options(&profile, &after, &legacy));
-    assert!(imported.original_ai());
+    assert!(imported.building_production_queue());
     assert_eq!(imported.score_volume(), 0.6);
 
     fs::write(
@@ -59,7 +59,7 @@ fn first_volume_save_imports_selected_installation_and_refreshes_rules() {
     .unwrap();
     let custom = load("SettingsDir=custom\n");
     assert_eq!(custom.paths.legacy_settings_dir(), root.join("custom"));
-    assert!(!read(&profile_file::legacy_snapshot(&custom.paths).unwrap()).original_ai());
+    assert!(!read(&profile_file::legacy_snapshot(&custom.paths).unwrap()).building_production_queue());
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn first_launcher_edit_previews_the_same_profile_that_apply_imports() {
     let root = temp.path();
     let game = root.join("game");
     fs::create_dir(&game).unwrap();
-    fs::write(game.join("RA2MD.INI"),b"[VERA]\nOriginalAI=yes\n[Paths]\nGameDir=wrong\n[Audio]\nScoreVolume=0.3\n[MultiPlayer]\nHandle=Jos\xe9\n").unwrap();
+    fs::write(game.join("RA2MD.INI"),b"[VERA]\nBuildingProductionQueue=yes\n[Paths]\nGameDir=wrong\n[Audio]\nScoreVolume=0.3\n[MultiPlayer]\nHandle=Jos\xe9\n").unwrap();
     fs::write(game.join("KeyboardMD.ini"), b"[Hotkey]\nStopObject=88\n").unwrap();
     let setup = b"[Paths]\nGameDir=game\nImportSettings=yes\n[VERA]\nInputDelayTicks=2\n";
     let path = root.join("VERA.INI");
@@ -78,7 +78,7 @@ fn first_launcher_edit_previews_the_same_profile_that_apply_imports() {
     assert!(!existing);
     assert_eq!(fs::read(&path).unwrap(), setup);
     let before = read(&original);
-    assert!(before.original_ai());
+    assert!(before.building_production_queue());
     assert_eq!(before.score_volume(), 0.3);
     let changes = BTreeMap::from([("Score".into(), json!(60))]);
     let (after, _) = controls::edit(&before, &changes, &devices()).unwrap();
@@ -110,7 +110,7 @@ fn match_defaults_keep_the_campaign_preference_and_use_launch_codes() {
             let saved = read(&patch_options(&before, &after, b""));
             assert_eq!(
                 controls::match_defaults(&saved),
-                json!({"gameSpeed":speed, "difficulty":difficulty, "offlineCheats":false, "originalAi":false})
+                json!({"gameSpeed":speed, "difficulty":difficulty, "offlineCheats":false})
             );
         }
     }
@@ -131,13 +131,13 @@ fn difficulty_is_a_campaign_default_and_is_absent_from_settings_rows() {
 }
 
 #[test]
-fn original_ai_is_a_skirmish_rule_requiring_a_new_agreement() {
-    let before = read(b"[VERA]\nOriginalAI=no\n");
+fn retired_original_ai_setting_cannot_override_the_selected_opponent() {
+    let before = read(b"[VERA]\nOriginalAI=yes\n");
+    let defaults = controls::match_defaults(&before);
+    assert!(defaults.get("originalAi").is_none());
+    assert!(!changes_rules(Some(&before), &read(b"")));
     let changes = BTreeMap::from([("OriginalAi".into(), json!(true))]);
-    let (after, _) = controls::edit(&before, &changes, &devices()).unwrap();
-    assert!(changes_rules(Some(&before), &after));
-    let saved = read(&patch_options(&before, &after, b""));
-    assert_eq!(controls::match_defaults(&saved)["originalAi"], true);
+    assert!(controls::edit(&before, &changes, &devices()).is_err());
 }
 
 #[test]
