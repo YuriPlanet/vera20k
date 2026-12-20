@@ -1350,7 +1350,7 @@ pub(crate) fn think_keeping(
         .unreachable
         .retain(|id| memory.objects.contains_key(id));
     if tuning.deploy_infantry {
-        deploy_infantry(sim, view, profiles, state, orders, log);
+        deploy_infantry(sim, view, profiles, tuning, state, orders, log);
     }
     if tuning.kite_air {
         kite::kite_air(sim, view, profiles, state, orders, log);
@@ -3987,6 +3987,54 @@ fn seats_left(profile: &Profile, carrier: &Own, state: &ArmyState) -> i32 {
     }
 }
 
+/// The house's `Gunner=` carriers, and how many of them have a gunner
+/// aboard or on its way in (`CrewPlan=`, [`super::crew_plan::may_crew`]).
+fn gunner_carriers(
+    view: &View,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &ArmyState,
+) -> (i64, i64) {
+    if !tuning.crew_plan {
+        return (0, 0);
+    }
+    let mut carriers = 0;
+    let mut crewed = 0;
+    for unit in view.own.iter().filter(|unit| unit.kind.fights()) {
+        if !profiles.get(unit.type_id).is_some_and(|p| p.gunner) {
+            continue;
+        }
+        carriers += 1;
+        if unit.passengers > 0 || state.boarding.values().any(|&(to, _)| to == unit.id) {
+            crewed += 1;
+        }
+    }
+    (carriers, crewed)
+}
+
+/// Production needs the current fleet's limit for repairers and the
+/// expanded fleet's limit when planning a new carrier with its crew.
+pub(super) struct FreeSeats {
+    pub gunners: Vec<InternedId>,
+    pub riders: Vec<InternedId>,
+    pub can_crew_existing: bool,
+    pub can_crew_new: bool,
+}
+
+/// Whether the C4 commando `unit` has a charge to plant (`MultiTactics=`,
+/// [`tactics::manage_c4`]): a building it plants on stands in its reach.
+fn c4_job(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    unit: &Own,
+) -> bool {
+    tuning.multi_tactics
+        && profiles.get(unit.type_id).is_some_and(|p| p.c4)
+        && tactics::c4_target(sim, view, profiles, unit).is_some()
+}
+
 pub(crate) use transports::DROP_MIN_BUILDING_RATE;
 
 pub(crate) fn lift_seats_needed(
@@ -4002,13 +4050,19 @@ pub(crate) fn lift_seats_needed(
 /// The seats free in the army's carriers at home, by carrier type: each
 /// `Gunner=` carrier with its gunner's seat empty, and each seat to fire
 /// from in `OpenTopped=` ones; the carriers kept for repairers left out.
-pub(crate) fn free_seats(
+/// With `CrewPlan=`, past ten `Gunner=` carriers only the gunners' seats
+/// that leave more than half of them empty
+/// ([`super::crew_plan::may_crew`]).
+pub(super) fn free_seats(
     view: &View,
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &ArmyState,
-) -> (Vec<InternedId>, Vec<InternedId>) {
+) -> FreeSeats {
     let mut kept = repair_need(view, profiles, tuning, state).map_or(0, |need| need.more);
+    let (carriers, mut crewed) = gunner_carriers(view, profiles, tuning, state);
+    let can_crew_existing = !tuning.crew_plan || super::crew_plan::may_crew(carriers, crewed);
+    let can_crew_new = !tuning.crew_plan || super::crew_plan::may_crew(carriers + 1, crewed);
     let mut gunners = Vec::new();
     let mut riders = Vec::new();
     for unit in view.army().filter(|unit| can_board(state, unit)) {
@@ -4017,6 +4071,12 @@ pub(crate) fn free_seats(
         };
         let left = seats_left(profile, unit, state);
         if profile.gunner && left > 0 {
+            if tuning.crew_plan {
+                if !super::crew_plan::may_crew(carriers, crewed) {
+                    continue;
+                }
+                crewed += 1;
+            }
             if kept > 0
                 && profiles
                     .repair_kit()
@@ -4030,7 +4090,12 @@ pub(crate) fn free_seats(
             riders.extend(std::iter::repeat_n(unit.type_id, left.max(0) as usize));
         }
     }
-    (gunners, riders)
+    FreeSeats {
+        gunners,
+        riders,
+        can_crew_existing,
+        can_crew_new,
+    }
 }
 
 /// The repairers the army wants (`FillCarriers=`): `Gunner=` carriers with
@@ -4110,6 +4175,9 @@ fn board(army: &mut Force, profiles: &Profiles, unit: &Own, carrier: &Own) -> bo
 /// type that adds most to the army's edge over the enemy it plans against
 /// goes in, nearest first, while one adds anything: Guardian GIs where tanks
 /// and aircraft come, GIs where infantry does, none where walking does more.
+/// With `CrewPlan=` an IFV's gunner is only one of
+/// [`super::crew_plan::GUNNER_CREW`], a SEAL or Tanya with no charge to
+/// plant, and past ten IFVs more than half stay empty, the repairers too.
 /// At home they walk across the base to it; out with an attack only infantry
 /// close by goes in. The carrier stops for them. Returns the units on their
 /// way in, which the army leaves be.
@@ -4171,6 +4239,11 @@ fn fill_carriers(
         })
         .collect();
 
+    // With `CrewPlan=`, past ten `Gunner=` carriers more than half stay
+    // empty ([`super::crew_plan::may_crew`]).
+    let (gunners, mut crewed) = gunner_carriers(view, profiles, tuning, state);
+    let crew_room = |crewed: i64| !tuning.crew_plan || super::crew_plan::may_crew(gunners, crewed);
+
     // The repairers first: engineers into the empty carriers farthest back.
     let mut kept: Vec<u64> = Vec::new();
     if let Some(need) = repair_need(view, profiles, tuning, state)
@@ -4199,6 +4272,10 @@ fn fill_carriers(
             .into_iter()
             .take(usize::try_from(need.more).unwrap_or(0))
         {
+            if !crew_room(crewed) {
+                break;
+            }
+            crewed += 1;
             let nearest = idle
                 .iter()
                 .enumerate()
@@ -4246,6 +4323,16 @@ fn fill_carriers(
                     && !state.boarding.contains_key(&unit.id)
             })
             .collect();
+        // With `CrewPlan=`, a SEAL or Tanya with a charge to plant mans no
+        // IFV.
+        let planting: Vec<u64> = if tuning.crew_plan {
+            crew.iter()
+                .filter(|unit| c4_job(sim, view, profiles, tuning, unit))
+                .map(|unit| unit.id)
+                .collect()
+        } else {
+            Vec::new()
+        };
         // The army as it will be with the infantry on its way in aboard.
         let mut army = army_force.clone();
         for (&id, &(to, _)) in &state.boarding {
@@ -4257,6 +4344,9 @@ fn fill_carriers(
         for &(carrier, profile) in &carriers {
             let mut left = seats_left(profile, carrier, state);
             while left > 0 && !enemy.is_empty() {
+                if profile.gunner && !crew_room(crewed) {
+                    break;
+                }
                 let mut near: Vec<(usize, &Own)> = crew
                     .iter()
                     .copied()
@@ -4270,6 +4360,9 @@ fn fill_carriers(
                 let mut tried: Vec<InternedId> = Vec::new();
                 let mut best: Option<(i128, usize, Force)> = None;
                 for (index, unit) in near {
+                    if profile.gunner && planting.contains(&unit.id) {
+                        continue;
+                    }
                     if tried.contains(&unit.type_id) {
                         continue;
                     }
@@ -4311,6 +4404,9 @@ fn fill_carriers(
                 army = with;
                 current = edge(&army, &enemy, profiles);
                 state.boarding.insert(unit.id, (carrier.id, frame));
+                if profile.gunner {
+                    crewed += 1;
+                }
                 log.push(format!(
                     "{} {} boards {} {} at {:?}: edge {} -> {} against {}",
                     sim.interner().resolve(unit.type_id),
@@ -4363,6 +4459,14 @@ fn fill_carriers(
             };
             if seats_left(profile, carrier, state) <= 0 {
                 continue;
+            }
+            // Past ten, a `Gunner=` carrier waits only for a seat that leaves
+            // more than half of them empty; those kept for repairers have one.
+            if profile.gunner && !kept.contains(&carrier.id) {
+                if !crew_room(crewed) {
+                    continue;
+                }
+                crewed += 1;
             }
             let since = *state.crew_wait.entry(carrier.id).or_insert_with(|| {
                 log.push(format!(
@@ -4505,6 +4609,7 @@ fn deploy_infantry(
     sim: &Simulation,
     view: &View,
     profiles: &Profiles,
+    tuning: &BrainTuning,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     log: &mut Vec<String>,
@@ -4547,14 +4652,16 @@ fn deploy_infantry(
         let Some(profile) = profiles.get(unit.type_id).filter(|profile| profile.deploys) else {
             continue;
         };
-        // Infantry a carrier near it waits for boards instead.
+        // Only a seat this infantry may take should keep it from deploying.
         if !unit.deployed
             && waiting.iter().any(|carrier| {
-                distance_sq(carrier.cell, unit.cell) <= BOARD_CELLS * BOARD_CELLS
-                    && profiles
-                        .part(Part::Gunner(carrier.type_id, unit.type_id))
-                        .or_else(|| profiles.part(Part::Rider(carrier.type_id, unit.type_id)))
-                        .is_some()
+                if distance_sq(carrier.cell, unit.cell) > BOARD_CELLS * BOARD_CELLS {
+                    return false;
+                }
+                let gunner = Part::Gunner(carrier.type_id, unit.type_id);
+                let rider = Part::Rider(carrier.type_id, unit.type_id);
+                ((!tuning.crew_plan || profile.gunner_crew) && profiles.part(gunner).is_some())
+                    || profiles.part(rider).is_some()
             })
         {
             continue;

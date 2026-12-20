@@ -132,6 +132,10 @@ pub(crate) struct Situation {
     /// without its gunner, and each seat of `OpenTopped=` ones.
     pub gunner_seats: Vec<InternedId>,
     pub rider_seats: Vec<InternedId>,
+    /// With `CrewPlan=`, one more `Gunner=` carrier would leave half of them
+    /// or fewer empty past ten ([`super::army::free_seats`]): a new one
+    /// counts empty.
+    pub gunners_full: bool,
     /// The army wants more repairers ([`super::army::repair_need`]): an
     /// engineer for a carrier kept empty for one, and the carrier type to
     /// build while too few stand empty.
@@ -943,10 +947,12 @@ pub(crate) fn plan_with_roster(
             // A carrier that fires with infantry aboard counts with the
             // infantry it would carry; infantry, in a free seat of one.
             // While seats of its type wait at home, one more counts empty.
-            // With `CrewPlan=`, only the infantry that would board it.
+            // With `CrewPlan=`, only the infantry that would board it, and
+            // a `Gunner=` one empty where more than half must stay so.
             let crewed = (profile.gunner || profile.open_topped)
                 && !situation.gunner_seats.contains(&type_id)
-                && !situation.rider_seats.contains(&type_id);
+                && !situation.rider_seats.contains(&type_id)
+                && !(profile.gunner && situation.gunners_full);
             let boarding;
             let crew_for: &[(InternedId, i32)] = if crewed && tuning.crew_plan {
                 boarding = super::crew_plan::boarding_crew(
