@@ -28,14 +28,14 @@ pub const DIALOG: DialogResourceId = DialogResourceId(0x006B);
 
 const SIZE_FILTER: u16 = 0x7122;
 const PLAYER_FILTER: u16 = 0x7123;
-const MODE_LIST: u16 = 0x6EB;
+pub const MODE_LIST: u16 = 0x6EB;
 pub const MAP_LIST: u16 = 0x553;
 const PREVIEW: u16 = 0x468;
 const STATUS_HELP: u16 = 0x695;
-/// The `SS_CENTER` headings: Select Engagement, Game Type, Game Map.
+/// The `SS_CENTER` headings: Select Engagement, Browse, Game Map.
 const HEADINGS: [(u16, &str, &str); 3] = [
     (0x7130, "GUI:SelectEngagement", "Select Engagement"),
-    (0x7131, "GUI:GameType", "Game Type"),
+    (0x7131, "VERA:MapBrowse", "Browse"),
     (0x7132, "GUI:GameMap", "Game Map"),
 ];
 /// VERA: the search line below the lists. Clicking it focuses the edit and
@@ -75,7 +75,7 @@ fn surface(window: RectPx) -> RectPx {
 }
 
 fn spec() -> NodeSpec {
-    // Centre each row vertically in its 19-px band and keep long titles on one
+    // Centre each row vertically in its band and keep long titles on one
     // line with clean left/right padding so they never collide with the
     // scrollbar or lose trailing words to an invisible second line.
     let list_align = (ShellAlign::V_CENTER | ShellAlign::SINGLE_LINE).0.into();
@@ -165,6 +165,13 @@ pub fn sync_page(
         page::set(gui, root, MAP_SEARCH, Prop::Top, Value::Int(0));
         page::set(gui, root, MAP_SEARCH, Prop::AllSelected, Value::Bool(false));
     }
+    page::set(
+        gui,
+        root,
+        MODE_LIST,
+        Prop::RowHeight,
+        Value::Int(modal.mode_geometry(layout).metrics.row_h),
+    );
     let selected = |row: Option<usize>| Value::Int(row.map_or(-1, |row| row as i32));
     for (id, window, rows, top, chosen) in [
         (

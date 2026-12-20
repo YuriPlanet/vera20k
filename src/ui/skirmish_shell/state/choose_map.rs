@@ -21,7 +21,9 @@ use crate::ui::shell::static_reveal::DialogStatics;
 use vera20k_gui::shell::list::{ListMetrics, ShellListGeometry};
 
 use super::super::layout::{ChooseMapModalButton, ChooseMapModalLayout, RectPx};
-use super::super::map_browser::{self, ALL, CAMPAIGNS, CHOICE, Campaigns, MapFilters, MissionPick};
+use super::super::map_browser::{
+    self, ALL, CAMPAIGNS, CHOICE, Campaigns, GAME_TYPES, MapFilters, MissionPick,
+};
 use super::super::online_map_folders::OnlineMapFolders;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,14 +181,10 @@ pub fn ai_rows_beyond_limit_occupied(
         .any(|opponent| opponent.row_type != super::SkirmishAiRowType::None)
 }
 
-/// A list's paint surface: one pixel wider and taller than its window, like
-/// every family list.
-/// VERA: the game-type list's Online Maps row, after the game types. It
-/// lists the online map library's maps, which no game type lists.
+/// The library and its optional category list share one row.
 pub const ONLINE_MAPS_ROW: i32 = i32::MIN;
 
-/// VERA: the game-type list's Favorites row, after the game types and
-/// before Online Maps. It lists the maps the player starred.
+/// Maps the player starred.
 pub const FAVORITES_ROW: i32 = i32::MIN + 1;
 
 /// The folder of seeds saved from Create Random Map.
@@ -221,7 +219,7 @@ impl SkirmishModeSelection {
 fn is_own_row(mode_id: i32) -> bool {
     matches!(
         mode_id,
-        ONLINE_MAPS_ROW | FAVORITES_ROW | RANDOM_MAPS_ROW | CAMPAIGNS | ALL | CHOICE
+        ONLINE_MAPS_ROW | FAVORITES_ROW | RANDOM_MAPS_ROW | CAMPAIGNS | ALL | CHOICE | GAME_TYPES
     ) || SkirmishModeSelection::from(mode_id)
         .online_category()
         .is_some()
@@ -240,6 +238,12 @@ pub fn favorite_key(record: &SkirmishScenarioRecord) -> Option<String> {
 /// Longest search text the chooser takes.
 pub const SEARCH_MAX_CHARS: usize = 32;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    GameTypes,
+    OnlineMaps,
+}
+
 fn list_surface(window: RectPx) -> RectPx {
     RectPx::new(window.x, window.y, window.w + 1, window.h + 1)
 }
@@ -247,9 +251,12 @@ fn list_surface(window: RectPx) -> RectPx {
 #[derive(Debug, Clone)]
 pub struct ChooseMapModalState {
     pub saved_selection: ChooseMapSelection,
-    /// FillModeList binds the mode object to the row (`0x005D6298`),
-    /// and Use Map keeps that object as the current mode (`0x005E7367`).
+    /// The room's eligible catalog entries, including duplicate IDs in mods.
+    /// Folding the browser must never change which maps can be played.
+    game_types: Vec<SkirmishModeSelection>,
+    /// The visible destinations and the children of at most one open group.
     mode_rows: Vec<SkirmishModeSelection>,
+    expanded: Option<Group>,
     online_folders: OnlineMapFolders,
     /// The game type whose maps are listed; the list cursor is on its row
     /// when it has one.
@@ -371,24 +378,27 @@ impl ChooseMapModalState {
         let selected_mode_id = mode_by_id(modes, current_mode_id)
             .or_else(|| modes.first())
             .map_or(current_mode_id, |mode| mode.id);
+        let game_types: Vec<_> = modes
+            .iter()
+            .enumerate()
+            .filter(|(_, mode)| context.permits(mode))
+            .filter_map(|(index, mode)| {
+                if context == ChooseMapContext::Skirmish {
+                    SkirmishModeSelection::for_skirmish_row(index, modes)
+                } else {
+                    // Peers exchange only the ID, which resolves to the first match.
+                    Some(mode.id.into())
+                }
+            })
+            .collect();
         let mut state = Self {
             saved_selection: ChooseMapSelection {
                 mode: current_mode_id.into(),
                 record_index: current_record_index,
             },
-            mode_rows: modes
-                .iter()
-                .enumerate()
-                .filter(|(_, mode)| context.permits(mode))
-                .filter_map(|(index, mode)| {
-                    if context == ChooseMapContext::Skirmish {
-                        SkirmishModeSelection::for_skirmish_row(index, modes)
-                    } else {
-                        // Peers exchange only the ID, which resolves to the first match.
-                        Some(mode.id.into())
-                    }
-                })
-                .collect(),
+            mode_rows: game_types.clone(),
+            game_types,
+            expanded: None,
             selected_mode: selected_mode_id.into(),
             online_folders: OnlineMapFolders::default(),
             random_maps_allowed: false,
@@ -438,17 +448,24 @@ impl ChooseMapModalState {
         records: &[SkirmishScenarioRecord],
         layout: &ChooseMapModalLayout,
     ) {
-        let order = [CHOICE, ALL, FAVORITES_ROW, RANDOM_MAPS_ROW, CAMPAIGNS];
-        self.mode_rows.extend([
-            SkirmishModeSelection::from(CHOICE),
-            SkirmishModeSelection::from(ALL),
-        ]);
-        self.mode_rows.sort_by_key(|row| {
-            order
-                .iter()
-                .position(|id| *id == row.id)
-                .unwrap_or(order.len())
-        });
+        self.mode_rows = [
+            CHOICE,
+            ALL,
+            FAVORITES_ROW,
+            RANDOM_MAPS_ROW,
+            CAMPAIGNS,
+            GAME_TYPES,
+            ONLINE_MAPS_ROW,
+        ]
+        .into_iter()
+        .filter(|&id| match id {
+            CHOICE | ALL => true,
+            GAME_TYPES => !self.game_types.is_empty(),
+            _ => self.mode_rows.contains(&id.into()),
+        })
+        .map(SkirmishModeSelection::from)
+        .collect();
+        self.expanded = None;
         if self.campaigns.current.is_some() {
             self.select_mode(CAMPAIGNS, modes, records, layout);
             return;
@@ -467,19 +484,18 @@ impl ChooseMapModalState {
                 || (id != ONLINE_MAPS_ROW
                     && SkirmishModeSelection::from(id).online_category().is_none())
         });
-        // A saved online category belongs to the expandable Online Maps row.
-        // Only expand it when this room admits the library.
-        let mut fallback = CHOICE;
-        if previous.is_some_and(|id| SkirmishModeSelection::from(id).online_category().is_some())
-            && self.mode_rows.contains(&ONLINE_MAPS_ROW.into())
-        {
-            self.selected_mode = ONLINE_MAPS_ROW.into();
-            self.sync_online_category_rows(layout);
-            fallback = ONLINE_MAPS_ROW;
-        }
-        let target = previous
-            .filter(|id| self.mode_rows.contains(&(*id).into()))
-            .unwrap_or(fallback);
+        // The library can arrive after the visit starts. Keep its root
+        // selected if a remembered category isn't available yet.
+        let target = match previous {
+            Some(id) if self.can_browse(id.into()) => id,
+            Some(id)
+                if SkirmishModeSelection::from(id).online_category().is_some()
+                    && self.can_browse(ONLINE_MAPS_ROW.into()) =>
+            {
+                ONLINE_MAPS_ROW
+            }
+            _ => CHOICE,
+        };
         self.select_mode(target, modes, records, layout);
         if target == CHOICE
             && self.map_row_count() == 0
@@ -540,13 +556,16 @@ impl ChooseMapModalState {
         self.rebuild_keeping_highlight(modes, records, layout);
     }
 
-    /// The listed game types, top row first.
+    pub fn game_types(&self) -> &[SkirmishModeSelection] {
+        &self.game_types
+    }
+
+    /// The browser rows in display order, including group headings.
     pub fn mode_rows(&self) -> &[SkirmishModeSelection] {
         &self.mode_rows
     }
 
-    /// VERA: list the Favorites row after the game types, with the
-    /// player's starred maps.
+    /// Include the player's starred maps.
     pub fn add_favorites_row(&mut self, favorites: std::collections::BTreeSet<String>) {
         if !self.mode_rows.contains(&FAVORITES_ROW.into()) {
             self.mode_rows.push(FAVORITES_ROW.into());
@@ -625,10 +644,9 @@ impl ChooseMapModalState {
     ) -> Option<SkirmishModeSelection> {
         std::iter::once(self.selected_mode)
             .chain(self.random_maps_mode)
-            .chain(self.mode_rows.iter().copied())
+            .chain(self.game_types.iter().copied())
             .find(|row| {
-                self.mode_rows.contains(row)
-                    && !is_own_row(row.id)
+                self.game_types.contains(row)
                     && row
                         .resolve(modes)
                         .is_some_and(|mode| mode.random_maps_allowed)
@@ -691,29 +709,62 @@ impl ChooseMapModalState {
         self.online_folders = folders;
     }
 
-    fn sync_online_category_rows(&mut self, layout: &ChooseMapModalLayout) {
-        let expanded = self
-            .mode_rows
-            .last()
-            .is_some_and(|row| row.online_category().is_some());
-        let show = self.online_maps_selected() && self.online_folders.has_categories();
-        if expanded == show {
-            return;
+    fn can_browse(&self, mode: SkirmishModeSelection) -> bool {
+        if mode.online_category().is_some() {
+            self.online_folders.has_categories() && self.mode_rows.contains(&ONLINE_MAPS_ROW.into())
+        } else if is_own_row(mode.id) {
+            mode.id != GAME_TYPES && self.mode_rows.contains(&mode)
+        } else {
+            self.game_types.contains(&mode)
         }
-        if show {
-            // Bring Online Maps up the list so its newly opened folders are visible.
-            let parent = self.mode_rows.len().saturating_sub(1);
+    }
+
+    /// The arrow on a parent reflects the open group, independently of the
+    /// selection supplying the right-hand list.
+    pub fn group_open(&self, id: i32) -> Option<bool> {
+        match id {
+            GAME_TYPES => Some(self.expanded == Some(Group::GameTypes)),
+            ONLINE_MAPS_ROW => Some(self.expanded == Some(Group::OnlineMaps)),
+            _ => None,
+        }
+    }
+
+    fn toggle_group(&mut self, group: Group, layout: &ChooseMapModalLayout) {
+        self.expanded = (self.expanded != Some(group)).then_some(group);
+        self.sync_group_rows(layout);
+    }
+
+    fn sync_group_rows(&mut self, layout: &ChooseMapModalLayout) {
+        self.mode_rows.retain(|row| row.online_category().is_none());
+        if let Some(index) = self.mode_rows.iter().position(|row| row.id == GAME_TYPES) {
+            self.mode_rows.retain(|row| is_own_row(row.id));
+            if self.expanded == Some(Group::GameTypes) {
+                self.mode_rows
+                    .splice(index + 1..index + 1, self.game_types.iter().copied());
+            }
+        }
+        if self.expanded == Some(Group::OnlineMaps) && self.online_folders.has_categories() {
             self.mode_rows.extend(
                 (0..ONLINE_CATEGORIES.len())
                     .map(|i| SkirmishModeSelection::from(FIRST_ONLINE_CATEGORY + i as i32)),
             );
-            self.mode_top_index = parent.min(self.mode_geometry(layout).max_top);
-        } else {
-            self.mode_rows.retain(|row| row.online_category().is_none());
-            if self.selected_mode.online_category().is_some() {
-                self.selected_mode = ONLINE_MAPS_ROW.into();
-            }
-            self.mode_top_index = self.mode_top_index.min(self.mode_geometry(layout).max_top);
+        }
+        let geometry = self.mode_geometry(layout);
+        self.mode_top_index = self.mode_top_index.min(geometry.max_top);
+        if let Some(parent) = self
+            .mode_rows
+            .iter()
+            .position(|row| self.group_open(row.id) == Some(true))
+        {
+            let focus = self
+                .selected_mode_row()
+                .filter(|&row| row > parent && self.mode_rows[row].id != ONLINE_MAPS_ROW)
+                .unwrap_or(parent + 1);
+            self.mode_top_index = self
+                .mode_top_index
+                .min(parent)
+                .max((focus + 1).saturating_sub(geometry.visible_rows))
+                .min(geometry.max_top);
         }
     }
 
@@ -730,7 +781,20 @@ impl ChooseMapModalState {
         records: &[SkirmishScenarioRecord],
         layout: &ChooseMapModalLayout,
     ) {
-        self.sync_online_category_rows(layout);
+        if self.selected_mode.online_category().is_some() && !self.online_folders.has_categories() {
+            self.selected_mode = ONLINE_MAPS_ROW.into();
+        }
+        // New library data can add or remove category rows. Leave the
+        // player's scroll position alone while browsing the same rows.
+        if self.expanded == Some(Group::OnlineMaps)
+            && self.online_folders.has_categories()
+                != self
+                    .mode_rows
+                    .last()
+                    .is_some_and(|row| row.online_category().is_some())
+        {
+            self.sync_group_rows(layout);
+        }
         if self.row_labels.is_none() {
             self.rebuild_keeping_highlight(modes, records, layout);
         }
@@ -771,11 +835,19 @@ impl ChooseMapModalState {
     }
 
     pub fn mode_geometry(&self, layout: &ChooseMapModalLayout) -> ShellListGeometry {
+        let mut metrics = ListMetrics::scaled(layout.scale);
+        if self.mode_rows.iter().any(|r| r.id == GAME_TYPES) {
+            // Leave room for all nine standard modes and the seven root rows.
+            // Larger mod catalogs keep the list's regular scroll behavior.
+            let room = (layout.mode_list.h - 1) / 16;
+            let scaled = |n: f32| (n * layout.scale.factor()).round() as i32;
+            metrics.row_h = room.clamp(scaled(17.0).max(1), scaled(24.0).max(1));
+        }
         ShellListGeometry::new(
             list_surface(layout.mode_list),
             self.mode_rows.len(),
             self.mode_top_index,
-            ListMetrics::scaled(layout.scale),
+            metrics,
         )
     }
 
@@ -793,11 +865,19 @@ impl ChooseMapModalState {
             .and_then(|idx| self.filtered_record_indices.get(idx).copied())
     }
 
-    /// The row of the selected game type in the game-type list.
+    /// A hidden selection highlights its parent without replacing the
+    /// catalog entry used by Use Map.
     pub fn selected_mode_row(&self) -> Option<usize> {
-        self.mode_rows
-            .iter()
-            .position(|mode| *mode == self.selected_mode)
+        let find = |mode| self.mode_rows.iter().position(|&row| row == mode);
+        find(self.selected_mode).or_else(|| {
+            if self.selected_mode.online_category().is_some() {
+                find(ONLINE_MAPS_ROW.into())
+            } else if self.game_types.contains(&self.selected_mode) {
+                find(GAME_TYPES.into())
+            } else {
+                None
+            }
+        })
     }
 
     fn build_map_list(&mut self, modes: &[SkirmishGameMode], records: &[SkirmishScenarioRecord]) {
@@ -835,7 +915,7 @@ impl ChooseMapModalState {
             let category = self.selected_mode.online_category().map(|(slug, _)| slug);
             let online_listed = self.mode_rows.contains(&ONLINE_MAPS_ROW.into());
             let mut listed: Vec<_> = self
-                .mode_rows
+                .game_types
                 .iter()
                 .filter_map(|row| row.resolve(modes).map(|mode| (*row, mode)))
                 .filter(|(_, mode)| mode.class != crate::skirmish_modes::MpModeClass::Cooperative)
@@ -912,9 +992,7 @@ impl ChooseMapModalState {
         layout: &ChooseMapModalLayout,
     ) -> bool {
         let mode = mode.into();
-        if (is_own_row(mode.id) && !self.mode_rows.contains(&mode))
-            || (!is_own_row(mode.id) && mode.resolve(modes).is_none())
-        {
+        if !self.can_browse(mode) || (!is_own_row(mode.id) && mode.resolve(modes).is_none()) {
             return false;
         }
         self.reselect_name = self
@@ -923,7 +1001,14 @@ impl ChooseMapModalState {
             .map(|record| record.display_name.clone())
             .unwrap_or_default();
         self.selected_mode = mode;
-        self.sync_online_category_rows(layout);
+        self.expanded = if self.online_maps_selected() {
+            Some(Group::OnlineMaps)
+        } else if !is_own_row(mode.id) && self.expanded == Some(Group::GameTypes) {
+            Some(Group::GameTypes)
+        } else {
+            None
+        };
+        self.sync_group_rows(layout);
         self.random_maps_mode = self.random_maps_game_mode(modes);
         self.build_map_list(modes, records);
         self.reselect(records, layout);
@@ -1088,13 +1173,9 @@ impl ChooseMapModalState {
         }
     }
 
-    /// A press on game-type row `row` (`0x0061A948`). A row whose index
-    /// equals the last one clicked (`[0x8316FC]`, which lives across chooser
-    /// visits and starts at -1) moves the cursor without rebuilding the map
-    /// list (`0x005E6BB7`). VERA rebuilds if the mode selection changes to or
-    /// from an explicit catalog entry, since the remembered row can outlive
-    /// the map list built for that entry. Online Maps and Favorites always
-    /// rebuild their lists. Returns whether it rebuilt.
+    /// A group can put a different mode at the same row between clicks.
+    /// Skip a repeated selection only when both row and catalog entry match.
+    /// Returns whether the map list changed.
     pub fn click_mode_row(
         &mut self,
         row: usize,
@@ -1106,17 +1187,26 @@ impl ChooseMapModalState {
         let Some(&mode) = self.mode_rows.get(row) else {
             return false;
         };
-        let changes_catalog_entry = self.selected_mode != mode
-            && (self.selected_mode.catalog_index.is_some() || mode.catalog_index.is_some());
-        if *last_mode_row == Some(row)
-            && !is_own_row(self.selected_mode.id)
-            && !is_own_row(mode.id)
-            && !changes_catalog_entry
-        {
-            self.selected_mode = mode;
+        // Folding a branch leaves the current selection, search, filters
+        // and map preview intact. Never publish a group as a game type.
+        if mode.id == GAME_TYPES {
+            self.toggle_group(Group::GameTypes, layout);
+            return false;
+        }
+        if mode.id == ONLINE_MAPS_ROW && self.online_maps_selected() {
+            self.toggle_group(Group::OnlineMaps, layout);
+            return false;
+        }
+        if *last_mode_row == Some(row) && self.selected_mode == mode && !is_own_row(mode.id) {
             return false;
         }
         *last_mode_row = Some(row);
+        // A second press on the active category removes its filter.
+        let mode = if mode.online_category().is_some() && self.selected_mode == mode {
+            ONLINE_MAPS_ROW.into()
+        } else {
+            mode
+        };
         if self.campaigns_selected()
             || matches!(
                 mode.id,
@@ -1299,6 +1389,191 @@ mod tests {
     }
 
     #[test]
+    fn browser_folds_game_types_without_changing_the_selected_map() {
+        use crate::ui::skirmish_shell::{choose_map_page, page::Pointer};
+        let modes = stock_skirmish_modes();
+        let mut map = record_for("Frozen sea", &["standard"]);
+        map.player_capacity = 30;
+        map.dimensions = Some([155, 335]);
+        let records = [map];
+        for (w, h) in [(640, 480), (800, 600), (1280, 720)] {
+            let layout = compute_choose_map_modal_layout(w, h);
+            let context = ChooseMapContext::Network {
+                observer: false,
+                tournament_room: false,
+                clan_room: false,
+            };
+            let mut modal =
+                ChooseMapModalState::open(context, 1, Some(0), &modes, &records, &layout);
+            modal.add_favorites_row(Default::default());
+            modal.add_random_maps_row(&modes);
+            modal.add_campaigns(test_campaigns(None));
+            modal.add_online_maps_row();
+            modal.open_collections(Some(ALL), &modes, &records, &layout);
+            let ids =
+                |m: &ChooseMapModalState| m.mode_rows().iter().map(|m| m.id).collect::<Vec<_>>();
+            assert_eq!(
+                ids(&modal),
+                [
+                    CHOICE,
+                    ALL,
+                    FAVORITES_ROW,
+                    RANDOM_MAPS_ROW,
+                    CAMPAIGNS,
+                    GAME_TYPES,
+                    ONLINE_MAPS_ROW
+                ]
+            );
+            assert!(!modal.select_mode(GAME_TYPES, &modes, &records, &layout));
+            let mut controller = crate::ui::shell::controller::DialogController::default();
+            let mut last = None;
+            let mut press = |modal: &mut ChooseMapModalState, id| {
+                let index = ids(modal).iter().position(|&i| i == id).unwrap();
+                let rect = modal
+                    .mode_geometry(&layout)
+                    .row(index - modal.mode_top_index);
+                assert!(rect.h > 0);
+                let mut rebuilt = false;
+                for at in [Pointer::Down, Pointer::Up] {
+                    rebuilt |= choose_map_page::pointer(
+                        &mut controller,
+                        modal,
+                        &layout,
+                        (&modes, &records),
+                        &mut last,
+                        at,
+                        rect.x + rect.w - 14,
+                        rect.y + rect.h / 2,
+                        &|_| 0,
+                    )
+                    .rebuilt;
+                }
+                rebuilt
+            };
+            assert!(!press(&mut modal, GAME_TYPES));
+            assert_eq!(modal.selected_mode.id, ALL);
+            assert_eq!(modal.mode_rows().len(), 7 + modes.len());
+            assert_eq!(modal.mode_geometry(&layout).max_top, 0);
+            assert!(press(&mut modal, 1));
+            modal.set_search("sea".into(), &modes, &records, &layout);
+            modal.set_filters(
+                MapFilters {
+                    size: 1,
+                    players: 3,
+                },
+                &modes,
+                &records,
+                &layout,
+            );
+            let pick = modal.accept_selection().unwrap();
+            assert_eq!(pick.mode.id, 1);
+            assert!(!press(&mut modal, GAME_TYPES));
+            assert_eq!(modal.selected_mode_row(), Some(5));
+            assert_eq!(modal.mode_rows().len(), 7);
+            assert_eq!(modal.accept_selection(), Some(pick));
+            assert_eq!(modal.search, "sea");
+            assert_eq!((modal.filters.size, modal.filters.players), (1, 3));
+            assert!(modal.random_map_button_enabled());
+            // Reopening uses the catalog entry, never the group ID.
+            let mut next =
+                ChooseMapModalState::open(context, 1, Some(0), &modes, &records, &layout);
+            next.open_collections(Some(pick.mode.id), &modes, &records, &layout);
+            assert_eq!(next.accept_selection(), Some(pick));
+            assert_eq!(
+                next.mode_rows()[next.selected_mode_row().unwrap()].id,
+                GAME_TYPES
+            );
+        }
+    }
+
+    #[test]
+    fn late_library_categories_respect_the_open_group() {
+        let modes = stock_skirmish_modes();
+        let layout = compute_choose_map_modal_layout(800, 600);
+        let mut modal =
+            ChooseMapModalState::open(ChooseMapContext::Skirmish, 1, None, &modes, &[], &layout);
+        modal.add_online_maps_row();
+        modal.open_collections(Some(ALL), &modes, &[], &layout);
+        let mut last = None;
+        let mut press = |m: &mut ChooseMapModalState, id| {
+            let i = m.mode_rows().iter().position(|row| row.id == id).unwrap();
+            m.click_mode_row(i, &layout, &modes, &[], &mut last)
+        };
+        assert!(press(&mut modal, ONLINE_MAPS_ROW));
+        assert!(!press(&mut modal, GAME_TYPES));
+        modal.set_online_categories(OnlineMapFolders::from_memberships(
+            [("a".repeat(64), vec!["duels".into()])].into(),
+        ));
+        modal.refresh(&modes, &[], &layout);
+        assert_eq!(modal.group_open(GAME_TYPES), Some(true));
+        assert!(
+            !modal
+                .mode_rows()
+                .iter()
+                .any(|r| r.online_category().is_some())
+        );
+        assert!(!press(&mut modal, ONLINE_MAPS_ROW));
+        assert_eq!(modal.group_open(GAME_TYPES), Some(false));
+        assert!(
+            !modal
+                .mode_rows()
+                .iter()
+                .any(|r| r.resolve(&modes).is_some())
+        );
+        assert_eq!(modal.mode_rows().len(), 4 + ONLINE_CATEGORIES.len());
+        assert!(press(&mut modal, FIRST_ONLINE_CATEGORY));
+        assert!(!press(&mut modal, ONLINE_MAPS_ROW));
+        assert_eq!(modal.selected_mode.id, FIRST_ONLINE_CATEGORY);
+        assert_eq!(modal.mode_rows().len(), 4);
+        assert!(!press(&mut modal, ONLINE_MAPS_ROW));
+        assert!(press(&mut modal, FIRST_ONLINE_CATEGORY));
+        assert_eq!(modal.selected_mode.id, ONLINE_MAPS_ROW);
+        assert!(press(&mut modal, FIRST_ONLINE_CATEGORY));
+        assert!(!press(&mut modal, GAME_TYPES));
+        assert!(modal.online_maps_selected());
+        assert_eq!(
+            modal.mode_rows()[modal.selected_mode_row().unwrap()].id,
+            ONLINE_MAPS_ROW
+        );
+        assert!(press(&mut modal, ALL));
+        assert_eq!(modal.mode_rows().len(), 4);
+        assert_eq!(modal.mode_top_index, 0);
+    }
+
+    #[test]
+    fn folded_mod_game_types_preserve_duplicate_ids_and_scroll_to_the_selection() {
+        let layout = compute_choose_map_modal_layout(640, 480);
+        let mut modes = vec![stock_skirmish_modes()[0].clone(); 32];
+        modes[31].map_filter = "modded".into();
+        let records = [record_for("Bay", &["modded"])];
+        let mut modal = ChooseMapModalState::open(
+            ChooseMapContext::Skirmish,
+            1,
+            None,
+            &modes,
+            &records,
+            &layout,
+        );
+        modal.open_collections(Some(ALL), &modes, &records, &layout);
+        let mut last = None;
+        assert!(!modal.click_mode_row(2, &layout, &modes, &records, &mut last));
+        let final_row = modal.mode_rows().len() - 1;
+        assert!(modal.click_mode_row(final_row, &layout, &modes, &records, &mut last));
+        let pick = modal.accept_selection().unwrap();
+        assert_eq!(pick.mode.catalog_index, Some(31));
+        assert!(!modal.click_mode_row(2, &layout, &modes, &records, &mut last));
+        assert_eq!(modal.mode_top_index, 0);
+        assert_eq!(modal.accept_selection(), Some(pick));
+        assert!(!modal.click_mode_row(2, &layout, &modes, &records, &mut last));
+        assert_eq!(modal.selected_mode_row(), Some(final_row));
+        assert_eq!(modal.mode_top_index, modal.mode_geometry(&layout).max_top);
+        modal.mode_top_index = 3;
+        modal.refresh(&modes, &records, &layout);
+        assert_eq!(modal.mode_top_index, 3);
+        assert_eq!(modal.accept_selection(), Some(pick));
+    }
+
+    #[test]
     fn campaign_search_and_arrows_select_stages_not_headings_or_map_records() {
         use crate::ui::skirmish_shell::choose_map_page as page;
 
@@ -1356,6 +1631,12 @@ mod tests {
         assert_eq!(modal.map_row_count(), 0);
         assert!(!modal.button_enabled(ChooseMapModalButton::UseMap0x6c5));
         assert_eq!(modal.cancel_selection().record_index, Some(0));
+        let types = modal
+            .mode_rows()
+            .iter()
+            .position(|r| r.id == GAME_TYPES)
+            .unwrap();
+        assert!(!modal.click_mode_row(types, &layout, &modes, &records, &mut last));
         let battle = modal
             .mode_rows()
             .iter()
