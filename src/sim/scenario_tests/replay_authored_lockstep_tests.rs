@@ -591,6 +591,50 @@ fn add_action(map: &[u8], trigger: &str, tag: &str, seconds: u8, action: &str) -
 }
 
 #[test]
+#[ignore = "requires retail archives for map infantry and house objectives"]
+fn missing_infantry_cell_does_not_block_destroyed_house_objectives() {
+    let (root, _) = crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");
+    let directory = TestDirectory::new("infantry-objectives");
+    let map = b"[Basic]\nNewINIFormat=4\nMultiplayerOnly=1\nMaxPlayers=2\n\
+        [Map]\nTheater=TEMPERATE\nSize=0,0,32,32\nLocalSize=2,4,28,22\n\
+        [Waypoints]\n0=24022\n1=28042\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+        [VariableNames]\n0=NoArmy,0\n1=NoObjects,0\n2=Started,0\n\
+        [Triggers]\nT0=Neutral,<none>,Army,0,1,1,1,0\nT1=Neutral,<none>,Objects,0,1,1,1,0\nT2=Neutral,<none>,Start,0,1,1,1,0\n\
+        [Tags]\nA0=0,Army,T0\nA1=0,Objects,T1\nA2=0,Start,T2\n\
+        [Events]\nT0=1,9,0,12\nT1=1,11,0,12\nT2=1,8,0,12\n\
+        [Actions]\nT0=1,56,0,0,0,0,0,0,A\nT1=1,56,0,1,0,0,0,0,A\nT2=1,56,0,2,0,0,0,0,A\n";
+    for (x, missing) in [(16, true), (17, false)] {
+        let name = format!("Objective{x}.map");
+        let soldier = format!("Neutral,E1,256,{x},16,1,Guard,0,None,0,-1,0,0,1");
+        directory.write(&name, &set_ini_values(map, "Infantry", &[("0", &soldier)]));
+        let path = directory.path().join(&name);
+        let file = path.to_str().unwrap();
+        let mut session = battle_session(&name, &[(LaunchCountry::Russia, AiDifficulty::Normal)]);
+        session.options.unit_count = 0;
+        session.options.bases = true;
+        let mut recording = AuthoredReplay::begin(
+            &root,
+            file,
+            MatchLaunchDescriptor::from_resolved(session).unwrap(),
+            ScenarioGameMode::Skirmish,
+            Default::default(),
+        );
+        assert_eq!(recording.scene.map.entities.len(), 1);
+        recording.frame(&[]);
+        let sim = recording.scene.sim();
+        let neutral = sim.interner().get("Neutral").unwrap();
+        assert_eq!(
+            sim.houses()[&neutral].tracking().active_for_test().1,
+            i32::from(!missing)
+        );
+        let flags = [0, 1, 2].map(|i| sim.trigger_runtime().local_variable_is_set(i));
+        assert_eq!(flags, [missing, missing, true]);
+        let log = recording.roundtrip();
+        recording.verify(&root, file, &log);
+    }
+}
+
+#[test]
 #[ignore = "requires retail archives for recording and replaying a Battle start"]
 fn older_recordings_rebuild_base_ids_before_support_units() {
     let (root, _) = crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");
