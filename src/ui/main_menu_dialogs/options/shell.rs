@@ -915,12 +915,10 @@ impl LauncherOptionsLayout {
             .into_iter()
             .filter(|setting| match setting {
                 // The clips play in a skirmish only (`app::commander_feedback`),
-                // Original AI changes only offline games (docs/en/vera-ai.md),
                 // and Allow cheat codes applies only to offline Skirmish/Campaign;
                 // under FF's group a 640x480 page has no row left for offline boxes.
                 Setting::Checkbox(
                     LauncherCheckboxId::CommanderFeedback
-                    | LauncherCheckboxId::OriginalAi
                     | LauncherCheckboxId::AllowCheats,
                 ) => template != PauseMenuTemplate::Internet,
                 _ => true,
@@ -2445,7 +2443,7 @@ mod tests {
                 .collect();
             assert_eq!(
                 checks.len(),
-                5 + 4 * usize::from(cfg!(target_os = "android"))
+                4 + 4 * usize::from(cfg!(target_os = "android"))
             );
             assert!(
                 checks
@@ -3075,14 +3073,11 @@ mod tests {
         }
     }
 
-    /// A skirmish's Game Options page keeps the Commander Clips and Original
-    /// AI boxes; an Internet match's leaves them out, as no clip plays there
-    /// and its computers play VERA AI whatever the box says.
+    /// Commander clips and cheat codes are offline options.
     #[test]
     fn offline_boxes_stay_off_an_internet_match_page() {
         for id in [
             LauncherCheckboxId::CommanderFeedback,
-            LauncherCheckboxId::OriginalAi,
             LauncherCheckboxId::AllowCheats,
         ] {
             let has_box = |internet| {

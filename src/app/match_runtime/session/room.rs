@@ -679,42 +679,35 @@ impl MatchSession {
         Ok(removed)
     }
 
+    /// Rows beyond the map's seats are normally Closed. They can hold a
+    /// spectator or an extra controller unless a join already reserved one.
+    pub(super) fn unoccupied_extra_row(&self, row: u8) -> bool {
+        self.network_vacancy(row)
+            .is_some_and(|vacancy| vacancy != NetworkVacancy::Waiting)
+    }
+
     /// A VERA room's rows after a change on its host: an Open Observer row
-    /// among the players opens for a player, and past them only the first
-    /// free row after the last spectator stays open, while the host keeps
-    /// spectators, AI playing or not.
+    /// among the players opens for a player. Past the players, keep one
+    /// spectator row open while the host welcomes spectators.
     pub(super) fn keep_spectator_row(&mut self) -> anyhow::Result<()> {
-        let Some(NetworkSession {
-            phase:
-                NetworkPhase::Setup {
-                    launch,
-                    several_observers: true,
-                    ..
-                },
-            ..
-        }) = self.network.as_ref()
-        else {
-            return Ok(());
-        };
-        if !self.host {
+        if !self.host || !self.network_several_observers() {
             return Ok(());
         }
-        let open = self.network_spectators_welcome();
-        // A person or, in a room sharing bases, an AI past the map's seats.
-        let held = |row: u8| {
-            launch
-                .humans
-                .iter()
-                .any(|human| human.raw_slot_index == Some(row))
-                || self.network_display_ai(row).is_some()
-        };
         let players = self.network_player_row_limit();
         let rows = NETWORK_PLAYER_SLOT_COUNT as u8;
-        let after = (players..rows)
-            .filter(|row| held(*row))
-            .last()
-            .map_or(players, |row| row + 1);
-        let spare = (open && after < rows).then_some(after);
+        let spare = if self.network_spectators_welcome() {
+            // Prefer appending after everyone already seated, including
+            // AI sharing a base. If there is no space there, reuse a gap
+            // without moving anyone or taking a pending join's row.
+            let after = (players..rows)
+                .rfind(|&row| self.network_vacancy(row).is_none())
+                .map_or(players, |row| row + 1);
+            (after..rows)
+                .chain(players..after)
+                .find(|&row| self.unoccupied_extra_row(row))
+        } else {
+            None
+        };
         for row in 0..rows {
             let kind = match self.network_vacancy(row) {
                 Some(NetworkVacancy::OpenObserver) if row < players => NetworkRowKind::Open,
@@ -896,23 +889,19 @@ impl MatchSession {
         let first = self.network_player_row_limit();
         let open =
             (0..first).filter(|&row| self.network_vacancy(row) == Some(NetworkVacancy::Open));
-        let taken = |row| {
-            matches!(
-                self.network_vacancy(row),
-                None | Some(NetworkVacancy::Waiting)
-            )
-        };
         let available = if self.campaign_room().is_some() || !self.network_several_observers() {
             open.clone().count()
         } else if self.network_shares_bases() {
             usize::from(rows)
         } else {
             let used = (first..rows)
-                .filter(|&row| taken(row) && !self.network_row_for_observer(row))
+                .filter(|&row| {
+                    !self.unoccupied_extra_row(row) && !self.network_row_for_observer(row)
+                })
                 .count();
             (open.clone().count() + self.shared_start_rows()).saturating_sub(used)
         };
-        open.chain((first..rows).filter(move |&row| !taken(row)))
+        open.chain((first..rows).filter(move |&row| self.unoccupied_extra_row(row)))
             .take(available)
     }
 

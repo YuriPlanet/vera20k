@@ -1209,7 +1209,7 @@ pub fn start_press(
     // A campaign room's map brings its own, so its host may start alone.
     let campaign = session.campaign_room().is_some();
     let armies = session
-        .network_setup()
+        .network_lobby_setup()
         .map_or(0, |launch| launch.humans.len() + launch.opponents.len());
     let dialog = crate::app::shell_network_setup::dialog(wol, shell_layout, session, session_mode);
     let in_progress = crate::app::shell_network_setup::start_phase(protocol.as_ref()).in_progress();

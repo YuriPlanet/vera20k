@@ -122,7 +122,10 @@ pub fn advance_sidebar_credits(
         return;
     }
     let credits = counter_credits(sim, &owner_name);
-    let projection = match_state.match_presentation.sidebar_mut().projection_mut();
+    let projection = match_state
+        .match_presentation
+        .sidebar_mut()
+        .projection_mut();
     let mut last_step = None;
     for _ in 0..visits {
         let Some(step) = projection.model.advance_credits(&owner_name, credits) else {
@@ -138,43 +141,21 @@ pub fn advance_sidebar_credits(
     // down — at volume `0.5f`, centre pan, for the local player's counter
     // only (the observer branch draws elapsed time instead). Draw plays it
     // once per picture and clears the latch, so a pass plays at most one.
-    let Some(sound_id) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .and_then(|rules| {
-                crate::app::sidebar_projection::credit_tick_sound(&rules.general.credit_ticks, tick)
-                    .map(|name| rules.sound_name(name))
-            })
-    else {
+    let Some(sound_id) = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .and_then(|rules| {
+        crate::app::sidebar_projection::credit_tick_sound(&rules.general.credit_ticks, tick)
+            .map(|name| rules.sound_name(name))
+    }) else {
         return;
     };
     match_state
         .match_audio
         .sound_events_mut()
         .push(crate::audio::events::GameSoundEvent::CreditTick { sound_id });
-}
-
-/// Apply one reconcile pass's native initialization/AddCameo/Recalculate
-/// transitions. Sidebar Init6A5411 disables empty buttons on the first pass.
-///
-/// AddCameo 6A6472 enables the button of the strip that just accepted an
-/// entry; Recalculate 6AA6xx disables the button of the strip it emptied, and
-/// both then hand the active tab to the first populated strip when that is not
-/// already the active one (the same scan is used by the trigger action's
-/// `StripClass::HasEntries` gate, see `SidebarProjectionState::selectable_tab`).
-/// No strip populated leaves the active tab alone.
-fn apply_cameo_transitions(
-    transitions: crate::ui::sidebar::cameo_order::CameoTransitions,
-    active_tab: &mut sidebar::SidebarTab,
-    gadgets: &mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
-) {
-    for tab in sidebar::SidebarTab::all() {
-        if let Some(disabled) = transitions.tab_button_disabled(tab) {
-            gadgets.set_tab_disabled(tab.tab_index(), disabled);
-        }
-    }
-    if let Some(destination) = transitions.active_tab_destination() {
-        *active_tab = destination;
-    }
 }
 
 /// Reconcile state-derived sidebar inputs and replace the retained immutable
@@ -346,10 +327,14 @@ fn side_layout<'a>(
     match_state: PresentationMatch<'a>,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
 ) -> Option<&'a crate::ui::match_layout::MatchLayout> {
-    match_state.match_presentation.sidebar().match_layouts().for_side(
-        local_side_name(match_state, rules),
-        gdi_positions(match_state, rules),
-    )
+    match_state
+        .match_presentation
+        .sidebar()
+        .match_layouts()
+        .for_side(
+            local_side_name(match_state, rules),
+            gdi_positions(match_state, rules),
+        )
 }
 
 /// The grids of build pictures the local side's layout adds to the sidebar,
@@ -416,7 +401,11 @@ pub(crate) fn refresh_added_parts(
     let map_picture = platform.capture.map_picture();
     let added = side_layout(
         match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     )
     .filter(|_| !map_picture)
     .map(|layout| layout.added().clone());
@@ -429,16 +418,28 @@ pub(crate) fn refresh_added_parts(
     use crate::app::presentation::layout_parts::StockParts;
     let theme = current_sidebar_theme(
         match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     let original = crate::ui::match_layout::MatchLayout::original(gdi_positions(
         match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     ));
     let kept = match_state.match_presentation.sidebar().stock_parts();
     let stock = match side_layout(
         match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     )
     .filter(|_| !map_picture)
     {
@@ -485,7 +486,11 @@ fn refresh_projection(
     let spec = sidebar_layout_spec(
         platform,
         match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
         settings,
     );
     match_state
@@ -624,7 +629,11 @@ fn refresh_projection(
         renderer,
         frontend.screen,
         match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
         strings,
         settings,
         owner,
@@ -682,47 +691,9 @@ fn refresh_projection(
     };
     {
         let presentation = &mut match_state.match_presentation;
-        {
-            let sidebar = presentation.sidebar_mut();
-            let (active_tab, gadgets) = sidebar.active_tab_and_gadgets_mut();
-            apply_cameo_transitions(reconciled.transitions(), active_tab, gadgets);
-            // Normalize active tab when 6-tab mode toggles live, and track split
-            // unit counts for independent scrolling & empty-subtab fallback.
-            let six_tabs = sidebar.layout_spec().six_tabs;
-            let mut active = sidebar.active_tab().normalize(six_tabs);
-            let six_counts = if six_tabs {
-                let counts = sidebar::six_tab_unit_counts(
-                    sidebar.projection().model.cameo_strips(),
-                    &inputs.build_options,
-                );
-                // If the selected unit sub-tab became empty (e.g., last Airbase
-                // lost), relocate cleanly to the first populated unit sub-tab.
-                if matches!(
-                    active,
-                    sidebar::SidebarTab::Vehicle
-                        | sidebar::SidebarTab::Aircraft
-                        | sidebar::SidebarTab::Naval
-                ) && counts[active.tab_index() - 3] == 0
-                    && let Some(fallback) = [
-                        sidebar::SidebarTab::Vehicle,
-                        sidebar::SidebarTab::Aircraft,
-                        sidebar::SidebarTab::Naval,
-                    ]
-                    .into_iter()
-                    .find(|tab| counts[tab.tab_index() - 3] > 0)
-                {
-                    active = fallback;
-                }
-                Some(counts)
-            } else {
-                None
-            };
-            sidebar.set_active_tab(active);
-            sidebar
-                .projection_mut()
-                .model
-                .set_six_tab_unit_counts(six_counts);
-        }
+        presentation
+            .sidebar_mut()
+            .apply_cameo_transitions(reconciled.transitions());
         // When the Left Support Powers bar is toggled ON during a paused
         // Options refresh (`!reuse_sim_inputs`), drop any Defense-tab flash
         // that came only from ready superweapons while keeping a flash from a
@@ -746,14 +717,8 @@ fn refresh_projection(
             crate::app::input::sidebar_eva::EVA_NEW_CONSTRUCTION_OPTIONS,
         );
         let mut sounds = UiSounds::default();
-        let mut ctx = match_state.message_ctx(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            shell_rules,
-            settings,
-        );
+        let mut ctx =
+            match_state.message_ctx(platform, renderer, diag, frontend, shell_rules, settings);
         crate::app::input::messages::post_eva_new_construction(&mut ctx, &mut sounds);
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
@@ -807,17 +772,14 @@ fn refresh_projection(
     // lifecycle facts. A missing Ready row alone is not pointer expiry:
     // Dispatch7258D0 can clear product while retaining type/foundation.
     // App targeting state -> the sidebar-owned armed projection (F06 seam).
-    let armed_entry = match_state
-        .input
-        .targeting_mode()
-        .map(|mode| match mode {
-            crate::app::types::TargetingMode::BuildingPlacement(section) => {
-                sidebar::ArmedSidebarEntry::BuildingPlacement(section.type_id().to_string())
-            }
-            crate::app::types::TargetingMode::SuperWeapon(section) => {
-                sidebar::ArmedSidebarEntry::SuperWeapon(section.clone())
-            }
-        });
+    let armed_entry = match_state.input.targeting_mode().map(|mode| match mode {
+        crate::app::types::TargetingMode::BuildingPlacement(section) => {
+            sidebar::ArmedSidebarEntry::BuildingPlacement(section.type_id().to_string())
+        }
+        crate::app::types::TargetingMode::SuperWeapon(section) => {
+            sidebar::ArmedSidebarEntry::SuperWeapon(section.clone())
+        }
+    });
     let view_inputs = SidebarViewInputs {
         spec: *match_state.match_presentation.sidebar_layout_spec(),
         frame: sidebar_frame,
@@ -867,7 +829,10 @@ fn refresh_projection(
             &view_inputs,
             owner,
         );
-        let projection = match_state.match_presentation.sidebar_mut().projection_mut();
+        let projection = match_state
+            .match_presentation
+            .sidebar_mut()
+            .projection_mut();
         if holds {
             assert_eq!(
                 projection.view(),
@@ -878,7 +843,10 @@ fn refresh_projection(
         projection.replace_built_view(view, view_inputs);
     }
     {
-        let sw = match_state.match_presentation.sidebar_mut().sw_sidebar_mut();
+        let sw = match_state
+            .match_presentation
+            .sidebar_mut()
+            .sw_sidebar_mut();
         sw.layout = sw_plan.0;
         sw.entries = sw_plan.1;
     }
@@ -887,11 +855,11 @@ fn refresh_projection(
         .sidebar_mut()
         .left_sw_bar_mut()
         .set_plan(
-        left_sw_plan.0,
-        left_sw_plan.1,
-        left_sw_plan.2,
-        settings.left_support_power_numbers(),
-    );
+            left_sw_plan.0,
+            left_sw_plan.1,
+            left_sw_plan.2,
+            settings.left_support_power_numbers(),
+        );
 }
 
 /// The view a refresh retains, built from `inputs` and the projection's
@@ -1022,15 +990,19 @@ fn build_view(
         sidebar::apply_observer_strip(&mut view, inputs.spec, entries, top, &inputs.gadgets);
     }
     // The view never substitutes another tab, so the retained active tab needs
-    // no write-back: `apply_cameo_transitions` (and the switch itself) is the
-    // only writer.
+    // no write-back: `SidebarPresentation::apply_cameo_transitions` (and the
+    // switch itself) is the only writer.
     match_state
         .match_presentation
         .sidebar_mut()
         .projection_mut()
         .model
         .set_scroll_row(inputs.tab, view.scroll_rows);
-    if let Some(atlas) = match_state.match_presentation.atlases().sidebar_cameo_atlas() {
+    if let Some(atlas) = match_state
+        .match_presentation
+        .atlases()
+        .sidebar_cameo_atlas()
+    {
         let simulation = match_state
             .sim_runtime
             .presentation()
@@ -1137,9 +1109,13 @@ pub fn refresh_sidebar_cameo_draw_state(match_state: &mut PresentationMatchMut<'
         .and_then(crate::app::types::TargetingMode::as_building_placement)
         .and_then(|name| sim.interner().get(name));
     let sidebar = match_state.match_presentation.sidebar_mut();
-    sidebar
-        .projection_mut()
-        .refresh_cameo_draw_state(sim, &frame, &runtime.resources.rules, owner, armed_building);
+    sidebar.projection_mut().refresh_cameo_draw_state(
+        sim,
+        &frame,
+        &runtime.resources.rules,
+        owner,
+        armed_building,
+    );
     if !sidebar.left_sw_bar().is_empty() {
         crate::app::presentation::left_sw_bar::refresh_draw_state(
             sidebar.left_sw_bar_mut(),
@@ -1376,15 +1352,12 @@ pub(crate) fn minimap_input_target(
     );
     // Input may run before any render: the frame of the current world.
     let frame = presentation.frame(sim_runtime)?;
-    presentation
-        .radar()
-        .minimap()?
-        .native_input_target_in_rect(
-            sidebar_cursor(platform, renderer, screen, input, presentation, settings),
-            sidebar_cursor_centre(platform, renderer, screen, input, presentation, settings),
-            [rect.x, rect.y, rect.w, rect.h],
-            frame.as_ref(),
-        )
+    presentation.radar().minimap()?.native_input_target_in_rect(
+        sidebar_cursor(platform, renderer, screen, input, presentation, settings),
+        sidebar_cursor_centre(platform, renderer, screen, input, presentation, settings),
+        [rect.x, rect.y, rect.w, rect.h],
+        frame.as_ref(),
+    )
 }
 
 pub fn minimap_object_click_position(
@@ -1455,15 +1428,7 @@ pub(crate) fn update_camera_from_minimap_cursor(
         let (x, y, z) = target.world_leptons;
         let (input, world) = match_state.camera_mut();
         crate::app::input::camera::center_camera_on_lepton_point(
-            platform,
-            renderer,
-            screen,
-            input,
-            world,
-            settings,
-            x,
-            y,
-            z,
+            platform, renderer, screen, input, world, settings, x, y, z,
         );
         return;
     }
@@ -1518,13 +1483,7 @@ pub(crate) fn update_camera_from_minimap_cursor(
     let (input, world) = match_state.camera_mut();
     crate::app::input::camera::set_camera_position(input, (cx, cy));
     crate::app::input::camera::clamp_camera_to_playable_area(
-        platform,
-        renderer,
-        input,
-        world,
-        settings,
-        sw,
-        sh,
+        platform, renderer, input, world, settings, sw, sh,
     );
 }
 
@@ -1618,12 +1577,20 @@ pub(crate) fn ensure_current_sidebar_chrome(
 ) {
     let side = current_sidebar_side(
         &match_state.sim_runtime,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     let Some(assets) = process_assets.manager() else {
         return;
     };
-    if let Some(set) = match_state.match_presentation.atlases_mut().sidebar_chrome_mut() {
+    if let Some(set) = match_state
+        .match_presentation
+        .atlases_mut()
+        .sidebar_chrome_mut()
+    {
         set.ensure_side(side, &renderer.gpu, &renderer.batch_renderer, assets);
     }
 }
@@ -1657,7 +1624,11 @@ pub(crate) fn prepare_smooth_sidebar(
         .map(|scale| scale as u32);
     let side = current_sidebar_side(
         &match_state.sim_runtime,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
     let atlases = match_state.match_presentation.atlases_mut();
@@ -1750,7 +1721,11 @@ fn current_sidebar_resolution<'a>(
     match_state: PresentationMatch<'a>,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
 ) -> Option<crate::render::sidebar_chrome::ResolvedSidebarChrome<'a>> {
-    current_sidebar_resolution_parts(&match_state.sim_runtime, &match_state.match_presentation, rules)
+    current_sidebar_resolution_parts(
+        &match_state.sim_runtime,
+        &match_state.match_presentation,
+        rules,
+    )
 }
 
 pub fn current_sidebar_chrome_parts<'a>(
@@ -1758,7 +1733,8 @@ pub fn current_sidebar_chrome_parts<'a>(
     presentation: &'a MatchPresentationState,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
 ) -> Option<&'a crate::render::sidebar_chrome::SidebarChromeAtlas> {
-    current_sidebar_resolution_parts(sim_runtime, presentation, rules).map(|resolved| resolved.atlas)
+    current_sidebar_resolution_parts(sim_runtime, presentation, rules)
+        .map(|resolved| resolved.atlas)
 }
 
 pub fn current_sidebar_chrome<'a>(
@@ -1786,7 +1762,11 @@ fn refresh_radar_animation_source(
 ) {
     let Some(resolved) = current_sidebar_resolution(
         match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     ) else {
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         crate::app::radar_movie::retire(
@@ -1900,38 +1880,43 @@ pub(crate) use crate::render::main_pass::begin_main_load_pass;
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::shows_alt_cameo;
+    use crate::app::presentation::state_owners::SidebarPresentation;
     use crate::sim::house_state::HouseState;
     use crate::sim::intern::StringInterner;
+    use crate::ui::sidebar::SidebarChromeLayoutSpec;
     use crate::ui::sidebar::SidebarTab;
-    use crate::ui::sidebar::cameo_order::{Cameo, CameoId, CameoKey, CameoStrips};
-    use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
+    use crate::ui::sidebar::cameo_order::{Cameo, CameoId, CameoKey};
 
     #[test]
     fn native_tab_initialization_disables_empty_strips() {
         let native = crate::test_fixture::json("tools/sidebar_oracle/geometry.json");
         for control in native["tab_initialization"].as_array().unwrap() {
-            let mut active = SidebarTab::Building;
-            let mut gadgets = SidebarGadgetState::default();
+            let mut sidebar = SidebarPresentation::new(SidebarChromeLayoutSpec::stock(), 0);
             for (index, before) in control["disabled_before"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .enumerate()
             {
-                gadgets.set_tab_disabled(index, before.as_bool().unwrap());
+                sidebar
+                    .gadgets_mut()
+                    .set_tab_disabled(index, before.as_bool().unwrap());
             }
-            let mut projection = crate::app::sidebar_projection::SidebarProjectionState::default();
-            let reconciled =
-                projection
-                    .model
-                    .reconcile_cameos(Default::default(), &[], 3, &[], false);
-            super::apply_cameo_transitions(reconciled.transitions(), &mut active, &mut gadgets);
+            let reconciled = sidebar.projection_mut().model.reconcile_cameos(
+                Default::default(),
+                &[],
+                3,
+                &[],
+                false,
+            );
+            sidebar.apply_cameo_transitions(reconciled.transitions());
             for (index, after) in control["disabled_after"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .enumerate()
             {
+                let gadgets = sidebar.gadgets();
                 assert_eq!(gadgets.tab_disabled[index], after.as_bool().unwrap());
                 assert_eq!(
                     gadgets.tab_flashes[index].disabled,
@@ -1940,6 +1925,7 @@ mod tests {
                 assert_eq!(gadgets.tab_frame(index, false), 2);
                 assert_eq!(gadgets.tab_frame(index, true), 2);
             }
+            assert_eq!(sidebar.active_tab(), SidebarTab::Building);
         }
     }
 
@@ -1979,21 +1965,23 @@ mod tests {
             .model
             .reconcile_cameos(owner, &[cameo.clone()], 3, &[infantry], false);
         let order = saved.model.saved_order().unwrap();
-        let mut outgoing = crate::app::sidebar_projection::SidebarProjectionState::default();
-        let mut active = SidebarTab::Building;
-        let mut gadgets = SidebarGadgetState::default();
-        gadgets.set_tab_disabled(SidebarTab::Infantry.tab_index(), true);
+        let mut sidebar = SidebarPresentation::new(SidebarChromeLayoutSpec::stock(), 0);
+        sidebar
+            .gadgets_mut()
+            .set_tab_disabled(SidebarTab::Infantry.tab_index(), true);
         let prepared =
             crate::app::sidebar_projection::prepare_saved_order(Some(order.clone()), &sim, &rules)
                 .unwrap();
-        outgoing.model.restore_order(prepared);
-        let reconciled = outgoing
-            .model
-            .reconcile_cameos(owner, &[cameo], 3, &[], false);
-        super::apply_cameo_transitions(reconciled.transitions(), &mut active, &mut gadgets);
-        assert_eq!(gadgets.tab_disabled, [true, true, false, true]);
+        sidebar.projection_mut().model.restore_order(prepared);
+        let reconciled =
+            sidebar
+                .projection_mut()
+                .model
+                .reconcile_cameos(owner, &[cameo], 3, &[], false);
+        sidebar.apply_cameo_transitions(reconciled.transitions());
+        assert_eq!(sidebar.gadgets().tab_disabled, [true, true, false, true]);
         assert_eq!(
-            outgoing.model.saved_order().unwrap().strips(),
+            sidebar.projection().model.saved_order().unwrap().strips(),
             order.strips()
         );
         assert!(
@@ -2030,38 +2018,35 @@ mod tests {
                 name: "Test Type".to_string(),
             },
         };
-        let mut strips = CameoStrips::default();
-        let mut active = SidebarTab::Building;
-        let mut gadgets = SidebarGadgetState::default();
-        let reconcile = |strips: &mut CameoStrips,
-                         candidates: &[Cameo],
-                         active: &mut SidebarTab,
-                         gadgets: &mut SidebarGadgetState| {
-            let reconciled = strips.reconcile_fixture(candidates, 3, true, false);
-            super::apply_cameo_transitions(reconciled.transitions(), active, gadgets);
+        let mut sidebar = SidebarPresentation::new(SidebarChromeLayoutSpec::stock(), 0);
+        let reconcile = |sidebar: &mut SidebarPresentation, candidates: &[Cameo]| {
+            let owner = Default::default();
+            sidebar.projection_mut().model.apply_lifecycle_output(
+                &crate::sim::world::LifecycleOutput::SidebarRecalculated { owner },
+                Some(owner),
+                false,
+            );
+            let reconciled = sidebar
+                .projection_mut()
+                .model
+                .reconcile_fixture(owner, candidates, 3, false);
+            sidebar.apply_cameo_transitions(reconciled.transitions());
         };
 
         // An entry arriving into an empty sidebar selects its own strip.
-        reconcile(
-            &mut strips,
-            &[cameo(infantry, SidebarTab::Infantry)],
-            &mut active,
-            &mut gadgets,
-        );
-        assert_eq!(active, SidebarTab::Infantry);
-        assert!(!gadgets.tab_disabled[SidebarTab::Infantry.tab_index()]);
+        reconcile(&mut sidebar, &[cameo(infantry, SidebarTab::Infantry)]);
+        assert_eq!(sidebar.active_tab(), SidebarTab::Infantry);
+        assert!(!sidebar.gadgets().tab_disabled[SidebarTab::Infantry.tab_index()]);
 
         // A later addition into a populated sidebar moves nothing.
         reconcile(
-            &mut strips,
+            &mut sidebar,
             &[
                 cameo(infantry, SidebarTab::Infantry),
                 cameo(building, SidebarTab::Building),
             ],
-            &mut active,
-            &mut gadgets,
         );
-        assert_eq!(active, SidebarTab::Infantry);
+        assert_eq!(sidebar.active_tab(), SidebarTab::Infantry);
 
         // Dropping the infantry entry empties its strip: the button disables and
         // the active tab follows the first populated strip.
@@ -2070,16 +2055,85 @@ mod tests {
             cameo(building, SidebarTab::Building),
         ];
         pruned[0].available = false;
-        reconcile(&mut strips, &pruned, &mut active, &mut gadgets);
-        assert_eq!(active, SidebarTab::Building);
-        assert!(gadgets.tab_disabled[SidebarTab::Infantry.tab_index()]);
+        reconcile(&mut sidebar, &pruned);
+        assert_eq!(sidebar.active_tab(), SidebarTab::Building);
+        assert!(sidebar.gadgets().tab_disabled[SidebarTab::Infantry.tab_index()]);
 
         // Nothing populated: the disabled button stays, the tab does not move.
         let mut emptied = pruned.clone();
         emptied[1].available = false;
-        reconcile(&mut strips, &emptied, &mut active, &mut gadgets);
-        assert_eq!(active, SidebarTab::Building);
-        assert!(gadgets.tab_disabled[SidebarTab::Building.tab_index()]);
+        reconcile(&mut sidebar, &emptied);
+        assert_eq!(sidebar.active_tab(), SidebarTab::Building);
+        assert!(sidebar.gadgets().tab_disabled[SidebarTab::Building.tab_index()]);
+    }
+
+    #[test]
+    fn six_tab_active_tab_fallback_reads_the_retained_split_counts() {
+        use crate::sim::production::ProductionCategory;
+
+        let mut interner = StringInterner::new();
+        let mut cameo = |name: &str, category: ProductionCategory, naval: bool| Cameo {
+            id: CameoId::Object(category.build_type(interner.intern(name))),
+            tab: SidebarTab::Vehicle,
+            available: true,
+            key: CameoKey::Techno {
+                own_side: true,
+                considered_aircraft: false,
+                naval,
+                tech_level: 1,
+                cost: 100,
+                name: name.to_string(),
+            },
+        };
+        let vehicle = cameo("TANK", ProductionCategory::Vehicle, false);
+        let aircraft = cameo("PLANE", ProductionCategory::Aircraft, false);
+        let owner = Default::default();
+        let mut spec = SidebarChromeLayoutSpec::stock();
+        spec.six_tabs = true;
+        let mut sidebar = SidebarPresentation::new(spec, 0);
+        let seed = [vehicle.id, aircraft.id].map(|id| match id {
+            CameoId::Object(id) => id,
+            CameoId::SuperWeapon(_) => unreachable!(),
+        });
+        let reconciled = sidebar.projection_mut().model.reconcile_cameos(
+            owner,
+            &[vehicle.clone(), aircraft.clone()],
+            3,
+            &seed,
+            false,
+        );
+        sidebar.apply_cameo_transitions(reconciled.transitions());
+        assert_eq!(
+            sidebar
+                .projection()
+                .model
+                .cameo_strips()
+                .six_tab_unit_counts(),
+            [1, 1, 0]
+        );
+        sidebar.set_active_tab(SidebarTab::Aircraft);
+        assert_eq!(sidebar.active_tab(), SidebarTab::Aircraft);
+
+        // The last aircraft left while Vehicle still has an entry: the owner
+        // relocates the split active tab to Vehicle.
+        sidebar.projection_mut().model.apply_lifecycle_output(
+            &crate::sim::world::LifecycleOutput::SidebarRecalculated { owner },
+            Some(owner),
+            false,
+        );
+        let reconciled =
+            sidebar
+                .projection_mut()
+                .model
+                .reconcile_cameos(owner, &[vehicle], 3, &[], false);
+        sidebar.apply_cameo_transitions(reconciled.transitions());
+        assert_eq!(sidebar.active_tab(), SidebarTab::Vehicle);
+
+        // Toggling six-tab mode off maps an Aircraft tab back to Vehicle.
+        sidebar.set_active_tab(SidebarTab::Aircraft);
+        assert_eq!(sidebar.active_tab(), SidebarTab::Aircraft);
+        sidebar.set_layout_spec(SidebarChromeLayoutSpec::stock());
+        assert_eq!(sidebar.active_tab(), SidebarTab::Vehicle);
     }
 
     /// Retail rules and art: whose cameo `TechnoTypeClass::GetCameo`

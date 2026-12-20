@@ -261,12 +261,14 @@ impl LoadingRequest {
                 seed,
                 game_mode,
                 native_id_prefix,
+                smudge_placement: startup.smudge_placement(),
             }
         } else {
             LoadingStartup::Replay {
                 launch: Box::new(startup.launch_descriptor(map_file)?),
                 game_mode,
                 native_id_prefix,
+                smudge_placement: startup.smudge_placement(),
                 seed,
             }
         };

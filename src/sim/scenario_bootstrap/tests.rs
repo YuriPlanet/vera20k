@@ -1004,6 +1004,369 @@ fn shell_allocated_country_is_readmitted_against_post_reset_process_rules() {
     }
 }
 
+fn two_opening_armies(shared: bool) -> Simulation {
+    use crate::skirmish_launch::{AiDifficulty, battle_session};
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let mut ini = String::from(
+        "[General]\nBaseUnit=MCV\n[Clear]\nBuildable=yes\n\
+         [VehicleTypes]\n0=MCV\n1=T1\n2=T2\n[InfantryTypes]\n0=GI\n1=CON\n\
+         [MCV]\nOwner=Americans,Russians\nStrength=500\nSpeed=4\nCost=3000\nTechLevel=1\n",
+    );
+    for name in ["T1", "T2", "GI", "CON"] {
+        ini.push_str(&format!(
+            "[{name}]\nOwner=Americans,Russians\nSpeed=5\nStrength=100\nCost=100\n\
+             Sight=1\nTechLevel=1\nAllowedToStartInMultiplayer=yes\n"
+        ));
+    }
+    let rules = RuleSet::from_ini(&launch_fixture_ini(&ini)).unwrap();
+    let mut map = prefix_map_with_starts(&[
+        Waypoint {
+            index: 0,
+            rx: 12,
+            ry: 13,
+        },
+        Waypoint {
+            index: 1,
+            rx: 18,
+            ry: 19,
+        },
+    ]);
+    map.header = crate::map::map_file::parse_header(&IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\nLocalSize=0,0,16,16\nTheater=TEMPERATE\n",
+    ))
+    .unwrap();
+    let mut session = battle_session(
+        "start.map",
+        &[(LaunchCountry::Russia, AiDifficulty::Normal)],
+    );
+    session.options.starting_credits = 10000;
+    session.options.bases = true;
+    session.options.unit_count = 4;
+    session.humans[0].slot.start_position = LaunchStartPosition::Position(0);
+    session.opponents[0].start_position = LaunchStartPosition::Position(if shared { 0 } else { 1 });
+    session.options.teams = shared.then_some(2);
+    let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+    let mut sim = Simulation::with_seed(2);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let terrain = sim.resolved_terrain().unwrap().clone();
+    let result = apply_explicit_skirmish_launch_session(
+        &mut sim,
+        &map,
+        &HouseRoster::default(),
+        &rules,
+        &terrain,
+        &launch,
+    );
+    assert_eq!(result.spawned_mcvs, 2);
+    sim
+}
+
+#[test]
+fn each_house_receives_its_support_before_the_next_base_is_created() {
+    use crate::sim::mission::MissionType::{AreaGuard, Guard};
+    let sim = two_opening_armies(false);
+    let human = sim.houses.order()[0];
+    let ai = sim.houses.order()[1];
+    // Every support vehicle must move out to a ring around its base.
+    // The two vehicle types cost the same, so the final draw alone cannot
+    // distinguish which army was picked first.
+    let troops: Vec<_> = sim
+        .substrate
+        .entities
+        .iter_with_hot()
+        .map(|(_, e, hot)| {
+            (
+                e.owner(),
+                sim.interner.resolve(e.type_ref()),
+                e.position.rx(),
+                e.position.ry(),
+                hot.current_mission(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        troops,
+        [
+            (human, "MCV", 12, 13, Guard),
+            (human, "T2", 8, 17, Guard),
+            (human, "T2", 8, 13, Guard),
+            (human, "T2", 16, 13, Guard),
+            (human, "CON", 12, 9, Guard),
+            (ai, "MCV", 18, 19, Guard),
+            (ai, "T2", 18, 15, AreaGuard),
+            (ai, "T2", 22, 15, AreaGuard),
+            (ai, "T1", 14, 23, AreaGuard),
+            (ai, "GI", 14, 19, AreaGuard),
+        ]
+    );
+    for owner in [human, ai] {
+        assert_eq!(sim.houses[&owner].economy().credits(), 10000);
+        assert_eq!(sim.houses[&owner].stats().built(), 0);
+    }
+    assert_eq!(sim.scenario_rng.clone().next_u32(), 1_470_074_715);
+}
+
+#[test]
+fn teammates_sharing_a_start_keep_both_bases_ahead_of_support_units() {
+    let sim = two_opening_armies(true);
+    let houses = &sim.houses.order()[..2];
+    assert_eq!(
+        sim.houses[&houses[0]].base_center(),
+        sim.houses[&houses[1]].base_center()
+    );
+    let first: Vec<_> = sim
+        .entities()
+        .values_sorted()
+        .take(2)
+        .map(|e| (e.owner(), sim.interner.resolve(e.type_ref())))
+        .collect();
+    assert_eq!(first, [(houses[0], "MCV"), (houses[1], "MCV")]);
+    assert_eq!(sim.entities().len(), 10);
+}
+
+#[test]
+fn shared_starts_use_cells_even_when_gather_reuses_a_waypoint_number() {
+    use crate::skirmish_launch::{AiDifficulty, battle_session};
+    let map = MapFile::from_bytes(
+        b"[Map]\nSize=0,0,64,64\nLocalSize=0,0,64,64\n\
+          [Waypoints]\n0=40040\n2=80080\n3=60060\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n",
+    )
+    .unwrap();
+    let mut session = battle_session(
+        "sparse.map",
+        &[(LaunchCountry::Russia, AiDifficulty::Normal); 2],
+    );
+    session.options.teams = Some(2);
+    let mut slots = normalized_launch_slots(&session);
+    let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+    let plan =
+        prepare_stock_offline_scenario_prefix_plan(&launch, &map, &map.waypoints, 17).unwrap();
+    let mut assignment = plan.assignment().clone();
+    assert_eq!(
+        assignment
+            .placements
+            .iter()
+            .filter(|(_, w)| w.index == 2)
+            .count(),
+        2
+    );
+    assert!(!assignment.has_shared_start_cell(&slots));
+    let (observer, start) = assignment.placements[0];
+    assignment.placements[1].1.rx = start.rx;
+    assignment.placements[1].1.ry = start.ry;
+    assert!(assignment.has_shared_start_cell(&slots));
+    slots[observer].observer = true;
+    assert!(!assignment.has_shared_start_cell(&slots));
+}
+
+#[test]
+fn blocked_base_ends_the_army_pass_but_a_support_shortage_pays_the_refund() {
+    use super::starting_objects::StartCellCheck;
+    use crate::skirmish_launch::{AiDifficulty, SkirmishLaunchMode, battle_session};
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&launch_fixture_ini(
+        "[General]\nBaseUnit=AMCV,SMCV\n[Clear]\nBuildable=yes\n[Water]\nTrack=0%\nWheel=0%\nFoot=0%\n\
+         [VehicleTypes]\n0=AMCV\n1=SMCV\n[InfantryTypes]\n0=GI\n\
+         [AMCV]\nOwner=Americans\nStrength=500\nSpeed=4\nCost=3000\nTechLevel=1\n\
+         [SMCV]\nOwner=Russians\nStrength=500\nSpeed=4\nCost=3000\nTechLevel=1\n\
+         [GI]\nOwner=Americans,Russians\nSpeed=4\nStrength=100\nCost=100\nTechLevel=1\nAllowedToStartInMultiplayer=yes\n",
+    )).unwrap();
+    let map = prefix_map_with_starts(&[
+        Waypoint {
+            index: 0,
+            rx: 24,
+            ry: 36,
+        },
+        Waypoint {
+            index: 1,
+            rx: 64,
+            ry: 48,
+        },
+    ]);
+    // The second player has plenty of dry land, beyond the first player's
+    // entire search. A single dry cell only holds one base vehicle.
+    for (unholy, island, extras) in [
+        (false, false, 0),
+        (false, false, 4),
+        (true, true, 4),
+        (false, true, 4),
+    ] {
+        let mut session = battle_session(
+            "island.map",
+            &[(LaunchCountry::Russia, AiDifficulty::Normal)],
+        );
+        if unholy {
+            session.mode = SkirmishLaunchMode::stock(4).unwrap();
+        }
+        session.options.bases = true;
+        session.options.unit_count = extras;
+        session.options.starting_credits = 10000;
+        session.humans[0].slot.start_position = LaunchStartPosition::Position(0);
+        session.opponents[0].start_position = LaunchStartPosition::Position(1);
+        let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+        let mut sim = techno_constructor_start_sim(123, 96);
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+        sim.install_playfield_from_map_header(&map.header);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        crate::sim::arena_fixture::flood(
+            &mut sim,
+            &rules,
+            96,
+            (0..=56)
+                .flat_map(|x| (0..96).map(move |y| (x, y)))
+                .filter(|&cell| !island || cell != (24, 36)),
+        );
+        let terrain = sim.resolved_terrain().unwrap().clone();
+        let roster = HouseRoster::default();
+        initialize_skirmish_launch_houses(&mut sim, &roster, &rules, &launch);
+        let first = sim.houses.order()[0];
+        let second = sim.houses.order()[1];
+        let mut control = sim.clone();
+        control.bind_shared_cell_dummy(sim.effective_shared_cell_dummy().fork_query_identity());
+        let result = apply_explicit_skirmish_launch_session(
+            &mut sim, &map, &roster, &rules, &terrain, &launch,
+        );
+        let credits = sim.houses[&first].economy().credits();
+        if island && !unholy {
+            assert_eq!(result.spawned_mcvs, 2);
+            assert_eq!(credits, 10400);
+            assert_eq!(
+                sim.entities()
+                    .values_sorted()
+                    .filter(|e| e.owner() == second)
+                    .count(),
+                5
+            );
+            continue;
+        }
+        assert_eq!(result.spawned_mcvs, u32::from(island));
+        assert_eq!(credits, 10000);
+        assert!(sim.entities().values_sorted().all(|e| e.owner() == first));
+        // Only the first house's base attempts may advance the stream.
+        let bounds = native_start_bounds_from_session(control.session(), &terrain);
+        let owner = sim.interner.resolve(first);
+        if unholy {
+            assert_eq!(
+                place_unholy_base_units(
+                    &mut control,
+                    owner,
+                    24,
+                    36,
+                    StartCellCheck::Vehicle,
+                    bounds,
+                    &rules,
+                    &terrain,
+                    None
+                ),
+                (1, false)
+            );
+        } else {
+            assert_eq!(
+                place_starting_mcv(
+                    &mut control,
+                    "AMCV",
+                    owner,
+                    24,
+                    36,
+                    StartCellCheck::Vehicle,
+                    bounds,
+                    &rules,
+                    &terrain,
+                    None
+                ),
+                None
+            );
+        }
+        assert_eq!(
+            sim.scenario_rng.native_state_hex(),
+            control.scenario_rng.native_state_hex()
+        );
+    }
+}
+
+#[test]
+fn a_base_vehicle_can_enter_a_real_edge_cell_but_its_fallback_stays_playable() {
+    use crate::map::authored_overlay::NativeOverlayMapShape;
+    use crate::skirmish_launch::SkirmishLaunchMode;
+    let _stock = crate::rules::ares_switch::read_ares_way(false);
+    let rules = RuleSet::from_ini(&launch_fixture_ini(
+        "[General]\nBaseUnit=AMCV,SMCV\n[Clear]\nBuildable=yes\n\
+         [VehicleTypes]\n0=AMCV\n1=SMCV\n\
+         [AMCV]\nOwner=Americans\nStrength=500\nSpeed=4\nTechLevel=1\n\
+         [SMCV]\nOwner=Russians\nStrength=500\nSpeed=4\nTechLevel=1\n",
+    ))
+    .unwrap();
+    // The near edge of the map starts at x+y=45, the playable area at 55.
+    // At the opposite edge the last playable sum is 136.
+    let mut terrain = crate::map::resolved_terrain::test_retail_clear_grid(96, 96);
+    let cells: Vec<_> = NativeOverlayMapShape::new(44, 52)
+        .recalc_cells()
+        .into_iter()
+        .map(|(x, y)| (x as u16, y as u16))
+        .collect();
+    terrain.test_set_native_allocated_cells(&cells);
+    for (base, unholy, legacy, expected) in [
+        ((27, 27), false, false, Some((27, 27))),
+        ((27, 27), false, true, None),
+        ((22, 22), false, false, None),
+        ((65, 66), true, false, Some((68, 69))),
+        ((65, 66), true, true, None),
+    ] {
+        let map = one_start_prefix_map(Waypoint {
+            index: 0,
+            rx: base.0,
+            ry: base.1,
+        });
+        let mut session = one_player_battle_launch("edge.map").session().clone();
+        session.options.unit_count = 0;
+        session.options.bases = true;
+        if unholy {
+            session.mode = SkirmishLaunchMode::stock(4).unwrap();
+        }
+        let mut launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+        if legacy {
+            launch = launch.with_legacy_base_order_for_replay();
+        }
+        let mut sim = techno_constructor_start_sim(57, 96);
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+        sim.install_playfield_from_map_header(&map.header);
+        sim.install_resolved_terrain_for_new_map(terrain.clone());
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        assert!(sim.rebuild_dynamic_navigation(&rules));
+        let result = apply_explicit_skirmish_launch_session(
+            &mut sim,
+            &map,
+            &HouseRoster::default(),
+            &rules,
+            &terrain,
+            &launch,
+        );
+        assert_eq!(result.spawned_mcvs, if unholy { 2 } else { 1 });
+        for (id, e, _) in sim.substrate.entities.iter_with_hot() {
+            let xy = (e.position.rx(), e.position.ry());
+            let in_play = sim.substrate.entities.status(id).unwrap().in_playfield();
+            assert!(terrain.cell(xy.0, xy.1).is_some());
+            if sim.interner.resolve(e.type_ref()) == "SMCV" {
+                assert!(unholy && in_play);
+                assert_eq!(xy, base);
+            } else if let Some(requested) = expected {
+                assert_eq!(xy, requested);
+                assert!(!in_play);
+            } else {
+                assert!(in_play, "a fallback must be inside the playfield");
+            }
+        }
+    }
+}
+
 fn techno_constructor_start_rules() -> RuleSet {
     RuleSet::from_ini(&launch_fixture_ini(
         "[InfantryTypes]\n\n\
