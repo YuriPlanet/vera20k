@@ -257,7 +257,8 @@ RFC 0001 第 6j 节：每个电脑座位可以放一个机器人模块，不同�
 
 - 所属方属性 `BotStatus`、`BotSeat`、`BotFile`、`BotDigest`、`BotFrameOps`（243..247）追加到 `PROPERTIES`（`crates/wasm-ext/abi/src/lib.rs`），没有新增导入或布局；由 `src/sim/ext_modules/bots.rs` 从声明表的座位（`DomainClaims::bot_seat`，`src/sim/ext_state/claims.rs`）和座位的槽位读取。调用期间槽位不在列表里，所以 `with_ext_module` 在此期间把调用中机器人的信息放在 `ExtRuntime::calling`（`bots::CallingBot`）；机器人能读自己的座位，它的调用引发的决策也能读。两个字符串属性走 `property_text`（`src/sim/ext_modules/props.rs`）。所属方的 `Difficulty` 由 `HouseState::difficulty` 换算为 0 简单、1 普通、2 困难。客户端读取：`Difficulty` 公开，`Bot*` 列入 `SIM_HOUSE`（`src/sim/ext_modules/client_reads.rs`）。
 - 测试：`houses_tell_which_bot_plays_them`（`ext_modules_bot_tests.rs`：机器人在自己的调用中读自己的座位，另一个机器人的等待、运行和停止，原生电脑，`find` 子句，存档）和 `house_difficulty_is_public_and_bot_properties_are_the_simulations`（`client_reads_tests.rs`）。
-- 待办：两个 SDK 中这五个属性的具名常量（wasm-sdk 仓库；在那之前可用 `Prop::named` 按名字查找），以及客户端读取 `Bot*`（展示副本里没有槽位和声明）。
+- 所属方 `Difficulty` 按控制者换算原生难度行：电脑按"最难在前"，玩家控制的所属方按战役菜单行（`HouseState::is_controlled_by_human`）。`Slot::name` 改为 `Arc<str>`，调用期间借给 `CallingBot` 不用复制；状态哈希在代码摘要之外也覆盖它（`hash_slots`）。
+- 待办：两个 SDK 中这五个属性的具名常量（wasm-sdk 仓库；在那之前可用 `Prop::named` 按名字查找）；客户端读取 `Bot*`（展示副本里没有槽位和声明），不过模拟模块读过 `BotFile` 或 `BotDigest` 之后，客户端可以用 `client_name_of(String, id)` 在共享字符串表里找到这些文本，和表里其他字符串一样。
 
 ## 残留
 

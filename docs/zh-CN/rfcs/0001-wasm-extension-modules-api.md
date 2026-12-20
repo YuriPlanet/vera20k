@@ -1297,10 +1297,10 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `Factory.<Kind>.Queued` | int | R | own | v1 | 队列中的条目数 |
 | `Relation` | enum `Relation` | R（视点） | all | v1 | 盟友和敌人用带 `Relation` 子句的 `find` 列出 |
 | `PowerOutage` | bool | R | own | later | 可修饰（7.2） |
-| `Difficulty` | enum `Difficulty` | R | all | preview | 0.6.8：该所属方的难度，即电脑座位的等级（0 简单、1 普通、2 困难）。与全局属性共用 ID（7.8） |
+| `Difficulty` | enum `Difficulty` | R | all | preview | 0.6.8：该所属方实际使用的难度（0 简单、1 普通、2 困难）：电脑座位为其等级，对局中有不止一个人类且 `CompEasyBonus=` 开启时再难一档（机器人座位从不加档）；战役玩家的所属方读到所选难度，与全局属性一致。与全局属性共用 ID（7.8） |
 | `BotStatus` | int | R | sim | preview | 0.6.8（[RFC 6j](0001-wasm-extension-modules.md#6j-机器人座位)“读取座位”）：0 没有机器人在玩该所属方，1 机器人已入座、还没跑第一帧，2 正在玩，3 已停止、由原生 AI 接管 |
 | `BotSeat` | int | R | sim | preview | 0.6.8：座位的 `raw_slot_index`（玩家看到的是座位号 + 1），机器人停止后不变；没有机器人时为 −1 |
-| `BotFile` | string | R | sim | preview | 0.6.8：机器人的文件名，与启动信息一致。没有机器人时返回 `NotFound` |
+| `BotFile` | string | R | sim | preview | 0.6.8：机器人的文件名，与启动信息一致。没有机器人时返回 `NotFound`；槽位尚未保存文件名的旧存档中返回 `Unsupported` |
 | `BotDigest` | string | R | sim | preview | 0.6.8：机器人字节的 SHA-256，64 位小写十六进制。没有机器人时返回 `NotFound` |
 | `BotFrameOps` | int | R | sim | preview | 0.6.8：机器人上一次 `on_frame` 用掉的运算次数，来自各运行时计数一致的加载期计量器；第一帧之前和没有机器人时为 0 |
 

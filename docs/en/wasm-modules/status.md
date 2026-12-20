@@ -1027,10 +1027,16 @@ each other while people watch.
   in its own call, another bot waiting, playing and stopped, a native computer, `find`
   clauses, a save) and
   `house_difficulty_is_public_and_bot_properties_are_the_simulations`
-  (`client_reads_tests.rs`).
+  (`client_reads_tests.rs`, with an Easy campaign's player and computer rows).
+- House `Difficulty` maps the native row by controller: hardest first for a computer, the
+  campaign menu row for a house a player controls (`HouseState::is_controlled_by_human`).
+  `Slot::name` is an `Arc<str>`, so a call lends it to `CallingBot` without a copy; the
+  state hash covers it beside the code digest (`hash_slots`).
 - Still open: the SDKs' named constants for the five properties (wasm-sdk repository;
-  `Prop::named` finds them meanwhile), and client reads of `Bot*` (the presentation copy
-  holds no slots or claims).
+  `Prop::named` finds them meanwhile); client reads of `Bot*` (the presentation copy holds
+  no slots or claims), though once a simulation module has read `BotFile` or `BotDigest`
+  a client can find the text through `client_name_of(String, id)`, as for every string
+  the shared table holds.
 
 ## Residuals
 

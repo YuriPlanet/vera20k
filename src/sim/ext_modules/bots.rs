@@ -41,7 +41,7 @@ pub const BOT_STOPPED: i64 = 3;
 /// between calls.
 pub(crate) struct CallingBot {
     source: ModuleSource,
-    name: Option<String>,
+    name: Option<std::sync::Arc<str>>,
     code_digest: Option<[u8; 32]>,
     started: bool,
     stopped: bool,

@@ -172,8 +172,9 @@ pub const ACTION_ADD_MONEY: i32 = actions::ADD_MONEY;
 pub(crate) struct Slot {
     pub(crate) source: ModuleSource,
     /// A bot's file name, for what the players are told (RFC 0001 6j);
-    /// `None` for the mod's and the map's.
-    pub(crate) name: Option<String>,
+    /// `None` for the mod's and the map's. Shared, so a call lends it to
+    /// [`bots::CallingBot`] without a copy.
+    pub(crate) name: Option<std::sync::Arc<str>>,
     /// A bot's code, as the SHA-256 of its bytes: a cache of
     /// `module.bytes()` made when the slot is (not saved), which the state
     /// hash reads so games that run different bot code never start together
@@ -328,7 +329,7 @@ impl ExtRuntimeBackend for ExtRuntime {
             .iter()
             .map(|slot| SavedSlot {
                 source: slot.source,
-                name: slot.name.clone(),
+                name: slot.name.as_deref().map(str::to_owned),
                 bytes: slot.module.bytes().to_vec(),
                 state: slot.module.state(),
                 rng: slot.rng.clone(),
@@ -360,6 +361,10 @@ impl ExtRuntimeBackend for ExtRuntime {
             slot.source.hash(&mut h);
             if let Some(digest) = slot.code_digest {
                 digest.hash(&mut h);
+                // Its file name too, which `BotFile` reads (RFC 0001 6j):
+                // launches that name a seat's file differently differ at
+                // the start check, as different code does.
+                slot.name.hash(&mut h);
             }
             slot.started.hash(&mut h);
             slot.disabled.is_some().hash(&mut h);
@@ -1551,8 +1556,8 @@ const READABLE: &[&str] = &[
     "AutomationAllowed",
     // The house a bot plays (RFC 0001 6j, `Host::get`).
     "SeatHouse",
-    // The bot playing a house (RFC 0001 6j, 0.6.8; bots.rs) and a house's
-    // difficulty.
+    // The bot playing a house (RFC 0001 6j, 0.6.8; bots.rs). A house's
+    // `Difficulty` shares the global entry above.
     "BotStatus",
     "BotSeat",
     "BotFile",
@@ -1801,9 +1806,18 @@ impl Reader<'_> {
             "IsDefeated" => i64::from(house.is_defeated()),
             "IsHuman" => i64::from(house.is_human()),
             "TechLevel" => i64::from(house.tech_level()),
-            // `Difficulty` (appendix 8.3): 0 easy, 1 normal, 2 hard, from
-            // the native hardest-first row the seat's level picked.
-            "Difficulty" => 2 - house.difficulty().table_index() as i64,
+            // `Difficulty` (appendix 8.3): 0 easy, 1 normal, 2 hard. A
+            // computer's native row is hardest first; a house a player
+            // controls holds the campaign menu row itself (Easy is row 0),
+            // as the global `Difficulty` reads it (`trigger_difficulty`).
+            "Difficulty" => {
+                let row = house.difficulty().table_index() as i64;
+                if house.is_controlled_by_human(self.session.rule_policy()) {
+                    row
+                } else {
+                    2 - row
+                }
+            }
             "ControlDomains" => self.ext_modules.claims().mask(index),
             "IgnorePrerequisites" => i64::from(u32::try_from(index).is_ok_and(|i| {
                 self.ext_modules
@@ -2593,7 +2607,7 @@ fn insert_ext_slot(
         position,
         Slot {
             source,
-            name,
+            name: name.map(std::sync::Arc::from),
             code_digest: bot_code_digest(source, &module),
             module,
             rng,
@@ -2632,7 +2646,7 @@ pub fn restore_ext_modules(
             .map_err(|e| format!("{:?} module: {e}", saved.source))?;
         ext_slots_mut(ext_modules).push(Slot {
             source: saved.source,
-            name: saved.name,
+            name: saved.name.map(std::sync::Arc::from),
             code_digest: bot_code_digest(saved.source, &module),
             module,
             rng: saved.rng,
