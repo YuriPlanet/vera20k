@@ -576,3 +576,83 @@ fn a_shift_click_on_an_enemy_selects_it_through_select() {
         assert_eq!(effects.follow_target, (enemy == 51).then_some(42));
     }
 }
+
+#[test]
+fn accepted_planning_connections_change_the_next_stop_order() {
+    use super::queue_stop_orders;
+    use crate::app::input::state::MatchInputState;
+    use crate::sim::command::Command;
+    let mut cases = Vec::new();
+    for (close, join) in [(true, false), (false, true), (true, true)] {
+        let (mut sim, rules) = two_house_fixture(&[]);
+        let local = sim.session().current_house().unwrap();
+        // Member order differs from stable ID order. A scan of selection
+        // bits alone would send Stop to 42 before 44 after the open join.
+        plan_to_shared_node(&mut sim, &rules, &[44, 42]);
+        for target_rx in [9, 13] {
+            let record = sim
+                .encode_planning_order_record(
+                    local,
+                    &Command::Move {
+                        entity_id: 44,
+                        target_rx,
+                        target_ry: 7,
+                    },
+                    None,
+                )
+                .unwrap();
+            let command = sim.decode_native_command_record(&record, 0).unwrap();
+            assert!(sim.apply_command("Local", &command.payload, Some(&rules)));
+        }
+        let coord = sim.planning_draw_graph(local, None, None).nodes[0].coord;
+        let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+        let point = [x as i32, y as i32];
+        let connect = |sim: &mut Simulation, actor| {
+            assert!(sim.planning_hover_node(local, &[actor], point).is_some());
+            let record = sim
+                .encode_plan_connect_record_at_screen(local, actor, point)
+                .unwrap();
+            let command = sim.decode_native_command_record(&record, 0).unwrap();
+            assert!(sim.apply_command("Local", &command.payload, Some(&rules)));
+        };
+        if close {
+            sim.entities_mut_for_test().set_selected_for_test(44, true);
+            sim.entities_mut_for_test().set_selected_for_test(42, true);
+            // Each member has its own path. A join copies the first member.
+            connect(&mut sim, 44);
+            connect(&mut sim, 42);
+        }
+        if join {
+            sim.entities_mut_for_test().set_selected_for_test(43, true);
+            connect(&mut sim, 43);
+        }
+        let prior = if join { vec![43] } else { vec![44, 42] };
+        let mut input = MatchInputState::new(Default::default());
+        input.replace_selection_order(prior, false);
+        let selects = super::logic_selects(&sim.take_lifecycle_outputs_for_test());
+        super::reconcile_selection_order_for_sim(&mut input, &sim, Some(&rules), &selects);
+        let selected = input.selection_order().to_vec();
+        queue_stop_orders(&mut sim, &rules, selected.clone());
+        let sent: Vec<_> = sim
+            .take_frame_commands_for_test()
+            .into_iter()
+            .map(|order| order.payload)
+            .collect();
+        cases.push((selected, sent));
+    }
+    assert_eq!(
+        cases,
+        [
+            (vec![], vec![]),
+            (
+                vec![43, 44, 42],
+                vec![
+                    Command::Stop { entity_id: 43 },
+                    Command::Stop { entity_id: 44 },
+                    Command::Stop { entity_id: 42 }
+                ]
+            ),
+            (vec![], vec![])
+        ]
+    );
+}
