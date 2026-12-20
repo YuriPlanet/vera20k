@@ -209,6 +209,160 @@ fn stored_owner_selectors_watch_repeated_scenario_houses() {
 }
 
 #[test]
+fn record_map_frame_records_repeated_house_rows_actors_sound_and_house_index() {
+    use crate::app::diagnostics::tactical_capture::request::TacticalCaptureRequest;
+    use crate::app::diagnostics::tactical_capture::session::{
+        TacticalCaptureSession, TacticalMatchView,
+    };
+    use crate::app::input::state::MatchInputState;
+    use crate::app::match_audio::MatchAudioState;
+    use crate::app::match_diagnostics::MatchDiagnosticsState;
+    use crate::app::match_runtime::session::{MatchSession, SessionMode};
+    use crate::app::match_runtime::sim_host::SimHost;
+    use crate::app::match_runtime::startup::MatchStartup;
+    use crate::app::presentation::state::{MatchPresentationInit, MatchPresentationState};
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::house_state::HouseState;
+    use crate::sim::runtime::SimRuntime;
+    use crate::sim::world::Simulation;
+    use std::ffi::OsString;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=HTNK\n[HTNK]\nStrength=400\n",
+    ))
+    .unwrap();
+    let mut sim = Simulation::new();
+    let first = sim.intern("GDI");
+    let duplicate = sim.intern("\0HOUSE:1:GDI");
+    sim.houses_mut_for_test()
+        .register(HouseState::new(first, 0, None, true, 1000, 10));
+    let mut second = HouseState::new(duplicate, 0, None, true, 1000, 10);
+    second.initialize_scenario_name("GDI");
+    sim.houses_mut_for_test().register(second);
+    let first_unit = sim
+        .spawn_object_at_height("HTNK", first, 10, 10, 0, 0, &rules)
+        .unwrap();
+    let duplicate_unit = sim
+        .spawn_object_at_height("HTNK", duplicate, 11, 10, 0, 0, &rules)
+        .unwrap();
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(duplicate));
+
+    let mut host = SimHost::without_drivers_for_test();
+    host.install(Some(SimRuntime::from_simulation(sim)));
+
+    let mut profile: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/map_observation.command-bar.example.json",
+    ))
+    .unwrap();
+    let object = profile.as_object_mut().unwrap();
+    for key in [
+        "commands",
+        "gestures",
+        "cursor_position",
+        "observe_tooltips",
+        "observe_sidebar_steps",
+        "observe_diplomacy",
+    ] {
+        object.remove(key);
+    }
+    object.insert("observe_owners".to_owned(), json!(["GDI"]));
+    object.insert("observe_types".to_owned(), json!(["HTNK"]));
+    object.insert("ticks".to_owned(), json!(1));
+    let directory = crate::test_fixture::TestDirectory::new("map-observation-repeated-house");
+    directory.write("profile.json", profile.to_string().as_bytes());
+    directory.write(
+        "contract.json",
+        crate::test_fixture::text(
+            "src/app/diagnostics/tactical_capture/contract.v2.json",
+        )
+        .as_bytes(),
+    );
+    let output = directory.path().join("out");
+    let request = TacticalCaptureRequest::parse_args(vec![
+        OsString::from("--tactical-capture"),
+        OsString::from("map-observe-v1"),
+        OsString::from("--profile"),
+        directory.path().join("profile.json").into_os_string(),
+        OsString::from("--contract"),
+        directory.path().join("contract.json").into_os_string(),
+        OsString::from("--output"),
+        output.into_os_string(),
+    ])
+    .unwrap();
+    let mut capture = TacticalCaptureSession::new(request);
+
+    let startup = MatchStartup::default();
+    let session = MatchSession::default();
+    let input = MatchInputState::new(Default::default());
+    let messages = Default::default();
+    let match_presentation = MatchPresentationState::new(MatchPresentationInit {
+        high_terrain_lift: crate::render::locomotor_visual::HighTerrainLift::Native,
+        sidebar_layout_spec: Default::default(),
+        tooltips: Default::default(),
+        in_game_options: Default::default(),
+        target_lines: Default::default(),
+        digital_display_enabled: false,
+        show_placement_preview: false,
+        #[cfg(feature = "phobos")]
+        show_flash_on_selecting: false,
+        show_power_plant_enhancer_range: false,
+        show_weeds_counter: false,
+        type_select_use_ifv_mode: false,
+        superweapon_sidebar_required_significance: 0,
+        software_cursor: None,
+        ra2_shell_cursor: None,
+    });
+    let match_audio = MatchAudioState::default();
+    let match_diagnostics = MatchDiagnosticsState::default();
+    let menus = Default::default();
+    let cheat_panel = Default::default();
+    let view = TacticalMatchView {
+        startup: &startup,
+        session: &session,
+        session_mode: SessionMode::Campaign,
+        sim_runtime: &host,
+        input: &input,
+        messages: &messages,
+        match_presentation: &match_presentation,
+        match_audio: &match_audio,
+        match_diagnostics: &match_diagnostics,
+        menus: &menus,
+        live_network: None,
+        ui_modules: None,
+        cheat_panel: &cheat_panel,
+        map_source: None,
+        paused: false,
+        configured_input_delay_ticks: 0,
+        presentation_flags: Default::default(),
+    };
+    capture.record_map_frame(&view, Some(&rules), None).unwrap();
+
+    let frame = serde_json::to_value(&capture.map_state().unwrap().frames[0]).unwrap();
+    let houses = frame["houses"].as_array().unwrap();
+    assert_eq!(houses.len(), 2);
+    assert_eq!(houses[0]["owner"], "GDI");
+    assert_eq!(houses[0]["house_index"], 0);
+    assert_eq!(houses[1]["owner"], "GDI");
+    assert_eq!(houses[1]["house_index"], 1);
+    let actors = frame["actors"].as_array().unwrap();
+    assert_eq!(actors.len(), 2);
+    assert!(actors.iter().all(|row| row["owner"] == "GDI"));
+    let mut ids: Vec<u64> = actors
+        .iter()
+        .map(|row| row["stable_id"].as_u64().unwrap())
+        .collect();
+    ids.sort_unstable();
+    let mut expected = vec![first_unit, duplicate_unit];
+    expected.sort_unstable();
+    assert_eq!(ids, expected);
+    let sound_actors = frame["audio_state"]["actors"].as_array().unwrap();
+    assert_eq!(sound_actors.len(), 2);
+    let encoded = frame.to_string();
+    assert!(!encoded.contains("HOUSE:") && !encoded.contains("\\u0000"));
+}
+
+#[test]
 fn building_placement_projection_uses_stored_name_for_repeated_issuer() {
     use crate::sim::house_state::HouseState;
     use crate::sim::houses::Houses;

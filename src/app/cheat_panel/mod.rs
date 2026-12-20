@@ -433,6 +433,7 @@ pub enum CheatPanelAction {
     CancelMapSpawn,
     SetAiDifficulty {
         house_key: String,
+        display_name: String,
         difficulty: HouseDifficulty,
     },
     ResetAll,
@@ -2719,6 +2720,7 @@ impl CheatPanelData {
                     let entry = self.snapshot.ai_computers.get(slot)?;
                     Some(CheatPanelAction::SetAiDifficulty {
                         house_key: entry.house_key.clone(),
+                        display_name: entry.display_name.clone(),
                         difficulty,
                     })
                 }
@@ -3198,6 +3200,7 @@ RechargeTime=1
             action,
             Some(CheatPanelAction::SetAiDifficulty {
                 house_key: "Yuri".to_owned(),
+                display_name: "AI #2 (Yuri)".to_owned(),
                 difficulty: HouseDifficulty::Hard,
             })
         );

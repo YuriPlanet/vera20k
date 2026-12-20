@@ -357,7 +357,9 @@ impl TacticalCaptureSession {
         let mut houses = Vec::new();
         for owner in profile.observe_owners() {
             let mut matched_house = false;
-            for house_id in sim.houses().order().iter().copied() {
+            for (house_index, house_id) in
+                sim.houses().order().iter().copied().enumerate()
+            {
                 let house_key = sim.interner().resolve(house_id);
                 let owner_name = sim.house_display_name(house_id);
                 if owner != house_key && owner != owner_name {
@@ -370,7 +372,8 @@ impl TacticalCaptureSession {
                     "spent_credits": house.economy().spent_credits(),
                     "score": house.economy().score(),
                 });
-                let mut row = json!({"owner": owner_name, "economy": economy});
+                let mut row =
+                    json!({"owner": owner_name, "house_index": house_index, "economy": economy});
                 if profile.observe_super_weapons == Some(true) {
                     row["super_weapons"] = super_weapon_rows(sim, house_key);
                 }
@@ -390,7 +393,7 @@ impl TacticalCaptureSession {
                 .get(owner)
                 .map(|id| sim.house_display_name(id))
                 .unwrap_or(owner.as_str());
-            let mut row = json!({"owner": owner_name, "economy": null});
+            let mut row = json!({"owner": owner_name, "house_index": null, "economy": null});
             if profile.observe_super_weapons == Some(true) {
                 row["super_weapons"] = super_weapon_rows(sim, owner);
             }

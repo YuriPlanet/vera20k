@@ -1015,7 +1015,7 @@ impl OpeningCapture {
         if self.group_orders.is_some() {
             return Ok(());
         }
-        let (tick, owner, ids) = armed_player_units(
+        let (tick, owner, viewer, ids) = armed_player_units(
             &match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -1064,8 +1064,18 @@ impl OpeningCapture {
                 "attack-move input rejected"
             );
         }
-        self.group_orders = Some(json!({"tick": tick, "owner": owner, "ids": ids,
-            "requested_native_group": group, "attack_move_cell": target}));
+        self.group_orders = Some(group_orders_receipt(
+            &match_state
+                .sim_runtime
+                .runtime()
+                .context("campaign runtime")?
+                .simulation,
+            tick,
+            viewer,
+            &ids,
+            group,
+            target,
+        ));
         if group.is_some() {
             let (input, world) = match_state.camera_mut();
             camera::center_camera_on_cell(
@@ -1095,7 +1105,7 @@ impl OpeningCapture {
         use crate::sim::combat::TargetKind;
         use crate::sim::command::Command;
         const PERIOD_TICKS: u64 = 900;
-        let (tick, owner, ids) = armed_player_units(
+        let (tick, owner, _viewer, ids) = armed_player_units(
             &match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -1611,12 +1621,29 @@ fn probe_unlocked_mouse_edges(host: &mut dyn ShellCaptureHost) -> Result<Value> 
         "camera_request_committed": false}))
 }
 
+pub(in super::super) fn group_orders_receipt(
+    sim: &crate::sim::world::Simulation,
+    tick: u64,
+    viewer: crate::sim::intern::InternedId,
+    ids: &[u64],
+    group: Option<i32>,
+    target: (u16, u16),
+) -> Value {
+    json!({
+        "tick": tick,
+        "owner": sim.house_display_name(viewer),
+        "ids": ids,
+        "requested_native_group": group,
+        "attack_move_cell": target,
+    })
+}
+
 /// The current tick, the player's House name and the armed, active, on-map
 /// units a player would send: no buildings, harvesters or unarmed units.
 fn armed_player_units(
     match_state: &ShellMatchView<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-) -> Result<(u64, String, Vec<u64>)> {
+) -> Result<(u64, String, crate::sim::intern::InternedId, Vec<u64>)> {
     let sim = &match_state
         .sim_runtime
         .runtime()
@@ -1648,6 +1675,7 @@ fn armed_player_units(
     Ok((
         sim.session().tick(),
         sim.interner().resolve(viewer).to_owned(),
+        viewer,
         ids,
     ))
 }
