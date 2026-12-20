@@ -320,7 +320,7 @@ The `out` buffer in `get_many` and `client_get_many` holds `n × m` row-major `i
 
 ```rust
 format: u16,              // Package layout version, 1
-contract: u16,            // Arithmetic contract version, 1
+contract: u16,            // Arithmetic contract version, 1 / 2
 in_bits: u8,              // 8 or 16: the request row's element type
 reserved: u8,
 outputs: u16,             // Number of outputs
@@ -340,7 +340,7 @@ Model package (draft), little endian. Every record starts on a 4-byte boundary; 
 ```rust
 magic: [u8; 4],           // "SCIM"
 format: u16,              // 1
-contract: u16,            // 1
+contract: u16,            // 1 / 2
 file_len: u64,
 n_values: u32,            // 1..65536
 n_ops: u32,               // 1..65536
@@ -354,7 +354,7 @@ outputs: [u32; n_outputs] // Value indexes, the response row's order
 [{ count: u32, [{ key: u32, value: u64, limit: u64 }; count] }; n_ops]
 ```
 
-Value 0 is the request row (`bits` 8 or 16). Each operator writes one new value, `dst`, and reads only values written before it; `src`, `a`, `b`, `mask` and `parts` name them (`u32`). `bits` 32 is only the output of a `Linear` logits head, which no operator reads. `M` and `n` are a rescale (RFC 0003 section 4.3).
+Value 0 is the request row (`bits` 8 or 16). Each operator writes one new value, `dst`, and reads only values written before it; `src`, `a`, `b`, `mask` and `parts` name them (`u32`). `bits` 32 is only the output of a `Linear` or `GroupLinear` logits head, which no operator reads. `M` and `n` are a rescale (RFC 0003 section 4.3).
 
 | `opcode` | Operator | `body` |
 | --- | --- | --- |
@@ -367,6 +367,13 @@ Value 0 is the request row (`bits` 8 or 16). Each operator writes one new value,
 | 7 | `MaskedSum` | `src, mask, mask_column, dst, items, features: u32, in_bits: u8, out_bits: u8, m: u16, n: u8, reserved: [u8; 3]` |
 | 8 | `Concat` | `dst, count: u32, parts: [u32; count]` (1..1024) |
 | 9 | `Embedding` | `column, dst: u32, bits: u8, reserved: [u8; 3], vocab, len: u32, table: [i8 or i16; vocab·len]` |
+| 10 | `BatchMatMul` | `a, b, dst, B, R, K, C: u32, M: u16, n: u8, reserved: u8` |
+| 11 | `Gather` | `src, dst, count: u32, indices: [u32; count]` |
+| 12 | `GroupLinear` | `G: u32` + `Linear` |
+| 13 | `GroupLayerNorm` | `G: u32` + `LayerNorm_int` |
+| 14 | `MaskedSoftmax` | `G, mask: u32` + `Softmax_int` |
+
+Codes 10–14 select contract 2. All other graphs use contract 1. The declaration and `InferInfo.contract` match the header. Grouped bodies use per-group dimensions and proofs, with full work in `InferInfo`. Code 10 records keys 1, 2, 7 in order, with dot bound K·A_max(a)·128. Code 11 has no proof items. API 1.2 includes all 1.1 imports.
 
 The proof items (RFC 0003 section 4.6) an operator has, in key order but with `requant_max`, the item of every operator that rescales, last. `A_max` is 128 for `i8` and 32768 for `i16`. `Linear` has 1 and 2 unsegmented, 1 and 3 to 6 segmented; `LayerNorm_int` 8 to 16; `Softmax_int` 17 to 19; `MaskedSum` 20; `ResAdd` 21; `ReLU`, `LUT_i8`, `Concat` and `Embedding` none.
 
@@ -424,7 +431,7 @@ format: u8,               // 1
 count: u32,               // At most 8
 [{ name_len: u16, name: [u8; name_len],   // Logical model name: ASCII, 1..64 bytes, unique ignoring case
    package_format: u16,   // 1
-   contract: u16,         // Arithmetic contract version, 1
+   contract: u16,         // Arithmetic contract version, 1 / 2
    optional: u8,          // 0 required, 1 optional
    in_bits: u8,           // 8 or 16
    in_len: u32,           // Elements per request row
@@ -508,7 +515,8 @@ In the availability column, `init` means `vera_init`, `rules` means `on_rules`, 
 | 26 | `infer_info` | `(model: i32, out: ptr, cap: i32, len_out: ptr) -> i32` | `vera:sim@1.1`. Write the model's `InferInfo` and its length (`i32`) to `len_out`; a `cap` below the length writes only the length and returns `Refused`. An unbound optional model returns `NotFound` ([RFC 0003](0003-deterministic-integer-inference.md#1-imports)) | init, all, decide |
 | 27 | `infer_run` | `(model: i32, rows: i32, in: ptr, in_len, out: ptr, cap: i32) -> i32` | `vera:sim@1.1`. Evaluate `rows` rows now and write the output rows ([RFC 0003](0003-deterministic-integer-inference.md#1-imports)) | all, decide |
 | 28 | `infer_submit` | `(model: i32, rows: i32, in: ptr, in_len, ticket_out: ptr) -> i32` | `vera:sim@1.1`. Queue `rows` rows; write the ticket (`u32`), whose result `infer_take` returns in the next frame | all |
-| 29 | `infer_take` | `(ticket: i32, out: ptr, cap: i32) -> i32` | `vera:sim@1.1`. In the frame after the submit, write the ticket's output rows once. Same frame: `Refused`; unknown, discarded or taken: `Gone` | all |
+| 29 | `infer_take` | `(ticket: i32, out: ptr, cap: i32) -> i32` | Write the result once at F+k. Earlier calls return `Refused`, expired, unknown or consumed tickets return `Gone`. | all |
+| 30 | `infer_submit_at` | `(model: i32, rows: i32, in: ptr, in_len: i32, k: i32, ticket_out: ptr) -> i32` | Version 1.2 only. Submit at F for F+k, with 1 ≤ k ≤ 60. | all |
 
 - In `on_rules`, `set` on type and global rules references is equivalent to `rules_set` with the value in INI text form (not implemented in 0.1.0: it returns `Unsupported`). `get` reads values processed up to that point in the current layer. Trigger, action, variable, modifier and `find` calls and reads or writes on other references return `Unsupported`.
 - Write functions are `set`, `modify`, `unmodify`, `rules_set`, `var_set`, `trigger_create`, `trigger_remove`, `trigger_bind`, `trigger_unbind`, `action`, `send_notify`, `order` and `ini_register`.

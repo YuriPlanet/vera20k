@@ -14,12 +14,12 @@ lang: de
 | --- | --- |
 | RFC-Version | 0.1.0 |
 | Status | Entwurf |
-| Erweitert | [RFC 0001](0001-wasm-extension-modules.md), API `vera:sim@1.1` |
+| Erweitert | [RFC 0001](0001-wasm-extension-modules.md), API `vera:sim@1.1`, `vera:sim@1.2` |
 | Erstellt | 2026-12-19 |
 
 ## Zusammenfassung
 
-Ein Simulationsmodul, typischerweise ein Bot (RFC 0001 Abschnitt 6j), kann über vier Importe ein kleines quantisiertes neuronales Netz auswerten. Das Netz ist ein Modellpaket: eine Datendatei mit einem geschlossenen Graphen aus Ganzzahloperatoren, seinen Gewichten und den Schranken, die beweisen, dass kein Schritt überläuft. Die Engine prüft das Paket beim Laden des Matches und wertet es mit Ganzzahlarithmetik aus, deren jeder Schritt hier festgelegt ist, sodass jede Maschine dieselben Bytes berechnet, wie beim Modulcode. Das Modell ist Daten. Die Engine führt keinen Code daraus aus.
+Ein Simulationsmodul, typischerweise ein Bot (RFC 0001 Abschnitt 6j), kann über fünf Importe ein kleines quantisiertes neuronales Netz auswerten. Das Netz ist ein Modellpaket: eine Datendatei mit einem geschlossenen Graphen aus Ganzzahloperatoren, seinen Gewichten und den Schranken, die beweisen, dass kein Schritt überläuft. Die Engine prüft das Paket beim Laden des Matches und wertet es mit Ganzzahlarithmetik aus, deren jeder Schritt hier festgelegt ist, sodass jede Maschine dieselben Bytes berechnet, wie beim Modulcode. Das Modell ist Daten. Die Engine führt keinen Code daraus aus.
 
 ## Motivation
 
@@ -31,22 +31,23 @@ Dies ist kein natives Plugin (RFC 0001, Nicht-Ziele): Die Engine enthält die ei
 
 ### 1. Importe
 
-Die vier Importe gehören zu `vera:sim@1.1`. Ein Modul, das aus `vera:sim@1.1` importiert, erhält jeden Import von `vera:sim@1.0` unverändert und dazu diese. Alle Importe eines Moduls verwenden denselben Modulnamen (Anhang 1), daher scheitert ein `vera:sim@1.0`-Modul, das einen von ihnen importiert, beim Laden („imports unknown function“).
+Ein Modul verwendet genau eine Importversion. Version 1.1 ergänzt 1.0 um vier Inferenzimporte. Version 1.2 behält sie bei und ergänzt `infer_submit_at`. Die Regeln für `infer_submit` gelten für beide Aufrufe, sofern nichts anderes angegeben ist.
 
 | Funktion | Signatur | Semantik |
 | --- | --- | --- |
 | `infer_info` | `(model: i32, out: ptr, cap: i32, len_out: ptr) -> i32` | Schreibt das `InferInfo` des Modells (Anhang) nach `out` und seine Länge nach `len_out`. Ist der Datensatz länger als `cap`, wird nur die Länge geschrieben und `Refused` zurückgegeben. |
 | `infer_run` | `(model: i32, rows: i32, in: ptr, in_len: i32, out: ptr, cap: i32) -> i32` | Wertet `rows` Anfragezeilen sofort aus und schreibt die Antwortzeilen nach `out`. |
 | `infer_submit` | `(model: i32, rows: i32, in: ptr, in_len: i32, ticket_out: ptr) -> i32` | Reiht `rows` Anfragezeilen ein und schreibt ein Ticket (`u32`) nach `ticket_out`. Das Ergebnis kann im nächsten Frame abgeholt werden. |
-| `infer_take` | `(ticket: i32, out: ptr, cap: i32) -> i32` | Schreibt im Frame nach dem Einreichen die Antwortzeilen von `ticket` nach `out`, einmal. |
+| `infer_submit_at` | `(model: i32, rows: i32, in: ptr, in_len: i32, k: i32, ticket_out: ptr) -> i32` | Nur Version 1.2. In F für F+k einreichen, mit 1 ≤ k ≤ 60. |
+| `infer_take` | `(ticket: i32, out: ptr, cap: i32) -> i32` | Ergebnis einmal in F+k schreiben. Vorher gilt `Refused`, bei abgelaufenen, unbekannten oder verbrauchten Tickets `Gone`. |
 
 - `model` ist der Index des Modells im Abschnitt `vera.models` des Moduls (Abschnitt 3), ab 0.
 - Zeilen liegen dicht gepackt, zeilenweise und Little Endian. Eine Anfragezeile besteht aus den Elementen des Eingabewerts des Modells; eine Antwortzeile aus den Ausgaben des Modells nacheinander, jede in ihrem eigenen Typ (`i8`, `i16` oder `i32` für einen Logits-Kopf), wie `infer_info` sie meldet. `in_len` muss genau `rows` Anfragezeilen umfassen; `out` erhält genau `rows` Antwortzeilen. Ein Modul berechnet die benötigte Länge aus `infer_info`. Ein kleineres `cap` gibt `Refused` zurück und schreibt nichts; bei `infer_take` bleibt das Ticket gültig.
-- Ein Ergebnis steht beim Einreichen fest. Es trifft auf jeder Maschine in Frame F+1 ein, und seine Bytes gleichen denen, die `infer_run` für dieselben Zeilen zurückgäbe. Das Modul kann nicht abfragen, ob ein Ergebnis bereit ist.
-- Ergebnisse, die das Modul bis zum Ende der Modulphase von Frame F+1 nicht abholt, werden verworfen. Das Abholen im Frame des Einreichens gibt `Refused` zurück; ein verworfenes, unbekanntes oder bereits abgeholtes Ticket gibt `Gone` zurück.
+- Ein Ergebnis steht beim Einreichen fest. Es trifft auf jeder Maschine in Frame F+k ein, und seine Bytes gleichen denen, die `infer_run` für dieselben Zeilen zurückgäbe. Das Modul kann nicht abfragen, ob ein Ergebnis bereit ist.
+- Der bisherige Aufruf verwendet k=1. Nach der Modulphase von F+k verfallen ungenutzte Tickets. Ungültiges k oder ein Ziel außerhalb des i32-Bereichs ergibt `Refused`.
 - Tickets zählen je Modulplatz ab 1 und werden mit ihm gespeichert (Abschnitt 5).
 - Hält ein Modul an oder wird es deaktiviert, werden seine eingereihten Anfragen verworfen, wie seine Befehle (RFC 0001 Abschnitt 3).
-- `vera_init` kann nur `infer_info` aufrufen, `on_rules` keinen der vier: Die übrigen geben dort `Unsupported` zurück. `on_decide` kann `infer_info` und `infer_run` aufrufen; `infer_submit` und `infer_take` sind dort ungültige Argumente, wie andere Schreibzugriffe.
+- `vera_init` kann nur `infer_info` aufrufen, `on_rules` keinen der fünf: Die übrigen geben dort `Unsupported` zurück. `on_decide` kann `infer_info` und `infer_run` aufrufen; `infer_submit` und `infer_take` sind dort ungültige Argumente, wie andere Schreibzugriffe.
 
 **Status**
 
@@ -58,10 +59,10 @@ Die vier Importe gehören zu `vera:sim@1.1`. Ein Modul, das aus `vera:sim@1.1` i
 | Aufruf, wo der Import nicht verfügbar ist (oben) | `Unsupported` | alle |
 | `rows` ist 0 oder größer als `max_rows`; `in_len` umfasst nicht `rows` ganze Zeilen; die Arbeits- oder Bytegrenze des Frames würde überschritten; ein `Embedding`-Index liegt außerhalb seiner Tabelle | `Refused` | `infer_run`, `infer_submit` |
 | `cap` kleiner als die Ausgabelänge | `Refused` | alle außer `infer_submit` |
-| `infer_take` im Frame des Einreichens | `Refused` | `infer_take` |
+| Vor F+k | `Refused` | `infer_take` |
 | `model` ist nicht kleiner als die Zahl der Einträge des Abschnitts; ein Zeiger oder eine Länge außerhalb des Modulspeichers | ungültiges Argument: das Modul hält an | alle |
 
-**Kosten.** Wie jeder Host-Aufruf (RFC 0001 Abschnitt 15.2) kostet jeder Import 50 Operationen, auch wo er `Unsupported` zurückgibt, und Kopien kosten eine Operation pro kopiertem Byte. Die Auswertung kostet `ceil(rows · work / 4096)`, wobei `work` die statische Arbeit des Modells pro Zeile ist: `K × Ausgaben` für jedes `Linear` und die gelesenen Elemente für jeden anderen Operator, allein aus den Formen (`InferInfo.work`). `infer_run` und `infer_submit` berechnen sie beide; `infer_take` berechnet nur seine Kopie. `infer_info` berechnet die Länge seines Datensatzes auch dann, wenn `cap` zu klein ist, um ihn aufzunehmen. Ein Aufruf, den `infer_run` oder `infer_submit` annimmt, zählt seine Anfrage- und Antwortbytes zur Bytegrenze des Frames; `infer_take` zählt keine, und ein abgelehnter Aufruf zählt nichts. Vor dem Kopieren seiner Eingabe gibt ein Aufruf, dessen Arbeit die Grenze seines Moduls pro Frame überschreiten würde, `Refused` zurück, ohne das Modul anzuhalten, wie ein Befehl über der Grenze des Frames. Ein `Embedding`-Index wird geprüft, nachdem die Eingabe kopiert und berechnet ist, bevor die Auswertung berechnet oder die Anfrage eingereiht wird. Gehen die Operationen aus, hält das Modul wie üblich an. Zeit wird nie gemessen.
+**Kosten.** Wie jeder Host-Aufruf (RFC 0001 Abschnitt 15.2) kostet jeder Import 50 Operationen, auch wo er `Unsupported` zurückgibt, und Kopien kosten eine Operation pro kopiertem Byte. Die Auswertung kostet `ceil(rows · work / 4096)`, wobei `work` die statische Arbeit des Modells pro Zeile ist: `K × Ausgaben` für jedes `Linear` und die gelesenen Elemente für jeden anderen ursprünglichen Operator, allein aus den Formen (`InferInfo.work`). `infer_run` und `infer_submit` berechnen sie beide; `infer_take` berechnet nur seine Kopie. `infer_info` berechnet die Länge seines Datensatzes auch dann, wenn `cap` zu klein ist, um ihn aufzunehmen. Ein Aufruf, den `infer_run` oder `infer_submit` annimmt, zählt seine Anfrage- und Antwortbytes zur Bytegrenze des Frames; `infer_take` zählt keine, und ein abgelehnter Aufruf zählt nichts. Vor dem Kopieren seiner Eingabe gibt ein Aufruf, dessen Arbeit die Grenze seines Moduls pro Frame überschreiten würde, `Refused` zurück, ohne das Modul anzuhalten, wie ein Befehl über der Grenze des Frames. Ein `Embedding`-Index wird geprüft, nachdem die Eingabe kopiert und berechnet ist, bevor die Auswertung berechnet oder die Anfrage eingereiht wird. Gehen die Operationen aus, hält das Modul wie üblich an. Die Kosten sind zeitunabhängig.
 
 | Grenze (pro Modulplatz, pro Frame) | Wert |
 | --- | --- |
@@ -70,6 +71,8 @@ Die vier Importe gehören zu `vera:sim@1.1`. Ein Modul, das aus `vera:sim@1.1` i
 | Statische Arbeit der `infer_run`-Aufrufe | 1.000.000 |
 | Eingabe- plus Ausgabebytes | 64 KiB |
 | Bytes der Anfragen, die auf Abholung warten | 128 KiB |
+
+Auch je Fälligkeitsframe gelten höchstens 8.000.000 Arbeitseinheiten und 64 KiB für Ein- und Ausgabe zusammen. Insgesamt dürfen 16.000.000 Einheiten und höchstens zwei Tickets mit k > 1 ausstehen. Überschreitung ergibt `Refused`. Eine begrenzte CPU-Warteschlange darf vorab rechnen. Fehlt das Ergebnis bei Fälligkeit, wird es synchron aus denselben Bytes berechnet. Die Laufzeit beeinflusst weder Kosten noch Status.
 
 Diese Kosten und Grenzen sind innerhalb einer Minor-Version fest und können in der nächsten Minor-Version nach Messung angepasst werden.
 
@@ -112,6 +115,13 @@ Werte sind vorzeichenbehaftete Ganzzahlen mit symmetrischer Quantisierung: Nullp
 
 `div` ist die abschneidende Division (4.4). `isqrt(v) = floor(sqrt(v))`.
 
+Format 1 verwendet genau dann Vertrag 2, wenn einer dieser Operatoren vorkommt. Sonst gilt Vertrag 1. Deklaration und `InferInfo` nennen den Vertrag des Pakets.
+
+- `BatchMatMul` multipliziert zeilenweise gespeicherte [B,R,K] und [B,K,C] ohne Übertragung zwischen Gruppen. Alle Maße sind positiv, die Längen müssen exakt passen. Links steht i8 oder i16, rechts i8. Jede Teilsumme passt in i32, da der Lader K ≤ 262144 und K·A_max(links)·128 ≤ 2147483647 verlangt. Eine gemeinsame Neuskalierung (4.3) liefert i8 oder i16. Aufwand B·R·C·K.
+- `Gather` kopiert je statischem nullbasiertem Index ein Element desselben Typs. Indizes dürfen sich wiederholen und müssen gültig sein. Aufwand gleich der Ausgabelänge.
+- `GroupLinear` und `GroupLayerNorm` wenden den Grundoperator mit gemeinsamen Parametern auf G gleich große zusammenhängende Gruppen an. G > 0 teilt beide Längen. Der Nachweis gilt je Gruppe, der Aufwand zählt G-fach.
+- `MaskedSoftmax` wendet `Softmax_int` je solcher Gruppe an. Die Maske gilt für eine Gruppe (geteilt) oder die gesamte Eingabe. Null bedeutet minus unendlich und entfällt bei Maximum und Nenner. Maskierte Ausgaben sind null, auch bei vollständig maskierten Gruppen. Nachweis je Gruppe, Aufwand gleich der gesamten Anzahl der Eingabewerte ohne Maske.
+
 #### 4.3 Neuskalierung
 
 ```
@@ -147,7 +157,7 @@ Der Lader beweist die Schranken jedes Operators aus den eigenen Zahlen des Paket
 ### 5. Spielstände, Zustandshash und Replays
 
 - Ein Spielstand bettet jedes gebundene Paket einmal, nach Prüfsumme, neben den Modulbytes ein, sodass das Laden keinen Ordner `Bots` braucht (RFC 0001 Abschnitt 6j).
-- Jeder Modulplatz speichert die Prüfsumme des Pakets, das an jedes von ihm deklarierte Modell gebunden ist, sein nächstes Ticket und seine wartenden Anfragen (Ticket, Modell, Zeilen, Frame und Eingabebytes), nicht deren Ergebnisse: Diese werden nach dem Laden neu berechnet.
+- Jeder Modulplatz speichert die Prüfsumme des Pakets, das an jedes von ihm deklarierte Modell gebunden ist, sein nächstes Ticket und seine wartenden Anfragen (Ticket, Modell, Zeilen, Frame und Eingabebytes), nicht deren Ergebnisse: Diese werden nach dem Laden neu berechnet. k−1 wird als Byte gespeichert, bei älteren Spielständen null. Hash und Prüfsumme erfassen es zusammen mit dem Einreichungsframe. Beim Laden gelten beide Framegrenzen und die Warteschlangenlimits.
 - Der Zustandshash und die Mehrspieler-Synchronprüfung decken die Bindungen, das nächste Ticket und die wartenden Anfragen jedes Platzes ab. Ein Platz, der kein Modell bindet und nie eine Anfrage eingereiht hat, fügt nichts hinzu, daher hashen Spiele ohne Modelle wie bisher.
 - Ein Replay zeichnet die Bindungen mit den Bot-Plätzen auf und prüft die Dateien wie ein Start. Replays und Spielstände ohne Modelle laufen und laden wie bisher.
 
@@ -155,7 +165,7 @@ Der Lader beweist die Schranken jedes Operators aus den eigenen Zahlen des Paket
 
 - **Modell in einem benutzerdefinierten Abschnitt des Bots.** Bot-Module sind auf 8 MiB begrenzt, und ein anderes Modell würde die Code-Prüfsumme des Bots ändern.
 - **Ein `open`-Aufruf.** Statische Deklaration und Bindung beim Start lassen jede Maschine jedes Paket vor dem Match prüfen und es mit einer Meldung abweisen, statt ein Modul mitten im Match anzuhalten.
-- **`vera:unstable/infer`.** Die vier Importe könnten statt in `vera:sim@1.1` in einer instabilen Schnittstelle liegen (RFC 0001 Abschnitt 12): Nur der Modulname der Importe ändert sich, das ABI nicht. Die Maintainer entscheiden.
+- **`vera:unstable/infer`.** Die fünf Importe könnten statt in `vera:sim@1.2` in einer instabilen Schnittstelle liegen (RFC 0001 Abschnitt 12): Nur der Modulname der Importe ändert sich, das ABI nicht. Die Maintainer entscheiden.
 
 ## Offene Fragen
 

@@ -1097,3 +1097,34 @@ fn invalid_attention_shapes_and_parameters() {
     }
     reject(bad);
 }
+
+#[path = "reference/encoder.rs"]
+mod encoder;
+
+#[test]
+fn full_attention_encoder_fits_one_submission() {
+    let (package, input) = encoder::encoder();
+    let bytes = package.encode();
+    let parsed = Package::parse(&bytes).unwrap();
+    assert_eq!(parsed.encode(), bytes);
+    let m = &parsed.model;
+    // Per block: four layout copies, two residuals and two norms,
+    // four heads of masked probabilities, one feed-forward activation.
+    let work = 5_242_880 + 2 * (8 * 4096 + 16384 + 8192) + 4160 + 3072 + 64;
+    assert_eq!(m.static_work(), work);
+    assert!(m.static_work() <= 8_000_000);
+    assert_eq!(m.input_row_bytes() + m.output_row_bytes(), 7233);
+    let mut output = Vec::new();
+    m.run(&input, &mut output).unwrap();
+    assert_eq!(output.len(), 3073);
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest([bytes, input, output].concat());
+    assert_eq!(
+        digest.as_slice(),
+        &[
+            0x7c, 0x38, 0x74, 0xe0, 0x51, 0xe0, 0xd1, 0xec, 0xc0, 0xed, 0x65, 0x0f, 0x77, 0xc5,
+            0x32, 0x82, 0x14, 0x1e, 0xa3, 0x35, 0x99, 0x8d, 0x34, 0x89, 0x86, 0xab, 0x3d, 0xa9,
+            0x56, 0x58, 0x78, 0x80
+        ]
+    );
+}

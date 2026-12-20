@@ -326,7 +326,7 @@ struct PathCell {         // 8 字节：PathFound 结果区中的一个格子（
 
 ```rust
 format: u16,              // 包布局版本，1
-contract: u16,            // 算术契约版本，1
+contract: u16,            // 算术契约版本，1 / 2
 in_bits: u8,              // 8 或 16：请求行的元素类型
 reserved: u8,
 outputs: u16,             // 输出个数
@@ -346,7 +346,7 @@ reserved: u32,
 ```rust
 magic: [u8; 4],           // "SCIM"
 format: u16,              // 1
-contract: u16,            // 1
+contract: u16,            // 1 / 2
 file_len: u64,
 n_values: u32,            // 1..65536
 n_ops: u32,               // 1..65536
@@ -360,7 +360,7 @@ outputs: [u32; n_outputs] // 值编号，即响应行的顺序
 [{ count: u32, [{ key: u32, value: u64, limit: u64 }; count] }; n_ops]
 ```
 
-值 0 是请求行（`bits` 为 8 或 16）。每个算子写一个新值 `dst`，只读在它之前写过的值；`src`、`a`、`b`、`mask` 和 `parts` 指名这些值（`u32`）。`bits` 为 32 的值只能是 `Linear` logits 头的输出，任何算子都不读它。`M` 和 `n` 是一次重缩放（RFC 0003 第 4.3 节）。
+值 0 是请求行（`bits` 为 8 或 16）。每个算子写一个新值 `dst`，只读在它之前写过的值；`src`、`a`、`b`、`mask` 和 `parts` 指名这些值（`u32`）。`bits` 为 32 的值只能是 `Linear` 或 `GroupLinear` logits 头的输出，任何算子都不读它。`M` 和 `n` 是一次重缩放（RFC 0003 第 4.3 节）。
 
 | `opcode` | 算子 | `body` |
 | --- | --- | --- |
@@ -373,6 +373,13 @@ outputs: [u32; n_outputs] // 值编号，即响应行的顺序
 | 7 | `MaskedSum` | `src, mask, mask_column, dst, items, features: u32, in_bits: u8, out_bits: u8, m: u16, n: u8, reserved: [u8; 3]` |
 | 8 | `Concat` | `dst, count: u32, parts: [u32; count]`（1..1024） |
 | 9 | `Embedding` | `column, dst: u32, bits: u8, reserved: [u8; 3], vocab, len: u32, table: [i8 或 i16; vocab·len]` |
+| 10 | `BatchMatMul` | `a, b, dst, B, R, K, C: u32, M: u16, n: u8, reserved: u8` |
+| 11 | `Gather` | `src, dst, count: u32, indices: [u32; count]` |
+| 12 | `GroupLinear` | `G: u32` + `Linear` |
+| 13 | `GroupLayerNorm` | `G: u32` + `LayerNorm_int` |
+| 14 | `MaskedSoftmax` | `G, mask: u32` + `Softmax_int` |
+
+含编号 10–14 的图使用契约 2，其余图使用契约 1。声明和 `InferInfo.contract` 必须与包头一致。分组体的维度和证明按单组记录，`InferInfo` 报告完整工作量。编号 10 依次记录键 1、2、7，点积界为 K·A_max(a)·128。编号 11 无证明项。API 1.2 包含 1.1 的所有导入。
 
 算子的证明项（RFC 0003 第 4.6 节）按 key 升序排列，但 `requant_max`（每个做重缩放的算子都有）放在最后。`A_max` 对 `i8` 为 128，对 `i16` 为 32768。`Linear` 不分段时有 1、2，分段时有 1 和 3 到 6；`LayerNorm_int` 有 8 到 16；`Softmax_int` 有 17 到 19；`MaskedSum` 有 20；`ResAdd` 有 21；`ReLU`、`LUT_i8`、`Concat` 和 `Embedding` 没有。
 
@@ -430,7 +437,7 @@ format: u8,               // 1
 count: u32,               // 至多 8
 [{ name_len: u16, name: [u8; name_len],   // 逻辑模型名：ASCII，1..64 字节，不分大小写不得重复
    package_format: u16,   // 1
-   contract: u16,         // 算术契约版本，1
+   contract: u16,         // 算术契约版本，1 / 2
    optional: u8,          // 0 必需，1 可选
    in_bits: u8,           // 8 或 16
    in_len: u32,           // 每个请求行的元素数
@@ -514,7 +521,8 @@ count: u32,               // 至多 8
 | 26 | `infer_info` | `(model: i32, out: ptr, cap: i32, len_out: ptr) -> i32` | `vera:sim@1.1`。写入模型的 `InferInfo`，并把长度（`i32`）写入 `len_out`；`cap` 小于该长度时只写长度并返回 `Refused`。未绑定的可选模型返回 `NotFound`（[RFC 0003](0003-deterministic-integer-inference.md#1-导入)） | init、all、decide |
 | 27 | `infer_run` | `(model: i32, rows: i32, in: ptr, in_len, out: ptr, cap: i32) -> i32` | `vera:sim@1.1`。立即计算 `rows` 行并写入响应行（[RFC 0003](0003-deterministic-integer-inference.md#1-导入)） | all、decide |
 | 28 | `infer_submit` | `(model: i32, rows: i32, in: ptr, in_len, ticket_out: ptr) -> i32` | `vera:sim@1.1`。排入 `rows` 行，写入票据（`u32`），其结果由下一帧的 `infer_take` 取回 | all |
-| 29 | `infer_take` | `(ticket: i32, out: ptr, cap: i32) -> i32` | `vera:sim@1.1`。在提交后的下一帧写入该票据的响应行，只能取一次。同一帧：`Refused`；未知、已丢弃或已取：`Gone` | all |
+| 29 | `infer_take` | `(ticket: i32, out: ptr, cap: i32) -> i32` | 仅在 F+k 帧写回一次。提前取返回 `Refused`，过期、未知或已取返回 `Gone`。 | all |
+| 30 | `infer_submit_at` | `(model: i32, rows: i32, in: ptr, in_len: i32, k: i32, ticket_out: ptr) -> i32` | 仅限 1.2。在 F 帧提交，F+k 帧取票，1 ≤ k ≤ 60。 | all |
 
 - `on_rules` 中对类型引用和全局规则引用的 `set` 等于以值的 INI 文本调用 `rules_set`（0.1.0 未实现：返回 `Unsupported`）；`get` 读到本层之前处理过的值。触发器、动作、变量、修饰器、`find` 和其他引用的读写返回 `Unsupported`。
 - 写入函数：`set`、`modify`、`unmodify`、`rules_set`、`var_set`、`trigger_create`、`trigger_remove`、`trigger_bind`、`trigger_unbind`、`action`、`send_notify`、`order`、`ini_register`。

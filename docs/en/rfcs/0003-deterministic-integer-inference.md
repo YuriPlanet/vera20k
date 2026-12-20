@@ -6,12 +6,12 @@
 | --- | --- |
 | RFC version | 0.1.0 |
 | Status | Draft |
-| Extends | [RFC 0001](0001-wasm-extension-modules.md), API `vera:sim@1.1` |
+| Extends | [RFC 0001](0001-wasm-extension-modules.md), API `vera:sim@1.1`, `vera:sim@1.2` |
 | Created | 2026-12-19 |
 
 ## Summary
 
-A simulation module, typically a bot (RFC 0001 section 6j), can evaluate a small quantized neural network through four imports. The network is a model package: a data file that holds a closed graph of integer operators, its weights and the bounds that prove no step overflows. The engine checks the package when the match loads and evaluates it with integer arithmetic whose every step is specified here, so every machine computes the same bytes, as it does for module code. The model is data. The engine runs no code from it.
+A simulation module, typically a bot (RFC 0001 section 6j), can evaluate a small quantized neural network through five imports. The network is a model package: a data file that holds a closed graph of integer operators, its weights and the bounds that prove no step overflows. The engine checks the package when the match loads and evaluates it with integer arithmetic whose every step is specified here, so every machine computes the same bytes, as it does for module code. The model is data. The engine runs no code from it.
 
 ## Motivation
 
@@ -23,22 +23,23 @@ This is not a native plugin (RFC 0001, Non-goals): the engine carries the only i
 
 ### 1. Imports
 
-The four imports belong to `vera:sim@1.1`. A module that imports from `vera:sim@1.1` gets every `vera:sim@1.0` import unchanged plus these. Every import of one module uses the same module name (appendix 1), so a `vera:sim@1.0` module that imports one of them fails to load ("imports unknown function").
+Each module uses one import version. Version 1.1 adds four inference imports to 1.0. Version 1.2 retains them and adds `infer_submit_at`. All rules for `infer_submit` apply to both submission calls unless specified otherwise.
 
 | Function | Signature | Semantics |
 | --- | --- | --- |
 | `infer_info` | `(model: i32, out: ptr, cap: i32, len_out: ptr) -> i32` | Write the model's `InferInfo` (appendix) to `out` and its length to `len_out`. A record longer than `cap` writes only the length and returns `Refused`. |
 | `infer_run` | `(model: i32, rows: i32, in: ptr, in_len: i32, out: ptr, cap: i32) -> i32` | Evaluate `rows` input rows now and write the output rows to `out`. |
 | `infer_submit` | `(model: i32, rows: i32, in: ptr, in_len: i32, ticket_out: ptr) -> i32` | Queue `rows` input rows and write a ticket (`u32`) to `ticket_out`. The result can be taken in the next frame. |
-| `infer_take` | `(ticket: i32, out: ptr, cap: i32) -> i32` | In the frame after the submit, write the output rows of `ticket` to `out`, once. |
+| `infer_submit_at` | `(model: i32, rows: i32, in: ptr, in_len: i32, k: i32, ticket_out: ptr) -> i32` | Version 1.2 only. Submit at F for F+k, with 1 ≤ k ≤ 60. |
+| `infer_take` | `(ticket: i32, out: ptr, cap: i32) -> i32` | Write the result once at F+k. Earlier calls return `Refused`, expired, unknown or consumed tickets return `Gone`. |
 
 - `model` is the index of the model in the module's `vera.models` section (section 3), from 0.
 - Rows are packed, row-major and little endian. A request row is the elements of the model's input value; a response row is the model's outputs one after another, each in its own type (`i8`, `i16`, or `i32` for a logits head), as `infer_info` reports. `in_len` must be exactly `rows` request rows; `out` receives exactly `rows` response rows. A module computes the length it needs from `infer_info`. A `cap` below it returns `Refused` and writes nothing; for `infer_take` the ticket stays valid.
-- A result is fixed when it is submitted. It arrives in frame F+1 whatever the machine, and its bytes equal those `infer_run` would return for the same rows. The module cannot ask whether a result is ready.
-- Results that the module does not take by the end of the module phase of frame F+1 are discarded. Taking one in the frame of its submit returns `Refused`; taking a discarded, unknown or already taken ticket returns `Gone`.
+- A result is fixed when it is submitted. It arrives in frame F+k whatever the machine, and its bytes equal those `infer_run` would return for the same rows. The module cannot ask whether a result is ready.
+- The original call uses k=1. Discard unused tickets after the module phase of F+k. Reject an invalid k or a deadline outside signed 32-bit frames with `Refused`.
 - Tickets count per module slot from 1 and are saved with it (section 5).
 - When a module stops or is disabled, its queued requests are discarded, as its orders are (RFC 0001 section 3).
-- `vera_init` can call only `infer_info`, and `on_rules` none of the four: the others return `Unsupported` there. `on_decide` can call `infer_info` and `infer_run`; `infer_submit` and `infer_take` there are invalid arguments, as other writes are.
+- `vera_init` can call only `infer_info`, and `on_rules` none of the five: the others return `Unsupported` there. `on_decide` can call `infer_info` and `infer_run`; `infer_submit` and `infer_take` there are invalid arguments, as other writes are.
 
 **Status**
 
@@ -50,10 +51,10 @@ The four imports belong to `vera:sim@1.1`. A module that imports from `vera:sim@
 | Called where it is unavailable (above) | `Unsupported` | all |
 | `rows` is 0 or above `max_rows`; `in_len` is not `rows` whole rows; the frame's work or byte limit would be exceeded; an `Embedding` index lies outside its table | `Refused` | `infer_run`, `infer_submit` |
 | `cap` below the output length | `Refused` | all but `infer_submit` |
-| `infer_take` in the frame of the submit | `Refused` | `infer_take` |
+| Before F+k | `Refused` | `infer_take` |
 | `model` is not below the section's entry count; a pointer or length outside module memory | invalid argument: the module stops | all |
 
-**Costs.** As for every host call (RFC 0001 section 15.2), each import costs 50 operations, also where it returns `Unsupported`, and copies cost one operation per byte copied. Evaluation costs `ceil(rows · work / 4096)`, where `work` is the model's static work per row: `K × outputs` for each `Linear` and the elements read for every other operator, from the shapes alone (`InferInfo.work`). `infer_run` and `infer_submit` both charge it; `infer_take` charges only its copy. `infer_info` charges its record's length also when `cap` is too small to receive it. A call that `infer_run` or `infer_submit` accepts counts its request and response bytes toward the frame's byte limit; `infer_take` counts none, and a refused call counts nothing. Before copying its input, a call whose work would pass the per-frame limit of its module returns `Refused` without stopping the module, as an order over the frame's limit does. An `Embedding` index is checked after the input is copied and charged, before evaluation is charged or the request is queued. Running out of operations stops the module as usual. Time is never measured.
+**Costs.** As for every host call (RFC 0001 section 15.2), each import costs 50 operations, also where it returns `Unsupported`, and copies cost one operation per byte copied. Evaluation costs `ceil(rows · work / 4096)`, where `work` is the model's static work per row: `K × outputs` for each `Linear` and the elements read for every other original operator, from the shapes alone (`InferInfo.work`). `infer_run` and `infer_submit` both charge it; `infer_take` charges only its copy. `infer_info` charges its record's length also when `cap` is too small to receive it. A call that `infer_run` or `infer_submit` accepts counts its request and response bytes toward the frame's byte limit; `infer_take` counts none, and a refused call counts nothing. Before copying its input, a call whose work would pass the per-frame limit of its module returns `Refused` without stopping the module, as an order over the frame's limit does. An `Embedding` index is checked after the input is copied and charged, before evaluation is charged or the request is queued. Running out of operations stops the module as usual. Charges are independent of time.
 
 | Limit (per module slot, per frame) | Value |
 | --- | --- |
@@ -62,6 +63,8 @@ The four imports belong to `vera:sim@1.1`. A module that imports from `vera:sim@
 | Static work of `infer_run` calls | 1,000,000 |
 | Input plus output bytes | 64 KiB |
 | Bytes of requests waiting to be taken | 128 KiB |
+
+Each due frame also admits at most 8,000,000 work and 64 KiB of combined input and output. Outstanding work is capped at 16,000,000 with at most two tickets of k > 1. Exceeding a limit returns `Refused`. A bounded CPU queue may evaluate snapshots early. At the deadline a missing result is recomputed synchronously from the same bytes. Timing never affects charges or status.
 
 These costs and limits are fixed within a minor version and may be adjusted in the next minor version, once measured.
 
@@ -104,6 +107,13 @@ Values are signed integers with symmetric quantization: zero point 0, weights `i
 
 `div` is truncating division (4.4). `isqrt(v) = floor(sqrt(v))`.
 
+Format 1 uses contract 2 exactly when any of the following operators occurs. Other graphs retain contract 1. The declaration and `InferInfo` report the package contract.
+
+- `BatchMatMul` multiplies row-major [B,R,K] by [B,K,C] without broadcasting. Dimensions are positive and lengths must match exactly. The left operand is i8 or i16, the right i8. Every partial sum fits i32 because the loader requires K ≤ 262144 and K·A_max(left)·128 ≤ 2147483647. Apply one shared rescale (4.3) to i8 or i16. Work is B·R·C·K.
+- `Gather` copies one element per static zero-based index, preserving type. Indices may repeat and must be in range. Work equals output length.
+- `GroupLinear` and `GroupLayerNorm` apply the original operator independently to G equal contiguous groups with shared parameters. G > 0 divides both lengths. Prove one group and charge G times its work.
+- `MaskedSoftmax` applies `Softmax_int` per such group. A mask covers one group (shared) or the full input. Zero means negative infinity, excluded from both maximum and denominator. Masked outputs are zero, including fully masked groups. Prove one group and charge the full score length.
+
 #### 4.3 Rescale
 
 ```
@@ -139,7 +149,7 @@ The loader proves each operator's bounds from the package's own numbers with `A_
 ### 5. Saves, the state hash and replays
 
 - A save embeds each bound package once, by digest, beside the module bytes, so loading needs no `Bots` folder (RFC 0001 section 6j).
-- Each module slot saves the digest of the package bound to each model it declares, its next ticket and its waiting requests (ticket, model, rows, frame and input bytes), not their results: these are recomputed after loading.
+- Each module slot saves the digest of the package bound to each model it declares, its next ticket and its waiting requests (ticket, model, rows, frame and input bytes), not their results: these are recomputed after loading. Store k−1 as a byte, zero for older saves. Hash and checksum it with the submission frame. Revalidate both frame budgets and queue limits on load.
 - The state hash and the multiplayer sync check cover each slot's bindings, next ticket and waiting requests. A slot that binds no model and never queued a request adds nothing, so games without models hash as before.
 - A replay records the bindings with the bot seats and checks the files as a launch does. Replays and saves without models play and load as before.
 
@@ -147,7 +157,7 @@ The loader proves each operator's bounds from the package's own numbers with `A_
 
 - **Model in a custom section of the bot.** Bot modules are limited to 8 MiB, and a different model would change the bot's code digest.
 - **An `open` call.** Static declaration and launch binding let every machine check every package before the match and refuse it with a message, instead of a module stopping mid-match.
-- **`vera:unstable/infer`.** The four imports could live in an unstable interface (RFC 0001 section 12) instead of `vera:sim@1.1`: only the import module name changes, the ABI does not. The maintainers choose.
+- **`vera:unstable/infer`.** The five imports could live in an unstable interface (RFC 0001 section 12) instead of `vera:sim@1.2`: only the import module name changes, the ABI does not. The maintainers choose.
 
 ## Unresolved questions
 
