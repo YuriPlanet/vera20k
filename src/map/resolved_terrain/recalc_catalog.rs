@@ -505,7 +505,7 @@ impl ResolvedTerrainGrid {
         let cell = self.draw_attributes(rx, ry)?;
         let (tile_id, sub_tile) = self.presentation_tile(cell);
         let variant = self
-            .tactical_variant_for(cell, rx, ry)
+            .tactical_variant_for(cell, (rx, ry))
             .unwrap_or(cell.variant);
         let key = TileKey {
             tile_id,
@@ -516,7 +516,7 @@ impl ResolvedTerrainGrid {
     }
 
     pub fn tactical_draw_variant(&self, rx: u16, ry: u16) -> Option<u8> {
-        self.tactical_variant_for(self.draw_attributes(rx, ry)?, rx, ry)
+        self.tactical_variant_for(self.draw_attributes(rx, ry)?, (rx, ry))
     }
 
     /// Cell480389..4803FA selects the CURRENT TMP's file count/damaged gate
@@ -526,7 +526,7 @@ impl ResolvedTerrainGrid {
     /// process table and never initializes it or consumes Main RNG.
     /// Native caller/file controls: bridge_recalc_presentation.json and
     /// tmp_clear_render.json; raw instructions480389..480499.
-    fn tactical_variant_for(&self, cell: &ResolvedTerrainCell, rx: u16, ry: u16) -> Option<u8> {
+    fn tactical_variant_for(&self, cell: &ResolvedTerrainCell, slot: (u16, u16)) -> Option<u8> {
         if self.tile_registry_len.is_none() {
             // Explicit from_cells/synthetic authority has no physical registry.
             return Some(if cell.has_damaged_data {
@@ -547,6 +547,13 @@ impl ResolvedTerrainGrid {
         if !fallback && source.has_damaged_data {
             return Some(u8::from(cell.pavement_damaged()));
         }
+        // A full cell owns its position even when it differs from its slot.
+        // Only a compact picture shares attributes across row-major slots.
+        let (rx, ry) = if self.is_picture() {
+            slot
+        } else {
+            (cell.rx, cell.ry)
+        };
         catalog.selector.select_initialized_variant(
             (i32::from(rx), i32::from(ry)),
             cell.final_sub_tile,
@@ -556,7 +563,6 @@ impl ResolvedTerrainGrid {
             // Retail load's original Fill/registered-file selection initializes
             // this shared table before drawing. Preserve explicit cold/synthetic
             // fixtures instead of introducing a render-thread RNG mutation.
-            let (rx, ry) = (cell.rx, cell.ry);
             log::error!("tactical TMP selector is cold at ({rx},{ry}) tile {tile}; retaining cached variant");
             Some(cell.variant)
         })
