@@ -670,6 +670,53 @@ fn centering_a_team_uses_the_surviving_leader_after_a_queued_transfer() {
 }
 
 #[test]
+fn centering_a_team_follows_the_live_order_when_two_members_survive() {
+    crate::test_fixture::on_game_stack(|| {
+        use super::GroupPressAction::Center;
+        let rules = tank_and_gi_rules();
+        let (mut scene, a, b) = shared_tanks(&rules, true);
+        let c = scene
+            .spawn_object("MTNK", "Americans", 19, 14, 64, &rules)
+            .unwrap();
+        crate::sim::arena_fixture::discover(&mut scene, c);
+        // B was predicted as A's partner before C. It actually joins
+        // through the last box contact, giving it priority over C.
+        for (member, expected) in [(b, vec![b, c]), (c, vec![c])] {
+            let (_, input) = team_key_after_band(
+                scene.clone(),
+                &rules,
+                member,
+                &[a, c, b],
+                &[c, b, a],
+                Center,
+            );
+            assert_eq!(input.selection_order(), expected, "team member {member}");
+        }
+
+        // These infantry join at the back. Once A and its predicted
+        // partner are gone, the first infantry contact leads.
+        let [last, first] = [20, 21].map(|x| {
+            let id = scene
+                .spawn_object("E1", "Americans", x, 14, 0, &rules)
+                .unwrap();
+            crate::sim::arena_fixture::discover(&mut scene, id);
+            id
+        });
+        for (member, expected) in [(first, vec![first, last]), (last, vec![last])] {
+            let (_, input) = team_key_after_band(
+                scene.clone(),
+                &rules,
+                member,
+                &[first, a, last],
+                &[b, a, first, last],
+                Center,
+            );
+            assert_eq!(input.selection_order(), expected, "team member {member}");
+        }
+    });
+}
+
+#[test]
 fn team_keys_recheck_control_after_a_planning_partner_changes_house() {
     crate::test_fixture::on_game_stack(|| {
         use super::{

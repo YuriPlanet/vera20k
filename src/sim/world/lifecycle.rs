@@ -687,6 +687,18 @@ pub enum LifecycleOutput {
     },
 }
 
+impl LifecycleOutput {
+    /// The successful contacts that determine the current selection order.
+    pub fn selection_contact(&self) -> Option<u64> {
+        match self {
+            Self::ObjectSelected { stable_id } | Self::GestureSelected { stable_id } => {
+                Some(*stable_id)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LifecycleTestEvent {

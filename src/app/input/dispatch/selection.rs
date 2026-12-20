@@ -151,11 +151,7 @@ pub fn selected_stable_ids_in_order(
 pub(super) fn frame_selects(outputs: &[crate::sim::world::LifecycleOutput]) -> Vec<u64> {
     outputs
         .iter()
-        .filter_map(|output| match output {
-            crate::sim::world::LifecycleOutput::ObjectSelected { stable_id }
-            | crate::sim::world::LifecycleOutput::GestureSelected { stable_id } => Some(*stable_id),
-            _ => None,
-        })
+        .filter_map(|output| output.selection_contact())
         .collect()
 }
 
@@ -626,12 +622,7 @@ fn insert_selected_id(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) {
-    let at_front = rules
-        .and_then(|rules| {
-            let entity = sim.entities().get(id)?;
-            sim.interner().object_type(entity.type_ref(), rules)
-        })
-        .is_some_and(|object| object.select_at_front);
+    let at_front = rules.is_some_and(|rules| sim.selection_inserts_at_front(id, rules));
     insert_selected_id_by_role(ordered, id, at_front);
 }
 

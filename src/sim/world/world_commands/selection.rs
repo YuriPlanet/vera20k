@@ -198,6 +198,43 @@ pub(super) fn deselect_omitted_snapshot_members(entities: &mut EntityStore, stab
 }
 
 impl Simulation {
+    pub fn selection_inserts_at_front(&self, id: u64, rules: &RuleSet) -> bool {
+        self.entities()
+            .get(id)
+            .and_then(|entity| self.interner().object_type(entity.type_ref(), rules))
+            .is_some_and(|object| object.select_at_front)
+    }
+
+    /// A predicted partner may actually join later through its own contact.
+    /// The latest live front insertion leads. Otherwise retained members
+    /// precede this frame's back insertions, each at its last successful call.
+    fn team_center_leader(&mut self, order: &[u64], rules: &RuleSet) -> Option<u64> {
+        let mut appended = std::collections::HashSet::new();
+        let mut first_appended = None;
+        for id in self
+            .lifecycle_outputs
+            .iter()
+            .rev()
+            .filter_map(|e| e.selection_contact())
+        {
+            if !self.entities().is_selected(id) {
+                continue;
+            }
+            if self.selection_inserts_at_front(id, rules) {
+                return Some(id);
+            }
+            if appended.insert(id) {
+                first_appended = Some(id);
+            }
+        }
+        order
+            .iter()
+            .copied()
+            .find(|id| !appended.contains(id) && self.entities().is_selected(*id))
+            .or(first_appended)
+            .or_else(|| self.substrate.entities.first_selected_id())
+    }
+
     /// Input owns voice, follow and priority. An attached tag may change
     /// ownership or remove a planning path before the partner walk.
     pub(super) fn apply_selection_gesture(
@@ -228,21 +265,14 @@ impl Simulation {
             self.select_with_partners(id, &mutation.kind, planning, rules, effects);
             return;
         }
-        let entities = &mut self.substrate.entities;
         let clear = if let SelectionKind::CenterTeam { group, order } = &mutation.kind {
-            // Earlier tags can remove the predicted leader. Keep the first
-            // surviving member in priority order, even if its ID is higher.
-            let first = order
-                .iter()
-                .copied()
-                .find(|&id| entities.is_selected(id))
-                .or_else(|| entities.first_selected_id());
-            first
-                .and_then(|id| entities.get(id))
+            self.team_center_leader(order, rules)
+                .and_then(|id| self.entities().get(id))
                 .is_some_and(|actor| !actor.category().is_foot() || actor.control_group() != *group)
         } else {
             mutation.clear
         };
+        let entities = &mut self.substrate.entities;
         if clear {
             entities.clear_selection_without_waking();
         } else {
