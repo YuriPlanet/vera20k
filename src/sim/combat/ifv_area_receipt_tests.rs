@@ -465,7 +465,7 @@ fn native_area_receipt_tracks_dispatch_and_strict_iron_curtain_boundary() {
                 "{name}"
             );
         }
-        let result = dispatch_area_receivers(
+        let result = commit_area_with_dispatch_into(
             &mut world,
             &mut ReceiverRun::default(),
             &collected.receivers,

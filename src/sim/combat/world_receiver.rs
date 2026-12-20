@@ -621,7 +621,7 @@ pub(crate) fn apply_area_damage_in_run(
     } else {
         false
     };
-    let area_result = dispatch_area_receivers(
+    let area_result = commit_area_with_dispatch_into(
         world,
         run,
         &aoe.receivers,
@@ -812,6 +812,7 @@ pub(crate) fn commit_area_with_dispatch(
         world,
         run,
         receivers,
+        None,
         rules,
         overlay_registry,
         &mut effects,
@@ -823,30 +824,9 @@ pub(crate) fn commit_area_with_dispatch(
 /// Dispatch an area's receivers in order. Their pings go onto the caller's
 /// `pings` as each receiver raises them, the order the House dispatcher
 /// later reads; their other effects go straight into the caller's `effects`.
-pub(crate) fn commit_area_with_dispatch_into(
-    world: &mut Simulation,
-    run: &mut ReceiverRun,
-    receivers: &[combat_aoe::AreaDamageReceiver],
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    effects: &mut DeathEffects,
-    pings: &mut Vec<UnderAttackEvent>,
-) -> AreaDamageResult {
-    dispatch_area_receivers(
-        world,
-        run,
-        receivers,
-        None,
-        rules,
-        overlay_registry,
-        effects,
-        pings,
-    )
-}
-
 /// A collected blast keeps its own isolation decision through callbacks.
 /// Direct batches only supply records, so they still use the live pre-scan.
-fn dispatch_area_receivers(
+pub(crate) fn commit_area_with_dispatch_into(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     receivers: &[combat_aoe::AreaDamageReceiver],
@@ -4171,7 +4151,7 @@ pub(crate) fn commit_projectiles(
             );
             let outer_explosion_effects = emit.effects.explosion_effects.split_off(explosion_start);
             let outer_anim_requests = emit.effects.smudge_spawn_requests.split_off(smudge_start);
-            let area_result = dispatch_area_receivers(
+            let area_result = commit_area_with_dispatch_into(
                 world,
                 run,
                 &emit.damage_events[damage_start..],
