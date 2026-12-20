@@ -290,6 +290,9 @@ pub struct ChatState {
     overflow: Option<LineKind>,
     /// A possible lobby command split inside the first word.
     held_word: String,
+    /// A dropped separator or clipped glyph exposed a command in the
+    /// current edit. Deleting all of that edit also erases this decision.
+    clipped_command: bool,
 }
 
 impl Default for ChatState {
@@ -300,6 +303,7 @@ impl Default for ChatState {
             mute_watchers: false,
             overflow: None,
             held_word: String::new(),
+            clipped_command: false,
         }
     }
 }
@@ -328,6 +332,7 @@ impl ChatState {
         self.target = target;
         self.overflow = None;
         self.held_word.clear();
+        self.clipped_command = false;
     }
 
     /// The first chunk determines whether this whole input is chat or a slash
@@ -1173,16 +1178,26 @@ fn apply_input(
         }
         return;
     }
-    // A beacon can be selected while a normal edit is open. Reserve
-    // online commands before either route can broadcast those edits.
-    if chat.target.online_chat(session_mode)
-        && reserve_lobby_command(ctx, strings, key, &mut result)
+    let online = chat.target.online_chat(session_mode);
+    if online && reserve_lobby_command(ctx, strings, key, &mut result) {
+        return;
+    }
+    // Keep a wrap that reveals a private command on a selected marker
+    // from publishing either part of the line.
+    if online
+        && matches!(result, EditInput::Overflowed(_))
+        && beacons::own_selected(beacons, ctx.sim_runtime)
+        && ctx
+            .messages
+            .list()
+            .edit_typed()
+            .is_some_and(|tail| lobby_command(strings, &String::from_utf16_lossy(tail), true))
     {
         return;
     }
-    // A composed player draft belongs to its chat audience through
-    // submission, even if a beacon was selected after the edit opened.
-    if !draft {
+    // Selecting a marker during a visible online edit must never redirect
+    // the text or its cancellation to the marker's public label.
+    if !draft && !online {
         let own = beacons::own_selected(beacons, ctx.sim_runtime);
         let typed = match &result {
             EditInput::Sent(text) => text.encode_utf16().collect(),
@@ -1227,14 +1242,6 @@ fn apply_input(
         }
         // An owned beacon receives the submission as its label.
         if matches!(result, EditInput::Sent(_) | EditInput::Overflowed(_)) && own {
-            // With a beacon selected, an overflow would broadcast the new
-            // remainder, which can itself start a command.
-            if matches!(result, EditInput::Overflowed(_))
-                && ctx.messages.chat().target.online_chat(session_mode)
-                && lobby_command(strings, &String::from_utf16_lossy(&typed), true)
-            {
-                return;
-            }
             edit_beacon_and_apply(
                 beacons,
                 ctx.sim_runtime,
@@ -1371,9 +1378,13 @@ fn reserve_lobby_command(
     result: &mut EditInput,
 ) -> bool {
     let (list, chat) = ctx.messages.list_and_chat_mut();
+    let blocked = chat.clipped_command || chat.overflow == Some(LineKind::Command);
     match result {
         EditInput::Overflowed(chunk) => {
-            if chat.overflow == Some(LineKind::Command) {
+            if blocked {
+                // Part of this command is now outside the editable line.
+                chat.overflow = Some(LineKind::Command);
+                chat.clipped_command = false;
                 return true;
             }
             chunk.insert_str(0, &chat.held_word);
@@ -1396,7 +1407,7 @@ fn reserve_lobby_command(
             chat.held_word.clear();
             // Window wrapping and packet boundaries can differ. Check the
             // full draft and every outgoing part before the first send.
-            if chat.overflow == Some(LineKind::Command)
+            if blocked
                 || lobby_command(strings, text, false)
                 || crate::ui::messages::submitted_lines(text)
                     .skip(1)
@@ -1408,7 +1419,7 @@ fn reserve_lobby_command(
             }
             false
         }
-        EditInput::Unchanged if chat.overflow != Some(LineKind::Command) => {
+        EditInput::Unchanged if !blocked => {
             if let EditKey::Unit(unit) = key
                 && (matches!(unit, 9..=13) || (chat.target == ChatTarget::Watcher && unit >= 0x20))
             {
@@ -1422,23 +1433,24 @@ fn reserve_lobby_command(
                 candidate
                     .push(char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER));
                 if !candidate.trim().is_empty() && lobby_command(strings, &candidate, true) {
-                    chat.overflow = Some(LineKind::Command);
+                    if chat.held_word.is_empty() {
+                        chat.clipped_command = true;
+                    } else {
+                        chat.overflow = Some(LineKind::Command);
+                    }
                 }
             }
             false
         }
         EditInput::Deleted if list.edit_typed() == Some(&[]) => {
             chat.held_word.clear();
-            // A watcher has no hidden continuations after clearing the
-            // visible line. A player can still have a private prefix.
-            if chat.target == ChatTarget::Watcher {
-                chat.overflow = None;
-            }
+            chat.clipped_command = false;
             false
         }
         EditInput::Ended => {
             chat.held_word.clear();
-            if chat.overflow == Some(LineKind::Command) && key == EditKey::Enter {
+            chat.clipped_command = false;
+            if blocked && key == EditKey::Enter {
                 chat.begin_line(ChatTarget::None);
                 lobby_notice(ctx);
                 return true;

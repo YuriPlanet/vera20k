@@ -862,3 +862,134 @@ fn explicit_send_protects_watchers_and_players() {
         });
     });
 }
+
+#[test]
+fn selecting_a_beacon_keeps_online_keyboard_chat_with_its_audience() {
+    crate::test_fixture::on_game_stack(|| {
+        let mode = SessionMode::Wol;
+        let strings = Strings::new(None);
+        with_room(mode, 1200, |ctx, session| {
+            let mut effects = ChatEffects::default();
+            let mut beacons = BeaconManager::default();
+            let slot = beacons.store(0, [256, 256, 0], None).unwrap();
+            beacons.set_selected(0, slot);
+            let original: Vec<_> = "hold".encode_utf16().collect();
+            beacons
+                .set_text(BeaconTarget::Selected, Some(&original))
+                .unwrap();
+            for target in [ChatTarget::Allies, ChatTarget::Listeners, ChatTarget::All] {
+                for key in [EditKey::Escape, EditKey::Enter] {
+                    beacons.clear_selection();
+                    assert!(open_edit(ctx, session, &strings, target, &mut effects));
+                    keys(
+                        ctx,
+                        session,
+                        &strings,
+                        mode,
+                        "meet".encode_utf16().map(EditKey::Unit),
+                        &mut effects,
+                    );
+                    beacons.set_selected(0, slot);
+                    for input in [EditKey::Unit(u16::from(b'!')), key] {
+                        apply_input(
+                            ctx,
+                            session,
+                            &mut beacons,
+                            &ImeState::default(),
+                            &strings,
+                            mode,
+                            input,
+                            &mut effects,
+                        );
+                    }
+                    assert_eq!(beacons.iter().next().unwrap().2.label(), original);
+                    if key == EditKey::Enter {
+                        let peers = if target == ChatTarget::All {
+                            vec![1, 2]
+                        } else {
+                            vec![1]
+                        };
+                        assert_eq!(queued(session), [(peers, "meet! ".into())]);
+                    } else {
+                        assert!(queued(session).is_empty());
+                    }
+                }
+            }
+        });
+    });
+}
+
+#[test]
+fn deleting_a_whole_command_with_a_dropped_tab_allows_new_chat() {
+    crate::test_fixture::on_game_stack(|| {
+        let mode = SessionMode::Wol;
+        let strings = Strings::new(None);
+        with_room(mode, 1200, |ctx, session| {
+            let mut effects = ChatEffects::default();
+            assert!(open_edit(
+                ctx,
+                session,
+                &strings,
+                ChatTarget::Listeners,
+                &mut effects
+            ));
+            keys(
+                ctx,
+                session,
+                &strings,
+                mode,
+                "/r\t"
+                    .encode_utf16()
+                    .map(EditKey::Unit)
+                    .chain([EditKey::Delete; 2])
+                    .chain("ok".encode_utf16().map(EditKey::Unit))
+                    .chain([EditKey::Enter]),
+                &mut effects,
+            );
+            assert_eq!(queued(session), [(vec![1], "ok ".into())]);
+        });
+    });
+}
+
+#[test]
+fn clearing_the_visible_tail_keeps_a_wrapped_command_private() {
+    crate::test_fixture::on_game_stack(|| {
+        let mode = SessionMode::Wol;
+        let strings = Strings::new(None);
+        with_room(mode, 1200, |ctx, session| {
+            let mut effects = ChatEffects::default();
+            for separator in [' ', '\t'] {
+                assert!(open_edit(
+                    ctx,
+                    session,
+                    &strings,
+                    ChatTarget::Allies,
+                    &mut effects
+                ));
+                let line = format!("/r{separator}{}", "a".repeat(115));
+                keys(
+                    ctx,
+                    session,
+                    &strings,
+                    mode,
+                    line.encode_utf16().map(EditKey::Unit),
+                    &mut effects,
+                );
+                let visible = ctx.messages.list().edit_typed().unwrap().len();
+                assert!(visible > 0 && visible < 115);
+                keys(
+                    ctx,
+                    session,
+                    &strings,
+                    mode,
+                    std::iter::repeat_n(EditKey::Delete, visible)
+                        .chain("private".encode_utf16().map(EditKey::Unit))
+                        .chain([EditKey::Enter]),
+                    &mut effects,
+                );
+                assert!(queued(session).is_empty());
+                assert!(!ctx.messages.editing());
+            }
+        });
+    });
+}
