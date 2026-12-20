@@ -2317,3 +2317,7 @@ fn shared_thinks_hold_the_period_after_one_phase_change() {
     }
     assert_eq!(next_think(u32::MAX - 2, 30, true), u32::MAX);
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "home_rally_tests.rs"]
+mod home_rally_tests;

@@ -5141,3 +5141,40 @@ fn the_army_withdraws_from_troops_outside_their_representatives_radius() {
         assert!(fight.withdraw);
     }
 }
+
+/// `HomeRally=`: the army waits at the edge of its base, three cells past
+/// its front building and at most three past `BaseRadius=`, and at most a
+/// third of the way to the enemy; off, six cells past that building and up
+/// to half the way.
+#[test]
+fn home_rally_waits_at_the_edge_of_the_base() {
+    let building = |id: u64, cell: (u16, u16)| Own {
+        kind: Kind::Building,
+        category: crate::map::entities::EntityCategory::Structure,
+        ..engineer_at(id, cell)
+    };
+    let off = BrainTuning {
+        next_gen: true,
+        rally_distance: 10,
+        base_radius: 13,
+        ..BrainTuning::default()
+    };
+    let on = BrainTuning {
+        home_rally: true,
+        ..off.clone()
+    };
+    // The base's middle at (10, 10); its front building 10 cells east.
+    let view = huts_view(3000, vec![building(1, (20, 10))], Vec::new());
+    assert_eq!(rally_distance(&view, &off, (70, 10)), 16);
+    assert_eq!(rally_distance(&view, &on, (70, 10)), 13);
+    // The enemy 30 cells off: half the way, a third of it.
+    assert_eq!(rally_distance(&view, &off, (40, 10)), 15);
+    assert_eq!(rally_distance(&view, &on, (40, 10)), 9);
+    // A front building 16 cells out: past BaseRadius= by three at most.
+    let view = huts_view(3000, vec![building(1, (26, 10))], Vec::new());
+    assert_eq!(rally_distance(&view, &off, (70, 10)), 22);
+    assert_eq!(rally_distance(&view, &on, (70, 10)), 16);
+    // A small base: at least RallyDistance=.
+    let view = huts_view(3000, vec![building(1, (12, 10))], Vec::new());
+    assert_eq!(rally_distance(&view, &on, (70, 10)), 10);
+}

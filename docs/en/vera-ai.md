@@ -650,7 +650,12 @@ needed, and swinging into a counter-push window once cleared). The alliance's
 canonical leader owns the shared `TeamPlan` inside `CommanderState`, leaving
 empty team state unhashed so 1v1 and historical replay hashes remain unchanged.
 
-The rally point stays near home even after a distant capture. On long
+The rally point stays near home even after a distant capture. VERA AI
+(`HomeRally=yes` in `vera_ai_adaptive.ini`; the historical commanders keep
+it off) waits for its next attack at the edge of its base, three cells past
+its front building, at most three past `BaseRadius=` and a third of the way
+to the enemy, not six past that building and up to half the way, so the army
+that waits stands by its defenses. On long
 approaches, reinforcements follow the group at the next waypoint
 even if a detour leaves others behind. Distant units count less when the
 commander decides whether the front can fight safely.
