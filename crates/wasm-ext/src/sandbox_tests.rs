@@ -362,6 +362,17 @@ fn property_names_are_unique_ignoring_case() {
     }
 }
 
+/// The bot seat properties (RFC 0001 0.6.10) keep the IDs appendix 7 gives
+/// them: properties are only ever appended.
+#[test]
+fn bot_seat_properties_keep_their_appendix_ids() {
+    let names = ["BotStatus", "BotSeat", "BotFile", "BotDigest", "BotFrameOps"];
+    for (id, name) in (243..).zip(names) {
+        assert_eq!(crate::property_id(name), Some(id), "{name}");
+    }
+    assert_eq!(crate::PROPERTIES.len(), 248);
+}
+
 #[test]
 fn a_restored_module_continues_exactly_where_the_save_left_it() {
     // An unexported mutable global (like a compiler's stack pointer) and a

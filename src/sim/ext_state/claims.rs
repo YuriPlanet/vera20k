@@ -320,6 +320,15 @@ impl DomainClaims {
             .map(|(&index, _)| index as usize)
     }
 
+    /// The seat (`raw_slot_index`) of the bot that plays house `index`, also
+    /// after it stopped; `None` for a house no bot plays (RFC 0001 6j).
+    pub fn bot_seat(&self, index: usize) -> Option<u8> {
+        u32::try_from(index)
+            .ok()
+            .and_then(|index| self.houses.get(&index))
+            .and_then(|claim| claim.bot_seat.checked_sub(1))
+    }
+
     /// Whether a bot plays house `index`.
     pub fn is_bot_house(&self, index: usize) -> bool {
         u32::try_from(index)

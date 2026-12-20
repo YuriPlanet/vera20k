@@ -1023,6 +1023,33 @@ each other while people watch.
   `src/ui/multiplayer_setup/tests.rs`, `src/app/spawn_probe.rs`, and
   `src/app/ui_modules/mod.rs`.
 
+## Done (bot seat reads, RFC 0.6.10)
+
+- House properties `BotStatus`, `BotSeat`, `BotFile`, `BotDigest`, `BotFrameOps` (243..247)
+  appended to `PROPERTIES` (`crates/wasm-ext/abi/src/lib.rs`), with no new import or
+  layout: read in `src/sim/ext_modules/bots.rs` from the claim store's seat
+  (`DomainClaims::bot_seat`, `src/sim/ext_state/claims.rs`) and the seat's slot. A call
+  holds its slot out of the list, so `with_ext_module` keeps the calling bot's facts in
+  `ExtRuntime::calling` (`bots::CallingBot`) meanwhile; a bot reads its own seat, and so
+  does a decision its call raises. The two strings go through `property_text`
+  (`src/sim/ext_modules/props.rs`). House `Difficulty` reads 0 easy, 1 normal, 2 hard
+  from `HouseState::difficulty`. Client reads: `Difficulty` public, `Bot*` in `SIM_HOUSE`
+  (`src/sim/ext_modules/client_reads.rs`).
+- Tests: `houses_tell_which_bot_plays_them` (`ext_modules_bot_tests.rs`: a bot's own seat
+  in its own call, another bot waiting, playing and stopped, a native computer, `find`
+  clauses, a save) and
+  `house_difficulty_is_public_and_bot_properties_are_the_simulations`
+  (`client_reads_tests.rs`, with an Easy campaign's player and computer rows).
+- House `Difficulty` maps the native row by controller: hardest first for a computer, the
+  campaign menu row for a house a player controls (`HouseState::is_controlled_by_human`).
+  `Slot::name` is an `Arc<str>`, so a call lends it to `CallingBot` without a copy; the
+  state hash covers it and the last completed frame cost beside the code digest (`hash_slots`).
+- Still open: the SDKs' named constants for the five properties (wasm-sdk repository;
+  `Prop::named` finds them meanwhile); client reads of `Bot*` (the presentation copy holds
+  no slots or claims), though once a simulation module has read `BotFile` or `BotDigest`
+  a client can find the text through `client_name_of(String, id)`, as for every string
+  the shared table holds.
+
 ## Residuals
 
 - `Deployed` and `DeployAllowed` on an MCV and `Birth` for its yard and for building

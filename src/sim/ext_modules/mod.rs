@@ -94,6 +94,7 @@ pub use crate::sim::ext_state::{
 };
 
 pub mod actions;
+mod bots;
 mod cells;
 pub mod chains;
 pub mod claims;
@@ -115,6 +116,7 @@ mod triggers;
 mod writes;
 
 pub use actions::{ActionContext, run_action};
+pub use bots::{BOT_NONE, BOT_PLAYING, BOT_STOPPED, BOT_WAITING};
 pub use orders::{CheckedOrder, check_client_order};
 pub use props::{View, type_property};
 use rules::check_notify_collision;
@@ -170,8 +172,9 @@ pub const ACTION_ADD_MONEY: i32 = actions::ADD_MONEY;
 pub(crate) struct Slot {
     pub(crate) source: ModuleSource,
     /// A bot's file name, for what the players are told (RFC 0001 6j);
-    /// `None` for the mod's and the map's.
-    pub(crate) name: Option<String>,
+    /// `None` for the mod's and the map's. Shared, so a call lends it to
+    /// [`bots::CallingBot`] without a copy.
+    pub(crate) name: Option<std::sync::Arc<str>>,
     /// A bot's code, as the SHA-256 of its bytes: a cache of
     /// `module.bytes()` made when the slot is (not saved), which the state
     /// hash reads so games that run different bot code never start together
@@ -295,6 +298,10 @@ pub(crate) struct ExtRuntime {
     pub(crate) notify_count: [(u32, u32); 2],
     /// What each bot did for its own house ([`BotHelp`]), in slot order.
     pub(crate) bot_help: Vec<(ModuleSource, BotHelp)>,
+    /// The bots whose calls run, outermost first, each slot out of
+    /// [`Self::slots`] meanwhile ([`SimExtRuntime::with_ext_module`]), for
+    /// the `Bot*` house properties ([`bots`]).
+    pub(crate) calling: Vec<bots::CallingBot>,
 }
 
 impl ExtRuntimeBackend for ExtRuntime {
@@ -322,7 +329,7 @@ impl ExtRuntimeBackend for ExtRuntime {
             .iter()
             .map(|slot| SavedSlot {
                 source: slot.source,
-                name: slot.name.clone(),
+                name: slot.name.as_deref().map(str::to_owned),
                 bytes: slot.module.bytes().to_vec(),
                 state: slot.module.state(),
                 rng: slot.rng.clone(),
@@ -354,6 +361,13 @@ impl ExtRuntimeBackend for ExtRuntime {
             slot.source.hash(&mut h);
             if let Some(digest) = slot.code_digest {
                 digest.hash(&mut h);
+                // Its file name too, which `BotFile` reads (RFC 0001 6j):
+                // launches that name a seat's file differently differ at
+                // the start check, as different code does.
+                slot.name.hash(&mut h);
+                // BotFrameOps is visible to other simulation modules and
+                // survives a save, including after the bot has stopped.
+                slot.last_frame_ops.hash(&mut h);
             }
             slot.started.hash(&mut h);
             slot.disabled.is_some().hash(&mut h);
@@ -1545,6 +1559,13 @@ const READABLE: &[&str] = &[
     "AutomationAllowed",
     // The house a bot plays (RFC 0001 6j, `Host::get`).
     "SeatHouse",
+    // The bot playing a house (RFC 0001 6j, 0.6.10; bots.rs). A house's
+    // `Difficulty` shares the global entry above.
+    "BotStatus",
+    "BotSeat",
+    "BotFile",
+    "BotDigest",
+    "BotFrameOps",
     // Cells (cells.rs): Zone.<MovementZone>, Obstructed, Passable.<SpeedType>.
     "Zone.Normal",
     "Zone.Crusher",
@@ -1774,6 +1795,9 @@ impl Reader<'_> {
         let Some(house) = self.houses.get(&id) else {
             return (0, Status::Gone);
         };
+        if let Some(answer) = self.bot_property(index, name) {
+            return answer;
+        }
         let power = self.power_states.get(&id);
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
@@ -1785,6 +1809,18 @@ impl Reader<'_> {
             "IsDefeated" => i64::from(house.is_defeated()),
             "IsHuman" => i64::from(house.is_human()),
             "TechLevel" => i64::from(house.tech_level()),
+            // `Difficulty` (appendix 8.3): 0 easy, 1 normal, 2 hard. A
+            // computer's native row is hardest first; a house a player
+            // controls holds the campaign menu row itself (Easy is row 0),
+            // as the global `Difficulty` reads it (`trigger_difficulty`).
+            "Difficulty" => {
+                let row = house.difficulty().table_index() as i64;
+                if house.is_controlled_by_human(self.session.rule_policy()) {
+                    row
+                } else {
+                    2 - row
+                }
+            }
             "ControlDomains" => self.ext_modules.claims().mask(index),
             "IgnorePrerequisites" => i64::from(u32::try_from(index).is_ok_and(|i| {
                 self.ext_modules
@@ -2516,6 +2552,11 @@ impl SimExtRuntime for Simulation {
         f: impl FnOnce(&mut SimModule, &mut Host<'_, '_>) -> R,
     ) -> R {
         let mut slot = ext_slots_mut(self.ext_modules_mut()).remove(index);
+        let calling = bots::CallingBot::of(&slot);
+        let pushed = calling.is_some();
+        ext_runtime_mut(self.ext_modules_mut())
+            .calling
+            .extend(calling);
         let rules_ini = self.ext_modules_mut().lend_rules_ini();
         let source = slot.source;
         let mut host = Host {
@@ -2534,6 +2575,9 @@ impl SimExtRuntime for Simulation {
         // removes a slot for good, so `index` is where this one was.
         let at = index.min(ext_slots(self.ext_modules()).len());
         ext_slots_mut(self.ext_modules_mut()).insert(at, slot);
+        if pushed {
+            ext_runtime_mut(self.ext_modules_mut()).calling.pop();
+        }
         self.ext_modules_mut().return_rules_ini(rules_ini);
         result
     }
@@ -2566,7 +2610,7 @@ fn insert_ext_slot(
         position,
         Slot {
             source,
-            name,
+            name: name.map(std::sync::Arc::from),
             code_digest: bot_code_digest(source, &module),
             module,
             rng,
@@ -2605,7 +2649,7 @@ pub fn restore_ext_modules(
             .map_err(|e| format!("{:?} module: {e}", saved.source))?;
         ext_slots_mut(ext_modules).push(Slot {
             source: saved.source,
-            name: saved.name,
+            name: saved.name.map(std::sync::Arc::from),
             code_digest: bot_code_digest(saved.source, &module),
             module,
             rng: saved.rng,
