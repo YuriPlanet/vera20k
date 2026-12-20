@@ -58,8 +58,24 @@ jobs:
       - name: Assess blast radius and canon drift (advisory)
         if: github.event_name == 'pull_request'
         continue-on-error: true
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          python -m tools.code_index --no-cache pr-assess --pr-merge-head --summary-out "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/blast-radius"
+          printf '%s\n' "$PR_NUMBER" > "$RUNNER_TEMP/blast-radius/pr-number.txt"
+          python -m tools.code_index --no-cache pr-assess --pr-merge-head \
+            --summary-out "$GITHUB_STEP_SUMMARY" \
+            --json-out "$RUNNER_TEMP/blast-radius/blast-radius.json" \
+            > "$RUNNER_TEMP/blast-radius/blast-radius.md"
+      - name: Upload blast radius report
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blast-radius-report
+          path: ${{ runner.temp }}/blast-radius/
+          retention-days: 7
+          if-no-files-found: ignore
 
   quick-checks:
     name: Quick checks
