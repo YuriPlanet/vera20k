@@ -336,25 +336,25 @@ impl OverlayGrid {
             "finalized wall-neighbor plane shape"
         );
         let mut presence = Box::new(OverlayPresence::default());
-        let cells = finalized
-            .into_iter()
-            .map(|cell| {
-                let overlay_id = cell.overlay_id();
-                if let Some(id) = overlay_id {
-                    presence.add(id);
-                }
-                OverlayCell {
-                    overlay_id,
-                    overlay_data: cell.state(),
-                    wall_owner: None,
-                    rubble_building_type: None,
-                }
-            })
-            .collect::<Vec<_>>();
+        // Write straight into the live overlay chunks. A temporary vector
+        // of the same cells would coexist with both storage layouts.
+        let mut cells = crate::util::synced::ChunkedVec::new();
+        for cell in finalized {
+            let overlay_id = cell.overlay_id();
+            if let Some(id) = overlay_id {
+                presence.add(id);
+            }
+            cells.push(OverlayCell {
+                overlay_id,
+                overlay_data: cell.state(),
+                wall_owner: None,
+                rubble_building_type: None,
+            });
+        }
         Self {
             width,
             height,
-            cells: cells.into(),
+            cells,
             retained_neighbor_counts: retained_neighbor_counts.into(),
             presence: Some(presence),
             dirty_cells: Vec::new(),
@@ -1387,7 +1387,7 @@ impl WallPointerTarget {
     ) -> Self {
         match cell {
             crate::map::cell_index::NativeCellIdentity::Real(index) => {
-                let cell = &terrain.cells()[index];
+                let cell = terrain.draw_cell_at(index);
                 Self::Real(cell.rx, cell.ry)
             }
             crate::map::cell_index::NativeCellIdentity::Dummy => Self::SharedDummy,
@@ -1469,7 +1469,7 @@ fn native_runtime_overlay_cell_lookup(
     let narrowed_x = i32::from(x as i16);
     let narrowed_y = i32::from(y as i16);
     if let Some(index) = terrain.native_fixed_cell_index(x as i16, y as i16)
-        && let Some(cell) = terrain.cells().get(index)
+        && let cell = terrain.draw_cell_at(index)
         && cell.rx < width
         && cell.ry < height
     {

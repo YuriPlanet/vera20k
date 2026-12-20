@@ -1203,7 +1203,12 @@ where
     if constructed > 0 {
         log::info!("Constructed {constructed} map terrain objects before map entities");
     }
-    if let Some(overlay_registry) = authored_overlay_registry {
+    if purpose == ScenarioPurpose::MapPicture {
+        // A still frame never grows or spreads ore. Keep the rule gates,
+        // and let the ordered final sweep validate and value each overlay.
+        sim.ore_growth_config
+            .reload_for_scenario(&map_data.basic, &sim.session);
+    } else if let Some(overlay_registry) = authored_overlay_registry {
         // Authored queues see the live grid after Terrain and before Technos.
         let stats = initialize_native_tiberium_queues(
             &sim.substrate.occupancy,
@@ -1389,7 +1394,7 @@ where
         overlay_registry,
         lat_enabled,
         cliff_back_impassability,
-        terrain.cells().len(),
+        terrain.slot_count(),
         sim.session.pixel_conversion_bounds(),
     );
     let shape = crate::map::authored_overlay::NativeOverlayMapShape::new(
@@ -1496,8 +1501,7 @@ where
         bounds,
         &mut terrain,
         shape
-            .recalc_cells()
-            .into_iter()
+            .recalc_walk()
             .map(|(x, y)| (i32::from(x), i32::from(y))),
     );
     {
@@ -1508,7 +1512,7 @@ where
             theater_ext,
             theater_name,
         );
-        for (x, y) in shape.recalc_cells() {
+        for (x, y) in shape.recalc_walk() {
             let Some(index) = terrain.native_fixed_cell_index(x, y) else {
                 debug_assert!(false, "final authored iterator reached an unallocated cell");
                 continue;

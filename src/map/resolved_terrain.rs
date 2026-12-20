@@ -1298,7 +1298,9 @@ impl ResolvedTerrainGrid {
     /// Freeze once, after the last scenario writer. The allocation mask,
     /// hot column, fixed-slot identities and variant catalog remain live.
     pub fn freeze_map_picture(&mut self) {
-        if self.cells.len() == usize::from(self.width) * usize::from(self.height)
+        if self.cells.is_picture() {
+            self.cells.finish_picture();
+        } else if self.cells.len() == usize::from(self.width) * usize::from(self.height)
             && let Some(cells) = self.cells.picture(self.width)
         {
             self.cells = cells;
@@ -1333,6 +1335,20 @@ impl ResolvedTerrainGrid {
         (0..self.cells.len())
             .filter(|&i| self.is_allocated(i))
             .map(|i| (self.cells.coord(i), self.hot_cell(i)))
+    }
+
+    /// The attributes do not carry the position for picture tiles.
+    pub(crate) fn tile_attributes(
+        &self,
+    ) -> impl Iterator<Item = ((u16, u16), &ResolvedTerrainCell)> {
+        (0..self.cells.len())
+            .filter(|&i| self.is_allocated(i))
+            .map(|i| {
+                (
+                    self.cells.coord(i),
+                    self.cells.attributes(i).expect("real slot"),
+                )
+            })
     }
 
     pub fn heights(&self) -> impl Iterator<Item = ((u16, u16), u8)> {
@@ -1527,6 +1543,10 @@ impl ResolvedTerrainGrid {
     }
 
     #[inline]
+    pub fn slot_count(&self) -> usize {
+        self.cells.len()
+    }
+
     pub fn width(&self) -> u16 {
         self.width
     }

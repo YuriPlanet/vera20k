@@ -823,6 +823,18 @@ impl ResolvedTerrainGrid {
             ),
             _ => return false,
         };
+        // Placement still uses the same decision. A picture has no later
+        // movement queries to amortize allocating a map-sized memo.
+        if self.is_picture() {
+            return self.recalc_resident_bridge_cell_is_noop_uncached(
+                catalog,
+                cell,
+                index,
+                overlay,
+                overlay_types,
+                current_bounds,
+            );
+        }
         let stamp = RecalcNoopStamp {
             cells_writes: self.cells.writes(),
             mutation_epoch: self.mutation_epoch,

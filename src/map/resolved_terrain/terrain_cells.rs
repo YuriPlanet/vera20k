@@ -185,49 +185,90 @@ struct PictureTerrain {
     expanded: OnceLock<ChunkedVec<ResolvedTerrainCell>>,
 }
 
+/// Only needed during the two ordered map sweeps. Recalculation borrows a
+/// single positioned cell, and publishes its new attribute index before the
+/// next cell reads its neighbours. The lookup never supplies iteration order.
+#[derive(Debug, Clone, Default)]
+struct PictureLoad {
+    lookup: LookupMap<ResolvedTerrainCell, u32>,
+    original: Option<ResolvedTerrainCell>,
+    writes: u64,
+}
+
 impl PictureTerrain {
+    fn new(width: usize, count: usize) -> Self {
+        Self {
+            width,
+            keys: Vec::with_capacity(count),
+            variants: Vec::new(),
+            positioned: (0..count).map(|_| OnceLock::new()).collect(),
+            expanded: OnceLock::new(),
+        }
+    }
+
+    fn intern(
+        &mut self,
+        load: &mut PictureLoad,
+        index: usize,
+        mut cell: ResolvedTerrainCell,
+    ) -> u32 {
+        use std::collections::hash_map::Entry;
+        let position = (cell.rx, cell.ry);
+        cell.rx = 0;
+        cell.ry = 0;
+        match load.lookup.entry(cell) {
+            Entry::Occupied(slot) => *slot.get(),
+            Entry::Vacant(slot) if self.variants.len() < (self.positioned.len() / 12).max(256) => {
+                let id = self.variants.len() as u32;
+                self.variants.push(slot.key().clone());
+                slot.insert(id);
+                id
+            }
+            Entry::Vacant(slot) => {
+                // Bound the lookup on high-entropy maps. A unique record
+                // beyond the budget lives only at its own position.
+                let mut cell = slot.into_key();
+                (cell.rx, cell.ry) = position;
+                self.positioned[index] = OnceLock::from(Box::new(cell));
+                u32::MAX
+            }
+        }
+    }
+
     fn pack(cells: &ChunkedVec<ResolvedTerrainCell>, width: u16) -> Option<Self> {
         let width = usize::from(width);
         if width == 0 || cells.is_empty() {
             return None;
         }
-        let mut lookup = LookupMap::default();
-        let mut variants = Vec::new();
-        let mut keys = Vec::with_capacity(cells.len());
+        let mut picture = Self::new(width, cells.len());
+        let mut load = PictureLoad::default();
         for (index, cell) in cells.iter().enumerate() {
             if usize::from(cell.rx) != index % width || usize::from(cell.ry) != index / width {
                 return None;
             }
-            let mut attributes = cell.clone();
-            attributes.rx = 0;
-            attributes.ry = 0;
-            let id = *lookup.entry(attributes).or_insert_with_key(|value| {
-                let id = variants.len() as u32;
-                variants.push(value.clone());
-                id
-            });
-            // Bound scratch space even for unusual maps with no repetition.
-            if variants.len() > (cells.len() / 12).max(256) {
+            let id = picture.intern(&mut load, index, cell.clone());
+            if id == u32::MAX {
                 return None;
             }
-            keys.push(id);
+            picture.keys.push(id);
         }
-        log::debug!(
-            "Map picture terrain: {} slots, {} variants",
-            keys.len(),
-            variants.len()
-        );
-        Some(Self {
-            width,
-            keys,
-            variants,
-            positioned: (0..cells.len()).map(|_| OnceLock::new()).collect(),
-            expanded: OnceLock::new(),
-        })
+        Some(picture)
+    }
+
+    // Direct object/bridge writes override their slots. Bulk readers can
+    // still borrow the common attributes without allocating a positioned copy.
+    fn attributes(&self, index: usize) -> Option<&ResolvedTerrainCell> {
+        if let Some(cell) = self.positioned.get(index)?.get() {
+            return Some(cell);
+        }
+        Some(&self.variants[*self.keys.get(index)? as usize])
     }
 
     fn decode(&self, index: usize) -> ResolvedTerrainCell {
-        let mut cell = self.variants[self.keys[index] as usize].clone();
+        let mut cell = self
+            .attributes(index)
+            .expect("existing terrain slot")
+            .clone();
         cell.rx = (index % self.width) as u16;
         cell.ry = (index / self.width) as u16;
         cell
@@ -242,6 +283,11 @@ impl PictureTerrain {
                 .get(index)?
                 .get_or_init(|| Box::new(self.decode(index))),
         )
+    }
+
+    fn edit(&mut self, index: usize) -> Option<&mut ResolvedTerrainCell> {
+        self.get(index)?;
+        self.positioned[index].get_mut().map(Box::as_mut)
     }
 
     // Preserve the ordinary whole-grid and mutation contracts for uncommon
@@ -259,6 +305,7 @@ impl PictureTerrain {
 #[derive(Debug, Clone)]
 pub struct TerrainCells {
     picture: Option<Box<PictureTerrain>>,
+    loading: Option<Box<PictureLoad>>,
     cells: ChunkedVec<ResolvedTerrainCell>,
     /// Dense 8-byte hot column kept in sync with `cells` outside active shadows.
     hot: Vec<HotTerrainCell>,
@@ -287,6 +334,7 @@ impl Default for TerrainCells {
             hot: Vec::new(),
             summary: TerrainSummary::EMPTY,
             picture: None,
+            loading: None,
             hot_fast_valid: true,
             hot_all_dirty: false,
             hot_dirty_indices: Vec::new(),
@@ -314,6 +362,7 @@ impl TerrainCells {
             hot,
             summary,
             picture: None,
+            loading: None,
             hot_fast_valid: true,
             hot_all_dirty: false,
             hot_dirty_indices: Vec::new(),
@@ -322,10 +371,57 @@ impl TerrainCells {
         }
     }
 
+    pub(super) fn start_picture(width: u16, count: usize) -> Self {
+        Self {
+            picture: Some(Box::new(PictureTerrain::new(usize::from(width), count))),
+            loading: Some(Box::default()),
+            hot: Vec::with_capacity(count),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn push_picture(&mut self, cell: ResolvedTerrainCell) {
+        let picture = self.picture.as_mut().expect("building a picture");
+        let load = self.loading.as_mut().expect("picture lookup");
+        let index = picture.keys.len();
+        debug_assert_eq!(
+            index,
+            usize::from(cell.ry) * picture.width + usize::from(cell.rx)
+        );
+        let hot = HotTerrainCell::of(&cell);
+        self.summary.include(hot);
+        self.hot.push(hot);
+        let key = picture.intern(load, index, cell);
+        picture.keys.push(key);
+    }
+
+    pub(super) fn finish_picture(&mut self) {
+        debug_assert!(self.shadow.is_none());
+        self.refresh_hot();
+        if let Some(mut load) = self.loading.take() {
+            // One-off references and sparse writes made by object placement
+            // can now go back into the same shared attribute table.
+            let picture = self.picture.as_mut().expect("picture storage");
+            for i in 0..picture.keys.len() {
+                if let Some(cell) = picture.positioned[i].take() {
+                    picture.keys[i] = picture.intern(&mut load, i, *cell);
+                }
+            }
+            log::info!(
+                "Loaded picture terrain directly with {} slots and {} shared records",
+                picture.keys.len(),
+                picture.variants.len()
+            );
+        }
+    }
+
     pub(super) fn picture(&mut self, width: u16) -> Option<Self> {
         debug_assert!(self.shadow.is_none());
         self.refresh_hot();
-        let picture = PictureTerrain::pack(&self.cells, width)?;
+        let picture = match &self.picture {
+            Some(ready) => (**ready).clone(),
+            None => PictureTerrain::pack(&self.cells, width)?,
+        };
         Some(Self {
             hot: self.hot.clone(),
             summary: self.summary,
@@ -346,6 +442,7 @@ impl TerrainCells {
     }
 
     fn thaw(&mut self) {
+        self.loading = None;
         if let Some(mut picture) = self.picture.take() {
             self.cells = picture.expanded.take().unwrap_or_else(|| picture.expand());
         }
@@ -354,8 +451,8 @@ impl TerrainCells {
     #[inline]
     pub(super) fn attributes(&self, index: usize) -> Option<&ResolvedTerrainCell> {
         match &self.picture {
-            Some(picture) => Some(&picture.variants[*picture.keys.get(index)? as usize]),
-            None => self.get(index),
+            Some(picture) if !self.is_shadowed(index) => picture.attributes(index),
+            _ => self.get(index),
         }
     }
 
@@ -411,7 +508,7 @@ impl TerrainCells {
             return HotTerrainCell::of(cell);
         }
         if self.hot_all_dirty || self.hot_dirty_indices.contains(&index) {
-            return HotTerrainCell::of(&self.cells[index]);
+            return HotTerrainCell::of(self.attributes(index).expect("real slot"));
         }
         let entry = self.hot[index];
         debug_assert_eq!(
@@ -431,6 +528,26 @@ impl TerrainCells {
 
     /// Re-mirror any cells mutated directly outside a shadow into `hot`.
     pub(super) fn refresh_hot(&mut self) {
+        if let Some(picture) = &self.picture {
+            if self.hot_all_dirty {
+                self.summary = TerrainSummary::EMPTY;
+                for (i, entry) in self.hot.iter_mut().enumerate() {
+                    *entry = HotTerrainCell::of(picture.attributes(i).expect("real slot"));
+                    self.summary.include(*entry);
+                }
+            } else {
+                for &i in &self.hot_dirty_indices {
+                    if let Some(cell) = picture.attributes(i) {
+                        self.hot[i] = HotTerrainCell::of(cell);
+                        self.summary.include(self.hot[i]);
+                    }
+                }
+            }
+            self.hot_dirty_indices.clear();
+            self.hot_all_dirty = false;
+            self.hot_fast_valid = self.shadow.is_none();
+            return;
+        }
         if self.hot_all_dirty {
             let mut summary = TerrainSummary::EMPTY;
             if self.hot.len() == self.cells.len() {
@@ -499,17 +616,21 @@ impl TerrainCells {
     }
 
     pub(super) fn writes(&self) -> u64 {
-        self.cells.writes()
+        self.loading
+            .as_ref()
+            .map_or(self.cells.writes(), |p| p.writes)
     }
 
     #[inline]
     pub(super) fn get(&self, index: usize) -> Option<&ResolvedTerrainCell> {
-        if let Some(picture) = &self.picture {
-            return picture.get(index);
+        if let Some((shadowed, cell)) = &self.shadow
+            && *shadowed == index
+        {
+            return Some(cell);
         }
-        match &self.shadow {
-            Some((shadowed, cell)) if *shadowed == index => Some(cell),
-            _ => self.cells.get(index),
+        match &self.picture {
+            Some(picture) => picture.get(index),
+            None => self.cells.get(index),
         }
     }
 
@@ -517,8 +638,20 @@ impl TerrainCells {
         if matches!(&self.shadow, Some((shadowed, _)) if *shadowed == index) {
             return self.shadow.as_mut().map(|(_, cell)| cell);
         }
-        self.thaw();
+        if self.loading.is_none()
+            || self
+                .picture
+                .as_ref()
+                .is_some_and(|p| p.expanded.get().is_some())
+        {
+            self.thaw();
+        }
         self.mark_hot_dirty(index);
+        if let (Some(picture), Some(load)) = (&mut self.picture, &mut self.loading) {
+            picture.expanded.take();
+            load.writes = load.writes.wrapping_add(1);
+            return picture.edit(index);
+        }
         self.cells.get_mut(index)
     }
 
@@ -554,8 +687,20 @@ impl TerrainCells {
     /// Give a recalc of `index` a private copy of that cell.
     pub(super) fn begin_shadow(&mut self, index: usize) {
         debug_assert!(self.shadow.is_none(), "nested cell recalc");
-        self.thaw();
-        self.shadow = self.cells.get(index).cloned().map(|cell| (index, cell));
+        if self
+            .picture
+            .as_ref()
+            .is_some_and(|p| p.expanded.get().is_some())
+        {
+            self.thaw();
+        }
+        if let (Some(picture), Some(load)) = (&self.picture, &mut self.loading) {
+            load.original = (index < picture.keys.len()).then(|| picture.decode(index));
+            self.shadow = load.original.clone().map(|cell| (index, cell));
+        } else {
+            self.thaw();
+            self.shadow = self.cells.get(index).cloned().map(|cell| (index, cell));
+        }
         if self.shadow.is_some() {
             self.hot_fast_valid = false;
         }
@@ -566,9 +711,12 @@ impl TerrainCells {
     pub(super) fn before_recalc(&self, index: usize) -> Option<&ResolvedTerrainCell> {
         debug_assert!(
             matches!(&self.shadow, Some((shadowed, _)) if *shadowed == index)
-                || index >= self.cells.len(),
+                || index >= self.len(),
             "cell {index} read as before a recalc outside its shadow"
         );
+        if let Some(load) = &self.loading {
+            return load.original.as_ref();
+        }
         self.cells.get(index)
     }
 
@@ -577,7 +725,8 @@ impl TerrainCells {
     pub(super) fn end_shadow(&mut self) -> bool {
         let mut published = false;
         if let Some((index, cell)) = self.shadow.take() {
-            let stored = &self.cells[index];
+            let original = self.loading.as_mut().and_then(|load| load.original.take());
+            let stored = original.as_ref().unwrap_or_else(|| &self.cells[index]);
             let unchanged = recalc_fields_eq(&cell, stored);
             debug_assert_eq!(
                 unchanged,
@@ -587,7 +736,14 @@ impl TerrainCells {
             if !unchanged {
                 self.recalc_noop_memo.clear();
                 let hot_entry = HotTerrainCell::of(&cell);
-                self.cells[index] = cell;
+                if let (Some(picture), Some(load)) = (&mut self.picture, &mut self.loading) {
+                    picture.expanded.take();
+                    picture.positioned[index].take();
+                    picture.keys[index] = picture.intern(load, index, cell);
+                    load.writes = load.writes.wrapping_add(1);
+                } else {
+                    self.cells[index] = cell;
+                }
                 published = true;
                 if let Some(dst) = self.hot.get_mut(index) {
                     *dst = hot_entry;
@@ -757,6 +913,75 @@ mod tests {
                 .map(|x| super::super::test_flat_cell(x % 300, x / 300))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn direct_picture_load_publishes_one_cell_at_a_time() {
+        let mut actual = TerrainCells::start_picture(300, 600);
+        let mut expected = cells();
+        for cell in expected.iter() {
+            actual.push_picture(cell.clone());
+        }
+        for grid in [&mut actual, &mut expected] {
+            for i in 0..600 {
+                grid.begin_shadow(i);
+                let before = grid.before_recalc(i).unwrap().clone();
+                grid[i].slope_type = (i % 5) as u8;
+                assert_eq!(grid.before_recalc(i).unwrap(), &before);
+                assert_eq!(grid.hot_cell(i).slope_type, (i % 5) as u8);
+                assert_eq!(grid.end_shadow(), i % 5 != 0);
+            }
+            // Direct writes interleaved with another recalc, including
+            // enough positions to require a full hot-column refresh.
+            for i in 0..20 {
+                grid[i].bridge_facts.raw_flags = BRIDGE_HEIGHT_FLAGS;
+            }
+            grid.begin_shadow(5);
+            grid[5].land_type = LandType::Water.as_index();
+            grid.end_shadow();
+            grid.refresh_hot();
+        }
+        assert!(actual.cells.is_empty());
+        assert!(actual.picture.as_ref().unwrap().expanded.get().is_none());
+        assert_eq!(actual.hot, expected.hot);
+        assert_eq!(actual.coord(545), (245, 1));
+        let snapshot = actual.picture(300).unwrap();
+        actual[0].zone_type = 6;
+        expected[0].zone_type = 6;
+        actual.finish_picture();
+        assert!(actual.loading.is_none());
+        assert!(actual.is_picture());
+        assert!(
+            actual
+                .picture
+                .as_ref()
+                .unwrap()
+                .positioned
+                .iter()
+                .all(|slot| slot.get().is_none())
+        );
+        assert_ne!(snapshot[0], actual[0]);
+        for i in 0..600 {
+            assert_eq!(actual[i], expected[i]);
+        }
+        assert!(actual.picture.as_ref().unwrap().expanded.get().is_none());
+    }
+
+    #[test]
+    fn direct_picture_load_bounds_the_lookup_without_losing_unique_cells() {
+        let mut actual = TerrainCells::start_picture(300, 600);
+        let mut expected = cells();
+        for (index, cell) in expected.iter_mut().enumerate() {
+            cell.final_tile_index = index as i32;
+            actual.push_picture(cell.clone());
+        }
+        assert_eq!(actual.loading.as_ref().unwrap().lookup.len(), 256);
+        actual.begin_shadow(500);
+        actual[500].final_tile_index = 3;
+        actual.end_shadow();
+        expected[500].final_tile_index = 3;
+        actual.finish_picture();
+        assert_eq!(actual, expected);
     }
 
     #[test]

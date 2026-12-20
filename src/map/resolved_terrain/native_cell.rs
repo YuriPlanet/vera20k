@@ -1762,10 +1762,7 @@ impl ResolvedTerrainGrid {
         self.native_cell_indices(size_width).map(|i| &self.cells[i])
     }
 
-    pub(crate) fn native_cell_positions(
-        &self,
-        size_width: i32,
-    ) -> impl Iterator<Item = (u16, u16)> {
+    pub fn native_cell_positions(&self, size_width: i32) -> impl Iterator<Item = (u16, u16)> {
         self.native_cell_indices(size_width)
             .map(|i| self.cells.coord(i))
     }

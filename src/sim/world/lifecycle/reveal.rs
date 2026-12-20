@@ -193,7 +193,7 @@ fn unlimbo_z(
         .native_fixed_cell_index((xy[0] / 256) as i16, (xy[1] / 256) as i16)
         .map_or_else(
             || terrain.shared_cell_dummy().snapshot().level,
-            |index| terrain.cells()[index].level as i8,
+            |index| terrain.hot_cell(index).level as i8,
         );
     let input_z = if let Some(input_z) = position.exact_z_leptons() {
         input_z

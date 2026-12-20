@@ -3229,7 +3229,8 @@ fn load_map_first_step(
                             let (mut resolved_terrain, mut authored_terrain_fill) = match materialization {
                         FreshMapMaterialization::Authored => {
                             let fill =
-                ResolvedTerrainGrid::build_pending_authored_with_variant_selector_and_shared_dummy(
+                ResolvedTerrainGrid::build_pending_authored(
+                    services.purpose == crate::sim::runtime::ScenarioPurpose::MapPicture,
                     &map_data,
                     theater_result.as_ref(),
                     Some(services.asset_manager),
