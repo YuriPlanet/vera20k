@@ -370,6 +370,15 @@ const DEFAULT_CELL: SmudgeCell = SmudgeCell {
     frame_offset: 0,
 };
 
+/// Older diagnostic recordings built their starting marks with the same
+/// placement checks as combat impacts. Those marks affect the state hash.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MapSmudgePlacement {
+    #[default]
+    Authored,
+    LegacyReplay,
+}
+
 impl SmudgeGrid {
     pub fn from_map_entries(
         entries: &[MapSmudgeEntry],
@@ -378,6 +387,26 @@ impl SmudgeGrid {
         overlay: &OverlayGrid,
         width: u16,
         height: u16,
+    ) -> Self {
+        Self::from_map_entries_with_mode(
+            entries,
+            registry,
+            terrain,
+            overlay,
+            width,
+            height,
+            MapSmudgePlacement::Authored,
+        )
+    }
+
+    pub fn from_map_entries_with_mode(
+        entries: &[MapSmudgeEntry],
+        registry: &SmudgeTypeRegistry,
+        terrain: &ResolvedTerrainGrid,
+        overlay: &OverlayGrid,
+        width: u16,
+        height: u16,
+        mode: MapSmudgePlacement,
     ) -> Self {
         let mut grid = Self::new(width, height);
         for entry in entries {
@@ -392,8 +421,22 @@ impl SmudgeGrid {
                 continue;
             };
             let origin = (entry.rx as i16, entry.ry as i16);
-            // Map load has no occupancy grid yet, so `allow_building` is moot.
-            if !grid.passes_placement_gates(
+            // The stock footprints are 1x1, 1x2, 2x1 and 2x2. Stamp these
+            // directly in file order, retaining the guard against aliased
+            // origins. Larger custom marks keep the old overlap check so
+            // repeated rows cannot queue a whole map of dirty cells each.
+            let side = i32::from(terrain.cell_grid().side());
+            if def.width > side || def.height > side {
+                continue;
+            }
+            if mode == MapSmudgePlacement::Authored && def.width <= 2 && def.height <= 2 {
+                // A mark can start just outside the allocated diamond yet
+                // cover real cells. Reject off-grid coordinates before the
+                // packed cell lookup can wrap them onto another row.
+                if entry.rx >= terrain.width() || entry.ry >= terrain.height() {
+                    continue;
+                }
+            } else if !grid.passes_placement_gates(
                 origin, def.width, def.height, terrain, overlay, None, false,
             ) {
                 continue;
@@ -995,6 +1038,192 @@ mod tests {
         )
         .unwrap();
         SmudgeTypeRegistry::from_rules_ini(&ini)
+    }
+
+    #[test]
+    fn authored_marks_replace_cells_in_order_and_block_later_impact_draws() {
+        let registry =
+            SmudgeTypeRegistry::from_rules_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[SmudgeTypes]\n1=CRATER01\n2=CRATER11\n3=BURNT01\n\
+             [CRATER01]\nCrater=yes\n[CRATER11]\nCrater=yes\nWidth=2\nHeight=2\n\
+             [BURNT01]\nBurn=yes\n",
+            ));
+        let small = ["CRATER01"];
+        let big = ["CRATER11"];
+        let single = [Some(0), None, None, None];
+        let burn = [Some(2), None, None, None];
+        let square = [Some(1); 4];
+        let replaced = [Some(2), Some(1), Some(1), Some(1)];
+        let cells = [(3, 3), (4, 3), (3, 4), (4, 4)];
+        // Each case first loads a map, then simulates an explosion at the
+        // origin after any obstruction has been removed.
+        for (names, wall, slope, morphable, expected) in [
+            (small.as_slice(), None, 0, true, single),
+            (&small, Some(0), 0, true, single),
+            (&["CRATER01", "BURNT01"], None, 0, true, burn),
+            (&big, None, 0, true, square),
+            (&big, Some(3), 0, true, square),
+            (&["CRATER11", "BURNT01"], None, 0, true, replaced),
+            (&small, None, 1, true, single),
+            (&small, None, 0, false, single),
+            (&[], None, 0, true, [None; 4]),
+        ] {
+            let terrain = crate::map::resolved_terrain::test_grid(8, 8, |x, y| {
+                let mut cell = crate::map::resolved_terrain::test_smudge_cell(x, y);
+                if (x, y) == cells[0] {
+                    cell.slope_type = slope;
+                    cell.accepts_smudge = morphable;
+                }
+                cell
+            });
+            let mut overlay = OverlayGrid::new(8, 8);
+            if let Some(index) = wall {
+                let (x, y) = cells[index];
+                overlay.place_overlay(x, y, 2, 0);
+            }
+            let rows: Vec<_> = names
+                .iter()
+                .map(|name| MapSmudgeEntry {
+                    type_name: (*name).into(),
+                    rx: 3,
+                    ry: 3,
+                })
+                .collect();
+            let mut grid = SmudgeGrid::from_map_entries(&rows, &registry, &terrain, &overlay, 8, 8);
+            for (i, (x, y)) in cells.into_iter().enumerate() {
+                let mark = grid.cell(x, y);
+                assert_eq!(
+                    mark.type_id, expected[i],
+                    "{names:?} cell {i}, wall {wall:?}"
+                );
+                assert_eq!(
+                    mark.frame_offset,
+                    if expected[i].is_some() { i as u8 } else { 0 }
+                );
+            }
+            let mut dirty = Vec::new();
+            for &name in names {
+                dirty.extend_from_slice(if name == "CRATER11" {
+                    &cells[..]
+                } else {
+                    &cells[..1]
+                });
+            }
+            assert_eq!(grid.drain_dirty(), dirty);
+            if let Some(index) = wall {
+                let (x, y) = cells[index];
+                assert_eq!(overlay.clear_overlay(x, y), Some(2));
+            }
+            let mut rng = SimRng::new(9);
+            let mut control = rng.clone();
+            let placed = grid.try_place(
+                SmudgeKind::Crater,
+                SimCoord {
+                    x: 3 * 256 + 128,
+                    y: 3 * 256 + 128,
+                    z: 0,
+                },
+                100,
+                100,
+                false,
+                &registry,
+                &terrain,
+                &overlay,
+                &OccupancyGrid::new(),
+                &mut rng,
+                None,
+            );
+            assert_eq!(placed, names.is_empty());
+            if names.is_empty() {
+                // Both crater sizes are candidates for a large impact.
+                control.next_range_u32(2);
+            }
+            assert_eq!(rng.next_u32(), control.next_u32());
+        }
+    }
+
+    #[test]
+    fn authored_mark_across_the_map_edge_keeps_each_surviving_offset() {
+        let registry = registry_1x1_and_2x2_craters();
+        let mut terrain = make_terrain(8, 8, true);
+        let cells = [(4, 3), (3, 4), (4, 4)];
+        terrain.test_set_native_allocated_cells(&cells);
+        let mut grid = SmudgeGrid::from_map_entries(
+            &[MapSmudgeEntry {
+                type_name: "CR2".into(),
+                rx: 3,
+                ry: 3,
+            }],
+            &registry,
+            &terrain,
+            &OverlayGrid::new(8, 8),
+            8,
+            8,
+        );
+        assert_eq!(grid.drain_dirty(), cells);
+        assert_eq!(grid.cell(3, 3).type_id, None);
+        assert_eq!(terrain.shared_cell_dummy().smudge_identity_data(), (1, 0));
+        for (offset, (x, y)) in cells.into_iter().enumerate() {
+            assert_eq!(
+                *grid.cell(x, y),
+                SmudgeCell {
+                    type_id: Some(1),
+                    frame_offset: offset as u8 + 1
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_large_custom_marks_keep_the_existing_overlap_check() {
+        let registry =
+            SmudgeTypeRegistry::from_rules_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[SmudgeTypes]\n1=LARGE\n[LARGE]\nWidth=32\nHeight=32\n",
+            ));
+        let terrain = make_terrain(40, 40, true);
+        let rows = vec![
+            MapSmudgeEntry {
+                type_name: "LARGE".into(),
+                rx: 3,
+                ry: 3
+            };
+            128
+        ];
+        let mut grid = SmudgeGrid::from_map_entries(
+            &rows,
+            &registry,
+            &terrain,
+            &OverlayGrid::new(40, 40),
+            40,
+            40,
+        );
+        assert_eq!(grid.iter_occupied().count(), 32 * 32);
+        assert_eq!(grid.drain_dirty().len(), 32 * 32);
+    }
+
+    #[test]
+    fn invalid_map_smudges_cannot_alias_a_row_or_expand_into_an_unbounded_walk() {
+        let registry =
+            SmudgeTypeRegistry::from_rules_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[SmudgeTypes]\n1=CRATER01\n2=INVALID\n[INVALID]\nWidth=2147483647\n",
+            ));
+        let terrain = make_terrain(8, 8, true);
+        let side = terrain.cell_grid().side();
+        let rows = [
+            ("MISSING", 3, 3),
+            ("CRATER01", side + 3, 2),
+            ("CRATER01", 3u16.wrapping_sub(side), 4),
+            ("INVALID", 3, 3),
+        ]
+        .map(|(name, rx, ry)| MapSmudgeEntry {
+            type_name: name.into(),
+            rx,
+            ry,
+        });
+        let grid =
+            SmudgeGrid::from_map_entries(&rows, &registry, &terrain, &OverlayGrid::new(8, 8), 8, 8);
+        assert_eq!(grid.iter_occupied().count(), 0);
+        assert!(!grid.has_dirty());
     }
 
     #[test]

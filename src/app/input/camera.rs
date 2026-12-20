@@ -9,8 +9,8 @@
 //!   drawn at window pixel `(0, 0)`. Within world pixels there are two anchors
 //!   that differ by half a tile: `iso_to_screen` gives a cell's *tile* corner,
 //!   while an entity standing on that cell is drawn on the cell's diamond
-//!   centre. `cell_centre_world_point` converts the first into the second and
-//!   is what every camera move targets.
+//!   centre. `cell_centre_world_point` gives the centre at the base level.
+//!   A bookmark also accounts for the height of the slope at that point.
 //! * **Window pixels** — `render_width()` × `render_height()`, cursor position,
 //!   sidebar width. The batch shader maps `screen = (world - camera) * zoom`, so
 //!   converting a window-pixel extent into world pixels is a divide by `zoom`.
@@ -1116,6 +1116,29 @@ pub fn set_view_bookmark(
     log::info!("SetView{}: bookmark set to cell ({rx}, {ry})", slot + 1);
 }
 
+/// A bookmark stores a cell. Recall samples the current ground at its
+/// centre, including the ramp but excluding any bridge deck.
+fn bookmark_world_point(
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    rx: u16,
+    ry: u16,
+) -> (f32, f32) {
+    let (level, slope) = terrain
+        .and_then(|grid| grid.ground_fields_at(rx, ry))
+        .unwrap_or_default();
+    if slope != 0 {
+        let centre = crate::sim::components::DriveCoord::cell(rx, ry, 0);
+        // Some ramps meet the base at the centre. Keep the flat projection
+        // there, including on very high and deformed terrain.
+        if let Ok(z) = crate::util::lepton::ground_height_leptons(level, slope, centre.x, centre.y)
+            && z != crate::util::lepton::flat_ground_height_leptons(level)
+        {
+            return crate::util::lepton::absolute_leptons_to_screen(centre.x, centre.y, z);
+        }
+    }
+    cell_centre_world_point(rx, ry, level)
+}
+
 /// `View<slot+1>` — jump the camera to a bookmark.
 /// With a building armed, its foundation follows the cursor's new Cell
 /// (the View1..View4 commands, `0x005373C3`, `0x005374B3`, `0x005375A3`,
@@ -1134,7 +1157,12 @@ pub fn recall_view_bookmark(
     let Some((rx, ry)) = input.view_bookmarks().get(slot) else {
         return;
     };
-    center_camera_on_cell(platform, renderer, screen, input, world, settings, rx, ry);
+    let terrain = world
+        .sim_runtime
+        .runtime()
+        .and_then(|rt| rt.simulation.resolved_terrain());
+    let target = bookmark_world_point(terrain, rx, ry);
+    center_camera_on_world_point(platform, renderer, screen, input, world, settings, target);
     update_building_placement_preview(
         platform,
         renderer,
@@ -2875,9 +2903,8 @@ pub fn local_tactical_view(
     )
 }
 
-/// World-pixel position of a cell's **projected cell coordinate** — the point a
-/// "go here" camera move should land on, and where an entity standing on that
-/// cell is drawn.
+/// World-pixel position of the cell centre at its base level. The radar
+/// shortcut uses this even on slopes.
 ///
 /// gamemd's camera-set builds the cell-centre lepton coordinate `(cell << 8) +
 /// 0x80` on both axes and projects it. VERA's reproduction of that same point is
@@ -2924,18 +2951,23 @@ pub fn cell_centre_world_point(rx: u16, ry: u16, z: u8) -> (f32, f32) {
 /// unreachable in ordinary play; it is reproduced rather than silently repaired.
 pub fn selection_view_centre_leptons(coords: &[(i32, i32, i32)]) -> Option<(i32, i32, i32)> {
     let count = i32::try_from(coords.len()).ok().filter(|n| *n > 0)?;
-    // Native accumulates in a 32-bit register and wraps; a debug build would
-    // otherwise panic where gamemd keeps going. Unreachable below five figures
-    // of selected units, but the project's scale target is 20 000.
-    let sum = coords.iter().fold((0i32, 0i32, 0i32), |acc, c| {
-        (
-            acc.0.wrapping_add(c.0),
-            acc.1.wrapping_add(c.1),
-            acc.2.wrapping_add(c.2),
-        )
-    });
-    // C integer division truncates toward zero, and so does Rust's.
-    let mean = (sum.0 / count, sum.1 / count, sum.2 / count);
+    // A 20,000-unit selection can exceed a 32-bit sum on either map
+    // axis. Keep the full sums through the second average as well.
+    let mut sum = (0i64, 0i64, 0i64);
+    for &(x, y, z) in coords {
+        sum.0 += i64::from(x);
+        sum.1 += i64::from(y);
+        sum.2 += i64::from(z);
+    }
+    let average = |(x, y, z): (i64, i64, i64), n: i32| {
+        let divisor = i64::from(n);
+        Some((
+            i32::try_from(x / divisor).ok()?,
+            i32::try_from(y / divisor).ok()?,
+            i32::try_from(z / divisor).ok()?,
+        ))
+    };
+    let mean = average(sum, count)?;
     if count <= 2 {
         return Some(mean);
     }
@@ -2953,12 +2985,10 @@ pub fn selection_view_centre_leptons(coords: &[(i32, i32, i32)]) -> Option<(i32,
         }
     }
 
-    let divisor = count - 1;
-    Some((
-        (sum.0 - outlier.0) / divisor,
-        (sum.1 - outlier.1) / divisor,
-        (sum.2 - outlier.2) / divisor,
-    ))
+    sum.0 -= i64::from(outlier.0);
+    sum.1 -= i64::from(outlier.1);
+    sum.2 -= i64::from(outlier.2);
+    average(sum, count - 1)
 }
 
 /// Put an absolute lepton coordinate at the centre of the tactical viewport.
@@ -2979,6 +3009,18 @@ pub fn center_camera_on_lepton_point(
     lepton_z: i32,
 ) {
     let world_pt = crate::util::lepton::absolute_leptons_to_screen(lepton_x, lepton_y, lepton_z);
+    center_camera_on_world_point(platform, renderer, screen, input, world, settings, world_pt);
+}
+
+fn center_camera_on_world_point(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &mut MatchInputState,
+    world: CameraWorld<'_>,
+    settings: &RetailOptionsProfile,
+    world_pt: (f32, f32),
+) {
     let sw = renderer.render_width(screen) as f32;
     let sh = renderer.render_height(screen) as f32;
     let (tactical_w, tactical_h) = tactical_centring_size(
@@ -3180,17 +3222,7 @@ pub fn center_camera_on_cell(
         .and_then(|terrain| terrain.cell(rx, ry))
         .map_or(0, |cell| cell.level);
     let world_pt = cell_centre_world_point(rx, ry, z);
-    let sw = renderer.render_width(screen) as f32;
-    let sh = renderer.render_height(screen) as f32;
-    let (tactical_w, tactical_h) = tactical_centring_size(
-        platform,
-        renderer,
-        screen,
-        world.sidebar_layout_spec,
-        settings,
-    );
-    center_view(input, world_pt, (tactical_w as f32, tactical_h as f32));
-    clamp_camera_to_playable_area(platform, renderer, input, world, settings, sw, sh);
+    center_camera_on_world_point(platform, renderer, screen, input, world, settings, world_pt);
 }
 
 pub fn clamp_camera_to_playable_area(
@@ -3921,6 +3953,149 @@ mod tests {
     fn entity_world_point(rx: u16, ry: u16, z: u8) -> (f32, f32) {
         use crate::util::lepton::{CELL_CENTER_LEPTON, lepton_to_screen};
         lepton_to_screen(rx, ry, CELL_CENTER_LEPTON, CELL_CENTER_LEPTON, z)
+    }
+
+    #[test]
+    fn bookmark_recall_uses_the_live_ramp_centre_and_keeps_radar_on_the_base_level() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        let mut grid = test_grid(21, 2, |x, y| {
+            let mut cell = test_flat_cell(x, y);
+            cell.level = if y == 0 { 2 } else { 7 };
+            cell.slope_type = x as u8;
+            cell
+        });
+        for (y, level, half) in [(0, 2, 7.0), (1, 7, 8.0)] {
+            for x in 0..=20 {
+                let (sx, sy) = cell_centre_world_point(x, y, level);
+                let lift = match x {
+                    0 | 5..=8 => 0.0,
+                    9..=16 => 15.0,
+                    _ => half,
+                };
+                assert_eq!(bookmark_world_point(Some(&grid), x, y), (sx, sy - lift));
+            }
+        }
+        let mut slots = ViewBookmarks::default();
+        slots.seed_all(1, 0);
+        let cell = grid.cell_mut_for_test(1, 0).unwrap();
+        cell.level = 14;
+        cell.slope_type = 9;
+        cell.has_bridge_deck = true;
+        cell.bridge_deck_level = 18;
+        grid.refresh_hot_cells();
+        for slot in 0..VIEW_BOOKMARK_SLOTS {
+            let (rx, ry) = slots.get(slot).unwrap();
+            let (sx, sy) = cell_centre_world_point(rx, ry, 14);
+            assert_eq!(bookmark_world_point(Some(&grid), rx, ry), (sx, sy - 15.0));
+        }
+    }
+
+    #[test]
+    fn ramps_with_no_centre_lift_match_flat_ground_at_extended_levels() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        let levels = [-3i8, -1, 14, 20, 127];
+        let grid = test_grid(5, 5, |x, y| {
+            let mut cell = test_flat_cell(x, y);
+            cell.level = levels[y as usize] as u8;
+            cell.slope_type = if x == 0 { 0 } else { x as u8 + 4 };
+            cell
+        });
+        for (y, level) in levels.into_iter().enumerate() {
+            for x in 0..5 {
+                assert_eq!(
+                    bookmark_world_point(Some(&grid), x, y as u16),
+                    cell_centre_world_point(x, y as u16, level as u8)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_bookmark_on_a_ramp_restores_the_cell_for_a_one_tile_foundation() {
+        use crate::app::match_runtime::sim_tick::world_point_to_cell;
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        let grid = test_grid(120, 110, |x, y| {
+            let mut cell = test_flat_cell(x, y);
+            cell.level = 2;
+            cell.slope_type = u8::from((x, y) == (112, 99));
+            cell
+        });
+        let origin = |(x, y)| {
+            let cursor = world_point_to_cell(x + 120.0, y - 10.0, Some(&grid));
+            crate::rules::foundation::placement_origin_at_cursor("1x1", cursor)
+        };
+        let bookmark = bookmark_world_point(Some(&grid), 112, 99);
+        assert_eq!(bookmark, (390.0, 3158.0));
+        assert_eq!(origin(bookmark), (113, 96));
+        assert_eq!(origin(cell_centre_world_point(112, 99, 2)), (114, 97));
+    }
+
+    #[test]
+    fn unusable_bookmark_terrain_keeps_the_cell_projection() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        let grid = test_grid(1, 1, |x, y| {
+            let mut cell = test_flat_cell(x, y);
+            cell.level = 4;
+            cell.slope_type = u8::MAX;
+            cell
+        });
+        assert_eq!(
+            bookmark_world_point(Some(&grid), 0, 0),
+            cell_centre_world_point(0, 0, 4)
+        );
+        for terrain in [None, Some(&grid)] {
+            assert_eq!(
+                bookmark_world_point(terrain, u16::MAX, 123),
+                cell_centre_world_point(u16::MAX, 123, 0)
+            );
+        }
+    }
+
+    #[test]
+    fn selection_centre_stays_with_large_armies_on_colossal_maps() {
+        // All three rectangles have centre (550, 500) in cell units.
+        // The corners tie. Reversing selection changes which corner is removed.
+        for (width, y, reversed_y) in [
+            (100, 128_001, 127_998),
+            (160, 128_000, 127_999),
+            (200, 128_000, 127_999),
+        ] {
+            let left = 550 - width / 2;
+            let mut army: Vec<_> = (450..550)
+                .flat_map(|row| {
+                    (left..left + width).map(move |x| (x * 256 + 128, row * 256 + 128, 0))
+                })
+                .collect();
+            assert_eq!(
+                selection_view_centre_leptons(&army),
+                Some((140_801, y, 0)),
+                "width {width}"
+            );
+            army.reverse();
+            assert_eq!(
+                selection_view_centre_leptons(&army),
+                Some((140_798, reversed_y, 0)),
+                "width {width}, reversed"
+            );
+        }
+    }
+
+    #[test]
+    fn selection_centre_keeps_signed_rounding_and_distance_ties() {
+        let centre = selection_view_centre_leptons;
+        assert_eq!(centre(&[]), None);
+        assert_eq!(centre(&[(5, 6, 7)]), Some((5, 6, 7)));
+        assert_eq!(centre(&[(-4, 2, 1), (1, 3, 8)]), Some((-1, 2, 4)));
+        // The first and last distances tie after whole-lepton truncation.
+        assert_eq!(
+            centre(&[(257, 0, 0), (130, 0, 0), (0, 0, 0)]),
+            Some((65, 0, 0))
+        );
+        assert_eq!(
+            centre(&[(0, 0, 800), (0, 0, 0), (256, 0, 0)]),
+            Some((128, 0, 0))
+        );
+        assert_eq!(centre(&[(6, 8, 10); 3]), Some((9, 12, 15)));
     }
 
     #[test]

@@ -1327,6 +1327,7 @@ pub fn finalize_and_populate_staged_authored_scenario<F>(
     theater_name: &str,
     bridge_destroyability_mode: crate::map::basic::BridgeDestroyabilityMode,
     descriptor: &crate::sim::scenario_session::ScenarioDescriptor,
+    smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
     initialize_houses_before_objects: F,
 ) -> Result<crate::map::resolved_terrain::ResolvedTerrainGrid, AuthoredScenarioLoadError>
 where
@@ -1421,14 +1422,17 @@ where
             let _native_unique_id = next_native_load_id(&mut sim.native_unique_ids)?;
         }
     }
-    sim.install_smudge_grid(crate::sim::smudge_grid::SmudgeGrid::from_map_entries(
-        &map_data.smudges,
-        &rules.smudge_types,
-        &terrain,
-        &overlay_grid,
-        terrain.width(),
-        terrain.height(),
-    ));
+    sim.install_smudge_grid(
+        crate::sim::smudge_grid::SmudgeGrid::from_map_entries_with_mode(
+            &map_data.smudges,
+            &rules.smudge_types,
+            &terrain,
+            &overlay_grid,
+            terrain.width(),
+            terrain.height(),
+            smudge_placement,
+        ),
+    );
 
     let removed = scalar_delete_load_terrain_anims(
         &mut sim.substrate,
@@ -1638,9 +1642,8 @@ pub fn finalize_constructed_scenario(
             map_data.overlays.len(),
         );
     }
-    // Seed smudge grid from map [Smudge] entries. Requires terrain +
-    // overlay grids built above so placement gates (slope, overlay,
-    // accepts_smudge) can reject invalid map entries at load.
+    // Preserve an authored grid installed during the first sweep, including
+    // the placement behavior selected for older recordings.
     if sim.map.smudge_grid.is_none()
         && let (Some(rt), Some(overlay)) = (
             sim.map.resolved_terrain.as_ref(),

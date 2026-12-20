@@ -36,7 +36,6 @@ export interface GameBinding {
 }
 
 export interface MatchDefaults {
-  originalAi?: boolean;
   offlineCheats?: boolean;
   /** Stored launch code, not the position on the offline slider. */
   gameSpeed: number;

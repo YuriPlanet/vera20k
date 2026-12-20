@@ -2032,14 +2032,10 @@ impl Simulation {
         let jumpjet_accepted = if skip_move_to {
             None
         } else if jumpjet {
-            let (actor, status) = self
-                .substrate
-                .entities
-                .get_mut_with_status(id)
-                .expect("same Jumpjet");
-            if super::air_movement::fly_coordinate_admitted(actor, *status)
-                && self.map.resolved_terrain.is_some()
-            {
+            // A pending mission can arrive while a jumpjet is unpowered
+            // or frozen. Its next turn decides whether it can move.
+            if self.map.resolved_terrain.is_some() {
+                let actor = self.substrate.entities.get_mut(id).expect("same Jumpjet");
                 super::navcom::publish_nav_com(actor, requested);
                 let accepted = jumpjet_move_to(
                     self.playfield_bounds(),
