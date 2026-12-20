@@ -58,8 +58,8 @@ use crate::sim::movement::ground_pose::{
     position_world_coord, query_object_cell, terrain_projection_differs,
 };
 use crate::sim::movement::infantry_action::{
-    ActionInput, DO_PARADROP, DefaultArm, default_arm_request, movement_request, sequence_complete,
-    sequencer_takes_default_arm,
+    ActionInput, DO_PARADROP, DefaultArm, default_arm_request, guard_outside_map, movement_request,
+    sequence_complete, sequencer_takes_default_arm,
 };
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_GROUND, STATE_TRANSLATE};
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
@@ -1349,6 +1349,13 @@ fn compute_pure_infantry(
     let mission = world.entities.mission_at(slot);
     if !shared_foot_tail_is_pure(view, entity, status, quiet)
         || world.entities.ion_blast_lift_pixels_at(slot) != 0
+        || guard_outside_map(
+            entity,
+            mission,
+            world.playfield_bounds,
+            world.playfield_size_height,
+            world.terrain,
+        )
     {
         return PostTurnPlan::Deferred;
     }
@@ -1937,14 +1944,13 @@ mod tests {
         let target = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("NO_TURR").expect("NO_TURR");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let from = (
             entity.position.rx(),
             entity.position.ry(),
@@ -2004,14 +2010,13 @@ mod tests {
         let target_entity = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("NO_TURR").expect("NO_TURR");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let to = (
             target_entity.position.rx(),
             target_entity.position.ry(),
@@ -2060,14 +2065,13 @@ mod tests {
         let target_entity = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("MTNK").expect("MTNK");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let to = (
             target_entity.position.rx(),
             target_entity.position.ry(),

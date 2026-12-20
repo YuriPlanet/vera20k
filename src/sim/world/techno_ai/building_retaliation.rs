@@ -34,13 +34,6 @@
 //! and one sourced hit through the production receiver.
 //!
 //! RESIDUALS:
-//! - A V3, Dreadnought or Boomer missile's hit names its launcher as the
-//!   source; native names the rocket, an AircraftClass
-//!   (`RocketLocomotionClass` `0x006632B8..0x006632C7`). Trigger: such a
-//!   missile hits an armed AI building. Effect: native turns `+0x388` and
-//!   draws once; VERA offers the launcher to SetTarget and draws nothing.
-//!   Frequency: common in AI games. Later owner: the missile-source chain,
-//!   which also owns kill credit, ShouldRetaliate and experience.
 //! - The killing blow of a Selling or `Explodes=` building, which keeps
 //!   IsAlive and runs the block natively: the residual at the call in
 //!   `combat::world_receiver::commit_receiver`.

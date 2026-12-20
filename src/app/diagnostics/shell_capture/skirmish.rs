@@ -3163,6 +3163,35 @@ mod tests {
     }
 }
 
+/// Press a visible destination in the left column through normal input.
+pub(super) fn click_browse_row(host: &mut dyn ShellCaptureHost, id: i32) -> Result<()> {
+    let rect = {
+        let owners = host.owners();
+        let layout = crate::app::frontend::shell_layout::choose_map_layout(
+            owners.renderer,
+            owners.frontend.chrome.screen(),
+            owners.frontend.chrome.shell_route(),
+            owners.frontend.skirmish_shell_state,
+        );
+        let modal = owners
+            .frontend
+            .skirmish_shell_state
+            .choose_map_modal()
+            .context("picker")?;
+        let geometry = modal.mode_geometry(&layout);
+        let row = modal
+            .mode_rows()
+            .iter()
+            .skip(modal.mode_top_index)
+            .take(geometry.visible_rows)
+            .position(|mode| mode.id == id)
+            .context("missing visible browser row")?;
+        geometry.row(row)
+    };
+    click_chooser(host, (rect.x + rect.w / 2, rect.y + rect.h / 2));
+    Ok(())
+}
+
 /// A press and release at `point` through the chooser's production
 /// handlers; each step they return is applied at the call, as the routing
 /// applies it.

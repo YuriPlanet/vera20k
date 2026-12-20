@@ -1119,6 +1119,7 @@ Properties are grouped by reference kind. A property's ID is its position in the
 | 239 | 0.4.3: 7.1 objects | 239 `OnMap` |
 | 240 | 0.5.0: 7.8 global references (RFC 6j) | 240 `SeatHouse` |
 | 241..242 | 0.6.0: 7.1 objects, 7.6 cells | 241 `OnBridge`, 242 `BridgeDeck` |
+| 243..247 | 0.6.10: 7.5 houses (RFC 6j) | 243 `BotStatus`, 244 `BotSeat`, 245 `BotFile`, 246 `BotDigest`, 247 `BotFrameOps` |
 
 `TargetArmor` (7.2, preview) has no ID: it is not implemented in 0.1.0.
 
@@ -1294,6 +1295,12 @@ All are `preview`. A projectile reference is an object handle (kind 0) sharing t
 | `Factory.<Kind>.Queued` | int | R | own | v1 | Number of queued entries |
 | `Relation` | enum `Relation` | R (viewpoint) | all | v1 | List allies and enemies with a `Relation` clause in `find` |
 | `PowerOutage` | bool | R | own | later | Modifiable (7.2) |
+| `Difficulty` | enum `Difficulty` | R | all | preview | 0.6.10: the difficulty the house plays with (0 easy, 1 normal, 2 hard): a computer seat's level, one step harder under `CompEasyBonus=` with more than one human in the match (never for a bot seat); a campaign player's house reads the chosen difficulty, as the global property does. It shares the global property's ID (7.8) |
+| `BotStatus` | int | R | sim | preview | 0.6.10 ([RFC 6j](0001-wasm-extension-modules.md#6j-bot-seats), "Reading the seats"): 0 no bot plays the house, 1 its bot is seated and has not had its first frame, 2 it plays, 3 it stopped. Native AI normally takes over. Saves from before RFC 0.5.3 may retain the stopped bot’s claims |
+| `BotSeat` | int | R | sim | preview | 0.6.10: the seat's `raw_slot_index` (players see it as seat + 1), also after its bot stopped; −1 for a house no bot plays |
+| `BotFile` | string | R | sim | preview | 0.6.10: the bot's file name, as the launch names it. `NotFound` for a house no bot plays; `Unsupported` in a save made before slots kept file names |
+| `BotDigest` | string | R | sim | preview | 0.6.10: the SHA-256 of the bot's bytes, 64 lowercase hex digits. `NotFound` for a house no bot plays |
+| `BotFrameOps` | int | R | sim | preview | 0.6.10: operations the bot's last completed `on_frame` used, from the load-time meter every runtime counts alike; 0 before its first and for a house no bot plays |
 
 ### 7.6 Cells
 
@@ -1565,7 +1572,7 @@ Where numbers are omitted, the interface definition assigns values in declaratio
 | 11 | `Layer` | `Underground`, `Surface`, `Ground`, `Air`, `Top` (water surface is a terrain type) |
 | 12 | `LandType` | `Clear`, `Road`, `Water`, `Rock`, `Wall`, `Tiberium`, `Beach`, `Rough`, `Ice`, `Railroad`, `Tunnel`, `Weeds` |
 | 13 | `SpeedType` | Values of the INI key `SpeedType`. Each has a corresponding `Passable.<SpeedType>` cell property |
-| 14 | `Difficulty` | `Easy`, `Normal`, `Hard` (global `Difficulty` property). Trigger difficulty uses the `TriggerDef.difficulty` mask |
+| 14 | `Difficulty` | `Easy`, `Normal`, `Hard` (global and house `Difficulty` properties). Trigger difficulty uses the `TriggerDef.difficulty` mask |
 | 15 | `TagRepeat` | 0 `OneTimeOr`, 1 `OneTimeAnd`, 2 `Repeating` (stock tag repeat types) |
 | 16 | `Rank` | 0 `Rookie`, 1 `Veteran`, 2 `Elite` |
 | 17 | `Outcome` | 0 `Win`, 1 `Lose` |
@@ -1618,7 +1625,7 @@ Where numbers are omitted, the interface definition assigns values in declaratio
 | 29 | `PlanConnect` | Cell or object of a waypoint the house planned | — | Units |
 | 30 | `PlanCommit` | — | — | None |
 
-`Scatter` moves units a short distance aside, as the scatter key does. `TogglePrimaryFactory` toggles a factory's primary flag, as clicking a factory that is not primary does. `Enter` boards a transport or enters a bunker, repair depot, refinery or Grinder, as clicking it does.
+`UndeployBuilding` packs a building up into its `UndeploysInto=` unit, as the player's undeploy click does. A Construction Yard packs up only for its house's player, in a multiplayer game with MCV redeploy on; an `order` counts as that player's where a module claims the house's `Production`, as a bot does on its seat (0.6.8). `Scatter` moves units a short distance aside, as the scatter key does. `TogglePrimaryFactory` toggles a factory's primary flag, as clicking a factory that is not primary does. `Enter` boards a transport or enters a bunker, repair depot, refinery or Grinder, as clicking it does.
 
 `PlanWaypoint`, `PlanConnect` and `PlanCommit` are the player's Planning Mode, for `order` only ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). `PlanWaypoint` adds a waypoint to each unit's path, as a Planning Mode click with the command in `value` does: the unit carries out that command there, then goes on to the next waypoint. `PlanConnect` is a click on a planned waypoint: on the units' own path it closes a loop there, and a unit with no path joins that path from the waypoint on. `PlanCommit` leaves Planning Mode: the house's paths start.
 

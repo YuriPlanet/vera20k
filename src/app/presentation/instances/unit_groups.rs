@@ -184,6 +184,7 @@ impl GroupShape {
                 && entry.pixel_size == sprite.size
                 && sprite.source_palette == 0
                 && sprite.alpha == 1.0
+                && sprite.affine == [0.0; 4]
                 && sprite.draw_state.fx_params[..3] == [1., 0., 1.]
                 && sprite.z_adjust == body.instance.z_adjust
                 && sprite.z_gradient & GRADIENT_MASK == gradient

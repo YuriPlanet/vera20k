@@ -861,26 +861,18 @@ impl<'de> de::SeqAccess<'de> for HistoricalFields<'_, 'de, '_> {
         let Some(&field) = self.fields.next() else {
             return Ok(None);
         };
-        if self
-            .de
-            .previous
-            .as_ref()
-            .is_some_and(|previous| removes(&previous.layout, self.name, field))
+        if let Some(previous) = self.de.previous.as_ref()
+            && removes(&previous.layout, self.name, field)
         {
-            let start = self
-                .de
-                .previous
-                .as_ref()
-                .map(|previous| previous.input_len - self.de.input.len())
-                .unwrap_or(0);
+            let start = previous.input_len - self.de.input.len();
+            let missing = previous.missing_fields.len();
             let value = seed.deserialize(&mut *self.de)?;
-            let end = self
-                .de
-                .previous
-                .as_ref()
-                .map(|previous| previous.input_len - self.de.input.len())
-                .unwrap_or(start);
             if let Some(previous) = &mut self.de.previous {
+                // The decoded value includes defaults for its newer fields.
+                // Its old bytes are removed as a whole, so never insert those
+                // defaults there as well (e.g. sight words in an entity bomb).
+                previous.missing_fields.truncate(missing);
+                let end = previous.input_len - self.de.input.len();
                 previous.removed_fields.push((start, end - start));
             }
             return Ok(Some(value));

@@ -163,7 +163,8 @@ mod tests {
             return;
         };
         for (tag, file) in crate::i18n::shipped::CAMEO_LABELS {
-            let labels = parse(file).unwrap_or_else(|| panic!("{tag}: damaged file"));
+            let labels = parse(&crate::i18n::shipped::bytes(file))
+                .unwrap_or_else(|| panic!("{tag}: damaged file"));
             for (name, label) in &labels {
                 let data = assets.get_ref(name).unwrap_or_else(|| panic!("{name}"));
                 let shp = crate::assets::shp_file::ShpFile::from_bytes(data).unwrap();

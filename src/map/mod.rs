@@ -22,6 +22,7 @@ pub mod bridge_pavement;
 pub mod bridge_rim_tiles;
 pub mod campaign_manifest;
 pub mod cell_index;
+mod cell_text;
 pub mod construction_trace;
 pub mod corner_heights;
 pub mod scenario_menu;
