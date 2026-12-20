@@ -693,7 +693,6 @@ fn open_skirmish_game_options(
         unit_rebalance: options_profile.unit_rebalance(),
         retail_pathfinding: options_profile.retail_pathfinding(),
         skirmish_cheats: options_profile.skirmish_cheats(),
-        original_ai: options_profile.original_ai(),
         building_production_queue: options_profile.building_production_queue(),
         auto_repair: options_profile.auto_repair(),
         session: *skirmish_shell.session(),
@@ -751,7 +750,6 @@ pub fn close_skirmish_game_options(
         settings.fix_original_bugs(),
         settings.unit_rebalance(),
         settings.retail_pathfinding(),
-        settings.original_ai(),
         settings.building_production_queue(),
     ) != (
         rules.superweapon_limit,
@@ -760,7 +758,6 @@ pub fn close_skirmish_game_options(
         rules.fix_original_bugs,
         rules.unit_rebalance,
         rules.retail_pathfinding,
-        rules.original_ai,
         rules.building_production_queue,
     );
     let mut changed = shared_rules_changed
@@ -775,11 +772,7 @@ pub fn close_skirmish_game_options(
     );
     settings.set_unit_rebalance(rules.unit_rebalance);
     settings.set_production_queue_limit(rules.production_queue_limit);
-    settings.set_skirmish_rule_switches(
-        rules.original_ai,
-        rules.building_production_queue,
-        rules.auto_repair,
-    );
+    settings.set_skirmish_rule_switches(rules.building_production_queue, rules.auto_repair);
     if shared_rules_changed {
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
         process_assets.set_terrain_deformation(rules.terrain_deformation);
@@ -787,7 +780,6 @@ pub fn close_skirmish_game_options(
         process_assets.set_unit_rebalance(rules.unit_rebalance);
         process_assets.set_production_queue_limit(rules.production_queue_limit);
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
-        process_assets.set_original_ai(rules.original_ai);
         process_assets.set_building_production_queue(rules.building_production_queue);
     }
     if let Some(superweapons) = open.superweapons()

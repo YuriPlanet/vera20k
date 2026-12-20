@@ -3723,12 +3723,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         (
             "rules/personal_rules.rs",
-            "set_original_ai",
-            "VERA's own switch with no native member: the Options page's Original AI box, which \
-             the app passes in for the rules the next offline scenario reads",
-        ),
-        (
-            "rules/personal_rules.rs",
             "set_fix_original_bugs",
             "VERA's own switch with no native member: the skirmish Game Options' Fix Original \
              Gameplay Bugs box, which the app passes in for the rules the next scenario reads",

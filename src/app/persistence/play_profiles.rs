@@ -305,7 +305,7 @@ pub fn menu_plan(
 
 /// Whether `spec`'s live value differs from its reference under `active`:
 /// if `active` explicitly sets `spec.key`, that value is the reference (so a
-/// preset such as `Classic YR` setting `OriginalAI=true` does not surface an
+/// preset such as `Classic YR` setting `VeraPathfinding=false` does not surface an
 /// extra control). Otherwise the stock default is the reference.
 fn skirmish_rule_differs_from_reference(
     spec: &SettingSpec,
@@ -431,7 +431,6 @@ pub fn sync_process_assets_from_options(
     process_assets.set_production_queue_limit(options.production_queue_limit());
     process_assets.set_retail_pathfinding(options.retail_pathfinding());
     process_assets.set_building_production_queue(options.building_production_queue());
-    process_assets.set_original_ai(options.original_ai());
     process_assets.set_per_factory_queues(options.effective_per_factory_queues());
     process_assets.set_automation_allowed(options.automation_allowed());
 }
@@ -2004,7 +2003,6 @@ pub fn read_live_setting(
         "HarvesterTruce" => SettingValue::Bool(skirmish.harvester_truce),
         "NoHarvesterAutoAttack" => SettingValue::Bool(skirmish.no_harvester_auto_attack),
         "SkirmishCheats" => SettingValue::Bool(options.box_ticked(C::AllowCheats)),
-        "OriginalAI" => SettingValue::Bool(options.original_ai()),
         "BuildingProductionQueue" => SettingValue::Bool(options.building_production_queue()),
         "AutoRepair" => SettingValue::Bool(options.auto_repair()),
         "Sidebar" => SettingValue::Choice(sidebar_to_choice(options.sidebar()).to_owned()),
@@ -2158,11 +2156,6 @@ pub fn write_live_setting(
         "SkirmishCheats" => {
             if let Some(on) = value.as_bool() {
                 options.tick_box(C::AllowCheats, on);
-            }
-        }
-        "OriginalAI" => {
-            if let Some(on) = value.as_bool() {
-                options.tick_box(C::OriginalAi, on);
             }
         }
         "BuildingProductionQueue" => {
@@ -2396,7 +2389,7 @@ mod tests {
         let classic = PlayProfile::classic_yr_preset();
         switch_active_profile(&dir, None, &classic, &mut options, &mut skirmish).unwrap();
         assert_eq!(options.active_profile_id(), "classic-yr");
-        assert!(options.original_ai());
+        assert!(options.retail_pathfinding());
         assert_eq!(options.superweapon_limit(), 0);
         assert!(!skirmish.extra_upgrade_crates);
         assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
@@ -2404,12 +2397,11 @@ mod tests {
         assert!(options.mouse_wheel_zoom());
         assert_eq!(options.sidebar(), SidebarSize::Large);
 
-        // Switch Classic YR -> Default: Classic YR's OriginalAI reverts to false,
-        // and personal preferences remain untouched!
+        // Switching back restores the default pathfinder and keeps personal preferences.
         let default = load_profile(&dir, DEFAULT_PROFILE_ID);
         switch_active_profile(&dir, None, &default, &mut options, &mut skirmish).unwrap();
         assert_eq!(options.active_profile_id(), DEFAULT_PROFILE_ID);
-        assert!(!options.original_ai());
+        assert!(!options.retail_pathfinding());
         assert!(!skirmish.extra_upgrade_crates);
         assert_eq!(options.superweapon_limit(), 0);
         assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
@@ -2524,7 +2516,7 @@ mod tests {
         assert_eq!(classic.name, "Classic YR (Custom)");
         assert_eq!(options.active_profile_id(), DEFAULT_PROFILE_ID);
         assert!(!options.auto_repair());
-        assert!(!options.original_ai());
+        assert!(!options.retail_pathfinding());
 
         // Repeat clone of Classic YR gets a unique display name ("Classic YR (Custom 2)").
         let mut classic2 = PlayProfile::classic_yr_preset();

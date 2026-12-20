@@ -842,12 +842,9 @@ impl VeraAiRules {
     }
 }
 
-/// The scenario root a selected mod supplies: its computers play Original AI
-/// (`[General] VeraAI=no`) unless the root sets `VeraAI=`. VERA AI's values
-/// are tuned for the original game's rules, and a mod's own rules set its own
-/// AI keys; a mod that wants VERA AI writes `VeraAI=yes`. A mod that ships no
-/// rules plays the original game's, and VERA AI with them. The Original AI
-/// switch, composed before this, already sets the key.
+/// Preserve the historical rules root for mods with their own rules.
+/// Old recordings can depend on this default and the resulting rules digest.
+/// New skirmish choices select their controller independently.
 pub(crate) fn mod_scenario_root(root: Cow<'_, IniFile>) -> Cow<'_, IniFile> {
     if root
         .section("General")
