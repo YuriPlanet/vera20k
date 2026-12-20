@@ -13,9 +13,9 @@ impl WolCapture {
         host: &mut dyn ShellCaptureHost,
         frame: u32,
     ) -> Result<()> {
-        use crate::app::diagnostics::shell_capture::skirmish::click_chooser;
+        use crate::app::diagnostics::shell_capture::skirmish::{click_browse_row, click_chooser};
         use crate::ui::campaign_shell::CampaignSide;
-        use crate::ui::skirmish_shell::map_browser::CAMPAIGNS;
+        use crate::ui::skirmish_shell::map_browser::{CAMPAIGNS, GAME_TYPES};
         let layout = {
             let owners = host.owners();
             crate::app::frontend::shell_layout::choose_map_layout(
@@ -26,23 +26,41 @@ impl WolCapture {
             )
         };
         let center = |r: RectPx| (r.x + r.w / 2, r.y + r.h / 2);
-        let category = {
-            let owners = host.owners();
-            let modal = owners
+        if let WolTarget::ModernCampaigns(
+            page @ (CampaignPage::GameTypes | CampaignPage::FoldedGameType),
+        ) = self.target
+        {
+            let battle = crate::skirmish_launch::BATTLE_MODE_ID;
+            click_browse_row(host, GAME_TYPES)?;
+            click_browse_row(host, battle)?;
+            let pick = host
+                .owners()
                 .frontend
                 .skirmish_shell_state
                 .choose_map_modal()
-                .context("picker")?;
-            let index = modal
-                .mode_rows()
-                .iter()
-                .position(|m| m.id == CAMPAIGNS)
-                .context("Campaigns category")?;
-            modal
-                .mode_geometry(&layout)
-                .row(index.saturating_sub(modal.mode_top_index))
-        };
-        click_chooser(host, center(category));
+                .and_then(|modal| modal.accept_selection())
+                .context("Battle map")?;
+            ensure!(pick.mode.id == battle, "Battle was not selected");
+            if page == CampaignPage::FoldedGameType {
+                click_browse_row(host, GAME_TYPES)?;
+                let modal = host
+                    .owners()
+                    .frontend
+                    .skirmish_shell_state
+                    .choose_map_modal()
+                    .context("picker")?;
+                ensure!(
+                    modal.group_open(GAME_TYPES) == Some(false)
+                        && modal.accept_selection() == Some(pick),
+                    "folding changed the selected map"
+                );
+            }
+            self.event(frame, "Selected Battle in Game Types");
+            restore_neutral_pointer(host);
+            self.settle();
+            return Ok(());
+        }
+        click_browse_row(host, CAMPAIGNS)?;
         let (index, mission) = {
             let owners = host.owners();
             let modal = owners
@@ -655,7 +673,7 @@ impl WolCapture {
                         .context("the chooser")?;
                     let modes = owners.maps.modes();
                     let listed: Vec<_> = modal
-                        .mode_rows()
+                        .game_types()
                         .iter()
                         .filter_map(|row| row.resolve(modes))
                         .map(|mode| mode.class)

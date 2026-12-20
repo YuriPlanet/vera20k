@@ -43,6 +43,8 @@ mod test_service;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CampaignPage {
+    GameTypes,
+    FoldedGameType,
     Missions,
     SovietMissions,
     Room,
@@ -791,6 +793,14 @@ pub(crate) const WOL_CHECKPOINTS: &[(&str, WolTarget)] = &[
     ("wol-modern-player-card", WolTarget::ModernPlayerCard),
     ("wol-modern-change-country", WolTarget::ModernChangeCountry),
     ("wol-modern-room-options", WolTarget::ModernRoomOptions),
+    (
+        "wol-modern-game-types",
+        WolTarget::ModernCampaigns(CampaignPage::GameTypes),
+    ),
+    (
+        "wol-modern-folded-game-type",
+        WolTarget::ModernCampaigns(CampaignPage::FoldedGameType),
+    ),
     (
         "wol-modern-campaigns",
         WolTarget::ModernCampaigns(CampaignPage::Missions),

@@ -8,6 +8,8 @@ use std::sync::LazyLock;
 pub const CHOICE: i32 = i32::MIN + 20;
 pub const ALL: i32 = i32::MIN + 21;
 pub const CAMPAIGNS: i32 = i32::MIN + 22;
+/// A disclosure only. This row can never be selected as the match mode.
+pub const GAME_TYPES: i32 = i32::MIN + 23;
 
 /// A mission belongs to the room catalog, never to the map library. Keep
 /// its identity independent of translated names, search results and row order.
