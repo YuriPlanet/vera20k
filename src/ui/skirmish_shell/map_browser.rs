@@ -2,10 +2,97 @@
 //! mode roster and room restrictions before offering a playable scenario.
 
 use crate::map::skirmish_scenarios::SkirmishScenarioRecord;
+use crate::ui::campaign_shell::CampaignSide;
 use std::sync::LazyLock;
 
 pub const CHOICE: i32 = i32::MIN + 20;
 pub const ALL: i32 = i32::MIN + 21;
+pub const CAMPAIGNS: i32 = i32::MIN + 22;
+
+/// A mission belongs to the room catalog, never to the map library. Keep
+/// its identity independent of translated names, search results and row order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissionPick {
+    pub series: String,
+    pub stage: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MissionRow {
+    pub label: String,
+    pub emblem: Option<CampaignSide>,
+    /// A series heading has no mission and cannot be accepted.
+    pub pick: Option<MissionPick>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct Campaigns {
+    rows: Vec<MissionRow>,
+    pub(super) filtered: Vec<usize>,
+    pub(super) current: Option<MissionPick>,
+}
+
+impl Campaigns {
+    pub fn new(current: Option<MissionPick>) -> Self {
+        Self {
+            current,
+            ..Self::default()
+        }
+    }
+
+    pub fn add_series(
+        &mut self,
+        id: &str,
+        title: String,
+        emblem: Option<CampaignSide>,
+        stages: impl Iterator<Item = (String, String)>,
+    ) {
+        let mut stages = stages.peekable();
+        if stages.peek().is_none() {
+            return;
+        }
+        self.rows.push(MissionRow {
+            label: title,
+            emblem,
+            pick: None,
+        });
+        for (index, (stage, name)) in stages.enumerate() {
+            self.rows.push(MissionRow {
+                label: format!("    {:02}    {name}", index + 1),
+                emblem,
+                pick: Some(MissionPick {
+                    series: id.to_owned(),
+                    stage,
+                }),
+            });
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub(super) fn row(&self, index: usize) -> Option<&MissionRow> {
+        self.rows.get(*self.filtered.get(index)?)
+    }
+
+    /// Include a heading only if it has results. A matching series title
+    /// shows all its missions, in campaign order.
+    pub(super) fn filter(&mut self, query: &str) {
+        self.filtered.clear();
+        let mut header = None;
+        let mut series_matches = false;
+        for (index, row) in self.rows.iter().enumerate() {
+            if row.pick.is_none() {
+                header = Some(index);
+                series_matches = query.is_empty() || row.label.to_lowercase().contains(query);
+            } else if series_matches || row.label.to_lowercase().contains(query) {
+                self.filtered.extend(header.take());
+                self.filtered.push(index);
+            }
+        }
+    }
+}
 
 #[derive(serde::Deserialize)]
 struct Pick {

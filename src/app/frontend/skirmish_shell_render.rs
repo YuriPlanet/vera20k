@@ -324,13 +324,15 @@ fn build_skirmish_shell_instances(
                 CHOOSE_MAP_COLUMN_DEPTH,
             );
             if !leaving {
-                push_choose_map_modal_control_instances(
-                    &mut instances,
-                    atlas,
-                    choose_map_layout,
-                    wave.is_none(),
-                );
                 push_wide_monitor(&mut instances, layout, monitor);
+                if wave.is_none() {
+                    push_choose_map_preview(
+                        &mut instances,
+                        atlas,
+                        choose_map_layout,
+                        shell.choose_map_modal(),
+                    );
+                }
             }
         }
         return instances;
