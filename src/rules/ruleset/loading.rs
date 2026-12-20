@@ -289,8 +289,10 @@ impl RuleSet {
         }
         for (category, name, slots) in processed.weapon_slot_states() {
             if let Some(handle) = rules.object_handle_by_id(category, name) {
+                let select_at_front = slots.select_at_front(&rules);
                 let object = &mut rules.object_list[handle.0 as usize];
                 object.turret_count = slots.turret_count();
+                object.select_at_front = select_at_front;
                 object.weapon_count = slots.weapon_count();
                 object.weapon_list = slots.base();
                 object.elite_weapon_list = slots.elite();

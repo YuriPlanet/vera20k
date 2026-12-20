@@ -198,7 +198,7 @@ fn admit_logic_selects(
 /// order ([`admit_logic_selects`]); other lifecycle transfers (the raw Select
 /// writers) still enter in entity-store order, with the same native
 /// front/back insertion as input selection. A deque avoids shifting the whole
-/// list for each missing armed object.
+/// list for each insertion at the front.
 fn committed_order(
     prior: &[u64],
     sim: &crate::sim::world::Simulation,
@@ -592,27 +592,18 @@ fn insert_selected_id(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) {
-    let positive_damage_primary = sim.entities().get(id).is_some_and(|entity| {
-        let type_id = sim.interner().resolve(entity.type_ref());
-        rules
-            .and_then(|rules| rules.object(type_id))
-            .and_then(|object| object.primary())
-            .and_then(|weapon_id| rules.and_then(|rules| rules.weapon(weapon_id)))
-            .is_some_and(|weapon| weapon.damage > 0)
-    });
-    insert_selected_id_by_role(ordered, id, positive_damage_primary);
+    let at_front = rules
+        .and_then(|rules| {
+            let entity = sim.entities().get(id)?;
+            sim.interner().object_type(entity.type_ref(), rules)
+        })
+        .is_some_and(|object| object.select_at_front);
+    insert_selected_id_by_role(ordered, id, at_front);
 }
 
-// Active-retail ObjectClass::Select5F4520 reads type+C9C at5F461F,
-// prepends at5F468C/5F469A, otherwise appends at5F470E. ReadINI715793..7157AE
-// derives that byte from Primary(+898)->Damage(+A4)>0. No RNG/timer here;
-// successful-add voices remain in candidate order outside this ordering helper.
-pub(super) fn insert_selected_id_by_role(
-    ordered: &mut VecDeque<u64>,
-    id: u64,
-    positive_damage_primary: bool,
-) {
-    if positive_damage_primary {
+// Successful-add voices stay in candidate order regardless of insertion order.
+pub(super) fn insert_selected_id_by_role(ordered: &mut VecDeque<u64>, id: u64, at_front: bool) {
+    if at_front {
         ordered.push_front(id);
     } else {
         ordered.push_back(id);
