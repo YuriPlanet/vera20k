@@ -284,6 +284,7 @@ pub(crate) fn draw_limits<R>(
             &match_state.sim_runtime,
         ),
         picture_interval,
+        match_state.messages.revealing(),
     )
 }
 
@@ -293,6 +294,7 @@ fn page_limits(
     os_cursor: bool,
     game_frame_ms: Option<f32>,
     picture_interval: Duration,
+    message_reveal: bool,
 ) -> DrawLimits {
     let picture = match page {
         // Each pass runs one slice of the load.
@@ -305,6 +307,14 @@ fn page_limits(
                 MENU_INTERVAL
             }
         }
+        // A revealing message repaints on every draw. Keep those draws on the
+        // match's game frame: typing must not double the battlefield's full
+        // draw rate beyond what its ticks already present (issue #6658). The
+        // reveal is wall-clock based, so the message still types at the same
+        // speed with two units per game frame.
+        ScreenPage::Battlefield if message_reveal => game_frame_ms.map_or(picture_interval, |ms| {
+            picture_interval.max(Duration::from_millis(ms as u64))
+        }),
         _ => picture_interval,
     };
     let pointer = os_cursor.then(|| match page {
@@ -372,7 +382,14 @@ mod tests {
     #[test]
     fn menus_battles_and_loads_have_their_own_limits() {
         let limits = |page, status_step, os_cursor| {
-            page_limits(page, status_step, os_cursor, Some(48.0), PICTURE_INTERVAL)
+            page_limits(
+                page,
+                status_step,
+                os_cursor,
+                Some(48.0),
+                PICTURE_INTERVAL,
+                false,
+            )
         };
         assert_eq!(
             limits(ScreenPage::MainMenu, false, true),
@@ -399,9 +416,49 @@ mod tests {
         );
         assert_eq!(limits(ScreenPage::Battlefield, false, false).pointer, None);
         assert_eq!(
-            page_limits(ScreenPage::Battlefield, false, true, None, PICTURE_INTERVAL).pointer,
+            page_limits(
+                ScreenPage::Battlefield,
+                false,
+                true,
+                None,
+                PICTURE_INTERVAL,
+                false
+            )
+            .pointer,
             Some(FRAME_BUCKET * 2),
             "unlimited speed has no game frame to wait for"
+        );
+    }
+
+    #[test]
+    fn message_reveal_draws_at_the_game_frame_not_every_refresh() {
+        let reveal = |game_frame_ms| {
+            page_limits(
+                ScreenPage::Battlefield,
+                false,
+                true,
+                game_frame_ms,
+                PICTURE_INTERVAL,
+                true,
+            )
+            .picture
+        };
+        assert_eq!(reveal(Some(32.0)), Duration::from_millis(32));
+        assert_eq!(reveal(Some(48.0)), Duration::from_millis(48));
+        assert_eq!(reveal(None), PICTURE_INTERVAL);
+        assert_eq!(reveal(Some(8.0)), PICTURE_INTERVAL);
+        assert_eq!(
+            page_limits(
+                ScreenPage::Battlefield,
+                false,
+                true,
+                Some(48.0),
+                PICTURE_INTERVAL,
+                false,
+            )
+            .picture,
+            PICTURE_INTERVAL,
+            "an idle or fully shown message keeps the ordinary picture limit"
         );
     }
 }
