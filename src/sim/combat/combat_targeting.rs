@@ -61,17 +61,7 @@ use crate::util::native_x87::{
     MaskedX87Chop53 as X87Chop53, MaskedX87Ordering as X87Ordering, MaskedX87Value,
 };
 
-/// The fire state of an occupied building attacker
-/// ([`super::combat_weapon::is_occupied`]), read in Phase 1. Its weapon is
-/// GetWeapon's, read live ([`super::combat_weapon::get_weapon`]).
-#[derive(Debug, Clone, Copy)]
-pub struct GarrisonSnapshot {
-    /// `+0x69C`, the firing occupant's index: the shot's muzzle port.
-    pub fire_index: i32,
-    /// GetROF's divisor: all occupants (+0x694), or just the anti-air crew
-    /// for a Battle Bunker's air shot.
-    pub occupant_count: i32,
-}
+pub use super::combat_weapon::GarrisonSnapshot;
 
 /// Snapshot of an attacker's state for target scanning.
 /// Extracted to avoid borrow conflicts during entity iteration.

@@ -732,7 +732,7 @@ pub fn prepare_sprite_atlas(
                     if *kind == ShpImageKind::Animation {
                         registered_effects
                             .frames
-                            .insert(name_upper.clone(), (name.clone(), raw_count));
+                            .insert(name_upper.clone(), raw_count);
                         registered_effects.type_ids.insert(name.clone());
                     }
                     if let Some(file) = file {
@@ -802,13 +802,13 @@ pub fn prepare_sprite_atlas(
                     for frame in 0..frame_count {
                         needed.insert(ShpSpriteKey {
                             palette_context: ShpPaletteContext::GlobalAnim,
-                            type_id: shp_name.into(),
+                            type_id: shp_name.to_ascii_uppercase_smolstr(),
                             facing: 0,
                             frame,
                             house_color: HouseColorIndex(0),
                         });
                     }
-                    active_anim_frame_counts.insert(shp_name.to_string(), frame_count);
+                    active_anim_frame_counts.insert(shp_name.to_ascii_uppercase(), frame_count);
                     if let Some(file) = file {
                         shp_files.insert(
                             (ShpImageKind::Animation, shp_name.to_ascii_uppercase()),

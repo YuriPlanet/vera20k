@@ -1190,7 +1190,7 @@ fn think_with_cache(
         0
     };
     let planned = production::planning_enemy(&view, &state.memory, profiles, tuning, sim);
-    let (gunner_seats, rider_seats) = army::free_seats(&view, profiles, tuning, &state.army);
+    let seats = army::free_seats(&view, profiles, tuning, &state.army);
     // Repairers it wants more of: an engineer for an empty carrier kept for
     // one, else such a carrier first.
     let repair =
@@ -1212,11 +1212,12 @@ fn think_with_cache(
     });
     let repair_engineer = repair.is_some()
         && empty_carriers > 0
+        && seats.can_crew_existing
         && !free_engineer
         && engineers < REPAIR_ENGINEERS_MOST;
     let repair_carrier = repair
         .as_ref()
-        .filter(|need| empty_carriers < need.more)
+        .filter(|need| seats.can_crew_new && empty_carriers < need.more)
         .map(|need| need.carrier);
     let has_yard = yard_count > 0;
     let wanted_refinery = wanted_from_roster(
@@ -1403,8 +1404,9 @@ fn think_with_cache(
         .max(0),
         ferry_full: ferry && waiting > capacity.max(12) * 2,
         wants_mcv,
-        gunner_seats,
-        rider_seats,
+        gunner_seats: seats.gunners,
+        rider_seats: seats.riders,
+        gunners_full: !seats.can_crew_new,
         repair_engineer,
         repair_carrier,
         lift_wanted: state.army.lift_wanted,

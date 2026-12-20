@@ -1777,9 +1777,16 @@ pub enum CommandSender {
     /// A player's command (or a module write acting as a player's click):
     /// the network source of its DoList entry, if it has one.
     Player(Option<i8>),
-    /// A Wasm module's order for a house no player controls (RFC 0001 6g),
-    /// accepted as that house's own sender whatever the control grants.
+    /// A house's own order for a house no player controls: VERA AI's
+    /// commander's, accepted as that house's own sender whatever the control
+    /// grants.
     HouseOrder,
+    /// A Wasm module's order for a house no player controls (RFC 0001 6g):
+    /// a [`Self::HouseOrder`] that also stands for the house's player where
+    /// a module claims the decision (RFC 0001 6i), as a Construction Yard's
+    /// pack-up does under `Production`
+    /// (`world_commands::admission::command_delegates_yard_redeploy`).
+    ModuleOrder,
 }
 
 /// Why the command receiver refused a command: the VERA-only reason a Wasm

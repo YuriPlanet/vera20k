@@ -2,12 +2,15 @@
 //!
 //! VERA-only presentation extension, part of HD art (`render::hd_switch`,
 //! docs/en/hd-art.md "Voxel pictures"). While the camera is at zoom 1 or in
-//! (`hd_art::HD_MIN_ZOOM`) with HD art on, a level voxel body is drawn from
+//! (`hd_art::HD_MIN_ZOOM`) with HD art on, a voxel body is drawn from
 //! the pack's `voxels/<hash>.png` in place of its voxel raster, and the
 //! turret and barrel on it from one picture of both
 //! (`app::presentation::instances::hd_units`). The simulation, the shadow,
-//! the light and the depth stay the voxel's. A tilted unit keeps its voxel
-//! rasters, as does every unit until all its pictures are ready.
+//! the light and the depth stay the voxel's. A unit on a slope draws a
+//! picture of it tilted, made from its level ones (`render::hd_tilt`), and
+//! until that is ready its level picture leaned to the ground. A pitched
+//! Rocket, a tunnelling unit and every unit until all its pictures are ready
+//! keep their voxel rasters.
 //!
 //! The picture is an APNG (or animated WebP) of [`HEADINGS`] frames (or a
 //! positive multiple of [`HEADINGS`] for multi-frame HVA animations, with each
@@ -25,11 +28,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use smol_str::SmolStr;
 
 use super::batch::{BatchRenderer, BatchTexture};
+use super::hd_tilt::{LevelCache, Shape, TiltedFrames};
 use super::picture_atlas::{
     GamePictureFrames, HdSource, PICTURE_HOUSE, PictureBytes, PictureFile, PictureFrameId,
 };
@@ -38,6 +42,7 @@ use super::sprite_atlas::{ShpPaletteContext, ShpSpriteEntry, ShpSpriteKey};
 use crate::assets::mix_archive::SharedBytes;
 use crate::assets::picture_file::PictureHeader;
 use crate::rules::house_colors::HouseColorIndex;
+use crate::util::voxel_pose::VxlSlopeBlend;
 
 /// The voxel facing steps (`vxl_raster::voxel_facing_step`), and the frames
 /// of a picture.
@@ -47,7 +52,7 @@ pub const HEADINGS: usize = 32;
 const SCALE: u32 = 4;
 
 /// A picture's game pixels per side at most.
-const MAX_SIDE: u32 = 256;
+pub(super) const MAX_SIDE: u32 = 256;
 
 /// An HD page's mip levels: 4x and 2x. The pictures draw only at zoom 1 or
 /// above (`hd_art::HD_MIN_ZOOM`), where a target pixel spans at most two
@@ -171,24 +176,159 @@ fn read(dir: &Path, name: &str) -> Result<Option<Found>, String> {
     }))
 }
 
+/// A ground tilt a unit has its own pictures for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tilt {
+    /// Standing on a slope type; 0, level ground, is the pack's own picture.
+    Slope(u8),
+    /// Halfway from one slope type to another.
+    Between(u8, u8),
+}
+
+impl Tilt {
+    /// Slope type `slope` by the first type with the same tilt, 0 for level
+    /// ground (`voxel_slope::SLOPE_MATRICES`).
+    pub fn same_slope(slope: u8) -> u8 {
+        match slope {
+            9..=12 => slope - 4,
+            0..=16 => slope,
+            _ => 0,
+        }
+    }
+
+    /// The slope type and blend that pose a unit in this tilt.
+    pub fn pose(self) -> (u8, Option<VxlSlopeBlend>) {
+        match self {
+            Self::Slope(slope) => (slope, None),
+            Self::Between(from_slope, to_slope) => (
+                to_slope,
+                Some(VxlSlopeBlend {
+                    from_slope,
+                    to_slope,
+                    phase_num: 1,
+                    phase_den: 2,
+                }),
+            ),
+        }
+    }
+
+    /// The tilt, in world space.
+    pub fn matrix(self) -> glam::Mat3 {
+        let (slope, blend) = self.pose();
+        glam::Mat3::from_mat4(blend.map_or_else(
+            || crate::util::voxel_pose::compute_slope_rotation(slope),
+            crate::util::voxel_pose::compute_slope_blend_rotation,
+        ))
+    }
+}
+
+// Several slopes may be requested before the reader returns the first
+// one. All of those requests share a single set of animated surfaces.
+type ShapeCache = Arc<OnceLock<Option<Arc<Vec<Shape>>>>>;
+
+/// A model asked for in a tilt: what its pictures are made from.
+struct TiltJob {
+    model: usize,
+    tilt: Tilt,
+    name: String,
+    source: HdSource,
+    levels: Arc<LevelCache>,
+    /// Animation banks in its level picture.
+    banks: usize,
+    /// Shared surface cache and the files to fill it. The second part
+    /// is a barrel resting at `pitch`.
+    shapes: ShapeCache,
+    files: Vec<(SharedBytes, Option<SharedBytes>)>,
+    pitch: i8,
+}
+
+/// A tilt ready to be drawn from: the frames' source, and the rectangle each
+/// one may draw in.
+struct Tilted {
+    model: usize,
+    tilt: Tilt,
+    frames: Arc<TiltedFrames>,
+    rects: Vec<Option<([u32; 2], [u32; 2])>>,
+}
+
+fn model_shapes(job: &TiltJob) -> Option<Arc<Vec<Shape>>> {
+    use crate::assets::{hva_file::HvaFile, vxl_file::VxlFile};
+    let files = job
+        .files
+        .iter()
+        .map(|(vxl, hva)| {
+            let hva = hva.as_ref().and_then(|hva| HvaFile::from_bytes(hva).ok());
+            Some((VxlFile::from_bytes(vxl).ok()?, hva))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let parts: Vec<_> = files
+        .iter()
+        .enumerate()
+        .map(|(index, (vxl, hva))| {
+            (vxl, hva.as_ref(), if index == 1 { job.pitch } else { 0 })
+        })
+        .collect();
+    Shape::animation(&parts, job.banks)
+}
+
+/// Work out the tilted bounds from the surface shared by every slope.
+fn prepare(job: TiltJob) -> Option<Tilted> {
+    let shapes = job.shapes.get_or_init(|| model_shapes(&job)).clone()?;
+    let frames = TiltedFrames {
+        model: job.model as u64,
+        source: job.source,
+        levels: job.levels,
+        shapes,
+        slope: job.tilt.matrix(),
+    };
+    let rects = (0..job.banks * HEADINGS)
+        .map(|frame| frames.rect(frame))
+        .collect();
+    log::debug!("HD art: {} in {:?}", job.name, job.tilt);
+    Some(Tilted {
+        model: job.model,
+        tilt: job.tilt,
+        frames: Arc::new(frames),
+        rects,
+    })
+}
+
+/// What the reader thread is asked, and what it answers.
+enum Ask {
+    Look(Parts, Vec<SharedBytes>),
+    Tilt(Box<TiltJob>),
+}
+
+enum Answer {
+    Looked(Looked),
+    Tilted(Tilted),
+}
+
 /// A thread that looks for pictures. Dropping it ends the thread once its
 /// current picture is read.
 struct Reader {
-    jobs: Sender<(Parts, Vec<SharedBytes>)>,
-    finished: Receiver<Looked>,
+    jobs: Sender<Ask>,
+    finished: Receiver<Answer>,
 }
 
 impl Reader {
     /// None where no thread runs (a browser build, or a failed spawn).
     fn spawn(dir: &Path) -> Option<Self> {
-        let (jobs, queue) = channel::<(Parts, Vec<SharedBytes>)>();
+        let (jobs, queue) = channel::<Ask>();
         let (sender, finished) = channel();
         let dir = dir.to_owned();
         std::thread::Builder::new()
             .name("HD voxel reader".to_owned())
             .spawn(move || {
-                while let Ok((parts, files)) = queue.recv() {
-                    if sender.send(look(&dir, parts, &files)).is_err() {
+                while let Ok(job) = queue.recv() {
+                    let answer = match job {
+                        Ask::Look(parts, files) => Answer::Looked(look(&dir, parts, &files)),
+                        Ask::Tilt(job) => match prepare(*job) {
+                            Some(tilted) => Answer::Tilted(tilted),
+                            None => continue,
+                        },
+                    };
+                    if sender.send(answer).is_err() {
                         return;
                     }
                 }
@@ -198,6 +338,24 @@ impl Reader {
     }
 }
 
+/// One model with pictures.
+struct Model {
+    parts: Parts,
+    name: String,
+    source: HdSource,
+    /// Its frames' keys, None for an empty frame.
+    keys: Vec<Option<ShpSpriteKey>>,
+    /// Its surface, once a tilt has worked it out.
+    shapes: ShapeCache,
+}
+
+/// The key of animation bank `anim_frame` at heading `step` among `keys`.
+fn key_at(keys: &[Option<ShpSpriteKey>], step: u8, anim_frame: u32) -> Option<&ShpSpriteKey> {
+    let anim_frames = keys.len() / HEADINGS;
+    let index = (anim_frame as usize % anim_frames.max(1)) * HEADINGS + frame_of_step(step);
+    keys.get(index)?.as_ref()
+}
+
 /// The pack's voxel pictures a match has drawn. Owned by the sprite atlas,
 /// whose pages they stream onto.
 pub struct HdVoxels {
@@ -205,8 +363,12 @@ pub struct HdVoxels {
     /// VXL images → their model in `models`; None while it is being looked
     /// for and when it has no picture.
     parts: HashMap<Parts, Option<usize>>,
-    /// Each model's frame keys, None for an empty frame.
-    models: Vec<Vec<Option<ShpSpriteKey>>>,
+    models: Vec<Model>,
+    /// Each tilt drawn: its frame keys, None while they are worked out.
+    tilts: HashMap<(usize, Tilt), Option<Vec<Option<ShpSpriteKey>>>>,
+    /// Tilts drawn and not yet asked for, with the barrel's rest pitch.
+    tilt_demand: Mutex<HashMap<(usize, Tilt), i8>>,
+    levels: Arc<LevelCache>,
     /// Images drawn and not yet looked for.
     demand: Mutex<HashSet<Parts>>,
     reader: Option<Mutex<Reader>>,
@@ -228,6 +390,9 @@ impl HdVoxels {
             dir,
             parts: HashMap::new(),
             models: Vec::new(),
+            tilts: HashMap::new(),
+            tilt_demand: Mutex::default(),
+            levels: Arc::default(),
             demand: Mutex::default(),
             reader: None,
             entries: HashMap::new(),
@@ -264,10 +429,37 @@ impl HdVoxels {
         anim_frame: u32,
         house: HouseColorIndex,
     ) -> Option<ShpSpriteEntry> {
-        let keys = self.models.get(model)?;
-        let anim_frames = keys.len() / HEADINGS;
-        let idx = (anim_frame as usize % anim_frames) * HEADINGS + frame_of_step(step);
-        let key = keys.get(idx)?.as_ref()?;
+        self.drawn(
+            key_at(&self.models.get(model)?.keys, step, anim_frame)?,
+            house,
+        )
+    }
+
+    /// [`Self::entry`] of `model` standing in `tilt`, whose barrel rests at
+    /// `pitch`: None until it is made.
+    pub fn tilted(
+        &self,
+        model: usize,
+        tilt: Tilt,
+        pitch: i8,
+        step: u8,
+        anim_frame: u32,
+        house: HouseColorIndex,
+    ) -> Option<ShpSpriteEntry> {
+        if !self.active {
+            return None;
+        }
+        let Some(keys) = self.tilts.get(&(model, tilt)) else {
+            self.tilt_demand
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert((model, tilt), pitch);
+            return None;
+        };
+        self.drawn(key_at(keys.as_ref()?, step, anim_frame)?, house)
+    }
+
+    fn drawn(&self, key: &ShpSpriteKey, house: HouseColorIndex) -> Option<ShpSpriteEntry> {
         Some(ShpSpriteEntry {
             custom_palette: false,
             source_palette: PICTURE_HOUSE | u32::from(house.0),
@@ -276,8 +468,8 @@ impl HdVoxels {
     }
 
     /// The frame's hook, before the world's instances are built: while `on`,
-    /// look for the pictures of the images drawn since the last call (`vxl`
-    /// gives an image's VXL file), take the finished looks and stream their
+    /// look for the pictures of the images drawn since the last call (`files`
+    /// gives an image's VXL and HVA), take the finished looks and stream their
     /// frames onto HD pages (`pages` and `picture_pages` are the atlas's).
     /// Returns whether a picture was added.
     #[allow(clippy::too_many_arguments)]
@@ -289,14 +481,17 @@ impl HdVoxels {
         pages: &mut Vec<BatchTexture>,
         picture_pages: &mut HashSet<usize>,
         on: bool,
-        vxl: impl Fn(&str) -> Option<SharedBytes>,
+        files: impl Fn(&str) -> Option<(SharedBytes, Option<SharedBytes>)>,
     ) -> bool {
         self.active = on;
         let mut added = false;
         if on {
             let max_side = device.limits().max_texture_dimension_2d;
-            for looked in self.look_for_demand(vxl) {
-                added |= self.add(looked, max_side);
+            for answer in self.look_for_demand(files) {
+                match answer {
+                    Answer::Looked(looked) => added |= self.add(looked, max_side),
+                    Answer::Tilted(tilted) => self.add_tilted(tilted, max_side),
+                }
             }
         }
         // `on` already holds the camera's zoom (`hd_art::twins_on`).
@@ -314,21 +509,66 @@ impl HdVoxels {
 
     /// Hand the images drawn since the last call to the reader; the looks
     /// finished since then. A capture looks at once (`hd_art::read_at_once`).
-    fn look_for_demand(&mut self, vxl: impl Fn(&str) -> Option<SharedBytes>) -> Vec<Looked> {
+    fn look_for_demand(
+        &mut self,
+        files_of: impl Fn(&str) -> Option<(SharedBytes, Option<SharedBytes>)>,
+    ) -> Vec<Answer> {
         let demand =
             std::mem::take(&mut *self.demand.lock().unwrap_or_else(PoisonError::into_inner));
+        let tilts = std::mem::take(
+            &mut *self
+                .tilt_demand
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         let mut finished = Vec::new();
+        for ((model, tilt), pitch) in tilts {
+            if self.tilts.contains_key(&(model, tilt)) {
+                continue;
+            }
+            self.tilts.insert((model, tilt), None);
+            let Some(it) = self.models.get(model) else {
+                continue;
+            };
+            let images = it.parts.iter().filter(|image| !image.is_empty());
+            let Some(files) = images
+                .map(|image| files_of(image))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let job = TiltJob {
+                model,
+                tilt,
+                name: it.name.clone(),
+                source: it.source.clone(),
+                levels: self.levels.clone(),
+                banks: it.keys.len() / HEADINGS,
+                shapes: it.shapes.clone(),
+                files,
+                pitch,
+            };
+            if super::hd_art::read_at_once() {
+                finished.extend(prepare(job).map(Answer::Tilted));
+            } else if let Some(reader) = &mut self.reader {
+                let reader = reader.get_mut().unwrap_or_else(PoisonError::into_inner);
+                let _ = reader.jobs.send(Ask::Tilt(Box::new(job)));
+            }
+        }
         for parts in demand {
             if self.parts.contains_key(&parts) {
                 continue;
             }
             self.parts.insert(parts.clone(), None);
             let images = parts.iter().filter(|image| !image.is_empty());
-            let Some(files) = images.map(|image| vxl(image)).collect::<Option<Vec<_>>>() else {
+            let Some(files) = images
+                .map(|image| Some(files_of(image)?.0))
+                .collect::<Option<Vec<_>>>()
+            else {
                 continue;
             };
             if super::hd_art::read_at_once() {
-                finished.push(look(&self.dir, parts, &files));
+                finished.push(Answer::Looked(look(&self.dir, parts, &files)));
                 continue;
             }
             if self.reader.is_none() {
@@ -336,7 +576,7 @@ impl HdVoxels {
             }
             if let Some(reader) = &mut self.reader {
                 let reader = reader.get_mut().unwrap_or_else(PoisonError::into_inner);
-                let _ = reader.jobs.send((parts, files));
+                let _ = reader.jobs.send(Ask::Look(parts, files));
             }
         }
         if let Some(reader) = &mut self.reader {
@@ -357,46 +597,101 @@ impl HdVoxels {
             Some(canvas.map(|side| side as i32)),
         );
         self.stream
-            .add_whole_file(file.clone(), found.source, max_side);
+            .add_whole_file(file.clone(), found.source.clone(), max_side);
         let mut keys = Vec::with_capacity(found.frames.len());
         for (frame, drawn) in found.frames.into_iter().enumerate() {
             let Some((origin, size)) = drawn else {
                 keys.push(None);
                 continue;
             };
-            let id = PictureFrameId {
-                file: file.0.clone(),
-                size: file.1,
-                frame,
-                deferred: true,
-            };
-            let key = ShpSpriteKey {
-                palette_context: ShpPaletteContext::GlobalAnim,
-                type_id: looked.name.as_str().into(),
-                facing: 0,
-                frame: frame as u16,
-                house_color: HouseColorIndex(0),
-            };
-            let entry = ShpSpriteEntry {
-                custom_palette: false,
-                uv_origin: [0.0; 2],
-                uv_size: [0.0; 2],
-                pixel_size: size.map(|side| side as f32),
-                offset_x: origin[0] as f32 - (canvas[0] / 2) as f32,
-                offset_y: origin[1] as f32 - (canvas[1] / 2) as f32,
-                canvas_rect: [0.0; 4],
-                extended: false,
-                page: 0,
-                source_palette: PICTURE_HOUSE,
-            };
-            self.stream.add_frame(&id, origin, size);
-            self.stream.add_key(&key, &id, &entry);
-            self.entries.insert(key.clone(), entry);
+            let key = self.add_frame(&file, &looked.name, frame, canvas, origin, size);
             keys.push(Some(key));
         }
-        self.parts.insert(looked.parts, Some(self.models.len()));
-        self.models.push(keys);
+        self.parts
+            .insert(looked.parts.clone(), Some(self.models.len()));
+        self.models.push(Model {
+            parts: looked.parts,
+            name: looked.name,
+            source: found.source,
+            keys,
+            shapes: Arc::default(),
+        });
         true
+    }
+
+    /// Take a tilt worked out: its pictures are made as they are drawn.
+    fn add_tilted(&mut self, tilted: Tilted, max_side: u32) {
+        use super::picture_stream::MadeFrames as _;
+        let Tilted {
+            model,
+            tilt,
+            frames,
+            rects,
+        } = tilted;
+        let canvas = frames.canvas();
+        if canvas.contains(&0) {
+            return;
+        }
+        let Some(it) = self.models.get(model) else {
+            return;
+        };
+        let name = format!("{} {tilt:?}", it.name);
+        let file: PictureFile = (
+            format!("voxels/{name}"),
+            Some(canvas.map(|side| side as i32)),
+        );
+        self.stream.add_made_file(file.clone(), frames, max_side);
+        let keys = rects
+            .into_iter()
+            .enumerate()
+            .map(|(frame, rect)| {
+                let (origin, size) = rect?;
+                Some(self.add_frame(&file, &name, frame, canvas, origin, size))
+            })
+            .collect();
+        self.tilts.insert((model, tilt), Some(keys));
+    }
+
+    /// Take frame `frame` of `file`, drawn in `origin`, `size` of `canvas`
+    /// with its draw point in the middle, as streamable; its key.
+    fn add_frame(
+        &mut self,
+        file: &PictureFile,
+        name: &str,
+        frame: usize,
+        canvas: [u32; 2],
+        origin: [u32; 2],
+        size: [u32; 2],
+    ) -> ShpSpriteKey {
+        let id = PictureFrameId {
+            file: file.0.clone(),
+            size: file.1,
+            frame,
+            deferred: true,
+        };
+        let key = ShpSpriteKey {
+            palette_context: ShpPaletteContext::GlobalAnim,
+            type_id: name.into(),
+            facing: 0,
+            frame: frame as u16,
+            house_color: HouseColorIndex(0),
+        };
+        let entry = ShpSpriteEntry {
+            custom_palette: false,
+            uv_origin: [0.0; 2],
+            uv_size: [0.0; 2],
+            pixel_size: size.map(|side| side as f32),
+            offset_x: origin[0] as f32 - (canvas[0] / 2) as f32,
+            offset_y: origin[1] as f32 - (canvas[1] / 2) as f32,
+            canvas_rect: [0.0; 4],
+            extended: false,
+            page: 0,
+            source_palette: PICTURE_HOUSE,
+        };
+        self.stream.add_frame(&id, origin, size);
+        self.stream.add_key(&key, &id, &entry);
+        self.entries.insert(key.clone(), entry);
+        key
     }
 }
 
@@ -456,10 +751,10 @@ mod tests {
         assert_eq!(voxels.model(parts("TANK")), Some(0));
         // Step 28 points up the screen, step 0 (north) to the upper right.
         for (step, frame) in [(28, 0), (0, 4), (27, 31)] {
-            let key = voxels.models[0][frame_of_step(step)].as_ref().unwrap();
+            let key = voxels.models[0].keys[frame_of_step(step)].as_ref().unwrap();
             assert_eq!(key.frame, frame);
         }
-        let key = voxels.models[0][frame_of_step(0)].as_ref().unwrap();
+        let key = voxels.models[0].keys[frame_of_step(0)].as_ref().unwrap();
         let entry = voxels.entries[key];
         assert_eq!([entry.offset_x, entry.offset_y], [0.0, -4.0]);
         assert_eq!(entry.pixel_size, [1.0, 1.0]);
@@ -474,13 +769,16 @@ mod tests {
         assert!(look("BAD40", &[b"bad40"]).found.is_none());
         assert!(voxels.add(look("ROTOR", &[b"rotor"]), 2048));
         assert_eq!(voxels.model(parts("ROTOR")), Some(1));
-        assert_eq!(voxels.models[1].len(), HEADINGS * 2);
+        assert_eq!(voxels.models[1].keys.len(), HEADINGS * 2);
         assert_eq!(
-            voxels.models[1][frame_of_step(0)].as_ref().unwrap().frame,
+            voxels.models[1].keys[frame_of_step(0)]
+                .as_ref()
+                .unwrap()
+                .frame,
             4
         );
         assert_eq!(
-            voxels.models[1][HEADINGS + frame_of_step(0)]
+            voxels.models[1].keys[HEADINGS + frame_of_step(0)]
                 .as_ref()
                 .unwrap()
                 .frame,

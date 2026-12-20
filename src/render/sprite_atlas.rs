@@ -490,7 +490,7 @@ pub fn projectile_key(
 pub fn tiled_anim_key(type_id: &str, frame: u16) -> ShpSpriteKey {
     ShpSpriteKey {
         palette_context: ShpPaletteContext::AnimPalette,
-        type_id: type_id.into(),
+        type_id: type_id.to_ascii_uppercase_smolstr(),
         facing: 0,
         frame,
         house_color: HouseColorIndex(0),
@@ -822,10 +822,9 @@ impl ShpPalettes {
     derive(Clone)
 )]
 struct EffectRegistry {
-    /// Each registered name as the rules spell it and its resident frame count,
-    /// including shadow companions, by upper-case name. Remaps expand through it.
-    frames: HashMap<String, (String, u16)>,
-    /// Registered names as the rules spell them; they take the effect palette.
+    /// Physical frames per canonical animation name, including shadow companions.
+    frames: HashMap<String, u16>,
+    /// Registered animation names that take the effect palette.
     type_ids: HashSet<String>,
     /// Browser build: the picture AnimTypes map load left to growth and no
     /// growth has looked for yet, by upper-case name, as the rules spell
@@ -960,8 +959,11 @@ pub struct SpriteAtlas {
 }
 
 fn push_effect_name(effect_names: &mut Vec<String>, name: &str) {
-    if !effect_names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-        effect_names.push(name.to_string());
+    // A rules reference can precede the ART registration with a different
+    // spelling. Keep one key across palette selection, remaps and drawing.
+    let name = name.to_ascii_uppercase();
+    if !effect_names.contains(&name) {
+        effect_names.push(name);
     }
 }
 
@@ -1368,7 +1370,7 @@ impl SpriteAtlas {
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         on: bool,
-        vxl: impl Fn(&str) -> Option<SharedBytes>,
+        files: impl Fn(&str) -> Option<(SharedBytes, Option<SharedBytes>)>,
         ramps: impl FnOnce() -> Option<Vec<u8>>,
     ) {
         if on && self.hd_voxels.is_none() {
@@ -1384,7 +1386,7 @@ impl SpriteAtlas {
             &mut self.pages,
             &mut self.picture_pages,
             on,
-            vxl,
+            files,
         );
         if added && let Some(ramps) = ramps() {
             batch.write_picture_ramps(queue, &ramps);
@@ -2449,7 +2451,9 @@ fn insert_anim_remap_frame_keys(
     anim_remaps: &HashSet<AnimRemapKey>,
 ) {
     for (anim_type, context, color) in anim_remaps {
-        let Some((type_id, frame_count)) = effects.frames.get(&anim_type.to_ascii_uppercase())
+        let Some((type_id, frame_count)) = effects
+            .frames
+            .get_key_value(&anim_type.to_ascii_uppercase())
         else {
             continue;
         };

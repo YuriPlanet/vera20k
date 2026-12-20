@@ -1515,7 +1515,7 @@ pub(super) fn try_prepare_shot(
     if !matches!(
         firer.category(),
         EntityCategory::Unit | EntityCategory::Infantry
-    ) || selected.air_garrison.is_some()
+    ) || selected.air_garrison().is_some()
         || !target_status.is_object_alive()
         || target_status.in_limbo()
     {
@@ -1602,7 +1602,7 @@ pub(super) fn try_prepare_shot(
             .as_ref()
             .is_some_and(|record| record.flh.lateral != 0);
     let same_rof_weapon = weapon_record.as_ref().is_some_and(|record| {
-        record.air_garrison.is_none()
+        record.air_garrison().is_none()
             && record
                 .weapon(rules)
                 .is_some_and(|w| std::ptr::eq(w, weapon))
@@ -2559,7 +2559,7 @@ pub(super) fn emit_admitted_fire(
         target_type_ref,
         is_garrison,
     } = shot;
-    if let Some(crew) = selected.air_garrison {
+    if let Some(crew) = selected.air_garrison() {
         snap.garrison = Some(crew);
     }
     let snap = &snap;
@@ -3071,7 +3071,7 @@ pub(super) fn emit_admitted_fire(
         building
             .passenger_role_mut()
             .occupants_mut()
-            .advance_fire_index(selected.air_garrison.map(|crew| crew.fire_index));
+            .advance_fire_index(selected.air_garrison().map(|crew| crew.fire_index));
     }
     // Techno6FF0B7..6FF15B: only a successfully launched shot arms recoil.
     shot_phases::arm_recoil(

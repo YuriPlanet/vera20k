@@ -2328,18 +2328,11 @@ fn piece_scissor(
     } else {
         [0.0, 0.0]
     };
-    let left = ((instance.position[0] - camera.camera_pos[0]) * camera.zoom + shift[0] - pad)
-        .floor() as i32;
-    let top = ((instance.position[1] - camera.camera_pos[1]) * camera.zoom + shift[1] - pad)
-        .floor() as i32;
-    let right = ((instance.position[0] + instance.size[0] - camera.camera_pos[0]) * camera.zoom
-        + shift[0]
-        + pad)
-        .ceil() as i32;
-    let bottom = ((instance.position[1] + instance.size[1] - camera.camera_pos[1]) * camera.zoom
-        + shift[1]
-        + pad)
-        .ceil() as i32;
+    let [x0, y0, x1, y1] = instance.world_bounds();
+    let left = ((x0 - camera.camera_pos[0]) * camera.zoom + shift[0] - pad).floor() as i32;
+    let top = ((y0 - camera.camera_pos[1]) * camera.zoom + shift[1] - pad).floor() as i32;
+    let right = ((x1 - camera.camera_pos[0]) * camera.zoom + shift[0] + pad).ceil() as i32;
+    let bottom = ((y1 - camera.camera_pos[1]) * camera.zoom + shift[1] + pad).ceil() as i32;
     let x = left.max(tactical[0] as i32).max(0);
     let y = top.max(tactical[1] as i32).max(0);
     let r = right
@@ -2647,5 +2640,19 @@ mod webgl_shader_tests {
         cam.zoom = 1.0;
         let at_one = super::piece_scissor(&instance, cam, tactical).unwrap();
         assert_eq!(at_one, [10, 20, 10, 12]);
+
+        // The tilted corners extend to the right and above the plain rect.
+        let tilted = crate::render::batch::SpriteInstance {
+            size: [40.0, 30.0],
+            affine: [0.0, 0.5, -0.25, 0.0],
+            ..instance
+        };
+        assert_eq!(tilted.world_bounds(), [110.0, 210.0, 165.0, 250.0]);
+        assert_eq!(super::piece_scissor(&tilted, cam, tactical), Some([10, 10, 55, 40]));
+        let edge = [55, 0, 20, 50];
+        assert_eq!(super::piece_scissor(&tilted, cam, edge), Some([55, 10, 10, 40]));
+        cam.zoom = 2.0;
+        cam.subpixel_offset = [0.0; 2];
+        assert_eq!(super::piece_scissor(&tilted, cam, tactical), Some([19, 19, 112, 82]));
     }
 }

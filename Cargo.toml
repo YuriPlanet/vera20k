@@ -211,11 +211,9 @@ default = ["dev-overlays"]
 # build, as does the ported part of Phobos (`rules::phobos_switch`). `phobos`
 # is not a feature: code still behind `cfg(feature = "phobos")` is unported and
 # no build compiles it (docs/en/phobos.md).
-# The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font
-# lacks. Android only (docs/en/android.md#hd-map-previews): every other build has
-# them whatever its features; on Android the app library turns this on and the
-# map-picture helper, whose only text is GAME.FNT's, leaves it off. It does not
-# enter the network build (`network_build::add_features`).
+# The Android game library carries offline fonts and translations compressed.
+# The legacy preview-only library omits the fonts. The choice is cosmetic
+# and stays outside the network build check.
 ui-fonts = ["vera20k-render/ui-fonts", "vera20k-app-leaf/ui-fonts"]
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
@@ -491,6 +489,8 @@ naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
 
 # Dependencies both crates use, declared once so they cannot drift apart.
 [workspace.dependencies]
+# Offline compression of the Android UI resources.
+zstd = { version = "0.13.3", default-features = false }
 # Host build scripts hash the source tree, fonts and terrain data.
 memchr = "2"
 sha2 = { version = "0.11", default-features = false }
