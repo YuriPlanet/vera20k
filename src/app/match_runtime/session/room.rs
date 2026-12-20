@@ -632,16 +632,10 @@ impl MatchSession {
     /// online lobby. Count only the places a newcomer can take, including
     /// a replaceable AI ([`Self::free_network_seat_for_newcomer`]).
     pub fn network_people_capacity(&self) -> Option<i32> {
-        let Some(NetworkPhase::Setup {
-            launch,
-            people_limit,
-            several_observers: true,
-            ..
-        }) = self.network.as_ref().map(|network| &network.phase)
-        else {
-            return None;
-        };
-        let limit = i32::from(*people_limit);
+        let limit = i32::from(self.network_people_limit()?);
+        // A cancelled co-op countdown can leave enemy armies in the
+        // launch. Only the computers in the lobby offer a seat.
+        let launch = self.network_lobby_setup()?;
         if let Some(campaign) = self.campaign_room() {
             // Campaign joins take open player rows only. The previous
             // map's observer preference must not advertise spectator seats.
@@ -685,7 +679,7 @@ impl MatchSession {
         if !self.host || self.campaign_room().is_some() || watches {
             return None;
         }
-        let launch = self.network_setup()?;
+        let launch = self.network_lobby_setup()?;
         if launch.humans.len() >= usize::from(self.network_people_limit()?)
             // A kicked guest still owns an admission until departure.
             // Filling its former row can leave more entries than slots.
