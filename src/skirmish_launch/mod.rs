@@ -2524,6 +2524,79 @@ mod tests {
         )
     }
 
+    /// Model bindings (RFC 0003 section 3) are checked when set, kept in
+    /// seat and name order, written to the launch only when there are any,
+    /// and go with their seat's bot.
+    #[test]
+    fn model_bindings_are_checked_ordered_and_follow_their_bot_seat() {
+        let mut session = random_test_session();
+        let plain = serde_json::to_value(&session).unwrap();
+        assert!(plain.get("model_bindings").is_none());
+        let digest = |c: char| c.to_string().repeat(64);
+        let seat = |raw_slot_index: u8, file: &str| BotSeat {
+            raw_slot_index,
+            file: file.to_owned(),
+            sha256: digest('a'),
+        };
+        session
+            .set_bot_seats(vec![seat(1, "one.wasm"), seat(2, "two.wasm")])
+            .unwrap();
+        let binding = |raw_slot_index: u8, name: &str, file: &str| ModelBinding {
+            raw_slot_index,
+            name: name.to_owned(),
+            file: file.to_owned(),
+            sha256: digest('b'),
+        };
+        let long = "m".repeat(65);
+        let upper = ModelBinding {
+            sha256: "B".repeat(64),
+            ..binding(1, "policy", "p.scim")
+        };
+        for (refused, why) in [
+            (binding(0, "policy", "p.scim"), "which has no bot"),
+            (binding(1, "", "p.scim"), "is not a model name"),
+            (binding(1, &long, "p.scim"), "is not a model name"),
+            (binding(1, "pol\u{ed}cy", "p.scim"), "is not a model name"),
+            (binding(1, "policy", "p.wasm"), "is not a model file name"),
+            (binding(1, "policy", "dir/p.scim"), "is not a model file name"),
+            (upper, "64 lowercase hex digits"),
+        ] {
+            let error = session.set_model_bindings(vec![refused]).unwrap_err();
+            assert!(error.contains(why), "{error}");
+        }
+        let error = session
+            .set_model_bindings(vec![
+                binding(1, "Policy", "p.scim"),
+                binding(1, "policy", "q.scim"),
+            ])
+            .unwrap_err();
+        assert!(error.contains("binds model policy twice"), "{error}");
+        assert!(session.model_bindings().is_empty());
+
+        session
+            .set_model_bindings(vec![
+                binding(2, "value", "v.scim"),
+                binding(1, "value", "v.scim"),
+                binding(1, "Policy", "p.SCIM"),
+            ])
+            .unwrap();
+        let ordered = [
+            binding(1, "Policy", "p.SCIM"),
+            binding(1, "value", "v.scim"),
+            binding(2, "value", "v.scim"),
+        ];
+        assert_eq!(session.model_bindings(), ordered);
+        let json = serde_json::to_value(&session).unwrap();
+        assert_eq!(json["model_bindings"].as_array().map(Vec::len), Some(3));
+        assert_eq!(
+            serde_json::from_value::<SkirmishLaunchSession>(json).unwrap(),
+            session
+        );
+
+        session.set_bot_seats(vec![seat(1, "one.wasm")]).unwrap();
+        assert_eq!(session.model_bindings(), &ordered[..2]);
+    }
+
     #[test]
     fn vera_seat_has_its_own_launch_identity_and_a_native_hard_handicap() {
         let mut session = random_test_session();
