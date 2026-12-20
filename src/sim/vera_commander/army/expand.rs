@@ -40,8 +40,8 @@ const ORE_EXPAND_MIN_MONEY: i32 = 3_500;
 const ORE_EXPAND_MIN_ARMY: i64 = 8_000;
 /// Home ore cell count below which a remote ore expansion is considered.
 const HOME_ORE_LOW_CELLS: u32 = 60;
-/// `ExpandEarly=`: the frame from which it expands early, the army it keeps
-/// at home meanwhile, how long a raid on its base holds it back, and the
+/// `ExpandEarly=`: the first eligible frame, the minimum army value,
+/// how long a raid on its base holds it back, and the
 /// most construction yards it takes.
 pub(crate) const EARLY_EXPAND_FRAME: u32 = 7_200;
 pub(crate) const EARLY_EXPAND_ARMY: i64 = 3_000;
@@ -695,7 +695,7 @@ pub(crate) fn early_expansion(
 }
 
 /// `ExpandEarly=` (while [`early_expansion`] holds): whether it wants an MCV
-/// for a safe remote ore field now, whatever its money, army and home ore,
+/// for a safe remote ore field regardless of credits and home ore,
 /// up to `EARLY_EXPAND_YARDS` construction yards. The field follows the
 /// `ExpandBases=` rules ([`expansion_ore_site`]).
 #[allow(
@@ -726,8 +726,18 @@ pub(crate) fn wants_early_expansion_mcv(
     };
     let reach = reach_at(sim, MovementZone::Normal, view.base_center);
     let enemy_home = enemy_home_hint(sim, rules, view, memory);
-    expansion_ore_site(sim, view, memory, rules, state, reach, None, building_ty, enemy_home)
-        .is_some()
+    expansion_ore_site(
+        sim,
+        view,
+        memory,
+        rules,
+        state,
+        reach,
+        None,
+        building_ty,
+        enemy_home,
+    )
+    .is_some()
 }
 
 /// Whether the commander wants to train an extra MCV from its War Factory

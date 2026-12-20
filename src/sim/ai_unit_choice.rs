@@ -615,7 +615,7 @@ fn smart_macro_defers_harvester(
         return false;
     };
     // `ExpandEarly=`: its harvesters do not wait for fighting vehicles.
-    let waits_for_vehicles = !brain.expand_early;
+    let waits_for_vehicles = !brain.early_expansion_enabled();
     let gatherers = house.tracking().resource_gatherers();
     if gatherers <= 0 {
         return false;

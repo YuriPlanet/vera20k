@@ -1790,6 +1790,11 @@ pub(crate) fn think_keeping(
         .iter()
         .min_by_key(|enemy| distance_sq(enemy.cell, view.base_center))
         .map(|enemy| enemy.cell);
+    // A smaller follow-up raid still interrupts expansion. Keep the peak
+    // raid and its original time for the guard and allied reinforcements.
+    if tuning.early_expansion_enabled() && threat.value > 0 {
+        state.strategy.last_alarm = frame;
+    }
     // The biggest raid lately, for the guard an attack leaves home.
     if threat.value > 0
         && (frame.saturating_sub(state.raid_frame) > GUARD_FRAMES || threat.value >= state.raid)

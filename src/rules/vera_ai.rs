@@ -524,15 +524,8 @@ pub struct BrainTuning {
     /// never hidden fog-of-war intel (`vera_commander::team`). Off in the stable
     /// profile; on for the selectable VERA AI (`vera_ai_adaptive.ini`).
     pub team_command: bool,
-    /// With `expand_bases`: once it has its first refineries and a war
-    /// factory, from frame 7200, it takes a safe remote ore field with a
-    /// second and a third construction yard while its army is worth 3000,
-    /// no raid on its base came lately and it is not defending, whatever
-    /// money, army or home ore it has; meanwhile its factories start no
-    /// fighting units until the MCV is under way, and its harvesters no
-    /// longer wait for fighting vehicles (`vera_commander::army::expand`).
-    /// Off in the stable profile; on for the selectable VERA AI
-    /// (`vera_ai_adaptive.ini`).
+    /// Allow earlier expansion to remote ore fields, up to three yards.
+    /// Only the adaptive profile enables this by default.
     pub expand_early: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
@@ -657,6 +650,11 @@ impl Default for BrainTuning {
 }
 
 impl BrainTuning {
+    /// Early production changes require base expansion to be enabled.
+    pub fn early_expansion_enabled(&self) -> bool {
+        self.expand_bases && self.expand_early
+    }
+
     fn read(section: &IniSection) -> Self {
         let default = Self::default();
         let int = |key: &str, value: i32| section.read_int(key, value);
@@ -1601,8 +1599,17 @@ mod tests {
     #[test]
     fn expand_early_is_on_for_vera_ai_only() {
         assert!(!BrainTuning::default().expand_early);
+        assert!(
+            !VeraAiRules::from_text("[VeraAIBrain]\nExpandBases=no\nExpandEarly=yes\n")
+                .brain_tuning()
+                .early_expansion_enabled()
+        );
         assert!(!VeraAiRules::built_in().brain_tuning().expand_early);
-        assert!(VeraAiRules::adaptive_settings(None).brain_tuning().expand_early);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .expand_early
+        );
         assert!(
             !VeraAiRules::from_text("[VeraAIBrain]\nExpandEarly=no\n")
                 .brain_tuning()

@@ -6068,7 +6068,7 @@ fn early_expansion_arena() -> (RuleSet, Simulation, InternedId, i32, i32) {
          [BuildingTypes]\n0=NACNST\n1=NAREFN\n2=NAWEAP\n\
          [VehicleTypes]\n0=SMCV\n1=HTNK\n\
          [Warheads]\n0=AP\n\
-         [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
+         [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nProduceCashAmount=10\nProduceCashDelay=200\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
          [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
          [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
          [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nPrerequisite=NAWEAP\nDeploysInto=NACNST\nTechLevel=1\n\
@@ -6130,6 +6130,8 @@ fn early_expansion_think(
     let profiles = model::Profiles::new(sim.interner(), rules);
     let mut state = CommanderState::default();
     state.army.land_reach = Some(true);
+    // The yard has been paying income. Later frames exercise a stalled economy.
+    state.army.strategy.last_receipt = 7_990;
     if let Some(frame) = raid_frame {
         state.army.raid = 3_000;
         state.army.raid_frame = frame;
@@ -6195,4 +6197,89 @@ fn expand_early_saves_for_an_mcv_to_a_remote_field() {
     let state = early_expansion_think(&rules, &sim, owner, &on, None);
     assert!(!state.plan.unit.contains(&mcv), "{:?}", state.plan.unit);
     assert!(state.plan.unit.contains(&rhino), "{:?}", state.plan.unit);
+}
+
+#[test]
+fn early_expansion_keeps_affordable_units_when_income_stops() {
+    let (rules, mut sim, owner, mcv, rhino) = early_expansion_arena();
+    sim.session_mut_for_test().set_binary_frame_for_test(10_000);
+    let tuning = BrainTuning {
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    let state = early_expansion_think(&rules, &sim, owner, &tuning, None);
+    assert_eq!(state.plan.unit.first(), Some(&mcv));
+    assert!(state.plan.unit.contains(&rhino));
+}
+
+#[test]
+fn early_expansion_waits_after_a_smaller_follow_up_raid() {
+    let (rules, mut sim, owner, mcv, rhino) = early_expansion_arena();
+    let tuning = BrainTuning {
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    let raider = sim
+        .spawn_object("HTNK", "Americans", 13, 22, 0, &rules)
+        .unwrap();
+    let mut state = early_expansion_think(&rules, &sim, owner, &tuning, Some(6_000));
+    assert_eq!(
+        state.army.raid_frame, 6_000,
+        "keep the larger raid for the guard"
+    );
+    assert!(!state.plan.unit.contains(&mcv));
+    assert!(state.plan.unit.contains(&rhino));
+    sim.despawn_entity_for_test(raider);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    for (frame, expands) in [(9_199, false), (9_200, true)] {
+        sim.session_mut_for_test().set_binary_frame_for_test(frame);
+        think(
+            &sim,
+            &rules,
+            &profiles,
+            &tuning,
+            owner,
+            &mut state,
+            Dice::new(1),
+            true,
+        );
+        assert_eq!(state.plan.unit.contains(&mcv), expands, "frame {frame}");
+    }
+}
+
+#[test]
+fn early_expansion_counts_an_mcv_waiting_behind_a_tank() {
+    use crate::sim::production::ProductionCategory;
+    let (rules, mut sim, owner, mcv, _) = early_expansion_arena();
+    let tuning = BrainTuning {
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    let tank = sim.interner().get("HTNK").unwrap();
+    let smcv = sim.interner().get("SMCV").unwrap();
+    let factories = sim.production_mut_for_test().factories_mut();
+    factories.test_enqueue_kernel(owner, ProductionCategory::Vehicle, tank, 1, 900);
+    factories.test_enqueue_kernel(owner, ProductionCategory::Vehicle, smcv, 2, 3000);
+    assert!(
+        factories
+            .holders_insertion_ordered()
+            .any(|(_, f)| f.queue().iter().any(|e| e.type_id == smcv))
+    );
+    let state = early_expansion_think(&rules, &sim, owner, &tuning, None);
+    assert!(!state.plan.unit.contains(&mcv));
+}
+
+#[test]
+fn early_expansion_stops_at_three_yards() {
+    let (rules, mut sim, owner, mcv, _) = early_expansion_arena();
+    let tuning = BrainTuning {
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    for (x, expands) in [(5, true), (18, false)] {
+        sim.spawn_object("NACNST", "Russians", x, 30, 0, &rules)
+            .unwrap();
+        let state = early_expansion_think(&rules, &sim, owner, &tuning, None);
+        assert_eq!(state.plan.unit.contains(&mcv), expands);
+    }
 }

@@ -1113,7 +1113,14 @@ pub(crate) fn plan_with_roster(
                 .unwrap_or(0);
         }
         if kind == UnitChoiceKind::Unit {
-            saving_for_mcv = situation.save_for_mcv && mcv.is_some();
+            // Keep payable combat choices if saving cannot make progress.
+            saving_for_mcv = situation.save_for_mcv
+                && mcv.is_some_and(|index| {
+                    !situation.income_inactive
+                        || rules.type_array_at(category, index).is_some_and(|object| {
+                            cost_of(sim.interner(), sim.houses(), owner, object, rules) <= money
+                        })
+                });
         }
         if saving_for_mcv {
             scored.clear();
