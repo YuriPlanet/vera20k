@@ -360,6 +360,12 @@ impl<R: Runtime> SimModuleOn<R> {
         Ok(())
     }
 
+    /// The packages [`SimModuleOn::bind_models`] bound, in section order;
+    /// empty when it never ran.
+    pub fn bound_models(&self) -> &[Option<Arc<Package>>] {
+        &self.infer.models
+    }
+
     /// The next ticket and the requests waiting, which saves carry.
     pub fn inference(&self) -> &InferState {
         &self.infer.state

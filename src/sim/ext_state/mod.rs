@@ -12,7 +12,7 @@
 use std::any::Any;
 use std::hash::{Hash, Hasher};
 
-use vera20k_wasm_ext_abi::{ModuleState, PAGE_BYTES};
+use vera20k_wasm_ext_abi::{InferState, ModuleState, PAGE_BYTES};
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -201,6 +201,24 @@ pub struct SavedSlot {
     /// any, each page's is 0 until its turn, as for a new page.
     #[serde(default)]
     pub digests: PageDigests,
+    /// The SHA-256 of the package bound to each model the module declares
+    /// (RFC 0003 section 3), in section order, `None` for an unbound
+    /// optional model; the bytes are in the save's package table
+    /// ([`SavedModelPackage`]). Empty when no package was bound.
+    #[serde(default)]
+    pub models: Vec<Option<[u8; 32]>>,
+    /// The next inference ticket and the requests waiting (RFC 0003
+    /// section 5); `None` while they are the initial ones.
+    #[serde(default)]
+    pub inference: Option<InferState>,
+}
+
+/// A model package a save holds once however many modules it is bound to:
+/// its SHA-256 and its bytes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SavedModelPackage {
+    pub sha256: [u8; 32],
+    pub bytes: Vec<u8>,
 }
 
 const fn default_frame_budget() -> u64 {
@@ -402,6 +420,9 @@ pub trait ExtRuntimeBackend: Send + Sync {
     /// helped their house are left out.
     fn bot_help(&self) -> Vec<(ModuleSource, BotHelp)>;
     fn snapshot_slots(&self) -> Vec<SavedSlot>;
+    /// The packages bound to the modules, each once, in the order of first
+    /// use.
+    fn snapshot_model_packages(&self) -> Vec<SavedModelPackage>;
     fn slot_checksum_digests(&self) -> Vec<u32>;
     fn hash_slots(&self, hasher: &mut dyn Hasher);
     fn as_any(&self) -> &dyn Any;
@@ -550,6 +571,9 @@ pub struct ExtModules {
     /// (`vera20k-sim-ext`). Deserializing never compiles a module, so
     /// describing the save layout stays data-only.
     pending: Vec<SavedSlot>,
+    /// The model packages those modules are bound to, parsed by
+    /// `restore_ext_modules` too.
+    pending_models: Vec<SavedModelPackage>,
     /// The latest [`LOG_KEPT`] log lines from modules (and why a module
     /// stopped), oldest first; `take_log` drains them.
     log: Vec<String>,
@@ -616,6 +640,8 @@ struct SavedExtModules {
     messages: messages::ClientMessages,
     #[serde(default)]
     automation_allowed: bool,
+    #[serde(default)]
+    model_packages: Vec<SavedModelPackage>,
 }
 
 impl serde::Serialize for ExtModules {
@@ -624,6 +650,10 @@ impl serde::Serialize for ExtModules {
             .runtime
             .get()
             .map_or_else(Vec::new, ExtRuntimeBackend::snapshot_slots);
+        let model_packages = self
+            .runtime
+            .get()
+            .map_or_else(Vec::new, ExtRuntimeBackend::snapshot_model_packages);
         SavedExtModules {
             slots,
             modifiers: self.modifiers.clone(),
@@ -636,6 +666,7 @@ impl serde::Serialize for ExtModules {
             motions: self.motions.clone(),
             messages: self.messages.clone(),
             automation_allowed: self.automation_allowed,
+            model_packages,
         }
         .serialize(serializer)
     }
@@ -646,6 +677,7 @@ impl<'de> serde::Deserialize<'de> for ExtModules {
         let saved = SavedExtModules::deserialize(deserializer)?;
         Ok(Self {
             pending: saved.slots,
+            pending_models: saved.model_packages,
             modifiers: saved.modifiers,
             rules_ini: saved.rules_ini,
             held: saved.held,
@@ -869,6 +901,11 @@ impl ExtModules {
     /// The modules a save carried, for `restore_ext_modules` to instantiate.
     pub fn take_pending_slots(&mut self) -> Vec<SavedSlot> {
         std::mem::take(&mut self.pending)
+    }
+
+    /// The model packages a save carried, for `restore_ext_modules`.
+    pub fn take_pending_model_packages(&mut self) -> Vec<SavedModelPackage> {
+        std::mem::take(&mut self.pending_models)
     }
 
     /// The next command starts a new `Commanded` serial: one module order's

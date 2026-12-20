@@ -1110,6 +1110,17 @@ const HISTORY: &[Writer] = &[
         after: &[0xECAC_4C4A],
         adds: &[Fields("GameEntity", &["kratos_aircraft_attitude"])],
     },
+    // The model packages bound to each module, the save's table of their
+    // bytes and each module's inference requests (RFC 0003 section 5).
+    // Older modules bound none and queued none.
+    Writer {
+        layout: 0xE83F_51A4,
+        after: &[0xE752_322A],
+        adds: &[
+            Fields("SavedSlot", &["models", "inference"]),
+            Fields("SavedExtModules", &["model_packages"]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

@@ -67,16 +67,18 @@
 
 use std::any::Any;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use vera20k_wasm_ext::decide::{EVENT_DEFEAT, EVENT_PRODUCTION_ALLOWED};
+use vera20k_wasm_ext::int_infer::Package;
 use vera20k_wasm_ext::{
-    ActionParams, Area, ClauseSubject, Export, Fault, FindPage, Invalid, MAX_NOTIFIES_PER_FRAME,
-    NAME_ACTION_KIND, NAME_ANIM, NAME_COUNTRY, NAME_MODULE_EVENT, NAME_NOTIFY,
-    NAME_PARTICLE_SYSTEM, NAME_PROJECTILE, NAME_PROPERTY, NAME_STRING, NAME_SUPER_WEAPON,
-    NAME_TEAM_TYPE, NAME_TECHNO_TYPE, NAME_VARIABLE, NAME_VOXEL_ANIM, NAME_WARHEAD, NAME_WEAPON,
-    Order, Query, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_MODIFIERS, SCOPE_OBJECTS, SCOPE_SUPER_WEAPONS,
-    SCOPE_TYPES, SimHost, SimModule, Status, TABLE_ACTION, TABLE_NAME_KIND, TABLE_PROPERTY,
-    TABLE_SCOPE, property_name,
+    ActionParams, Area, ClauseSubject, Export, Fault, FindPage, InferState, Invalid,
+    MAX_NOTIFIES_PER_FRAME, NAME_ACTION_KIND, NAME_ANIM, NAME_COUNTRY, NAME_MODULE_EVENT,
+    NAME_NOTIFY, NAME_PARTICLE_SYSTEM, NAME_PROJECTILE, NAME_PROPERTY, NAME_STRING,
+    NAME_SUPER_WEAPON, NAME_TEAM_TYPE, NAME_TECHNO_TYPE, NAME_VARIABLE, NAME_VOXEL_ANIM,
+    NAME_WARHEAD, NAME_WEAPON, Order, Query, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_MODIFIERS,
+    SCOPE_OBJECTS, SCOPE_SUPER_WEAPONS, SCOPE_TYPES, SimHost, SimModule, Status, TABLE_ACTION,
+    TABLE_NAME_KIND, TABLE_PROPERTY, TABLE_SCOPE, property_name,
 };
 
 // Re-export pure state types and submodules from `vera20k-sim::sim::ext_state`.
@@ -86,11 +88,11 @@ pub use crate::sim::ext_state::{
     FRAME_BUDGET, HOUSE_REF_BIT, LOG_KEPT, MAP_FRAME_BUDGET, MAX_ORDERS_PER_FRAME,
     MAX_UNITS_PER_FRAME, MIN_BUDGET, MODULE_HANDLE_BIT, Modifier, ModifierOp, ModifierStore,
     ModuleEvent, ModuleOffer, ModuleSource, ONCE_BUDGET, PageDigests, PendingOrder, REF_GLOBAL,
-    REF_KIND_SHIFT, REF_WAYPOINT, Ref, SEAT_BUDGET, SavedSlot, Stat, VarStore, VarValues, cell_ref,
-    client_cell, client_cell_ref, client_object, control, decode_ref, ext_module_door,
-    ext_module_image, ext_module_images, fnv1a, house_ref, ini_names, modifiers, module_claims,
-    motion, page_digest, paths, seat_bot_houses, seat_mod_ai_houses, super_ref, type_ref, unit_ai,
-    vars,
+    REF_KIND_SHIFT, REF_WAYPOINT, Ref, SEAT_BUDGET, SavedModelPackage, SavedSlot, Stat, VarStore,
+    VarValues, cell_ref, client_cell, client_cell_ref, client_object, control, decode_ref,
+    ext_module_door, ext_module_image, ext_module_images, fnv1a, house_ref, ini_names, modifiers,
+    module_claims, motion, page_digest, paths, seat_bot_houses, seat_mod_ai_houses, super_ref,
+    type_ref, unit_ai, vars,
 };
 
 pub mod actions;
@@ -209,6 +211,10 @@ pub(crate) struct Slot {
     /// The memory digests the state hash and the checksum read
     /// ([`PageDigests`]).
     pub(crate) digests: PageDigests,
+    /// The SHA-256 of each bound model package, in the module's section
+    /// order (`SavedSlot::models`): a cache of `module.bound_models()` made
+    /// when the slot is, which saves and the state hash read.
+    pub(crate) model_digests: Vec<Option<[u8; 32]>>,
 }
 
 impl Slot {
@@ -334,8 +340,31 @@ impl ExtRuntimeBackend for ExtRuntime {
                 memory_seats: slot.memory_seats,
                 orders: slot.orders.clone(),
                 digests: slot.digests.clone(),
+                models: slot.model_digests.clone(),
+                inference: Some(slot.module.inference())
+                    .filter(|state| **state != InferState::default())
+                    .cloned(),
             })
             .collect()
+    }
+
+    fn snapshot_model_packages(&self) -> Vec<SavedModelPackage> {
+        let mut packages: Vec<SavedModelPackage> = Vec::new();
+        for slot in &self.slots {
+            let bound = slot.module.bound_models().iter();
+            for (digest, package) in slot.model_digests.iter().zip(bound) {
+                let (Some(sha256), Some(package)) = (digest, package) else {
+                    continue;
+                };
+                if !packages.iter().any(|saved| saved.sha256 == *sha256) {
+                    packages.push(SavedModelPackage {
+                        sha256: *sha256,
+                        bytes: package.encode(),
+                    });
+                }
+            }
+        }
+        packages
     }
 
     fn slot_checksum_digests(&self) -> Vec<u32> {
@@ -343,7 +372,11 @@ impl ExtRuntimeBackend for ExtRuntime {
             .iter()
             .map(|slot| {
                 let globals = slot.module.globals().iter().flat_map(|g| g.to_le_bytes());
-                fnv1a(globals.chain(slot.digests.bytes()))
+                fnv1a(
+                    globals
+                        .chain(slot.digests.bytes())
+                        .chain(inference_bytes(slot)),
+                )
             })
             .collect()
     }
@@ -363,6 +396,16 @@ impl ExtRuntimeBackend for ExtRuntime {
             // shares (RFC 15.1, item 7).
             slot.digests.hash(&mut h);
             slot.orders.hash(&mut h);
+            // The bound packages and the inference requests, left out
+            // while there are none, so a game without models hashes as it
+            // did before them (RFC 0003 section 5).
+            if !slot.model_digests.is_empty() {
+                slot.model_digests.hash(&mut h);
+            }
+            let inference = slot.module.inference();
+            if *inference != InferState::default() {
+                inference.hash(&mut h);
+            }
         }
     }
 
@@ -2549,6 +2592,40 @@ fn bot_code_digest(source: ModuleSource, module: &SimModule) -> Option<[u8; 32]>
         .then(|| crate::util::sha256::sha256_bytes(module.bytes()))
 }
 
+/// [`Slot::model_digests`]: the SHA-256 of each bound package's bytes.
+fn model_digests(module: &SimModule) -> Vec<Option<[u8; 32]>> {
+    module
+        .bound_models()
+        .iter()
+        .map(|package| {
+            package
+                .as_ref()
+                .map(|package| crate::util::sha256::sha256_bytes(&package.encode()))
+        })
+        .collect()
+}
+
+/// What the multiplayer checksum adds for a slot's models and inference
+/// requests: nothing while there are none (RFC 0003 section 5).
+fn inference_bytes(slot: &Slot) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for digest in &slot.model_digests {
+        bytes.extend_from_slice(digest.as_ref().map_or(&[0; 32], |d| d));
+    }
+    let state = slot.module.inference();
+    if *state != InferState::default() {
+        bytes.extend_from_slice(&state.next_ticket.to_le_bytes());
+        for request in &state.pending {
+            bytes.extend_from_slice(&request.ticket.to_le_bytes());
+            bytes.extend_from_slice(&request.model.to_le_bytes());
+            bytes.extend_from_slice(&request.rows.to_le_bytes());
+            bytes.extend_from_slice(&request.frame.to_le_bytes());
+            bytes.extend_from_slice(&request.input);
+        }
+    }
+    bytes
+}
+
 /// Puts a loaded module in its run-order slot and takes its variable
 /// declarations; returns the slot index.
 fn insert_ext_slot(
@@ -2571,6 +2648,7 @@ fn insert_ext_slot(
             source,
             name,
             code_digest: bot_code_digest(source, &module),
+            model_digests: model_digests(&module),
             module,
             rng,
             started: false,
@@ -2602,14 +2680,32 @@ pub fn restore_ext_modules(
     triggers: &mut TriggerRuntime,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
 ) -> Result<(), String> {
+    let packages = ext_modules.take_pending_model_packages();
+    let mut parsed: Vec<([u8; 32], Arc<Package>)> = Vec::new();
     for saved in ext_modules.take_pending_slots() {
         let limits = saved.source.limits().with_seats(saved.memory_seats);
-        let module = SimModule::restore(&saved.bytes, limits, &saved.state)
+        let mut module = SimModule::restore(&saved.bytes, limits, &saved.state)
+            .map_err(|e| format!("{:?} module: {e}", saved.source))?;
+        if !saved.models.is_empty() {
+            let mut bound = Vec::with_capacity(saved.models.len());
+            for digest in &saved.models {
+                bound.push(match digest {
+                    Some(sha256) => Some(saved_package(&packages, &mut parsed, sha256)?),
+                    None => None,
+                });
+            }
+            module
+                .bind_models(bound)
+                .map_err(|e| format!("{:?} module: {e}", saved.source))?;
+        }
+        module
+            .restore_inference(saved.inference.unwrap_or_default())
             .map_err(|e| format!("{:?} module: {e}", saved.source))?;
         ext_slots_mut(ext_modules).push(Slot {
             source: saved.source,
             name: saved.name,
             code_digest: bot_code_digest(saved.source, &module),
+            model_digests: model_digests(&module),
             module,
             rng: saved.rng,
             started: saved.started,
@@ -2643,6 +2739,28 @@ pub fn restore_ext_modules(
         triggers.set_client_forwarding(true);
     }
     Ok(())
+}
+
+/// The package of the save's table with digest `sha256`, parsed once per
+/// load. A missing package, or bytes with another digest, refuse the save.
+fn saved_package(
+    packages: &[SavedModelPackage],
+    parsed: &mut Vec<([u8; 32], Arc<Package>)>,
+    sha256: &[u8; 32],
+) -> Result<Arc<Package>, String> {
+    if let Some((_, package)) = parsed.iter().find(|(digest, _)| digest == sha256) {
+        return Ok(Arc::clone(package));
+    }
+    let saved = packages
+        .iter()
+        .find(|saved| saved.sha256 == *sha256)
+        .filter(|saved| crate::util::sha256::sha256_bytes(&saved.bytes) == *sha256)
+        .ok_or("the save lacks a bound model package")?;
+    let package = Package::parse(&saved.bytes)
+        .map(Arc::new)
+        .map_err(|e| format!("a saved model package is refused: {e}"))?;
+    parsed.push((*sha256, Arc::clone(&package)));
+    Ok(package)
 }
 
 /// Why a module stopped before the match started, with `last_log`, the last

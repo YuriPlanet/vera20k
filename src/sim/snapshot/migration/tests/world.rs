@@ -274,12 +274,13 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // the twelve absent Option fields of a saved processed type's DropPod
         // overrides, the four-byte parasite default read state and the
         // nine-byte jumpjet override default read state on that type, the
-        // two zeroed parasite rules scalars, and the one-byte `None` tag of
-        // that type's detached anim report.
+        // two zeroed parasite rules scalars, the one-byte `None` tag of
+        // that type's detached anim report, and the eight-byte empty model
+        // package table.
         assert_eq!(
             bytes.len(),
             original_len
-                + 2 * EMPTY_MAP.len()
+                + 3 * EMPTY_MAP.len()
                 + 9
                 + 12
                 + PARASITE_DEFAULT_READ.len()
