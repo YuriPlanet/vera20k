@@ -1,6 +1,8 @@
 //! BC/BD and C2/C9 commands after the shared window/control input owner
 //! admits them.
 
+#[cfg(all(test, tests_app_online))]
+mod map_selection_tests;
 mod start;
 use super::*;
 use crate::app::frontend::frontend_owners::SkirmishAuxOwner;
@@ -1104,7 +1106,6 @@ fn select(
         shell_layout,
         session,
         session_mode,
-        rules,
         row as u8,
         slot,
         observer,
@@ -1121,31 +1122,25 @@ fn commit_row(
     shell_layout: &ShellLayout,
     session: &mut MatchSession,
     session_mode: SessionMode,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
     row: u8,
     slot: crate::skirmish_launch::SkirmishLocalSlot,
     observer: bool,
 ) -> anyhow::Result<()> {
     session.set_network_row_choices(row, slot.clone())?;
     let launch = session.network_setup().expect("editable setup");
-    if launch.local_player().raw_slot_index == Some(row) {
+    let local = launch.local_player().raw_slot_index == Some(row);
+    if local {
         multiplayer_shell_runtime.update_local_preferences(launch.local_player(), launch.mode.id);
     }
     if session.host() {
-        // The host's own Watch, or Join from the spectators.
-        if launch.local_player().is_observer() != observer {
-            let index = launch.local_player_index;
-            let change = super::service::place_player(
-                wol,
-                multiplayer_shell_runtime,
-                shell_layout,
-                session,
-                session_mode,
-                rules,
-                index,
-                slot,
-                observer,
-            )?;
+        // Leave Queue is the host choosing to watch again. It changes
+        // the queue without changing roles. AI edits do neither.
+        let leaves_queue = observer
+            && session
+                .network_queue_place(launch.local_player_index)
+                .is_some();
+        if local && (launch.local_player().is_observer() != observer || leaves_queue) {
+            let change = session.move_network_host(slot, observer)?;
             super::service::publish_choices(
                 wol,
                 protocol,
@@ -1248,7 +1243,6 @@ fn join(
         shell_layout,
         session,
         session_mode,
-        rules,
         row,
         slot,
         observer,
@@ -1671,12 +1665,13 @@ pub fn open_choose_map(
 }
 
 /// Use Map commits the shared chooser transaction into the admitted session.
-/// Cancel never calls this path and leaves every accepted choice untouched.
+/// Cancel leaves every accepted choice untouched. False keeps the chooser
+/// open to confirm a change in who would lose a seat.
 pub fn commit_map_selection(
     game_config: Option<&GameConfig>,
     shell_art: &mut ShellArt,
     wol: Option<&WolVisit>,
-    skirmish_shell_state: &SkirmishShellState,
+    skirmish_shell_state: &mut SkirmishShellState,
     skirmish_aux: &mut SkirmishAuxOwner,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
     protocol: &mut Option<NetworkSetupProtocol>,
@@ -1688,7 +1683,7 @@ pub fn commit_map_selection(
     mode_id: i32,
     map_index: usize,
     row: Option<usize>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     anyhow::ensure!(
         protocol.as_ref().is_some_and(|p| !p.locked),
         "setup is locked"
@@ -1712,19 +1707,23 @@ pub fn commit_map_selection(
         || session
             .network_map_metadata()
             .is_none_or(|current| current.display_name != metadata.display_name);
-    // Use Map can reselect an already-uploaded source. Ask the same map
-    // identity owner as received HostSetup before replacing its selection;
-    // unchanged physical/effective bytes retain their image and marker bounds.
-    let mut selected = session
-        .network_setup()
-        .ok_or_else(|| anyhow::anyhow!("no admitted setup"))?
-        .clone();
-    selected.mode = crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode);
-    selected.selected_map_file = Some(file.clone());
-    let map_changed = session.network_map_requires_verification(&selected, &metadata)?;
-    let removed = session.select_network_map(selected.mode, file.clone(), map.player_capacity)?;
-    session.accept_network_map_metadata(metadata, None, true)?;
-    for human in removed {
+    // A guest can join while the question is open or the chooser slides out.
+    // Only approve the changes the host actually saw.
+    let selection = crate::ui::skirmish_shell::ChooseMapSelection {
+        mode: mode_id.into(),
+        record_index: Some(map_index),
+    };
+    let Some(change) = session.choose_network_map(
+        crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode),
+        file.clone(),
+        map.player_capacity,
+        metadata,
+        |before, after| skirmish_shell_state.accepts_map_seat_changes(selection, before, after),
+    )?
+    else {
+        return Ok(false);
+    };
+    for human in change.removed {
         queue(
             protocol,
             NetworkSetupRequest::Kick {
@@ -1737,7 +1736,7 @@ pub fn commit_map_selection(
     multiplayer_shell_runtime.set_preferred_game_mode(mode_id);
     shell_art.clear_map_preview();
     if let Some(protocol) = protocol.as_mut() {
-        protocol.invalidate_received_preview(map_changed);
+        protocol.invalidate_received_preview(change.verify_map);
     }
     if super::dialog(wol, shell_layout, session, session_mode).wol() {
         // C2 ChooseMap 0x790F68: acceptance clears only for a new
@@ -1760,16 +1759,125 @@ pub fn commit_map_selection(
         row.unwrap_or(0),
     )?;
     queue(protocol, NetworkSetupRequest::PublishOptions);
-    // A VERA room's spectators may move past the new players.
-    if session.network_several_observers() {
+    if change.publish_roster {
         queue(protocol, NetworkSetupRequest::PublishRoster);
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
+
+    fn watching_host(full: bool) -> (MatchSession, Option<NetworkSetupProtocol>) {
+        use crate::app::match_runtime::session::NetworkReturnContext;
+        let mut launch = crate::skirmish_launch::battle_session("TWO.MAP", &[]);
+        launch.humans[0].set_observer(true);
+        let mode = launch.mode.clone();
+        let mut room = MatchSession::default();
+        room.enter_network(NetworkReturnContext::LanLobby);
+        room.accept_network_setup(launch, true, Some(0), true)
+            .unwrap();
+        room.select_network_map(mode, "TWO.MAP".into(), 2).unwrap();
+        room.set_network_teams(None).unwrap();
+        room.set_network_spectators(true).unwrap();
+        for row in 1..=if full { 2 } else { 1 } {
+            room.choose_network_row_kind(row, NetworkRowKind::Ai(AiDifficulty::Normal))
+                .unwrap();
+        }
+        let mut protocol = NetworkSetupProtocol::new(
+            SetupDialog {
+                flavor: SetupFlavor::Lan,
+                host: true,
+                modern: true,
+            },
+            false,
+        );
+        protocol.take_service_requests();
+        (room, Some(protocol))
+    }
+
+    #[test]
+    fn editing_an_ai_country_neither_seats_nor_queues_a_watching_host() {
+        for full in [true, false] {
+            let (mut room, mut protocol) = watching_host(full);
+            let before = room.network_setup().unwrap().local_player().clone();
+            let mut slot = room.network_row_choices(1).unwrap();
+            slot.country = LaunchCountry::from_country_index(1);
+            slot.country_random = false;
+            commit_row(
+                None,
+                &mut protocol,
+                &mut MultiplayerShellRuntime::new_for_test_with_lan_ini(b""),
+                &ShellLayout::default(),
+                &mut room,
+                SessionMode::Lan,
+                1,
+                slot.clone(),
+                false,
+            )
+            .unwrap();
+            assert_eq!(room.network_row_choices(1), Some(slot));
+            assert_eq!(room.network_setup().unwrap().local_player(), &before);
+            assert!(room.network_queue().is_empty());
+            assert_eq!(
+                protocol.as_mut().unwrap().take_service_requests(),
+                [NetworkSetupRequest::PublishOptions]
+            );
+        }
+    }
+
+    #[test]
+    fn a_watching_host_can_leave_the_queue_without_seating_or_removing_a_guest() {
+        let (mut room, mut protocol) = watching_host(true);
+        let host = room.network_setup().unwrap().local_player().clone();
+        let mut guest = host.clone();
+        guest.name = "Watcher".into();
+        guest.raw_slot_index = Some(3);
+        room.add_network_participant(guest.clone()).unwrap();
+        let mut runtime = MultiplayerShellRuntime::new_for_test_with_lan_ini(b"");
+        let mut choose = |session: &mut MatchSession, row, observer| {
+            let mut slot = session.network_row_choices(row).unwrap();
+            if row == 1 {
+                slot.color_random = false;
+                slot.color_index = 3;
+            }
+            commit_row(
+                None,
+                &mut protocol,
+                &mut runtime,
+                &ShellLayout::default(),
+                session,
+                SessionMode::Lan,
+                row,
+                slot,
+                observer,
+            )
+            .unwrap();
+            protocol.as_mut().unwrap().take_service_requests()
+        };
+        choose(&mut room, 0, false);
+        room.accept_lan_peer_choices(1, guest.slot, false).unwrap();
+        assert_eq!(room.network_queue_place(0), Some(1));
+        assert_eq!(room.network_queue_place(1), Some(2));
+        // An AI color edit carries the host's current observer flag.
+        assert_eq!(
+            choose(&mut room, 1, true),
+            [NetworkSetupRequest::PublishOptions]
+        );
+        assert_eq!(room.network_row_choices(1).unwrap().color_index, 3);
+        assert_eq!(room.network_queue_place(0), Some(1));
+        assert_eq!(
+            choose(&mut room, 0, true),
+            [NetworkSetupRequest::PublishOptions]
+        );
+        assert_eq!(room.network_setup().unwrap().local_player(), &host);
+        assert_eq!(room.network_queue_place(0), None);
+        assert_eq!(room.network_queue_place(1), Some(1));
+        room.choose_network_row_kind(2, NetworkRowKind::Open)
+            .unwrap();
+        assert_eq!(room.network_queue_next(), Some(1));
+    }
 
     /// VERA's online host keeps its room still from its Start click, as C2
     /// does once StartGame is out, but may leave or kick a stalled guest

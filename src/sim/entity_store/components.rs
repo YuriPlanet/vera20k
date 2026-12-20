@@ -447,6 +447,9 @@ pub(super) struct HotComponents {
     /// A frame reconciles local input order in one linear read, even
     /// when most actors sleep. Unoccupied slots always hold false.
     selected: Vec<bool>,
+    /// Slots before this position are known to be unselected. A group can
+    /// ask for its first member on every addition, in any encounter order.
+    unselected_prefix: usize,
 }
 
 impl HotComponents {
@@ -492,6 +495,9 @@ impl HotComponents {
         edit.write(&mut self.events, row.events);
         edit.write(&mut self.missions, row.mission);
         edit.write(&mut self.selected, row.selected);
+        if row.selected {
+            self.unselected_prefix = self.unselected_prefix.min(edit.index());
+        }
     }
 
     #[inline]
@@ -523,6 +529,8 @@ impl HotComponents {
         self.events.truncate(len);
         self.missions.truncate(len);
         self.selected.truncate(len);
+        // Compaction can move a selected slot into the old prefix.
+        self.unselected_prefix = 0;
     }
 
     #[inline]
@@ -811,6 +819,17 @@ component!(pub events.last_fire_frame: LastFireFrame, last_fire_frame_mut, last_
 component!(pub events.turret_rotate_latch: TurretRotateLatch, turret_rotate_latch_mut, turret_rotate_latch_at);
 
 impl EntityStore {
+    /// The same first member as `selected_ids().next()`, remembering the
+    /// empty prefix across consecutive selection operations.
+    pub fn first_selected_id(&mut self) -> Option<u64> {
+        self.check_attached();
+        let hot = &mut self.cols.hot;
+        while hot.selected.get(hot.unselected_prefix) == Some(&false) {
+            hot.unselected_prefix += 1;
+        }
+        self.cols.slots.ids().get(hot.unselected_prefix).copied()
+    }
+
     /// Selected actors in stable ID order. A client keeps its own ordering
     /// of the same members while an input command is pending.
     pub fn selected_ids(&self) -> impl Iterator<Item = u64> + '_ {
@@ -825,6 +844,23 @@ impl EntityStore {
             .map(move |(i, _)| ids[i])
     }
 
+    /// Live IDs in stable order, reading just the selection and mission
+    /// columns. A queued mission can matter even while another is current.
+    pub fn selected_or_on_mission_ids(
+        &self,
+        mission: MissionType,
+    ) -> impl Iterator<Item = u64> + '_ {
+        self.check_attached();
+        let wanted = MissionId::from_known(mission);
+        let hot = &self.cols.hot;
+        let ids = self.cols.slots.ids();
+        self.cols.slots.live_indices().filter_map(move |i| {
+            let order = &hot.missions[i];
+            (hot.selected[i] || order.current() == wanted || order.queued() == wanted)
+                .then(|| ids[i])
+        })
+    }
+
     #[inline]
     pub fn is_selected(&self, id: u64) -> bool {
         self.slot(id)
@@ -835,7 +871,11 @@ impl EntityStore {
     /// Report a change only when the membership bit actually flipped.
     pub fn set_selected_without_waking(&mut self, id: u64, selected: bool) -> Option<bool> {
         let slot = self.slot(id)?;
-        Some(std::mem::replace(&mut self.cols.hot.selected[slot], selected) != selected)
+        let hot = &mut self.cols.hot;
+        if selected {
+            hot.unselected_prefix = hot.unselected_prefix.min(slot);
+        }
+        Some(std::mem::replace(&mut hot.selected[slot], selected) != selected)
     }
 
     /// Emit deselections in the same order as the actor store.

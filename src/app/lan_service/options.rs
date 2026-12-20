@@ -912,6 +912,36 @@ mod tests {
     }
 
     #[test]
+    fn switching_modes_clears_the_guests_computer_in_both_options_and_roster() {
+        let mut host = fixture(true);
+        let mut guest = fixture(false);
+        host.set_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+            .unwrap();
+        for expected in [Some(AiDifficulty::Normal), None] {
+            if expected.is_none() {
+                host.select_network_map(
+                    SkirmishLaunchMode::stock(4).unwrap(),
+                    "test.map".into(),
+                    8,
+                )
+                .unwrap();
+            }
+            apply(&mut guest, &sent(&host));
+            let roster = projected_roster(&host).unwrap();
+            guest
+                .accept_network_roster(parsed_roster(&guest, &roster).unwrap())
+                .unwrap();
+            assert_eq!(guest.network_display_ai(2), expected);
+            assert_eq!(guest.network_ai_options(2), host.network_ai_options(2));
+            let setup = guest.network_setup().unwrap();
+            assert_eq!(setup.ai_player_count, i32::from(expected.is_some()));
+            assert_eq!(setup.opponents.len(), usize::from(expected.is_some()));
+        }
+        assert_eq!(guest.network_setup().unwrap().mode.id, 4);
+        assert_eq!(guest.network_vacancy(2), Some(NetworkVacancy::Open));
+    }
+
+    #[test]
     fn host_options_reach_a_guest_whole() {
         let mut host = fixture(true);
         let mut launch = host.network_setup().unwrap().clone();

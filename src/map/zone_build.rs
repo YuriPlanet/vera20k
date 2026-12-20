@@ -426,6 +426,12 @@ pub fn rebuild_zone_ids_for_passability(
         if zone_id_by_node[start_node as usize] != 0 {
             continue;
         }
+        // Live movement rows reserve the word maximum for unrestricted
+        // nearby-cell searches on both grids. It also means outside on the
+        // compact grid. The generator uses zero and keeps its own numbering.
+        if next_label == ZoneId::from(u16::MAX) && invalid != ZONE_INVALID {
+            next_label += 1;
+        }
         zone_id_by_node[start_node as usize] = next_label;
         queue.push_back(start_node);
 

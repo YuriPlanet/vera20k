@@ -524,7 +524,7 @@ fn object_select(
         return false;
     }
     if logic {
-        let first = entities.selected_ids().next();
+        let first = entities.first_selected_id();
         if first.is_some_and(|first| {
             select_unselects_all(&*entities, session, houses, first, stable_id)
         }) {
@@ -579,7 +579,6 @@ impl Simulation {
     /// through this same function. A passenger or parasite keeps its path
     /// through Limbo, so a reselected escapee or released parasite pulls in
     /// its node's partners.
-    #[cfg(test)]
     pub(crate) fn techno_select(
         &mut self,
         stable_id: u64,

@@ -27,7 +27,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
-use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::movement::ground_pose::{object_get_coords, position_world_coord};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -122,13 +122,16 @@ fn ground_members_in_radius(
         .iter()
         .copied()
         .filter(|&id| {
-            substrate.entities.get(id).is_some_and(|entity| {
-                let position = position_world_coord(&entity.position);
-                distance_3d_leptons(
-                    [center.x, center.y, center.z],
-                    [position.x, position.y, position.z],
-                ) < radius
-            })
+            let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+                return false;
+            };
+            // Use the foundation center for buildings. Keep the object's
+            // retained elevation, including any height above the ground.
+            let position = object_get_coords(entity, status.on_bridge(), None);
+            distance_3d_leptons(
+                [center.x, center.y, center.z],
+                [position.x, position.y, position.z],
+            ) < radius
         })
         .collect()
 }
@@ -1240,6 +1243,10 @@ pub(super) fn place_unit_crate(
     sim.discard_constructed_limbo(id, rules, frame_effects);
     UnitCrateOutcome::FellBackToMoney
 }
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "radius_tests.rs"]
+mod radius_tests;
 
 #[cfg(all(test, tests_sim_c_g))]
 mod extra_upgrade_tests {

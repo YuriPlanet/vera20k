@@ -12,17 +12,21 @@ use std::collections::{BTreeMap, BTreeSet};
 #[test]
 fn selection_membership_follows_live_slots_and_never_wakes_an_actor() {
     let mut store = store_of([8, 2, 5, 11]);
+    assert_eq!(store.first_selected_id(), None);
     store.take_looks();
     store.take_expiry_touches_for_test();
     let marks = store.sleep_marks_for_test(8);
     assert_eq!(store.set_selected_without_waking(42, true), None);
     assert_eq!(store.set_selected_without_waking(8, true), Some(true));
     assert_eq!(store.set_selected_without_waking(8, true), Some(false));
+    assert_eq!(store.first_selected_id(), Some(8));
     store.set_selected_for_test(2, true);
     store.set_selected_for_test(5, true);
+    assert_eq!(store.first_selected_id(), Some(2));
     let mut removed = Vec::new();
     store.deselect_where_without_waking(|id| id == 5, |id| removed.push(id));
     assert_eq!(removed, [2, 8]);
+    assert_eq!(store.first_selected_id(), Some(5));
     assert_eq!(store.sleep_marks_for_test(8), marks);
     assert_eq!(store.take_looks(), Touched::Ids(Vec::new()));
     assert_eq!(
@@ -34,6 +38,7 @@ fn selection_membership_follows_live_slots_and_never_wakes_an_actor() {
     store.remove(5);
     assert!(!store.is_selected(5));
     assert!(store.selected_ids().eq([11]));
+    assert_eq!(store.first_selected_id(), Some(11));
     store.insert(make_entity(5));
     assert!(!store.is_selected(5));
     store.insert(make_entity(3));
@@ -41,12 +46,20 @@ fn selection_membership_follows_live_slots_and_never_wakes_an_actor() {
     store.remove(2);
     store.compact();
     assert!(store.selected_ids().eq([3, 11]));
+    assert_eq!(store.first_selected_id(), Some(3));
     assert!(store.hot_of(3).unwrap().is_selected());
     assert!(store.hot_of(11).unwrap().is_selected());
     store.insert(make_entity(11));
     assert!(store.selected_ids().eq([3]));
-    let restored: EntityStore = crate::util::save_codec::deserialize(&save(&store)).unwrap();
+    let mut restored: EntityStore = crate::util::save_codec::deserialize(&save(&store)).unwrap();
     assert!(restored.selected_ids().eq([3]));
+    assert_eq!(restored.first_selected_id(), Some(3));
+    restored.insert(make_entity(3));
+    assert_eq!(restored.first_selected_id(), None);
+    let mut hot = HotRow::constructed(0, 100);
+    hot.set_selected_for_test(true);
+    restored.insert_pair((make_entity(1), hot));
+    assert_eq!(restored.first_selected_id(), Some(1));
 }
 
 #[test]
@@ -133,7 +146,9 @@ fn shared_air_query_bucket_and_entity_order_match_original() {
             )
         };
         let center = point("center_cell");
-        let extent = point("map_extent");
+        // The control gives the tracking span. The live grid also holds index zero.
+        let (width, height) = point("map_extent");
+        let extent = (width + 1, height + 1);
         let radius = input["radius_cells"].as_i64().unwrap() as i32;
         let actual: Vec<_> = crate::sim::occupancy_buckets::air_spatial_query_bucket_order(
             center.0, center.1, radius, extent.0, extent.1,
