@@ -81,7 +81,7 @@ A module that imports an `infer_*` function without a `vera.models` section fail
 
 ### 4. Arithmetic
 
-Values are signed integers with symmetric quantization: zero point 0, weights `i8` per output channel, activations `i8` or `i16` per tensor. There is no floating point. A model is a graph of values: value 0 is the request row, every operator writes one new value and reads only earlier ones, and the response row is the values the package lists as outputs. An `i32` value is only ever the output of a logits head, and no operator reads it.
+Values are signed integers with symmetric quantization: zero point 0, weights `i8` per output channel, activations `i8` or `i16` per tensor. There is no floating point. A model is a graph of values: value 0 is the request row, every operator writes one new value and reads only earlier ones, and the response row is the values the package lists as outputs. An `i32` value is only ever the output of a logits head, and no operator reads it. Every value, and the response row, holds at most `2^31 − 1` bytes; the loader computes sizes and sums of lengths in 64-bit integers, so a package loads or is refused alike on 32-bit and 64-bit machines.
 
 #### 4.1 Ranges
 

@@ -200,14 +200,18 @@ fn accept(
     else {
         return Ok(Err(Status::Refused));
     };
-    let out_len = rows as usize * m.output_row_bytes();
-    if in_len != rows as usize * m.input_row_bytes() || cap.is_some_and(|cap| cap < out_len) {
+    // Sizes in u64: a row may hold up to 2^31 − 1 bytes, which a 32-bit
+    // `usize` cannot multiply by `rows`.
+    let out_len = u64::from(rows) * m.output_row_bytes() as u64;
+    if in_len as u64 != u64::from(rows) * m.input_row_bytes() as u64
+        || cap.is_some_and(|cap| (cap as u64) < out_len)
+    {
         return Ok(Err(Status::Refused));
     }
     // The frame's limits, before anything is copied.
     let frame = host(g)?.frame();
     let work = u64::from(rows) * m.static_work();
-    let bytes = (in_len + out_len) as u64;
+    let bytes = in_len as u64 + out_len;
     let pending = cap.is_none().then(|| g.ctx().infer.state.pending_bytes());
     let infer = &mut g.ctx_mut().infer;
     infer.roll_to(frame);
@@ -234,7 +238,8 @@ fn accept(
         package,
         rows,
         input: data,
-        out_len,
+        // Within the frame's byte limit.
+        out_len: out_len as usize,
     }))
 }
 
@@ -331,10 +336,12 @@ pub(crate) fn infer_take(g: &mut dyn Guest, ticket: i32, out: i32, cap: i32) -> 
     let Some(package) = infer.models.get(request.model as usize).cloned().flatten() else {
         return Ok(Status::Gone as i32);
     };
-    let out_len = request.rows as usize * package.model.output_row_bytes();
-    if cap < out_len {
+    let out_len = u64::from(request.rows) * package.model.output_row_bytes() as u64;
+    if (cap as u64) < out_len {
         return Ok(Status::Refused as i32);
     }
+    // Within the byte limit of the submit's frame.
+    let out_len = out_len as usize;
     let request = g.ctx_mut().infer.state.pending.remove(index);
     let result = evaluate(&package, &request.input, out_len);
     charge(g, result.len() as u64)?;

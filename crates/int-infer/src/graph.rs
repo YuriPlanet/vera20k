@@ -41,6 +41,10 @@ pub const MAX_OPS: usize = 65_536;
 pub const MAX_OUTPUTS: usize = 256;
 /// Largest element count of a weight matrix or an embedding table.
 pub const MAX_TABLE: usize = i32::MAX as usize;
+/// Largest byte size of a value and of a response row, so every size a
+/// model has fits a 32-bit `usize`. Sizes are computed in `u64`, so a
+/// model loads or is refused alike on every target.
+pub const MAX_VALUE_BYTES: u64 = i32::MAX as u64;
 
 /// A value's shape: `len` elements of `dtype`. `scale` is the bit pattern
 /// of an IEEE 754 `f32` real scale for the module's own use; no integer
@@ -61,8 +65,10 @@ impl Value {
         }
     }
 
-    pub const fn bytes(self) -> usize {
-        self.len * self.dtype.size()
+    /// Its byte size, which [`Model::new`] keeps at most
+    /// [`MAX_VALUE_BYTES`].
+    pub const fn bytes(self) -> u64 {
+        (self.len as u64).saturating_mul(self.dtype.size() as u64)
     }
 }
 
@@ -297,6 +303,12 @@ impl Model {
         if let Some(i) = values.iter().position(|v| v.len == 0) {
             return Err(graph(format!("value {i} is empty")));
         }
+        if let Some(i) = values.iter().position(|v| v.bytes() > MAX_VALUE_BYTES) {
+            return Err(graph(format!(
+                "value {i} has {} bytes, at most {MAX_VALUE_BYTES}",
+                values[i].bytes()
+            )));
+        }
         if ops.is_empty() {
             return Err(graph("a model has at least one operator".into()));
         }
@@ -346,6 +358,14 @@ impl Model {
         if let Some(o) = outputs.iter().find(|o| **o >= values.len()) {
             return Err(graph(format!("output {o} is not a value")));
         }
+        let response = outputs
+            .iter()
+            .fold(0u64, |sum, o| sum.saturating_add(values[*o].bytes()));
+        if response > MAX_VALUE_BYTES {
+            return Err(graph(format!(
+                "a response row of {response} bytes, at most {MAX_VALUE_BYTES}"
+            )));
+        }
         Ok(Self {
             values,
             ops,
@@ -373,14 +393,17 @@ impl Model {
         &self.outputs
     }
 
-    /// Bytes of one request row.
+    /// Bytes of one request row, at most [`MAX_VALUE_BYTES`].
     pub fn input_row_bytes(&self) -> usize {
-        self.values[0].bytes()
+        self.values[0].bytes() as usize
     }
 
-    /// Bytes of one response row.
+    /// Bytes of one response row, at most [`MAX_VALUE_BYTES`].
     pub fn output_row_bytes(&self) -> usize {
-        self.outputs.iter().map(|o| self.values[*o].bytes()).sum()
+        self.outputs
+            .iter()
+            .map(|o| self.values[*o].bytes() as usize)
+            .sum()
     }
 
     /// Work per row, from the shapes alone: `K × C` per `Linear`, elements
@@ -423,7 +446,7 @@ impl Model {
         self.check_input(input)?;
         let input_value = self.values[0];
         let mut row: Vec<Vec<i32>> = vec![Vec::new(); self.values.len()];
-        for bytes in input.chunks_exact(input_value.bytes()) {
+        for bytes in input.chunks_exact(self.input_row_bytes()) {
             row[0].clear();
             row[0].extend((0..input_value.len).map(|i| input_value.dtype.read(bytes, i)));
             for op in &self.ops {
@@ -550,7 +573,10 @@ fn check(op: &Op, values: &[Value]) -> Result<u64, String> {
             if parts.iter().any(|p| values[*p].dtype != y.dtype) {
                 return Err("concatenates different types".into());
             }
-            if parts.iter().map(|p| values[*p].len).sum::<usize>() != y.len {
+            let len = parts
+                .iter()
+                .fold(0u64, |sum, p| sum.saturating_add(values[*p].len as u64));
+            if len != y.len as u64 {
                 return Err("parts do not add up to the output's length".into());
             }
             Ok(elems(y.len))

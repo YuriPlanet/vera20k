@@ -780,3 +780,43 @@ fn rows_are_independent_of_batching_and_order() {
         .collect();
     assert_eq!(whole, back);
 }
+
+#[test]
+fn sizes_past_a_32_bit_usize_are_refused_on_every_target() {
+    let why = |values: Vec<Value>, ops: Vec<Op>, outputs: Vec<usize>| {
+        Model::new(values, ops, outputs).unwrap_err().why
+    };
+    // An i16 value of 2^31 elements: 2^32 bytes, which a 32-bit row size
+    // would wrap to 0.
+    let huge = Value::new(Dtype::I16, 1 << 31);
+    let embedding = Op::Embedding(Embedding {
+        column: 0,
+        dst: 1,
+        table: vec![0],
+    });
+    let err = why(
+        vec![Value::new(Dtype::I8, 1), huge],
+        vec![embedding],
+        vec![1],
+    );
+    assert!(err.contains("value 1 has 4294967296 bytes"), "{err}");
+    // Three parts of 2^31 − 1 add up to 2^31 − 3 modulo 2^32.
+    let part = Value::new(Dtype::I8, i32::MAX as usize);
+    let err = why(
+        vec![part, Value::new(Dtype::I8, i32::MAX as usize - 2)],
+        vec![Op::Concat {
+            parts: vec![0, 0, 0],
+            dst: 1,
+        }],
+        vec![1],
+    );
+    assert!(err.contains("do not add up"), "{err}");
+    // 256 outputs of 2^24 bytes: a 2^32-byte response row.
+    let row = Value::new(Dtype::I8, 1 << 24);
+    let err = why(
+        vec![row, row],
+        vec![Op::Relu { src: 0, dst: 1 }],
+        vec![1; 256],
+    );
+    assert!(err.contains("response row of 4294967296 bytes"), "{err}");
+}

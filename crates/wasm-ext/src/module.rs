@@ -384,8 +384,8 @@ impl<R: Runtime> SimModuleOn<R> {
                 .ok_or_else(|| {
                     format!("ticket {} names model {}", request.ticket, request.model)
                 })?;
-            let row = package.model.input_row_bytes();
-            if request.rows == 0 || request.input.len() != request.rows as usize * row {
+            let row = package.model.input_row_bytes() as u64;
+            if request.rows == 0 || request.input.len() as u64 != u64::from(request.rows) * row {
                 return Err(format!(
                     "ticket {} holds {} bytes for {} rows",
                     request.ticket,

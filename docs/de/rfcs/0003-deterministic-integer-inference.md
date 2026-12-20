@@ -89,7 +89,7 @@ Ein Modul, das eine `infer_*`-Funktion ohne Abschnitt `vera.models` importiert, 
 
 ### 4. Arithmetik
 
-Werte sind vorzeichenbehaftete Ganzzahlen mit symmetrischer Quantisierung: Nullpunkt 0, Gewichte `i8` pro Ausgabekanal, Aktivierungen `i8` oder `i16` pro Tensor. Es gibt keine Gleitkommazahlen. Ein Modell ist ein Graph aus Werten: Wert 0 ist die Anfragezeile, jeder Operator schreibt einen neuen Wert und liest nur frühere, und die Antwortzeile sind die Werte, die das Paket als Ausgaben führt. Ein `i32`-Wert ist immer nur die Ausgabe eines Logits-Kopfes, und kein Operator liest ihn.
+Werte sind vorzeichenbehaftete Ganzzahlen mit symmetrischer Quantisierung: Nullpunkt 0, Gewichte `i8` pro Ausgabekanal, Aktivierungen `i8` oder `i16` pro Tensor. Es gibt keine Gleitkommazahlen. Ein Modell ist ein Graph aus Werten: Wert 0 ist die Anfragezeile, jeder Operator schreibt einen neuen Wert und liest nur frühere, und die Antwortzeile sind die Werte, die das Paket als Ausgaben führt. Ein `i32`-Wert ist immer nur die Ausgabe eines Logits-Kopfes, und kein Operator liest ihn. Jeder Wert und die Antwortzeile umfassen höchstens `2^31 − 1` Bytes; der Lader berechnet Größen und Längensummen in 64-Bit-Ganzzahlen, sodass ein Paket auf 32- und 64-Bit-Maschinen gleichermaßen geladen oder abgelehnt wird.
 
 #### 4.1 Bereiche
 
