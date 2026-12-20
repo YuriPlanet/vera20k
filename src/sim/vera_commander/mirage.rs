@@ -1,6 +1,7 @@
 //! A firing Mirage can be clicked between two strategic thinks. Sample once
-//! per four frames, on the first sample after each shot (even the elite
-//! weapon blinks for five). Never add this contact to the survey or memory.
+//! per four frames, or on LAN command boundaries. Only the first sample
+//! after a shot can react, and only if the blink is still active. Never
+//! add this contact to the survey or memory.
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
@@ -8,12 +9,19 @@ use crate::rules::vera_ai::AiProfile;
 use crate::sim::cloak_disguise::VisualCharacterQuery;
 use crate::sim::combat::{TargetKind, fire_error::FireError};
 use crate::sim::command::Command;
+use crate::sim::mission::MissionId;
 
 const PERIOD: u32 = 4;
 const LOCAL_CELLS: i32 = 8;
 
-fn first_sample(frame: u32, start: i32, remaining: i32) -> bool {
-    remaining > 0 && (1..=PERIOD).contains(&frame.wrapping_sub(start as u32))
+// The commander is skipped between LAN sends. A second four-frame
+// filter there would meet a five-frame send only every twentieth frame.
+fn sample_period(send_rate: u32) -> u32 {
+    if send_rate > 1 { send_rate } else { PERIOD }
+}
+
+fn first_sample(frame: u32, start: i32, remaining: i32, period: u32) -> bool {
+    remaining > 0 && (1..=period).contains(&frame.wrapping_sub(start as u32))
 }
 
 pub(super) fn respond(
@@ -27,7 +35,12 @@ pub(super) fn respond(
 
 fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
     let frame = sim.session().binary_frame();
-    if !frame.is_multiple_of(PERIOD) {
+    let period = sample_period(
+        sim.session()
+            .network_command_timing()
+            .map_or(1, |timing| u32::from(timing.frame_send_rate().get())),
+    );
+    if !frame.is_multiple_of(period) {
         return Vec::new();
     }
     let eligible = |owner| {
@@ -56,6 +69,7 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
             frame,
             d.blink_timer().start_frame(),
             d.blink_remaining(frame),
+            period,
         ) || !status.is_object_alive()
             || status.in_limbo()
             || status.is_dying()
@@ -95,16 +109,22 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
         let Some(group) = groups.get_mut(&owner) else {
             continue;
         };
+        let mission = slot.hot().mission();
+        let guard = |id: MissionId| {
+            matches!(
+                id.known(),
+                Some(MissionType::Guard | MissionType::AreaGuard)
+            )
+        };
         if !matches!(
             slot.category(),
             EntityCategory::Unit | EntityCategory::Infantry
         ) || !slot.hot().is_alive()
             || slot.status().in_limbo()
             || slot.status().is_dying()
-            || !matches!(
-                slot.hot().mission().effective().known(),
-                Some(MissionType::Guard | MissionType::AreaGuard)
-            )
+            || !guard(mission.effective())
+            // An order issued earlier this frame can still be waiting behind Guard.
+            || (mission.queued() != MissionId::NONE && !guard(mission.queued()))
             || entities.attack_target_of(slot.id()).is_some()
             || crate::sim::commander_bridge::in_team(sim, slot.id())
         {
@@ -159,6 +179,20 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
             }
         }
         if let Some((_, _, target_id)) = best {
+            // A damaged enemy can pass the repair weapon's fire check.
+            let Some(ty) = sim.interner().object_type(actor.type_ref(), rules) else {
+                continue;
+            };
+            if crate::sim::combat::combat_weapon::weapon_damage_value(
+                actor,
+                ty,
+                entities,
+                rules,
+                sim.interner(),
+            ) < 0
+            {
+                continue;
+            }
             group.push(CommandEnvelope::new(
                 owner,
                 sim.session().tick(),
