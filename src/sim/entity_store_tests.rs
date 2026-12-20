@@ -133,7 +133,9 @@ fn shared_air_query_bucket_and_entity_order_match_original() {
             )
         };
         let center = point("center_cell");
-        let extent = point("map_extent");
+        // The control gives the tracking span. The live grid also holds index zero.
+        let (width, height) = point("map_extent");
+        let extent = (width + 1, height + 1);
         let radius = input["radius_cells"].as_i64().unwrap() as i32;
         let actual: Vec<_> = crate::sim::occupancy_buckets::air_spatial_query_bucket_order(
             center.0, center.1, radius, extent.0, extent.1,
