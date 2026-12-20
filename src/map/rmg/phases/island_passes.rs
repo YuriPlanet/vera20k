@@ -382,30 +382,11 @@ mod tests {
         assert_eq!(ctx.rng.next_u32(), fresh.next_u32(), "rebuild drew nothing");
     }
 
-    /// Whole original `BridgeAndConnectorPass @ 0x0058EF10` calls from
-    /// `tools/rmg_oracle/bridge_pass.py` over declared terrains (not a
-    /// Generate prefix): the raise and rebuild here, then the production
-    /// connector/deck driver. Every changed cell, region owner, rebuilt
-    /// region, repair hut and the exit RNG state. Stock controls, run without
-    /// Ares.dll: Ares' bridge hooks (0x58FA51, 0x58FE7B, 0x58FBDD..0x5900F7)
-    /// change the deck validation and end coins.
-    #[test]
-    fn native_bridge_pass_controls() {
-        use super::super::carve::CarveCtx;
-        use super::super::carve_driver;
-        use super::super::cliff_native_tests::{blocks, native_state, ranges};
-        use crate::map::playfield::PlayfieldBounds;
-        use crate::map::rmg::RmgConstructionTrace;
-        use crate::map::rmg::grid::GridCell;
+    fn bridge_tiles(doc: &serde_json::Value) -> TileIds {
+        use super::super::cliff_native_tests::ranges;
         use serde_json::Value;
-
-        let doc = crate::test_fixture::json("tools/rmg_oracle/bridge_pass.json");
-        let int = |v: &Value| v.as_i64().unwrap() as i32;
-        let scene = &doc["scene"];
-        let size = int(&scene["size"]);
-        let (stride, low, high) = ((2 * size + 1) as usize, size, 3 * size);
-        let tile = |name: &str| int(&scene["tiles"][name]);
-        let identity = TileIds {
+        let tile = |name: &str| doc["scene"]["tiles"][name].as_i64().unwrap() as i32;
+        TileIds {
             ramp_base: tile("ramp_base"),
             slope_set_pieces: tile("slope_set_pieces"),
             green: tile("green"),
@@ -418,7 +399,32 @@ mod tests {
             paved_road_ends: tile("paved_road_ends"),
             cliffs: ranges(doc, &Value::Null),
             ..ids()
-        };
+        }
+    }
+
+    /// Whole original `BridgeAndConnectorPass @ 0x0058EF10` calls from
+    /// `tools/rmg_oracle/bridge_pass.py` over declared terrains (not a
+    /// Generate prefix): the raise and rebuild here, then the production
+    /// connector/deck driver. Every changed cell, region owner, rebuilt
+    /// region, repair hut and the exit RNG state. Stock controls, run without
+    /// Ares.dll: Ares' bridge hooks (0x58FA51, 0x58FE7B, 0x58FBDD..0x5900F7)
+    /// change the deck validation and end coins.
+    #[test]
+    fn native_bridge_pass_controls() {
+        use super::super::carve::CarveCtx;
+        use super::super::carve_driver;
+        use super::super::cliff_native_tests::{blocks, native_state};
+        use crate::map::playfield::PlayfieldBounds;
+        use crate::map::rmg::RmgConstructionTrace;
+        use crate::map::rmg::grid::GridCell;
+        use serde_json::Value;
+
+        let doc = crate::test_fixture::json("tools/rmg_oracle/bridge_pass.json");
+        let int = |v: &Value| v.as_i64().unwrap() as i32;
+        let scene = &doc["scene"];
+        let size = int(&scene["size"]);
+        let (stride, low, high) = ((2 * size + 1) as usize, size, 3 * size);
+        let identity = bridge_tiles(doc);
         let tile_blocks = blocks(doc);
         let generated = &scene["gen"];
         let playfield = PlayfieldBounds::from_normalized_local_size(
@@ -565,6 +571,133 @@ mod tests {
                 rng.into_continuation().into_native_parts(),
                 native_state(doc, &row["rng_after"]).into_native_parts(),
                 "{context}: exit RNG"
+            );
+        }
+    }
+
+    #[test]
+    fn ramps_sample_the_uphill_border_in_map_order() {
+        use super::super::{adjacency, carve::CarveCtx, carve_driver, cliff_native_tests::blocks};
+        use crate::map::playfield::PlayfieldBounds;
+        use crate::map::rmg::RmgConstructionTrace;
+
+        let doc = crate::test_fixture::json("tools/rmg_oracle/bridge_pass.json");
+        let tiles = bridge_tiles(doc);
+        let blocks = blocks(doc);
+        let playfield = PlayfieldBounds::from_normalized_local_size(24, 2, 5, 22, 16);
+        // A square has a different border order along all four sides.
+        // Seed 21 cuts the same ramp in either order but takes different draws.
+        // The corner is a control where both walks agree.
+        for (square, seed, (x, y), slope, draws, expected) in [
+            (
+                true,
+                2,
+                (23, 27),
+                2,
+                167,
+                "47954e98fca65ee31b994b6199ebc5145976f87c9abcd86d604a54bef9570df9",
+            ),
+            (
+                true,
+                21,
+                (26, 27),
+                2,
+                196,
+                "82c865b4ab7971688ff83812c5f041f0ec2b004737fae4a74fdd31c788e179ed",
+            ),
+            (
+                false,
+                2,
+                (24, 24),
+                11,
+                18,
+                "c23bd0a031aff50e8e26cd80a8bcaa15ece9ccdec661ca6db4c7b6e00570f2a5",
+            ),
+        ] {
+            let mut grid = RmgGrid::new(49, 24, 72);
+            let mut scratch = RmgScratch::new(49, 24, 72);
+            scratch.reset_region_ids();
+            for ((x, y), cell) in grid.cells_in_native_order_mut() {
+                let raised = if square {
+                    (17..=31).contains(&x) && (17..=31).contains(&y)
+                } else {
+                    x >= 24 && y <= 26
+                };
+                cell.level = if raised { 4 } else { 0 };
+                cell.tile = tiles.clear;
+            }
+            let mut rng = RmgRng::new(seed);
+            let regions = run(&mut RegionCtx {
+                grid: &mut grid,
+                scratch: &mut scratch,
+                ids: &tiles,
+                rng: &mut rng,
+                map_type: 3,
+                default_level: 0,
+            });
+            assert_eq!(regions.list.len(), 2);
+            let high = regions.list.iter().find(|r| r.level == 4).unwrap().id;
+            let border = regions::boundary_in_map_order(&grid, &scratch, high);
+            let rows = adjacency::border_cells_of(&scratch, high);
+            assert_eq!(border.len(), if square { 56 } else { 48 });
+            assert_eq!(rows.len(), border.len());
+            assert!(border.is_sorted_by_key(|&(x, y)| (x + y, x)));
+            assert!(rows.is_sorted_by_key(|&(x, y)| (y, x)));
+            assert_eq!(
+                border.iter().zip(&rows).filter(|(a, b)| a != b).count(),
+                if square { 54 } else { 0 }
+            );
+
+            let mut ctx = CarveCtx {
+                grid: &mut grid,
+                scratch: &mut scratch,
+                ids: &tiles,
+                blocks: &blocks,
+                rng: &mut rng,
+                playfield: &playfield,
+                ares: false,
+            };
+            carve_driver::connect_regions(
+                &mut ctx,
+                &regions,
+                0,
+                &mut Vec::new(),
+                &mut RmgConstructionTrace::default(),
+            );
+            assert_eq!(grid.get(x, y).unwrap().slope, slope, "seed {seed}");
+            // Pin all cell fields and region owners in row order after the rebuild and ramp pass.
+            let mut fields = Vec::new();
+            for y in 0..49 {
+                for x in 0..49 {
+                    let Some(c) = grid.get(x, y) else { continue };
+                    assert!(!c.start_marker, "seed {seed} marked a start at ({x}, {y})");
+                    for value in [
+                        c.tile,
+                        i32::from(c.sub_tile),
+                        i32::from(c.level),
+                        i32::from(c.slope),
+                        c.overlay,
+                        i32::from(c.density),
+                        i32::from(c.occupied),
+                        scratch.get(x, y).region,
+                    ] {
+                        fields.extend_from_slice(&value.to_le_bytes());
+                    }
+                }
+            }
+            assert_eq!(
+                crate::util::sha256::sha256_hex(&fields),
+                expected,
+                "seed {seed}"
+            );
+            let mut reference = RmgRng::new(seed);
+            for _ in 0..draws {
+                reference.next_u32();
+            }
+            assert_eq!(
+                rng.into_continuation().into_native_parts(),
+                reference.into_continuation().into_native_parts(),
+                "seed {seed}, {draws} draws"
             );
         }
     }

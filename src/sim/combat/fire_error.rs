@@ -34,7 +34,7 @@
 //! - B7: Building HasTurret (`0x004527D0`), read through the installed-type owner.
 //! - A1: a paradrop plane's payload (`+0x6C9`, `paradrop_payload`).
 //!
-//! U6 asks the target's vt+0x80 through [`super::vehicle_like`]. A Building's
+//! U6 asks the target's vt+0x80 through [`super::combat_state::vehicle_like`]. A Building's
 //! answer is a fact the production query supplies: it undeploys into a unit
 //! and stands on one cell (`0x00457620` -> `0x00465D40`).
 //! No retail building qualifies (the Construction Yards are 4x4).
@@ -66,7 +66,7 @@ pub enum FireError {
 
 /// The firer's class: which override runs (vt+0x3C0 per vtable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum FirerClass {
+pub enum FirerClass {
     #[default]
     Unit,
     Infantry,
@@ -83,7 +83,7 @@ impl FirerClass {
 
 /// The target's class as the tests see it: its WhatAmI and flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum FireTargetKind {
+pub enum FireTargetKind {
     /// A NULL target.
     #[default]
     None,
@@ -130,7 +130,7 @@ impl FireTargetKind {
 
 /// A pointer field compared with the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum Link {
+pub enum Link {
     #[default]
     None,
     Target,
@@ -139,7 +139,7 @@ pub(crate) enum Link {
 
 /// `Transporter` (`+0x11C`), the transport this object rides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum Transporter {
+pub enum Transporter {
     #[default]
     None,
     /// The target itself (T9).
@@ -153,7 +153,7 @@ pub(crate) enum Transporter {
 
 /// `RadioLinks[0]` of a tethered Unit (U5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum RadioLink {
+pub enum RadioLink {
     #[default]
     None,
     Building,
@@ -162,7 +162,7 @@ pub(crate) enum RadioLink {
 
 /// A CellClass the tests read: LandType (`+0xEC`) and flags (`+0x140`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct CellFacts {
+pub struct CellFacts {
     pub land_type: i32,
     pub flags: u32,
 }
@@ -176,7 +176,7 @@ const LAND_BEACH: i32 = 6;
 /// The firer's own cell (vt+0x1BC): NULL, or the target itself (I8), or a
 /// cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FirerCell {
+pub enum FirerCell {
     None,
     Target,
     Cell(CellFacts),
@@ -184,7 +184,7 @@ pub(crate) enum FirerCell {
 
 /// One WeaponTypeClass with its warhead and projectile.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct WeaponFacts {
+pub struct WeaponFacts {
     /// `+0xA4` Damage and `+0x98` AmbientDamage (`0x006F3970` sums them).
     pub damage: i32,
     pub ambient_damage: i32,
@@ -217,7 +217,7 @@ pub(crate) struct WeaponFacts {
 
 /// A WarheadTypeClass, as the tests read it against this target.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct WarheadFacts {
+pub struct WarheadFacts {
     pub mind_control: bool, // +0x155
     pub ivan_bomb: bool,    // +0x157
     pub parasite: bool,     // +0x159
@@ -236,7 +236,7 @@ pub(crate) struct WarheadFacts {
 
 /// A BulletTypeClass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ProjectileFacts {
+pub struct ProjectileFacts {
     pub aa: bool, // +0x2A4
     pub ag: bool, // +0x2A5
     pub rot: i32, // +0x2DC
@@ -247,7 +247,7 @@ pub(crate) struct ProjectileFacts {
 
 /// The firer's own fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FirerFacts {
+pub struct FirerFacts {
     /// `+0x2DC` SlaveOwner: an enslaved slave (T2).
     pub enslaved: bool,
     /// vt+0x1D4 (`+0x270`) and vt+0x1D8 (`+0x271`).
@@ -292,7 +292,7 @@ pub(crate) struct FirerFacts {
     pub emp_remaining: i32,
     pub death_frame_counter: i32,
     /// Firestorm 2.0 Infantry `+0x370`: the web timer runs
-    /// ([`GameEntity::is_webbed`](crate::sim::game_entity::GameEntity::is_webbed)).
+    /// ([`GameEntity::is_webbed`](crate::sim::game_entity_state::GameEntity::is_webbed)).
     pub webbed: bool,
     /// Live continuous effects: `+0x304` fire, `+0x308` spark and `+0x314`
     /// railgun particle systems, `+0x324` the Wave.
@@ -425,14 +425,14 @@ impl Default for FirerFacts {
 
 /// SpawnManager counts (`0x006B7D30`, `0x006B7D80`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct SpawnCounts {
+pub struct SpawnCounts {
     pub not_regenerating: i32,
     pub launched_missiles: i32,
 }
 
 /// The firer's TechnoTypeClass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FirerTypeFacts {
+pub struct FirerTypeFacts {
     pub natural: bool,        // +0x693
     pub pushy: bool,          // +0x692
     pub naval_targeting: i32, // +0x600
@@ -512,12 +512,12 @@ fn ares_bomb_fixed(
 
 /// The target's fields (techno fields are read only for a techno target).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct TargetFacts {
+pub struct TargetFacts {
     pub kind: FireTargetKind,
     /// `+0x38` an attached bomb (any ObjectClass).
     pub bomb: bool,
     /// Ares: that bomb's weapon says `IvanBomb.Detachable=no`
-    /// ([`crate::sim::world::Simulation::bomb_detachable`]).
+    /// (the runtime's `Simulation::bomb_detachable`).
     pub bomb_fixed: bool,
     pub in_limbo: bool,          // +0x81
     pub on_bridge: bool,         // +0x8C
@@ -546,7 +546,7 @@ pub(crate) struct TargetFacts {
 
 /// The target's TechnoTypeClass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TargetTypeFacts {
+pub struct TargetTypeFacts {
     pub strength: i32,            // +0xA0
     pub drainable: bool,          // +0x5EF
     pub berserk_friendly: bool,   // +0x690
@@ -560,6 +560,8 @@ pub(crate) struct TargetTypeFacts {
     pub is_simple_deployer: bool,
     pub non_vehicle: bool,
     /// [`ObjectType::is_1x1_with_undeploy`], a Building's vt+0x80 answer.
+    ///
+    /// [`ObjectType::is_1x1_with_undeploy`]: crate::rules::object_type::ObjectType::is_1x1_with_undeploy
     pub is_1x1_with_undeploy: bool,
     /// Phobos `AllowAirstrike=`, `None` when the key is absent.
     pub allow_airstrike: Option<bool>,
@@ -600,7 +602,7 @@ impl Default for TargetTypeFacts {
 
 /// Everything plain one GetFireError call reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct FireFacts {
+pub struct FireFacts {
     /// [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
     pub ares: bool,
     /// [`RuleSet::refuses_shore_trees_to_submerged`](crate::rules::ruleset::RuleSet::refuses_shore_trees_to_submerged).
@@ -625,7 +627,7 @@ pub(crate) struct FireFacts {
 
 /// The questions GetFireError asks other owners. Each is asked only where,
 /// and as often as, the original asks it.
-pub(crate) trait FireQuery {
+pub trait FireQuery {
     /// Target virtual+48 -> Map565730 at 0x006FC18E..0x006FC19C, after T10 and
     /// before T11. Retain the returned Cell identity for T17's sensor query.
     fn retain_target_center_cell(&mut self);
@@ -763,7 +765,7 @@ pub(crate) trait FireQuery {
 }
 
 /// GetFireError through the firer's class override.
-pub(crate) fn get_fire_error(
+pub fn get_fire_error(
     facts: &FireFacts,
     query: &mut impl FireQuery,
     check_range: bool,
@@ -848,7 +850,7 @@ fn unit(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> Fir
         // the vt+0x80 call: any Techno below the threshold may be healed.
         let vehicle = target.kind.techno_class().is_some_and(|class| {
             facts.ares
-                || super::vehicle_like(
+                || super::combat_state::vehicle_like(
                     class,
                     facts.target_type.non_vehicle,
                     facts.target_type.is_1x1_with_undeploy,
@@ -1171,7 +1173,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // run), except a visceroid. Firestorm 2.0's `TechnoClass::Can_Fire`
     // asks Is_Immobilized there (`0x0062F88B`), whose Infantry override
     // (`0x004D5B10`) adds the web.
-    let emp = crate::sim::game_entity::GameEntity::under_emp(
+    let emp = crate::sim::game_entity_state::GameEntity::under_emp(
         firer.emp_remaining,
         (class == FirerClass::Unit).then_some(firer.death_frame_counter),
     ) || firer.webbed;
@@ -1319,7 +1321,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // A bunker can retain an air shot during its firing animation. Check
     // the live target again if it lands or the order changes before release.
     if (high_flying && !weapon.projectile.aa)
-        || (!high_flying && facts.weapon_index == super::combat_weapon::BUNKER_AIR_WEAPON)
+        || (!high_flying && facts.weapon_index == super::BUNKER_AIR_WEAPON)
     {
         return Illegal;
     }
@@ -1550,7 +1552,7 @@ fn effect_live(
 
 /// `0x006F3970` with -1, through GetFireError's weapon query (a garrison
 /// answers its occupant's weapon).
-pub(crate) fn weapon_value(facts: &FireFacts, query: &mut impl FireQuery) -> i32 {
+pub fn weapon_value(facts: &FireFacts, query: &mut impl FireQuery) -> i32 {
     weapon_damage_value(
         facts.firer_type.turret_count,
         facts.firer_type.is_gattling,
@@ -1563,7 +1565,7 @@ pub(crate) fn weapon_value(facts: &FireFacts, query: &mut impl FireQuery) -> i32
 /// of the current weapon for a `TurretCount` type that is not Gattling, else
 /// the truncated average over the non-empty slots 0 and 1. `value` answers
 /// GetWeapon (vt+0x3F8) of a slot as that weapon's Damage + AmbientDamage.
-pub(crate) fn weapon_damage_value(
+pub fn weapon_damage_value(
     turret_count: i32,
     is_gattling: bool,
     current_weapon: i32,
@@ -1589,6 +1591,6 @@ fn facing_off(current: u16, desired: u16, tolerance: i32) -> bool {
     i32::from(current.wrapping_sub(desired) as i16).abs() > tolerance
 }
 
-#[cfg(all(test, tests_sim_combat_d_z))]
+#[cfg(all(test, tests_sim_combat_core))]
 #[path = "fire_error_tests.rs"]
 mod tests;

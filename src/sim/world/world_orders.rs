@@ -7,7 +7,7 @@ use crate::sim::world::FrameEffects;
 
 use super::{SimSoundEvent, Simulation};
 use crate::map::entities::EntityCategory;
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
@@ -768,12 +768,13 @@ pub fn unit_repair_action_with(
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(UnitRepairAction::Move);
     }
+    let cells = terrain.map(NativeCellQuery::isolated);
     let heal_warhead = heal_warhead_against(
         entities,
         interner,
         terrain_objects,
         alliances,
-        terrain,
+        cells.as_ref(),
         overlays,
         binary_frame,
         actor_id,
@@ -799,7 +800,7 @@ pub fn unit_repair_action_with(
     vanilla_unit_heal_arm(
         occupancy,
         interner,
-        terrain,
+        cells.as_ref(),
         actor_id,
         target_id,
         target,
@@ -814,7 +815,7 @@ pub fn unit_repair_action_with(
 fn vanilla_unit_heal_arm(
     occupancy: &OccupancyGrid,
     interner: &StringInterner,
-    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    cells: Option<&NativeCellQuery<'_>>,
     actor_id: u64,
     target_id: u64,
     target: &crate::sim::game_entity::GameEntity,
@@ -831,12 +832,11 @@ fn vanilla_unit_heal_arm(
         target_type.non_vehicle,
         target_type.is_1x1_with_undeploy(),
         || {
-            if let Some(terrain) = resolved_terrain {
-                let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
+            if let Some(cells) = cells {
                 crate::sim::movement::air_movement::is_low_flying_in_query(
                     target,
                     target_status,
-                    &cells,
+                    cells,
                     Some((rules, interner)),
                 )
             } else {
@@ -849,13 +849,21 @@ fn vanilla_unit_heal_arm(
             }
         },
     );
-    if !vehicle || target_id == actor_id {
+    // A sinking vehicle can remain selectable after the repair cutoff.
+    if !vehicle
+        || target_id == actor_id
+        || !crate::sim::movement::air_movement::above_manual_target_cutoff(
+            target,
+            target_status.on_bridge(),
+            cells,
+        )
+    {
         //73FE2F..73FE43 preserves the base action for a Building.
         return (target.category() != EntityCategory::Structure)
             .then_some(UnitRepairAction::Select);
     }
     //73FDE1..73FE06: a grounded aircraft on a building is excluded.
-    if aircraft_rests_on_building(occupancy, resolved_terrain, target) {
+    if aircraft_rests_on_building(occupancy, cells.map(NativeCellQuery::terrain), target) {
         return None;
     }
     // Rules+16F8 is the fixed 1.0 threshold, not an INI condition key.
@@ -899,7 +907,7 @@ fn heal_warhead_against<'a>(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
-    terrain: Option<&ResolvedTerrainGrid>,
+    cells: Option<&NativeCellQuery<'_>>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
     actor_id: u64,
@@ -917,7 +925,6 @@ fn heal_warhead_against<'a>(
     ) else {
         return None;
     };
-    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     combat::combat_weapon::select_weapon_index_against_in_query(
         rules,
         actor,
@@ -929,7 +936,7 @@ fn heal_warhead_against<'a>(
         overlays,
         binary_frame,
         interner,
-        cells.as_ref(),
+        cells,
         Some(alliances),
     )
     .and_then(|index| {
@@ -1152,12 +1159,13 @@ pub fn infantry_heal_action_with(
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(InfantryHealAction::AttackSupport);
     }
+    let cells = terrain.map(NativeCellQuery::isolated);
     let heal_warhead = heal_warhead_against(
         entities,
         interner,
         terrain_objects,
         alliances,
-        terrain,
+        cells.as_ref(),
         overlays,
         binary_frame,
         actor_id,

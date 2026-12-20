@@ -3421,6 +3421,7 @@ fn load_map_first_step(
                 &scenario_descriptor.theater,
                 bridge_destroyability_mode,
                 &scenario_descriptor,
+                startup.smudge_placement(),
                 |sim, ruleset| {
                     if let Some(launch) = match_launch_descriptor.as_ref() {
                         initialize_skirmish_launch_houses(sim, &house_roster, ruleset, launch);

@@ -18,7 +18,7 @@ const names = { Score: 'Music volume', Sound: 'Sound effects', Voice: 'Voice vol
 function section(row: GameRow): Page {
   switch (row.id) {
     case 'GameSpeed': case 'Difficulty': case 'AllowCheats': return 'menu';
-    case 'BuildingProductionQueue': case 'OriginalAi': case 'OriginalAI': return 'offline';
+    case 'BuildingProductionQueue': return 'offline';
     case 'RenderInterpolation': return 'Display';
     case 'Ares': case 'Kratos': case 'Npatch': case 'Phobos': case 'CommanderFeedback':
     case 'CustomEndGameBanner': case 'CustomEndGameScore': case 'CustomEndGameMovie': return 'Extensions';
@@ -45,7 +45,7 @@ function button(parent: HTMLElement, label: string, action: () => void, classNam
 
 interface OptionsContext {
   target: OptionsTarget;
-  onMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer', advanced?: boolean) => void;
+  onMode?: (mode: 'campaign' | 'skirmish' | 'multiplayer') => void;
   onProfile?: (target: OptionsTarget, snapshot: GameOptions) => void;
   running: boolean;
   refreshRules: () => Promise<boolean>;
@@ -159,7 +159,10 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     savedBindings = result.keyboard;
     stale = false;
     rows.clear();
-    for (const row of result.rows) rows.set(row.id, row);
+    for (const row of result.rows) {
+      // Older engines may still advertise the retired skirmish override.
+      if (row.id !== 'OriginalAi' && row.id !== 'OriginalAI') rows.set(row.id, row);
+    }
     revert();
     render();
   }
@@ -279,10 +282,6 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     if (search.value.trim()) element(label, 'small', '', pageTitle(category(row)));
     if (row.id === 'HdLook' && row.disabled) element(label,'small','',msg('Requires HD artwork','需要高清素材包'));
     const field = element(line, 'div', 'go-field');
-    if (row.id === 'OriginalAi' && ctx.onMode) {
-      button(field, words.nav.skirmish + ' →', () => goToMode('skirmish', true), 'go-secondary');
-      return;
-    }
     if (row.kind === 'live') {
       element(field,'span','go-muted',msg('In game only','仅限游戏内'));
       return;
@@ -437,9 +436,9 @@ export function mountGameOptions(host: HTMLElement, ctx: OptionsContext) {
     return section(row);
   }
 
-  function goToMode(mode: 'campaign' | 'skirmish' | 'multiplayer', advanced = false) {
+  function goToMode(mode: 'campaign' | 'skirmish' | 'multiplayer') {
     if (dirty()) return message(msg('Apply or discard your changes first.', '请先应用或撤销更改。'), true);
-    ctx.onMode?.(mode, advanced);
+    ctx.onMode?.(mode);
   }
 
   function modeLinks() {

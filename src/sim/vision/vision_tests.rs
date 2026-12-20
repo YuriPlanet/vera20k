@@ -6,6 +6,31 @@ use crate::sim::intern;
 // -- Flat grid unit tests --
 
 #[test]
+fn elevation_truncates_each_operation_before_the_sight_walk() {
+    for (steps, radius) in [
+        (0, 5),
+        (1, 5),
+        (2, 5),
+        (3, 6),
+        (4, 6),
+        (6, 7),
+        (8, 8),
+        (10, 10),
+    ] {
+        assert_eq!(elevated_sight(5, steps, false), radius, "{steps} steps");
+    }
+    // The source retains the raw radius even when the map caps the walk.
+    assert_eq!(elevated_sight(10, 2, false), 11);
+    assert_eq!(elevated_sight(5, 2, true), 6);
+    assert_eq!(elevated_sight(5, 16, false), 13);
+    let max = i128::from(i32::MAX);
+    assert_eq!(
+        elevated_sight(i32::MAX, i32::MAX, false),
+        (max * (100 + 10 * max) / 100) as i32
+    );
+}
+
+#[test]
 fn owner_visibility_ground_bits_outlive_the_sight_that_set_them() {
     let mut vis = OwnerVisibility::new(2, 2);
     assert_eq!(vis.ground_flags_raw()[3], 0);
