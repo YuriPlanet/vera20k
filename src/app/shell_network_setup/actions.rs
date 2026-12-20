@@ -66,6 +66,7 @@ fn held_while_starting(phase: StartPhase, action: &SetupAction, kick: bool) -> b
         SetupAction::Back => phase.submitted(),
         SetupAction::Select { .. } if kick => phase.submitted(),
         SetupAction::ChooseMap
+        | SetupAction::UseMission(_)
         | SetupAction::Select { .. }
         | SetupAction::Toggle { .. }
         | SetupAction::Trackbar { .. }
@@ -292,13 +293,40 @@ pub fn apply_action(
             Ok(())
         }
         SetupAction::ChooseMap => {
-            if session.campaign_room().is_none()
+            if (session.campaign_room().is_none() || dialog.wol())
                 && session.host()
                 && protocol.as_ref().is_some_and(|protocol| !protocol.locked)
             {
                 outcome = SetupActionOutcome::ChooseMap(dialog);
             }
             Ok(())
+        }
+        SetupAction::UseMission(pick) => {
+            if route != ShellRoute::NetworkSetup
+                || !dialog.modern
+                || !dialog.wol()
+                || !session.host()
+                || !protocol
+                    .as_ref()
+                    .is_some_and(|p| !p.locked && !p.quick_match)
+            {
+                return SetupActionOutcome::None;
+            }
+            super::campaign_room::select(
+                game_config,
+                renderer,
+                route,
+                multiplayer_setup,
+                protocol,
+                wol,
+                dialogs,
+                shell_layout,
+                session,
+                session_mode,
+                process_assets,
+                strings,
+                super::campaign_room::Edit::Mission(pick),
+            )
         }
         SetupAction::ToggleReady => {
             let ready = session
@@ -919,9 +947,11 @@ fn select(
             session_mode,
             process_assets,
             strings,
-            control,
-            combo.row,
-            value,
+            super::campaign_room::Edit::Combo {
+                control,
+                row: combo.row,
+                value,
+            },
         );
     }
     // The team bar's lists: the caption and a grey item do nothing.
@@ -1653,6 +1683,22 @@ pub fn open_choose_map(
             .position(|record| record.file_name.eq_ignore_ascii_case(file))
     });
     let setup_open = protocol.is_some_and(|p| !p.quick_match);
+    let campaigns = protocol
+        .filter(|p| {
+            session_mode == SessionMode::Wol
+                && session.host()
+                && !p.quick_match
+                && !p.locked
+                && !p.campaign_catalog.is_empty()
+        })
+        .map(|p| {
+            super::campaign_room::chooser(
+                &p.campaign_catalog,
+                session.campaign_room(),
+                strings,
+                process_assets,
+            )
+        });
     crate::app::shell_skirmish::open_choose_map_modal(
         config,
         renderer,
@@ -1669,6 +1715,7 @@ pub fn open_choose_map(
         strings,
         mode_id,
         record_index,
+        campaigns,
     );
 }
 
@@ -1708,10 +1755,12 @@ pub fn commit_map_selection(
     let mode_changed = session
         .network_setup()
         .is_none_or(|launch| launch.mode.id != mode_id);
-    let changed = session
-        .network_setup()
-        .and_then(|launch| launch.selected_map_file.as_deref())
-        .is_none_or(|current| !current.eq_ignore_ascii_case(&file))
+    let leaving_campaign = session.campaign_room().is_some();
+    let changed = leaving_campaign
+        || session
+            .network_setup()
+            .and_then(|launch| launch.selected_map_file.as_deref())
+            .is_none_or(|current| !current.eq_ignore_ascii_case(&file))
         || session
             .network_map_metadata()
             .is_none_or(|current| current.display_name != metadata.display_name);
@@ -1731,6 +1780,11 @@ pub fn commit_map_selection(
     else {
         return Ok(false);
     };
+    if leaving_campaign {
+        let speed = super::campaign_room::speed_and_options(session)?;
+        session.accept_campaign_room(None, speed)?;
+        super::invalidate_network_agreement(protocol, session)?;
+    }
     for human in change.removed {
         queue(
             protocol,
@@ -1787,6 +1841,13 @@ mod tests {
             control: 0,
             value: 0,
         };
+        let mission =
+            SetupAction::UseMission(crate::ui::skirmish_shell::map_browser::MissionPick {
+                series: "series".into(),
+                stage: "second".into(),
+            });
+        assert!(held_while_starting(StartPhase::Preparing, &mission, false));
+        assert!(held_while_starting(StartPhase::Submitted, &mission, false));
         let drag = SetupAction::DropRow {
             row: 1,
             group: SetupGroup::Spectators,

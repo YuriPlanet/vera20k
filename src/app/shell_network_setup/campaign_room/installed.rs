@@ -46,6 +46,24 @@ pub(super) fn series(process: &ProcessAssets) -> Vec<CampaignSeries> {
         return Vec::new();
     };
     let mapsel = selection(process);
+    // Localized mission names are presentation data, outside the shared manifest.
+    let missions = process.manager().and_then(|assets| {
+        crate::rules::retail_sources::select_ini(assets, assets.ini_roots().mission()).ok()
+    });
+    let mission_names: std::collections::HashMap<_, _> = missions
+        .as_ref()
+        .map(|source| {
+            source
+                .ini
+                .section_names()
+                .into_iter()
+                .filter_map(|name| {
+                    let key = source.ini.section(name)?.read_string("UIName", "", 32);
+                    (!key.is_empty()).then(|| (name.to_ascii_uppercase(), key))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     campaigns
         .iter()
         .enumerate()
@@ -57,6 +75,20 @@ pub(super) fn series(process: &ProcessAssets) -> Vec<CampaignSeries> {
             )
             .map_err(|error| log::debug!("Cannot offer campaign {}: {error:#}", campaign.id()))
             .ok()
+            .map(|mut entry| {
+                entry.mission_keys = entry
+                    .manifest
+                    .stages
+                    .iter()
+                    .map(|stage| {
+                        mission_names
+                            .get(&stage.map.to_ascii_uppercase())
+                            .cloned()
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                entry
+            })
         })
         .collect()
 }
@@ -109,5 +141,6 @@ fn entry(
         id,
         manifest,
         installed_label: Some(label),
+        mission_keys: Vec::new(),
     })
 }

@@ -1326,7 +1326,7 @@ impl SetupView {
             BACK | CHAT | CHAT_LOG | GAME_OPTIONS => true,
             LOBBY => self.lobby_enabled,
             START => self.dialog.host && self.start_rules_ready && self.players_ready,
-            CHOOSE_MAP => self.dialog.host && !self.campaign,
+            CHOOSE_MAP => self.dialog.host && (!self.campaign || self.dialog.wol()),
             PAGE => self.dialog.wol(),
             PREVIOUS_ROWS => self.first_row > 0,
             NEXT_ROWS => self.first_row + self.page_len < self.row_count,
@@ -1377,6 +1377,7 @@ pub enum SetupAction {
     ToggleReady,
     Back,
     ChooseMap,
+    UseMission(crate::ui::skirmish_shell::map_browser::MissionPick),
     Select {
         control: u16,
         value: i32,

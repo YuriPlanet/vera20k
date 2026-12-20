@@ -178,7 +178,9 @@ pub fn render_multiplayer_setup(
     let leaving = exit.is_some();
     let wave = exit.or_else(|| chrome.first_paint_slide().cloned());
     let sliding = wave.is_some();
-    if let Some(index) = view.selected_map_index {
+    if view.campaign && view.dialog.wol() {
+        shell_art.clear_map_preview();
+    } else if let Some(index) = view.selected_map_index {
         ensure_map_preview_texture(
             platform,
             config,
@@ -750,6 +752,22 @@ pub fn render_multiplayer_setup(
             texts.extend(chat.texts);
         }
         if !sliding {
+            if view.dialog.wol()
+                && let Some(room) = session.campaign_room()
+                && let Some(side) = crate::app::shell_network_setup::campaign_room::emblem(
+                    process_assets,
+                    room.series(),
+                )
+                && let Some(Some(emblem)) = atlas.campaign_emblems.get(side.slot())
+            {
+                push_entry_fitted(
+                    &mut controls,
+                    *emblem,
+                    layout.map_preview,
+                    scale,
+                    SHELL_CONTROL_DEPTH,
+                );
+            }
             if let Some(preview) = shell_art.map_preview() {
                 let picture = preview.size();
                 overlay.preview =

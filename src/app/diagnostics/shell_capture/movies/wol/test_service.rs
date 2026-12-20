@@ -7,6 +7,82 @@ use super::*;
 /// C9 in the test service's game: the host's options, then the target's
 /// departure or kick through the production lobby sinks.
 impl WolCapture {
+    /// Inspect the real chooser before and after selecting a noninitial stage.
+    pub(super) fn choose_mission(
+        &mut self,
+        host: &mut dyn ShellCaptureHost,
+        frame: u32,
+    ) -> Result<()> {
+        use crate::app::diagnostics::shell_capture::skirmish::click_chooser;
+        use crate::ui::skirmish_shell::map_browser::CAMPAIGNS;
+        let layout = {
+            let owners = host.owners();
+            crate::app::frontend::shell_layout::choose_map_layout(
+                owners.renderer,
+                owners.frontend.chrome.screen(),
+                owners.frontend.chrome.shell_route(),
+                owners.frontend.skirmish_shell_state,
+            )
+        };
+        let center = |r: RectPx| (r.x + r.w / 2, r.y + r.h / 2);
+        let category = {
+            let owners = host.owners();
+            let modal = owners
+                .frontend
+                .skirmish_shell_state
+                .choose_map_modal()
+                .context("picker")?;
+            let index = modal
+                .mode_rows()
+                .iter()
+                .position(|m| m.id == CAMPAIGNS)
+                .context("Campaigns category")?;
+            modal
+                .mode_geometry(&layout)
+                .row(index.saturating_sub(modal.mode_top_index))
+        };
+        click_chooser(host, center(category));
+        let mission = {
+            let owners = host.owners();
+            let modal = owners
+                .frontend
+                .skirmish_shell_state
+                .choose_map_modal()
+                .context("picker")?;
+            ensure!(
+                modal.campaigns_selected() && modal.selected_record_index().is_none(),
+                "campaigns selected a regular map"
+            );
+            modal.map_geometry(&layout).row(2)
+        };
+        click_chooser(host, center(mission));
+        {
+            let owners = host.owners();
+            let modal = owners
+                .frontend
+                .skirmish_shell_state
+                .choose_map_modal()
+                .context("picker")?;
+            let pick = modal
+                .selected_mission()
+                .context("selecting the second mission")?;
+            ensure!(
+                modal.highlighted_filtered_index == Some(2)
+                    && owners.match_state.session.campaign_room().is_none(),
+                "browsing changed room options"
+            );
+            self.event(frame, json!({"series": pick.series, "stage": pick.stage}));
+        }
+        if self.target != WolTarget::ModernCampaigns(CampaignPage::Missions) {
+            click_chooser(host, center(layout.rect(0x6C5)));
+            self.phase = WolPhase::CampaignRoom;
+        } else {
+            restore_neutral_pointer(host);
+            self.settle();
+        }
+        Ok(())
+    }
+
     /// Test-service C2 with its stand-in guest: the join sink `0x7A6100`,
     /// the first `R` (`0x7A8260`) and `A1` (`0x77E900`).
     pub(super) fn service_host(

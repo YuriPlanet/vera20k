@@ -141,6 +141,8 @@ pub struct SkirmishShellChromeAtlas {
     /// VERA: the generic shell background, blurred, behind wide Options and
     /// the other wide pages that show it at 4:3.
     pub wide_shell_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    /// Static campaign menu emblems in the online map and room previews.
+    pub campaign_emblems: [Option<SkirmishShellChromeEntry>; 2],
     pub right_panel_top_sdtp: Option<SkirmishShellChromeEntry>,
     pub right_panel_top_highlight_sdtp_frame1: Option<SkirmishShellChromeEntry>,
     pub right_panel_tile_sdbtnbkgd: Option<SkirmishShellChromeEntry>,
@@ -457,6 +459,17 @@ pub fn build_skirmish_shell_chrome_atlas(
     let shell = load_palette(assets, "SHELL.PAL")?;
     let shell2 = load_palette(assets, "SHELL2.PAL")?;
     let mut art = ChromeArt::new(assets, "Skirmish shell");
+    let emblems = crate::render::main_menu_shell_chrome::campaign_art_names(false);
+    for (slot, file) in emblems[..2].iter().enumerate() {
+        let name = if crate::util::ra2_launch::enabled() {
+            "FSSCRN.PAL"
+        } else {
+            crate::render::main_menu_shell_chrome::CAMPAIGN_ART_PALETTES[slot]
+        };
+        if let Some(palette) = load_palette(assets, name) {
+            art.shp(file, &palette, 0..1, file, Need::Silent);
+        }
+    }
     // Original SDWRNANM header supplies 91 frames; keep the runtime sequence
     // bounded by the available retail frames, without stretching the canvas.
     art.shp_run("SDWRNANM.SHP", &shell2, "sdwrnanm.shp", 91);
@@ -746,6 +759,7 @@ pub fn build_skirmish_shell_chrome_atlas(
         setup_backgrounds: setup_background_pair(yr_original_style, first, get),
         client_skirmish_background: get("client-skirmish-background"),
         launcher_warning_frames: labels.run("sdwrnanm.shp"),
+        campaign_emblems: std::array::from_fn(|i| first(&emblems[i].to_ascii_lowercase())),
         right_panel_top_sdtp: first("sdtp.shp"),
         right_panel_top_highlight_sdtp_frame1: labels.frame("sdtp.shp", 1),
         right_panel_tile_sdbtnbkgd: first("sdbtnbkgd.shp"),

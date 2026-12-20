@@ -3034,6 +3034,7 @@ impl App {
                         }
                         return true;
                     }
+                    ChooseMapLeave::UseMission(pick) => ShellExitThen::ChooseMission(pick),
                     ChooseMapLeave::Cancel => ShellExitThen::CloseChooseMap,
                     ChooseMapLeave::CreateRandomMap => ShellExitThen::ChooseMapRandomMap,
                 };

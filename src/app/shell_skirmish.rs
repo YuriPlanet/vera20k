@@ -39,6 +39,8 @@ const VALIDATION_BOX: crate::ui::shell::descriptor::DialogResourceId =
 pub enum ChooseMapLeave {
     /// Slide Choose Map out, open Random Map, and load/generate the saved seed.
     UseSavedSeed(SavedSeedFile),
+    /// Apply the exact campaign and mission together after the picker closes.
+    UseMission(crate::ui::skirmish_shell::map_browser::MissionPick),
     /// Slide Choose Map out and commit the selection stored in `modal.use_selection`.
     UseSelection,
     /// Finish an already closed editor after its room confirms or declines.
@@ -1049,6 +1051,7 @@ pub fn open_choose_map_from_skirmish(
         strings,
         mode_id,
         record_index,
+        None,
     );
 }
 
@@ -1081,6 +1084,7 @@ pub fn open_choose_map_modal(
     strings: &Strings,
     selected_mode_id: i32,
     current_record_index: Option<usize>,
+    campaigns: Option<crate::ui::skirmish_shell::map_browser::Campaigns>,
 ) {
     skirmish_shell.statics_mut().hover("", Instant::now());
     crate::ui::skirmish_shell::choose_map_page::close(dialogs);
@@ -1126,6 +1130,9 @@ pub fn open_choose_map_modal(
             modal.add_random_maps_row(maps.modes());
         }
         modal.add_favorites_row(favorites);
+        if let Some(campaigns) = campaigns {
+            modal.add_campaigns(campaigns);
+        }
         if online {
             modal.add_online_maps_row();
             modal.set_online_categories(maps.library().folders());
@@ -1489,7 +1496,8 @@ pub fn choose_map_pointer(
     skirmish_aux.set_choose_map_last_mode_row(last_mode_row);
     sounds.extend(pointer_out.cues.into_iter().map(UiSound::from));
     if pointer_out.rebuilt {
-        if let Some(path) = map_view_path(config, chrome.shell_route())
+        if !modal.campaigns_selected()
+            && let Some(path) = map_view_path(config, chrome.shell_route())
             && let Err(error) =
                 crate::util::file_system::write(path, modal.selected_mode.id.to_string().as_bytes())
         {
@@ -1641,6 +1649,13 @@ fn choose_map_button(
     let layout = choose_map_layout(renderer, chrome.screen(), chrome.shell_route(), skirmish_shell);
     let modal = skirmish_shell.choose_map_modal_mut()?;
     match fired_button {
+        ChooseMapModalButton::UseMap0x6c5 if modal.campaigns_selected() => Some(
+            ChooseMapLeave::UseMission(modal.selected_mission()?.clone()),
+        ),
+        ChooseMapModalButton::CreateRandomMap0x583 if modal.campaigns_selected() => {
+            modal.back_to_maps(maps.modes(), maps.catalog().records(), &layout);
+            None
+        }
         ChooseMapModalButton::UseMap0x6c5 if modal.random_maps_selected() => {
             let seed = modal.selected_saved_seed()?;
             Some(ChooseMapLeave::UseSavedSeed(seed.file_name.clone()))
@@ -2172,6 +2187,21 @@ pub fn update_choose_map_modal_status_help(
         return;
     };
     let mode_help = match target {
+        Target::ModeListRow0x6eb { mode }
+            if mode.id == crate::ui::skirmish_shell::map_browser::CAMPAIGNS =>
+        {
+            Some(crate::i18n::tr("GUI:SelectMission"))
+        }
+        Target::Button(ChooseMapModalButton::CreateRandomMap0x583)
+            if modal.is_some_and(|m| m.campaigns_selected()) =>
+        {
+            Some(crate::i18n::tr("VERA:BackToMaps"))
+        }
+        Target::Button(ChooseMapModalButton::UseMap0x6c5)
+            if modal.is_some_and(|m| m.campaigns_selected()) =>
+        {
+            Some(crate::i18n::tr("VERA:UseMission"))
+        }
         Target::ModeListRow0x6eb { mode } => mode
             .resolve(maps.modes())
             .filter(|mode| !mode.tooltip_key.is_empty())

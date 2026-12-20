@@ -486,13 +486,18 @@ pub fn view(
         dialog.rows_per_page()
     };
     let stock_mode_label = label(strings, &mode.ui_name_key);
-    let mut combos = super::campaign_room::setup_selectors(
-        &protocol.campaign_catalog,
-        session.campaign_room(),
-        host,
-        &stock_mode_label,
-        |key, fallback| strings.label(key, fallback),
-    );
+    let online = dialog.modern && dialog.wol();
+    let mut combos = if online {
+        Vec::new()
+    } else {
+        super::campaign_room::setup_selectors(
+            &protocol.campaign_catalog,
+            session.campaign_room(),
+            host,
+            &stock_mode_label,
+            |key, fallback| strings.label(key, fallback),
+        )
+    };
     let mut row_icons = std::array::from_fn(|_| None);
     let mut headers = std::array::from_fn(|_| None);
     for visible_row in 0..rows {
@@ -1161,6 +1166,20 @@ pub fn view(
             combo.list_w = roster_list_width(&combo.choices, |text| font.text_width(text));
         }
     }
+    let (mode_label, map_label) = if online && let Some(room) = session.campaign_room() {
+        super::campaign_room::online_labels(&protocol.campaign_catalog, room, strings)
+    } else {
+        let mode = if launch.selected_map_file.is_none() {
+            label(strings, "GUI:None")
+        } else {
+            stock_mode_label
+        };
+        let map = super::campaign_room::stage_label(ctx.protocol, session).unwrap_or_else(|| {
+            super::map_display_name(maps.catalog(), session)
+                .map_or_else(|| label(strings, "GUI:None"), str::to_owned)
+        });
+        (mode, map)
+    };
     Some(SetupView {
         campaign,
         first_row,
@@ -1247,15 +1266,8 @@ pub fn view(
         headers,
         lobby_enabled: dialog.wol() && crate::app::shell_wol::lobby_visits(ctx.wol),
         drag_rows,
-        mode_label: if launch.selected_map_file.is_none() {
-            label(strings, "GUI:None")
-        } else {
-            stock_mode_label
-        },
-        map_label: super::campaign_room::stage_label(ctx.protocol, session).unwrap_or_else(|| {
-            super::map_display_name(maps.catalog(), session)
-                .map_or_else(|| label(strings, "GUI:None"), str::to_owned)
-        }),
+        mode_label,
+        map_label,
         selected_map_index: map_index,
         cooperative,
         cooperative_description: coop.as_ref().and_then(|coop| coop.description).map(

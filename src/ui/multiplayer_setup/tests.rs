@@ -1185,6 +1185,20 @@ fn accept_prompt_flash_starts_off_stops_and_restarts_at_its_own_phase() {
 }
 
 #[test]
+fn only_an_unlocked_online_host_can_reopen_the_map_picker_during_a_campaign() {
+    let mut view = vera_room_view();
+    view.campaign = true;
+    assert!(view.enabled(CHOOSE_MAP));
+    view.locked = true;
+    assert!(!view.enabled(CHOOSE_MAP));
+    view.locked = false;
+    view.dialog.host = false;
+    assert!(!view.enabled(CHOOSE_MAP));
+    view.dialog = dialog(true, SetupFlavor::Lan, true);
+    assert!(!view.enabled(CHOOSE_MAP));
+}
+
+#[test]
 fn only_the_vera_room_relabels_customize_battle() {
     for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
         assert_eq!(
