@@ -39,6 +39,38 @@ fn named_conversion_keeps_bytes_after_the_snapshot() {
 }
 
 #[test]
+fn older_bombs_keep_first_word_sight_and_start_with_empty_extra_words() {
+    use crate::sim::bomb::Bomb;
+    use crate::sim::world::Simulation;
+
+    let mut sim = Simulation::with_seed(1);
+    let mut bomb = Bomb::planted(
+        5,
+        sim.intern("Russians"),
+        10,
+        100,
+        Some("CrazyIvanBombTick".into()),
+        Some(sim.intern("IvanBomber")),
+        true,
+    );
+    let first = (1 << 63) | 1;
+    bomb.refresh_visibility(&[first, 2, 4]);
+    let previous = previous_layout(0xFA17_197B).unwrap();
+    let old = save_codec::serialize_previous(&bomb, &previous).unwrap();
+    let mut missing = Vec::new();
+    let (restored, rest): (Bomb, _) =
+        save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].1, &[0; 8]);
+    assert_eq!(restored.visibility_word(0), first);
+    assert_eq!(restored.visibility_word(1), 0);
+    assert_eq!(restored.visibility_word(2), 0);
+    bomb.refresh_visibility(&[first]);
+    assert_eq!(restored, bomb);
+}
+
+#[test]
 fn mind_control_threat_delay_converts_zero_for_older_writers() {
     use crate::sim::capture_manager::MindControlLink;
 

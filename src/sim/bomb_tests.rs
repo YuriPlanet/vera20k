@@ -467,7 +467,10 @@ fn native_world(input: &serde_json::Value, rules: &RuleSet) -> NativeWorld {
             (fields["ticking_sound"].as_i64() != Some(-1)).then(|| "CrazyIvanBombTick".to_owned()),
         );
         if technos[slot]["visible"].as_u64() == Some(1) {
-            bomb.note_seen_by(house_bit(&sim.houses.order(), local));
+            let (word, bit) = house_bit(&sim.houses, local).unwrap();
+            let mut seen_by = vec![0; word + 1];
+            seen_by[word] = bit;
+            bomb.refresh_visibility(&seen_by);
         }
         sim.bombs.records.insert(ids[slot], bomb.clone());
         sim.bombs.carriers.insert(ids[slot]);
@@ -966,6 +969,84 @@ fn a_bomb_survives_a_snapshot() {
     assert_eq!(restored.state_hash(), sim.state_hash());
     // `BombListClass::Clear` runs before a load and Save skips the countdown.
     assert_eq!(restored.bombs.visibility_countdown, 45);
+}
+
+#[test]
+fn planter_and_detector_sight_follow_the_full_house_order_through_a_save() {
+    let rules = rules();
+    for (planter, detector) in [
+        (63, 64),
+        (64, 119),
+        (119, 127),
+        (127, 63),
+        (128, 129),
+        (255, 256),
+    ] {
+        let mut sim = sim(28);
+        let count = 130.max(detector + 1);
+        for index in 2..count {
+            let id = sim.interner.intern(&format!("House{index}"));
+            sim.houses
+                .register(HouseState::new(id, 0, None, false, 0, 10));
+        }
+        let unknown = sim.interner.intern("Unregistered");
+        let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
+        let ivan = spawn(&mut sim, &rules, "IVAN", &format!("House{planter}"), 11, 10);
+        let engineer = spawn(
+            &mut sim,
+            &rules,
+            "ENGINEER",
+            &format!("House{detector}"),
+            13,
+            10,
+        );
+        let far = spawn(&mut sim, &rules, "HTNK", "Americans", 24, 10);
+        let other = spawn(&mut sim, &rules, "IVAN", "Russians", 23, 10);
+        sim.bomb_attach_for_test(ivan, Some(tank), &rules);
+        sim.bomb_attach_for_test(other, Some(far), &rules);
+        let check = |sim: &Simulation, expected: &[usize]| {
+            assert_eq!(sim.houses.order().len(), count);
+            for (index, &house) in sim.houses.order().iter().enumerate() {
+                assert_eq!(
+                    sim.bomb_seen_by(tank, house),
+                    expected.contains(&index),
+                    "planter {planter}, detector {detector}, viewer {index}"
+                );
+                assert_eq!(
+                    sim.bomb_seen_by(far, house),
+                    !expected.is_empty() && index == 1,
+                    "only the second planter sees the distant bomb"
+                );
+            }
+            assert!(!sim.bomb_seen_by(tank, unknown));
+        };
+        let hash = sim.state_hash();
+        sim.bomb_list_update_for_test(&rules);
+        check(&sim, &[]);
+        sim.bomb_list_update_for_test(&rules);
+        check(&sim, &[planter, detector]);
+        assert_eq!(sim.state_hash(), hash, "sight is local feedback");
+
+        let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bomb", 0);
+        let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
+            .unwrap()
+            .sim;
+        restored.restore_after_snapshot_load().unwrap();
+        check(&restored, &[planter, detector]);
+        // Leaving sight takes effect only at the next refresh.
+        let (_, status) = restored
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(engineer)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
+        for _ in 0..45 {
+            restored.bomb_list_update_for_test(&rules);
+        }
+        check(&restored, &[planter, detector]);
+        restored.bomb_list_update_for_test(&rules);
+        check(&restored, &[planter]);
+    }
 }
 
 /// The fixture with three Ares bomb weapons: the Russian light tank's

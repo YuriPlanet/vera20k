@@ -238,13 +238,10 @@ pub(crate) const fn ticking_sound_carrier(owner: u64) -> Option<u64> {
     }
 }
 
-/// A house's bit in `Bomb::seen_by`: its place in the house order (none past 64).
-fn house_bit(house_order: &[InternedId], house: InternedId) -> u64 {
-    house_order
-        .iter()
-        .position(|&candidate| candidate == house)
-        .filter(|&index| index < 64)
-        .map_or(0, |index| 1 << index)
+/// Word and bit for the house's position in the registered roster.
+fn house_bit(houses: &Houses, house: InternedId) -> Option<(usize, u64)> {
+    let index = houses.index_of(house)?;
+    Some((index / 64, 1 << (index % 64)))
 }
 
 /// UpdateAll's range test (`0x00438D9C..0x00438E0B`): each axis `detector -
@@ -353,9 +350,10 @@ pub fn bomb_seen_by(
     house: InternedId,
 ) -> bool {
     entities.get(carrier).is_some()
-        && bombs
-            .record(carrier)
-            .is_some_and(|bomb| bomb.seen_by() & house_bit(&houses.order(), house) != 0)
+        && bombs.record(carrier).is_some_and(|bomb| {
+            house_bit(houses, house)
+                .is_some_and(|(word, bit)| bomb.visibility_word(word) & bit != 0)
+        })
 }
 
 impl Simulation {
@@ -436,7 +434,6 @@ impl Simulation {
         if bombs.carriers.is_empty() {
             return;
         }
-        let order = &houses.order();
         // The detectors (`BombList+0x1C`): `TechnoClass::Unlimbo` adds an
         // object whose type has a nonzero BombSight (`0x006F6D70`), `Limbo`
         // takes it out (`0x006F6B7A`). Coordinates are GetCoords (`vt+0x48`).
@@ -448,41 +445,36 @@ impl Simulation {
             let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            if object.bomb_sight != 0 {
+            if object.bomb_sight != 0
+                && let Some(house) = house_bit(houses, entity.owner())
+            {
                 detectors.push((
-                    house_bit(order, entity.owner()),
+                    house,
                     object_get_coords(entity, status.on_bridge(), resolved_terrain.as_ref()),
                     object.bomb_sight.wrapping_shl(8),
                 ));
             }
         }
-        let mut refreshed = Vec::with_capacity(bombs.carriers.len());
-        for &carrier in &bombs.carriers {
+        // Reuse one scratch mask. All detector positions were sampled above,
+        // so replacing a record cannot affect the next carrier's sight.
+        let mut seen_by: smallvec::SmallVec<[u64; 4]> =
+            smallvec::smallvec![0; houses.order().len().div_ceil(64)];
+        for (&carrier, bomb) in &mut bombs.records {
             let Some((entity, status)) = substrate.entities.get_with_status(carrier) else {
                 continue;
             };
-            let Some(bomb) = bombs.records.get(&carrier) else {
-                continue;
-            };
             let center = object_get_coords(entity, status.on_bridge(), resolved_terrain.as_ref());
-            let mut seen_by = house_bit(order, bomb.planter_house());
-            for &(house, detector, range) in &detectors {
-                if seen_by & house == 0 && within_bomb_sight(detector, center, range) {
-                    seen_by |= house;
+            seen_by.fill(0);
+            if let Some((word, bit)) = house_bit(houses, bomb.planter_house()) {
+                seen_by[word] = bit;
+            }
+            for &((word, bit), detector, range) in &detectors {
+                if seen_by[word] & bit == 0 && within_bomb_sight(detector, center, range) {
+                    seen_by[word] |= bit;
                 }
             }
-            refreshed.push((carrier, seen_by));
-        }
-        for (carrier, seen_by) in refreshed {
-            if let Some(bomb) = bombs.records.get_mut(&carrier)
-                && bomb.seen_by() != seen_by
-            {
-                log::info!(
-                    "BOMB {carrier} seen by {:#x} (was {:#x})",
-                    seen_by,
-                    bomb.seen_by()
-                );
-                bomb.note_seen_by(seen_by);
+            if bomb.refresh_visibility(&seen_by) {
+                log::info!("BOMB {carrier} seen by {seen_by:x?}");
             }
         }
     }
