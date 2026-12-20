@@ -328,6 +328,7 @@ pub(super) fn refresh_fog(
             fog.by_owner().len()
         );
         for (owner, vis) in fog.by_owner().iter() {
+            let owner = houses.display_name(*owner, interner);
             let total = vis.width() as u32 * vis.height() as u32;
             let visible_count = vis.cells_raw().iter().filter(|c| **c & 0x02 != 0).count();
             let revealed_count = vis.cells_raw().iter().filter(|c| **c & 0x01 != 0).count();
@@ -344,7 +345,7 @@ pub(super) fn refresh_fog(
         let mut entity_stats: DiagMap<String, (u32, u16, u16, u16, u16)> = DiagMap::new();
         for entity in entities.values() {
             let entry = entity_stats
-                .entry(interner.resolve(entity.owner()).to_string())
+                .entry(houses.display_name(entity.owner(), interner).to_owned())
                 .or_insert((0, u16::MAX, u16::MAX, 0, 0));
             entry.0 += 1;
             entry.1 = entry.1.min(entity.position.rx());

@@ -294,7 +294,7 @@ mod map_wall_owner_candidate_tests {
                             (
                                 id,
                                 sim.interner().resolve(entity.type_ref()),
-                                sim.interner().resolve(entity.owner()),
+                                sim.house_display_name(entity.owner()),
                                 (entity.position.rx(), entity.position.ry()),
                                 status.in_limbo(),
                             )

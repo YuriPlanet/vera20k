@@ -2740,6 +2740,7 @@ fn run_special_detonation_arm(
                 ares_ivan_bomb_detonation(
                     &mut world.substrate,
                     &world.interner,
+                    &world.houses,
                     &world.terrain_objects,
                     &world.house_alliances,
                     &mut world.sound_events,
@@ -2754,6 +2755,7 @@ fn run_special_detonation_arm(
                 bomb_attach(
                     &mut world.substrate,
                     &world.interner,
+                    &world.houses,
                     &world.house_alliances,
                     &mut world.sound_events,
                     world.map.resolved_terrain.as_ref(),

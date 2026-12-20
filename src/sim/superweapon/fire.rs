@@ -1345,7 +1345,7 @@ fn launch(
                 ) {
                     sim.apply_call_follow_ups(rules, frame_effects);
                 }
-                super::iron_curtain::finish_launch(&sim.interner, walk);
+                super::iron_curtain::finish_launch(&sim.interner, &sim.houses, walk);
             }
         }
         SuperWeaponKind::ForceShield => {

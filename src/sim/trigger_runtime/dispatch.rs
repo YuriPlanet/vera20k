@@ -97,7 +97,7 @@ impl Simulation {
         }
         #[cfg(any(test, feature = "dev-overlays"))]
         let trace_house = |sim: &mut Self, end: bool| {
-            let house = sim.interner.resolve(house).to_owned();
+            let house = sim.house_display_name(house).to_owned();
             Self::trace_event(
                 &mut sim.trigger_runtime,
                 sim.session.binary_frame(),
@@ -696,10 +696,8 @@ impl Simulation {
             if terrain.native_cell_flags(identity) & flag == 0 {
                 continue;
             }
-            let bounds = crate::sim::cell_rect::native_start_bounds_from_session(
-                self.session(),
-                terrain,
-            );
+            let bounds =
+                crate::sim::cell_rect::native_start_bounds_from_session(self.session(), terrain);
             let count = if kind == 25 {
                 bounds.width
             } else {

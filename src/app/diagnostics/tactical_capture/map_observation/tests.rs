@@ -158,6 +158,80 @@ fn bomb_and_fire_snapshots_read_retained_owners_without_advancing_state() {
 }
 
 #[test]
+fn bomb_observation_names_a_repeated_planter_by_its_stored_name() {
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::house_state::HouseState;
+    use crate::sim::world::Simulation;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nIvanTimedDelay=450\n[InfantryTypes]\n0=IVAN\n\
+         [VehicleTypes]\n0=HTNK\n[IVAN]\nStrength=125\n[HTNK]\nStrength=400\n",
+    ))
+    .unwrap();
+    let mut sim = Simulation::new();
+    let first = sim.intern("GDI");
+    let duplicate = sim.intern("\0HOUSE:1:GDI");
+    sim.houses_mut_for_test()
+        .register(HouseState::new(first, 0, None, false, 1000, 10));
+    let mut second = HouseState::new(duplicate, 0, None, true, 1000, 10);
+    second.initialize_scenario_name("GDI");
+    sim.houses_mut_for_test().register(second);
+    let planter = sim
+        .spawn_object_at_height("IVAN", duplicate, 10, 10, 0, 0, &rules)
+        .unwrap();
+    let carrier = sim
+        .spawn_object_at_height("HTNK", "GDI", 11, 10, 0, 0, &rules)
+        .unwrap();
+    sim.bomb_attach_for_test(planter, Some(carrier), &rules);
+    let snapshot = sim.bomb_observation(MAX_OBSERVATION_SAMPLES + 1);
+    assert_eq!(snapshot.records.len(), 1);
+    assert_eq!(snapshot.records[0].planter_house, "GDI");
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(!encoded.contains("HOUSE:") && !encoded.contains("\\u0000"));
+}
+
+#[test]
+fn stored_owner_selectors_watch_repeated_scenario_houses() {
+    let mut profile = example();
+    profile.observe_owners = Some(vec!["GDI".to_owned()]);
+    assert!(profile.observes_owner("\0HOUSE:1:GDI", "GDI"));
+    assert!(profile.observes_owner("GDI", "GDI"));
+    assert!(!profile.observes_owner("\0HOUSE:2:Nod", "Nod"));
+    let observation = MapObservation::default();
+    assert!(observation.observes_actor(&profile, 1, "\0HOUSE:1:GDI", "GDI", "HTNK"));
+    assert!(!observation.observes_actor(&profile, 1, "\0HOUSE:2:Nod", "Nod", "HTNK"));
+
+    let mut exact = example();
+    exact.observe_owners = Some(vec!["\0HOUSE:1:GDI".to_owned()]);
+    assert!(exact.observes_owner("\0HOUSE:1:GDI", "GDI"));
+    assert!(!exact.observes_owner("GDI", "GDI"));
+    assert!(!exact.observes_owner("\0HOUSE:2:GDI", "GDI"));
+}
+
+#[test]
+fn building_placement_projection_uses_stored_name_for_repeated_issuer() {
+    use crate::sim::house_state::HouseState;
+    use crate::sim::houses::Houses;
+
+    let mut input = crate::app::input::state::MatchInputState::new(
+        crate::app::input::hotkeys::HotkeyBindings::default(),
+    );
+    let mut interner = crate::sim::intern::StringInterner::new();
+    let first = interner.intern("GDI");
+    let duplicate = interner.intern("\0HOUSE:1:GDI");
+    let mut houses = Houses::default();
+    houses.register(HouseState::new(first, 0, None, true, 1000, 10));
+    let mut second = HouseState::new(duplicate, 0, None, true, 1000, 10);
+    second.initialize_scenario_name("GDI");
+    houses.register(second);
+    assert!(input.begin_building_placement("GAPOWR", 20, duplicate));
+    let observed = MapBuildingPlacementObservation::capture(&input, &interner, &houses);
+    let value = serde_json::to_value(observed).unwrap();
+    assert_eq!(value["current"]["issuer"], "GDI");
+    assert_eq!(interner.resolve(duplicate), "\0HOUSE:1:GDI");
+}
+
+#[test]
 fn radiation_observer_preserves_composite_progress_geometry_hash_and_rng() {
     use crate::app::presentation::radiation_beams::RadiationBeams;
     use crate::render::surface_line::{SurfaceDraw, SurfaceLineBlend, SurfaceLineViewport};
@@ -623,13 +697,14 @@ fn building_placement_projection_reads_actual_issuer_and_independent_saved_targe
         crate::app::input::hotkeys::HotkeyBindings::default(),
     );
     let mut interner = crate::sim::intern::StringInterner::new();
+    let houses = crate::sim::houses::Houses::default();
     interner.intern("UnrelatedFirstEntry");
     let issuer = interner.intern("ActualIssuer");
     let empty = json!({
         "current": null, "saved_retry": null,
         "current_preview_present": false, "saved_preview_present": false
     });
-    let observed = MapBuildingPlacementObservation::capture(&input, &interner);
+    let observed = MapBuildingPlacementObservation::capture(&input, &interner, &houses);
     assert_eq!(observed.sample_count(), 1);
     assert_eq!(serde_json::to_value(observed).unwrap(), empty);
 
@@ -639,7 +714,7 @@ fn building_placement_projection_reads_actual_issuer_and_independent_saved_targe
         Some(crate::sim::production::ProductionCategory::Building),
     );
     assert!(input.begin_building_placement("GAPILL", 40, issuer));
-    let observed = MapBuildingPlacementObservation::capture(&input, &interner);
+    let observed = MapBuildingPlacementObservation::capture(&input, &interner, &houses);
     assert_eq!(observed.sample_count(), 3);
     let expected = json!({
         "current": {"type_id": "GAPILL", "product_id": 40, "issuer": "ActualIssuer"},
@@ -648,7 +723,10 @@ fn building_placement_projection_reads_actual_issuer_and_independent_saved_targe
     });
     assert_eq!(serde_json::to_value(observed).unwrap(), expected);
     assert_eq!(
-        serde_json::to_value(MapBuildingPlacementObservation::capture(&input, &interner)).unwrap(),
+        serde_json::to_value(MapBuildingPlacementObservation::capture(
+            &input, &interner, &houses
+        ))
+        .unwrap(),
         expected,
         "observing does not consume the saved retry"
     );
@@ -670,7 +748,7 @@ fn building_placement_projection_reads_actual_issuer_and_independent_saved_targe
         }],
         wall_autofill_cells: vec![],
     }));
-    let observed = MapBuildingPlacementObservation::capture(&input, &interner);
+    let observed = MapBuildingPlacementObservation::capture(&input, &interner, &houses);
     assert_eq!(
         observed.sample_count(),
         5,
@@ -690,13 +768,13 @@ fn building_placement_projection_reads_actual_issuer_and_independent_saved_targe
     input.clear_building_placement_preview();
 
     input.building_placement_pointer_expired(40);
-    let orphan = MapBuildingPlacementObservation::capture(&input, &interner);
+    let orphan = MapBuildingPlacementObservation::capture(&input, &interner, &houses);
     assert_eq!(orphan.current.as_ref().unwrap().product_id, None);
     assert_eq!(orphan.current.as_ref().unwrap().type_id, "GAPILL");
     assert_eq!(orphan.saved_retry.as_ref().unwrap().product_id, Some(20));
 
     input.reset_targeting_for_new_world();
-    let reset = MapBuildingPlacementObservation::capture(&input, &interner);
+    let reset = MapBuildingPlacementObservation::capture(&input, &interner, &houses);
     assert_eq!(reset.sample_count(), 1);
     assert_eq!(serde_json::to_value(reset).unwrap(), empty);
 }

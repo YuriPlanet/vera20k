@@ -72,10 +72,10 @@ pub(crate) fn building_free_unit_site(
             if entity.category() != EntityCategory::Structure || status.is_dying() {
                 return None;
             }
-let object = interner.object_type(entity.type_ref(), rules)?;
-            let human = houses
-                .get(&entity.owner())
-                .is_some_and(|house| house.uses_player_economy_or_combat_rules(session.rule_policy()));
+            let object = interner.object_type(entity.type_ref(), rules)?;
+            let human = houses.get(&entity.owner()).is_some_and(|house| {
+                house.uses_player_economy_or_combat_rules(session.rule_policy())
+            });
             if human
                 && entity.production_start_price() != 0
                 && entity.production_start_price() <= rules.type_cost(object)
@@ -152,7 +152,7 @@ pub(crate) fn try_spawn_building_free_unit(
             sim.interner.resolve(building_type),
             free_unit_type,
             refund,
-            sim.interner.resolve(owner),
+            sim.house_display_name(owner),
         );
         return false;
     };
@@ -175,7 +175,7 @@ pub(crate) fn try_spawn_building_free_unit(
             free_unit_type,
             primary_rx,
             primary_ry,
-            sim.interner.resolve(owner)
+            sim.house_display_name(owner)
         );
         return true;
     }
@@ -220,7 +220,7 @@ pub(crate) fn try_spawn_building_free_unit(
                 free_unit_type,
                 fallback_rx,
                 fallback_ry,
-                sim.interner.resolve(owner)
+                sim.house_display_name(owner)
             );
             return true;
         }

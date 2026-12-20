@@ -286,7 +286,13 @@ impl Simulation {
     /// Each independent collection stops at `limit`; callers request one more
     /// than their budget and reject excess instead of publishing truncation.
     pub fn bomb_observation(&self, limit: usize) -> BombObservation {
-        bomb_observation(&self.substrate.entities, &self.interner, &self.bombs, limit)
+        bomb_observation(
+            &self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            &self.bombs,
+            limit,
+        )
     }
 }
 
@@ -297,6 +303,7 @@ impl Simulation {
 pub(crate) fn bomb_observation(
     _entities: &EntityStore,
     interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
     bombs: &crate::sim::bomb::BombList,
     limit: usize,
 ) -> BombObservation {
@@ -308,7 +315,9 @@ pub(crate) fn bomb_observation(
             .map(|(&carrier_id, bomb)| BombRecordObservation {
                 carrier_id,
                 planter_id: bomb.planter(),
-                planter_house: interner.resolve(bomb.planter_house()).to_owned(),
+                planter_house: houses
+                    .display_name(bomb.planter_house(), interner)
+                    .to_owned(),
                 start_frame: bomb.start_frame(),
                 end_frame: bomb.end_frame(),
             })
@@ -506,6 +515,7 @@ impl Simulation {
 pub(crate) fn bomb_attach(
     object_substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
     alliances: &HouseAlliances,
     sounds: &mut FrameChannel<SimSoundEvent>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -609,7 +619,7 @@ pub(crate) fn bomb_attach(
     bombs.visibility_countdown = 1;
     log::info!(
         "BOMB {target} planted by {planter} ({}), fuse {start_frame}..{}",
-        interner.resolve(planter_house),
+        houses.display_name(planter_house, interner),
         end_frame,
     );
     // 0x00438FD7..0x0043901D: BombAttachSound at the target, only for the
@@ -639,6 +649,7 @@ pub(crate) fn bomb_attach(
 pub(crate) fn ares_ivan_bomb_detonation(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
     sounds: &mut FrameChannel<SimSoundEvent>,
@@ -665,6 +676,7 @@ pub(crate) fn ares_ivan_bomb_detonation(
             bomb_attach(
                 substrate,
                 interner,
+                houses,
                 alliances,
                 sounds,
                 terrain,
@@ -717,6 +729,7 @@ pub(crate) fn ares_ivan_bomb_detonation(
             bomb_attach(
                 substrate,
                 interner,
+                houses,
                 alliances,
                 sounds,
                 terrain,
