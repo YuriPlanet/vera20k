@@ -20,10 +20,10 @@ so a mod that changed one of these keys keeps its own value.
 
 Each fix was already ported for Ares, NPatch or Phobos games, with the following exceptions.
 VERA has its own fixes for remote Service Depot repairs, the airfield attack loop, the
-aircraft double shot, the hover wall slide, the Jumpjet that flies into the map, the captured
-War Factory and the building frozen in fog. For the two-barrelled vehicle's single shots,
-VERA uses a narrower form of NPatch's fix. The switch turns on the same code without the
-rest of those extensions.
+Dreadnought missile that flies past its target, the aircraft double shot, the hover wall
+slide, the Jumpjet that flies into the map, the captured War Factory and the building frozen
+in fog. For the two-barrelled vehicle's single shots, VERA uses a narrower form of NPatch's
+fix. The switch turns on the same code without the rest of those extensions.
 
 Until this box existed, VERA played the last three fixes in the table in every game. They now follow
 the box like the rest, so a game without it plays the original: a captured War Factory keeps its
@@ -38,6 +38,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 
 | Bug | Original | Fixed | With Ares, NPatch or Phobos |
 | --- | --- | --- | --- |
+| A Dreadnought missile flies past its target and hangs at the map edge | `RocketLocomotionClass::Process @ 0x006622C0` steers the pitch alone in a dive. A missile that misses can level out above the target height and fly away. The impact test (`0x006620F0`) misses it, and an out-of-bounds step leaves it alive in place. | A diving Dreadnought missile detonates when its flight levels out moving away from its destination. | None of the Ares, NPatch or Phobos rules in VERA fixes it independently. |
 | Prism Towers hit about 150 times too hard on some maps | `RulesClass::ReadGeneral` passes the modifier it has already multiplied by 100 to `ReadDouble` as the default (`0x0067114F`) and multiplies the result by 100 again (`0x0067116E`). A map or mode whose `[General]` lacks `PrismSupportModifier=` turns retail's 150 into 15000, so each supporting tower adds about 150 times the damage. Retail YR maps with such a `[General]`: Tour of Egypt, DryHeat, DryHeatmw, MountMoras, NearOreF and 13 campaign missions. | A `[General]` without the key keeps the value, as NPatch's fix (#2928). | NPatch plays its own fix. A game whose Rules are read the Ares way keeps Ares's fix (`1005D040`, hook `0x671152`), which divides by 100 before the read. |
 | A harvester drives to a far refinery; a team recruits a far member | `ObjectClass::DistanceSquaredXY_To_Object @ 0x005F6500` and its coordinate twin `0x005F6560` square and add in 32 bits. Past about 181 cells on one axis or 128 on a diagonal the sum wraps negative, and the far object reads as the nearest (the dock scan `0x004DEE80`, team recruiting and a team's closest member). | The squares are taken in 64 bits and clamped to `0x7FFFFFFF`, as Ares does. | Ares plays the same fix (`1005C1A0`, hook `0x5F6515`; `1005C240`, hook `0x5F6560`). |
 | Cancelling a burst skips the reload | `TechnoClass::Assign_Target` with no target (`0x006FCF5B`) resets the burst index, so stopping a Burst weapon mid-burst lets the next attack fire a fresh burst after only the short gap between shots. Stop does it, and so does Guard (G), whose Area Guard order clears the target first: a unit with a Burst weapon, such as an elite Grizzly, Rhino or Destroyer (`105mmE`, `120mmE`, `155mmE`, `Burst=2`), an Apocalypse (`120mmx`, `Burst=2`) or an IFV (`HoverMissile` `Burst=2`, elite 4), given G and Attack again between its shots fires every 3 to 5 frames (`TechnoClass::GetROF @ 0x006FCFA0`'s mid-burst `RandomRanged(3, 5)`) instead of waiting out `ROF=`. | A mid-burst index survives the cancellation, so the interrupted burst finishes and the full `ROF=` still separates bursts, as NPatch's fix (#2945). This also holds where the engine clears the target itself, as `DistributedFire=yes` does after each shot outside an Attack order (`0x006FF872..0x006FF8EB`), so an elite Aegis Cruiser (`MedusaE`, `Burst=2`) on Guard or moving keeps its bursts too. | NPatch plays the same fix. A game whose Rules are read the Ares way keeps every index (`1005D320`, hook `0x6FCF53`). |

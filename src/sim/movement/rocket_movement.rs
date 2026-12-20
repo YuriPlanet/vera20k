@@ -218,6 +218,10 @@ pub trait RocketHost {
     /// `[Map] Size` width plus height past the original's 512 limit: the pitch
     /// takes the true 64-bit square on a VERA-only map.
     fn vera_only_map(&self) -> bool;
+    /// Whether a missed Dreadnought dive should end once it levels out.
+    fn fix_dreadnought_overshoot(&self) -> bool {
+        false
+    }
     /// Owner `+0x2D4` SpawnOwner is set and `VeterancyStruct::IsElite @
     /// 0x00750010` holds for its `+0x150`.
     fn spawn_owner_is_elite(&self) -> bool;
@@ -586,6 +590,20 @@ fn tail(
     }
     let speed = M::load_i32(M::ftol_i32_low_masked(speed));
     let next = along_nose(rocket, &*host, speed);
+    // A missed dive keeps its horizontal heading. Once the pitch rounds
+    // to a level step away from the destination it can fly to the map
+    // edge and stay there, still alive. Check before the bounds test.
+    if rocket.mission_state == STATE_DIVE
+        && host.fix_dreadnought_overshoot()
+        && matches!(
+            M::compare(rocket.pitch_value(), M::load_i32(0)),
+            MaskedX87Ordering::Less | MaskedX87Ordering::Equal
+        )
+        && level_step_away(host.location(), next, rocket.destination)
+    {
+        detonate(rocket, block, ext, host);
+        return;
+    }
     if host.in_bounds(cell_of(next)) {
         host.set_location(next);
     }
@@ -596,6 +614,14 @@ fn tail(
     if host.health() <= 0 {
         detonate(rocket, block, ext, host);
     }
+}
+
+fn level_step_away(here: [i32; 3], next: [i32; 3], target: DriveCoord) -> bool {
+    let delta = |a: i32, b: i32| i128::from(a) - i128::from(b);
+    next[2] == here[2]
+        && delta(next[0], here[0]) * delta(here[0], target.x)
+            + delta(next[1], here[1]) * delta(here[1], target.y)
+            > 0
 }
 
 /// `new AnimClass(V3TAKOFF, &Location, 2, 1, 0x600, -10, 0)`, the takeoff
@@ -768,6 +794,20 @@ mod tests {
     use crate::rules::missile_spawn::MissileSpawnRules;
     use crate::sim::movement::facing_class::FacingClass;
     use serde_json::{Value, json};
+
+    #[test]
+    fn dreadnought_overshoot_requires_level_flight_away_from_the_target() {
+        let target = DriveCoord {
+            x: 100,
+            y: 200,
+            z: 0,
+        };
+        let here = [80, 230, 45];
+        assert!(level_step_away(here, [39, 232, 45], target));
+        assert!(!level_step_away(here, [39, 232, 44], target));
+        assert!(!level_step_away(here, [121, 232, 45], target));
+        assert!(!level_step_away(here, [77, 228, 45], target));
+    }
 
     /// The oracle's seams (`tools/rocket_oracle/flight.py`), recording each
     /// call as the native harness records it.

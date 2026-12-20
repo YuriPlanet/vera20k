@@ -965,3 +965,97 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
         "the rocket is rebuilt at the first manager pass after SpawnRegenRate"
     );
 }
+
+#[test]
+#[ignore = "requires the configured retail install and stock XMP08T2"]
+fn dreadnought_overshoot_after_scatter_and_move() {
+    let retail = std::path::PathBuf::from(std::env::var("RA2_DIR").unwrap());
+    let flight = |fix: bool, scatter: bool| {
+        let mut scenario = crate::headless_scenario::load(&retail, "XMP08T2", 0x0B21_D6E5).unwrap();
+        let runtime = &mut scenario.runtime;
+        runtime.resources_mut().rules.general.fix_original_bugs = fix;
+        let sim = &mut runtime.simulation;
+        let owner = sim.test_parts().session.current_house().unwrap();
+        let name = sim.test_parts().interner.resolve(owner).to_owned();
+        let (x, y, tx) = if scatter { (51, 48, 60) } else { (54, 45, 39) };
+        let ship = sim
+            .spawn_object("DRED", &name, x, y, 0, &runtime.resources.rules)
+            .unwrap();
+        sim.resolve_type_handles(&runtime.resources.rules);
+        let missiles: Vec<_> = sim
+            .test_parts()
+            .substrate
+            .spawn_managers
+            .get(ship)
+            .unwrap()
+            .slots()
+            .iter()
+            .map(|slot| slot.spawn().unwrap())
+            .collect();
+        assert_eq!(missiles.len(), 2);
+        let mut tracks = [Vec::new(), Vec::new()];
+        for frame in 0..if scatter { 1120 } else { 310 } {
+            let command = match frame {
+                0 => Some(Command::ForceAttackCell {
+                    attacker_id: ship,
+                    target_rx: tx,
+                    target_ry: y,
+                }),
+                1..=10 if scatter => Some(Command::Scatter { entity_id: ship }),
+                11 if scatter => Some(Command::Move {
+                    entity_id: ship,
+                    target_rx: tx,
+                    target_ry: y,
+                }),
+                _ => None,
+            };
+            let tick = runtime.simulation.test_parts().session.tick() + 1;
+            let commands: Vec<_> = command
+                .into_iter()
+                .map(|cmd| CommandEnvelope::new(owner, tick, cmd))
+                .collect();
+            runtime
+                .advance_frame_for_tooling(&commands, SIM_TICK_MS)
+                .unwrap();
+            let parts = runtime.simulation.test_parts();
+            for (&id, track) in missiles.iter().zip(&mut tracks) {
+                if let Some((entity, _)) = parts
+                    .substrate
+                    .entities
+                    .get_with_status(id)
+                    .filter(|(_, status)| status.is_object_alive() && !status.in_limbo())
+                {
+                    track.push((frame, position_world_coord(&entity.position)));
+                }
+            }
+        }
+        tracks
+    };
+    let normal = flight(false, false);
+    assert!(
+        normal
+            .iter()
+            .all(|t| t.last().is_some_and(|(f, _)| *f < 300))
+    );
+    assert_eq!(normal, flight(true, false));
+    let original = flight(false, true);
+    let fixed = flight(true, true);
+    for (stuck, ended) in original.iter().zip(&fixed) {
+        assert_eq!(stuck.last().unwrap().0, 1119);
+        assert_eq!(stuck.last().unwrap().1, stuck[stuck.len() - 21].1);
+        assert!(
+            ended.last().is_some_and(|(f, _)| (600..700).contains(f)),
+            "missed dive should end before the boundary: {:?}",
+            ended.last()
+        );
+        // Removing the first missile can shift the second by one tick.
+        // Both paths must match through the approach and initial dive.
+        for (a, b) in ended.iter().zip(stuck).take_while(|(a, _)| a.0 <= 630) {
+            assert_eq!(a, b);
+        }
+        let last = ended.last().unwrap().1;
+        assert!(stuck.windows(2).any(|pair| {
+            pair[0].1 == last && pair[1].1.z == last.z && pair[1].1.x < last.x
+        }));
+    }
+}
