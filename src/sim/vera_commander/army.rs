@@ -1350,7 +1350,7 @@ pub(crate) fn think_keeping(
         .unreachable
         .retain(|id| memory.objects.contains_key(id));
     if tuning.deploy_infantry {
-        deploy_infantry(sim, view, profiles, state, orders, log);
+        deploy_infantry(sim, view, profiles, tuning, state, orders, log);
     }
     if tuning.kite_air {
         kite::kite_air(sim, view, profiles, state, orders, log);
@@ -3989,7 +3989,15 @@ fn seats_left(profile: &Profile, carrier: &Own, state: &ArmyState) -> i32 {
 
 /// The house's `Gunner=` carriers, and how many of them have a gunner
 /// aboard or on its way in (`CrewPlan=`, [`super::crew_plan::may_crew`]).
-pub(crate) fn gunner_carriers(view: &View, profiles: &Profiles, state: &ArmyState) -> (i64, i64) {
+fn gunner_carriers(
+    view: &View,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &ArmyState,
+) -> (i64, i64) {
+    if !tuning.crew_plan {
+        return (0, 0);
+    }
     let mut carriers = 0;
     let mut crewed = 0;
     for unit in view.own.iter().filter(|unit| unit.kind.fights()) {
@@ -4004,17 +4012,13 @@ pub(crate) fn gunner_carriers(view: &View, profiles: &Profiles, state: &ArmyStat
     (carriers, crewed)
 }
 
-/// With `CrewPlan=`, whether one more `Gunner=` carrier would leave half of
-/// them or fewer empty past ten ([`super::crew_plan::may_crew`]): a new one
-/// counts empty.
-pub(crate) fn gunners_full(
-    view: &View,
-    profiles: &Profiles,
-    tuning: &BrainTuning,
-    state: &ArmyState,
-) -> bool {
-    let (carriers, crewed) = gunner_carriers(view, profiles, state);
-    tuning.crew_plan && !super::crew_plan::may_crew(carriers + 1, crewed)
+/// Production needs the current fleet's limit for repairers and the
+/// expanded fleet's limit when planning a new carrier with its crew.
+pub(super) struct FreeSeats {
+    pub gunners: Vec<InternedId>,
+    pub riders: Vec<InternedId>,
+    pub can_crew_existing: bool,
+    pub can_crew_new: bool,
 }
 
 /// Whether the C4 commando `unit` has a charge to plant (`MultiTactics=`,
@@ -4049,14 +4053,16 @@ pub(crate) fn lift_seats_needed(
 /// With `CrewPlan=`, past ten `Gunner=` carriers only the gunners' seats
 /// that leave more than half of them empty
 /// ([`super::crew_plan::may_crew`]).
-pub(crate) fn free_seats(
+pub(super) fn free_seats(
     view: &View,
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &ArmyState,
-) -> (Vec<InternedId>, Vec<InternedId>) {
+) -> FreeSeats {
     let mut kept = repair_need(view, profiles, tuning, state).map_or(0, |need| need.more);
-    let (carriers, mut crewed) = gunner_carriers(view, profiles, state);
+    let (carriers, mut crewed) = gunner_carriers(view, profiles, tuning, state);
+    let can_crew_existing = !tuning.crew_plan || super::crew_plan::may_crew(carriers, crewed);
+    let can_crew_new = !tuning.crew_plan || super::crew_plan::may_crew(carriers + 1, crewed);
     let mut gunners = Vec::new();
     let mut riders = Vec::new();
     for unit in view.army().filter(|unit| can_board(state, unit)) {
@@ -4084,7 +4090,12 @@ pub(crate) fn free_seats(
             riders.extend(std::iter::repeat_n(unit.type_id, left.max(0) as usize));
         }
     }
-    (gunners, riders)
+    FreeSeats {
+        gunners,
+        riders,
+        can_crew_existing,
+        can_crew_new,
+    }
 }
 
 /// The repairers the army wants (`FillCarriers=`): `Gunner=` carriers with
@@ -4230,7 +4241,7 @@ fn fill_carriers(
 
     // With `CrewPlan=`, past ten `Gunner=` carriers more than half stay
     // empty ([`super::crew_plan::may_crew`]).
-    let (gunners, mut crewed) = gunner_carriers(view, profiles, state);
+    let (gunners, mut crewed) = gunner_carriers(view, profiles, tuning, state);
     let crew_room = |crewed: i64| !tuning.crew_plan || super::crew_plan::may_crew(gunners, crewed);
 
     // The repairers first: engineers into the empty carriers farthest back.
@@ -4598,6 +4609,7 @@ fn deploy_infantry(
     sim: &Simulation,
     view: &View,
     profiles: &Profiles,
+    tuning: &BrainTuning,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     log: &mut Vec<String>,
@@ -4640,14 +4652,16 @@ fn deploy_infantry(
         let Some(profile) = profiles.get(unit.type_id).filter(|profile| profile.deploys) else {
             continue;
         };
-        // Infantry a carrier near it waits for boards instead.
+        // Only a seat this infantry may take should keep it from deploying.
         if !unit.deployed
             && waiting.iter().any(|carrier| {
-                distance_sq(carrier.cell, unit.cell) <= BOARD_CELLS * BOARD_CELLS
-                    && profiles
-                        .part(Part::Gunner(carrier.type_id, unit.type_id))
-                        .or_else(|| profiles.part(Part::Rider(carrier.type_id, unit.type_id)))
-                        .is_some()
+                if distance_sq(carrier.cell, unit.cell) > BOARD_CELLS * BOARD_CELLS {
+                    return false;
+                }
+                let gunner = Part::Gunner(carrier.type_id, unit.type_id);
+                let rider = Part::Rider(carrier.type_id, unit.type_id);
+                ((!tuning.crew_plan || profile.gunner_crew) && profiles.part(gunner).is_some())
+                    || profiles.part(rider).is_some()
             })
         {
             continue;

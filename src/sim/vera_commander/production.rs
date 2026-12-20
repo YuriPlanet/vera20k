@@ -133,7 +133,7 @@ pub(crate) struct Situation {
     pub gunner_seats: Vec<InternedId>,
     pub rider_seats: Vec<InternedId>,
     /// With `CrewPlan=`, one more `Gunner=` carrier would leave half of them
-    /// or fewer empty past ten ([`super::army::gunners_full`]): a new one
+    /// or fewer empty past ten ([`super::army::free_seats`]): a new one
     /// counts empty.
     pub gunners_full: bool,
     /// The army wants more repairers ([`super::army::repair_need`]): an

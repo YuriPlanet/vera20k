@@ -597,7 +597,7 @@ fn home_arena_vs(
          [Russians]\nSide=GDI\n[Americans]\nSide=Nod\n\
          [BuildingTypes]\n0=GACNST\n1=GAPILE\n\
          [GACNST]\nStrength=1000\nCost=2500\nConstructionYard=yes\n\
-         [GAPILE]\nStrength=500\nCost=500\nFactory=InfantryType\n{units}"
+         [GAPILE]\nStrength=500\nCost=500\nFactory=InfantryType\nOwner=Russians\nTechLevel=1\n{units}"
     )))
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 48);
@@ -920,7 +920,7 @@ fn past_ten_the_factories_pair_a_new_ifv_with_no_gunner() {
 /// the first `boarding` of them and aboard the next `aboard`, as the
 /// factories see them ([`super::super::army::free_seats`]), with
 /// `CrewPlan=` set as `crew_plan`; and whether a new IFV counts empty
-/// ([`super::super::army::gunners_full`]).
+/// ([`super::super::army::FreeSeats::can_crew_new`]).
 fn gunner_seats_free(ifvs: u16, boarding: usize, aboard: usize, crew_plan: bool) -> (usize, bool) {
     let own: Vec<(&str, u16, u16)> = (0..ifvs).map(|index| ("FV", 12 + index, 14)).collect();
     let (rules, sim, owner, mut state, ids) = home_arena(&own);
@@ -943,12 +943,8 @@ fn gunner_seats_free(ifvs: u16, boarding: usize, aboard: usize, crew_plan: bool)
         crew_plan,
         ..crate::rules::vera_ai::BrainTuning::default()
     };
-    (
-        super::super::army::free_seats(&view, &profiles, &tuning, &state.army)
-            .0
-            .len(),
-        super::super::army::gunners_full(&view, &profiles, &tuning, &state.army),
-    )
+    let seats = super::super::army::free_seats(&view, &profiles, &tuning, &state.army);
+    (seats.gunners.len(), !seats.can_crew_new)
 }
 
 /// Of eleven empty IFVs at home the factories build gunners for five, so
@@ -1018,4 +1014,55 @@ fn past_ten_no_repairer_boards_past_the_room() {
     };
     assert!(!second(5), "a sixth crewed IFV of eleven");
     assert!(second(4), "a fifth crewed IFV of eleven");
+}
+
+#[test]
+fn a_waiting_ifv_only_delays_deployment_for_eligible_crew() {
+    use crate::sim::command::Command;
+
+    let own = [("FV", 14, 14), ("GGI", 15, 14)];
+    let (rules, sim, owner, mut state, ids) =
+        home_arena_vs(&crew_rules(), &own, &[("HTNK", 18, 14)]);
+    state.army.crew_wait.insert(ids[0], 0);
+    for crew_plan in [false, true] {
+        let tuning = crate::rules::vera_ai::BrainTuning {
+            fill_carriers: true,
+            deploy_infantry: true,
+            crew_plan,
+            ..Default::default()
+        };
+        let (orders, _) = think_tuned(&rules, &sim, owner, &state, &tuning);
+        let deploys = orders.iter().flatten().any(|order| {
+            matches!(order.payload, Command::ToggleInfantryDeploy { entity_id } if entity_id == ids[1])
+        });
+        assert_eq!(deploys, crew_plan);
+    }
+}
+
+#[test]
+fn repair_engineer_production_respects_the_current_fleets_crew_limit() {
+    use crate::rules::object_type::ObjectCategory;
+
+    let units = crew_rules().replace("[ENGINEER]\n", "[ENGINEER]\nOwner=Russians\nTechLevel=1\n");
+    // Five crews fill the allowance for both eleven and twelve IFVs.
+    // Building a thirteenth would open a seat, but that seat does not exist yet.
+    for (count, snipers, wants_engineer) in [(11, 4, true), (11, 5, false), (12, 5, false)] {
+        let mut own: Vec<_> = (0..count).map(|x| ("FV", 12 + x, 14)).collect();
+        own.extend((0..snipers).map(|x| ("SNIPE", 12 + x, 15)));
+        let (rules, sim, owner, state, _) = home_arena_vs(&units, &own, &FAR_TANKS);
+        let (_, first) = think_with(&rules, &sim, owner, &state, true);
+        assert_eq!(first.army.boarding.len(), usize::from(snipers));
+        own.extend((0..6).map(|x| ("HTNK", 13 + x, 20)));
+        own.push(("GAPILE", 10, 6));
+        let (rules, mut sim, owner, _, _) = home_arena_vs(&units, &own, &FAR_TANKS);
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.economy_mut().add_credits(5_000);
+        let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(&sim, &rules, owner);
+        assert!(roster.can_build(&sim, &rules, rules.object("ENGINEER").unwrap()));
+        let (_, next) = think_with(&rules, &sim, owner, &first, true);
+        let engineer = rules
+            .type_array_index(ObjectCategory::Infantry, "ENGINEER")
+            .unwrap();
+        assert_eq!(next.plan.infantry.contains(&engineer), wants_engineer);
+    }
 }
