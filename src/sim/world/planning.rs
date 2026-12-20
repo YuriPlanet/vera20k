@@ -27,12 +27,12 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::command::{
-    CELL_TARGET_KIND, Command, CommandEnvelope, CommandRecord, MEGAMISSION_ACTION_OFFSET,
-    MEGAMISSION_AUXILIARY_VALUE_OFFSET, MEGAMISSION_DESTINATION_VALUE_OFFSET, MEGAMISSION_OPCODE,
-    MEGAMISSION_PLANNING_OFFSET, MEGAMISSION_SECONDARY_KIND_OFFSET,
-    MEGAMISSION_SECONDARY_VALUE_OFFSET, MEGAMISSION_SOURCE_KIND_OFFSET,
-    MEGAMISSION_SOURCE_VALUE_OFFSET, MegaMissionOrder, MegaMissionRecord, MegaMissionTarget,
-    NULL_TARGET_KIND,
+    CELL_TARGET_KIND, Command, CommandEnvelope, CommandRecord, EXTENDED_CELL_TARGET_KIND_V1,
+    MEGAMISSION_ACTION_OFFSET, MEGAMISSION_AUXILIARY_VALUE_OFFSET,
+    MEGAMISSION_DESTINATION_VALUE_OFFSET, MEGAMISSION_OPCODE, MEGAMISSION_PLANNING_OFFSET,
+    MEGAMISSION_SECONDARY_KIND_OFFSET, MEGAMISSION_SECONDARY_VALUE_OFFSET,
+    MEGAMISSION_SOURCE_KIND_OFFSET, MEGAMISSION_SOURCE_VALUE_OFFSET, MegaMissionOrder,
+    MegaMissionRecord, MegaMissionTarget, NULL_TARGET_KIND,
 };
 use crate::sim::command_queue::DoList;
 use crate::sim::command_queue::LocalCommandStage;
@@ -1152,7 +1152,7 @@ pub fn encode_house_planning_record(
             .ok()?;
             record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
             record.payload_mut()[4] = kind;
-            let (value, kind) = target.token().ok()?;
+            let (value, kind) = target.order_token().ok()?;
             record.payload_mut()[5..9].copy_from_slice(&value.to_le_bytes());
             record.payload_mut()[9] = kind;
             record
@@ -1406,7 +1406,7 @@ fn planning_connect_record_to_node(
     .ok()?;
     record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
     record.payload_mut()[4] = kind;
-    let (value, kind) = planning.nodes[&node].target()?.token().ok()?;
+    let (value, kind) = planning.nodes[&node].target()?.order_token().ok()?;
     record.payload_mut()[5..9].copy_from_slice(&value.to_le_bytes());
     record.payload_mut()[9] = kind;
     Some(record)
@@ -1490,7 +1490,7 @@ fn planning_delete_record_for_node(
     node: u64,
 ) -> Option<CommandRecord> {
     let mut record = planning_header(session, houses, owner, 0x2c)?;
-    let (value, kind) = planning.nodes[&node].target()?.token().ok()?;
+    let (value, kind) = planning.nodes[&node].target()?.order_token().ok()?;
     record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
     record.payload_mut()[4] = kind;
     Some(record)
@@ -4156,7 +4156,8 @@ fn planning_record_target(record: &CommandRecord) -> Option<MegaMissionTarget> {
 /// event's mission byte (+0xC) and that kind.
 fn planning_continual(mission: u8, kind: u8) -> bool {
     matches!(mission, 1 | 11)
-        && (kind == CELL_TARGET_KIND || (mission == 11 && kind == NULL_TARGET_KIND))
+        && (matches!(kind, CELL_TARGET_KIND | EXTENDED_CELL_TARGET_KIND_V1)
+            || (mission == 11 && kind == NULL_TARGET_KIND))
 }
 
 fn coord_cell(coord: DriveCoord) -> Option<(u16, u16)> {
@@ -4185,7 +4186,7 @@ pub(super) fn planning_record_actor(record: &CommandRecord) -> Option<u64> {
 
 fn read_target(record: &CommandRecord, offset: usize) -> Option<MegaMissionTarget> {
     let payload = record.payload();
-    MegaMissionTarget::from_token(
+    MegaMissionTarget::from_order_token(
         i32::from_le_bytes(payload.get(offset..offset + 4)?.try_into().ok()?),
         *payload.get(offset + 4)?,
     )
