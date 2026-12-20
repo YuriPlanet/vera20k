@@ -2588,7 +2588,7 @@ const RALLY_MARGIN: i32 = 6;
 /// With `HomeRally=`, cells the rally point keeps beyond the base's front,
 /// and the most past `BaseRadius=`; and the share of the way to the enemy
 /// it goes at most, in percent.
-const HOME_RALLY_MARGIN: i32 = 3;
+const HOME_RALLY_MARGIN: i64 = 3;
 const HOME_RALLY_WAY_PERCENT: i64 = 33;
 
 /// A distant oil derrick or occupied house must not drag the rally
@@ -2625,8 +2625,8 @@ fn rally_distance(view: &View, tuning: &BrainTuning, home: (u16, u16)) -> i32 {
         .unwrap_or(0);
     if tuning.home_rally {
         let least = i64::from(tuning.rally_distance);
-        let most = i64::from(tuning.base_radius + HOME_RALLY_MARGIN).max(least);
-        let wanted = (front + i64::from(HOME_RALLY_MARGIN)).clamp(least, most);
+        let most = (i64::from(tuning.base_radius) + HOME_RALLY_MARGIN).max(least);
+        let wanted = (front + HOME_RALLY_MARGIN).clamp(least, most);
         return i32::try_from(wanted.min(far * HOME_RALLY_WAY_PERCENT / 100).max(1))
             .unwrap_or(tuning.rally_distance);
     }

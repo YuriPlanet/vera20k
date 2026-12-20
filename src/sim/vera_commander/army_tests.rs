@@ -5167,13 +5167,19 @@ fn home_rally_waits_at_the_edge_of_the_base() {
     let view = huts_view(3000, vec![building(1, (20, 10))], Vec::new());
     assert_eq!(rally_distance(&view, &off, (70, 10)), 16);
     assert_eq!(rally_distance(&view, &on, (70, 10)), 13);
-    // The enemy 30 cells off: half the way, a third of it.
+    // At 30 cells the 33% cap rounds down to 9, below RallyDistance.
     assert_eq!(rally_distance(&view, &off, (40, 10)), 15);
     assert_eq!(rally_distance(&view, &on, (40, 10)), 9);
     // A front building 16 cells out: past BaseRadius= by three at most.
     let view = huts_view(3000, vec![building(1, (26, 10))], Vec::new());
     assert_eq!(rally_distance(&view, &off, (70, 10)), 22);
     assert_eq!(rally_distance(&view, &on, (70, 10)), 16);
+    // A large configured radius must leave room for the three-cell margin.
+    let wide = BrainTuning {
+        base_radius: i32::MAX,
+        ..on.clone()
+    };
+    assert_eq!(rally_distance(&view, &wide, (70, 10)), 19);
     // A small base: at least RallyDistance=.
     let view = huts_view(3000, vec![building(1, (12, 10))], Vec::new());
     assert_eq!(rally_distance(&view, &on, (70, 10)), 10);
