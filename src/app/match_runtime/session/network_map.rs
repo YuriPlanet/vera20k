@@ -15,10 +15,31 @@ use super::{
 /// What the network service must do after the host accepts a map.
 pub struct NetworkMapChange {
     pub verify_map: bool,
+    pub publish_roster: bool,
     pub removed: Vec<SkirmishHumanSlot>,
 }
 
 impl MatchSession {
+    /// Seats the host can choose and save. After cancelling a co-op
+    /// countdown the launch can still hold the mission's own armies.
+    /// Keep those intact for the game and count only the room here.
+    pub fn network_lobby_setup(&self) -> Option<std::borrow::Cow<'_, SkirmishLaunchSession>> {
+        let mut setup = std::borrow::Cow::Borrowed(self.network_setup()?);
+        if setup.mode.class.uses_cooperative_setup()
+            && (setup.ai_player_count != 0 || !setup.opponents.is_empty())
+        {
+            self.keep_lobby_computers(setup.to_mut());
+        }
+        Some(setup)
+    }
+
+    fn keep_lobby_computers(&self, launch: &mut SkirmishLaunchSession) {
+        launch
+            .opponents
+            .retain(|ai| self.network_display_ai(ai.raw_slot_index).is_some());
+        launch.ai_player_count = launch.opponents.len() as i32;
+    }
+
     pub fn network_map_metadata(&self) -> Option<&NetworkMapMetadata> {
         self.network.as_ref()?.map_metadata.as_ref()
     }
@@ -316,10 +337,15 @@ impl MatchSession {
         }
         // Reselecting the same source keeps its preview and marker bounds.
         let verify_map = self.network_map_requires_verification(after, &metadata)?;
+        // Spectators can move past the new players. Even in a classic
+        // room the roster owns the computer names separately from options.
+        let publish_roster =
+            self.network_several_observers() || after.opponents.len() < before.opponents.len();
         candidate.accept_network_map_metadata(metadata, None, true)?;
         *self = candidate;
         Ok(Some(NetworkMapChange {
             verify_map,
+            publish_roster,
             removed,
         }))
     }
@@ -347,6 +373,7 @@ impl MatchSession {
             candidate.replace_room_manifest(None)?;
         }
         let several = self.network_several_observers();
+        let allows_computers = mode.class.policy().lists_in_skirmish;
         let (old_capacity, observer_row, host_extra, new_capacity) = {
             let Some(NetworkSession {
                 phase:
@@ -388,6 +415,12 @@ impl MatchSession {
             );
             let old = *previous;
             *previous = new_capacity;
+            if launch.mode.class.uses_cooperative_setup() && !mode.class.uses_cooperative_setup() {
+                // A cancelled co-op countdown leaves its prepared mission
+                // opponents in the launch data. Do not promote them to
+                // lobby computers when more seats open on the next map.
+                self.keep_lobby_computers(launch);
+            }
             launch.mode = mode;
             launch.selected_map_file = Some(file);
             (old, *observer_row, host_extra, new_capacity)
@@ -419,7 +452,6 @@ impl MatchSession {
                 human.slot.start_position = crate::skirmish_launch::LaunchStartPosition::Auto;
             }
         }
-        let kept = candidate.keep_to_map_seats()?;
         let (old_rows, new_rows) = if several {
             (
                 i32::from(self.network_player_row_limit()),
@@ -431,6 +463,33 @@ impl MatchSession {
                 new_capacity.saturating_add(host_extra),
             )
         };
+        // Classic rooms keep hidden slots open up to the lobby limit.
+        // Extended slots and spectator rows stay closed beyond the map.
+        let open_rows = if several || new_capacity > 8 {
+            new_rows
+        } else if allows_computers {
+            8
+        } else {
+            candidate.network_row_limit().unwrap_or(new_rows)
+        };
+        let vacancy = |row: u8| {
+            if i32::from(row) < open_rows {
+                NetworkRowKind::Open
+            } else {
+                NetworkRowKind::Closed
+            }
+        };
+        if !allows_computers {
+            // Clear lobby choices before counting spare starts, including
+            // on profile restore. Co-op adds its own opponents at launch
+            // without giving them lobby rows.
+            for row in 0..NETWORK_PLAYER_SLOT_COUNT as u8 {
+                if self.network_display_ai(row).is_some() {
+                    candidate.set_network_row_kind(row, vacancy(row))?;
+                }
+            }
+        }
+        let kept = candidate.keep_to_map_seats()?;
         if new_rows < old_rows {
             for row in new_rows..NETWORK_PLAYER_SLOT_COUNT as i32 {
                 let row = row as u8;
@@ -446,16 +505,7 @@ impl MatchSession {
                     && candidate.network_row_for_observer(row)
                     || kept[usize::from(row)] && held;
                 if Some(row) != local_row && !retained {
-                    // Native's hidden eight-row suffix stays Open. Extended
-                    // rows have no native slot and must remain closed until a
-                    // later map explicitly makes them usable again, as must
-                    // a VERA room's spectator rows.
-                    let kind = if several || row >= 8 || new_capacity > 8 {
-                        NetworkRowKind::Closed
-                    } else {
-                        NetworkRowKind::Open
-                    };
-                    removed.extend(candidate.set_network_row_kind(row, kind)?);
+                    removed.extend(candidate.set_network_row_kind(row, vacancy(row))?);
                 }
             }
         } else if new_rows > old_rows {

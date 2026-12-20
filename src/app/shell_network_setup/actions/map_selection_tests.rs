@@ -334,6 +334,267 @@ fn a_computer_alone_keeps_the_computer_question() {
 }
 
 #[test]
+fn changing_to_unholy_alliance_on_the_same_map_asks_before_clearing_computers() {
+    let unholy = choice(4, 0);
+    for modern in [false, true] {
+        let mut room = Room::open(modern, 2, None);
+        room.session
+            .choose_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+            .unwrap();
+        let mut slot = room.session.network_row_choices(2).unwrap();
+        slot.country_random = false;
+        slot.country = LaunchCountry::Russia;
+        slot.color_random = false;
+        slot.color_index = 3;
+        slot.start_position = LaunchStartPosition::Position(2);
+        room.session.set_network_row_choices(2, slot).unwrap();
+        let original = room.session.clone();
+        assert!(room.asks(unholy));
+        assert_eq!(
+            room.modal().message_box.unwrap().kind,
+            ChooseMapPromptKind::EjectAi
+        );
+        assert!(room.modal().close_prompt());
+        assert_eq!(room.session, original);
+        assert!(room.requests().is_empty());
+
+        assert!(room.asks(unholy));
+        room.modal().accept_map_prompt();
+        assert!(room.commit(unholy));
+        let setup = room.session.network_setup().unwrap();
+        assert_eq!(setup.mode.id, 4);
+        assert_eq!(setup.selected_map_file.as_deref(), Some("OLD.MAP"));
+        assert_eq!(room.session.network_setup_capacity(), Some(4));
+        assert_eq!(setup.humans.len(), 2);
+        assert_eq!(setup.ai_player_count, 0);
+        assert!(setup.opponents.is_empty());
+        assert_eq!(room.session.network_display_ai(2), None);
+        assert_eq!(room.session.network_vacancy(2), Some(NetworkVacancy::Open));
+        let choices = room.session.network_row_choices(2).unwrap();
+        assert!(choices.country_random && choices.color_random);
+        assert_eq!(choices.start_position, LaunchStartPosition::Auto);
+        assert_eq!(choices.team, LaunchTeam::None);
+        let words = room.session.network_ai_options(2).unwrap();
+        assert_eq!((words.difficulty, words.country, words.color), (-1, -1, -1));
+        assert!(!room.session.network_color_in_use(3));
+        assert_eq!(
+            room.requests(),
+            [
+                NetworkSetupRequest::PublishOptions,
+                NetworkSetupRequest::PublishRoster
+            ]
+        );
+        assert!(!room.asks(unholy));
+    }
+}
+
+#[test]
+fn restored_and_extended_computer_seats_follow_the_selected_mode() {
+    use crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT;
+    let last = NETWORK_PLAYER_SLOT_COUNT as u8 - 1;
+    let mut room = Room::open(true, 2, None);
+    let choose = |session: &mut MatchSession, id| {
+        session
+            .select_network_map(
+                SkirmishLaunchMode::stock(id).unwrap(),
+                "FULL.MAP".into(),
+                NETWORK_PLAYER_SLOT_COUNT as i32,
+            )
+            .unwrap()
+    };
+    assert!(choose(&mut room.session, 1).is_empty());
+    for (row, difficulty) in [(2, AiDifficulty::Easy), (last, AiDifficulty::Vera)] {
+        room.session
+            .choose_network_row_kind(row, NetworkRowKind::Ai(difficulty))
+            .unwrap();
+    }
+    assert!(choose(&mut room.session, 2).is_empty());
+    assert_eq!(room.session.network_setup().unwrap().ai_player_count, 2);
+    assert_eq!(
+        room.session.network_display_ai(last),
+        Some(AiDifficulty::Vera)
+    );
+    let mut restored = room.session.network_setup().unwrap().clone();
+    restored.mode = SkirmishLaunchMode::stock(4).unwrap();
+    assert!(choose(&mut room.session, 4).is_empty());
+    assert_eq!(room.session.network_display_ai(last), None);
+    assert!(room.session.network_setup().unwrap().opponents.is_empty());
+
+    room.session
+        .accept_network_setup(restored, true, Some(last), true)
+        .unwrap();
+    assert!(choose(&mut room.session, 4).is_empty());
+    assert_eq!(room.session.network_setup().unwrap().ai_player_count, 0);
+    for row in [2, last] {
+        assert_eq!(room.session.network_display_ai(row), None);
+        assert_eq!(
+            room.session.network_vacancy(row),
+            Some(NetworkVacancy::Open)
+        );
+    }
+}
+
+#[test]
+fn a_human_keeps_the_start_freed_by_a_forbidden_computer() {
+    // The two controllers free a start for an army past the map's rows.
+    // A computer that must leave cannot take it ahead of the last guest.
+    let mut room = Room::open(true, 3, None);
+    room.session
+        .set_network_seat_picks(&[(1, SeatPick::Start(LaunchStartPosition::Position(0)))])
+        .unwrap();
+    let mut guest = room.session.network_setup().unwrap().humans[2].clone();
+    room.session.remove_network_participant(2).unwrap();
+    room.session
+        .choose_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Hard))
+        .unwrap();
+    guest.raw_slot_index = Some(3);
+    room.session.add_network_participant(guest).unwrap();
+    let unholy = choice(4, 2);
+    assert!(room.asks(unholy));
+    assert_eq!(
+        room.modal().message_box.unwrap().kind,
+        ChooseMapPromptKind::EjectAi
+    );
+    room.modal().accept_map_prompt();
+    assert!(room.commit(unholy));
+    let setup = room.session.network_setup().unwrap();
+    assert!(setup.opponents.is_empty());
+    assert!(
+        setup
+            .humans
+            .iter()
+            .all(|person| person.raw_slot_index.is_some() && !person.is_observer())
+    );
+    assert_eq!(setup.human_start_owners().count(), 2);
+}
+
+fn mission_opponents() -> Vec<crate::skirmish_launch::SkirmishAiSlot> {
+    let mut stage = battle_session(
+        "COOP.MAP",
+        &[(LaunchCountry::Russia, AiDifficulty::Normal); 2],
+    )
+    .opponents;
+    for ai in &mut stage {
+        ai.raw_slot_index += 1;
+        ai.color_index += 2;
+    }
+    stage
+}
+
+#[test]
+fn leaving_coop_after_an_aborted_start_discards_only_the_mission_opponents() {
+    let stage = mission_opponents();
+    for modern in [false, true] {
+        for mode in [1, 4] {
+            for prepared in [None, Some(stage.clone())] {
+                let mut room = Room::open(modern, 2, None);
+                assert!(room.commit(choice(3, 1)));
+                room.requests();
+                // A cancelled start can leave just the count or the
+                // assigned opponents, neither of which is a lobby pick.
+                room.session
+                    .apply_network_ai_preparation(Some(2), prepared.clone())
+                    .unwrap();
+                let before = room.session.clone();
+                let current = before.network_setup().unwrap();
+                assert_eq!(current.ai_player_count, 2);
+                assert_eq!(
+                    current.opponents.as_slice(),
+                    prepared.as_deref().unwrap_or_default()
+                );
+                let target = choice(mode, 0);
+                assert!(!room.asks(target));
+                assert_eq!(room.session, before);
+                assert!(room.commit(target));
+                let launch = room.session.network_setup().unwrap();
+                assert_eq!(launch.ai_player_count, 0);
+                assert!(launch.opponents.is_empty());
+                assert_eq!(launch.required_start_count(), 2);
+                for row in [2, 3] {
+                    assert_eq!(room.session.network_display_ai(row), None);
+                    assert_eq!(
+                        room.session.network_vacancy(row),
+                        Some(NetworkVacancy::Open)
+                    );
+                    assert_eq!(room.session.network_ai_options(row).unwrap().country, -1);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn retrying_coop_counts_and_saves_only_the_room_seats() {
+    use crate::app::input::multiplayer_setup::{StartPress, start_press};
+    use crate::app::shell_network_setup::{remember_setup, teams::starts_needed};
+    let mut room = Room::open(true, 2, None);
+    assert!(room.commit(choice(3, 1)));
+    room.requests();
+    room.session
+        .apply_network_ai_preparation(Some(2), Some(mission_opponents()))
+        .unwrap();
+    let before = room.session.clone();
+    let lobby = room.session.network_lobby_setup().unwrap();
+    for flavor in [SetupFlavor::Wol, SetupFlavor::Lan] {
+        assert_eq!(starts_needed(&lobby, false, flavor), 2);
+        let full = room.session.network_setup().unwrap();
+        assert_eq!(starts_needed(full, false, flavor), 4);
+    }
+
+    // The next modern online room can open on Battle, even after
+    // remembering a co-op room on Back or another Start.
+    let mut runtime = MultiplayerShellRuntime::initialize(
+        17,
+        &mut ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false),
+        None,
+        None,
+        None,
+        skirmish_global_defaults(&room.shell),
+    );
+    let layout = ShellLayout::default();
+    remember_setup(
+        None,
+        &mut runtime,
+        &layout,
+        &room.maps,
+        &room.session,
+        SessionMode::Wol,
+    );
+    let (next, _) = runtime
+        .new_network_setup(
+            SetupProfile::Wol,
+            true,
+            room.maps.catalog(),
+            room.maps.modes(),
+            lobby.options.clone(),
+            room.shell.trackbar_bounds(),
+            false,
+            Default::default(),
+        )
+        .unwrap();
+    assert_eq!(next.mode.id, 1);
+    assert!(next.opponents.is_empty());
+    assert_eq!(room.session, before);
+
+    // A mission opponent cannot stand in for a partner who left.
+    room.session.remove_network_participant(1).unwrap();
+    let mut ui = MultiplayerSetupOwner::default();
+    ui.set(Some(MultiplayerSetupState::default()));
+    assert!(matches!(
+        start_press(
+            None,
+            &mut ui,
+            &mut room.protocol,
+            &layout,
+            &room.session,
+            SessionMode::Lan
+        ),
+        StartPress::TooFewArmies
+    ));
+    assert!(!ui.as_ref().unwrap().start_counting());
+}
+
+#[test]
 fn a_scripted_map_choice_without_a_dialog_cannot_displace_a_guest() {
     let mut room = Room::open(false, 3, None);
     room.shell.set_choose_map_modal(None);

@@ -10,7 +10,7 @@ PerFactoryQueues=no ; boolean
 Players turn it on with **Experimental → Per-factory production queues** in
 Options, under **Enable experimental features (master)** (`[VERA]
 ExperimentalMaster=yes` and `[VERA] PerFactoryQueues=yes` in `VERA.INI`). The
-box is a rule switch, as Original AI is (`rules/personal_rules.rs`): the next
+box controls a rule in `rules/personal_rules.rs`. The next
 offline scenario's root gets `[General] PerFactoryQueues=yes`, so the
 simulation, saves, replays and the rules hash all read the same value, and a
 match keeps what it started with. Network rooms and a launcher's network match
