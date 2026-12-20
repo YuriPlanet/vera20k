@@ -278,6 +278,9 @@ pub struct Model {
     outputs: Vec<usize>,
     work: u64,
     proofs: Vec<Vec<ProofItem>>,
+    /// Each `Embedding`'s request column and table rows, for
+    /// [`Model::check_input`].
+    embeddings: Vec<(usize, usize)>,
 }
 
 impl Model {
@@ -366,12 +369,20 @@ impl Model {
                 "a response row of {response} bytes, at most {MAX_VALUE_BYTES}"
             )));
         }
+        let embeddings = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Embedding(e) => Some((e.column, e.table.len() / values[e.dst].len)),
+                _ => None,
+            })
+            .collect();
         Ok(Self {
             values,
             ops,
             outputs,
             work,
             proofs,
+            embeddings,
         })
     }
 
@@ -422,17 +433,14 @@ impl Model {
     /// index. `input` holds whole rows.
     pub fn check_input(&self, input: &[u8]) -> Result<(), Refusal> {
         let row_bytes = self.input_row_bytes();
+        if self.embeddings.is_empty() {
+            return Ok(());
+        }
         for (row, bytes) in input.chunks_exact(row_bytes).enumerate() {
-            for op in &self.ops {
-                let Op::Embedding(e) = op else { continue };
-                let index = self.values[0].dtype.read(bytes, e.column);
-                let vocab = e.table.len() / self.values[e.dst].len;
+            for &(column, vocab) in &self.embeddings {
+                let index = self.values[0].dtype.read(bytes, column);
                 if usize::try_from(index).map_or(true, |i| i >= vocab) {
-                    return Err(Refusal::EmbeddingIndex {
-                        row,
-                        column: e.column,
-                        index,
-                    });
+                    return Err(Refusal::EmbeddingIndex { row, column, index });
                 }
             }
         }
