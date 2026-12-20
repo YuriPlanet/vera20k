@@ -467,7 +467,10 @@ fn native_world(input: &serde_json::Value, rules: &RuleSet) -> NativeWorld {
             (fields["ticking_sound"].as_i64() != Some(-1)).then(|| "CrazyIvanBombTick".to_owned()),
         );
         if technos[slot]["visible"].as_u64() == Some(1) {
-            bomb.note_seen_by(house_bit(&sim.houses.order(), local));
+            let (word, bit) = house_bit(&sim.houses, local).unwrap();
+            let mut seen_by = vec![0; word + 1];
+            seen_by[word] = bit;
+            bomb.refresh_visibility(&seen_by);
         }
         sim.bombs.records.insert(ids[slot], bomb.clone());
         sim.bombs.carriers.insert(ids[slot]);
@@ -654,10 +657,8 @@ fn check_world_case(case: &NativeBombCase, name: &str, section: &str, delay: i32
 /// countdown after the call, each carrier's BombVisible for the local player
 /// (the planter's house, or a listed detector of that player inside
 /// `BombSight << 8`, through Sqrt_Approx), and where the ticking loop plays
-/// (at the Location while out of limbo, stopped in limbo). Two row families
-/// have no VERA counterpart: the purge (VERA drops a record the moment it goes
-/// off or is defused) and the campaign rows (game mode 0: the recorded
-/// campaign-visibility residual).
+/// (at the Location while out of limbo, stopped in limbo). Only the purge
+/// rows have no counterpart because expired or defused records go immediately.
 #[test]
 fn native_update_all_corpus() {
     let cases: Vec<NativeBombCase> = serde_json::from_str(crate::test_fixture::text(
@@ -672,7 +673,7 @@ fn native_update_all_corpus() {
     {
         let input = &case.input;
         let name = input["name"].as_str().unwrap();
-        if input["game_mode"].as_i64() == Some(0) || name.starts_with("update_purges") {
+        if name.starts_with("update_purges") {
             continue;
         }
         let NativeWorld {
@@ -680,6 +681,28 @@ fn native_update_all_corpus() {
             ids,
             houses,
         } = native_world(input, &rules);
+        let local = houses[input["local_house"].as_u64().unwrap_or(0) as usize];
+        sim.session.set_current_house_for_test(Some(local));
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(
+                input["game_mode"].as_i64() != Some(0),
+            ),
+        );
+        // The fixture generator makes the planter human in this case.
+        // Its exported inputs only retain the separate PlayerControl list.
+        if name == "update_campaign_human_planter" {
+            sim.houses
+                .get_mut(&houses[0])
+                .unwrap()
+                .set_is_human_for_test(true);
+        }
+        for index in input["player_control"].as_array().into_iter().flatten() {
+            let id = houses[index.as_u64().unwrap() as usize];
+            sim.houses
+                .get_mut(&id)
+                .unwrap()
+                .set_player_control_for_test(true);
+        }
         sim.bombs.visibility_countdown = input["countdown"].as_i64().unwrap() as i32;
         crate::sim::world::Simulation::bomb_list_update(
             &sim.interner,
@@ -696,17 +719,10 @@ fn native_update_all_corpus() {
             list["countdown"].as_i64().unwrap(),
             "{name}: countdown"
         );
-        let local = houses[input["local_house"].as_u64().unwrap_or(0) as usize];
         for (slot, native) in case.technos.iter().enumerate() {
             if bomb(&sim, ids[slot]).is_some() {
                 assert_eq!(
-                    bomb_seen_by(
-                        &sim.substrate.entities,
-                        &sim.bombs,
-                        &sim.houses,
-                        ids[slot],
-                        local
-                    ),
+                    sim.bomb_seen_by(ids[slot], local),
                     native["visible"] == 1,
                     "{name}: techno{slot} BombVisible"
                 );
@@ -776,8 +792,8 @@ fn native_update_all_corpus() {
         }
         compared += 1;
     }
-    // 27 rows less three campaign rows and two purge rows.
-    assert_eq!(compared, 22);
+    // 27 rows less two purge rows.
+    assert_eq!(compared, 25);
 }
 
 /// Stock layered rules/ART -> explicit Attack -> infantry FireAt -> Attach.
@@ -943,13 +959,7 @@ fn a_bomb_survives_a_snapshot() {
         &rules,
     );
     let russians = sim.interner.get("Russians").unwrap();
-    assert!(bomb_seen_by(
-        &sim.substrate.entities,
-        &sim.bombs,
-        &sim.houses,
-        tank,
-        russians
-    ));
+    assert!(sim.bomb_seen_by(tank, russians));
     let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bomb", 0);
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
         .unwrap()
@@ -966,6 +976,145 @@ fn a_bomb_survives_a_snapshot() {
     assert_eq!(restored.state_hash(), sim.state_hash());
     // `BombListClass::Clear` runs before a load and Save skips the countdown.
     assert_eq!(restored.bombs.visibility_countdown, 45);
+}
+
+#[test]
+fn a_second_campaign_house_keeps_the_primary_planters_sight_on_load() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::snapshot::GameSnapshot;
+
+    let rules = rules();
+    let mut sim = sim(29);
+    let player = sim.interner.get("Americans").unwrap();
+    let second = sim.interner.get("Russians").unwrap();
+    sim.session.set_game_mode(ScenarioGameMode::Campaign);
+    sim.session.set_current_house_for_test(Some(player));
+    sim.houses
+        .get_mut(&second)
+        .unwrap()
+        .set_player_control_for_test(true);
+    let tank = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
+    let ivan = spawn(&mut sim, &rules, "IVAN", "Americans", 11, 10);
+    sim.bomb_attach_for_test(ivan, Some(tank), &rules);
+    sim.bomb_list_update_for_test(&rules);
+    assert!(!sim.bomb_seen_by(tank, second));
+    sim.bomb_list_update_for_test(&rules);
+    assert!(sim.bomb_seen_by(tank, second));
+    assert!(!bomb_seen_by(
+        &sim.substrate.entities,
+        &sim.bombs,
+        &sim.houses,
+        tank,
+        second
+    ));
+
+    let bytes = GameSnapshot::save(&sim, 0, 0, "bomb", 0);
+    let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
+    restored.restore_after_snapshot_load().unwrap();
+    assert!(restored.bomb_seen_by(tank, second));
+    for mode in [
+        ScenarioGameMode::Lan,
+        ScenarioGameMode::Wol,
+        ScenarioGameMode::Skirmish,
+    ] {
+        restored.session.set_game_mode(mode);
+        for viewer in [Some(player), Some(second), None] {
+            restored.session.set_current_house_for_test(viewer);
+            assert!(restored.bomb_seen_by(tank, player));
+            assert!(!restored.bomb_seen_by(tank, second));
+        }
+    }
+}
+
+#[test]
+fn updating_the_original_bomb_mask_keeps_later_houses_visible() {
+    let mut bomb = Bomb::for_test(None, InternedId::default(), 1, 50);
+    bomb.refresh_visibility(&[1, 2]);
+    assert_eq!(bomb.seen_by(), 1);
+    bomb.note_seen_by(1 << 63);
+    assert_eq!(bomb.visibility_word(0), 1 << 63);
+    assert_eq!(bomb.visibility_word(1), 2);
+    bomb.refresh_visibility(&[0]);
+    assert_eq!(bomb.seen_by(), 0);
+    assert_eq!(bomb.visibility_word(1), 0);
+}
+
+#[test]
+fn planter_and_detector_sight_follow_the_full_house_order_through_a_save() {
+    let rules = rules();
+    for (planter, detector) in [
+        (63, 64),
+        (64, 119),
+        (119, 127),
+        (127, 63),
+        (128, 129),
+        (255, 256),
+    ] {
+        let mut sim = sim(28);
+        let count = 130.max(detector + 1);
+        for index in 2..count {
+            let id = sim.interner.intern(&format!("House{index}"));
+            sim.houses
+                .register(HouseState::new(id, 0, None, false, 0, 10));
+        }
+        let unknown = sim.interner.intern("Unregistered");
+        let tank = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
+        let ivan = spawn(&mut sim, &rules, "IVAN", &format!("House{planter}"), 11, 10);
+        let engineer = spawn(
+            &mut sim,
+            &rules,
+            "ENGINEER",
+            &format!("House{detector}"),
+            13,
+            10,
+        );
+        let far = spawn(&mut sim, &rules, "HTNK", "Americans", 24, 10);
+        let other = spawn(&mut sim, &rules, "IVAN", "Russians", 23, 10);
+        sim.bomb_attach_for_test(ivan, Some(tank), &rules);
+        sim.bomb_attach_for_test(other, Some(far), &rules);
+        let check = |sim: &Simulation, expected: &[usize]| {
+            assert_eq!(sim.houses.order().len(), count);
+            for (index, &house) in sim.houses.order().iter().enumerate() {
+                assert_eq!(
+                    sim.bomb_seen_by(tank, house),
+                    expected.contains(&index),
+                    "planter {planter}, detector {detector}, viewer {index}"
+                );
+                assert_eq!(
+                    sim.bomb_seen_by(far, house),
+                    !expected.is_empty() && index == 1,
+                    "only the second planter sees the distant bomb"
+                );
+            }
+            assert!(!sim.bomb_seen_by(tank, unknown));
+        };
+        let hash = sim.state_hash();
+        sim.bomb_list_update_for_test(&rules);
+        check(&sim, &[]);
+        sim.bomb_list_update_for_test(&rules);
+        check(&sim, &[planter, detector]);
+        assert_eq!(sim.state_hash(), hash, "sight is local feedback");
+
+        let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "bomb", 0);
+        let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
+            .unwrap()
+            .sim;
+        restored.restore_after_snapshot_load().unwrap();
+        check(&restored, &[planter, detector]);
+        // Leaving sight takes effect only at the next refresh.
+        let (_, status) = restored
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(engineer)
+            .unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
+        for _ in 0..45 {
+            restored.bomb_list_update_for_test(&rules);
+        }
+        check(&restored, &[planter, detector]);
+        restored.bomb_list_update_for_test(&rules);
+        check(&restored, &[planter]);
+    }
 }
 
 /// The fixture with three Ares bomb weapons: the Russian light tank's

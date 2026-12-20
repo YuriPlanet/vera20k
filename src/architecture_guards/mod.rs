@@ -663,6 +663,9 @@ fn engine_per_client_reads_have_pinned_callers() {
             "current_house",
             &[
                 ("sim/anim_class/spawn.rs", 1),
+                // Campaign clock and Engineer cursor only. Network games
+                // always read the requested house's own last sight sample.
+                ("sim/bomb.rs", 1),
                 ("sim/campaign_carry_over.rs", 2),
                 ("sim/cheats.rs", 1),
                 ("sim/cloak_disguise.rs", 2),
