@@ -1370,7 +1370,7 @@ impl SpriteAtlas {
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         on: bool,
-        vxl: impl Fn(&str) -> Option<SharedBytes>,
+        files: impl Fn(&str) -> Option<(SharedBytes, Option<SharedBytes>)>,
         ramps: impl FnOnce() -> Option<Vec<u8>>,
     ) {
         if on && self.hd_voxels.is_none() {
@@ -1386,7 +1386,7 @@ impl SpriteAtlas {
             &mut self.pages,
             &mut self.picture_pages,
             on,
-            vxl,
+            files,
         );
         if added && let Some(ramps) = ramps() {
             batch.write_picture_ramps(queue, &ramps);

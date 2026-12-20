@@ -28,6 +28,12 @@ fn world_block_corner(world_rel: vec2f) -> vec2f {
     );
 }
 
+// VERA-only: a quad point `l` world pixels from its top left, shaped by the
+// instance's affine (stored as its offset from identity, so zero is none).
+fn sprite_affine(l: vec2f, a: vec4f) -> vec2f {
+    return vec2f(l.x + a.x * l.x + a.y * l.y, l.y + a.z * l.x + a.w * l.y);
+}
+
 // The world pixels from the target's top left to target point `position`,
 // the inverse of `world_block_corner`.
 fn block_world(position: vec2f) -> vec2f {

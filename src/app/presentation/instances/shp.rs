@@ -1196,6 +1196,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         };
         let body = entry.map(|entry| {
             let mut instance = SpriteInstance {
+                affine: [0.0; 4],
                 position: [sx + entry.offset_x, sy + entry.offset_y],
                 size: entry.pixel_size,
                 uv_origin: entry.uv_origin,
@@ -1370,6 +1371,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                 };
                 let turret_entry = atlas.get(&turret_key)?;
                 let turret_instance = SpriteInstance {
+                    affine: [0.0; 4],
                     position: [sx + turret_entry.offset_x, sy + turret_entry.offset_y],
                     size: turret_entry.pixel_size,
                     uv_origin: turret_entry.uv_origin,
