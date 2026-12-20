@@ -175,9 +175,7 @@ fn replace_app_bundle(bundle: &Path, image: &Path) -> Result<Command> {
         let _ = std::fs::rename(&old_bundle, bundle);
         return Err(error).with_context(|| format!("cannot replace {}", bundle.display()));
     }
-    let mut open = Command::new("/usr/bin/open");
-    open.arg(bundle);
-    let mut helper = after_exit(&open, Some(&staging));
+    let mut helper = restart_mac_app(bundle, &staging);
     if let Some(log) = crate::util::logging::log_file() {
         // The new game rotates ra2.log. Keep the last handoff separately so
         // a failed launch leaves evidence even when neither game is alive.
@@ -186,6 +184,14 @@ fn replace_app_bundle(bundle: &Path, image: &Path) -> Result<Command> {
         }
     }
     Ok(helper)
+}
+
+fn restart_mac_app(bundle: &Path, staging: &Path) -> Command {
+    // LaunchServices can still target the exiting process with a reopen
+    // event after its pipe closes. Ask for one fresh instance instead.
+    let mut open = Command::new("/usr/bin/open");
+    open.arg("-n").arg(bundle);
+    after_exit(&open, Some(staging))
 }
 
 fn trace_restart(helper: &mut Command, path: &Path) -> std::io::Result<()> {
@@ -334,6 +340,22 @@ mod tests {
         helper.wait().unwrap();
         assert!(started.exists() && !staging.exists());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mac_restart_requests_a_fresh_instance_of_the_replaced_bundle() {
+        use std::ffi::OsStr;
+        let bundle = Path::new("/Applications/VERA20K Update Test.app");
+        let staging = Path::new("/Applications/.VERA20K-update");
+        let helper = restart_mac_app(bundle, staging);
+        let args: Vec<_> = helper.get_args().collect();
+        assert!(args.ends_with(&[
+            staging.as_os_str(),
+            OsStr::new("/usr/bin/open"),
+            OsStr::new("-n"),
+            bundle.as_os_str(),
+        ]));
     }
 
     #[cfg(unix)]
