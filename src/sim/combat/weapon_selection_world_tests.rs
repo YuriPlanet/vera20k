@@ -234,8 +234,8 @@ fn turreted_selection_does_not_resolve_the_target() {
 /// controlled-transport house.
 #[test]
 fn a_cargo_rider_has_no_controlled_transport_house() {
-use crate::sim::capture_manager::MindControlLink;
-use crate::sim::passenger::PassengerRole;
+    use crate::sim::capture_manager::MindControlLink;
+    use crate::sim::passenger::PassengerRole;
     let ini = IniFile::from_str(
         "[VehicleTypes]\n0=CARRIER\n[InfantryTypes]\n0=RIDER\n\
          [BuildingTypes]\n[AircraftTypes]\n\

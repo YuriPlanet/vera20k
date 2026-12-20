@@ -2488,22 +2488,26 @@ mod tests {
             }
         }
         let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\n",
+            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=MAIN\nSecondary=AUX\n\
+             [WeaponTypes]\n0=MAIN\n1=AUX\n[MAIN]\nDamage=20\nWarhead=AP\n\
+             [AUX]\nDamage=5\nWarhead=AP\n[Warheads]\n0=AP\n[AP]\nVerses=100%\n",
         ))
         .unwrap();
         let obj = rules.object("TANK").unwrap();
         let mut entity = GameEntity::test_default(1, "TANK", "Americans", 0, 0);
         entity.set_category_for_test(EntityCategory::Unit);
-        let attacker = attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj);
+        let mut attacker = attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj);
+        // A passenger uses its transport weapon only for a present target.
+        attacker.open_transport_weapon = Some(1);
         let entities = EntityStore::default();
         let interner = crate::sim::intern::test_interner();
-        let select = |terrain: &Terrain| {
+        let select = |terrain: &Terrain, target: Option<&TargetKind>| {
             select_weapon_index_against_in_query(
                 &rules,
                 &entity,
                 obj,
                 &attacker,
-                Some(&TargetKind::Entity(99)),
+                target,
                 &entities,
                 terrain,
                 None,
@@ -2514,14 +2518,9 @@ mod tests {
             )
         };
 
-        assert_eq!(
-            select(&Terrain(None)),
-            None,
-            "a gone target ends the selection"
-        );
-        assert!(
-            select(&Terrain(Some(99))).is_some(),
-            "a terrain object is selected against"
-        );
+        let tree = TargetKind::Entity(99);
+        assert_eq!(select(&Terrain(None), Some(&tree)), None);
+        assert_eq!(select(&Terrain(Some(99)), None), Some(0));
+        assert_eq!(select(&Terrain(Some(99)), Some(&tree)), Some(1));
     }
 }
