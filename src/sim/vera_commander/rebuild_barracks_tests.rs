@@ -122,3 +122,85 @@ fn a_lost_barracks_goes_ahead_of_the_radar() {
     assert_eq!(wanted(&sim, &rules, owner, true), Some(radar));
     assert_eq!(wanted(&sim, &rules, owner, false), Some(radar));
 }
+
+#[test]
+fn rebuilding_reuses_the_destroyed_barracks_node_even_in_a_complete_plan() {
+    use crate::sim::base_plan::{BasePlanNode, pack_base_plan_cell};
+    use crate::sim::commander_bridge::fixtures::insert_base_plan_node;
+    let rules = RuleSet::from_ini(&clear_ground_ini(RULES)).unwrap();
+    let barracks = index(&rules, "NAHAND");
+    let radar = index(&rules, "NARADR");
+    let tuning = BrainTuning {
+        rebuild_barracks: true,
+        ..BrainTuning::default()
+    };
+    for with_radar in [true, false] {
+        let (mut sim, owner) = arena(&rules, 0);
+        let id = sim
+            .spawn_object("NAHAND", "Russians", 14, 2, 0, &rules)
+            .unwrap();
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        let original = BasePlanNode {
+            type_or_control: barracks,
+            packed_cell: pack_base_plan_cell(14, 2),
+            filled: true,
+            retry_count: 0,
+        };
+        insert_base_plan_node(house, 0, original);
+        if with_radar {
+            insert_base_plan_node(
+                house,
+                1,
+                BasePlanNode {
+                    type_or_control: radar,
+                    packed_cell: 0,
+                    filled: false,
+                    retry_count: 0,
+                },
+            );
+        }
+        sim.despawn_entity_for_test(id);
+        assert!(sim.houses()[&owner].base_plan().nodes()[0].filled);
+        assert_eq!(wanted(&sim, &rules, owner, true), Some(barracks));
+        for _ in 0..2 {
+            super::move_building_ahead(&mut sim, &rules, owner, barracks, &tuning);
+        }
+        let nodes = sim.houses()[&owner].base_plan().nodes();
+        assert_eq!(nodes.len(), 1 + usize::from(with_radar));
+        assert_eq!(nodes[0].type_or_control, barracks);
+        assert!(!nodes[0].filled);
+        assert_eq!(nodes[0].packed_cell, 0);
+        if with_radar {
+            assert_eq!(nodes[1].type_or_control, radar);
+        }
+    }
+}
+
+#[test]
+fn a_blocked_barracks_yields_to_tech_until_the_next_retry() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(RULES)).unwrap();
+    let (mut sim, owner) = arena(&rules, 0);
+    let barracks = index(&rules, "NAHAND");
+    let radar = index(&rules, "NARADR");
+    crate::sim::commander_bridge::fixtures::insert_base_plan_node(
+        sim.houses_mut_for_test().get_mut(&owner).unwrap(),
+        0,
+        crate::sim::base_plan::BasePlanNode {
+            type_or_control: barracks,
+            packed_cell: 0,
+            filled: false,
+            retry_count: super::FAILED_SITES,
+        },
+    );
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    assert_eq!(wanted(&sim, &rules, owner, true), Some(radar));
+    for enabled in [false, true] {
+        let tuning = BrainTuning {
+            rebuild_barracks: enabled,
+            ..BrainTuning::default()
+        };
+        super::forgive_failed_sites_with_profiles(&mut sim, &rules, &profiles, owner, &tuning);
+        let next = if enabled { barracks } else { radar };
+        assert_eq!(wanted(&sim, &rules, owner, true), Some(next));
+    }
+}

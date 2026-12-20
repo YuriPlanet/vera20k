@@ -123,10 +123,6 @@ pub(crate) struct Situation {
     pub ferry: bool,
     /// How many more transports it wants.
     pub transports_wanted: i32,
-    /// `RaidLandFirst=`: enemy land units fight in its base
-    /// ([`land_raid`]), so where war factory and naval yard share one choice
-    /// (no NPatch) the land units come first.
-    pub land_raid: bool,
     /// More land units wait at home than its transports carry in two trips.
     pub ferry_full: bool,
     /// It has neither a construction yard nor a vehicle that deploys into one.
@@ -1210,6 +1206,12 @@ pub(crate) fn plan_with_roster(
     // unaffordable.
     // While enemy land units raid its base (`RaidLandFirst=`), the land list
     // stays whole.
+    // Both ordinary and last-stand production pass through this choice.
+    let under_raid = tuning.raid_land_first
+        && !rules.npatch()
+        && !plan.naval.is_empty()
+        && !plan.unit.is_empty()
+        && land_raid(view, profiles);
     if save_for_best > 0 && !rules.npatch() {
         let (unit_best, naval_best) = (kind_best[0], kind_best[1]);
         if !kept_for_best(unit_best, naval_best, save_for_best)
@@ -1218,7 +1220,7 @@ pub(crate) fn plan_with_roster(
             plan.naval.truncate(usize::from(plan.lead[1]));
             plan.near[1] = 0;
         } else if !kept_for_best(naval_best, unit_best, save_for_best)
-            && !situation.land_raid
+            && !under_raid
             && !(situation.save_relaxed && !kind_kept_affordable[1])
         {
             plan.unit.truncate(usize::from(plan.lead[0]));
@@ -1256,8 +1258,8 @@ pub(crate) fn plan_with_roster(
         };
         // `RaidLandFirst=`: while enemy land units raid its base, a land
         // unit goes before a ship.
-        if situation.land_raid {
-            plan.naval_first = plan.unit.is_empty();
+        if under_raid {
+            plan.naval_first = false;
         }
     }
     (plan, notes)

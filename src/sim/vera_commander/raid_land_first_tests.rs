@@ -120,7 +120,9 @@ fn a_raider_counts_when_its_formation_lead_is_outside_the_base() {
 /// and the ships would go first for their share of the army.
 #[test]
 fn a_land_raid_keeps_the_land_list_before_the_ships() {
-    let (rules, sim, owner) = arena(5000);
+    let (rules, mut sim, owner) = arena(5000);
+    sim.spawn_object("E1", "Americans", 12, 10, 0, &rules)
+        .unwrap();
     let profiles = model::Profiles::new(sim.interner(), &rules);
     let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
     let factories = Factories::of(&view, &profiles, &rules, &sim);
@@ -133,7 +135,7 @@ fn a_land_raid_keeps_the_land_list_before_the_ships() {
         }
         force
     };
-    let tuning = BrainTuning {
+    let mut tuning = BrainTuning {
         save_for_best: 50,
         ..BrainTuning::default()
     };
@@ -141,12 +143,12 @@ fn a_land_raid_keeps_the_land_list_before_the_ships() {
         .type_array_index(ObjectCategory::Vehicle, "TANK")
         .unwrap();
     for (raid, land_reach) in [(false, true), (true, true), (false, false), (true, false)] {
+        tuning.raid_land_first = raid;
         let situation = Situation {
             land_reach,
             naval_reach: true,
             enemy: ships.clone(),
             enemy_units: ships.clone(),
-            land_raid: raid,
             ..Situation::default()
         };
         let (planned, notes) = plan(
@@ -160,6 +162,33 @@ fn a_land_raid_keeps_the_land_list_before_the_ships() {
             assert!(planned.unit.is_empty(), "{notes:?}");
             assert!(planned.naval_first, "{notes:?}");
         }
+    }
+}
+
+#[test]
+fn last_stand_also_defends_against_a_land_raid() {
+    let (rules, mut sim, owner) = arena(5000);
+    sim.spawn_object("TANK", "Americans", 12, 10, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = Factories::of(&view, &profiles, &rules, &sim);
+    let situation = Situation {
+        approach: Approach::LastStand,
+        naval_reach: true,
+        land_reach: false,
+        ..Situation::default()
+    };
+    for enabled in [false, true] {
+        let tuning = BrainTuning {
+            raid_land_first: enabled,
+            ..BrainTuning::default()
+        };
+        let (choice, _) = plan(
+            &sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+        );
+        assert!(!choice.unit.is_empty() && !choice.naval.is_empty());
+        assert_eq!(choice.naval_first, !enabled);
     }
 }
 
