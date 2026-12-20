@@ -160,6 +160,27 @@ pub struct BatchMatMul {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     BatchMatMul(BatchMatMul),
+    /// Apply shared parameters to equal contiguous groups.
+    GroupLinear {
+        groups: usize,
+        layer: Linear,
+    },
+    GroupLayerNorm {
+        groups: usize,
+        layer: LayerNorm,
+    },
+    /// A nonzero mask selects a key. One mask row may serve every group.
+    MaskedSoftmax {
+        groups: usize,
+        mask: usize,
+        layer: Softmax,
+    },
+    /// Static selection, permutation or replication of elements.
+    Gather {
+        src: usize,
+        dst: usize,
+        indices: Vec<u32>,
+    },
     Linear(Linear),
     Relu {
         src: usize,
@@ -190,10 +211,23 @@ pub enum Op {
 }
 
 impl Op {
+    pub(crate) fn groups(&self) -> usize {
+        match self {
+            Self::GroupLinear { groups, .. }
+            | Self::GroupLayerNorm { groups, .. }
+            | Self::MaskedSoftmax { groups, .. } => *groups,
+            _ => 1,
+        }
+    }
+
     /// The value this operator writes.
     pub fn dst(&self) -> usize {
         match self {
-            Op::BatchMatMul(BatchMatMul { dst, .. })
+            Op::GroupLinear { layer, .. } => layer.dst,
+            Op::GroupLayerNorm { layer, .. } => layer.dst,
+            Op::MaskedSoftmax { layer, .. } => layer.dst,
+            Op::Gather { dst, .. }
+            | Op::BatchMatMul(BatchMatMul { dst, .. })
             | Op::Linear(Linear { dst, .. })
             | Op::Relu { dst, .. }
             | Op::Lut { dst, .. }
@@ -209,7 +243,11 @@ impl Op {
     /// The values this operator reads.
     pub fn sources(&self) -> Vec<usize> {
         match self {
-            Op::Linear(Linear { src, .. })
+            Op::GroupLinear { layer, .. } => vec![layer.src],
+            Op::GroupLayerNorm { layer, .. } => vec![layer.src],
+            Op::MaskedSoftmax { layer, mask, .. } => vec![layer.src, *mask],
+            Op::Gather { src, .. }
+            | Op::Linear(Linear { src, .. })
             | Op::Relu { src, .. }
             | Op::Lut { src, .. }
             | Op::Softmax(Softmax { src, .. })
@@ -503,6 +541,10 @@ fn check(op: &Op, values: &[Value]) -> Result<u64, String> {
         Dtype::I32 => Err(format!("{what} must be i8 or i16")),
     };
     let elems = |len: usize| len as u64;
+    let groups = op.groups();
+    if groups == 0 || !values[op.dst()].len.is_multiple_of(groups) {
+        return Err("groups must evenly divide the output".into());
+    }
     match op {
         Op::BatchMatMul(m) => {
             let (a, b, y) = (values[m.a], values[m.b], values[m.dst]);
@@ -518,9 +560,12 @@ fn check(op: &Op, values: &[Value]) -> Result<u64, String> {
             }
             Ok(elems(y.len) * elems(m.inner))
         }
-        Op::Linear(l) => {
+        Op::Linear(l) | Op::GroupLinear { layer: l, .. } => {
             let (x, y) = (values[l.src], values[l.dst]);
-            let (k, c) = (x.len, y.len);
+            if !x.len.is_multiple_of(groups) {
+                return Err("incomplete linear group".into());
+            }
+            let (k, c) = (x.len / groups, y.len / groups);
             if k > MAX_DOT || c.checked_mul(k).is_none_or(|n| n > MAX_TABLE) {
                 return Err(format!("{c} × {k} weights, K at most {MAX_DOT}"));
             }
@@ -538,7 +583,17 @@ fn check(op: &Op, values: &[Value]) -> Result<u64, String> {
                     l.requant.len()
                 ));
             }
-            Ok((k as u64).saturating_mul(c as u64))
+            Ok(elems(k) * elems(y.len))
+        }
+        Op::Gather { src, dst, indices } => {
+            let (x, y) = (values[*src], values[*dst]);
+            if x.dtype != y.dtype
+                || indices.len() != y.len
+                || indices.iter().any(|i| *i as usize >= x.len)
+            {
+                return Err("invalid gather type, length or index".into());
+            }
+            Ok(elems(y.len))
         }
         Op::Relu { src, dst } => {
             if values[*src].dtype != values[*dst].dtype || values[*src].len != values[*dst].len {
@@ -553,14 +608,20 @@ fn check(op: &Op, values: &[Value]) -> Result<u64, String> {
             }
             Ok(elems(x.len))
         }
-        Op::Softmax(s) => {
+        Op::Softmax(s) | Op::MaskedSoftmax { layer: s, .. } => {
             let (x, y) = (values[s.src], values[s.dst]);
+            if let Op::MaskedSoftmax { mask, .. } = op {
+                let len = values[*mask].len;
+                if len != y.len && len != y.len / groups {
+                    return Err("mask must cover one or all groups".into());
+                }
+            }
             if y.dtype != Dtype::I16 || y.len != x.len {
                 return Err("softmax writes i16 of its input's length".into());
             }
             Ok(elems(x.len))
         }
-        Op::LayerNorm(n) => {
+        Op::LayerNorm(n) | Op::GroupLayerNorm { layer: n, .. } => {
             let (x, y) = (values[n.src], values[n.dst]);
             if x.dtype != Dtype::I8 {
                 return Err("layer normalization reads i8".into());
@@ -715,9 +776,9 @@ fn prove(op: &Op, values: &[Value]) -> Result<Vec<ProofItem>, String> {
                 requant_item(core::iter::once(bound), &[m.requant])?,
             ]
         }
-        Op::Linear(l) => {
+        Op::Linear(l) | Op::GroupLinear { layer: l, .. } => {
             let (x, y) = (values[l.src], values[l.dst]);
-            let (k, a) = (x.len, a_max(x));
+            let (k, a) = (x.len / op.groups(), a_max(x));
             let rows = || l.weights.chunks_exact(k).zip(&l.bias);
             let dot =
                 |(row, bias): (&[i8], &i32)| row_sum(row) * a + u64::from(bias.unsigned_abs());
@@ -763,8 +824,8 @@ fn prove(op: &Op, values: &[Value]) -> Result<Vec<ProofItem>, String> {
             }
             items
         }
-        Op::LayerNorm(n) => {
-            let d = values[n.src].len;
+        Op::LayerNorm(n) | Op::GroupLayerNorm { layer: n, .. } => {
+            let d = values[n.src].len / op.groups();
             if !(1..=MAX_NORM).contains(&d) {
                 return Err(format!("length {d}, must be 1 to {MAX_NORM}"));
             }
@@ -810,8 +871,9 @@ fn prove(op: &Op, values: &[Value]) -> Result<Vec<ProofItem>, String> {
             items.push(requant_item(core::iter::once(cg + beta), &[n.requant])?);
             items
         }
-        Op::Softmax(s) => {
-            let x = values[s.src];
+        Op::Softmax(s) | Op::MaskedSoftmax { layer: s, .. } => {
+            let mut x = values[s.src];
+            x.len /= op.groups();
             if !(1..=MAX_NORM).contains(&x.len) {
                 return Err(format!("length {}, must be 1 to {MAX_NORM}", x.len));
             }
@@ -843,7 +905,11 @@ fn prove(op: &Op, values: &[Value]) -> Result<Vec<ProofItem>, String> {
             ]
         }
         Op::ResAdd { a, .. } => vec![item(key::RA_SUM_MAX, 2 * a_max(values[*a]), 65_536)],
-        Op::Relu { .. } | Op::Lut { .. } | Op::Concat { .. } | Op::Embedding(_) => Vec::new(),
+        Op::Gather { .. }
+        | Op::Relu { .. }
+        | Op::Lut { .. }
+        | Op::Concat { .. }
+        | Op::Embedding(_) => Vec::new(),
     })
 }
 
@@ -871,13 +937,34 @@ fn eval(op: &Op, row: &[Vec<i32>], values: &[Value]) -> Vec<i32> {
             }
             result
         }
+        Op::Gather { src, indices, .. } => indices.iter().map(|i| row[*src][*i as usize]).collect(),
+        Op::GroupLinear { groups, layer: l } => row[l.src]
+            .chunks_exact(values[l.src].len / groups)
+            .flat_map(|x| linear(l, x, values[l.dst].dtype))
+            .collect(),
+        Op::GroupLayerNorm { groups, layer: n } => row[n.src]
+            .chunks_exact(values[n.src].len / groups)
+            .flat_map(|x| layer_norm(n, x, values[n.dst].dtype))
+            .collect(),
+        Op::MaskedSoftmax {
+            groups,
+            layer: s,
+            mask,
+        } => {
+            let width = values[s.src].len / groups;
+            row[s.src]
+                .chunks_exact(width)
+                .zip(row[*mask].chunks_exact(width).cycle())
+                .flat_map(|(x, m)| softmax(s, x, Some(m)))
+                .collect()
+        }
         Op::Linear(l) => linear(l, &row[l.src], values[l.dst].dtype),
         Op::Relu { src, .. } => row[*src].iter().map(|v| (*v).max(0)).collect(),
         Op::Lut { src, table, .. } => row[*src]
             .iter()
             .map(|v| i32::from(table[(*v + 128) as usize]))
             .collect(),
-        Op::Softmax(s) => softmax(s, &row[s.src]),
+        Op::Softmax(s) => softmax(s, &row[s.src], None),
         Op::LayerNorm(n) => layer_norm(n, &row[n.src], values[n.dst].dtype),
         Op::ResAdd { a, b, dst } => {
             let dtype = values[*dst].dtype;
@@ -951,11 +1038,24 @@ fn linear(l: &Linear, x: &[i32], out: Dtype) -> Vec<i32> {
         .collect()
 }
 
-fn softmax(s: &Softmax, x: &[i32]) -> Vec<i32> {
-    let max = x.iter().copied().max().unwrap_or(0);
+fn softmax(s: &Softmax, x: &[i32], mask: Option<&[i32]>) -> Vec<i32> {
+    let valid = |i: usize| mask.is_none_or(|m| m[i] != 0);
+    let Some(max) = x
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| valid(*i))
+        .map(|(_, v)| *v)
+        .max()
+    else {
+        return vec![0; x.len()];
+    };
     let exps: Vec<u32> = x
         .iter()
-        .map(|v| {
+        .enumerate()
+        .map(|(i, v)| {
+            if !valid(i) {
+                return 0;
+            }
             let d = (max - *v) as u32;
             u32::from(s.lut[(d >> s.shift).min(255) as usize])
         })

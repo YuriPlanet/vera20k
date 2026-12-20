@@ -940,3 +940,160 @@ fn probability_times_value() {
     model.run(&[128; 64], &mut out).unwrap();
     assert_eq!(out, [129]);
 }
+
+fn attention() -> (Vec<Value>, Vec<Op>) {
+    let mut values = vec![Value::new(Dtype::I8, 4); 9];
+    values[0].len = 8;
+    values[7].dtype = Dtype::I16;
+    let identity = Requant { m: 32768, n: 15 };
+    let product = |a, b, dst, requant| {
+        Op::BatchMatMul(BatchMatMul {
+            a,
+            b,
+            dst,
+            batch: 1,
+            rows: 2,
+            inner: 2,
+            cols: 2,
+            requant,
+        })
+    };
+    let ops = vec![
+        Op::Gather {
+            src: 0,
+            dst: 1,
+            indices: vec![0, 1, 2, 3],
+        },
+        Op::Gather {
+            src: 0,
+            dst: 2,
+            indices: vec![4, 5, 6, 7],
+        },
+        Op::GroupLinear {
+            groups: 2,
+            layer: Linear {
+                src: 1,
+                dst: 3,
+                weights: vec![1, 1, 1, -1],
+                bias: vec![0; 2],
+                segment: 0,
+                requant: vec![identity; 2],
+                scales: vec![0],
+            },
+        },
+        Op::GroupLayerNorm {
+            groups: 2,
+            layer: LayerNorm {
+                src: 3,
+                dst: 4,
+                gamma: vec![2; 2],
+                beta: vec![0; 2],
+                requant: identity,
+            },
+        },
+        Op::Gather {
+            src: 4,
+            dst: 5,
+            indices: vec![0, 2, 1, 3],
+        },
+        product(4, 5, 6, identity),
+        Op::MaskedSoftmax {
+            groups: 2,
+            mask: 2,
+            layer: Softmax {
+                src: 6,
+                dst: 7,
+                shift: 0,
+                lut: Box::new(core::array::from_fn(|i| 256 >> i.min(8))),
+            },
+        },
+        product(7, 4, 8, Requant { m: 32768, n: 30 }),
+    ];
+    (values, ops)
+}
+
+#[test]
+fn attention_reference_rows() {
+    let (values, ops) = attention();
+    let model = Model::new(values, ops, (3..=8).collect()).unwrap();
+    assert_eq!(model.static_work(), 44);
+    let package = Package {
+        model,
+        names: vec![Default::default(); 8],
+    };
+    let parsed = Package::parse(&package.encode()).unwrap();
+    assert_eq!(parsed, package);
+    for line in include_str!("reference/attention.tsv").lines() {
+        let data: Vec<i16> = line
+            .split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        let input: Vec<u8> = data[..8].iter().map(|v| *v as u8).collect();
+        let mut expected: Vec<u8> = data[8..24].iter().map(|v| *v as u8).collect();
+        for v in &data[24..28] {
+            expected.extend(v.to_le_bytes());
+        }
+        expected.extend(data[28..].iter().map(|v| *v as u8));
+        let mut out = Vec::new();
+        parsed.model.run(&input, &mut out).unwrap();
+        assert_eq!(out, expected, "{line}");
+    }
+}
+
+#[test]
+fn shared_key_mask_preserves_minimum_and_excludes_maximum() {
+    let (mut values, mut ops) = attention();
+    values[2].len = 2;
+    ops[1] = Op::Gather {
+        src: 0,
+        dst: 2,
+        indices: vec![4, 5],
+    };
+    if let Op::MaskedSoftmax { layer, .. } = &mut ops[6] {
+        layer.src = 1;
+    }
+    let model = Model::new(values, ops, vec![7]).unwrap();
+    let mut out = Vec::new();
+    model
+        .run(&[128, 127, 128, 127, 1, 0, 0, 0], &mut out)
+        .unwrap();
+    assert_eq!(out, [255, 127, 0, 0, 255, 127, 0, 0]);
+}
+
+#[test]
+fn invalid_attention_shapes_and_parameters() {
+    let (values, ops) = attention();
+    let reject = |ops| assert!(Model::new(values.clone(), ops, vec![8]).is_err());
+    for groups in [0, 3, usize::MAX] {
+        for i in [2, 3, 6] {
+            let mut bad = ops.clone();
+            match &mut bad[i] {
+                Op::GroupLinear { groups: g, .. }
+                | Op::GroupLayerNorm { groups: g, .. }
+                | Op::MaskedSoftmax { groups: g, .. } => *g = groups,
+                _ => unreachable!(),
+            }
+            reject(bad);
+        }
+    }
+    let mut bad = ops.clone();
+    if let Op::Gather { indices, .. } = &mut bad[0] {
+        indices[0] = 8;
+    }
+    reject(bad);
+    let mut bad = ops.clone();
+    if let Op::MaskedSoftmax { mask, .. } = &mut bad[6] {
+        *mask = 0;
+    }
+    reject(bad);
+    let mut bad = ops.clone();
+    if let Op::MaskedSoftmax { layer, .. } = &mut bad[6] {
+        layer.lut[0] = 0;
+    }
+    reject(bad);
+    let mut bad = ops;
+    if let Op::GroupLinear { layer, .. } = &mut bad[2] {
+        layer.bias[0] = i32::MAX;
+    }
+    reject(bad);
+}

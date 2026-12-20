@@ -65,6 +65,10 @@ mod opcode {
     pub const CONCAT: u16 = 8;
     pub const EMBEDDING: u16 = 9;
     pub const BATCH_MAT_MUL: u16 = 10;
+    pub const GATHER: u16 = 11;
+    pub const GROUP_LINEAR: u16 = 12;
+    pub const GROUP_LAYER_NORM: u16 = 13;
+    pub const MASKED_SOFTMAX: u16 = 14;
 }
 
 fn err<T>(why: impl Into<String>) -> Result<T, PackageError> {
@@ -182,6 +186,14 @@ fn same(recorded: Dtype, value: Option<&Value>, what: &str) -> Result<(), Packag
 /// One record's body, read into its operator.
 fn read_op(code: u16, r: &mut Reader<'_>, values: &[Value]) -> Result<Op, PackageError> {
     Ok(match code {
+        opcode::GATHER => {
+            let (src, dst, count) = (r.index()?, r.index()?, r.index()?);
+            Op::Gather {
+                src,
+                dst,
+                indices: r.u32s(count)?,
+            }
+        }
         opcode::BATCH_MAT_MUL => {
             let op = BatchMatMul {
                 a: r.index()?,
@@ -199,7 +211,9 @@ fn read_op(code: u16, r: &mut Reader<'_>, values: &[Value]) -> Result<Op, Packag
             r.zero(1)?;
             Op::BatchMatMul(op)
         }
-        opcode::LINEAR => {
+        opcode::LINEAR | opcode::GROUP_LINEAR => {
+            let grouped = code == opcode::GROUP_LINEAR;
+            let groups = if grouped { r.index()? } else { 1 };
             let (src, dst) = (r.index()?, r.index()?);
             let in_dtype = r.bits(false)?;
             let out_dtype = r.bits(true)?;
@@ -210,7 +224,9 @@ fn read_op(code: u16, r: &mut Reader<'_>, values: &[Value]) -> Result<Op, Packag
             }
             same(in_dtype, values.get(src), "input")?;
             same(out_dtype, values.get(dst), "output")?;
-            if values[src].len != k || values[dst].len != c {
+            if k.checked_mul(groups) != Some(values[src].len)
+                || c.checked_mul(groups) != Some(values[dst].len)
+            {
                 return err(format!(
                     "{c} × {k} weights between values of {} and {}",
                     values[src].len, values[dst].len
@@ -230,7 +246,7 @@ fn read_op(code: u16, r: &mut Reader<'_>, values: &[Value]) -> Result<Op, Packag
                         .collect()
                 }
             };
-            Op::Linear(Linear {
+            let layer = Linear {
                 src,
                 dst,
                 weights,
@@ -238,7 +254,12 @@ fn read_op(code: u16, r: &mut Reader<'_>, values: &[Value]) -> Result<Op, Packag
                 segment,
                 requant,
                 scales,
-            })
+            };
+            if grouped {
+                Op::GroupLinear { groups, layer }
+            } else {
+                Op::Linear(layer)
+            }
         }
         opcode::RELU => Op::Relu {
             src: r.index()?,
@@ -252,7 +273,10 @@ fn read_op(code: u16, r: &mut Reader<'_>, values: &[Value]) -> Result<Op, Packag
             }
             Op::Lut { src, dst, table }
         }
-        opcode::SOFTMAX => {
+        opcode::SOFTMAX | opcode::MASKED_SOFTMAX => {
+            let grouped = code == opcode::MASKED_SOFTMAX;
+            let groups = if grouped { r.index()? } else { 1 };
+            let mask = if grouped { r.index()? } else { 0 };
             let (src, dst) = (r.index()?, r.index()?);
             let in_dtype = r.bits(false)?;
             let shift = r.u8()?;
@@ -260,14 +284,25 @@ fn read_op(code: u16, r: &mut Reader<'_>, values: &[Value]) -> Result<Op, Packag
             same(in_dtype, values.get(src), "input")?;
             let mut lut = Box::new([0u16; 256]);
             lut.copy_from_slice(&r.u16s(256)?);
-            Op::Softmax(Softmax {
+            let layer = Softmax {
                 src,
                 dst,
                 shift,
                 lut,
-            })
+            };
+            if grouped {
+                Op::MaskedSoftmax {
+                    groups,
+                    layer,
+                    mask,
+                }
+            } else {
+                Op::Softmax(layer)
+            }
         }
-        opcode::LAYER_NORM => {
+        opcode::LAYER_NORM | opcode::GROUP_LAYER_NORM => {
+            let grouped = code == opcode::GROUP_LAYER_NORM;
+            let groups = if grouped { r.index()? } else { 1 };
             let (src, dst) = (r.index()?, r.index()?);
             let out_dtype = r.bits(false)?;
             let n = r.u8()?;
@@ -279,13 +314,18 @@ fn read_op(code: u16, r: &mut Reader<'_>, values: &[Value]) -> Result<Op, Packag
             same(out_dtype, values.get(dst), "output")?;
             let gamma = r.u16s(d)?.into_iter().map(|g| g as i16).collect();
             let beta = r.u32s(d)?.into_iter().map(|b| b as i32).collect();
-            Op::LayerNorm(LayerNorm {
+            let layer = LayerNorm {
                 src,
                 dst,
                 gamma,
                 beta,
                 requant: Requant { m, n },
-            })
+            };
+            if grouped {
+                Op::GroupLayerNorm { groups, layer }
+            } else {
+                Op::LayerNorm(layer)
+            }
         }
         opcode::RES_ADD => {
             let (a, b, dst) = (r.index()?, r.index()?, r.index()?);
@@ -470,12 +510,16 @@ impl Package {
 
     /// Canonical minimum contract for this graph.
     pub fn contract(&self) -> u16 {
-        if self
-            .model
-            .ops()
-            .iter()
-            .any(|op| matches!(op, Op::BatchMatMul(_)))
-        {
+        if self.model.ops().iter().any(|op| {
+            matches!(
+                op,
+                Op::BatchMatMul(_)
+                    | Op::Gather { .. }
+                    | Op::GroupLinear { .. }
+                    | Op::GroupLayerNorm { .. }
+                    | Op::MaskedSoftmax { .. }
+            )
+        }) {
             CONTRACT_V2
         } else {
             CONTRACT
@@ -545,14 +589,28 @@ fn write_op(op: &Op, values: &[Value]) -> (u16, Vec<u8>) {
     };
     let bits = |v: usize| values[v].dtype.bits();
     let code = match op {
+        Op::Gather { src, dst, indices } => {
+            u32s(&mut b, &[*src, *dst, indices.len()]);
+            for index in indices {
+                b.extend_from_slice(&index.to_le_bytes());
+            }
+            opcode::GATHER
+        }
         Op::BatchMatMul(m) => {
             u32s(&mut b, &[m.a, m.b, m.dst, m.batch, m.rows, m.inner, m.cols]);
             b.extend_from_slice(&m.requant.m.to_le_bytes());
             b.extend_from_slice(&[m.requant.n, 0]);
             opcode::BATCH_MAT_MUL
         }
-        Op::Linear(l) => {
-            let (k, c) = (values[l.src].len, values[l.dst].len);
+        Op::Linear(l) | Op::GroupLinear { layer: l, .. } => {
+            let grouped = matches!(op, Op::GroupLinear { .. });
+            if grouped {
+                u32s(&mut b, &[op.groups()]);
+            }
+            let (k, c) = (
+                values[l.src].len / op.groups(),
+                values[l.dst].len / op.groups(),
+            );
             u32s(&mut b, &[l.src, l.dst]);
             b.extend_from_slice(&[bits(l.src), bits(l.dst), 0, 0]);
             u32s(&mut b, &[k, c, l.segment, l.scales.len()]);
@@ -572,7 +630,11 @@ fn write_op(op: &Op, values: &[Value]) -> (u16, Vec<u8>) {
                 b.extend(l.requant.iter().map(|rq| rq.n));
                 pad(&mut b);
             }
-            opcode::LINEAR
+            if grouped {
+                opcode::GROUP_LINEAR
+            } else {
+                opcode::LINEAR
+            }
         }
         Op::Relu { src, dst } => {
             u32s(&mut b, &[*src, *dst]);
@@ -583,15 +645,30 @@ fn write_op(op: &Op, values: &[Value]) -> (u16, Vec<u8>) {
             b.extend(table.iter().map(|t| *t as u8));
             opcode::LUT
         }
-        Op::Softmax(s) => {
+        Op::Softmax(s) | Op::MaskedSoftmax { layer: s, .. } => {
+            let grouped = matches!(op, Op::MaskedSoftmax { .. });
+            if grouped {
+                u32s(&mut b, &[op.groups()]);
+            }
+            if let Op::MaskedSoftmax { mask, .. } = op {
+                u32s(&mut b, &[*mask]);
+            }
             u32s(&mut b, &[s.src, s.dst]);
             b.extend_from_slice(&[bits(s.src), s.shift, 0, 0]);
             for e in s.lut.iter() {
                 b.extend_from_slice(&e.to_le_bytes());
             }
-            opcode::SOFTMAX
+            if grouped {
+                opcode::MASKED_SOFTMAX
+            } else {
+                opcode::SOFTMAX
+            }
         }
-        Op::LayerNorm(n) => {
+        Op::LayerNorm(n) | Op::GroupLayerNorm { layer: n, .. } => {
+            let grouped = matches!(op, Op::GroupLayerNorm { .. });
+            if grouped {
+                u32s(&mut b, &[op.groups()]);
+            }
             u32s(&mut b, &[n.src, n.dst]);
             b.extend_from_slice(&[bits(n.dst), n.requant.n]);
             b.extend_from_slice(&n.requant.m.to_le_bytes());
@@ -603,7 +680,11 @@ fn write_op(op: &Op, values: &[Value]) -> (u16, Vec<u8>) {
             for beta in &n.beta {
                 b.extend_from_slice(&beta.to_le_bytes());
             }
-            opcode::LAYER_NORM
+            if grouped {
+                opcode::GROUP_LAYER_NORM
+            } else {
+                opcode::LAYER_NORM
+            }
         }
         Op::ResAdd { a, b: other, dst } => {
             u32s(&mut b, &[*a, *other, *dst]);
