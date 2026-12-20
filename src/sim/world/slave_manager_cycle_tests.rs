@@ -1343,7 +1343,7 @@ fn refinery_perched_on_cliff_relocates_and_travelling_miner_does_not_deploy_on_c
                 .slave_managers
                 .records()
                 .iter()
-                .any(|(&id, _)| {
+                .any(|&(id, _)| {
                     id != s.master
                         && s.scene.sim.substrate.entities.get(id).is_some_and(|e| {
                             e.category() == crate::map::entities::EntityCategory::Unit
