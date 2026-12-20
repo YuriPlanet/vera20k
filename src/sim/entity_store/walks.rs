@@ -21,9 +21,9 @@ std::thread_local! {
     static LIVE_ROW_VISITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[inline]
 fn note_live_row_visit() {
-    #[cfg(any(test, feature = "test-support"))]
     LIVE_ROW_VISITS.with(|count| count.set(count.get() + 1));
 }
 
@@ -296,6 +296,7 @@ impl EntityStore {
     #[inline]
     pub fn iter_with_core(&self) -> impl DoubleEndedIterator<Item = (u64, &GameEntity, HotCore)> {
         self.live_rows().map(|(slot, id, entity)| {
+            #[cfg(any(test, feature = "test-support"))]
             note_live_row_visit();
             (id, entity, self.cols.hot.core(slot))
         })
@@ -306,6 +307,7 @@ impl EntityStore {
     #[inline]
     pub fn iter_with_hot(&self) -> impl DoubleEndedIterator<Item = (u64, &GameEntity, HotRow)> {
         self.live_rows().map(|(slot, id, entity)| {
+            #[cfg(any(test, feature = "test-support"))]
             note_live_row_visit();
             (id, entity, self.cols.hot.row(slot))
         })

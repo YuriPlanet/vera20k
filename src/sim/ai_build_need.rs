@@ -472,13 +472,18 @@ fn refinery_under_construction(
         .filter_map(|id| interner.get(id))
         .collect();
     let construction = MissionId::from_known(MissionType::Construction);
-    (0..house.base_projection().buildings().len())
-        .filter_map(|index| entities.building_registry_at(index))
-        .any(|id| {
-            entities.get_with_hot(id).is_some_and(|(building, hot)| {
-                hot.mission().current() == construction && refineries.contains(&building.type_ref())
-            })
-        })
+    for index in 0..house.base_projection().buildings().len() {
+        let Some(id) = entities.building_registry_at(index) else {
+            break;
+        };
+        let Some((building, hot)) = entities.get_with_hot(id) else {
+            continue;
+        };
+        if hot.mission().current() == construction && refineries.contains(&building.type_ref()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The Balance (`Factory+0x60`) still owed by house `owner`'s first factory
