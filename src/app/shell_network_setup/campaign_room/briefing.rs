@@ -55,18 +55,26 @@ impl<'a> RoomBriefing<'a> {
     fn set_text(&mut self, briefing: &'a str, objectives: &'a str) {
         // The longer briefing repeats the loading screen's numbered tasks
         // and sometimes adds a hint. Keep the introduction and the tasks once.
-        self.objectives = objectives
-            .lines()
-            .map(str::trim)
-            .take_while(|line| !line.is_empty())
-            .map(|line| {
-                line.split_once([':', '：'])
-                    .filter(|(prefix, body)| {
-                        prefix.ends_with(char::is_numeric) && !body.trim().is_empty()
-                    })
-                    .map_or(line, |(_, body)| body.trim_start())
-            })
-            .collect();
+        self.summary = "";
+        self.objectives.clear();
+        let mut after_gap = false;
+        for line in objectives.trim().lines().map(str::trim) {
+            if line.is_empty() {
+                after_gap = true;
+                continue;
+            }
+            let numbered = line.split_once([':', '：']).filter(|(prefix, body)| {
+                prefix.trim_end().ends_with(char::is_numeric) && !body.trim().is_empty()
+            });
+            // A translation may space out the numbered tasks. The separate
+            // hint paragraph that follows them has no objective number.
+            if after_gap && numbered.is_none() {
+                break;
+            }
+            self.objectives
+                .push(numbered.map_or(line, |(_, body)| body.trim_start()));
+            after_gap = false;
+        }
         let first = briefing.lines().next().unwrap_or("").trim();
         if first.is_empty() || objectives.starts_with(first) {
             return;
@@ -81,6 +89,16 @@ impl<'a> RoomBriefing<'a> {
 #[cfg(all(test, tests_app_online))]
 mod tests {
     use super::RoomBriefing;
+
+    #[test]
+    fn blank_lines_between_translated_objectives_do_not_start_the_hint() {
+        let mut view = RoomBriefing::default();
+        view.set_text(
+            "",
+            "目标１：保护电厂\r\n \r\n目标２：守住大桥\r\n\r\n提示：请小心。",
+        );
+        assert_eq!(view.objectives, ["保护电厂", "守住大桥"]);
+    }
 
     #[test]
     fn briefing_retains_the_localized_intro_and_numbered_tasks_once() {
