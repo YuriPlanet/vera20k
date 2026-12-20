@@ -359,3 +359,6 @@ fn a_pinned_hovercraft_drops_a_head_it_coasted_away_from() {
         }
     }
 }
+
+#[path = "hover_refinery_tests.rs"]
+mod refinery;
