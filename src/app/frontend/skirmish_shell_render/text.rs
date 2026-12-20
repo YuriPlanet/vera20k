@@ -694,7 +694,7 @@ pub fn choose_map_paint(
     let modal = shell.choose_map_modal_mut()?;
     // The heading and status line, revealed from the entry slide's end; a
     // hidden chooser shows neither.
-    let statics = match modal.is_hidden() {
+    let mut statics = match modal.is_hidden() {
         true => Vec::new(),
         false => dialog_statics_labels(
             &mut modal.statics,
@@ -712,9 +712,8 @@ pub fn choose_map_paint(
     choose_map_page::show_texts(controller, modal, maps.catalog().records(), sliding, &label);
     let shell = &*shell;
     let modal = shell.choose_map_modal()?;
-    let rows_of = |id| {
-        (id == i32::from(choose_map_page::MAP_LIST)).then(|| choose_map_rows(maps, modal, layout))
-    };
+    let rows_of =
+        |id| (id == i32::from(choose_map_page::MAP_LIST)).then(|| choose_map_rows(modal, layout));
     let cells_of = |id| {
         (id == i32::from(choose_map_page::MODE_LIST))
             .then(|| browse_cells(maps, strings, bit_font, modal, layout))
@@ -792,6 +791,19 @@ pub fn choose_map_paint(
     paint.draw(Material::Controls, |out, _| {
         browse_marks(out, atlas, modal, layout);
     });
+    if modal.shows_map_pictures() && !modal.is_hidden() {
+        super::map_list::paint(&mut paint, bit_font, strings, atlas, modal, layout, maps);
+        let hover = gui.hovered().and_then(|node| gui.id_of(node));
+        let status = crate::ui::shell::layout::status_text_rect(layout.status_help);
+        if !sliding
+            && (hover == Some(choose_map_page::MAP_LIST.into())
+                || !statics.iter().any(|label| label.rect == status))
+            && let Some(label) = super::map_list::selection_label(modal, maps, status)
+        {
+            statics.retain(|label| label.rect != status);
+            statics.push(label);
+        }
+    }
     if let Some(ring_rgb) = search_visual.ring_rgb
         && layout.map_search.w > 2
         && layout.map_search.h > 2
@@ -952,12 +964,14 @@ fn browse_marks(
     }
 }
 
-/// Only name the maps or missions currently in view.
+/// The GUI still owns the frame, selection and scrollbar for picture rows.
 fn choose_map_rows(
-    maps: &Maps,
     modal: &crate::ui::skirmish_shell::ChooseMapModalState,
     layout: &ChooseMapModalLayout,
 ) -> HostRows {
+    if modal.shows_map_pictures() {
+        return Vec::new();
+    }
     let count = modal.map_row_count();
     let top = modal.map_top_index;
     let shown = modal.map_geometry(layout).visible_rows;
@@ -971,30 +985,7 @@ fn choose_map_rows(
                 name
             });
         }
-        if let Some(labels) = &modal.row_labels {
-            return labels.get(row).cloned();
-        }
-        let record = maps
-            .catalog()
-            .records()
-            .get(*modal.filtered_record_indices.get(row)?)?;
-        let star = if !modal.favorites_selected() && modal.is_favorite(record) {
-            "* "
-        } else {
-            ""
-        };
-        let available = if record.is_online() { "↓ " } else { "" };
-        let name = &record.display_name;
-        let has_count = name
-            .strip_prefix('[')
-            .and_then(|s| s.split_once(']'))
-            .is_some_and(|(n, _)| n.parse::<u16>().is_ok());
-        let prefix = if has_count || record.player_capacity <= 0 {
-            String::new()
-        } else {
-            format!("[{}] ", record.player_capacity)
-        };
-        Some(format!("{star}{available}{prefix}{name}"))
+        modal.row_labels.as_ref()?.get(row).cloned()
     };
     (0..count)
         .map(|row| {
