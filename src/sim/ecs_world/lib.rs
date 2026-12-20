@@ -234,6 +234,7 @@ pub mod sim {
         }
         pub mod locomotor;
         pub mod movement_bridge;
+        pub mod movement_state;
         pub mod nav_state;
         pub mod navcom_state;
         pub mod position;

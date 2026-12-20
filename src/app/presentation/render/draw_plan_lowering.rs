@@ -3,6 +3,7 @@
 //! The simulation supplies retained Display order. Builders attach pieces to
 //! those parent slots before lowering them to atlas draw runs.
 
+use crate::app::presentation::ui_overlays::TechnoExtras;
 use crate::render::batch::SpriteInstance;
 use crate::render::surface_line::SurfaceDraw;
 use crate::render::tactical_draw_plan::{
@@ -118,6 +119,13 @@ pub(crate) struct PieceSink<'a> {
     pieces: &'a mut Vec<ObjectPieceInstance>,
 }
 
+impl PieceSink<'_> {
+    /// Copy a contiguous batch and keep the builder's scratch allocation.
+    pub(crate) fn append(&mut self, pieces: &mut Vec<ObjectPieceInstance>) {
+        self.pieces.append(pieces);
+    }
+}
+
 impl Extend<ObjectPieceInstance> for PieceSink<'_> {
     fn extend<I: IntoIterator<Item = ObjectPieceInstance>>(&mut self, pieces: I) {
         self.pieces.extend(pieces);
@@ -126,7 +134,7 @@ impl Extend<ObjectPieceInstance> for PieceSink<'_> {
 
 /// One frame's draw plan: the Display parents the class builders planned, in
 /// the order they planned them, and the sprites each one's draw owns.
-/// [`lower_object_instances`] restores the Display order.
+/// [`lower_object_instances_with_status`] restores the Display order.
 #[derive(Default)]
 pub struct PlannedObjects {
     objects: Vec<PlannedObjectInstance>,
@@ -182,7 +190,6 @@ impl PlannedObjects {
             body_draw: None,
             tail_draws: Vec::new(),
             brackets: None,
-            status: None,
             tether_redraws: Vec::new(),
             drawn_by_tether: false,
             static_tree: false,
@@ -211,8 +218,7 @@ impl PlannedObjects {
         self.objects.iter()
     }
 
-    /// The parents, for the draws assigned to them after their sprites
-    /// (brackets, Extras, tether redraws).
+    /// The parents, for the brackets and tether redraws added after their sprites.
     pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, PlannedObjectInstance> {
         self.objects.iter_mut()
     }
@@ -307,7 +313,7 @@ impl OwnedPlannedObject {
     }
 }
 
-/// The planned parent's own fields (`parent`, `status`, `tail_draws` and the
+/// The planned parent's own fields (`parent`, `tail_draws` and the
 /// rest), as a test reads and sets them.
 #[cfg(test)]
 impl std::ops::Deref for OwnedPlannedObject {
@@ -360,7 +366,6 @@ pub struct PlannedObjectInstance {
     /// as the target laser at the end of `UnitClass::Draw_It` (`0x0073D43A`).
     pub tail_draws: Vec<SurfaceDraw>,
     pub(crate) brackets: Option<crate::app::presentation::selection_brackets::BuildingBracketLines>,
-    pub(crate) status: Option<crate::app::presentation::ui_overlays::TechnoExtras>,
     /// The contacts a building draws again at the start of its Display slot,
     /// in radio order ([`assign_tether_redraws`]).
     ///
@@ -644,11 +649,25 @@ impl NativeDisplayOrder {
 /// class-specific builders. Native Tactical6D8F39 reads members in order;
 /// sprite depth does not participate. Building pieces remain contiguous in
 /// their slot.
-pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 5] {
-    let (mut entries, mut sprites) = plan.into_parts();
-    // Sort only slots. Each parent keeps its own strips, draws and sprite
-    // span, so the common walk needs no parent-id lookups. A radio contact
-    // is the only draw that can name another slot.
+#[cfg(test)]
+pub(crate) fn lower_object_instances(mut plan: PlannedObjects) -> [ObjectLayerPass; 5] {
+    lower_object_instances_with_status(&mut plan, &mut |_| None)
+}
+
+/// Build each surviving parent's status strip directly into its layer.
+/// The strip has room for every status family, even if none draws. Keeping
+/// just the current strip avoids copying it with every parent in the plan.
+/// Drain the plan so the next frame can reuse its three allocations.
+pub(super) fn lower_object_instances_with_status(
+    plan: &mut PlannedObjects,
+    status: &mut dyn FnMut(DrawId) -> Option<TechnoExtras>,
+) -> [ObjectLayerPass; 5] {
+    let PlannedObjects {
+        objects: entries,
+        sprites,
+    } = plan;
+    // Sort only slots. A radio contact is the only draw that can name
+    // another slot.
     // Keep the input slot as the final key so ties retain insertion order.
     let mut order = Vec::with_capacity(entries.len());
     let mut has_redraws = false;
@@ -679,7 +698,7 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
             let owner = entry.parent.id;
             let is_building = entry.is_building();
             let lines = entry.brackets.take();
-            let strip = entry.status.take().map(|strip| {
+            let strip = status(owner).map(|strip| {
                 let bomb_clock = strip.bomb_clock.map(|instance| {
                     let index = lowered.extras_instances.len() as u32;
                     lowered.extras_instances.push(instance);
@@ -1059,6 +1078,9 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
             }
         }
     }
+    entries.clear();
+    sprites.pieces.clear();
+    sprites.building_pieces.clear();
     layers
 }
 
@@ -1218,6 +1240,56 @@ mod tests {
                 assert_eq!(pass.surface_draws, vec![vec![tail]; count]);
             }
         }
+    }
+
+    #[test]
+    fn status_is_built_once_in_display_order_for_surviving_parents() {
+        let order = NativeDisplayOrder::new(&[42, 9, 18]);
+        let mut plan = PlannedObjects::default();
+        let mut cargo = vec![marked_piece(ObjectTexture::ShpPage(0), 1)];
+        let mut body = vec![marked_piece(ObjectTexture::UnitAtlasPage(0), 2)];
+        plan.object_with(plain_parent(&order, 18), |sink| {
+            sink.append(&mut cargo);
+            sink.append(&mut body);
+        });
+        plan.object(plain_parent(&order, 9), []);
+        plan.building(
+            plain_parent(&order, 42),
+            [PlannedBuildingPieceInstance {
+                kind: BuildingPieceKind::Body,
+                policy: BlitPolicy::opaque(SpriteEncoding::Plain),
+                target: ObjectTexture::ShpPage(1),
+                instance: SpriteInstance::default(),
+            }],
+        );
+        plan.retain(|entry| entry.parent.id != 9);
+        let mut visited = Vec::new();
+        let layers = lower_object_instances_with_status(&mut plan, &mut |id| {
+            visited.push(id);
+            Some(TechnoExtras {
+                rank: Some(SpriteInstance {
+                    source_palette: id as u32,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        });
+        assert_eq!(visited, [42, 18]);
+        assert!(plan.is_empty());
+        assert!(plan.sprites.pieces.is_empty());
+        assert!(plan.sprites.building_pieces.is_empty());
+        let ground = &layers[2];
+        assert_eq!(ground.extras_runs.len(), 2);
+        assert_eq!(ground.extras_instances.len(), 2);
+        assert_eq!(ground.extras_instances[0].source_palette, 42);
+        assert_eq!(ground.extras_instances[1].source_palette, 18);
+        assert_eq!(ground.runs[0].target, ObjectTexture::Status(0));
+        assert_eq!(ground.owners, [42, 18, 18]);
+        assert_eq!(ground.instances[1].draw_state.fx_flags, 1);
+        assert_eq!(ground.instances[2].draw_state.fx_flags, 2);
+        assert!(cargo.is_empty() && body.is_empty());
+        let next = lower_object_instances_with_status(&mut plan, &mut |_| unreachable!());
+        assert!(next.iter().all(|layer| layer.instances.is_empty()));
     }
 
     #[test]

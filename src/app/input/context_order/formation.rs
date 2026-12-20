@@ -4,6 +4,7 @@
 use super::{context_order_receiver, finish_order, move_click_command, push_move_flash};
 use crate::app::input::commands::{CommandBus, preferred_local_owner};
 use crate::app::input::dispatch::selected_stable_ids_in_order;
+use crate::app::input::planning_mode::PlanningCell;
 use crate::app::input::state::MatchInputState;
 use crate::app::match_audio::MatchAudioState;
 use crate::app::match_runtime::sim_host::SimHost;
@@ -95,8 +96,8 @@ fn heading_cell(entity: &crate::sim::game_entity::GameEntity) -> (i32, i32) {
 /// attack-move in that mode, from [`move_click_command`]. Buildings take no
 /// point. The first selected object flashes and speaks, as for one click.
 ///
-/// Returns `false`, having ordered nothing, in Planning Mode and when fewer
-/// than two units can take a point; the release is then an ordinary click.
+/// In Planning Mode the group shares one waypoint, with a separate goal
+/// for each unit. Only a drag without enough receivers falls back to a click.
 pub fn queue_formation_line(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
@@ -116,10 +117,8 @@ pub fn queue_formation_line(
         input.selection_order(),
         input.selection_order_pending(),
     );
-    if input.planning().active() {
-        return false;
-    }
-    let (queued, speaker_id) = {
+    let planning = input.planning().active();
+    let (queued, speaker_id, waypoint) = {
         let Some(rt) = bus.sim_runtime.runtime() else {
             return false;
         };
@@ -130,7 +129,20 @@ pub fn queue_formation_line(
         let control = sim.control_projection();
         let mut current_objects = current_objects;
         current_objects.retain(|&actor| context_order_receiver(sim, &control, actor));
-        let units = formation_units(sim, &current_objects, standing_cell, resources.rules.ares());
+        // Match from the end of each unit's route, even while it is
+        // still standing at the start of the first leg.
+        let units = formation_units(
+            sim,
+            &current_objects,
+            |unit| {
+                if planning && let Some((x, y)) = sim.planning_move_destination(unit.stable_id()) {
+                    (i32::from(x), i32::from(y))
+                } else {
+                    standing_cell(unit)
+                }
+            },
+            resources.rules.ares(),
+        );
         if units.len() < 2 {
             return false;
         }
@@ -145,7 +157,13 @@ pub fn queue_formation_line(
                 (i32::from(cell.0), i32::from(cell.1))
             })
             .collect();
-        let mut queued: Vec<CommandEnvelope> = Vec::new();
+        // A marker on the formation itself stays on the map even for
+        // curved lines or a block clipped by the playfield edge.
+        let Some(&middle) = points.get(points.len() / 2) else {
+            return false;
+        };
+        let waypoint = planning.then(|| PlanningCell::Formation(clamp_to_cell(middle)));
+        let mut queued = Vec::with_capacity(units.len() + 1);
         for (stable_id, cell) in crate::app::input::formation_line::assign(&units, &points) {
             let (Ok(rx), Ok(ry)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
                 continue;
@@ -185,10 +203,10 @@ pub fn queue_formation_line(
                 ),
             ));
         }
-        (queued, current_objects.first().copied())
+        (queued, current_objects.first().copied(), waypoint)
     };
     if queued.is_empty() {
-        return false;
+        return planning;
     }
     finish_order(
         input,
@@ -200,7 +218,7 @@ pub fn queue_formation_line(
         queued,
         speaker_id,
         false,
-        None,
+        waypoint,
     )
 }
 

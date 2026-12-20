@@ -183,6 +183,7 @@ impl Gpu {
                 }),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
+        let depth_pages = self.texture(wgpu::TextureFormat::R32Uint, &[0; 4], [1, 1]);
         let (neutral_a, neutral_a_uniform) =
             super::shroud_buffer::neutral_gpu_source(&self.device, &self.queue);
         let neutral_smooth =
@@ -272,37 +273,44 @@ impl Gpu {
                     multiview_mask: None,
                     cache: None,
                 });
+            let voxel = matches!(layer.shader, Shader::Voxel);
+            let mut camera_entries = vec![
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&neutral_a),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: neutral_a_uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&neutral_smooth.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&neutral_smooth.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: neutral_smooth.uniform.as_entire_binding(),
+                },
+            ];
+            if voxel {
+                camera_entries.push(wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&depth_pages),
+                });
+            }
             let camera_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Depth test camera group"),
                 layout: &pipeline.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: camera.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&neutral_a),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: neutral_a_uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(&neutral_smooth.view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::Sampler(&neutral_smooth.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: neutral_smooth.uniform.as_entire_binding(),
-                    },
-                ],
+                entries: &camera_entries,
             });
-            let voxel = matches!(layer.shader, Shader::Voxel);
             let color_source = if voxel {
                 self.texture(
                     wgpu::TextureFormat::R8Uint,

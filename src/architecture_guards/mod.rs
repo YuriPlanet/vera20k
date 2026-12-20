@@ -680,6 +680,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/production/per_factory.rs", 1),
                 ("sim/production/production_placement.rs", 4),
                 ("sim/production/production_tech.rs", 1),
+                // Local player house for sprite-atlas IsVeins palette key
+                // selection (presentation only).
+                ("sim/render_view.rs", 1),
                 ("sim/scenario_bootstrap.rs", 3),
                 ("sim/scenario_bootstrap/launch_houses.rs", 2),
                 // Local identity owner, legacy restoration, accessor, and
@@ -709,6 +712,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/temporal.rs", 1),
                 ("sim/trigger_runtime/events.rs", 1),
                 ("sim/world/aircraft_fire_location.rs", 1),
+                // AtlasWorld adapter exposing the local player house for
+                // presentation-only IsVeins palette key selection.
+                ("sim/world/atlas_world.rs", 2),
                 ("sim/world/camera_home.rs", 2),
                 ("sim/world/command_schedule.rs", 2),
                 ("sim/world/fog_objects.rs", 1),

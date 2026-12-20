@@ -534,6 +534,7 @@ impl Simulation {
             continuation.restore(&mut self)?;
         }
         self.rebuild_raw_infantry_counts();
+        self.restore_presented_damage_smoke_after_load(rules);
 
         Ok((self, map_restore))
     }

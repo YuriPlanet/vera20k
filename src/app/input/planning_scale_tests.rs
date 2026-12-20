@@ -104,7 +104,7 @@ fn click(
             )
         })
         .collect();
-    queue_orders_in_sim(sim, owner, ids, orders, Some(cell))
+    queue_orders_in_sim(sim, owner, ids, orders, Some(PlanningCell::Click(cell)))
 }
 
 #[test]
@@ -118,6 +118,444 @@ fn no_partial_click_when_backlogged() {
         Err(PlanningRefusal::Capacity)
     ));
     assert_eq!(sim.available_local_command_slots(), 2);
+}
+
+#[test]
+fn z_f_drags_keep_unit_destinations_when_the_mouse_is_released_first() {
+    drive_formation_route(false);
+}
+
+#[test]
+fn z_f_drags_keep_the_last_waypoint_when_z_is_released_first() {
+    drive_formation_route(true);
+}
+
+fn advance_formation_frame(sim: &mut Simulation, rules: &RuleSet) {
+    let out = sim
+        .advance_app_frame(
+            &[],
+            rules,
+            33,
+            TickLane::Ordinary,
+            &mut FrameEffects::empty(),
+        )
+        .unwrap();
+    assert!(out.tick.frame_committed && out.network_failure.is_none());
+}
+
+fn drive_formation_route(release_z_first: bool) {
+    use crate::app::input::context_order::queue_formation_line;
+    use crate::app::input::hotkeys::HotkeyBindings;
+    use crate::app::input::messages::MessageEnv;
+    use crate::app::presentation::sidebar_surface::MessageLaneView;
+    use crate::app::shell_rules::{RulesSource, ShellRules};
+    use crate::sim::runtime::SimRuntime;
+    use winit::keyboard::{Key, KeyLocation, ModifiersState};
+
+    let rules = rules();
+    let (sim, owner, ids) = army(&rules, 3, false);
+    let mut runtime = SimRuntime::from_simulation(sim);
+    runtime.resources_mut().rules = rules.clone();
+    let mut host = SimHost::without_drivers_for_test();
+    host.install(Some(runtime));
+    let mut bus = CommandBus {
+        sim_runtime: &mut host,
+        match_diagnostics: &Default::default(),
+        live_network: None,
+        messages: &mut Default::default(),
+        message_env: MessageEnv {
+            bit_font: &crate::render::bit_font::tests::make_test_font(&[], 4),
+            rules_source: RulesSource::MatchThenShell,
+            shell_rules: &ShellRules::new(None),
+            house_colors: &Default::default(),
+            now_ms: 0,
+            replay_playback: false,
+            lane: MessageLaneView {
+                x: 0,
+                y: 0,
+                width: 640,
+                typing: false,
+            },
+            detailed_eva_text: false,
+            campaign_faction_colors: false,
+        },
+    };
+    let keys = HotkeyBindings::from_ini_bytes(Some(b"[Hotkey]\nPlanningMode=90\nFollow=70\n"));
+    let mut input = MatchInputState::new(keys);
+    input.replace_selection_order(ids.clone(), true);
+    let mut audio = MatchAudioState::default();
+    let strings = Strings::new(None);
+    let z = input.hotkey_bindings().resolve_event(
+        &Key::Character("z".into()),
+        KeyLocation::Standard,
+        ModifiersState::empty(),
+    );
+    let z_edge = |input: &mut MatchInputState,
+                  bus: &mut CommandBus<'_>,
+                  audio: &mut MatchAudioState,
+                  state| {
+        assert!(key_edge(
+            input,
+            bus,
+            audio,
+            &strings,
+            z,
+            KeyCode::KeyZ,
+            state,
+            false
+        ));
+    };
+    z_edge(&mut input, &mut bus, &mut audio, ElementState::Pressed);
+    let center = |x, y| {
+        let (left, top) = crate::map::terrain::iso_to_screen(x, y, 0);
+        (left + 30.0, top + 15.0)
+    };
+    // Reverse the drag for the second line. The last drag is a Shift block.
+    for (y, left, right, block) in [(25, 24, 26, false), (26, 26, 24, false), (27, 24, 26, true)] {
+        let modifiers = if block {
+            ModifiersState::SHIFT
+        } else {
+            ModifiersState::empty()
+        };
+        let f = input.hotkey_bindings().resolve_event(
+            &Key::Character("f".into()),
+            KeyLocation::Standard,
+            modifiers,
+        );
+        assert_eq!(f, HotkeyResolution::Command(HotkeyCommand::FormationLine));
+        assert!(!key_edge(
+            &mut input,
+            &mut bus,
+            &mut audio,
+            &strings,
+            f,
+            KeyCode::KeyF,
+            ElementState::Pressed,
+            false
+        ));
+        let line = input.formation_line_mut();
+        line.press_key(KeyCode::KeyF);
+        line.begin(center(left, y), ids.len(), block);
+        line.extend(center(right, y));
+        assert!(line.release_key(KeyCode::KeyF));
+        if block && release_z_first {
+            z_edge(&mut input, &mut bus, &mut audio, ElementState::Released);
+            assert!(input.planning().active());
+            assert!(!input.planning().owns_key(KeyCode::KeyZ));
+        }
+        let path = input.formation_line_mut().finish().unwrap();
+        assert!(path.is_order());
+        if y == 25 && !release_z_first {
+            // A partial line would leave the next drag with incompatible
+            // paths. Refuse it as a whole, then retry with everyone mobile.
+            bus.sim_runtime
+                .write_sim(SimWrite::Command)
+                .unwrap()
+                .simulation
+                .entity_mut_for_test(ids[1])
+                .unwrap()
+                .set_unit_simple_deploy_for_test(true, false, false);
+            assert!(queue_formation_line(
+                &mut input,
+                &mut bus,
+                &mut audio,
+                &mut Default::default(),
+                &strings,
+                &mut Default::default(),
+                &path,
+            ));
+            let sim = &mut bus
+                .sim_runtime
+                .write_sim(SimWrite::Command)
+                .unwrap()
+                .simulation;
+            assert!(sim.pending_command_snapshot().is_empty());
+            sim.entity_mut_for_test(ids[1])
+                .unwrap()
+                .set_unit_simple_deploy_for_test(false, false, false);
+        }
+        assert!(queue_formation_line(
+            &mut input,
+            &mut bus,
+            &mut audio,
+            &mut Default::default(),
+            &strings,
+            &mut Default::default(),
+            &path,
+        ));
+        if block {
+            if !release_z_first {
+                z_edge(&mut input, &mut bus, &mut audio, ElementState::Released);
+            }
+            break;
+        }
+        assert!(input.planning().active());
+        let sim = &mut bus
+            .sim_runtime
+            .write_sim(SimWrite::Command)
+            .unwrap()
+            .simulation;
+        advance_formation_frame(sim, &rules);
+        let paths = sim.planning_paths(owner);
+        let markers: Vec<_> = (25..=y).map(|row| (25, row)).collect();
+        assert_eq!(paths.len(), ids.len());
+        assert!(
+            paths
+                .iter()
+                .all(|path| path.editing && path.cells == markers)
+        );
+        assert_eq!(
+            sim.planning_selection_check(&ids),
+            PlanningSelectionCheck::Admit
+        );
+        for (&id, x) in ids.iter().zip(24..=26) {
+            assert_eq!(sim.planning_move_destination(id), Some((x, y as i16)));
+            assert!(
+                sim.entities()
+                    .get(id)
+                    .unwrap()
+                    .navigation
+                    .nav_com()
+                    .is_none()
+            );
+        }
+    }
+    assert!(!input.planning().active());
+    let sim = &mut bus
+        .sim_runtime
+        .write_sim(SimWrite::Command)
+        .unwrap()
+        .simulation;
+    let mut visits = [Vec::new(), Vec::new(), Vec::new()];
+    for _ in 0..150 {
+        advance_formation_frame(sim, &rules);
+        for (&id, cells) in ids.iter().zip(&mut visits) {
+            let position = &sim.entities().get(id).unwrap().position;
+            let cell = (position.rx(), position.ry());
+            if cell.1 > 24 && cells.last() != Some(&cell) {
+                cells.push(cell);
+            }
+        }
+        if visits.iter().all(|path| path.len() >= 3) {
+            break;
+        }
+    }
+    assert_eq!(
+        visits,
+        [24, 25, 26].map(|x| vec![(x, 25), (x, 26), (x, 27)])
+    );
+    assert!(sim.planning_paths(owner).is_empty());
+}
+
+fn queue_pair(sim: &mut Simulation, owner: InternedId, ids: &[u64]) {
+    let orders = ids
+        .iter()
+        .zip([23, 25])
+        .map(|(&entity_id, target_rx)| {
+            CommandEnvelope::new(
+                owner,
+                sim.session().tick(),
+                Command::Move {
+                    entity_id,
+                    target_rx,
+                    target_ry: 30,
+                },
+            )
+        })
+        .collect();
+    assert!(
+        queue_orders_in_sim(
+            sim,
+            owner,
+            ids,
+            orders,
+            Some(PlanningCell::Formation((24, 30)))
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn same_tick_offline_clicks_and_formation_keep_input_order_through_release() {
+    let rules = rules();
+    for release in [false, true] {
+        let (mut sim, owner, ids) = army(&rules, 2, false);
+        let target_id = sim
+            .spawn_object("PLANNER", "Russians", 28, 28, 0, &rules)
+            .unwrap();
+        assert!(click(&mut sim, owner, &ids, (24, 27)).unwrap());
+        let attacks = ids
+            .iter()
+            .map(|&attacker_id| {
+                CommandEnvelope::new(
+                    owner,
+                    sim.session().tick(),
+                    Command::Attack {
+                        attacker_id,
+                        target_id,
+                    },
+                )
+            })
+            .collect();
+        assert!(queue_orders_in_sim(&mut sim, owner, &ids, attacks, None).unwrap());
+        queue_pair(&mut sim, owner, &ids);
+        assert!(click(&mut sim, owner, &ids, (24, 33)).unwrap());
+        if release {
+            let commit = plan_commit_command(sim.client_world()).unwrap();
+            assert!(sim.issue_local_command(commit));
+        }
+        advance_formation_frame(&mut sim, &rules);
+        let paths = sim.planning_paths(owner);
+        assert_eq!(paths.len(), 2);
+        for path in paths {
+            assert_eq!(path.editing, !release);
+            if release {
+                // The first waypoint can already be executing.
+                assert!(path.cells.ends_with(&[(28, 28), (24, 30), (24, 33)]));
+            } else {
+                assert_eq!(path.cells, [(24, 27), (28, 28), (24, 30), (24, 33)]);
+            }
+        }
+    }
+}
+
+#[test]
+fn campaign_formation_slots_require_player_control_beyond_alliance() {
+    let rules = rules();
+    let (mut sim, owner, ids) = army(&rules, 2, false);
+    queue_pair(&mut sim, owner, &ids);
+    advance_formation_frame(&mut sim, &rules);
+    let viewer = sim.interner().get("Russians").unwrap();
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Campaign);
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(viewer));
+    sim.house_alliances_mut_for_test()
+        .entry("AMERICANS".into())
+        .or_default()
+        .insert("RUSSIANS".into());
+    for controlled in [true, false] {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_is_human_for_test(false);
+        house.set_player_control_for_test(controlled);
+        let graph = sim.planning_draw_graph(viewer, None, None);
+        assert_eq!(graph.nodes.len(), 1);
+        assert_eq!(graph.formation_slots.len(), if controlled { 2 } else { 0 });
+        for &id in &ids {
+            let actor = graph.actors.iter().find(|a| a.actor_id == id).unwrap();
+            let target = actor.connection.as_ref().unwrap().target;
+            assert_eq!(target == graph.nodes[0].coord, !controlled);
+        }
+    }
+}
+
+#[test]
+fn formation_waypoints_keep_distinct_goals_across_packets_and_shared_clicks() {
+    let rules = rules();
+    let (mut sim, owner, ids) = army(&rules, 75, true);
+    let mut peer = sim.clone();
+    let rival = peer.interner().get("Russians").unwrap();
+    peer.session_mut_for_test()
+        .set_current_house_for_test(Some(rival));
+    for row in [10, 15] {
+        let orders = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &entity_id)| {
+                CommandEnvelope::new(
+                    owner,
+                    sim.session().tick(),
+                    Command::Move {
+                        entity_id,
+                        target_rx: 12 + i as u16 % 25,
+                        target_ry: row + i as u16 / 25,
+                    },
+                )
+            })
+            .collect();
+        assert!(
+            queue_orders_in_sim(
+                &mut sim,
+                owner,
+                &ids,
+                orders,
+                Some(PlanningCell::Formation((24, row + 1)))
+            )
+            .unwrap()
+        );
+        assert!(deliver(&mut sim, &mut peer).1 > 1);
+        for _ in 0..2 {
+            for world in [&mut sim, &mut peer] {
+                advance_formation_frame(world, &rules);
+            }
+            assert_eq!(sim.state_hash(), peer.state_hash());
+        }
+        assert_eq!(sim.planning_connect_actors(&ids[..1]), ids);
+        for (i, &actor) in ids.iter().enumerate() {
+            assert_eq!(
+                sim.planning_move_destination(actor),
+                Some((12 + i as i16 % 25, row as i16 + i as i16 / 25))
+            );
+        }
+    }
+    // A normal click from one member still extends the whole shared route.
+    assert!(click(&mut sim, owner, &ids[..1], (20, 20)).unwrap());
+    execute_at_current_frame(&mut sim, &rules);
+    let paths = sim.planning_paths(owner);
+    assert_eq!(paths.len(), ids.len());
+    assert!(
+        paths
+            .iter()
+            .all(|p| p.cells == [(24, 11), (24, 16), (20, 20)])
+    );
+}
+
+#[test]
+fn formation_batches_preserve_mixed_move_orders_and_reject_oversized_counts() {
+    use crate::sim::combat::TargetKind;
+    let (sim, owner, ids) = army(&rules(), 24, false);
+    let original: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, &entity_id)| {
+            let x = 14 + i as u16;
+            let order = if i < 12 {
+                Command::Move {
+                    entity_id,
+                    target_rx: x,
+                    target_ry: 12,
+                }
+            } else {
+                Command::AttackMove {
+                    entity_id,
+                    target: None,
+                    destination: Some(TargetKind::Cell(x, 12)),
+                }
+            };
+            sim.encode_planning_order_record(owner, &order, Some((26, 12)))
+                .unwrap()
+        })
+        .collect();
+    let packed = planning_batch::pack_formation(
+        original
+            .iter()
+            .cloned()
+            .map(|r| CommandEnvelope::synchronized(r, 0))
+            .collect(),
+    );
+    assert!(packed.len() < original.len());
+    let mut expanded = Vec::new();
+    for cmd in packed {
+        let Command::SynchronizedRecord { mut record } = cmd.payload else {
+            panic!()
+        };
+        assert!(planning_batch::is_formation(&record));
+        record.set_frame_stamp(51);
+        expanded.extend(planning_batch::unpack(&record).unwrap());
+        record.payload_mut()[5] = u8::MAX;
+        assert!(planning_batch::unpack(&record).is_none());
+    }
+    assert_eq!(expanded, original);
 }
 
 #[test]
@@ -436,7 +874,7 @@ fn unarmed_group_can_close_a_patrol_across_multiple_batches() {
             CommandEnvelope::synchronized(order, sim.session().tick())
         })
         .collect();
-    assert!(submit_plan_click(&mut sim, commands).unwrap());
+    assert!(submit_plan_click(&mut sim, commands, None).unwrap());
     execute_at_current_frame(&mut sim, &rules);
     let paths = sim.planning_paths(owner);
     assert_eq!(paths.len(), ids.len());

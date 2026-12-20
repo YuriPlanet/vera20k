@@ -38,6 +38,7 @@ members = [
     "src/sim/radiation_crate",
     "src/skirmish_launch",
     "src/sim/ecs_world",
+    "src/sim/movement_core",
     "src/sim/production_crate",
     "src/sim/runtime_crate",
     "src/sim",
@@ -96,6 +97,7 @@ default-members = [
     "src/sim/radiation_crate",
     "src/skirmish_launch",
     "src/sim/ecs_world",
+    "src/sim/movement_core",
     "src/sim/production_crate",
     "src/sim/runtime_crate",
     "src/sim",
@@ -640,6 +642,9 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-sim-world]
+debug = false
+
+[profile.test.package.vera20k-sim-movement-core]
 debug = false
 
 # Play-tests and captures after an edit: release optimization, but the

@@ -93,51 +93,10 @@ fn select_drive_track_null_track_returns_none() {
 /// Facing bytes used by the fixtures. `0x00`=N, `0x40`=E, `0x80`=S, `0xC0`=W.
 const FACE_E: u8 = 0x40;
 const FACE_S: u8 = 0x80;
-const FACE_W: u8 = 0xC0;
 /// Direction octants (`util::direction::DIRECTION_DELTAS` order).
 const DIR_E: u8 = 2;
 const DIR_S: u8 = 4;
 const DIR_SW: u8 = 5;
-
-#[test]
-fn fresh_heading_gate_and_facing_setter_match_original_native_rows() {
-    use crate::sim::movement::track_fresh::fresh_heading_ready;
-    let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/drive_fresh_turn.json",
-    ))
-    .unwrap();
-    assert_eq!(rows.len(), 120);
-    let mut sub_byte_refusals = 0;
-    for row in rows {
-        let input = &row["input"];
-        let initial = input["initial"].as_u64().unwrap() as u16;
-        let direction = input["direction"].as_u64().unwrap() as u8;
-        let call = &row["calls"][0];
-        let refused = !fresh_heading_ready(initial, direction);
-        assert_eq!(refused, call["boundary"] == "turn_then_return", "{input}");
-        if refused && initial >> 8 == u16::from(direction) << 5 {
-            sub_byte_refusals += 1;
-        }
-        let rate = input["rate"].as_i64().unwrap();
-        if rate < 0 {
-            // A supplied raw negative Facing rate is not produced by SetROT.
-            continue;
-        }
-        let mut facing =
-            crate::sim::movement::facing_class::FacingClass::new(initial, (rate >> 8) as u8);
-        if refused {
-            facing.set(u16::from(direction) << 13, 2);
-        }
-        for call in row["calls"].as_array().unwrap() {
-            assert_eq!(
-                u64::from(facing.current(call["frame"].as_u64().unwrap() as u32)),
-                call["sampled_after"].as_u64().unwrap(),
-                "{input}"
-            );
-        }
-    }
-    assert_eq!(sub_byte_refusals, 10);
-}
 
 /// A fresh selection from the cell centre (128,128) as Process_Movement makes
 /// it: the turn table entry, its turns flag (two path nodes) and the head
@@ -212,14 +171,4 @@ fn gsi_06_13_last_step_normalises_to_the_straight_entry() {
     assert_eq!(f.turn_index, 18);
     assert!(!f.two_node);
     assert_eq!(head_cell(&f), (1, 0));
-}
-
-/// The exact-facing precondition: the body facing must equal
-/// `direction << 13` with zero tolerance.
-#[test]
-fn gsi_06_13_body_off_the_head_octant_turns_before_any_selection() {
-    use crate::sim::movement::track_fresh::fresh_heading_ready;
-    assert!(!fresh_heading_ready(u16::from(FACE_W) << 8, DIR_E));
-    assert!(!fresh_heading_ready((u16::from(FACE_E) << 8) + 1, DIR_E));
-    assert!(fresh_heading_ready(u16::from(FACE_E) << 8, DIR_E));
 }

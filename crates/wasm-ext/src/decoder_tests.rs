@@ -120,23 +120,17 @@ fn oversized_table_declarations_are_rejected_at_load() {
 ))]
 #[test]
 fn a_slow_decoder_is_interrupted_by_its_wall_clock_deadline() {
-    // Give the block a large operation budget (~890M ops) and spin on an
-    // expensive integer remainder loop under a tight 50ms deadline so the
-    // epoch interrupt deterministically beats the operation budget.
+    // Cross the host boundary on every lap. A native arithmetic loop can
+    // spend even a large block's entire budget before a busy runner gets
+    // around to scheduling the deadline thread.
     let slow = r#"(module
+  (import "vera:decoder@1.0" "session_blob" (func $blob (param i32 i32) (result i32)))
   (memory (export "memory") 80)
-  (data (i32.const 8) "\61\00\00\00\00\00\00\00")
-  (func (export "buffer") (param $len i32) (result i32)
-    (if (result i32) (i32.le_u (local.get $len) (i32.const 4500000))
-      (then (i32.const 1024)) (else (i32.const 0))))
+  (func (export "buffer") (param i32) (result i32) (i32.const 1024))
   (func (export "open") (param i32 i32) (result i32) (i32.const 1))
   (func (export "decrypt_block") (param i32 i64 i32 i32 i32) (result i32)
-    (local $x i64)
-    (local.set $x (i64.const 123456789))
     (loop $forever
-      (local.set $x
-        (i64.add (i64.rem_u (local.get $x) (i64.load (i32.const 8))) (i64.const 123456789)))
-      (i64.store (i32.const 0) (local.get $x))
+      (drop (call $blob (i32.const 8) (i32.const 1)))
       (br $forever))
     (i32.const 0))
   (func (export "close") (param i32)))"#;

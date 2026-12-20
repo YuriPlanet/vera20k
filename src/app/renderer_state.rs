@@ -10,6 +10,7 @@ use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::render::model_draw::ModelFrame;
 use crate::render::unit_pose_cache::VxlPoseFrameCache;
+use crate::render::voxel_groups::VoxelTables;
 use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::render::zshape_skips::ZShapeSkips;
 use crate::ui::game_screen::GameScreen;
@@ -138,6 +139,8 @@ pub struct UnitFrameCaches {
     /// All voxel draws, including bullets and shadows, use the same depth map,
     /// image records, pool cursor and UseBuffer flag in display order.
     images: VoxelImageCache,
+    /// Temporary data addressed by this picture's voxel instances.
+    voxel_tables: VoxelTables,
     /// Building bodies and fog snapshots share the picture's skip table.
     zshape_skips: ZShapeSkips,
     /// VERA-only, experimental: this frame's declared models
@@ -146,6 +149,20 @@ pub struct UnitFrameCaches {
 }
 
 impl UnitFrameCaches {
+    /// The display walk needs the tables and the other caches independently.
+    pub fn take_voxel_tables(&mut self) -> VoxelTables {
+        std::mem::take(&mut self.voxel_tables)
+    }
+
+    pub fn finish_voxel_tables(&mut self, mut tables: VoxelTables, visible_units: usize) {
+        tables.visible_units = visible_units;
+        self.voxel_tables = tables;
+    }
+
+    pub fn voxel_tables(&self) -> &VoxelTables {
+        &self.voxel_tables
+    }
+
     pub fn poses(&self) -> &VxlPoseFrameCache {
         &self.poses
     }
@@ -212,6 +229,7 @@ impl UnitFrameCaches {
     pub fn reset_world_art(&mut self) {
         self.poses = Default::default();
         self.models = Default::default();
+        self.voxel_tables = Default::default();
         self.zshape_skips.forget_frames();
     }
 

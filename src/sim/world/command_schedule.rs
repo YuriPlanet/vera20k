@@ -1920,6 +1920,8 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                 // Unit types cannot change between members of one Connect.
                 // Discard negative capability checks before the next record.
                 self.sim.planning.unarmed_in_batch = Some(Default::default());
+                self.sim.planning.formation_batch =
+                    crate::sim::command::planning_batch::is_formation(record);
                 for order in orders {
                     self.execute_order(&QueuedCommand::Native {
                         record: order,
@@ -1927,6 +1929,7 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                     });
                 }
                 self.sim.planning.unarmed_in_batch = None;
+                self.sim.planning.formation_batch = false;
             }
             return;
         }
