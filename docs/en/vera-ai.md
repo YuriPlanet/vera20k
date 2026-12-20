@@ -279,7 +279,14 @@ In a LAN game, turns between command frames run at the next one.
   enemy's base. VERA AI first builds
   the building its MCV's `Prerequisite=` lacks, such as the service depot the
   retail MCVs need and the original AI's base plan leaves out
-  (`McvPrerequisites=`). Where the original AI's search
+  (`McvPrerequisites=`). VERA AI (`RebuildBarracks=yes` in
+  `vera_ai_adaptive.ini`; the historical commanders keep it off) wants a
+  lost barracks back as soon as it has its first refineries: only low power
+  and its first war factory go before it. The base plan alone rebuilds it in
+  its turn, behind every radar, battle lab, power plant or refinery the
+  commander brings forward, so a base under a raid may never get it back,
+  and with it its infantry and the prerequisite of a new war factory.
+  Where the original AI's search
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and

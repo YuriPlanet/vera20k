@@ -396,6 +396,11 @@ pub struct BrainTuning {
     /// the retail rules). Off in the stable profile; on for the selectable
     /// VERA AI (`vera_ai_adaptive.ini`).
     pub mcv_prerequisites: bool,
+    /// With no barracks standing once it has its first refineries, it wants
+    /// one back ahead of the buildings it brings forward (low power and its
+    /// first war factory aside). Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub rebuild_barracks: bool,
     /// With `refinery_at_ore`: besides one more refinery each 6000 frames
     /// (up to 4), past its first two the commander builds one more, ahead of
     /// its radar, battle lab and multipliers, while a site it may build on
@@ -604,6 +609,7 @@ impl Default for BrainTuning {
             expand_bases: true,
             refinery_at_ore: false,
             mcv_prerequisites: false,
+            rebuild_barracks: false,
             refineries_per_field: false,
             refinery_needs_ore: false,
             shore_pack_check: false,
@@ -717,6 +723,7 @@ impl BrainTuning {
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
             mcv_prerequisites: section.read_bool("McvPrerequisites", default.mcv_prerequisites),
+            rebuild_barracks: section.read_bool("RebuildBarracks", default.rebuild_barracks),
             refineries_per_field: section
                 .read_bool("RefineriesPerField", default.refineries_per_field),
             refinery_needs_ore: section.read_bool("RefineryNeedsOre", default.refinery_needs_ore),

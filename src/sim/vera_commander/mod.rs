@@ -1639,11 +1639,26 @@ fn think_with_cache(
             .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, Some(&roster)))
             .flatten()
     };
+    // `RebuildBarracks=`: a barracks it lost comes back ahead of the rest.
+    let lost_barracks = || {
+        rebuilds_barracks(tuning, factories.barracks, refineries, first_refineries)
+            .then(|| {
+                wanted_from_roster(
+                    sim,
+                    rules,
+                    &view,
+                    Some(&roster),
+                    &rules.build_barracks_types,
+                )
+            })
+            .flatten()
+    };
     // Low power first (AA defenses go dark without it), then the first war
-    // factory and anti-aircraft defense, then spare power, a field's refinery,
-    // and the building its MCV lacks ahead of tech.
+    // factory, a lost barracks and anti-aircraft defense, then spare power, a
+    // field's refinery, and the building its MCV lacks ahead of tech.
     state.wanted_building = power_plant(true)
         .or_else(first_war_factory)
+        .or_else(lost_barracks)
         .or_else(air_defense)
         .or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
@@ -1893,6 +1908,18 @@ fn stranded_army(
     } else {
         0
     }
+}
+
+/// `RebuildBarracks=`: with no barracks standing once it has its first
+/// refineries, it wants one back ahead of its tech; its base plan alone puts
+/// the barracks behind every building the commander brings forward.
+fn rebuilds_barracks(
+    tuning: &BrainTuning,
+    barracks: i32,
+    refineries: u32,
+    first_refineries: u32,
+) -> bool {
+    tuning.rebuild_barracks && barracks == 0 && refineries >= first_refineries
 }
 
 fn report(sim: &Simulation, owner: InternedId, frame: u32, log: Vec<String>) {
@@ -2298,6 +2325,10 @@ mod air_tests;
 #[cfg(all(test, tests_sim_commander))]
 #[path = "island_tests.rs"]
 mod island_tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "rebuild_barracks_tests.rs"]
+mod rebuild_barracks_tests;
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
