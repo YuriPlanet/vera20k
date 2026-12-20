@@ -6,7 +6,7 @@
 //! American player and one normal Russian AI. Both use seed 0x5eed.
 //! The JSON summary reports the first frame (one-based) for each localized
 //! message label. No player commands are issued.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::path::Path;
 use vera20k_core::{
     GameAssetManager,
@@ -32,13 +32,18 @@ fn mission_difficulty(kind: &str) -> Result<Option<i32>> {
 }
 
 fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args().collect();
+    let args: Vec<_> = std::env::args_os().collect();
     let [_, retail, folder, kind, map, frames] = args.as_slice() else {
         anyhow::bail!(
             "usage: scenario-check RETAIL MOD mission[:easy|normal|hard]|battle MAP FRAMES"
         );
     };
-    let frames: u32 = frames.parse()?;
+    let kind = kind.to_str().context("scenario kind must be UTF-8")?;
+    let map = map.to_str().context("map name must be UTF-8")?;
+    let frames: u32 = frames
+        .to_str()
+        .context("frame count must be UTF-8")?
+        .parse()?;
     ensure!(frames > 0, "expected a positive frame count");
     let difficulty = mission_difficulty(kind)?;
     let retail = Path::new(retail);
