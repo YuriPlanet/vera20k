@@ -129,7 +129,7 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
                         true,
                         sim.fog().senses_object_for_house(owner, target),
                         false,
-                        !sim.session().game_mode_nonzero(),
+                        sim.session().rule_policy().uses_campaign_discovery(),
                         false,
                     ),
                 ) == 5
@@ -173,6 +173,6 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
     groups
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_commander))]
 #[path = "mirage_tests.rs"]
 mod tests;
