@@ -21,15 +21,15 @@ const OWN: u64 = 2;
 const ALLIED: u64 = 3;
 const ENEMY: u64 = 4;
 
-fn rules() -> RuleSet {
-    RuleSet::from_ini(&IniFile::from_str(
+fn rules(damage: i32) -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&format!(
         "[VehicleTypes]\n0=MTNK\n\
          [MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nSight=10\nPrimary=105mm\n\
          [WeaponTypes]\n0=105mm\n\
-         [105mm]\nDamage=65\nROF=50\nRange=6\nWarhead=AP\n\
+         [105mm]\nDamage={damage}\nROF=50\nRange=6\nWarhead=AP\n\
          [Warheads]\n0=AP\n\
          [AP]\nVerses=100%,100%,90%,75%,75%,75%,60%,30%,20%,0%,0%\n",
-    ))
+    )))
     .expect("allied-target test rules parse")
 }
 
@@ -70,7 +70,10 @@ enum Claim {
 /// `Allies` its enemy) under `claim`: the target it holds after the
 /// allied-target drop step.
 fn target_after_drop_step(claim: Claim, human: bool, target: u64) -> Option<TargetKind> {
-    let rules = rules();
+    step_with_rules(&rules(65), claim, human, target)
+}
+
+fn step_with_rules(rules: &RuleSet, claim: Claim, human: bool, target: u64) -> Option<TargetKind> {
     let mut sim = Simulation::new();
     for (id, owner) in [
         (ATTACKER, "Soviet"),
@@ -92,7 +95,7 @@ fn target_after_drop_step(claim: Claim, human: bool, target: u64) -> Option<Targ
     match claim {
         Claim::None => {}
         Claim::Mod(bits) => {
-            assert_eq!(sim.claim_for_test("Soviet", bits, &rules), Status::Ok);
+            assert_eq!(sim.claim_for_test("Soviet", bits, rules), Status::Ok);
         }
         Claim::Bot(bits) => {
             let owner = sim.interner.get("Soviet").expect("Soviet");
@@ -103,7 +106,7 @@ fn target_after_drop_step(claim: Claim, human: bool, target: u64) -> Option<Targ
                     .seat_bot_for_test(index, 0)
             );
             assert_eq!(
-                sim.write_module_claim(owner, index, ModuleSource::Bot(0), bits, &rules),
+                sim.write_module_claim(owner, index, ModuleSource::Bot(0), bits, rules),
                 Status::Ok
             );
             assert!(sim.ext_modules.claims().is_bot_house(index as usize));
@@ -133,9 +136,9 @@ fn target_after_drop_step(claim: Claim, human: bool, target: u64) -> Option<Targ
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         ATTACKER,
-        &rules,
+        rules,
     );
-    sim.apply_call_follow_ups_for_test(&rules);
+    sim.apply_call_follow_ups_for_test(rules);
     sim.substrate.entities.attack_target_of(ATTACKER)
 }
 
@@ -169,6 +172,20 @@ fn a_bot_holding_forces_keeps_own_and_allied_targets() {
             );
         }
     }
+}
+
+#[test]
+fn an_ares_bot_healer_keeps_friendly_targets_and_drops_enemies() {
+    let mut healer = rules(-10);
+    healer.set_ares_for_test(true);
+    let bot = Claim::Bot(DOMAIN_FORCES as u8);
+    for target in [OWN, ALLIED] {
+        assert_eq!(
+            step_with_rules(&healer, bot, false, target),
+            Some(TargetKind::Entity(target))
+        );
+    }
+    assert_eq!(step_with_rules(&healer, bot, false, ENEMY), None);
 }
 
 /// The bot changes nothing else: an enemy stays a target for every
