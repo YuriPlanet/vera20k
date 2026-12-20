@@ -34,6 +34,26 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 const SETTLE_FRAMES: u32 = 2;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
+/// Client scripts can query movement zones even during a frozen capture.
+/// Keep full scenario initialization and callbacks for maps with scripts or UI.
+fn preview_purpose(
+    ini: &crate::rules::ini_parser::IniFile,
+    static_art: bool,
+) -> crate::sim::runtime::ScenarioPurpose {
+    use crate::sim::runtime::ScenarioPurpose;
+    if static_art
+        && ini.section(crate::map::ext_module_pack::SECTION).is_none()
+        && !ini.section_names().iter().any(|name| {
+            crate::app::ui_modules::is_map_layout_section(name)
+                || ini.section_or_empty(name).is_present("Picture")
+        })
+    {
+        ScenarioPurpose::MapPicture
+    } else {
+        ScenarioPurpose::Play
+    }
+}
+
 struct Plan {
     tiles: Vec<Tile>,
     canvas: Canvas,
@@ -139,32 +159,16 @@ impl MapPictureSession {
             source: crate::app::match_bootstrap::MatchSeedSource::Controlled,
             seed_authority_certifying: false,
         };
-        // The batch renderer belongs to this one-shot helper. A map with
-        // client scripts can still use native-scale world art, but its UI
-        // and frame callbacks must run exactly as in a full capture.
-        let sections = loaded.ini.section_names();
-        let static_art = !mod_active
-            && !picture_art
-            && !crate::render::hd_art::pack_available()
-            && !sections
-                .iter()
-                .any(|name| loaded.ini.section_or_empty(name).is_present("Picture"));
-        let world_only = static_art
-            && loaded
-                .ini
-                .section(crate::map::ext_module_pack::SECTION)
-                .is_none()
-            && !sections
-                .iter()
-                .any(|name| crate::app::ui_modules::is_map_layout_section(name));
-        let purpose = if static_art {
+        let purpose = preview_purpose(
+            &loaded.ini,
+            !mod_active && !picture_art && !crate::render::hd_art::pack_available(),
+        );
+        let world_only = purpose == crate::sim::runtime::ScenarioPurpose::MapPicture;
+        if world_only {
             batch.use_static_preview_atlases();
-            crate::sim::runtime::ScenarioPurpose::MapPicture
-        } else {
-            crate::sim::runtime::ScenarioPurpose::Play
-        };
+        }
         platform.capture.start_map_picture(world_only, purpose);
-        log::info!("Map preview: static art={static_art}, world only={world_only}");
+        log::info!("Map preview: world only={world_only}");
         Ok(LoadingRequest::unverified_legacy_skirmish(session, seed))
     }
 
@@ -546,4 +550,29 @@ fn write_markers(
         "start_markers": markers});
     std::fs::write(path, serde_json::to_vec(&json)?)
         .with_context(|| format!("write {}", path.display()))
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::preview_purpose;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::runtime::ScenarioPurpose::{MapPicture, Play};
+
+    #[test]
+    fn scripted_map_previews_keep_full_scenario_initialization() {
+        let plain = IniFile::from_str("[Map]\nTheater=TEMPERATE\n");
+        assert_eq!(preview_purpose(&plain, true), MapPicture);
+        assert_eq!(preview_purpose(&plain, false), Play);
+        for section in [
+            "[VeraWasm]\nMapUI=Overlay",
+            "[VeraUI.Score]\nVisible=yes",
+            "[MTNK]\nPicture=tank.png",
+        ] {
+            assert_eq!(
+                preview_purpose(&IniFile::from_str(section), true),
+                Play,
+                "{section}"
+            );
+        }
+    }
 }
