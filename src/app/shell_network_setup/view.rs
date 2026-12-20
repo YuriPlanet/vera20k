@@ -455,7 +455,7 @@ pub fn view(
     let coop = cooperative.then(|| ctx.multiplayer_shell_runtime.cooperative_setup_view());
     let seats = 0..visible_limit.min(crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT) as u8;
     let removed = |row: &u8| session.network_vacancy(*row) == Some(NetworkVacancy::Closed);
-    let may_remove = seats.filter(|row| !removed(row)).count() > super::team_menus::KEPT_SEATS;
+    let may_remove = super::team_menus::removable_seats(session, seats.filter(removed).count()) > 0;
     // AI play in a VERA room while people watch too, unlike in gamemd's
     // (`0x5EC9F0`'s TXT_NO_AI_WITH_OBSERVER).
     let ai_allowed = !campaign && mode.class.policy().lists_in_skirmish;
@@ -469,12 +469,16 @@ pub fn view(
     let starting = super::start_phase(ctx.protocol).in_progress();
     let placed = local.raw_slot_index.is_some();
     let seated = placed && !local.is_observer();
-    let seat_free = !session.network_no_open_player_row();
+    let eligible = session.network_playable_spectator_rows();
+    let local_seat = seated
+        || local
+            .raw_slot_index
+            .is_some_and(|row| eligible.contains(&row));
     let watch_free = session.network_free_row(true).is_some();
     let queued = session
         .network_queue_place(launch.local_player_index)
         .is_some();
-    let queue = !seated && !seat_free && session.network_queue_open();
+    let queue = !local_seat && session.network_queue_open();
     let ai_seat = (host && ai_allowed)
         .then(|| session.network_ai_seat())
         .flatten();
@@ -518,7 +522,7 @@ pub fn view(
                     if queue {
                         (crate::i18n::tr("VERA:JoinQueue"), !queued)
                     } else {
-                        (crate::i18n::tr("VERA:Join"), seated || seat_free)
+                        (crate::i18n::tr("VERA:Join"), local_seat)
                     }
                 };
                 let (caption, button) = match group {
@@ -754,7 +758,7 @@ pub fn view(
             if host && human.is_some() && !is_local {
                 // VERA's host seats a spectator, or moves a player to the
                 // spectators, as their own Side list would.
-                if observer && seat_free {
+                if observer && eligible.contains(&row) {
                     players.push(item(GIVE_SEAT, crate::i18n::tr("VERA:GiveSeat")));
                 }
                 if !observer && watch_free {
@@ -885,7 +889,7 @@ pub fn view(
         }
         // A spectator in a room with teams plays by joining a team.
         let sides = if switching && observer {
-            !grouped && !session.network_no_open_player_row()
+            !grouped && local_seat
         } else {
             !observer
         };
