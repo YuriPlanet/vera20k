@@ -300,8 +300,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         let original_len = bytes.len();
         migrate(&mut bytes).unwrap();
         assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
-        // Eight bytes of empty attached-routine map, eight bytes of empty
-        // warhead-animation runtime map, plus the radar color's four
+        // Three empty lengths for attached routines, warhead animations
+        // and additional planning charges, plus the radar color's four
         // Option fields over this fixture's saved terrain types and cells, plus
         // the twelve absent Option fields of a saved processed type's DropPod
         // overrides, the four-byte parasite default read state and the
@@ -311,7 +311,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         assert_eq!(
             bytes.len(),
             original_len
-                + 2 * EMPTY_MAP.len()
+                + 3 * EMPTY_MAP.len()
                 + 9
                 + 12
                 + PARASITE_DEFAULT_READ.len()
