@@ -46,8 +46,8 @@
 //!   carrier's `+0x68` becomes "the local player owns the planter's house or a
 //!   BombSight detector within range". It gates the clock over the carrier
 //!   (`TechnoClass::DrawExtras`, BOMBCURS.SHP) and the Engineer's DisarmBomb
-//!   cursor. Each bomb here keeps the answer for every house (`seen_by`); the
-//!   app reads the local player's.
+//!   cursor. Each bomb retains sight by house. The local campaign player
+//!   shares that sight across all human and player-controlled houses.
 //! - The ticking loop (`BombTickingSound=`, same UpdateAll) plays at the
 //!   carrier for every player while it is out of limbo. The bomb keeps the
 //!   sound selected at attach; the app drives it under `ticking_sound_owner`.
@@ -74,11 +74,6 @@
 //! - The death bomb (kind `+0x30 = 1`: no fuse, clock frame 12) has no native
 //!   writer, so only timed bombs exist in a stock game; Ares PlantBomb writes
 //!   it.
-//! - Campaign visibility: `HouseClass::IsHumanPlayer @ 0x0050B6F0` also admits
-//!   a house with PlayerControl (`+0x1ED`) in a campaign; the app tests the
-//!   local player's house only, as for the other gated sounds. Trigger: a
-//!   bomb planted by, or seen by a detector of, a player-controlled allied
-//!   campaign house. Effect: its clock stays hidden. Frequency: rare.
 
 use crate::sim::world::FrameEffects;
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,12 +99,12 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::{object_get_coords, object_location};
 use crate::sim::projectile::ProjectileCoord;
-use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::scenario_session::{NativePlayerIdentity, ScenarioSession};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::control_projection;
-use crate::sim::world::{SimSoundEvent, Simulation};
+use crate::sim::world::{ControlProjection, SimSoundEvent, Simulation};
 
 pub use vera20k_sim_world::sim::bomb_state::Bomb;
 use vera20k_sim_world::sim::bomb_state::ivan_bomb_settings;
@@ -240,8 +235,11 @@ pub(crate) const fn ticking_sound_carrier(owner: u64) -> Option<u64> {
 
 /// Word and bit for the house's position in the registered roster.
 fn house_bit(houses: &Houses, house: InternedId) -> Option<(usize, u64)> {
-    let index = houses.index_of(house)?;
-    Some((index / 64, 1 << (index % 64)))
+    houses.index_of(house).map(sight_bit)
+}
+
+fn sight_bit(index: usize) -> (usize, u64) {
+    (index / 64, 1 << (index % 64))
 }
 
 /// UpdateAll's range test (`0x00438D9C..0x00438E0B`): each axis `detector -
@@ -327,21 +325,40 @@ pub(crate) fn bomb_carriers(bombs: &crate::sim::bomb::BombList) -> &BTreeSet<u64
 }
 
 impl Simulation {
-    /// Whether the player owning `house` sees the carrier's bomb: its
-    /// BombVisible (`+0x68`) as of the last refresh.
+    /// The clock, the selected Engineer and the order issuer can belong to
+    /// different houses of the same campaign player. Read the same last sight
+    /// sample for all three, including on the first frame after a load.
     pub fn bomb_seen_by(&self, carrier: u64, house: InternedId) -> bool {
-        bomb_seen_by(
-            &self.substrate.entities,
-            &self.bombs,
-            &self.houses,
-            carrier,
-            house,
-        )
+        let entities = &self.substrate.entities;
+        if self.session.native_player_identity() == NativePlayerIdentity::HouseFlags {
+            let control = ControlProjection::for_native_view(&self.session, &self.houses);
+            if self.session.current_house() == Some(house) || control.native_current_player(house) {
+                let Some(bomb) = sight_sample(entities, &self.bombs, carrier) else {
+                    return false;
+                };
+                return self.houses.contains_key(&house)
+                    && self
+                        .houses
+                        .order()
+                        .iter()
+                        .enumerate()
+                        .any(|(index, &owner)| {
+                            let (word, bit) = sight_bit(index);
+                            bomb.visibility_word(word) & bit != 0
+                                && control.native_current_player(owner)
+                        });
+            }
+        }
+        bomb_seen_by(entities, &self.bombs, &self.houses, carrier, house)
     }
 }
 
-/// Whether the player owning `house` sees the carrier's bomb: its
-/// BombVisible (`+0x68`) as of the last refresh.
+fn sight_sample<'a>(entities: &EntityStore, bombs: &'a BombList, carrier: u64) -> Option<&'a Bomb> {
+    entities.get(carrier)?;
+    bombs.record(carrier)
+}
+
+/// One house's own sight. Use [`Simulation::bomb_seen_by`] for player feedback.
 pub fn bomb_seen_by(
     entities: &EntityStore,
     bombs: &BombList,
@@ -349,11 +366,9 @@ pub fn bomb_seen_by(
     carrier: u64,
     house: InternedId,
 ) -> bool {
-    entities.get(carrier).is_some()
-        && bombs.record(carrier).is_some_and(|bomb| {
-            house_bit(houses, house)
-                .is_some_and(|(word, bit)| bomb.visibility_word(word) & bit != 0)
-        })
+    sight_sample(entities, bombs, carrier).is_some_and(|bomb| {
+        house_bit(houses, house).is_some_and(|(word, bit)| bomb.visibility_word(word) & bit != 0)
+    })
 }
 
 impl Simulation {
