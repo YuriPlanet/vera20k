@@ -1218,7 +1218,51 @@ fn think_with_cache(
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     let own_army = production::own_force(&view, profiles);
     let own_army_value = own_army.value;
-    let wants_mcv = (!has_yard && !has_mcv)
+    // `ExpandEarly=`: it may take a remote ore field with another
+    // construction yard now, and its factories leave the money for the MCV.
+    let early_expansion = tuning.expand_early
+        && army::expand::early_expansion(
+            frame,
+            refineries,
+            REFINERIES_FIRST,
+            factories.war_factories,
+            own_army_value,
+            (state.army.raid > 0).then_some(state.army.raid_frame),
+            matches!(state.army.strategy.approach, Approach::Defend | Approach::LastStand),
+        );
+    // An MCV already in one of its factories counts as the one it expands
+    // with, so a second war factory does not build another.
+    let mcv_coming = early_expansion
+        && sim
+            .production()
+            .factories()
+            .iter_insertion_ordered()
+            .into_iter()
+            .filter(|factory| factory.owner() == owner)
+            .any(|factory| {
+                factory
+                    .object()
+                    .and_then(|object| sim.interner().object_type(object.type_id, rules))
+                    .and_then(|ty| ty.deploys_into.as_deref())
+                    .and_then(|name| rules.object(name))
+                    .is_some_and(|building| building.construction_yard)
+            });
+    // `ExpandEarly=`: an MCV for a safe remote ore field now.
+    let early_mcv = early_expansion
+        && tuning.expand_bases
+        && army::expand::wants_early_expansion_mcv(
+            sim,
+            &view,
+            &state.memory,
+            rules,
+            &state.army,
+            land_reach,
+            yard_count,
+            has_mcv || mcv_coming,
+            slave_miner_economy,
+        );
+    let wants_mcv = early_mcv
+        || (!has_yard && !has_mcv)
         || (tuning.expand_bases
             && army::expand::wants_expansion_mcv(
                 sim,
@@ -1230,12 +1274,13 @@ fn think_with_cache(
                 factories.naval_yards,
                 factories.war_factories,
                 yard_count,
-                has_mcv,
+                has_mcv || mcv_coming,
                 slave_miner_economy,
                 money,
                 own_army_value,
                 tuning.shore_pack_check,
             ));
+    let save_for_mcv = early_expansion && wants_mcv && has_yard;
     // An MCV its player may not build yet: the building it lacks, such as
     // the service depot the retail MCVs need and the original AI's base plan
     // leaves out (`AIBuildThis=no`, `McvPrerequisites=`).
@@ -1347,6 +1392,7 @@ fn think_with_cache(
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
+        save_for_mcv,
         income_inactive: !army::strategy::income_active(
             &view,
             sim,

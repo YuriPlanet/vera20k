@@ -44,6 +44,13 @@ const ORE_EXPAND_MIN_MONEY: i32 = 3_500;
 const ORE_EXPAND_MIN_ARMY: i64 = 8_000;
 /// Home ore cell count below which a remote ore expansion is considered.
 const HOME_ORE_LOW_CELLS: u32 = 60;
+/// `ExpandEarly=`: the frame from which it expands early, the army it keeps
+/// at home meanwhile, how long a raid on its base holds it back, and the
+/// most construction yards it takes.
+pub(crate) const EARLY_EXPAND_FRAME: u32 = 7_200;
+pub(crate) const EARLY_EXPAND_ARMY: i64 = 3_000;
+pub(crate) const EARLY_EXPAND_RAID_FRAMES: u32 = 1_200;
+const EARLY_EXPAND_YARDS: usize = 3;
 /// Minimum distance in cells from existing yards/refineries for a remote ore field.
 const REMOTE_ORE_MIN_DIST: i32 = 26;
 /// Minimum live ore cells within radius 10 for a remote field to be worth expanding to.
@@ -674,6 +681,64 @@ pub(crate) fn enemy_home_hint(
         .min_by_key(|object| distance_sq(object.cell, view.base_center))
         .map(|object| object.cell)
         .or_else(|| view.rival_start())
+}
+
+/// `ExpandEarly=`: whether it may expand early now. It has its first
+/// refineries and a war factory, it is past `EARLY_EXPAND_FRAME`, its army
+/// is worth `EARLY_EXPAND_ARMY`, no raid on its base came in the last
+/// `EARLY_EXPAND_RAID_FRAMES` and it is neither defending nor making a last
+/// stand.
+pub(crate) fn early_expansion(
+    frame: u32,
+    refineries: u32,
+    first_refineries: u32,
+    war_factories: i32,
+    own_army_value: i64,
+    raid_frame: Option<u32>,
+    defending: bool,
+) -> bool {
+    frame >= EARLY_EXPAND_FRAME
+        && refineries >= first_refineries
+        && war_factories > 0
+        && own_army_value >= EARLY_EXPAND_ARMY
+        && raid_frame.is_none_or(|raid| frame.saturating_sub(raid) >= EARLY_EXPAND_RAID_FRAMES)
+        && !defending
+}
+
+/// `ExpandEarly=` (while [`early_expansion`] holds): whether it wants an MCV
+/// for a safe remote ore field now, whatever its money, army and home ore,
+/// up to `EARLY_EXPAND_YARDS` construction yards. The field follows the
+/// `ExpandBases=` rules ([`expansion_ore_site`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors the commander think inputs explicitly"
+)]
+pub(crate) fn wants_early_expansion_mcv(
+    sim: &Simulation,
+    view: &View,
+    memory: &Memory,
+    rules: &RuleSet,
+    state: &ArmyState,
+    land_reach: bool,
+    yard_count: usize,
+    has_mcv: bool,
+    slave_miner_economy: bool,
+) -> bool {
+    if has_mcv
+        || yard_count == 0
+        || yard_count >= EARLY_EXPAND_YARDS
+        || !land_reach
+        || slave_miner_economy
+    {
+        return false;
+    }
+    let Some(building_ty) = house_yard_type(sim, rules, view) else {
+        return false;
+    };
+    let reach = reach_at(sim, MovementZone::Normal, view.base_center);
+    let enemy_home = enemy_home_hint(sim, rules, view, memory);
+    expansion_ore_site(sim, view, memory, rules, state, reach, None, building_ty, enemy_home)
+        .is_some()
 }
 
 /// Whether the commander wants to train an extra MCV from its War Factory

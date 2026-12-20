@@ -605,3 +605,65 @@ fn the_considered_list_is_tried_in_ini_order() {
         "the first listed type with need left is covered; the later one stays"
     );
 }
+
+/// `ExpandEarly=` (the selectable VERA AI): with two harvesters, no fighting
+/// vehicle and less than two harvesters' cost, its next harvester does not
+/// wait for fighting vehicles, as it does without the key.
+#[test]
+fn expand_early_harvesters_do_not_wait_for_fighting_vehicles() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nHarvesterUnit=HARV\nHarvestersPerRefinery=2,2,2\n\
+         [IQ]\nHarvester=0\n\
+         [AI]\nBuildRefinery=NAREFN\n\
+         [Countries]\n0=Russians\n1=Americans\n\
+         [Russians]\nSide=Nod\n[Americans]\nSide=GDI\n\
+         [VehicleTypes]\n0=HARV\n\
+         [HARV]\nStrength=600\nCost=1400\nSpeed=4\nOwner=Russians\nTechLevel=1\nHarvester=yes\nResourceGatherer=yes\n\
+         [BuildingTypes]\n0=NAREFN\n\
+         [NAREFN]\nStrength=900\nCost=2000\nOwner=Russians\nTechLevel=1\nRefinery=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 71, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.get("Russians").unwrap();
+    let harv_idx = rules
+        .type_array_index(ObjectCategory::Vehicle, "HARV")
+        .unwrap();
+    sim.spawn_object("NAREFN", "Russians", 8, 8, 0, &rules)
+        .unwrap();
+    sim.spawn_object("HARV", "Russians", 12, 8, 0, &rules)
+        .unwrap();
+    sim.spawn_object("HARV", "Russians", 14, 8, 0, &rules)
+        .unwrap();
+    let defers = |sim: &mut Simulation, profile: AiProfile| {
+        {
+            let house = sim.houses.get_mut(&owner).unwrap();
+            house.set_country_for_test(Some(owner));
+            house.set_difficulty_for_test(HouseDifficulty::Hard);
+            house.play_ai_profile(profile, &rules, 0, 0);
+            house.economy_mut_for_test().set_credits_for_test(2_000);
+        }
+        smart_macro_defers_harvester(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.houses,
+            &rules,
+            owner,
+            harv_idx,
+        )
+    };
+    assert!(
+        defers(&mut sim, AiProfile::Vera),
+        "without ExpandEarly= the harvester waits for fighting vehicles"
+    );
+    assert!(
+        !defers(&mut sim, AiProfile::Adaptive),
+        "with ExpandEarly= it does not"
+    );
+}

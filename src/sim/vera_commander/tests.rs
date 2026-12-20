@@ -5995,3 +5995,148 @@ fn house_fire_weighs_the_enemy_by_its_difficulty_rof() {
         "got {ours_hard} against {normal}"
     );
 }
+
+/// `ExpandEarly=` arena: the Russians' VERA AI base on a 64-cell map (a
+/// yard, two refineries, a war factory, four Rhinos worth 3600 and 1000
+/// credits) with ore by its yard and a rich field far from it, at frame
+/// 8000; and the SMCV's and the Rhino's vehicle indices.
+fn early_expansion_arena() -> (RuleSet, Simulation, InternedId, i32, i32) {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::house_state::HouseDifficulty;
+    let rules = RuleSet::from_ini(&clear_ground_ini(&format!(
+        "[General]\nBaseUnit=SMCV\n\
+         [AI]\nBuildConst=NACNST\nBuildRefinery=NAREFN\nBuildWeapons=NAWEAP\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=NACNST\n1=NAREFN\n2=NAWEAP\n\
+         [VehicleTypes]\n0=SMCV\n1=HTNK\n\
+         [Warheads]\n0=AP\n\
+         [NACNST]\nStrength=1000\nCost=2500\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nUndeploysInto=SMCV\nTechLevel=1\n\
+         [NAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\n\
+         [NAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=NACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\n\
+         [SMCV]\nStrength=1000\nCost=3000\nSpeed=4\nOwner=Americans,Russians\nPrerequisite=NAWEAP\nDeploysInto=NACNST\nTechLevel=1\n\
+         [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
+         [Cannon]\nDamage=90\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [SHELL]\nAG=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}",
+        crate::sim::tiberium::test_support::tiberium_rules_text()
+    )))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 1, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    sim.session_mut_for_test().set_binary_frame_for_test(8_000);
+    let owner = sim.interner().get("Russians").unwrap();
+    {
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_country_for_test(Some(owner));
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        house.set_base_center_for_test(Some((10, 20)));
+        house.economy_mut_for_test().set_credits_for_test(1_000);
+    }
+    for (name, x, y) in [
+        ("NACNST", 10, 20),
+        ("NAWEAP", 14, 26),
+        ("NAREFN", 4, 14),
+        ("NAREFN", 4, 26),
+        ("HTNK", 16, 18),
+        ("HTNK", 17, 18),
+        ("HTNK", 16, 19),
+        ("HTNK", 17, 19),
+    ] {
+        sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap();
+    }
+    // Plenty of ore by its yard (81 cells: no reason for the old rule to
+    // expand) and a rich field 30 cells away.
+    for (fx, fy, r) in [(6u16, 8u16, 4u16), (40, 44, 3)] {
+        crate::sim::commander_bridge::fixtures::place_ore(
+            &mut sim,
+            (fy - r..=fy + r).flat_map(|y| (fx - r..=fx + r).map(move |x| (x, y))),
+        );
+    }
+    let vehicles = rules.type_array_ids(crate::rules::object_type::ObjectCategory::Vehicle);
+    let index = |name: &str| vehicles.iter().position(|id| id == name).unwrap() as i32;
+    let (mcv, rhino) = (index("SMCV"), index("HTNK"));
+    (rules, sim, owner, mcv, rhino)
+}
+
+/// One think of the `ExpandEarly=` arena's commander, after a raid on its
+/// base at `raid_frame` if any.
+fn early_expansion_think(
+    rules: &RuleSet,
+    sim: &Simulation,
+    owner: InternedId,
+    tuning: &BrainTuning,
+    raid_frame: Option<u32>,
+) -> CommanderState {
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let mut state = CommanderState::default();
+    state.army.land_reach = Some(true);
+    if let Some(frame) = raid_frame {
+        state.army.raid = 3_000;
+        state.army.raid_frame = frame;
+    }
+    think(
+        sim,
+        rules,
+        &profiles,
+        tuning,
+        owner,
+        &mut state,
+        Dice::new(1),
+        true,
+    );
+    state
+}
+
+/// `ExpandEarly=`: at frame 8000, with its first refineries, a war factory,
+/// an army of 3600, ore left at home and 1000 credits, it wants an MCV for
+/// the far field and its war factory builds nothing else until it has one.
+/// Without the key (frame, money, army and home ore gates) it builds tanks
+/// and no MCV; after a raid on its base it builds tanks too.
+#[test]
+fn expand_early_saves_for_an_mcv_to_a_remote_field() {
+    let (rules, sim, owner, mcv, rhino) = early_expansion_arena();
+    let on = BrainTuning {
+        expand_bases: true,
+        expand_early: true,
+        ..BrainTuning::default()
+    };
+    let state = early_expansion_think(&rules, &sim, owner, &on, None);
+    assert_eq!(
+        state.plan.unit,
+        vec![mcv],
+        "it saves for the expansion MCV and builds no tank meanwhile"
+    );
+
+    let off = BrainTuning {
+        expand_early: false,
+        ..on.clone()
+    };
+    let state = early_expansion_think(&rules, &sim, owner, &off, None);
+    assert!(!state.plan.unit.contains(&mcv), "{:?}", state.plan.unit);
+    assert!(state.plan.unit.contains(&rhino), "{:?}", state.plan.unit);
+
+    // A raid on its base 600 frames ago: tanks first, no expansion.
+    let state = early_expansion_think(&rules, &sim, owner, &on, Some(7_400));
+    assert!(!state.plan.unit.contains(&mcv), "{:?}", state.plan.unit);
+    assert!(state.plan.unit.contains(&rhino), "{:?}", state.plan.unit);
+
+    // An MCV already in its war factory: no second one, tanks again.
+    let mut sim = sim;
+    let smcv = sim.interner().get("SMCV").unwrap();
+    sim.production_mut_for_test()
+        .factories_mut()
+        .test_enqueue_kernel(
+            owner,
+            crate::sim::production::ProductionCategory::Vehicle,
+            smcv,
+            1,
+            3000,
+        );
+    let state = early_expansion_think(&rules, &sim, owner, &on, None);
+    assert!(!state.plan.unit.contains(&mcv), "{:?}", state.plan.unit);
+    assert!(state.plan.unit.contains(&rhino), "{:?}", state.plan.unit);
+}

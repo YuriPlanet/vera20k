@@ -168,6 +168,11 @@ pub(crate) struct Situation {
     /// credit drain that `SaveForBest=` should relax when no retained choice
     /// is affordable.
     pub save_relaxed: bool,
+    /// `ExpandEarly=`: it wants an MCV for a remote ore field and may expand
+    /// now ([`super::army::expand::early_expansion`]): while its war factory
+    /// can build that MCV, its factories start no fighting unit, so the
+    /// money gathers for it.
+    pub save_for_mcv: bool,
 }
 
 /// Whether a factory keeps a choice worth `worth` beside the best, worth
@@ -737,6 +742,8 @@ pub(crate) fn plan_with_roster(
     // SaveForBest (before relaxation) is currently affordable.
     let mut kind_best: [i128; 4] = [0; 4];
     let mut kind_kept_affordable: [bool; 4] = [false; 4];
+    // `ExpandEarly=`: the war factory may build the MCV it saves for.
+    let mut saving_for_mcv = false;
     for kind in [
         UnitChoiceKind::Unit,
         UnitChoiceKind::NavalUnit,
@@ -1082,6 +1089,12 @@ pub(crate) fn plan_with_roster(
                 .filter_map(|entry| profiles.get(entry.2).map(|p| p.cost))
                 .min()
                 .unwrap_or(0);
+        }
+        if kind == UnitChoiceKind::Unit {
+            saving_for_mcv = situation.save_for_mcv && mcv.is_some();
+        }
+        if saving_for_mcv {
+            scored.clear();
         }
         let mut list: Vec<i32> = mcv
             .into_iter()
