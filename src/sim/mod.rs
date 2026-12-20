@@ -200,7 +200,7 @@ pub mod occupancy;
 mod occupancy_world_tests;
 
 // --- Map/cell substrate (read-only services over the canonical cell store) ---
-pub mod map; // bridge topology service (first member of the map/cell-substrate workstream)
+pub use vera20k_sim_world::sim::map; // bridge topology service (first member of the map/cell-substrate workstream)
 
 // --- Mutable per-cell overlay state (ore density, wall damage, bridge frames) ---
 pub mod cell_neighbors;

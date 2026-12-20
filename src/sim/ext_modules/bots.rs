@@ -8,7 +8,7 @@
 //! | `BotStatus` | that seat's slot: [`BOT_WAITING`] before its first frame (`Slot::started`), [`BOT_STOPPED`] once it stopped (`Slot::disabled`), else [`BOT_PLAYING`]; [`BOT_NONE`] for a house no bot plays |
 //! | `BotFile` | the slot's file name (`Slot::name`), as the launch names it |
 //! | `BotDigest` | the slot's code digest (`Slot::code_digest`), 64 lowercase hex digits |
-//! | `BotFrameOps` | the operations its latest `on_frame` used (`Slot::last_frame_ops`), 0 before one and for a house no bot plays |
+//! | `BotFrameOps` | the operations its last completed `on_frame` used (`Slot::last_frame_ops`), 0 before one and for a house no bot plays |
 //!
 //! Each reads simulation state every machine holds alike: the launch's
 //! file and digest, the saved and hashed claims and start and stop state,
@@ -161,4 +161,38 @@ impl Reader<'_> {
         };
         Some(text.ok_or(Status::Unsupported))
     }
+}
+
+#[cfg(all(test, tests_sim_ext))]
+#[test]
+fn bot_file_and_last_completed_frame_cost_affect_the_state_hash() {
+    use std::hash::{DefaultHasher, Hasher};
+
+    use super::{BOT_FRAME_BUDGET, ExtModules, SimModule, ext_slots_mut, insert_ext_slot};
+
+    let bytes = wat::parse_str(r#"(module (memory (export "memory") 1))"#).unwrap();
+    let source = ModuleSource::Bot(1);
+    let mut modules = ExtModules::default();
+    let slot = insert_ext_slot(
+        1,
+        &mut modules,
+        source,
+        Some("alpha.wasm".to_owned()),
+        SimModule::load(&bytes, source.limits()).unwrap(),
+        BOT_FRAME_BUDGET,
+        0,
+        0,
+    );
+    let hash = |modules: &ExtModules| {
+        let mut hasher = DefaultHasher::new();
+        modules.hash_state(&mut hasher);
+        hasher.finish()
+    };
+    let initial = hash(&modules);
+    ext_slots_mut(&mut modules)[slot].last_frame_ops = 42;
+    assert_ne!(hash(&modules), initial);
+    ext_slots_mut(&mut modules)[slot].last_frame_ops = 0;
+    assert_eq!(hash(&modules), initial);
+    ext_slots_mut(&mut modules)[slot].name = Some("beta.wasm".into());
+    assert_ne!(hash(&modules), initial);
 }

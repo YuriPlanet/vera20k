@@ -283,7 +283,7 @@ pub const PROPERTIES: &[&str] = &[
     // on a high bridge's deck, and the cell's standing bridge deck
     "OnBridge",
     "BridgeDeck",
-    // 0.6.8: 7.5 houses, the bot module playing the house (RFC 0001 6j):
+    // 0.6.10: 7.5 houses, the bot module playing the house (RFC 0001 6j):
     // its state, seat, file, code digest and latest `on_frame` operations
     "BotStatus",
     "BotSeat",

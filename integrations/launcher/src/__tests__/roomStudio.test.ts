@@ -42,6 +42,115 @@ afterEach(() => {
   app.stopTelemetryPoll();
 });
 
+describe('Rejoining after a restart', () => {
+  const matchId = '44444444-5555-6666-7777-888888888888';
+  const button = () => document.querySelector<HTMLButtonElement>('#lobby-resume-match-btn');
+
+  beforeEach(() => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.detectInstall.mockResolvedValue({
+      veraBin: '/game/vera20k', ra2Dir: '/game/ra2', ra2Valid: true, platform: 'macos',
+      isAppBundle: false, veraDataDir: '/game',
+    });
+    mocks.fetchRejoinOffer.mockResolvedValue({ matchId, mapName: 'Ice Lake', expiresEpochMs: Date.now() + 300000 });
+  });
+
+  it('opens Online before signing in and retries a temporary failure without creating another player', async () => {
+    mocks.rejoinSavedMatch.mockRejectedValueOnce(new Error('Network unavailable'));
+    await app.boot();
+    expect(app.state.subTab).toBe('lobbies');
+    expect(document.getElementById('vera-online-login-screen')).not.toBeNull();
+    expect(button()?.textContent).toContain('Reconnect to Match');
+    button()!.click();
+    expect(button()?.disabled).toBe(true);
+    await flushAsync();
+    expect(button()?.disabled).toBe(false);
+    button()!.click();
+    await flushAsync();
+    expect(mocks.rejoinSavedMatch).toHaveBeenCalledTimes(2);
+    expect(mocks.rejoinSavedMatch).toHaveBeenCalledWith('/game/vera20k', '/game/ra2', matchId);
+    expect(mocks.signInLobby).not.toHaveBeenCalled();
+    expect(mocks.resumeOnlineMatch).not.toHaveBeenCalled();
+    expect(app.state.online.room.activeMatchId).toBe(matchId);
+    expect(button()).toBeNull();
+  });
+
+  it('finds a crash after the launcher was restarted with the game still running', async () => {
+    mocks.fetchRejoinOffer.mockResolvedValueOnce(null);
+    await app.boot();
+    expect(button()).toBeNull();
+    app.setTopSection('multiplayer', 'lobbies');
+    await flushAsync();
+    expect(button()).not.toBeNull();
+  });
+
+  it('returns a recovered Quick Match to the public lobby', async () => {
+    await app.boot();
+    button()!.click();
+    await flushAsync();
+    app.state.online.connected = true;
+    app.handleEngineExit({
+      mode: 'online', result: 'won', exitCode: 10, pid: 8888, label: 'Ice Lake',
+      durationSeconds: 90, frames: 700, reason: null, failure: null, rulesParts: null,
+      watch: false, logTail: null, runDir: '/tmp/run',
+    });
+    await flushAsync();
+    expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
+  });
+
+  it('uses the saved custom game settings when the returning host has lost a player', async () => {
+    mocks.rejoinSavedMatch.mockResolvedValueOnce({
+      pid: 8888, backToRoom: true, mapPath: '/maps/ice.map', officialRuleset: null,
+      hostOptions: {
+        map_metadata: { display_name: 'Ice Lake' },
+        launch: {
+          mode: { id: 1 }, selected_map_file: 'ice.map', options: { starting_credits: 25000 },
+          humans: [{ name: 'Red' }, { name: 'Blue' }],
+          opponents: [{ difficulty: 'Easy', country: 1, color_index: 3 }],
+        },
+      },
+    });
+    await app.boot();
+    button()!.click();
+    await flushAsync();
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Red';
+    app.applyLobbyEvents({ cursor: 7, events: [{
+      sequence: 7, kind: 'room_reopened',
+      payload: { channel: { name: 'Ice', kind: 41, max_users: 4 }, members: [{ name: 'Red', flags: 1 }] },
+    }] });
+    expect(app.state.activeRoom.options.credits).toBe(25000);
+    expect(app.state.online.room.localMapPath).toBe('/maps/ice.map');
+    expect(app.state.activeRoom.seats.filter((s) => s.isAi)).toHaveLength(1);
+    expect(app.state.activeRoom.seats.some((s) => s.name === 'Blue')).toBe(false);
+    await flushAsync();
+  });
+
+  it('hides the offer if the server no longer holds the place', async () => {
+    await app.boot();
+    mocks.rejoinSavedMatch.mockRejectedValueOnce(new Error('unknown_match'));
+    mocks.fetchRejoinOffer.mockResolvedValue(null);
+    button()!.click();
+    await flushAsync();
+    expect(button()).toBeNull();
+    expect(mocks.signInLobby).not.toHaveBeenCalled();
+  });
+
+  it('dismisses only the displayed match', async () => {
+    await app.boot();
+    document.getElementById('lobby-dismiss-resume-btn')!.click();
+    expect(mocks.forgetRejoin).toHaveBeenCalledWith(matchId);
+    expect(button()).toBeNull();
+  });
+
+  it('does not offer a stale game', async () => {
+    mocks.fetchRejoinOffer.mockResolvedValue({ matchId, mapName: 'Ice Lake', expiresEpochMs: Date.now() - 1 });
+    await app.boot();
+    app.setTopSection('multiplayer', 'lobbies');
+    expect(button()).toBeNull();
+  });
+});
+
 describe('Room readiness', () => {
   const sha = 'a'.repeat(64);
   const probe = { version: '0.5.0', sourceSha256: sha, effectiveDigest: 'b'.repeat(64), rulesDigest: 'd'.repeat(64) };

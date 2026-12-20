@@ -26,8 +26,8 @@ dev-overlays = ["vera20k/dev-overlays"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The client, for entry::run_with_loop and the App it drives, with the
-# fallback fonts the map-picture helper leaves out. Named here rather than in
-# `default`, so a shipped `--no-default-features` build keeps them.
+# offline fonts and language files. The preview service loads this same
+# library. Shipping with `--no-default-features` keeps the UI resources.
 vera20k = { path = "../..", default-features = false, features = ["ui-fonts"] }
 # The JNI-facing activity type winit takes from the loader.
 android-activity = { version = "=0.6.0", default-features = false, features = ["game-activity"] }

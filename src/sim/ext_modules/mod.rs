@@ -365,6 +365,9 @@ impl ExtRuntimeBackend for ExtRuntime {
                 // launches that name a seat's file differently differ at
                 // the start check, as different code does.
                 slot.name.hash(&mut h);
+                // BotFrameOps is visible to other simulation modules and
+                // survives a save, including after the bot has stopped.
+                slot.last_frame_ops.hash(&mut h);
             }
             slot.started.hash(&mut h);
             slot.disabled.is_some().hash(&mut h);
@@ -1556,7 +1559,7 @@ const READABLE: &[&str] = &[
     "AutomationAllowed",
     // The house a bot plays (RFC 0001 6j, `Host::get`).
     "SeatHouse",
-    // The bot playing a house (RFC 0001 6j, 0.6.8; bots.rs). A house's
+    // The bot playing a house (RFC 0001 6j, 0.6.10; bots.rs). A house's
     // `Difficulty` shares the global entry above.
     "BotStatus",
     "BotSeat",

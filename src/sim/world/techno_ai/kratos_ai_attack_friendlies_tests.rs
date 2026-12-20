@@ -77,6 +77,7 @@ fn target_after_allied_drop_step(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
+        &sim.ext_modules,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         1,

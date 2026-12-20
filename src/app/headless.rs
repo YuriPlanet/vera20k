@@ -47,7 +47,7 @@ impl RunHost for HeadlessRun {
     }
 }
 
-/// Android: the `:mappic` helper's run (`android/lib_mappic`): draw the
+/// Android: the `:mappic` service's run. Draw the
 /// picture the menus asked for (`map_picture::start_helper`), in their mod
 /// and edition, as a desktop run started with the same arguments would.
 ///
@@ -61,6 +61,10 @@ impl RunHost for HeadlessRun {
     )
 )]
 pub fn run_map_picture_helper() -> Result<()> {
+    // This process draws only GAME.FNT start markers. Leave the UI fonts
+    // compressed for the entire run, including during atlas construction.
+    #[cfg(target_os = "android")]
+    crate::render::text_engine::fonts::use_map_picture_fonts();
     map_picture::hold_helper_lock();
     map_picture::watch_lifetime();
     let args = map_picture::take_request_file(Path::new(map_picture::HELPER_REQUEST))?;

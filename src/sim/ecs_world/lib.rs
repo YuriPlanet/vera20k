@@ -92,6 +92,7 @@ pub mod sim {
     pub mod infantry_state;
     pub mod limpet_state;
     pub mod locomotor_lift_state;
+    pub mod map;
     pub mod mcv_deploy_state;
     pub mod native_identity_state;
     pub mod occupancy;

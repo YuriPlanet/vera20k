@@ -362,7 +362,7 @@ fn property_names_are_unique_ignoring_case() {
     }
 }
 
-/// The bot seat properties (RFC 0001 0.6.8) keep the IDs appendix 7 gives
+/// The bot seat properties (RFC 0001 0.6.10) keep the IDs appendix 7 gives
 /// them: properties are only ever appended.
 #[test]
 fn bot_seat_properties_keep_their_appendix_ids() {

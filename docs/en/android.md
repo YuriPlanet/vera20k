@@ -13,8 +13,8 @@ still separate this from a release.
 ## Layout
 
 The Android port spans two repositories. This one, the engine, holds the Rust
-side: the two native libraries in `android/lib_main/` and `android/lib_mappic/`,
-and the platform-neutral queues they feed (`src/util/android_*`), which live in
+side, including the native library in `android/lib_main/`
+and the platform-neutral queues it feeds (`src/util/android_*`), which live in
 the shared crate so desktop builds compile them with no hooks installed. The
 [Android shell](https://github.com/YuriPlanet/vera20k-shell) holds the Gradle project in its `android/`: the Kotlin
 runtime the native code calls (`android/vera-activity/`), the stand-alone APK
@@ -31,15 +31,15 @@ copy of the Kotlin runtime (the VERA20K launcher's Android app does).
 | Path | What it is |
 |---|---|
 | `android/lib_main/` | The `vera20k-android` cdylib (`libvera20k_android.so`): `android_main`, the working-directory fix, and the hand-off to `vera20k::entry::run_with_loop`. It installs the hooks the engine reaches through statics — the text-input bridge (`util::android_ime`), the display insets, the launcher icon, the device identity, the Wi-Fi binding and the map-picture start — and the body is `#![cfg(target_os = "android")]`, so desktop builds compile it empty. `build.rs` links `-Wl,--wrap=pthread_create`, which raises the game's threads to an 8 MiB stack. |
-| `android/lib_mappic/` | The `vera20k-mappic` cdylib (`libvera20k_mappic.so`): `MapPictureService.nativeRun`, which calls `app::run_map_picture_helper` to draw the request the menus wrote. It links the client with `ui-fonts` off, so it does not embed the fallback fonts, and it declares the `android_main`/`__wrap_pthread_create` symbols the client's Android glue still references. |
-| `android/vera-activity/` | The library module (`com.android.library`, namespace `org.vera20k`): `VeraActivity`, the touch HUD, the helpers, the resources and the packaged map, the activity manifest entry with `android:process="${veraGameProcess}"`, and the `jniLibs/` the Rust libraries land in. The JVM tests live in its `src/test`. |
-| `android/app/` | The stand-alone engine APK: a thin application module (`applicationId` `org.vera20k`) over `:vera-activity` that holds the launcher-icon activity aliases, the version, signing and ABI list, and sets `veraGameProcess` to its own process, so the APK stays single-process. |
+| `android/lib_mappic/` | Compatibility target for older shells that still load `libvera20k_mappic.so`. Both targets use the same `MapPictureService.nativeRun` implementation in `android/lib_main/src/map_picture.rs`. |
+| `android/vera-activity/` | The library module (`com.android.library`, namespace `org.vera20k`): `VeraActivity`, the touch HUD, the helpers, the resources and the packaged map, the activity manifest entry with `android:process="${veraGameProcess}"`, and the `jniLibs/` the Rust library lands in. The JVM tests live in its `src/test`. |
+| `android/app/` | The stand-alone engine APK: a thin application module (`applicationId` `org.vera20k`) over `:vera-activity` that holds the launcher-icon activity aliases, the version, signing and ABI list, and sets `veraGameProcess` to its own process, with a separate service process for HD previews. |
 | `android/vera-activity/src/main/java/org/vera20k/VeraActivity.kt` | Starts the system folder picker, or the file picker for a ZIP, and reads the pick through Android's `ContentResolver` ([Importing the game files](#importing-the-game-files)); installs the hardware-pointer, stylus, Credential Manager and virtual-Autofill JNI methods. It also owns BACK: an `OnBackPressedCallback` for the predictive-back gesture, and `dispatchKeyEvent` for a `KEYCODE_BACK` key, which a device with 侧滑跟手动画 (predictive back) off delivers instead of the gesture. |
 | `android/vera-activity/src/main/java/org/vera20k/StylusInput.kt` | Classifies mouse/touchpad/stylus events, forwards pressure/tilt/orientation, tracks the 400 ms pen hold and registers the ColorOS double-click broadcast. |
 | `android/vera-activity/src/main/java/org/vera20k/WolCredentials.kt` | WOL sign-in's system Credential Manager client: saved-password picker and create-password save. |
 | `android/vera-activity/src/main/java/org/vera20k/AutofillOverlayView.kt` | Transparent `View` over the GameActivity surface exposing the WOL account fields as virtual `ViewStructure` nodes with screen bounds, hints and focus for Google Password Manager. |
 | `android/vera-activity/src/main/java/org/vera20k/AssetImportJob.kt` | Owns import admission, cancellation, safe destination paths, unpacking a ZIP, atomic publication of the completed copy and removing what a killed import left. Its filesystem tests run on the JVM. |
-| `android/vera-activity/src/main/jniLibs/` | Where `cargo ndk -o` writes both libraries, `libvera20k_android.so` and `libvera20k_mappic.so`. Generated, git-ignored. |
+| `android/vera-activity/src/main/jniLibs/` | Where `cargo ndk -o` writes `libvera20k_android.so`. Generated, git-ignored. |
 | `src/app/input/android_back.rs` | BACK's press queue and the in-match flag. A press is stored, never dropped, and wakes the event loop through its proxy, so an idle shell page answers on its next frame; the flag only decides whether the activity leaves the system's edge gestures alone. |
 | `src/app/handler.rs` (BACK router) | `App::android_back`: the boxes first (the VERA dialogs, the network room's Game Options, Start Game's verify), then the shell's own message box, the in-match Escape edge, then the screen's page (`App::android_back_page`). Each mapping runs the same owner its on-screen control runs, so BACK and the button cannot drift apart. |
 | `src/entry.rs` | Start-up shared with the desktop binary: logging, panic hook, banner, event loop, exit status. `main.rs` is now just the CLI switches plus a call into it. |
@@ -51,7 +51,7 @@ copy of the Kotlin runtime (the VERA20K launcher's Android app does).
 The library name must stay in sync: the crate is `vera20k-android`, so the
 artifact is `libvera20k_android.so`. GameActivity carries no
 `android.app.lib_name` metadata, so `VeraActivity`'s companion loads that library
-itself, and `MapPictureService` loads `libvera20k_mappic.so` the same way.
+itself. `MapPictureService` loads the same library in its own process.
 
 ## Official release APKs
 
@@ -64,7 +64,7 @@ the app's files and settings.
 
 The shell's `android-release.yml` packages the tag of a published engine
 release on `main` (a stable `vX.Y.Z` or a dev build's tag) at its exact commit,
-with the shipping native libraries and Gradle's release build; the maintainer
+with the shipping native library and Gradle's release build; the maintainer
 approves signing in that repository's `android-signing` environment on `main`.
 Dev builds and stable releases use the same signing key and package ID
 (`org.vera20k`). Each tag is packaged on its own: a dev build's APK is a
@@ -82,31 +82,22 @@ want to keep.
 
 ## Building
 
-This repository builds the two native libraries; the [Android shell](https://github.com/YuriPlanet/vera20k-shell)
-packages them into an APK. Its `android/README.md` has the whole recipe, and its
+This repository builds the native library. The [Android shell](https://github.com/YuriPlanet/vera20k-shell)
+packages it into an APK. Its `android/README.md` has the whole recipe, and its
 **Android ARM64 APK** workflow builds a test APK against any engine branch, tag
-or commit. Its `android/scripts/build-native.sh` runs the two commands below in
+or commit. Its `android/scripts/build-native.sh` runs the command below in
 the engine checkout named by `VERA_ENGINE_DIR`.
 
 Prerequisites: `ndk;28.2.13676358`, `cargo-ndk`, and the `aarch64-linux-android`
 Rust target. Run from this repository's root, with `ANDROID_NDK_HOME` pointing
-at that NDK and `<jniLibs>` the folder the libraries should land in (the shell's
+at that NDK and `<jniLibs>` the folder the library should land in (the shell's
 `android/vera-activity/src/main/jniLibs`):
 
 ```bash
-# 1. The game's library for one ABI. Shipping strips symbols (an unstripped
-#    Rust .so is commonly 100 MB+) and leaves the dev overlays out.
-#    --platform 26 is required, not cosmetic: cpal's AAudio backend links
-#    -laaudio, which only exists in the NDK sysroot from API 26, and
-#    cargo-ndk otherwise links at its default level (21) and fails with
-#    "ld.lld: error: unable to find library -laaudio".
+# Build the shared library for one ABI with symbols stripped and overlays off.
+# AAudio requires API 26. Using cargo-ndk's default API 21 fails to link.
 CARGO_PROFILE_SHIPPING_STRIP=symbols cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
   build --locked --profile shipping -p vera20k-android --no-default-features
-
-# 2. The map-picture helper library, in a Cargo run of its own: in one with
-#    the game's library it would get that library's 27 MB of fallback fonts.
-cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
-  build --locked --profile shipping -p vera20k-mappic
 ```
 
 For faster local iteration, use `--profile fast` (and keep the default
@@ -211,7 +202,7 @@ therefore lives in a process of its own.
    `MapPictureService` in the `:mappic` process. A service, not an activity:
    starting an activity pauses the game's own and winit drops its surface and
    audio, so a picture froze the menus for the seconds it took.
-3. The service loads `libvera20k_mappic.so`; its JNI entry takes the service's
+3. The service loads `libvera20k_android.so`. Its JNI entry takes the service's
    files directory, adopts it as the data folder, logs to
    `files/logs/map-picture.log`, and calls `app::run_map_picture_helper` on an
    8 MiB thread. That takes the request's edition and mod as a desktop run
@@ -233,17 +224,21 @@ therefore lives in a process of its own.
    `VERA:MapPictureRendering` ("Rendering the HD map picture..."), in the
    shell's yellow on a half-transparent plate.
 
-The helper is a second copy of the client, so it leaves out the Noto/Unifont
-fallback fonts (27.3 MB) with the `ui-fonts` feature; its start markers' digits
-come from retail GAME.FNT. Only Android builds read the feature: every other
-build has the fonts whatever its features, and the game's library turns it on
-(`android/lib_main/Cargo.toml`). It does not enter the network build check. The
-helper keeps the Wasm engine: the run loads a map's and a mod's Wasm modules
-as a match does, and cannot load such a map without them.
+The activity and service use one copy of the engine on disk. The service
+draws only GAME.FNT digits for start markers, so its process skips UI font
+registration. Maps and mods can still use Wasm modules.
 
-Measured on arm64 with `--profile fast`, with the helper then also leaving out
-the Wasm engine (12.2 MB): `libvera20k_android.so` 118.11 MB,
-`libvera20k_mappic.so` 77.00 MB, APK 149.32 MB. On the Pad 2 Pro the map list
+The game library's `ui-fonts` feature includes all fonts and language files
+offline in independent Zstandard frames. Startup loads Noto Sans and the
+Unifont table. Other fonts load on the first character that needs them and
+are shared by the process's text engines. Translation overrides and language
+files in the settings folder keep their ordinary formats.
+
+An ARM64 test APK with the shipping library and Gradle debug shell measured
+96.49 MB, including 90.42 MB for the native library. The 22 font resources
+and 18 language files took 18.51 MB compressed.
+
+In an earlier test of the two-library build on the Pad 2 Pro, the map list
 filled `MapPreviews` with pictures (`Wrote the 1152x352 picture of
 XTerritor.MAP in 6.3s`), the helper exited with `The map-picture helper
 finished`, and no `.vera20k:mappic` crash was recorded; the game kept its audio,
@@ -493,7 +488,7 @@ builds against. Its Gradle settings include the module
 the module packages `data/Maps` and `data/Terrain`. The app adds
 `implementation(project(":vera-activity"))`, sets
 `manifestPlaceholders["veraGameProcess"] = ":game"`, and puts the Rust
-libraries in the module's `jniLibs/` with the cargo-ndk commands above.
+library in the module's `jniLibs/` with the cargo-ndk command above.
 
 ## Headless commands from a launcher
 

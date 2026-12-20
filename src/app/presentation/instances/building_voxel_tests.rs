@@ -98,6 +98,7 @@ fn building_voxel_parts_follow_native_frames_order_and_translation() {
             3,
             -60,
             0,
+            |_, _| None,
             &mut pieces,
         );
         assert_eq!(pieces.len(), draws.len(), "case {case_index}: {case}");
@@ -271,6 +272,7 @@ fn retail_building_guns_draw_the_native_crop_at_the_native_origin() {
             3,
             -60,
             0,
+            |_, _| None,
             &mut pieces,
         );
         let point = &draw["point"];
@@ -342,6 +344,7 @@ fn building_voxel_guns_seed_their_blit_z_with_turret_anim_z_adjust() {
             3,
             28,
             anim_z_adjust,
+            |_, _| None,
             &mut pieces,
         );
         assert_eq!(pieces.len(), 1, "z_adjust {anim_z_adjust} lift {lift_px}");
@@ -443,6 +446,7 @@ fn building_voxel_turret_sets_view_clip_flag_only_on_uncached_or_miss_draws() {
             0,
             -20,
             -40,
+            |_, _| None,
             &mut pieces,
         );
         pieces.pop().expect("emitted turret piece")
@@ -474,4 +478,228 @@ fn building_voxel_turret_sets_view_clip_flag_only_on_uncached_or_miss_draws() {
         false,
     );
     assert_eq!(disabled.instance.z_gradient, clipped);
+}
+
+/// HD art's picture of a gun draws once in place of all its parts: from the
+/// turret's draw point, or a lone barrel's, with the voxel's light and Z
+/// seed over the rows the parts cover together. Without it the parts draw.
+#[test]
+fn a_building_gun_picture_draws_once_in_place_of_its_parts() {
+    use super::super::hd_units::BuildingGun;
+    use crate::render::native_z::Z_GRADIENT_VOXEL_VIEW_CLIP_FLAG;
+    use crate::render::sprite_atlas::ShpSpriteEntry;
+    let picture = ShpSpriteEntry {
+        custom_palette: false,
+        uv_origin: [0.5, 0.25],
+        uv_size: [0.25, 0.5],
+        pixel_size: [50.0, 44.0],
+        offset_x: -25.0,
+        offset_y: -30.0,
+        canvas_rect: [0.0; 4],
+        extended: false,
+        page: 7,
+        source_palette: 9,
+    };
+    let key = |layer| UnitSpriteKey {
+        type_id: "GUN".into(),
+        turret_index: 0,
+        facing: canonical_turret_facing(0x8000),
+        layer,
+        frame: 0,
+        slope_type: 0,
+        barrel_pitch: 0,
+    };
+    let entry = |top: i32, height: i32, page| UnitSpriteEntry {
+        uv_origin: [0.0; 2],
+        uv_size: [1.0; 2],
+        pixel_size: [40.0, height as f32],
+        offset_x: -20.0,
+        offset_y: top as f32,
+        native_draw_bounds: Some([-20, top, 40, height]),
+        page,
+    };
+    let turret = (VxlLayer::Turret, entry(-16, 20, 0));
+    let barrel = (VxlLayer::Barrel, entry(-10, 30, 1));
+    for (parts, rows) in [
+        (vec![turret, barrel], [164.0, 36.0]),
+        (vec![turret], [164.0, 20.0]),
+        (vec![barrel], [170.0, 30.0]),
+    ] {
+        let mut atlas = UnitAtlas::from_test_entries(
+            parts
+                .iter()
+                .map(|(layer, entry)| (key(*layer), *entry))
+                .collect(),
+        );
+        for (layer, _) in &parts {
+            atlas.set_test_frame_count("GUN", *layer, 0, 1);
+        }
+        let emit = |picture: Option<ShpSpriteEntry>| {
+            let mut asked = None;
+            let mut pieces = Vec::new();
+            emit_building_turret_vxl(
+                &mut Default::default(),
+                &atlas,
+                &mut VoxelImageCache::default(),
+                None,
+                Default::default(),
+                "GUN",
+                0x8000,
+                0x4000,
+                0,
+                ([0.0; 2], false),
+                [0; 3],
+                100.0,
+                200.0,
+                7,
+                0.5,
+                [0.5, 0.6, 0.7],
+                crate::render::palette_light::PaletteLight::default(),
+                0,
+                DrawState::default(),
+                3,
+                -20,
+                -40,
+                |step, frame| {
+                    asked = Some((step, frame));
+                    picture.map(BuildingGun::Whole)
+                },
+                &mut pieces,
+            );
+            assert_eq!(asked, Some((16, 0)), "the gun's facing step and frame");
+            pieces
+        };
+        let voxels = emit(None);
+        assert_eq!(voxels.len(), parts.len());
+        let pieces = emit(Some(picture));
+        assert_eq!(pieces.len(), 1);
+        let (drawn, voxel) = (&pieces[0], &voxels[0]);
+        assert_eq!(drawn.target, ObjectTexture::ShpPage(7));
+        assert_eq!((drawn.kind, drawn.policy), (voxel.kind, voxel.policy));
+        let (drawn, voxel) = (drawn.instance, voxel.instance);
+        assert_eq!(drawn.position, [78.0, 150.0]);
+        assert_eq!(drawn.size, picture.pixel_size);
+        assert_eq!(drawn.source_palette, 9);
+        assert_eq!(drawn.zshape_origin, rows);
+        assert_ne!(drawn.z_gradient & Z_GRADIENT_VOXEL_VIEW_CLIP_FLAG, 0);
+        assert_eq!(
+            (drawn.depth, drawn.z_adjust, drawn.tint),
+            (voxel.depth, voxel.z_adjust, voxel.tint)
+        );
+    }
+}
+
+/// A turret's and a barrel's own pictures each stand where their voxel part
+/// does: in the native order, the barrel alone moved by its recoil. The
+/// picture is asked for the running HVA counter, past the VXL's own frames.
+#[test]
+fn a_building_guns_own_part_pictures_keep_the_order_and_the_barrel_recoil() {
+    use super::super::hd_units::BuildingGun;
+    use crate::render::sprite_atlas::ShpSpriteEntry;
+    let picture = |page| ShpSpriteEntry {
+        custom_palette: false,
+        uv_origin: [0.0; 2],
+        uv_size: [1.0; 2],
+        pixel_size: [50.0, 44.0],
+        offset_x: -25.0,
+        offset_y: -30.0,
+        canvas_rect: [0.0; 4],
+        extended: false,
+        page,
+        source_palette: 0,
+    };
+    for facing in (0..32u16).map(|step| step << 11) {
+        let key = |layer| UnitSpriteKey {
+            type_id: "GUN".into(),
+            turret_index: 0,
+            facing: canonical_turret_facing(facing),
+            layer,
+            frame: 0,
+            slope_type: 0,
+            barrel_pitch: 0,
+        };
+        let entry = |page| UnitSpriteEntry {
+            uv_origin: [0.0; 2],
+            uv_size: [1.0; 2],
+            pixel_size: [40.0, 20.0],
+            offset_x: -20.0,
+            offset_y: -16.0,
+            native_draw_bounds: Some([-20, -16, 40, 20]),
+            page,
+        };
+        let mut atlas = UnitAtlas::from_test_entries(HashMap::from([
+            (key(VxlLayer::Turret), entry(0)),
+            (key(VxlLayer::Barrel), entry(1)),
+        ]));
+        atlas.set_test_frame_count("GUN", VxlLayer::Turret, 0, 1);
+        atlas.set_test_frame_count("GUN", VxlLayer::Barrel, 0, 1);
+        let emit = |barrel_recoil: f32, pictures: bool| {
+            let mut asked = 0;
+            let mut pieces = Vec::new();
+            emit_building_turret_vxl(
+                &mut Default::default(),
+                &atlas,
+                &mut VoxelImageCache::default(),
+                None,
+                Default::default(),
+                "GUN",
+                facing,
+                0x4000,
+                5,
+                ([0.0, barrel_recoil], barrel_recoil != 0.0),
+                [0; 3],
+                100.0,
+                200.0,
+                0,
+                0.5,
+                [1.0; 3],
+                crate::render::palette_light::PaletteLight::default(),
+                0,
+                DrawState::default(),
+                3,
+                28,
+                -60,
+                |_, frame| {
+                    asked = frame;
+                    pictures.then(|| BuildingGun::Parts {
+                        turret: picture(7),
+                        barrel: picture(8),
+                    })
+                },
+                &mut pieces,
+            );
+            assert_eq!(asked, 5);
+            assert_eq!(pieces.len(), 2);
+            pieces
+        };
+        let page = |target: &ObjectTexture| match *target {
+            ObjectTexture::UnitAtlasPage(page) => page,
+            ObjectTexture::ShpPage(page) => page - 7,
+            _ => panic!("another texture"),
+        };
+        for recoil in [0.0, 8.0] {
+            let (voxels, drawn) = (emit(recoil, false), emit(recoil, true));
+            for (voxel, drawn) in voxels.iter().zip(&drawn) {
+                assert_eq!(page(&drawn.target), page(&voxel.target), "native order");
+                // Both stand at their part's draw point.
+                for (axis, (picture, image)) in
+                    [(-25.0, -20.0), (-30.0, -16.0)].into_iter().enumerate()
+                {
+                    assert!(
+                        (drawn.instance.position[axis]
+                            - picture
+                            - (voxel.instance.position[axis] - image))
+                            .abs()
+                            < 0.001
+                    );
+                }
+                assert_eq!(drawn.instance.zshape_origin, voxel.instance.zshape_origin);
+                assert_eq!(drawn.instance.z_adjust, voxel.instance.z_adjust);
+            }
+            let barrel = drawn.iter().find(|piece| page(&piece.target) == 1).unwrap();
+            let moved =
+                (barrel.instance.position[0] - 78.0).hypot(barrel.instance.position[1] - 198.0);
+            assert_eq!(moved > 1.0, recoil != 0.0, "facing {facing:#x}: {moved}");
+        }
+    }
 }
