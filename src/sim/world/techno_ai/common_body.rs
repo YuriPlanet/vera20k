@@ -1768,8 +1768,8 @@ pub(in crate::sim::world) fn target_reach_acts(
 /// allied with (`HouseClass::Is_Ally_ByObject @ 0x004F9AF0`). The deciding
 /// house is the controller's when the object rides a mind-controlled
 /// `OpenTopped=` transport (`+0x11C`, `+0x5E4`, `+0x2C0`), else its own; a
-/// human house keeps the target, as does a bot seat while the bot holds
-/// `Forces` (RFC 0001, section 6j). Other houses keep the target when
+/// human house keeps the target. A bot holding `Forces` keeps own and
+/// allied targets (RFC 0001, section 6j). Other houses keep the target when
 /// - it is an infantryman and the target a building that would admit it as an
 ///   occupant (`0x00457CE0`);
 /// - it is an `Engineer=` infantryman (`+0xEC3`);
@@ -1925,10 +1925,11 @@ pub(in crate::sim::world) fn retained_target(
     };
     // Kratos can let a computer keep an allied target. Retain the
     // target slot as well so later checks still see changes to it.
+    // Limit the bot exemption to allies so Ares healers still drop enemies.
     if rules.allows_ai_attack_friendlies()
         || (!rules.ares() && !allied)
         || owner_is_human(session, houses, house)
-        || house_keeps_allied_targets(houses, ext_modules, house)
+        || (allied && house_keeps_allied_targets(houses, ext_modules, house))
     {
         return Some(watch);
     }
