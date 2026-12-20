@@ -1767,8 +1767,7 @@ pub fn commit_map_selection(
         row.unwrap_or(0),
     )?;
     queue(protocol, NetworkSetupRequest::PublishOptions);
-    // A VERA room's spectators may move past the new players.
-    if session.network_several_observers() {
+    if change.publish_roster {
         queue(protocol, NetworkSetupRequest::PublishRoster);
     }
     Ok(true)
