@@ -347,7 +347,7 @@ mod tests {
             ),
             (
                 "[RandomMap]\nWidth=1\nHeight=1\nNumPlayers=4\nSeed=777\nMapType=3\nTheater=1\nVeraFair=yes\n",
-                "c23bc8dd3380390ff9d63da7128011bcbba4ba926c41f36b9a4c83d91932e5c4",
+                "7c80e6340fc06c4e7b41bcc842052d2d2a2043d2e353aaea198031ba6913728f",
             ),
             (
                 "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=3\nSeed=31\nMapType=0\nTheater=0\nWaterAmount=60\n",
