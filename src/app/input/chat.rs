@@ -1182,19 +1182,6 @@ fn apply_input(
     if online && reserve_lobby_command(ctx, strings, key, &mut result) {
         return;
     }
-    // Keep a wrap that reveals a private command on a selected marker
-    // from publishing either part of the line.
-    if online
-        && matches!(result, EditInput::Overflowed(_))
-        && beacons::own_selected(beacons, ctx.sim_runtime)
-        && ctx
-            .messages
-            .list()
-            .edit_typed()
-            .is_some_and(|tail| lobby_command(strings, &String::from_utf16_lossy(tail), true))
-    {
-        return;
-    }
     // Selecting a marker during a visible online edit must never redirect
     // the text or its cancellation to the marker's public label.
     if !draft && !online {
@@ -1555,7 +1542,11 @@ fn send<'a>(
     };
     if refused {
         crate::app::input::messages::post_observer_refusal(ctx, strings, sounds);
-        ctx.messages.chat_mut().target = ChatTarget::None;
+        // Refusing an automatic line must keep the rest of an online
+        // edit subject to the same audience and command checks.
+        if !target.online_chat(session_mode) || !ctx.messages.editing() {
+            ctx.messages.chat_mut().target = ChatTarget::None;
+        }
     }
     // 0x0055F0A8..0x0055F104: the local echo under the node name, sent or not.
     let name = crate::app::match_runtime::network_match::local_source(session)

@@ -7,6 +7,15 @@ fn with_room(
     width: i32,
     run: impl FnOnce(&mut MessageCtx<'_>, &mut MatchSession),
 ) {
+    with_player_state(mode, width, false, run);
+}
+
+fn with_player_state(
+    mode: SessionMode,
+    width: i32,
+    defeated: bool,
+    run: impl FnOnce(&mut MessageCtx<'_>, &mut MatchSession),
+) {
     let mut launch = crate::skirmish_launch::battle_session("CHAT.MAP", &[]);
     for (idx, name) in [(1, "Friend"), (2, "Rival")] {
         let mut guest = launch.local_player().clone();
@@ -39,6 +48,9 @@ fn with_room(
         let mut house =
             crate::sim::house_state::HouseState::new(owner, 0, Some(country), true, 0, 10);
         house.set_ui_name_for_test(crate::sim::house_state::HouseUiName::handle(name));
+        if index == 0 {
+            house.set_is_defeated_for_test(defeated);
+        }
         sim.houses_mut_for_test().register(house);
         if index == 0 {
             sim.session_mut_for_test()
@@ -455,9 +467,10 @@ fn a_selected_marker_keeps_its_label_while_an_online_chat_command_wraps() {
             beacons
                 .set_text(BeaconTarget::Selected, Some(&original))
                 .unwrap();
-            for line in [
-                "/page Friend private".to_owned(),
-                format!("{} /r　private!", "x".repeat(86)),
+            let public = format!("{} ", "x".repeat(86));
+            for (line, expected) in [
+                ("/page Friend private".to_owned(), vec![]),
+                (format!("{public}/r　private!"), vec![(vec![1], public)]),
             ] {
                 assert!(open_edit(
                     ctx,
@@ -482,9 +495,108 @@ fn a_selected_marker_keeps_its_label_while_an_online_chat_command_wraps() {
                         &mut effects,
                     );
                 }
-                assert!(session.take_network_send_requests().is_empty());
+                assert_eq!(queued(session), expected);
                 assert_eq!(beacons.iter().next().unwrap().2.label(), original);
             }
+        });
+    });
+}
+
+#[test]
+fn wrapping_a_message_keeps_the_same_audience_and_pause_behavior_with_a_marker() {
+    crate::test_fixture::on_game_stack(|| {
+        let mode = SessionMode::Wol;
+        let strings = Strings::new(None);
+        with_room(mode, 1200, |ctx, session| {
+            let mut beacons = BeaconManager::default();
+            let slot = beacons.store(0, [256, 256, 0], None).unwrap();
+            let public = format!("{} ", "x".repeat(96));
+            for selected in [false, true] {
+                for tail in ["/pause", " move"] {
+                    let mut effects = ChatEffects::default();
+                    assert!(open_edit(
+                        ctx,
+                        session,
+                        &strings,
+                        ChatTarget::Allies,
+                        &mut effects
+                    ));
+                    keys(
+                        ctx,
+                        session,
+                        &strings,
+                        mode,
+                        public.encode_utf16().map(EditKey::Unit),
+                        &mut effects,
+                    );
+                    if selected {
+                        beacons.set_selected(0, slot);
+                    }
+                    for key in tail
+                        .encode_utf16()
+                        .map(EditKey::Unit)
+                        .chain([EditKey::Enter])
+                    {
+                        apply_input(
+                            ctx,
+                            session,
+                            &mut beacons,
+                            &ImeState::default(),
+                            &strings,
+                            mode,
+                            key,
+                            &mut effects,
+                        );
+                    }
+                    assert_eq!(
+                        queued(session),
+                        [(vec![1], public.clone()), (vec![1], format!("{tail} "))]
+                    );
+                    assert!(effects.pause_commands.is_empty());
+                    assert!(beacons.iter().next().unwrap().2.label().is_empty());
+                    beacons.clear_selection();
+                }
+            }
+        });
+    });
+}
+
+#[test]
+fn a_refused_observer_chunk_keeps_command_checks_on_the_next_line() {
+    crate::test_fixture::on_game_stack(|| {
+        let mode = SessionMode::Wol;
+        let strings = Strings::new(None);
+        with_player_state(mode, 1200, true, |ctx, session| {
+            let mut effects = ChatEffects::default();
+            assert!(open_edit(
+                ctx,
+                session,
+                &strings,
+                ChatTarget::Listeners,
+                &mut effects
+            ));
+            let text = format!("{} /r private", "x".repeat(96));
+            keys(
+                ctx,
+                session,
+                &strings,
+                mode,
+                text.encode_utf16().map(EditKey::Unit),
+                &mut effects,
+            );
+            assert_eq!(ctx.messages.chat().target, ChatTarget::Listeners);
+            keys(ctx, session, &strings, mode, [EditKey::Enter], &mut effects);
+            assert!(queued(session).is_empty());
+            assert!(
+                ctx.messages
+                    .messages()
+                    .iter()
+                    .all(|m| !m.text.contains("private"))
+            );
+            assert_eq!(
+                ctx.messages.messages().last().unwrap().text,
+                crate::i18n::tr("VERA:LobbyCommandOnly")
+            );
         });
     });
 }
