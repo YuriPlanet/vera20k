@@ -1306,6 +1306,7 @@ fn think_with_cache(
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         );
     let situation = production::Situation {
+        land_raid: tuning.raid_land_first && production::land_raid(&view, profiles),
         approach: state.army.strategy.approach,
         enemy: planned.whole,
         enemy_units: planned.units,

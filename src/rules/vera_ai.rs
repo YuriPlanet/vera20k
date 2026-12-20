@@ -225,6 +225,12 @@ pub struct BrainTuning {
     /// stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub save_for_best: i32,
+    /// Where the war factory and the naval yard share one choice: while
+    /// enemy land units that fight stand within 16 cells of its base's
+    /// middle, a land unit goes before a ship, and `save_for_best` does not
+    /// leave the land units out for the ships. Off in the stable profile;
+    /// on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub raid_land_first: bool,
     /// The land units waiting at home that its transports must carry
     /// count only those that cannot cross the water by themselves (not a
     /// Robot Tank or a Navy SEAL), for how many transports it wants and
@@ -559,6 +565,7 @@ impl Default for BrainTuning {
             spy_watch_frames: 5400,
             spy_watch_credits: 1000,
             save_for_best: 0,
+            raid_land_first: false,
             ferry_walkers: false,
             radar_frames: 4500,
             lab_frames: 9000,
@@ -671,6 +678,7 @@ impl BrainTuning {
             spy_watch_frames: int("SpyWatchFrames", default.spy_watch_frames).max(0),
             spy_watch_credits: int("SpyWatchCredits", default.spy_watch_credits).max(0),
             save_for_best: int("SaveForBest", default.save_for_best).clamp(0, 100),
+            raid_land_first: section.read_bool("RaidLandFirst", default.raid_land_first),
             ferry_walkers: section.read_bool("FerryWalkers", default.ferry_walkers),
             radar_frames: int("RadarFrames", default.radar_frames).max(0),
             lab_frames: int("LabFrames", default.lab_frames).max(0),

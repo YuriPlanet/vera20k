@@ -371,8 +371,13 @@ In a LAN game, turns between command frames run at the next one.
   money for the best, and where its war factory and naval yard share one
   choice, the one whose best is worth less than half the other's waits
   (`SaveForBest=50`; not while it defends its base or makes its last
-  stand). Its barracks then do not wait for `InfantryCredits=` while their
-  best is worth as much as the best of those factories. Where its
+  stand). While enemy land units fight within 16 cells of its base's
+  middle, a land unit goes before a ship in that shared choice and the
+  land units are not left out for the ships (`RaidLandFirst=yes`): a ship
+  choice would leave its war factories idle while raiders its ships
+  cannot reach stand in its base. Its barracks then do not wait for
+  `InfantryCredits=` while their best is worth as much as the best of those
+  factories. Where its
   transports carry the land army, it counts only the units at home that
   need them, not Robot Tanks or Navy SEALs that cross by themselves
   (`FerryWalkers=yes`).
