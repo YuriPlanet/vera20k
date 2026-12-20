@@ -934,3 +934,201 @@ fn a_bot_packs_up_its_construction_yard_as_a_player() {
     );
     assert!(!selling(&scene, computer_yard));
 }
+
+/// What became of two Attack orders, one at a tank of the ordering house's
+/// own and one at its ally's, over 150 frames.
+struct FriendlyFire {
+    /// Each order's status.
+    statuses: [Status; 2],
+    /// Frames after which each attacker held its order's target.
+    held: [usize; 2],
+    /// Frames on which each attacker was on or queued for Attack.
+    attacking: [usize; 2],
+    /// Health each target lost.
+    lost: [i32; 2],
+}
+
+/// A tank of `owner` on a free cell near the bot's (Computer1's) MCV, which
+/// the idle bot never deploys, so each run's tanks stand together.
+fn tank_near_the_bots_mcv(scene: &mut HeadlessScenario, owner: &str) -> u64 {
+    let crate::sim::runtime::SimRuntime {
+        simulation: sim,
+        resources,
+    } = &mut scene.runtime;
+    let rules = &resources.rules;
+    let bot = sim.interner().get("Computer1").expect("the bot's house");
+    let (x, y) = sim
+        .entities()
+        .iter_sorted()
+        .find(|(_, entity)| entity.owner() == bot)
+        .map(|(_, entity)| (entity.position.rx(), entity.position.ry()))
+        .expect("the bot's MCV");
+    (-6..=6_i32)
+        .flat_map(|dy| (-6..=6_i32).map(move |dx| (dx, dy)))
+        .filter(|(dx, dy)| dx.abs().max(dy.abs()) >= 3)
+        .find_map(|(dx, dy)| {
+            let at = |c: u16, d: i32| u16::try_from(i32::from(c) + d).ok();
+            sim.spawn_object("HTNK", owner, at(x, dx)?, at(y, dy)?, 0, rules)
+        })
+        .unwrap_or_else(|| panic!("room for {owner}'s tank"))
+}
+
+/// The Battle with a bot on Computer1 and a native computer on Computer2,
+/// the two allied. `orderer` sends one of its tanks to Attack another of its
+/// own and one to Attack a tank of its ally, through `source`'s `order`,
+/// after the map's module claims `orderer`'s `Forces` when `map_forces`;
+/// `None` without the retail files.
+fn friendly_fire_run(
+    orderer: &str,
+    source: ModuleSource,
+    map_forces: bool,
+) -> Option<FriendlyFire> {
+    use super::SimExtModulesExt;
+    use crate::sim::combat::TargetKind;
+    use crate::sim::mission::{MissionId, MissionType};
+    use vera20k_wasm_ext::{Order, SimHost};
+
+    const RUSSIA: [LaunchCountry; 2] = [LaunchCountry::Russia; 2];
+    let bots = [("idle.wasm", idle_bot(), AiDifficulty::Easy)];
+    let mut scene = battle_of_bots_and_computers(&bots, &[AiDifficulty::Easy], &RUSSIA, |l| l)?;
+    for (asker, other) in [("COMPUTER1", "COMPUTER2"), ("COMPUTER2", "COMPUTER1")] {
+        scene
+            .runtime
+            .simulation
+            .house_alliances_mut_for_test()
+            .entry(asker.into())
+            .or_default()
+            .insert(other.into());
+    }
+    let ally = if orderer == "Computer1" {
+        "Computer2"
+    } else {
+        "Computer1"
+    };
+    let pairs = [
+        (
+            tank_near_the_bots_mcv(&mut scene, orderer),
+            tank_near_the_bots_mcv(&mut scene, orderer),
+        ),
+        (
+            tank_near_the_bots_mcv(&mut scene, orderer),
+            tank_near_the_bots_mcv(&mut scene, ally),
+        ),
+    ];
+    if source == ModuleSource::Map {
+        install(&mut scene, ModuleSource::Map, &idle_bot());
+    }
+    let index = house_index(&scene, orderer);
+    if map_forces {
+        let crate::sim::runtime::SimRuntime {
+            simulation: sim,
+            resources,
+        } = &mut scene.runtime;
+        let owner = sim.interner().get(orderer).expect("the orderer's house");
+        let index = u32::try_from(index).expect("a house index");
+        let forces = vera20k_wasm_ext::DOMAIN_FORCES as u8;
+        let status =
+            sim.write_module_claim(owner, index, ModuleSource::Map, forces, &resources.rules);
+        assert_eq!(
+            status,
+            Status::Ok,
+            "the map's module claims {orderer}'s Forces"
+        );
+    }
+    let house = house_ref(index);
+    let health = |scene: &HeadlessScenario, id: u64| {
+        scene
+            .sim()
+            .entities()
+            .health(id)
+            .map_or(0, |health| health.current())
+    };
+    let before = pairs.map(|(_, target)| health(&scene, target));
+    let runtime = &mut scene.runtime;
+    let statuses = pairs.map(|(attacker, target)| {
+        runtime
+            .simulation
+            .with_module_host(&runtime.resources.rules, source, |host| {
+                SimHost::order(
+                    host,
+                    house,
+                    &Order {
+                        kind: 3,
+                        target: target as i64,
+                        value: 0,
+                        units: vec![attacker as i64],
+                    },
+                )
+            })
+            .expect("a valid order")
+    });
+    let attack = MissionId::from_known(MissionType::Attack);
+    let (mut held, mut attacking) = ([0; 2], [0; 2]);
+    for _ in 0..150 {
+        scene.tick();
+        let sim = scene.sim();
+        for (i, &(attacker, target)) in pairs.iter().enumerate() {
+            if sim.entities().attack_target_of(attacker) == Some(TargetKind::Entity(target)) {
+                held[i] += 1;
+            }
+            if sim
+                .entities()
+                .mission(attacker)
+                .is_some_and(|mission| mission.current() == attack || mission.queued() == attack)
+            {
+                attacking[i] += 1;
+            }
+        }
+    }
+    let lost = [0, 1].map(|i| before[i] - health(&scene, pairs[i].1));
+    Some(FriendlyFire {
+        statuses,
+        held,
+        attacking,
+        lost,
+    })
+}
+
+/// A bot plays as a player does (RFC 0001 6j): its tanks keep an Attack
+/// order at a tank of its own house and at its ally's, and fire. The native
+/// computer's tanks, given the same orders, let both targets go on the frame
+/// the order runs, and
+/// so do they once the map's module claims the computer's `Forces`: only a
+/// bot seat plays by the player's rule.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_bot_seat_attacks_its_own_and_its_allys_units() {
+    let Some(bot) = friendly_fire_run("Computer1", ModuleSource::Bot(1), false) else {
+        return;
+    };
+    assert_eq!(bot.statuses, [Status::Ok; 2]);
+    // The order queued before the first frame runs in its module phase and
+    // the tanks hold their targets from the next frame on.
+    assert_eq!(bot.held, [149; 2], "the bot's tanks keep their targets");
+    assert!(
+        bot.lost.iter().all(|&lost| lost > 0),
+        "the bot's tanks fire: {:?}",
+        bot.lost
+    );
+
+    for map_forces in [false, true] {
+        let native =
+            friendly_fire_run("Computer2", ModuleSource::Map, map_forces).expect("retail data");
+        assert_eq!(native.statuses, [Status::Ok; 2]);
+        assert!(
+            native.attacking.iter().all(|&frames| frames > 0),
+            "the orders reach the computer's tanks (Forces claimed: {map_forces}): {:?}",
+            native.attacking
+        );
+        // The target is visible for one frame before the computer drops it.
+        assert!(
+            native.held.iter().all(|&frames| frames <= 1),
+            "the computer drops both targets (Forces claimed: {map_forces}): {:?}",
+            native.held
+        );
+        assert_eq!(
+            native.lost, [0; 2],
+            "and never fires (Forces claimed: {map_forces})"
+        );
+    }
+}

@@ -26,7 +26,9 @@
 //! house. [`seat_bot_houses`] gives each bot its house's four bits once the
 //! launch houses exist. A bot that stops releases them as any module does
 //! (`disable_ext_module`), and the native AI plays on for the house; the house
-//! keeps its `bot_seat`, so no other module claims there.
+//! keeps its `bot_seat`, so no other module claims there. While the bot holds
+//! `Forces`, its units keep own and allied targets as a player's units do.
+//! A mod or map module holding the same domain keeps the computer rules.
 //!
 //! "Mod AI" seats: the launch session marks computer seats
 //! (`SkirmishLaunchSession::mod_ai_slots`). Once the launch houses exist
@@ -149,6 +151,8 @@
 //!   discovered.
 //! - A frozen team of a house that claimed `Forces` is not dissolved while
 //!   the claim lasts, even when emptied.
+//! - A claim still leaves the computer's restriction on firing at targets
+//!   protected by the Iron Curtain in place.
 
 use std::collections::BTreeMap;
 

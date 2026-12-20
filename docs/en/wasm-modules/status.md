@@ -495,7 +495,8 @@ seat budgets are separate work).
   house-level entry (house AI ability orders mostly come through team scripts);
   ungarrisoning and other computer Hunt arms (paradrop and unit-delivery riders,
   Psychic Dominator minions, EMP recovery) are not gated; a claimed house's
-  emptied team is not dissolved until the claim goes.
+  emptied team stays together until the claim ends. Computer-controlled units
+  still cannot fire at targets protected by the Iron Curtain.
   The lobby does not offer "mod AI" yet (it must send `mod_ai_slots`; an older
   game refuses such a launch, `deny_unknown_fields`).
 - Demo mod `wasm-sdk/examples/rust/ai-takeover` (`rulesmd.ini` with `Controller=yes`, Chinese
@@ -931,6 +932,11 @@ each other while people watch.
   `Prop::Money` (`available_money()` including stored ore) with player rules.
   Earlier saves and replays keep the flag off and the computer's economy; a match without
   bots plays and hashes as before, and a bot's house adds `house-bot-player-economy-v1`.
+- A bot holding `Forces` retains own and allied targets (RFC 0.6.9).
+  This applies to both active and resting units.
+  Releasing `Forces` restores the usual computer rules. Map and mod claims
+  keep their existing behavior. The scenario
+  `a_bot_seat_attacks_its_own_and_its_allys_units` covers both kinds of target.
 - The state hash covers each bot's code digest (`Slot::code_digest`, derived from the
   module bytes, not saved); a match without bots hashes as before. Saves carry
   `SavedSlot::name` and the claims (layout `0xDFF2CD6E`, migrations and the frozen
