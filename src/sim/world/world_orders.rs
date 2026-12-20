@@ -849,15 +849,14 @@ fn vanilla_unit_heal_arm(
             }
         },
     );
-    // Even a sinking vehicle remains selectable. Repair requires its height
-    // above the local ground or bridge deck to be strictly greater than -20.
+    // A sinking vehicle can remain selectable after the repair cutoff.
     if !vehicle
         || target_id == actor_id
-        || crate::sim::movement::air_movement::queried_flight_height(
+        || !crate::sim::movement::air_movement::above_manual_target_cutoff(
             target,
             target_status.on_bridge(),
             cells,
-        ) <= -20
+        )
     {
         //73FE2F..73FE43 preserves the base action for a Building.
         return (target.category() != EntityCategory::Structure)

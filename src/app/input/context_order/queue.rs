@@ -993,10 +993,31 @@ fn queue_context_order(
         {
             // Foot's shroud wrapper takes a Foot's forced shot at a shrouded
             // Cell back.
+            // At depth a transport can still answer Enter or NoEnter. Let
+            // the same passenger rules as hover handle those receivers below
+            // before a rejected Ctrl attack can turn into click-selection.
+            let submerged = hover.as_ref().filter(|target| {
+                force_fire && super::action::below_attack_depth(sim, target.stable_id)
+            });
             let receivers: Vec<u64> = selected_ids
                 .iter()
                 .copied()
                 .filter(|&id| !(cell_shot && foot_shrouded(id)))
+                .filter(|&id| {
+                    !submerged.is_some_and(|target| {
+                        super::hovered_entry_action(
+                            sim,
+                            &control,
+                            &resources.rules,
+                            id,
+                            target,
+                            key_modifier,
+                            force_move_key,
+                            Some(overlay_registry),
+                        )
+                        .is_some()
+                    })
+                })
                 .collect();
             attack_branch_orders(
                 sim,
