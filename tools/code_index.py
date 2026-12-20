@@ -198,15 +198,96 @@ class WorkspaceGraph:
 
 
 def _strip_comments_and_strings(text: str) -> str:
-    def _repl(match: re.Match[str]) -> str:
-        tok = match.group(0)
-        if tok.startswith("//") or tok.startswith("/*"):
-            return "\n" * tok.count("\n")
-        if "\n" not in tok:
-            return '""'
-        return "\n".join('""' if ln.strip() else "" for ln in tok.split("\n"))
+    """Mask Rust strings, char literals, line comments, and nested block comments.
 
-    return _STRIP_COMMENT_STR_RE.sub(_repl, text)
+    Preserves line count so downstream line-number lookups stay exact.
+    """
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        # Line comment: // ... \n
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            if nl == -1:
+                break
+            out.append("\n")
+            i = nl + 1
+            continue
+        # Nested block comment: /* /* ... */ */
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                c = text[i]
+                if c == "/" and i + 1 < n and text[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif c == "*" and i + 1 < n and text[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    if c == "\n":
+                        out.append("\n")
+                    i += 1
+            continue
+        # Raw string: r#"..."# or br#"..."#
+        if ch == "r" or (ch == "b" and i + 1 < n and text[i + 1] == "r"):
+            prev_ok = i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
+            if prev_ok:
+                j = i + (2 if ch == "b" else 1)
+                hashes = 0
+                while j < n and text[j] == "#":
+                    hashes += 1
+                    j += 1
+                if j < n and text[j] == '"':
+                    end_delim = '"' + ("#" * hashes)
+                    end = text.find(end_delim, j + 1)
+                    if end == -1:
+                        newlines = text.count("\n", j + 1)
+                        out.append('""' + ("\n" * newlines))
+                        break
+                    newlines = text.count("\n", j + 1, end)
+                    out.append('""' + ("\n" * newlines))
+                    i = end + len(end_delim)
+                    continue
+        # Normal / byte string: "..." or b"..."
+        if ch == '"' or (ch == "b" and i + 1 < n and text[i + 1] == '"'):
+            j = i + (2 if ch == "b" else 1)
+            newlines = 0
+            while j < n:
+                c = text[j]
+                if c == "\\" and j + 1 < n:
+                    if text[j + 1] == "\n":
+                        newlines += 1
+                    j += 2
+                    continue
+                if c == '"':
+                    j += 1
+                    break
+                if c == "\n":
+                    newlines += 1
+                j += 1
+            out.append('""' + ("\n" * newlines))
+            i = j
+            continue
+        # Char / byte literal (avoid confusing Rust lifetimes like &'a T)
+        if ch == "'" or (ch == "b" and i + 1 < n and text[i + 1] == "'"):
+            j = i + (2 if ch == "b" else 1)
+            if j < n and text[j] == "\\":
+                k = text.find("'", j + 2)
+                if k != -1 and k - j <= 12:
+                    out.append('""')
+                    i = k + 1
+                    continue
+            elif j + 1 < n and text[j + 1] == "'" and text[j] != "\n":
+                out.append('""')
+                i = j + 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _split_ident_tokens(text: str) -> str:
@@ -721,6 +802,37 @@ def open_and_sync_index(
     return con, updated
 
 
+GENERIC_LEAF_STEMS = frozenset({
+    "common",
+    "config",
+    "constants",
+    "consts",
+    "context",
+    "data",
+    "error",
+    "errors",
+    "event",
+    "events",
+    "helpers",
+    "index",
+    "info",
+    "item",
+    "items",
+    "model",
+    "models",
+    "options",
+    "params",
+    "prelude",
+    "result",
+    "state",
+    "test",
+    "tests",
+    "types",
+    "util",
+    "utils",
+})
+
+
 def _file_stem_tokens(rel_path: str) -> tuple[str, ...]:
     norm = rel_path.replace("\\", "/")
     no_ext = norm.removesuffix(".rs")
@@ -734,7 +846,8 @@ def _file_stem_tokens(rel_path: str) -> tuple[str, ...]:
     stems = ["::".join(parts)]
     if len(parts) >= 2:
         stems.append("::".join(parts[-2:]))
-    stems.append(parts[-1])
+    if parts[-1] not in GENERIC_LEAF_STEMS:
+        stems.append(parts[-1])
     return tuple(dict.fromkeys(stems))
 
 

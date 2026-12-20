@@ -144,11 +144,18 @@ If later justified, Tier 2 plugs into the exact same CLI and `pr-assess` report 
 
 ---
 
-## 5. Phased Rollout & Verification
+## 5. Phased Rollout, Measured Performance & Known v1 Limits
 
-| Phase | Deliverables | Verification |
+| Phase | Status | Deliverables & Notes |
 | --- | --- | --- |
-| **P1: Core Indexer & Local Agent CLI** | `tools/code_index.py` with workspace crate DAG, `tools.group_tests` + `tools.code_stats` integration, SQLite FTS5 cache (`.git/vera-index.sqlite`), and `map` / `search` / `symbol` / `va` / `slice` / `impact` commands. | Unit tests in `tools/tests/test_code_index.py` (run via `python -m tools.run_tests`); cold build <3s and incremental refresh <250ms verified on live 2.53M LoC tree. |
-| **P2: PR Blast-Radius & Canon-Drift Engine** | `pr-assess` and `pr-packet` subcommands (base vs. head structural diff, `pub` API churn, transitive crate fan-out, `LAYER_RULES`, `sim-scale deviation`, competing VA owners, hygiene deltas, ranked top-5 review targets). | Synthetic git-diff fixture tests + benchmark replay against 5–10 real merged PRs from recent `main` history to calibrate tier thresholds and verify low noise. |
-| **P3: CI Integration (`pr-fast.yml`) & Docs** | Add one advisory step (~1.5s, read-only permissions, fork-safe) to the existing `plan` job of `.github/workflows/pr-fast.yml` writing to `$GITHUB_STEP_SUMMARY`; update `tools/README.md` and promote this plan to `tools/code_index.md`. | Dry-run `pr-assess --pr-merge-head`; verify `tools/pr_fast_plan.py` and `python -m tools.run_tests` stay green with zero Rust build overhead. |
-| **P4: Optional Tier 2 (ColGREP Offload)** | Only if P1–P3 leaves measurable blind spots in duplicate-port detection: `.colgrepignore`, rolling-release `colgrep-index.yml`, `fetch-semantic-index` helper, and `--semantic-index` flag in `pr-assess`. | Measure false-positive rate and CPU runtime on real PRs before enabling broadly. |
+| **P1: Core Indexer & Local Agent CLI** | **Done** | `tools/code_index.py` with workspace crate DAG, `tools.code_stats` integration, incremental SQLite + FTS5 cache (`<git-dir>/vera-index.sqlite`), and `map` / `search` / `symbol` / `va` / `slice` / `impact` commands. Cold single-threaded full scan measures **~9.2s** on the live 2.53M LoC tree (after single-pass stripping; nested block comments and raw strings supported). |
+| **P2: PR Blast-Radius & Canon-Drift Engine** | **Done** | `pr-assess` and `pr-packet` subcommands (base vs. head structural diff, `pub` API churn, transitive crate fan-out, live `LAYER_RULES`, `sim-scale deviation`, competing VA owners, protected/ABI/save-fixture paths, hygiene deltas, ranked Top-5 review targets). Verified on real PR `#6662` (`3e42e10ae1`) and synthetic git-diff fixtures in `tools/tests/test_code_index.py`. |
+| **P3: CI Integration & Sticky PR Comment** | **Done** | Advisory step in the existing `plan` job of `.github/workflows/pr-fast.yml` (`fetch-depth: 2`, `permissions: contents: read`, writes `$GITHUB_STEP_SUMMARY`, uploads `blast-radius-report` artifact) paired with fork-safe `.github/workflows/pr-blast-radius-comment.yml` (`workflow_run`, no PR code checkout, validates positive integer PR number + `state == "open"` + `pr.head.sha == head_sha`, updates one sticky comment). |
+| **P4: Optional Tier 2 (ColGREP Offload)** | Deferred | Only if P1–P3 leaves measurable blind spots in renamed/copy-pasted duplicate detection: `.colgrepignore`, rolling-release `colgrep-index.yml`, `fetch-semantic-index` helper, and `--semantic-index` flag in `pr-assess`. |
+
+### Trust Boundary & Known v1 Limitations
+
+- **Advisory trust boundary (fork PRs):** `pr-blast-radius-comment.yml` never checks out or executes PR code inside `workflow_run`, so privileged `pull-requests: write` tokens stay isolated. However, `blast-radius.md` is produced by `pr-fast.yml` running on the PR branch, so a PR that edits `tools/code_index.py` can emit a misleading advisory score or Markdown. Treat the sticky comment strictly as a triage aid, never as a security clearance or merge gate.
+- **Move/refactor noise:** Adding a `gamemd.exe` VA or `LAYER_RULES` edge in file B while removing it from file A during a refactor is not yet cross-checked across the diff.
+- **Non-Rust blind spots:** `pr-assess` flags protected non-Rust paths (e.g. `.github/workflows/*.yml`, `AGENTS.md`, `Cargo.toml`) but does not compute SLOC or fan-out deltas for Python, YAML, docs, or configs.
+- **Follow-ups:** Reuse `tools.group_tests.file_owner` in `crate_of()` for exact `#[path = "..."]` split-crate attribution, and optionally add queue-level PR labels (`blast:<tier>`, `canon-drift`) in `pr-blast-radius-comment.yml`.

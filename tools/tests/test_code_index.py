@@ -249,6 +249,32 @@ pub fn resolve_shot(weapon_id: u32, bonus: i32) -> i32 {
         self.assertIn("protected-path", {x["kind"] for x in a.alerts})
         self.assertEqual(a.protected_paths, ["AGENTS.md"])
 
+    def test_scanner_handles_nested_block_comments_and_raw_strings(self) -> None:
+        graph = code_index.load_workspace_graph(self.root)
+        src = '''/* outer comment
+/* nested comment */
+use crate::render::fake_import;
+pub fn fake_commented_fn() {}
+*/
+pub fn real_fn() -> &'static str {
+    r#"
+    use crate::audio::not_an_import;
+    pub fn fake_raw_fn() {}
+    /* not a comment
+    "#
+}
+'''
+        pf = code_index.parse_rust_bytes("src/sim/combat/fire.rs", src.encode("utf-8"), graph)
+        self.assertEqual([s.name for s in pf.symbols], ["real_fn"])
+        self.assertEqual(pf.uses, ())
+        self.assertEqual(pf.layer_violations, ())
+
+    def test_generic_leaf_stems_are_excluded(self) -> None:
+        stems = code_index._file_stem_tokens("src/sim/combat/state.rs")
+        self.assertIn("sim::combat::state", stems)
+        self.assertIn("combat::state", stems)
+        self.assertNotIn("state", stems)
+
 
 if __name__ == "__main__":
     unittest.main()

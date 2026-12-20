@@ -99,6 +99,10 @@ jobs:
               print(f"Could not fetch PR #{pr_number}: HTTP {err.code}")
               sys.exit(0)
 
+          if pr.get("state") != "open":
+              print(f"PR #{pr_number} is {pr.get('state')!r}; skipping comment.")
+              sys.exit(0)
+
           pr_head_sha = (pr.get("head") or {}).get("sha")
           if pr_head_sha != head_sha:
               print(
@@ -117,7 +121,7 @@ jobs:
           body = (
               f"{MARKER}\n"
               f"{md_text}\n\n"
-              f"<sub>Updated automatically for `{head_sha[:10]}` · [Workflow run]({run_url})</sub>\n"
+              f"<sub>Advisory only; generated on the PR branch for `{head_sha[:10]}` · [Workflow run]({run_url})</sub>\n"
           )
 
           existing_id = None
