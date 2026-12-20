@@ -81,96 +81,99 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
     if flashes.is_empty() {
         return Vec::new();
     }
-    let mut groups = Vec::new();
-    for &owner in sim.houses().order().iter().filter(|&&o| eligible(o)) {
-        let mut group = Vec::new();
-        for slot in entities.live_slots() {
-            if slot.owner() != owner
-                || !matches!(
-                    slot.category(),
-                    EntityCategory::Unit | EntityCategory::Infantry
-                )
-                || !slot.hot().is_alive()
-                || slot.status().in_limbo()
-                || slot.status().is_dying()
-                || !matches!(
-                    slot.hot().mission().effective().known(),
-                    Some(MissionType::Guard | MissionType::AreaGuard)
-                )
-                || entities.attack_target_of(slot.id()).is_some()
-                || crate::sim::commander_bridge::in_team(sim, slot.id())
+    // Walk the entity slots once, even if many commanders see the same blink.
+    // Dispatch in house order and keep the stable slot order within each house.
+    let houses = sim.houses().order();
+    let mut groups: BTreeMap<_, Vec<_>> = houses
+        .iter()
+        .copied()
+        .filter(|&owner| eligible(owner))
+        .map(|owner| (owner, Vec::new()))
+        .collect();
+    for slot in entities.live_slots() {
+        let owner = slot.owner();
+        let Some(group) = groups.get_mut(&owner) else {
+            continue;
+        };
+        if !matches!(
+            slot.category(),
+            EntityCategory::Unit | EntityCategory::Infantry
+        ) || !slot.hot().is_alive()
+            || slot.status().in_limbo()
+            || slot.status().is_dying()
+            || !matches!(
+                slot.hot().mission().effective().known(),
+                Some(MissionType::Guard | MissionType::AreaGuard)
+            )
+            || entities.attack_target_of(slot.id()).is_some()
+            || crate::sim::commander_bridge::in_team(sim, slot.id())
+        {
+            continue;
+        }
+        let Some(actor) = slot.entity() else { continue };
+        let mut best = None;
+        for &(target, ty) in &flashes {
+            let id = target.stable_id();
+            let dx = i32::from(actor.position.rx()) - i32::from(target.position.rx());
+            let dy = i32::from(actor.position.ry()) - i32::from(target.position.ry());
+            if dx.abs() > LOCAL_CELLS
+                || dy.abs() > LOCAL_CELLS
+                || dx * dx + dy * dy > LOCAL_CELLS * LOCAL_CELLS
+                || target.owner() == owner
+                || sim
+                    .house_alliances()
+                    .is_allied(sim.interner(), owner, target.owner())
             {
                 continue;
             }
-            let Some(actor) = slot.entity() else { continue };
-            let mut best = None;
-            for &(target, ty) in &flashes {
-                let id = target.stable_id();
-                let dx = i32::from(actor.position.rx()) - i32::from(target.position.rx());
-                let dy = i32::from(actor.position.ry()) - i32::from(target.position.ry());
-                if dx.abs() > LOCAL_CELLS
-                    || dy.abs() > LOCAL_CELLS
-                    || dx * dx + dy * dy > LOCAL_CELLS * LOCAL_CELLS
-                    || target.owner() == owner
-                    || sim
-                        .house_alliances()
-                        .is_allied(sim.interner(), owner, target.owner())
-                {
-                    continue;
-                }
-                // Keep the screen's Hidden veto even though the blink admits
-                // the disguise at the manual attack cursor.
-                if target.visual_character(
-                    ty.cloaking_stages(rules.general.cloaking_stages),
+            // Keep the screen's Hidden veto even though the blink admits
+            // the disguise at the manual attack cursor.
+            if target.visual_character(
+                ty.cloaking_stages(rules.general.cloaking_stages),
+                false,
+                false,
+                VisualCharacterQuery::screen(
+                    true,
+                    true,
+                    sim.fog().senses_object_for_house(owner, target),
                     false,
+                    sim.session().rule_policy().uses_campaign_discovery(),
                     false,
-                    VisualCharacterQuery::screen(
-                        true,
-                        true,
-                        sim.fog().senses_object_for_house(owner, target),
-                        false,
-                        sim.session().rule_policy().uses_campaign_discovery(),
-                        false,
-                    ),
-                ) == 5
-                {
-                    continue;
-                }
-                let victim = entities.attack_target_of(id) == Some(TargetKind::Entity(slot.id()));
-                // Only the unit under fire may close a short range gap.
-                // A transient rearm can mask other weapon restrictions.
-                if !matches!(
-                    sim.selected_weapon_fire_error(
-                        rules,
-                        slot.id(),
-                        TargetKind::Entity(id),
-                        !victim
-                    ),
-                    FireError::Ok | FireError::Facing | FireError::Rotating
-                ) {
-                    continue;
-                }
-                let key = (!victim, dx * dx + dy * dy, id);
-                if best.is_none_or(|old| key < old) {
-                    best = Some(key);
-                }
+                ),
+            ) == 5
+            {
+                continue;
             }
-            if let Some((_, _, target_id)) = best {
-                group.push(CommandEnvelope::new(
-                    owner,
-                    sim.session().tick(),
-                    Command::Attack {
-                        attacker_id: slot.id(),
-                        target_id,
-                    },
-                ));
+            let victim = entities.attack_target_of(id) == Some(TargetKind::Entity(slot.id()));
+            // Only the unit under fire may close a short range gap.
+            // A transient rearm can mask other weapon restrictions.
+            if !matches!(
+                sim.selected_weapon_fire_error(rules, slot.id(), TargetKind::Entity(id), !victim),
+                FireError::Ok | FireError::Facing | FireError::Rotating
+            ) {
+                continue;
+            }
+            let key = (!victim, dx * dx + dy * dy, id);
+            if best.is_none_or(|old| key < old) {
+                best = Some(key);
             }
         }
-        if !group.is_empty() {
-            groups.push(group);
+        if let Some((_, _, target_id)) = best {
+            group.push(CommandEnvelope::new(
+                owner,
+                sim.session().tick(),
+                Command::Attack {
+                    attacker_id: slot.id(),
+                    target_id,
+                },
+            ));
         }
     }
-    groups
+    houses
+        .iter()
+        .filter_map(|owner| groups.remove(owner))
+        .filter(|group| !group.is_empty())
+        .collect()
 }
 
 #[cfg(all(test, tests_sim_commander))]
