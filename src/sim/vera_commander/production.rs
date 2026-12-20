@@ -123,6 +123,10 @@ pub(crate) struct Situation {
     pub ferry: bool,
     /// How many more transports it wants.
     pub transports_wanted: i32,
+    /// `RaidLandFirst=`: enemy land units fight in its base
+    /// ([`land_raid`]), so where war factory and naval yard share one choice
+    /// (no NPatch) the land units come first.
+    pub land_raid: bool,
     /// More land units wait at home than its transports carry in two trips.
     pub ferry_full: bool,
     /// It has neither a construction yard nor a vehicle that deploys into one.
@@ -168,10 +172,6 @@ pub(crate) struct Situation {
     /// credit drain that `SaveForBest=` should relax when no retained choice
     /// is affordable.
     pub save_relaxed: bool,
-    /// `RaidLandFirst=`: enemy land units fight in its base
-    /// ([`land_raid`]), so where war factory and naval yard share one choice
-    /// (no NPatch) the land units come first.
-    pub land_raid: bool,
 }
 
 /// How near its base's middle, in cells, enemy land units raid it
