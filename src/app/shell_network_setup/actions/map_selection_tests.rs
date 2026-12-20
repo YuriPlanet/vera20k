@@ -317,6 +317,61 @@ fn warn_on_losing_a_playing_seat_but_respect_existing_spectators_and_shared_star
 }
 
 #[test]
+fn leaving_a_campaign_asks_before_moving_the_third_player_to_spectators() {
+    use crate::app::match_protocol::campaign_room::{CampaignRoom, stage_player_limit};
+    use crate::map::campaign_manifest::CampaignManifest;
+
+    let mut room = Room::open(true, 3, None);
+    room.session.set_network_spectators(true).unwrap();
+    let manifest =
+        CampaignManifest::read("campaign.ini", b"[Stage First]\nMap=first.map\n".as_slice())
+            .unwrap();
+    let stage = &manifest.stages[0];
+    let mission = CampaignRoom::new(
+        "match".into(),
+        stage.id.clone(),
+        manifest.digest.clone(),
+        "a".repeat(64),
+        "b".repeat(64),
+        1,
+        stage_player_limit(stage),
+        1,
+        Vec::new(),
+        Default::default(),
+    )
+    .with_roster(room.session.campaign_launch_humans(), stage);
+    room.session.accept_campaign_room(Some(mission), 3).unwrap();
+
+    let small = choice(1, 2);
+    let original = room.session.clone();
+    assert!(room.asks(small));
+    assert!(
+        room.modal()
+            .seat_change_notice()
+            .unwrap()
+            .contains("Guest2")
+    );
+    assert!(room.modal().close_prompt());
+    assert_eq!(room.session, original);
+    assert!(room.requests().is_empty());
+
+    assert!(room.asks(small));
+    room.modal().accept_map_prompt();
+    assert!(room.commit(small));
+    assert!(room.session.campaign_room().is_none());
+    assert_eq!(room.session.network_player_row_limit(), 2);
+    assert!(room.session.network_setup().unwrap().humans[2].is_observer());
+    assert!(!room.session.network_over_capacity());
+    assert_eq!(room.session.network_free_row(true), Some(3));
+    assert!(
+        !room
+            .requests()
+            .iter()
+            .any(|r| matches!(r, NetworkSetupRequest::Kick { .. }))
+    );
+}
+
+#[test]
 fn a_computer_alone_keeps_the_computer_question() {
     let small = choice(1, 2);
     let mut room = Room::open(false, 2, None);
@@ -528,12 +583,19 @@ fn retrying_coop_counts_and_saves_only_the_room_seats() {
     use crate::app::input::multiplayer_setup::{StartPress, start_press};
     use crate::app::shell_network_setup::{remember_setup, teams::starts_needed};
     let mut room = Room::open(true, 2, None);
+    room.session.set_network_people_limit(4).unwrap();
     assert!(room.commit(choice(3, 1)));
     room.requests();
     room.session
         .apply_network_ai_preparation(Some(2), Some(mission_opponents()))
         .unwrap();
     let before = room.session.clone();
+    // The mission's two enemies cannot be replaced by a third guest.
+    assert_eq!(room.session.network_people_capacity(), Some(2));
+    assert_eq!(room.session.network_newcomer_ai_seat(), None);
+    assert_eq!(room.session.free_network_seat_for_newcomer().unwrap(), None);
+    assert_eq!(room.session.network_join_row(false), None);
+    assert_eq!(room.session, before);
     let lobby = room.session.network_lobby_setup().unwrap();
     for flavor in [SetupFlavor::Wol, SetupFlavor::Lan] {
         assert_eq!(starts_needed(&lobby, false, flavor), 2);
@@ -578,6 +640,13 @@ fn retrying_coop_counts_and_saves_only_the_room_seats() {
 
     // A mission opponent cannot stand in for a partner who left.
     room.session.remove_network_participant(1).unwrap();
+    assert_eq!(room.session.network_people_capacity(), Some(2));
+    assert_eq!(room.session.network_newcomer_ai_seat(), None);
+    assert_eq!(room.session.network_join_row(false), Some((1, false)));
+    assert_eq!(
+        room.session.network_setup().unwrap().opponents,
+        mission_opponents()
+    );
     let mut ui = MultiplayerSetupOwner::default();
     ui.set(Some(MultiplayerSetupState::default()));
     assert!(matches!(

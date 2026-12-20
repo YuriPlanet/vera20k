@@ -116,6 +116,11 @@ impl PickSource for &EntityStore {
 /// as the player's `[graphics] high_terrain_building_lift` draws them; the
 /// bare stores of the tests place them as gamemd does.
 pub trait ScreenPickSource: PickSource {
+    /// A tag can still alter the selection before this input commits.
+    fn selection_may_change(&self) -> bool {
+        false
+    }
+
     /// Where `entity` is drawn, in projected world pixels.
     fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32);
 }
@@ -191,6 +196,10 @@ impl PickSource for &crate::sim::world::Simulation {
 }
 #[cfg(any(test, feature = "test-support"))]
 impl ScreenPickSource for &crate::sim::world::Simulation {
+    fn selection_may_change(&self) -> bool {
+        self.has_pending_selection_gesture()
+    }
+
     fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
         crate::render::locomotor_visual::screen_position(entity, HighTerrainLift::Native)
     }
@@ -260,6 +269,10 @@ impl PickSource for PresentedWorld<'_> {
     }
 }
 impl ScreenPickSource for PresentedWorld<'_> {
+    fn selection_may_change(&self) -> bool {
+        self.sim.has_pending_selection_gesture()
+    }
+
     fn screen_position(&self, entity: &crate::sim::game_entity::GameEntity) -> (f32, f32) {
         if let Some(&[x, y]) = self
             .painted_anchors
@@ -315,16 +328,8 @@ const PICK_DISTANCE_THRESHOLD: f32 = 200.0;
 /// The simulation's house table, as the picker needs it: owner → player state.
 type HouseStates = crate::sim::houses::Houses;
 
-/// Ordered calls into the native selection vector. `clear` runs first,
-/// `deselect` removes exact members without disturbing survivors, and `select`
-/// is consumed in source encounter order (the insertion policy is owned by the
-/// app selection ledger).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SelectionMutation {
-    pub clear: bool,
-    pub deselect: Vec<u64>,
-    pub select: Vec<u64>,
-}
+use crate::sim::command::SelectionKind;
+pub use crate::sim::command::SelectionMutation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeSelectTapResult {
@@ -650,9 +655,15 @@ pub fn compute_click_selection_snapshot_for_source(
     // both production call sites always pass a resolved owner and interner.
     let selection_is_local =
         first_selected_is_players(source, current_selection, local_owner, interner);
+    let kind = if additive && admitted && source.selection_may_change() {
+        SelectionKind::Toggle
+    } else {
+        SelectionKind::Direct
+    };
 
     if !additive || current_selection.is_empty() || !selection_is_local {
         return admitted.then(|| SelectionMutation {
+            kind,
             clear: true,
             select: vec![picked_sid],
             ..Default::default()
@@ -660,11 +671,13 @@ pub fn compute_click_selection_snapshot_for_source(
     }
     if current_selection.contains(&picked_sid) {
         Some(SelectionMutation {
+            kind,
             deselect: vec![picked_sid],
             ..Default::default()
         })
     } else {
         admitted.then(|| SelectionMutation {
+            kind,
             select: vec![picked_sid],
             ..Default::default()
         })
@@ -882,7 +895,7 @@ pub fn compute_box_selection_snapshot_for_source(
     if !band_rect_contains_drawn_object(source, preflight_order, min_x, min_y, max_x, max_y) {
         return None;
     }
-    let candidates = entities_in_rect(
+    let mut candidates = entities_in_rect(
         source,
         encounter_order,
         fog.map(|(fog, _)| fog),
@@ -895,25 +908,18 @@ pub fn compute_box_selection_snapshot_for_source(
         houses,
         interner,
     );
-    if additive {
-        // The native band callback only ever calls Select — there is no Deselect
-        // anywhere on this path, and the shift branch merely skips the clear. So
-        // a shift drag across units already in the group keeps them.
-        let candidates: Vec<u64> = candidates
-            .into_iter()
-            .filter(|sid| !current_selection.contains(sid))
-            .collect();
-        if candidates.is_empty() {
-            return None;
-        }
-        return Some(SelectionMutation {
-            select: candidates,
-            ..Default::default()
-        });
+    // A shift band only adds. With pending callbacks, a predicted member
+    // may still need its own attempt after those callbacks finish.
+    if additive && !source.selection_may_change() {
+        candidates.retain(|id| !current_selection.contains(id));
+    }
+    if additive && candidates.is_empty() {
+        return None;
     }
     Some(SelectionMutation {
-        clear: true,
+        clear: !additive,
         select: candidates,
+        kind: SelectionKind::Band,
         ..Default::default()
     })
 }
@@ -1479,8 +1485,10 @@ pub fn compute_type_select_box_mutation(
 
     let control = source.selection_control();
     let mut select = Vec::new();
+    let mut starts = Vec::new();
+    let skip_selected = additive && !source.selection_may_change();
     for type_ref in represented_types {
-        select.extend(matching_type_group(
+        let mut group = matching_type_group(
             source,
             control.as_ref(),
             scope_order,
@@ -1490,12 +1498,19 @@ pub fn compute_type_select_box_mutation(
             interner,
             ifv_type_select,
             true,
-        ));
+        );
+        if skip_selected {
+            group.retain(|id| !current_selection.contains(id));
+        }
+        if !group.is_empty() && !select.is_empty() {
+            starts.push(select.len() as u32);
+        }
+        select.extend(group);
     }
-    select.retain(|id| !additive || !current_selection.contains(id));
     SelectionMutation {
         clear: !additive,
         select,
+        kind: SelectionKind::TypeBand { starts },
         ..Default::default()
     }
 }

@@ -95,6 +95,11 @@ pub struct PlanningState {
     /// Selects partners, so their Selects (and any Select their tag events
     /// start) do not expand. Clear between calls; neither saved nor hashed.
     select_expanding: bool,
+    // A group sends a connect per actor. Only the first local close and
+    // the first local join in each planning update change selection.
+    // These two flags are local feedback, excluded from saves and hashes.
+    closed_locally: bool,
+    joined_locally: bool,
     // Only present while expanding a single planning record. A Connect
     // can add members inside that record, so key by node and member count.
     pub(super) unarmed_in_batch: Option<BTreeSet<(u64, usize)>>,
@@ -185,6 +190,8 @@ impl<'de> Deserialize<'de> for PlanningState {
             house_charges: stored.house_charges,
             extra_house_charges: stored.extra_house_charges,
             select_expanding: false,
+            closed_locally: false,
+            joined_locally: false,
             unarmed_in_batch: None,
             formation_batch: false,
             pending_publication: stored.pending_publication,
@@ -2649,11 +2656,8 @@ impl Simulation {
     /// (`0x00AC4CF4`): the members of `actor`'s tail node (token `+0x514` via
     /// `0x00705D20`, node vector `+0x8` at count-1 `+0x14`) in encounter
     /// order (node `+0x4`, `+0x10`), whatever their owner, `actor` included.
-    /// Native skips a member whose IsSelected `+0x83` is already set. The
-    /// input selection owner expands its own Selects and applies that skip,
-    /// TechnoClass::Select's gate, Unselect_All and the `0x00AC4CF6` guard
-    /// to that expansion only; a Select one of their tag events starts is
-    /// the game's own (see the residual at `apply_selection_snapshot`).
+    /// Input predicts membership. Selections that can run tag callbacks
+    /// use the live post-callback group under the expansion guard.
     pub fn planning_select_partners(&self, actor: u64, planning_mode: bool) -> Vec<u64> {
         planning_select_partners(&self.planning, actor, planning_mode)
     }
@@ -2664,11 +2668,7 @@ impl Simulation {
 /// (`0x00AC4CF4`): the members of `actor`'s tail node (token `+0x514` via
 /// `0x00705D20`, node vector `+0x8` at count-1 `+0x14`) in encounter
 /// order (node `+0x4`, `+0x10`), whatever their owner, `actor` included.
-/// Native skips a member whose IsSelected `+0x83` is already set. The
-/// input selection owner expands its own Selects and applies that skip,
-/// TechnoClass::Select's gate, Unselect_All and the `0x00AC4CF6` guard
-/// to that expansion only; a Select one of their tag events starts is
-/// the game's own (see the residual at `apply_selection_snapshot`).
+/// Callers skip members already selected.
 pub fn planning_select_partners(
     planning: &crate::sim::world::planning::PlanningState,
     actor: u64,
@@ -3088,6 +3088,8 @@ pub(super) fn prune_invalid_planning_nodes(
     terrain: Option<&ResolvedTerrainGrid>,
     planning: &mut crate::sim::world::planning::PlanningState,
 ) {
+    planning.closed_locally = false;
+    planning.joined_locally = false;
     // Only a token with a path has a node to prune.
     // A real cell cannot expire. For a shared move, prove that once
     // per node. Preserve the ordered fallback-cell writes on misses.
@@ -3165,6 +3167,75 @@ pub(super) fn planning_acknowledge_generated(
     true
 }
 
+/// A connection changes the local selection only after the graph accepts it.
+pub(super) enum PlanningEdit {
+    Other,
+    Closed(u64),
+    Joined(u64),
+}
+
+impl Simulation {
+    /// Apply the first local close and join separately. A shared house can
+    /// have several senders, each with its own selection and camera.
+    pub(super) fn apply_planning_selection(
+        &mut self,
+        edit: PlanningEdit,
+        source: i8,
+        rules: &crate::rules::ruleset::RuleSet,
+        effects: &mut super::FrameEffects<'_>,
+    ) {
+        let (actor, applied) = match edit {
+            PlanningEdit::Other => return,
+            PlanningEdit::Closed(actor) => (actor, &mut self.planning.closed_locally),
+            PlanningEdit::Joined(actor) => (actor, &mut self.planning.joined_locally),
+        };
+        if *applied || self.session.watcher() || self.session.is_observer_view() {
+            return;
+        }
+        let control = control_projection(&self.session, &self.houses);
+        let local = control
+            .local_command_house()
+            .and_then(|owner| command_sender(&self.session, &self.houses, owner));
+        if local != Some(source)
+            || !self
+                .substrate
+                .entities
+                .get(actor)
+                .is_some_and(|entity| control.can_order(entity.owner()))
+        {
+            return;
+        }
+        *applied = true;
+        let Some(tail) = planning_tail_node(&self.planning, actor) else {
+            return;
+        };
+        if self.planning.paths[&actor].loop_start.is_some() {
+            for &member in tail.live_members.values() {
+                super::object_deselect(
+                    &mut self.substrate.entities,
+                    &mut self.lifecycle_outputs,
+                    member,
+                );
+            }
+            return;
+        }
+
+        // Selecting can run a campaign trigger and mutate the graph. Take
+        // the member order once and recheck each actor in the selection owner.
+        let members: Vec<_> = tail.live_members.values().copied().collect();
+        for member in members {
+            if !self.substrate.entities.is_selected(member)
+                && self.techno_select(
+                    member,
+                    super::UninitContext::new(rules).with_effects(effects),
+                )
+            {
+                self.apply_call_follow_ups(rules, effects);
+            }
+        }
+    }
+}
+
 pub(super) fn apply_planning_record(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
@@ -3182,19 +3253,14 @@ pub(super) fn apply_planning_record(
     owner_name: crate::sim::intern::InternKey<'_>,
     record: &CommandRecord,
     rules: &crate::rules::ruleset::RuleSet,
-) -> bool {
-    let Some(owner) = interner.key_id(owner_name) else {
-        return false;
-    };
+) -> Option<PlanningEdit> {
+    let owner = interner.key_id(owner_name)?;
     let authority = if session.has_custom_control_grants() {
-        let Some(source) = sender
+        let source = sender
             .filter(|&source| source == record.house_id())
             .and_then(|source| {
                 resolve_command_grant_source(interner, session, houses, owner_name, source)
-            })
-        else {
-            return false;
-        };
+            })?;
         PlanningAuthority::Source(source)
     } else {
         PlanningAuthority::Stock
@@ -3236,7 +3302,7 @@ pub(super) fn apply_planning_record(
                     );
                 }
             }
-            true
+            Some(PlanningEdit::Other)
         }
         0x2a => planning_connect(
             &*entities,
@@ -3260,7 +3326,7 @@ pub(super) fn apply_planning_record(
                 terrain,
                 read_target(record, 0).unwrap_or(MegaMissionTarget::Null),
             ) else {
-                return false;
+                return None;
             };
             let Some(node) = planning_node_at_coords(
                 &*entities,
@@ -3275,7 +3341,7 @@ pub(super) fn apply_planning_record(
                 coord,
                 authority,
             ) else {
-                return false;
+                return None;
             };
             // NodeDelete6380A6 captures the FIRST member path successor
             // before deletion.6380EE hands it to the local presentation
@@ -3309,7 +3375,7 @@ pub(super) fn apply_planning_record(
                 node_id: node,
                 next_node,
             });
-            true
+            Some(PlanningEdit::Other)
         }
         MEGAMISSION_OPCODE if record.payload()[MEGAMISSION_PLANNING_OFFSET] == 1 => {
             // 0x00638593..0x006385AE plays AddPlanningModeCommandSound only
@@ -3330,15 +3396,15 @@ pub(super) fn apply_planning_record(
                 authority,
                 record,
             ) {
-                PlanningAppend::Refused => false,
-                PlanningAppend::Joined => true,
+                PlanningAppend::Refused => None,
+                PlanningAppend::Joined => Some(PlanningEdit::Other),
                 PlanningAppend::Added => {
                     sounds.emit(super::SimSoundEvent::PlanningNodeAdded { owner });
-                    true
+                    Some(PlanningEdit::Other)
                 }
             }
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -3623,31 +3689,25 @@ fn planning_connect(
     authority: PlanningAuthority,
     record: &CommandRecord,
     rules: &crate::rules::ruleset::RuleSet,
-) -> bool {
+) -> Option<PlanningEdit> {
     let Some(MegaMissionTarget::Object { id }) = read_target(record, 0) else {
-        return false;
+        return None;
     };
-    let Ok(actor) = u64::try_from(id) else {
-        return false;
-    };
+    let actor = u64::try_from(id).ok()?;
     //639800 resolves the actor; owner/lifetime are not stock receiver
     // gates. Explicit grants apply to every source-triggered mutation.
-    let Some(entity) = entities.get(actor) else {
-        return false;
-    };
+    let entity = entities.get(actor)?;
     if !authority.permits(entities, interner, session, houses, actor) {
-        return false;
+        return None;
     }
-    let Some(coord) = read_target(record, 5).and_then(|target| {
+    let coord = read_target(record, 5).and_then(|target| {
         planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
-    }) else {
-        return false;
-    };
+    })?;
     let group = match authority {
         PlanningAuthority::Stock => owner,
         PlanningAuthority::Source(_) => entity.owner(),
     };
-    let Some(node_id) = planning_node_at_coords(
+    let node_id = planning_node_at_coords(
         entities,
         voxel_anims,
         interner,
@@ -3659,9 +3719,7 @@ fn planning_connect(
         group,
         coord,
         authority,
-    ) else {
-        return false;
-    };
+    )?;
     if let Some((path, index)) = planning
         .paths
         .get(&actor)
@@ -3674,7 +3732,7 @@ fn planning_connect(
                 entities, interner, session, houses, &*planning, node, authority,
             )
         }) {
-            return false;
+            return None;
         }
         planning.register_token(actor);
         let path = planning
@@ -3684,7 +3742,7 @@ fn planning_connect(
         path.loop_start = Some(index);
         path.loop_changed = true;
         planning_promote_patrol(entities, interner, &mut *planning, actor, rules);
-        return true;
+        return Some(PlanningEdit::Closed(actor));
     }
     // Native connect registers the token, even if the source path is
     // missing. A grant refusal never registers it.
@@ -3692,12 +3750,8 @@ fn planning_connect(
         planning.register_token(actor);
     }
     let node = &planning.nodes[&node_id];
-    let Some(source_actor) = node.live_members.values().next().copied() else {
-        return false;
-    };
-    let Some(source) = planning.paths.get(&source_actor).cloned() else {
-        return false;
-    };
+    let source_actor = *node.live_members.values().next()?;
+    let source = planning.paths.get(&source_actor)?.clone();
     // A node's live member holds the node on its path: the planner adds
     // both together, and a restored save is refused otherwise
     // (`PlanningState::restore_index`).
@@ -3718,7 +3772,7 @@ fn planning_connect(
                 entities, interner, session, houses, &*planning, node, authority,
             )
         }) {
-            return false;
+            return None;
         }
         planning.register_token(actor);
     }
@@ -3737,7 +3791,7 @@ fn planning_connect(
         };
         let mut order = template.clone();
         let Ok(id) = i32::try_from(actor) else {
-            return false;
+            return None;
         };
         order.payload_mut()[MEGAMISSION_SOURCE_VALUE_OFFSET..MEGAMISSION_SOURCE_KIND_OFFSET]
             .copy_from_slice(&id.to_le_bytes());
@@ -3769,7 +3823,7 @@ fn planning_connect(
         }
     });
     path.loop_changed = true;
-    true
+    Some(PlanningEdit::Joined(actor))
 }
 
 /// gamemd.exe 639CB0, called by self-connect 639740 at 6397E5:

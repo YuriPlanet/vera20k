@@ -744,6 +744,16 @@ impl TriggerRuntime {
         self.indexes.ready = true;
     }
 
+    /// A selection raises an event on the entire attached tag. Besides
+    /// Selected, other conditions such as Any can respond to that event.
+    pub fn observes_selection(&self, additions: &[u64]) -> bool {
+        self.check_attached();
+        !additions.is_empty()
+            && (self.module_listens(33)
+                || (!self.attachments.is_empty()
+                    && additions.iter().any(|&id| self.object_tag(id).is_some())))
+    }
+
     #[inline]
     pub fn object_tag(&self, subject: u64) -> Option<usize> {
         if self.attachments.is_empty() {

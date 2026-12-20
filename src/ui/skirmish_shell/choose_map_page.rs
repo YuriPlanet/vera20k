@@ -148,6 +148,7 @@ pub fn sync_page(
     let gui = controller.gui_mut();
     page::ensure_built(gui, root, spec);
     page::sync_rects(gui, root, |id| match id {
+        SIZE_FILTER | PLAYER_FILTER | 0x7120 if modal.campaigns_selected() => None,
         SIZE_FILTER => Some(layout.map_filters[0]),
         PLAYER_FILTER => Some(layout.map_filters[1]),
         MODE_LIST => Some(surface(layout.mode_list)),
@@ -449,14 +450,33 @@ pub fn show_texts(
         (Some([w, h]), None) => format!("{w}x{h}"),
         (None, author) => author.unwrap_or_default(),
     };
+    let missions = modal.campaigns_selected();
+    let (accept, second) = if missions {
+        (
+            label("VERA:UseMission", "Use Mission"),
+            label("VERA:BackToMaps", "Back to Maps"),
+        )
+    } else {
+        (
+            label("GUI:UseMap", "Use Map"),
+            label("GUI:CreateRandomMap", "Create Random Map"),
+        )
+    };
     let column = [
-        (0x6C5, label("GUI:UseMap", "Use Map")),
+        (0x6C5, accept),
         (0x5C0, label("GUI:Cancel", "Cancel")),
-        (0x583, label("GUI:CreateRandomMap", "Create Random Map")),
+        (0x583, second),
         (0x7120, label(favorite, "")),
         (AUTHOR, credit),
     ];
-    let headings = HEADINGS.map(|(id, key, fallback)| (id, label(key, fallback)));
+    let headings = HEADINGS.map(|(id, key, fallback)| {
+        let caption = if missions && id == 0x7132 {
+            label("VERA:OnlineMapMissions", "Missions")
+        } else {
+            label(key, fallback)
+        };
+        (id, caption)
+    });
     let gui = controller.gui_mut();
     for (id, text) in headings
         .into_iter()
@@ -557,7 +577,7 @@ fn take_events(
                 out.rebuilt |=
                     modal.click_mode_row(row as usize, layout, modes, records, last_mode_row);
             }
-            PageEvent::Selected(MAP_LIST, row) => {
+            PageEvent::Selected(MAP_LIST, row) if modal.selectable_row(row as usize) => {
                 modal.highlighted_filtered_index = Some(row as usize)
             }
             PageEvent::Scrolled(MODE_LIST) => modal.mode_top_index = top(MODE_LIST),
@@ -628,10 +648,18 @@ pub fn move_highlight(
     let Some(last) = modal.map_row_count().checked_sub(1) else {
         return false;
     };
-    let row = modal
+    let mut row = modal
         .highlighted_filtered_index
         .map_or(modal.map_top_index, |row| row.saturating_add_signed(step))
         .min(last);
+    // A series heading separates groups but cannot become a selection.
+    if !modal.selectable_row(row) {
+        let next = row.saturating_add_signed(if step < 0 { -1 } else { 1 });
+        if next > last || !modal.selectable_row(next) {
+            return false;
+        }
+        row = next;
+    }
     modal.highlighted_filtered_index = Some(row);
     modal.keep_highlight_in_view(layout);
     true

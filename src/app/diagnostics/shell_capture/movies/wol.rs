@@ -42,6 +42,15 @@ mod quick_match;
 mod test_service;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CampaignPage {
+    Missions,
+    SovietMissions,
+    Room,
+    SovietRoom,
+    BackToMaps,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WolTarget {
     /// `0x10F` settled after a controlled server list, empty fields.
     LoginSteady,
@@ -182,6 +191,8 @@ pub enum WolTarget {
     ModernChangeCountry,
     /// The same, then OK: VERA's C2, whose Game Options toggles Crates.
     ModernRoomOptions,
+    /// Browse missions or verify the host room after accepting one.
+    ModernCampaigns(CampaignPage),
     /// VERA's C2 again, whose Teams box sets two teams: the Alamo's two
     /// seats make one a team, the host on Team A and the guest on Team B.
     /// Team Colors then gives Team A a warm colour and Team B a cool one.
@@ -573,6 +584,7 @@ impl WolTarget {
                     | Self::ModernPlayerCard
                     | Self::ModernChangeCountry
                     | Self::ModernRoomOptions
+                    | Self::ModernCampaigns(_)
                     | Self::LobbyVisit
                     | Self::ModernTeams
                     | Self::ModernSpectators
@@ -779,6 +791,26 @@ pub(crate) const WOL_CHECKPOINTS: &[(&str, WolTarget)] = &[
     ("wol-modern-player-card", WolTarget::ModernPlayerCard),
     ("wol-modern-change-country", WolTarget::ModernChangeCountry),
     ("wol-modern-room-options", WolTarget::ModernRoomOptions),
+    (
+        "wol-modern-campaigns",
+        WolTarget::ModernCampaigns(CampaignPage::Missions),
+    ),
+    (
+        "wol-modern-soviet-campaigns",
+        WolTarget::ModernCampaigns(CampaignPage::SovietMissions),
+    ),
+    (
+        "wol-modern-campaign-room",
+        WolTarget::ModernCampaigns(CampaignPage::Room),
+    ),
+    (
+        "wol-modern-soviet-campaign-room",
+        WolTarget::ModernCampaigns(CampaignPage::SovietRoom),
+    ),
+    (
+        "wol-modern-campaign-return",
+        WolTarget::ModernCampaigns(CampaignPage::BackToMaps),
+    ),
     ("wol-modern-teams", WolTarget::ModernTeams),
     ("wol-modern-spectators", WolTarget::ModernSpectators),
     ("wol-test-service-create", WolTarget::TestServiceCreate),
@@ -928,6 +960,14 @@ enum WolPhase {
     ServiceLobby,
     /// Test service: 0xC3 OK pressed, waiting for C2.
     ServiceSetup,
+    CampaignChooser,
+    CampaignRoom,
+    ReturnToMaps {
+        cancel: bool,
+    },
+    ReturnedToRoom {
+        cancelled: bool,
+    },
     /// `0x113` Options pressed: waiting for `0x2BC`.
     OptionsOpening,
     /// Options OK with a translation language: waiting for the lobby.

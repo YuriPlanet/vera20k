@@ -66,6 +66,7 @@ fn held_while_starting(phase: StartPhase, action: &SetupAction, kick: bool) -> b
         SetupAction::Back => phase.submitted(),
         SetupAction::Select { .. } if kick => phase.submitted(),
         SetupAction::ChooseMap
+        | SetupAction::UseMission(_)
         | SetupAction::Select { .. }
         | SetupAction::Toggle { .. }
         | SetupAction::Trackbar { .. }
@@ -292,13 +293,40 @@ pub fn apply_action(
             Ok(())
         }
         SetupAction::ChooseMap => {
-            if session.campaign_room().is_none()
+            if (session.campaign_room().is_none() || dialog.wol())
                 && session.host()
                 && protocol.as_ref().is_some_and(|protocol| !protocol.locked)
             {
                 outcome = SetupActionOutcome::ChooseMap(dialog);
             }
             Ok(())
+        }
+        SetupAction::UseMission(pick) => {
+            if route != ShellRoute::NetworkSetup
+                || !dialog.modern
+                || !dialog.wol()
+                || !session.host()
+                || !protocol
+                    .as_ref()
+                    .is_some_and(|p| !p.locked && !p.quick_match)
+            {
+                return SetupActionOutcome::None;
+            }
+            super::campaign_room::select(
+                game_config,
+                renderer,
+                route,
+                multiplayer_setup,
+                protocol,
+                wol,
+                dialogs,
+                shell_layout,
+                session,
+                session_mode,
+                process_assets,
+                strings,
+                super::campaign_room::Edit::Mission(pick),
+            )
         }
         SetupAction::ToggleReady => {
             let ready = session
@@ -919,9 +947,11 @@ fn select(
             session_mode,
             process_assets,
             strings,
-            control,
-            combo.row,
-            value,
+            super::campaign_room::Edit::Combo {
+                control,
+                row: combo.row,
+                value,
+            },
         );
     }
     // The team bar's lists: the caption and a grey item do nothing.
@@ -1106,7 +1136,6 @@ fn select(
         shell_layout,
         session,
         session_mode,
-        rules,
         row as u8,
         slot,
         observer,
@@ -1123,31 +1152,25 @@ fn commit_row(
     shell_layout: &ShellLayout,
     session: &mut MatchSession,
     session_mode: SessionMode,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
     row: u8,
     slot: crate::skirmish_launch::SkirmishLocalSlot,
     observer: bool,
 ) -> anyhow::Result<()> {
     session.set_network_row_choices(row, slot.clone())?;
     let launch = session.network_setup().expect("editable setup");
-    if launch.local_player().raw_slot_index == Some(row) {
+    let local = launch.local_player().raw_slot_index == Some(row);
+    if local {
         multiplayer_shell_runtime.update_local_preferences(launch.local_player(), launch.mode.id);
     }
     if session.host() {
-        // The host's own Watch, or Join from the spectators.
-        if launch.local_player().is_observer() != observer {
-            let index = launch.local_player_index;
-            let change = super::service::place_player(
-                wol,
-                multiplayer_shell_runtime,
-                shell_layout,
-                session,
-                session_mode,
-                rules,
-                index,
-                slot,
-                observer,
-            )?;
+        // Leave Queue is the host choosing to watch again. It changes
+        // the queue without changing roles. AI edits do neither.
+        let leaves_queue = observer
+            && session
+                .network_queue_place(launch.local_player_index)
+                .is_some();
+        if local && (launch.local_player().is_observer() != observer || leaves_queue) {
+            let change = session.move_network_host(slot, observer)?;
             super::service::publish_choices(
                 wol,
                 protocol,
@@ -1250,7 +1273,6 @@ fn join(
         shell_layout,
         session,
         session_mode,
-        rules,
         row,
         slot,
         observer,
@@ -1653,6 +1675,22 @@ pub fn open_choose_map(
             .position(|record| record.file_name.eq_ignore_ascii_case(file))
     });
     let setup_open = protocol.is_some_and(|p| !p.quick_match);
+    let campaigns = protocol
+        .filter(|p| {
+            session_mode == SessionMode::Wol
+                && session.host()
+                && !p.quick_match
+                && !p.locked
+                && !p.campaign_catalog.is_empty()
+        })
+        .map(|p| {
+            super::campaign_room::chooser(
+                &p.campaign_catalog,
+                session.campaign_room(),
+                strings,
+                process_assets,
+            )
+        });
     crate::app::shell_skirmish::open_choose_map_modal(
         config,
         renderer,
@@ -1669,6 +1707,7 @@ pub fn open_choose_map(
         strings,
         mode_id,
         record_index,
+        campaigns,
     );
 }
 
@@ -1708,10 +1747,12 @@ pub fn commit_map_selection(
     let mode_changed = session
         .network_setup()
         .is_none_or(|launch| launch.mode.id != mode_id);
-    let changed = session
-        .network_setup()
-        .and_then(|launch| launch.selected_map_file.as_deref())
-        .is_none_or(|current| !current.eq_ignore_ascii_case(&file))
+    let leaving_campaign = session.campaign_room().is_some();
+    let changed = leaving_campaign
+        || session
+            .network_setup()
+            .and_then(|launch| launch.selected_map_file.as_deref())
+            .is_none_or(|current| !current.eq_ignore_ascii_case(&file))
         || session
             .network_map_metadata()
             .is_none_or(|current| current.display_name != metadata.display_name);
@@ -1731,6 +1772,9 @@ pub fn commit_map_selection(
     else {
         return Ok(false);
     };
+    if leaving_campaign {
+        super::invalidate_network_agreement(protocol, session)?;
+    }
     for human in change.removed {
         queue(
             protocol,
@@ -1777,6 +1821,116 @@ pub fn commit_map_selection(
 mod tests {
     use super::*;
 
+    fn watching_host(full: bool) -> (MatchSession, Option<NetworkSetupProtocol>) {
+        use crate::app::match_runtime::session::NetworkReturnContext;
+        let mut launch = crate::skirmish_launch::battle_session("TWO.MAP", &[]);
+        launch.humans[0].set_observer(true);
+        let mode = launch.mode.clone();
+        let mut room = MatchSession::default();
+        room.enter_network(NetworkReturnContext::LanLobby);
+        room.accept_network_setup(launch, true, Some(0), true)
+            .unwrap();
+        room.select_network_map(mode, "TWO.MAP".into(), 2).unwrap();
+        room.set_network_teams(None).unwrap();
+        room.set_network_spectators(true).unwrap();
+        for row in 1..=if full { 2 } else { 1 } {
+            room.choose_network_row_kind(row, NetworkRowKind::Ai(AiDifficulty::Normal))
+                .unwrap();
+        }
+        let mut protocol = NetworkSetupProtocol::new(
+            SetupDialog {
+                flavor: SetupFlavor::Lan,
+                host: true,
+                modern: true,
+            },
+            false,
+        );
+        protocol.take_service_requests();
+        (room, Some(protocol))
+    }
+
+    #[test]
+    fn editing_an_ai_country_neither_seats_nor_queues_a_watching_host() {
+        for full in [true, false] {
+            let (mut room, mut protocol) = watching_host(full);
+            let before = room.network_setup().unwrap().local_player().clone();
+            let mut slot = room.network_row_choices(1).unwrap();
+            slot.country = LaunchCountry::from_country_index(1);
+            slot.country_random = false;
+            commit_row(
+                None,
+                &mut protocol,
+                &mut MultiplayerShellRuntime::new_for_test_with_lan_ini(b""),
+                &ShellLayout::default(),
+                &mut room,
+                SessionMode::Lan,
+                1,
+                slot.clone(),
+                false,
+            )
+            .unwrap();
+            assert_eq!(room.network_row_choices(1), Some(slot));
+            assert_eq!(room.network_setup().unwrap().local_player(), &before);
+            assert!(room.network_queue().is_empty());
+            assert_eq!(
+                protocol.as_mut().unwrap().take_service_requests(),
+                [NetworkSetupRequest::PublishOptions]
+            );
+        }
+    }
+
+    #[test]
+    fn a_watching_host_can_leave_the_queue_without_seating_or_removing_a_guest() {
+        let (mut room, mut protocol) = watching_host(true);
+        let host = room.network_setup().unwrap().local_player().clone();
+        let mut guest = host.clone();
+        guest.name = "Watcher".into();
+        guest.raw_slot_index = Some(3);
+        room.add_network_participant(guest.clone()).unwrap();
+        let mut runtime = MultiplayerShellRuntime::new_for_test_with_lan_ini(b"");
+        let mut choose = |session: &mut MatchSession, row, observer| {
+            let mut slot = session.network_row_choices(row).unwrap();
+            if row == 1 {
+                slot.color_random = false;
+                slot.color_index = 3;
+            }
+            commit_row(
+                None,
+                &mut protocol,
+                &mut runtime,
+                &ShellLayout::default(),
+                session,
+                SessionMode::Lan,
+                row,
+                slot,
+                observer,
+            )
+            .unwrap();
+            protocol.as_mut().unwrap().take_service_requests()
+        };
+        choose(&mut room, 0, false);
+        room.accept_lan_peer_choices(1, guest.slot, false).unwrap();
+        assert_eq!(room.network_queue_place(0), Some(1));
+        assert_eq!(room.network_queue_place(1), Some(2));
+        // An AI color edit carries the host's current observer flag.
+        assert_eq!(
+            choose(&mut room, 1, true),
+            [NetworkSetupRequest::PublishOptions]
+        );
+        assert_eq!(room.network_row_choices(1).unwrap().color_index, 3);
+        assert_eq!(room.network_queue_place(0), Some(1));
+        assert_eq!(
+            choose(&mut room, 0, true),
+            [NetworkSetupRequest::PublishOptions]
+        );
+        assert_eq!(room.network_setup().unwrap().local_player(), &host);
+        assert_eq!(room.network_queue_place(0), None);
+        assert_eq!(room.network_queue_place(1), Some(1));
+        room.choose_network_row_kind(2, NetworkRowKind::Open)
+            .unwrap();
+        assert_eq!(room.network_queue_next(), Some(1));
+    }
+
     /// VERA's online host keeps its room still from its Start click, as C2
     /// does once StartGame is out, but may leave or kick a stalled guest
     /// while the guests accept.
@@ -1786,6 +1940,13 @@ mod tests {
             control: 0,
             value: 0,
         };
+        let mission =
+            SetupAction::UseMission(crate::ui::skirmish_shell::map_browser::MissionPick {
+                series: "series".into(),
+                stage: "second".into(),
+            });
+        assert!(held_while_starting(StartPhase::Preparing, &mission, false));
+        assert!(held_while_starting(StartPhase::Submitted, &mission, false));
         let drag = SetupAction::DropRow {
             row: 1,
             group: SetupGroup::Spectators,
