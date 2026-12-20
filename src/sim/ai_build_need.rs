@@ -412,12 +412,16 @@ fn ra2_check_build_need(
     let refineries = ids(&economy.refineries);
     if economy.has_refinery(interner, house) {
         let construction = MissionId::from_known(MissionType::Construction);
-        if entities.iter_with_hot().any(|(_, building, hot)| {
-            building.category() == EntityCategory::Structure
-                && building.owner() == owner
-                && hot.mission().current() == construction
-                && refineries.contains(&Some(building.type_ref()))
-        }) {
+        if entities
+            .owned_ids(owner, EntityCategory::Structure)
+            .iter()
+            .any(|&id| {
+                entities.get_with_hot(id).is_some_and(|(building, hot)| {
+                    hot.mission().current() == construction
+                        && refineries.contains(&Some(building.type_ref()))
+                })
+            })
+        {
             return false;
         }
         let choice = house.ai_unit_choices().get(UnitChoiceKind::Unit);
@@ -468,12 +472,12 @@ fn refinery_under_construction(
         .filter_map(|id| interner.get(id))
         .collect();
     let construction = MissionId::from_known(MissionType::Construction);
-    entities
-        .iter_with_hot()
-        .filter(|(_, entity, _)| entity.category() == EntityCategory::Structure)
-        .take(house.base_projection().buildings().len())
-        .any(|(_, building, hot)| {
-            hot.mission().current() == construction && refineries.contains(&building.type_ref())
+    (0..house.base_projection().buildings().len())
+        .filter_map(|index| entities.building_registry_at(index))
+        .any(|id| {
+            entities.get_with_hot(id).is_some_and(|(building, hot)| {
+                hot.mission().current() == construction && refineries.contains(&building.type_ref())
+            })
         })
 }
 
@@ -855,4 +859,3 @@ fn restart_production(
 #[cfg(all(test, tests_sim_a_b))]
 #[path = "ai_build_need_tests.rs"]
 mod tests;
-

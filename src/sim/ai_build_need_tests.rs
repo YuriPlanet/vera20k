@@ -376,20 +376,66 @@ fn another_houses_refinery_building_up_first_holds_the_need() {
             other(&mut sim);
         }
         // No miner and 0 credits: the harvester's price is beyond them.
+        sim.substrate.entities.reset_live_row_visits_for_test();
+        let need = check_build_need(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            owner,
+        );
         assert_eq!(
-            check_build_need(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.production,
-                &sim.session,
-                &sim.houses,
-                &rules,
-                owner
-            ),
-            !first,
-            "first {first}"
+            sim.substrate.entities.live_row_visits_for_test(),
+            0,
+            "a build-need check must not walk the whole store"
+        );
+        assert_eq!(need, !first, "first {first}");
+    }
+}
+
+/// RA2's Check_Build_Need walks only the owner's structures looking for a
+/// refinery under construction, not every entity in the store.
+#[test]
+fn ra2_build_need_reads_only_the_owner_and_structure_indexes() {
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let (mut sim, rules, owner) = fixture_with(rules, 0);
+    spawn(&mut sim, &rules, "REFN", "AIHouse", (14, 10));
+    let building = spawn(&mut sim, &rules, "REFN", "AIHouse", (18, 10));
+    sim.substrate
+        .mission_assign_exact(
+            building,
+            MissionId::from_known(MissionType::Construction),
+            sim.session.binary_frame(),
+        )
+        .unwrap();
+    for index in 0..16 {
+        spawn(
+            &mut sim,
+            &rules,
+            "MCV",
+            "AIHouse",
+            (20 + index % 8, 20 + index / 8),
         );
     }
+
+    sim.substrate.entities.reset_live_row_visits_for_test();
+    assert!(!check_build_need(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &sim.session,
+        &sim.houses,
+        &rules,
+        owner
+    ));
+    assert_eq!(
+        sim.substrate.entities.live_row_visits_for_test(),
+        0,
+        "the RA2 refinery scan must use the owner's structure index"
+    );
 }
 
 /// The rebuild sells from the last node down until the balance and the
