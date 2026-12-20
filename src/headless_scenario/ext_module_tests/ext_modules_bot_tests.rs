@@ -5,10 +5,12 @@
 use vera20k_wasm_ext::{DOMAIN_ALL, Status};
 
 use super::tests::{ext_hash, install, mem_i32, mem_i64, prop, saved_and_loaded, vars_section};
-use super::{ACTION_ADD_MONEY, BotHelp, ModuleSource, PreparedExtModules, house_ref};
+use super::{
+    ACTION_ADD_MONEY, BotHelp, ExtModulesSlotExt, ModuleSource, PreparedExtModules, house_ref,
+};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::scenario_bootstrap::MatchLaunchDescriptor;
-use crate::skirmish_launch::{AiDifficulty, BotSeat, LaunchCountry};
+use crate::skirmish_launch::{AiDifficulty, BotSeat, LaunchCountry, ModelBinding};
 
 const MAP: &str = "XMP03T4.MAP";
 const SEED: u32 = 0x1269;
@@ -135,6 +137,30 @@ fn battle_of_bots_and_computers(
     countries: &[LaunchCountry],
     launch: impl FnOnce(MatchLaunchDescriptor) -> MatchLaunchDescriptor,
 ) -> Option<HeadlessScenario> {
+    battle_with_models(bots, &[], computers, countries, launch)
+        .map(|scene| scene.expect("the bot battle loads"))
+}
+
+/// A model package a launch binds to a bot seat: the module's model name,
+/// the file, the bytes the Bots folder holds (none: the file is missing)
+/// and the digest the launch records.
+struct ModelFile<'a> {
+    seat: u8,
+    name: &'a str,
+    file: &'a str,
+    bytes: Option<Vec<u8>>,
+    sha256: String,
+}
+
+/// [`battle_of_bots_and_computers`] with `models` bound to the bot seats,
+/// and the load's error instead of a panic.
+fn battle_with_models(
+    bots: &[(&str, Vec<u8>, AiDifficulty)],
+    models: &[ModelFile],
+    computers: &[AiDifficulty],
+    countries: &[LaunchCountry],
+    launch: impl FnOnce(MatchLaunchDescriptor) -> MatchLaunchDescriptor,
+) -> Option<Result<HeadlessScenario, String>> {
     let edit = launch;
     let (retail, _) = crate::rules::retail_ini_fixture::retail_assets()?;
     let _folder = BOTS_FOLDER
@@ -151,6 +177,18 @@ fn battle_of_bots_and_computers(
             sha256: crate::util::sha256::sha256_hex(bytes),
         });
     }
+    let mut bindings = Vec::new();
+    for model in models {
+        if let Some(bytes) = &model.bytes {
+            std::fs::write(dir.join(model.file), bytes).expect("model file");
+        }
+        bindings.push(ModelBinding {
+            raw_slot_index: model.seat,
+            name: model.name.to_owned(),
+            file: model.file.to_owned(),
+            sha256: model.sha256.clone(),
+        });
+    }
     crate::bot_files::set_bots_dir(Some(dir.clone()));
     let opponents: Vec<_> = bots
         .iter()
@@ -163,9 +201,9 @@ fn battle_of_bots_and_computers(
     launch.humans[0].set_observer(true);
     launch.humans[0].slot.color_index = crate::rules::skirmish_colors::OBSERVER_PRIORITY;
     launch.set_bot_seats(seats).expect("bot seats");
+    launch.set_model_bindings(bindings).expect("model bindings");
     let launch = edit(MatchLaunchDescriptor::from_resolved(launch).expect("the launch resolves"));
-    let scene = crate::headless_scenario::load_with_launch(&retail, MAP, SEED, launch)
-        .expect("the bot battle loads");
+    let scene = crate::headless_scenario::load_with_launch(&retail, MAP, SEED, launch);
     crate::bot_files::set_bots_dir(None);
     let _ = std::fs::remove_dir_all(dir);
     Some(scene)
@@ -694,4 +732,292 @@ fn bot_seats_play_the_players_economy() {
     );
     let paid = names.map(|name| ore_load_and_sale(&mut legacy, name));
     assert_eq!(paid, [(750, 600), (1000, 600), (750, 600), (1000, 600)]);
+}
+
+/// What [`inferring_bot`]'s model reads per row and how many rows it sends.
+const FEATURES: usize = 8;
+const ROWS: usize = 2;
+/// Where the bot keeps its request rows, `infer_run`'s results and
+/// `infer_take`'s, and how much room each result has.
+const ROWS_AT: usize = 1024;
+const RUN_OUT: usize = 2048;
+const TAKE_OUT: usize = 3072;
+const OUT_CAP: usize = 64;
+
+/// A model of `features` `i8` features and four `i8` outputs.
+fn policy(features: usize) -> vera20k_wasm_ext::int_infer::Package {
+    use vera20k_wasm_ext::int_infer::{Dtype, Linear, Model, Op, Package, Requant, Value};
+    let values = vec![Value::new(Dtype::I8, features), Value::new(Dtype::I8, 4)];
+    let linear = Linear {
+        src: 0,
+        dst: 1,
+        weights: (0..4 * features).map(|i| (i % 7) as i8 - 3).collect(),
+        bias: vec![5, -5, 0, 100],
+        segment: 0,
+        requant: vec![Requant { m: 32_768, n: 18 }; 4],
+        scales: vec![0x3c00_0000],
+    };
+    let model = Model::new(values, vec![Op::Linear(linear)], vec![1]).expect("the model loads");
+    Package {
+        model,
+        names: vec!["policy".to_owned()],
+    }
+}
+
+/// The request rows the bot sends on its call `n`: its data with the
+/// first byte replaced by `n`.
+fn request_rows(n: u8) -> Vec<u8> {
+    let mut rows: Vec<u8> = (0..ROWS * FEATURES)
+        .map(|i| (i as u8).wrapping_mul(37))
+        .collect();
+    rows[0] = n;
+    rows
+}
+
+/// What `package` computes for `rows`.
+fn evaluated(package: &vera20k_wasm_ext::int_infer::Package, rows: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    package
+        .model
+        .run(rows, &mut out)
+        .expect("the rows evaluate");
+    out
+}
+
+/// A bot that declares the required model "policy" of `package`'s
+/// interface. Each `on_frame` call `n` (counted at 0) writes `n` into the
+/// first byte of its [`ROWS`] request rows at [`ROWS_AT`], evaluates them
+/// with `infer_run` into [`RUN_OUT`] (status at 4) and, on even calls,
+/// submits them (status at 8, ticket at 12) or, on odd calls, takes the
+/// ticket into [`TAKE_OUT`] (status at 16).
+fn inferring_bot(package: &vera20k_wasm_ext::int_infer::Package) -> Vec<u8> {
+    let model = &package.model;
+    let mut section = vec![1];
+    section.extend_from_slice(&1u32.to_le_bytes());
+    section.extend_from_slice(&6u16.to_le_bytes());
+    section.extend_from_slice(b"policy");
+    // Package format 1, contract 1, required.
+    section.extend_from_slice(&[1, 0, 1, 0, 0]);
+    let input = model.input();
+    section.push(input.dtype.bits());
+    section.extend_from_slice(&(input.len as u32).to_le_bytes());
+    section.extend_from_slice(&(model.outputs().len() as u16).to_le_bytes());
+    for &output in model.outputs() {
+        let value = model.values()[output];
+        section.push(value.dtype.bits());
+        section.extend_from_slice(&(value.len as u32).to_le_bytes());
+    }
+    let escape = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("\\{b:02x}")).collect() };
+    let in_len = ROWS * model.input_row_bytes();
+    wat::parse_str(format!(
+        r#"(module
+  (import "vera:sim@1.1" "infer_run" (func $run (param i32 i32 i32 i32 i32 i32) (result i32)))
+  (import "vera:sim@1.1" "infer_submit" (func $submit (param i32 i32 i32 i32 i32) (result i32)))
+  (import "vera:sim@1.1" "infer_take" (func $take (param i32 i32 i32) (result i32)))
+  (@custom "vera.models" "{section}")
+  (memory (export "memory") 1)
+  (data (i32.const {ROWS_AT}) "{rows}")
+  (func (export "on_frame") (local $n i32)
+    (local.set $n (i32.load (i32.const 0)))
+    (i32.store8 (i32.const {ROWS_AT}) (local.get $n))
+    (i32.store (i32.const 4)
+      (call $run (i32.const 0) (i32.const {ROWS}) (i32.const {ROWS_AT}) (i32.const {in_len})
+        (i32.const {RUN_OUT}) (i32.const {OUT_CAP})))
+    (if (i32.and (local.get $n) (i32.const 1))
+      (then (i32.store (i32.const 16)
+        (call $take (i32.load (i32.const 12)) (i32.const {TAKE_OUT}) (i32.const {OUT_CAP}))))
+      (else (i32.store (i32.const 8)
+        (call $submit (i32.const 0) (i32.const {ROWS}) (i32.const {ROWS_AT}) (i32.const {in_len})
+          (i32.const 12)))))
+    (i32.store (i32.const 0) (i32.add (local.get $n) (i32.const 1)))))"#,
+        section = escape(&section),
+        rows = escape(&request_rows(0)),
+    ))
+    .expect("test bot parses")
+}
+
+/// A bot's model names must be ones it declares, each required one bound,
+/// to a package of the declared interface (RFC 0003 section 3).
+#[test]
+fn a_bot_is_seated_only_with_the_models_it_declares() {
+    use std::sync::Arc;
+    let package = Arc::new(policy(FEATURES));
+    let bytes = inferring_bot(&package);
+    let bind = |name: &str, package: &Arc<_>| vec![(name.to_owned(), Arc::clone(package))];
+    let mut modules = PreparedExtModules::default();
+    let error = modules
+        .add_bot_with_models(1, "infer.wasm", &bytes, Vec::new())
+        .unwrap_err();
+    assert!(
+        error.contains("required model policy is not bound"),
+        "{error}"
+    );
+    let error = modules
+        .add_bot_with_models(1, "infer.wasm", &bytes, bind("value", &package))
+        .unwrap_err();
+    assert!(error.contains("declares no model value"), "{error}");
+    let wider = Arc::new(policy(FEATURES + 1));
+    let error = modules
+        .add_bot_with_models(1, "infer.wasm", &bytes, bind("policy", &wider))
+        .unwrap_err();
+    assert!(
+        error.contains("infer.wasm") && error.contains("policy"),
+        "{error}"
+    );
+    modules
+        .add_bot_with_models(1, "infer.wasm", &bytes, bind("POLICY", &package))
+        .expect("names compare without case");
+    // A launch binds every name a module may declare, and no longer one.
+    assert_eq!(
+        crate::skirmish_launch::MAX_MODEL_NAME,
+        vera20k_wasm_ext::MAX_MODEL_NAME
+    );
+}
+
+/// A mod's or map's module gets no packages: one that declares a required
+/// model cannot start, an optional one answers `NotFound`.
+#[test]
+fn a_rules_module_with_a_required_model_is_refused() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::ext_modules::SimExtModulesExt;
+    let package = policy(FEATURES);
+    let required = inferring_bot(&package);
+    let empty = IniFile::empty();
+    let error = PreparedExtModules::load(&empty, Some(&required), &empty, 0, 0)
+        .err()
+        .expect("the mod module is refused");
+    assert!(
+        error.contains("rules.wasm") && error.contains("required model policy is not bound"),
+        "{error}"
+    );
+    let mut sim = crate::sim::world::Simulation::new();
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&empty).expect("empty rules");
+    let error = sim
+        .install_ext_module(&rules, ModuleSource::Map, &required)
+        .unwrap_err();
+    assert!(
+        error.contains("required model policy is not bound"),
+        "{error}"
+    );
+}
+
+/// A bot evaluates the package its seat binds (RFC 0003): `infer_run`
+/// returns what the model computes and a request submitted in one frame is
+/// taken in the next. A save made while the request waits holds the package
+/// and the request, so the loaded game takes the same result and keeps the
+/// same state hash. A missing or different package file refuses the match.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_bot_evaluates_its_bound_model_and_a_save_keeps_its_requests() {
+    const COUNTRIES: [LaunchCountry; 2] = [LaunchCountry::Russia, LaunchCountry::Cuba];
+    let package = policy(FEATURES);
+    let bytes = package.encode();
+    let bound = |bytes: Option<Vec<u8>>| ModelFile {
+        seat: 1,
+        name: "policy",
+        file: "policy.scim",
+        bytes,
+        sha256: crate::util::sha256::sha256_hex(&package.encode()),
+    };
+    let bots = [("infer.wasm", inferring_bot(&package), AiDifficulty::Easy)];
+    let Some(scene) = battle_with_models(&bots, &[bound(Some(bytes))], &[], &COUNTRIES, |l| l)
+    else {
+        return;
+    };
+    let mut scene = scene.expect("the bot battle loads");
+    let out_len = evaluated(&package, &request_rows(0)).len();
+    let memory = |scene: &HeadlessScenario, at: usize| {
+        scene.sim().ext_modules().slot_memory_for_test(0)[at..at + out_len].to_vec()
+    };
+    for _ in 0..5 {
+        if mem_i32(&scene, 0, 0) > 0 {
+            break;
+        }
+        scene.tick();
+    }
+    assert_eq!(mem_i32(&scene, 0, 0), 1, "one on_frame call");
+    assert_eq!(mem_i32(&scene, 0, 4), Status::Ok as i32, "infer_run");
+    assert_eq!(
+        memory(&scene, RUN_OUT),
+        evaluated(&package, &request_rows(0))
+    );
+    assert_eq!(mem_i32(&scene, 0, 8), Status::Ok as i32, "infer_submit");
+    assert_eq!(mem_i32(&scene, 0, 12), 1, "the first ticket");
+
+    let mut loaded = saved_and_loaded(&scene);
+    assert_eq!(ext_hash(&loaded), ext_hash(&scene));
+    scene.tick();
+    loaded.tick();
+    for game in [&scene, &loaded] {
+        assert_eq!(mem_i32(game, 0, 0), 2);
+        assert_eq!(mem_i32(game, 0, 16), Status::Ok as i32, "infer_take");
+        assert_eq!(
+            memory(game, TAKE_OUT),
+            evaluated(&package, &request_rows(0))
+        );
+        assert_eq!(memory(game, RUN_OUT), evaluated(&package, &request_rows(1)));
+    }
+    assert_eq!(ext_hash(&loaded), ext_hash(&scene));
+    assert_eq!(
+        loaded.sim().ext_modules().slot_memory_for_test(0),
+        scene.sim().ext_modules().slot_memory_for_test(0)
+    );
+
+    for (bytes, why) in [
+        (None, "policy.scim in"),
+        (Some(b"other".to_vec()), "differs"),
+    ] {
+        let Some(refused) = battle_with_models(&bots, &[bound(bytes)], &[], &COUNTRIES, |l| l)
+        else {
+            return;
+        };
+        let error = refused.err().expect("the match is refused");
+        assert!(
+            error.contains("bot seat 2, model policy") && error.contains(why),
+            "{error}"
+        );
+    }
+
+}
+
+/// Two seats bind the same package from two files: each file is read and
+/// checked, whichever seat comes first, and the seats share the package.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn two_seats_check_both_files_of_one_package() {
+    const COUNTRIES: [LaunchCountry; 2] = [LaunchCountry::Russia, LaunchCountry::Cuba];
+    let package = policy(FEATURES);
+    let file = package.encode();
+    let sha256 = crate::util::sha256::sha256_hex(&file);
+    let bot = inferring_bot(&package);
+    let bots = [
+        ("infer.wasm", bot.clone(), AiDifficulty::Easy),
+        ("infer2.wasm", bot, AiDifficulty::Easy),
+    ];
+    let on = |seat: u8, file: &'static str, bytes: Option<&Vec<u8>>| ModelFile {
+        seat,
+        name: "policy",
+        file,
+        bytes: bytes.cloned(),
+        sha256: sha256.clone(),
+    };
+    for (missing, first, second) in [
+        ("copy.scim in", Some(&file), None),
+        ("policy.scim in", None, Some(&file)),
+    ] {
+        let models = [on(1, "policy.scim", first), on(2, "copy.scim", second)];
+        let Some(refused) = battle_with_models(&bots, &models, &[], &COUNTRIES, |l| l) else {
+            return;
+        };
+        let error = refused.err().expect("a missing file refuses the match");
+        assert!(error.contains(missing), "{error}");
+    }
+    let models = [
+        on(1, "policy.scim", Some(&file)),
+        on(2, "copy.scim", Some(&file)),
+    ];
+    let Some(shared) = battle_with_models(&bots, &models, &[], &COUNTRIES, |l| l) else {
+        return;
+    };
+    shared.expect("both files hold the package");
 }

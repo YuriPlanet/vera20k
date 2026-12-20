@@ -20,6 +20,7 @@ use js_sys::{Array, BigInt, Function, Object, Reflect, Uint8Array, WebAssembly};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
+use crate::SIM_IMPORT_MODULE_1_1;
 use crate::client_host::{self, for_each_client_import};
 use crate::decoder_host::{self, for_each_decoder_import};
 use crate::host::{self, Ctx, Guest, for_each_import};
@@ -162,6 +163,12 @@ fn imports(inner: &Rc<RefCell<Inner>>, world: World) -> Result<Object, JsValue> 
     }
     let imports = Object::new();
     Reflect::set(&imports, &world.import_module().into(), &functions)?;
+    // A simulation module imports every function from one of the two
+    // versions (`module::check`).
+    if world == World::Sim {
+        Reflect::set(&imports, &SIM_IMPORT_MODULE_1_1.into(), &functions)?;
+        Reflect::set(&imports, &crate::SIM_IMPORT_MODULE_1_2.into(), &functions)?;
+    }
     Ok(imports)
 }
 
@@ -187,7 +194,11 @@ fn trap_kind(error: &JsValue) -> TrapKind {
     let has = |words: &[&str]| words.iter().any(|w| message.contains(w));
     if has(&["unreachable"]) {
         TrapKind::Unreachable
-    } else if has(&["memory access", "out of bounds memory", "index out of bounds"]) {
+    } else if has(&[
+        "memory access",
+        "out of bounds memory",
+        "index out of bounds",
+    ]) {
         TrapKind::MemoryOutOfBounds
     } else if has(&["divide by zero", "division by zero", "remainder by zero"]) {
         TrapKind::IntegerDivisionByZero
@@ -224,8 +235,8 @@ impl Browser {
 
 impl Runtime for Browser {
     fn instantiate(bytes: &[u8], ctx: Ctx, world: World) -> Result<Self, String> {
-        let module = WebAssembly::Module::new(&Uint8Array::from(bytes).into())
-            .map_err(|e| describe(&e))?;
+        let module =
+            WebAssembly::Module::new(&Uint8Array::from(bytes).into()).map_err(|e| describe(&e))?;
         let inner = Rc::new(RefCell::new(Inner {
             ctx,
             memory: None,
@@ -233,8 +244,7 @@ impl Runtime for Browser {
         }));
         let imports = imports(&inner, world).map_err(|e| describe(&e))?;
         // The load checks rejected `start` sections, so no module code runs.
-        let instance =
-            WebAssembly::Instance::new(&module, &imports).map_err(|e| describe(&e))?;
+        let instance = WebAssembly::Instance::new(&module, &imports).map_err(|e| describe(&e))?;
         let exports = instance.exports();
         let get = |name: &str| Reflect::get(&exports, &name.into()).ok();
         {

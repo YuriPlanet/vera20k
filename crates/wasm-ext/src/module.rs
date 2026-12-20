@@ -5,17 +5,20 @@
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use vera20k_int_infer::Package;
 use wasmparser::{FuncType, Payload, TypeRef, ValType, Validator, WasmFeatures};
 
 use crate::client::{CLIENT_IMPORT_MODULE, CLIENT_IMPORTS};
-use crate::decoder::{DECODER_IMPORT_MODULE, DECODER_IMPORTS};
 use crate::decide::{DecideRecord, ResultArea};
+use crate::decoder::{DECODER_IMPORT_MODULE, DECODER_IMPORTS};
 use crate::host::Ctx;
+use crate::infer_host::{self, Inference};
 use crate::instrument::{self, DEPTH, METER, STOP, STOP_BUDGET, STOP_DEPTH};
 use crate::sections::{self, Delivery, Sections};
 use crate::{
-    EventRecord, Export, Fault, IMPORTS, Limits, LoadError, MAX_MESSAGE_BYTES, ModuleState,
-    PAGE_BYTES, SIM_IMPORT_MODULE, SimHost, VarDecl,
+    EventRecord, Export, Fault, IMPORTS, INFER_IMPORTS, InferState, Limits, LoadError,
+    MAX_MESSAGE_BYTES, ModelDecl, ModuleState, PAGE_BYTES, SIM_IMPORT_MODULE,
+    SIM_IMPORT_MODULE_1_1, SimHost, VarDecl,
 };
 
 /// Which world a module belongs to (RFC section 1): it decides the import
@@ -172,6 +175,9 @@ pub struct SimModuleOn<R> {
     /// Their raw bits after the latest call, so a save or hash reads them
     /// without a mutable store.
     global_bits: Vec<u64>,
+    /// The bound models and the requests waiting (RFC 0003), moved into
+    /// the imports' context for each call.
+    infer: Inference,
 }
 
 #[allow(private_bounds)]
@@ -179,8 +185,15 @@ impl<R: Runtime> SimModuleOn<R> {
     /// Checks, rewrites and instantiates the module. No module code runs:
     /// modules with a `start` section are rejected.
     pub fn load(bytes: &[u8], limits: Limits) -> Result<Self, LoadError> {
-        check(bytes, World::Sim)?;
+        let infer = check(bytes, World::Sim)?;
         let sections = Arc::new(Sections::read(bytes).map_err(LoadError::Invalid)?);
+        // A module evaluating models declares them (RFC 0003 section 3).
+        if infer && sections.models.is_empty() {
+            return Err(LoadError::Invalid(format!(
+                "imports inference without declaring {}",
+                sections::MODELS
+            )));
+        }
         let delivery = sections.delivery;
         let max_pages = (limits.memory_bytes / PAGE_BYTES) as u64;
         let rewritten = instrument::rewrite(bytes, max_pages).map_err(LoadError::Invalid)?;
@@ -244,6 +257,7 @@ impl<R: Runtime> SimModuleOn<R> {
             delivery,
             globals: rewritten.mutable_globals,
             global_bits: Vec::new(),
+            infer: Inference::default(),
         };
         module.read_globals();
         Ok(module)
@@ -312,6 +326,143 @@ impl<R: Runtime> SimModuleOn<R> {
     /// `Wasm:name` actions).
     pub fn action_key(&self, name: &str) -> Option<i32> {
         self.sections.action_key(name)
+    }
+
+    /// The models the module's `vera.models` declares; an import's `model`
+    /// argument is an index into them.
+    pub fn models(&self) -> &[ModelDecl] {
+        &self.sections.models
+    }
+
+    /// Binds one package, or none for an unbound optional model, to each
+    /// declared model, in section order (RFC 0003 section 3). Refuses a
+    /// wrong count, an unbound required model and a package whose
+    /// interface differs from the declaration.
+    pub fn bind_models(&mut self, models: Vec<Option<Arc<Package>>>) -> Result<(), String> {
+        let declared = &self.sections.models;
+        if models.len() != declared.len() {
+            return Err(format!(
+                "{} models bound, the module declares {}",
+                models.len(),
+                declared.len()
+            ));
+        }
+        for (decl, package) in declared.iter().zip(&models) {
+            match package {
+                Some(package) => infer_host::matches(decl, package)?,
+                None if !decl.optional => {
+                    return Err(format!("required model {} is not bound", decl.name));
+                }
+                None => {}
+            }
+        }
+        if !self.infer.state.pending.is_empty() {
+            return Err("cannot rebind while requests are pending".into());
+        }
+        self.infer.models = models;
+        Ok(())
+    }
+
+    /// The packages [`SimModuleOn::bind_models`] bound, in section order;
+    /// empty when it never ran.
+    pub fn bound_models(&self) -> &[Option<Arc<Package>>] {
+        &self.infer.models
+    }
+
+    /// The next ticket and the requests waiting, which saves carry.
+    pub fn inference(&self) -> &InferState {
+        &self.infer.state
+    }
+
+    /// Puts back a state taken with [`SimModuleOn::inference`], after
+    /// [`SimModuleOn::bind_models`]. A save may come from anywhere, so this
+    /// checks what the imports ensured when they queued the requests: a
+    /// nonzero next ticket; nonzero, distinct tickets; each request for a
+    /// bound model, of 1 to [`crate::MAX_INFER_ROWS`] whole rows whose
+    /// `Embedding` indices lie in their tables; within submission, deadline and queue limits.
+    pub fn restore_inference(&mut self, state: InferState) -> Result<(), String> {
+        use crate::{INFER_FRAME_BYTES, INFER_FRAME_WORK, INFER_PENDING_BYTES, MAX_INFER_ROWS};
+        if state.next_ticket == 0 {
+            return Err("the next ticket is 0".into());
+        }
+        use std::collections::{BTreeMap, BTreeSet};
+        let mut tickets = BTreeSet::new();
+        let mut usage = BTreeMap::new();
+        let mut total = 0;
+        let mut slow = 0;
+        let latest = state
+            .pending
+            .iter()
+            .map(|r| r.frame)
+            .max()
+            .unwrap_or_default();
+        for request in &state.pending {
+            let ticket = request.ticket;
+            if ticket == 0 || !tickets.insert(ticket) {
+                return Err(format!("ticket {ticket} is 0 or repeated"));
+            }
+            if i32::from(request.delay_minus_one) >= crate::MAX_INFER_DELAY
+                || request.due() > i64::from(i32::MAX)
+                || request.due() <= i64::from(latest)
+            {
+                return Err(format!("ticket {ticket} has an invalid deadline"));
+            }
+            let package = self
+                .infer
+                .models
+                .get(request.model as usize)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| format!("ticket {ticket} names model {}", request.model))?;
+            let model = &package.model;
+            let rows = u64::from(request.rows);
+            let row = model.input_row_bytes() as u64;
+            if !(1..=MAX_INFER_ROWS).contains(&request.rows)
+                || request.input.len() as u64 != rows * row
+            {
+                return Err(format!(
+                    "ticket {ticket} holds {} bytes for {} rows",
+                    request.input.len(),
+                    request.rows
+                ));
+            }
+            if model.check_input(&request.input).is_err() {
+                return Err(format!(
+                    "ticket {ticket} has an index outside its model's tables"
+                ));
+            }
+            let cost = rows.saturating_mul(model.static_work());
+            let size = request.input.len() as u64 + rows * model.output_row_bytes() as u64;
+            for key in [(false, i64::from(request.frame)), (true, request.due())] {
+                let (work, bytes) = usage.entry(key).or_insert((0u64, 0u64));
+                *work = work.saturating_add(cost);
+                *bytes += size;
+                if *work > INFER_FRAME_WORK || *bytes > INFER_FRAME_BYTES {
+                    return Err(format!(
+                        "the requests of one frame need {work} work, {bytes} bytes"
+                    ));
+                }
+            }
+            total += cost;
+            slow += usize::from(request.delay_minus_one != 0);
+            if total > crate::INFER_PENDING_WORK || slow > crate::MAX_SLOW_REQUESTS {
+                return Err("pending inference limit exceeded".into());
+            }
+        }
+        if tickets.contains(&state.next_ticket) || state.pending_bytes() > INFER_PENDING_BYTES {
+            return Err("invalid next ticket or excessive pending bytes".into());
+        }
+        self.infer.restore(state);
+        Ok(())
+    }
+
+    /// At the end of a frame, discard all tickets due by that frame.
+    pub fn discard_inference_before(&mut self, frame: i32) {
+        self.infer.discard_through(frame);
+    }
+
+    /// Discards every request waiting, as when the module stops.
+    pub fn clear_inference(&mut self) {
+        self.infer.clear();
     }
 
     /// The notification names the module's `vera.notify` declares, with
@@ -518,14 +669,17 @@ impl<R: Runtime> SimModuleOn<R> {
         let host: NonNull<dyn SimHost + '_> = NonNull::from(host);
         // SAFETY: only the lifetime changes; `host` is cleared below.
         let host: NonNull<dyn SimHost> = unsafe { std::mem::transmute(host) };
+        let infer = std::mem::take(&mut self.infer);
         self.rt.with_ctx(|ctx| {
             ctx.host = Some(host);
             ctx.export = Some(export);
+            ctx.infer = infer;
         });
         let result = invoke(&mut self.rt, export.name(), args, budget);
-        self.rt.with_ctx(|ctx| {
+        self.infer = self.rt.with_ctx(|ctx| {
             ctx.host = None;
             ctx.export = None;
+            std::mem::take(&mut ctx.infer)
         });
         self.read_globals();
         result
@@ -624,7 +778,13 @@ pub(crate) fn export_shaped(
     let Some((_, ty)) = exports.iter().find(|(export, _)| export == name) else {
         return Ok(false);
     };
-    let list = |types: &[ValType]| types.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+    let list = |types: &[ValType]| {
+        types
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     match ty.params() == params && ty.results() == results {
         true => Ok(true),
         false => Err(LoadError::Invalid(format!(
@@ -651,9 +811,13 @@ pub(crate) fn allowed_features() -> WasmFeatures {
 /// The RFC section 3 checks: the feature allowlist, no `start` section,
 /// imports only from `world`'s import module with known names, and shape
 /// limits. [`Sections::read`] reads the custom sections; a client module may
-/// not declare `vera.vars` or `vera.notify`, which are the simulation's
-/// (appendix "Custom sections", RFC 10 "Notifications").
-pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
+/// not declare `vera.vars`, `vera.notify` or `vera.models`, which are the
+/// simulation's (appendix "Custom sections", RFC 10 "Notifications").
+///
+/// A simulation module selects one version from 1.0 through 1.2, using one
+/// of them for all its imports; 1.1 and later have [`INFER_IMPORTS`]. Returns
+/// whether the module imports one of those.
+pub(crate) fn check(bytes: &[u8], world: World) -> Result<bool, LoadError> {
     let invalid = |why: String| LoadError::Invalid(why);
     if bytes.len() > MAX_MODULE_BYTES {
         return Err(invalid(format!(
@@ -669,6 +833,8 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
             ))
         })?;
     let mut total_table_elements: u64 = 0;
+    let mut sim_version: Option<&str> = None;
+    let mut infer = false;
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
         match payload.map_err(|e| invalid(e.to_string()))? {
             Payload::StartSection { .. } => {
@@ -679,7 +845,10 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
             }
             Payload::CustomSection(section)
                 if world == World::Client
-                    && matches!(section.name(), sections::VARS | sections::NOTIFY) =>
+                    && matches!(
+                        section.name(),
+                        sections::VARS | sections::NOTIFY | sections::MODELS
+                    ) =>
             {
                 return Err(invalid(format!(
                     "a client module declares {}, which only simulation modules declare",
@@ -690,16 +859,44 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
                 let module = world.import_module();
                 for import in imports.into_imports() {
                     let import = import.map_err(|e| invalid(e.to_string()))?;
-                    if import.module != module {
+                    let minor_1 = world == World::Sim && import.module == SIM_IMPORT_MODULE_1_1;
+                    let minor_2 =
+                        world == World::Sim && import.module == crate::SIM_IMPORT_MODULE_1_2;
+                    if import.module != module && !minor_1 && !minor_2 {
+                        let available = match world {
+                            World::Sim => format!(
+                                "{module}, {SIM_IMPORT_MODULE_1_1} or {}",
+                                crate::SIM_IMPORT_MODULE_1_2
+                            ),
+                            _ => module.to_owned(),
+                        };
                         return Err(invalid(format!(
-                            "imports {}::{}; only {module} is available",
+                            "imports {}::{}; only {available} is available",
                             import.module, import.name
                         )));
+                    }
+                    if world == World::Sim {
+                        match sim_version {
+                            Some(version) if version != import.module => {
+                                return Err(invalid(format!(
+                                    "imports from both {version} and {}; one module uses one version",
+                                    import.module
+                                )));
+                            }
+                            _ => sim_version = Some(import.module),
+                        }
                     }
                     if !matches!(import.ty, TypeRef::Func(_)) {
                         return Err(invalid(format!("imports non-function {}", import.name)));
                     }
-                    if !world.imports().iter().any(|(name, _)| *name == import.name) {
+                    let inference = (minor_1 || minor_2)
+                        && INFER_IMPORTS.iter().any(|(n, _)| *n == import.name)
+                        || minor_2
+                            && crate::INFER_IMPORTS_1_2
+                                .iter()
+                                .any(|(n, _)| *n == import.name);
+                    infer |= inference;
+                    if !inference && !world.imports().iter().any(|(name, _)| *name == import.name) {
                         return Err(invalid(format!("imports unknown function {}", import.name)));
                     }
                 }
@@ -743,7 +940,7 @@ pub(crate) fn check(bytes: &[u8], world: World) -> Result<(), LoadError> {
             _ => {}
         }
     }
-    Ok(())
+    Ok(infer)
 }
 
 /// `vera.delivery` must hold at least `min_bytes` (one `EventRecord` for a

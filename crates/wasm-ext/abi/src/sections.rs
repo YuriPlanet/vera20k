@@ -10,6 +10,40 @@ pub const VARS: &str = "vera.vars";
 pub const ACTIONS: &str = "vera.actions";
 pub const DELIVERY: &str = "vera.delivery";
 pub const NOTIFY: &str = "vera.notify";
+/// The models a `vera:sim@1.1` module evaluates (RFC 0003 section 3).
+pub const MODELS: &str = "vera.models";
+
+/// Models one module may declare.
+pub const MAX_MODELS: usize = 8;
+/// Longest model name, in bytes: what a launch's binding admits.
+pub const MAX_MODEL_NAME: usize = 64;
+
+/// The type and length of a model's request row or of one of its outputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ModelTensor {
+    /// Element width: 8 or 16, or 32 for an output that is an `i32` head.
+    pub bits: u8,
+    pub len: u32,
+}
+
+/// Outputs one model may have.
+pub const MAX_MODEL_OUTPUTS: usize = 256;
+
+/// One `vera.models` entry: the structural interface a module was built
+/// for. The launch binds a package to it by `name`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ModelDecl {
+    /// ASCII, compared case-insensitively.
+    pub name: String,
+    pub package_format: u16,
+    pub contract: u16,
+    pub input: ModelTensor,
+    /// A response row holds these one after another.
+    pub outputs: Vec<ModelTensor>,
+    /// An optional model may be left unbound: its imports answer
+    /// `NotFound`. A required one refuses a match that does not bind it.
+    pub optional: bool,
+}
 
 /// Variables one module may declare (open question 7).
 pub const MAX_VARS: usize = 4096;

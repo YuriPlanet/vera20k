@@ -14,8 +14,8 @@ use crate::sim::scenario_bootstrap::{
 };
 use crate::sim::scenario_session::ScenarioSession;
 use crate::skirmish_launch::{
-    BotSeat, PreFillHouseRoster, SKIRMISH_MAX_SLOT_COUNT, SkirmishAiSlot, SkirmishHumanSlot,
-    SkirmishLaunchMode, SkirmishLaunchOptions, SkirmishLaunchSession,
+    BotSeat, ModelBinding, PreFillHouseRoster, SKIRMISH_MAX_SLOT_COUNT, SkirmishAiSlot,
+    SkirmishHumanSlot, SkirmishLaunchMode, SkirmishLaunchOptions, SkirmishLaunchSession,
 };
 use crate::skirmish_modes::MpModeClass;
 
@@ -82,6 +82,10 @@ pub struct AuthoredMatchStart {
     /// empty, so a replay without bots reads as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bot_seats: Vec<BotSeat>,
+    /// The bot seats' model packages (RFC 0003 section 5), read and checked
+    /// as the bot files are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    model_bindings: Vec<ModelBinding>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,6 +152,7 @@ impl MatchStartBlueprint {
             personal_rules: options.personal_rules,
             campaign_carry_over: options.campaign_carry_over,
             bot_seats: launch.bot_seats().to_vec(),
+            model_bindings: launch.model_bindings().to_vec(),
         };
         let launch = if scripted_lockstep(admitted) {
             ReplayLaunch::Campaign(CampaignReplayStart::Slots(facts))
@@ -305,6 +310,10 @@ impl MatchStartBlueprint {
             .set_bot_seats(facts.bot_seats.clone())
             .map_err(anyhow::Error::msg)
             .context("invalid replay bot seats")?;
+        session
+            .set_model_bindings(facts.model_bindings.clone())
+            .map_err(anyhow::Error::msg)
+            .context("invalid replay model bindings")?;
         let mut launch = MatchLaunchDescriptor::from_resolved(session)
             .map_err(anyhow::Error::msg)
             .context("invalid replay launch")?

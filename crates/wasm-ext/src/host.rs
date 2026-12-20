@@ -12,14 +12,17 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use crate::infer_host::Inference;
+pub(crate) use crate::infer_host::{
+    infer_info, infer_run, infer_submit, infer_submit_at, infer_take,
+};
 use crate::sections::Sections;
 use crate::triggers::{ActionDef, NAME_MODULE_ACTION, TriggerDef};
 use crate::{
     ActionParams, ClientHost, ENTRY_COST, Export, Fault, FindPage, HOST_CALL_COST, INI_EVENT,
     INI_KEY, INI_REGISTRY, INI_SECTIONS, Invalid, MAX_NOTIFY_BYTES, MAX_SCAN, NAME_ACTION_KIND,
-    NAME_KINDS, NAME_NOTIFY,
-    NAME_PROPERTY, Order, Query, SKIPS_PER_OP, SimHost, Status, action_kind_id, action_kind_name,
-    ini_name_valid, property_id, property_name,
+    NAME_KINDS, NAME_NOTIFY, NAME_PROPERTY, Order, Query, SKIPS_PER_OP, SimHost, Status,
+    action_kind_id, action_kind_name, ini_name_valid, property_id, property_name,
 };
 
 /// What the imports keep per module, beside the runtime's own store data.
@@ -47,6 +50,9 @@ pub(crate) struct Ctx {
     pub session: Arc<[u8]>,
     /// Decoder modules: the lines `log` wrote, the latest [`MAX_DECODER_LOG`].
     pub decoder_log: Vec<String>,
+    /// Simulation modules: the inference imports' state, moved in for the
+    /// duration of a call ([`crate::SimModuleOn`] keeps it between calls).
+    pub infer: Inference,
 }
 
 /// The decoder log lines a context keeps.
@@ -73,6 +79,7 @@ impl Ctx {
             rng: 1,
             session: Arc::from(&[][..]),
             decoder_log: Vec::new(),
+            infer: Inference::default(),
         }
     }
 }
@@ -126,6 +133,12 @@ macro_rules! for_each_import {
         $wrap!("order", order(house: i64, ptr: i32, len: i32) -> i32);
         $wrap!("ini_register", ini_register(kind: i32, section: i32, ptr: i32, len: i32, key: i32, out: i32) -> i32);
         $wrap!("budget_left", budget_left() -> i32);
+        // vera:sim@1.1 and later: the load check refuses them under 1.0.
+        $wrap!("infer_info", infer_info(model: i32, out: i32, cap: i32, len_out: i32) -> i32);
+        $wrap!("infer_run", infer_run(model: i32, rows: i32, input: i32, in_len: i32, out: i32, cap: i32) -> i32);
+        $wrap!("infer_submit", infer_submit(model: i32, rows: i32, input: i32, in_len: i32, ticket_out: i32) -> i32);
+        $wrap!("infer_submit_at", infer_submit_at(model:i32,rows:i32,input:i32,in_len:i32,k:i32,ticket_out:i32)->i32);
+        $wrap!("infer_take", infer_take(ticket: i32, out: i32, cap: i32) -> i32);
     };
 }
 pub(crate) use for_each_import;
@@ -139,7 +152,7 @@ fn enter<'a>(g: &'a mut dyn Guest, extra: u64) -> R<&'a mut dyn SimHost> {
     host(g)
 }
 
-fn host<'a>(g: &'a mut dyn Guest) -> R<&'a mut dyn SimHost> {
+pub(crate) fn host(g: &mut dyn Guest) -> R<&mut dyn SimHost> {
     match g.ctx().host {
         // SAFETY: see `Ctx::host`.
         Some(mut host) => Ok(unsafe { host.as_mut() }),
@@ -313,7 +326,9 @@ fn write_bytes(g: &mut dyn Guest, ptr: i32, bytes: &[u8]) -> Result<(), Invalid>
     memory_len(g)?;
     match g.write_memory(offset, bytes) {
         true => Ok(()),
-        false => Err(Invalid(format!("out pointer {ptr} is outside module memory"))),
+        false => Err(Invalid(format!(
+            "out pointer {ptr} is outside module memory"
+        ))),
     }
 }
 
@@ -615,7 +630,14 @@ pub(crate) fn unmodify(g: &mut dyn Guest, modifier: i64) -> R<i32> {
 
 /// `find`: runs a `Query`, writes references to `out` and a `FindResult`
 /// (count, reserved, next) to `res` ("Strings and buffers").
-pub(crate) fn find(g: &mut dyn Guest, query: i32, len: i32, out: i32, cap: i32, res: i32) -> R<i32> {
+pub(crate) fn find(
+    g: &mut dyn Guest,
+    query: i32,
+    len: i32,
+    out: i32,
+    cap: i32,
+    res: i32,
+) -> R<i32> {
     let cap = count_arg(cap, "capacity").map_err(|e| fail(g, e))?;
     let range = input_buffer(g, query, len)?;
     check_buffer(g, out, cap, 8).map_err(|e| fail(g, e))?;
@@ -689,7 +711,14 @@ pub(crate) fn var_set(g: &mut dyn Guest, scope: i64, var: i32, value: i64) -> R<
     Ok(result.map_err(|e| fail(g, e))? as i32)
 }
 
-pub(crate) fn action(g: &mut dyn Guest, kind: i32, target: i64, ptr: i32, len: i32, out: i32) -> R<i32> {
+pub(crate) fn action(
+    g: &mut dyn Guest,
+    kind: i32,
+    target: i64,
+    ptr: i32,
+    len: i32,
+    out: i32,
+) -> R<i32> {
     deny_in_decide(g, "action")?;
     let range = input_buffer(g, ptr, len)?;
     charge(g, HOST_CALL_COST)?;

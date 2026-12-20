@@ -11,8 +11,9 @@
 //! and are rejected: a module declares each section in one place.
 
 pub use vera20k_wasm_ext_abi::sections::{
-    ACTIONS, DELIVERY, Delivery, MAX_NOTIFY_NAMES, MAX_VARS, NOTIFY, VARS, VarDecl, VarScope,
-    Visibility, notify_collision, notify_id,
+    ACTIONS, DELIVERY, Delivery, MAX_MODEL_NAME, MAX_MODEL_OUTPUTS, MAX_MODELS, MAX_NOTIFY_NAMES,
+    MAX_VARS, MODELS, ModelDecl, ModelTensor, NOTIFY, VARS, VarDecl, VarScope, Visibility,
+    notify_collision, notify_id,
 };
 
 /// What a module's custom sections declare.
@@ -26,6 +27,8 @@ pub struct Sections {
     /// `vera.notify`: the notification names the module sends, with their
     /// IDs ([`notify_id`]), in section order (RFC 0001 section 10).
     pub notify: Vec<(String, i32)>,
+    /// `vera.models`, in section order: a model's index is its position.
+    pub models: Vec<ModelDecl>,
 }
 
 impl Sections {
@@ -34,7 +37,7 @@ impl Sections {
     pub fn read(module: &[u8]) -> Result<Self, String> {
         let mut sections = Self::default();
         let (mut saw_vars, mut saw_actions, mut saw_delivery) = (false, false, false);
-        let mut saw_notify = false;
+        let (mut saw_notify, mut saw_models) = (false, false);
         for payload in wasmparser::Parser::new(0).parse_all(module) {
             let wasmparser::Payload::CustomSection(section) = payload.map_err(|e| e.to_string())?
             else {
@@ -46,6 +49,7 @@ impl Sections {
                 ACTIONS => &mut saw_actions,
                 DELIVERY => &mut saw_delivery,
                 NOTIFY => &mut saw_notify,
+                MODELS => &mut saw_models,
                 _ => continue,
             };
             if std::mem::replace(seen, true) {
@@ -56,6 +60,7 @@ impl Sections {
                 VARS => parse_vars(data).map(|vars| sections.vars = vars),
                 ACTIONS => parse_actions(data).map(|actions| sections.actions = actions),
                 NOTIFY => parse_notify(data).map(|notify| sections.notify = notify),
+                MODELS => parse_models(data).map(|models| sections.models = models),
                 _ => parse_delivery(data).map(|delivery| sections.delivery = Some(delivery)),
             };
             parsed.map_err(|e| format!("{name}: {e}"))?;
@@ -251,6 +256,73 @@ fn parse_notify(data: &[u8]) -> Result<Vec<(String, i32)>, String> {
     }
     reader.end()?;
     Ok(names)
+}
+
+/// `format: u8 = 1, count: u32, [{ name_len: u16, name, package_format:
+/// u16, contract: u16, optional: u8, in_bits: u8, in_len: u32,
+/// output_count: u16, [{ bits: u8, len: u32 }; output_count] }; count]`
+/// (RFC 0003 section 3). Also rejects more than [`MAX_MODELS`] entries, an
+/// empty or repeated name or one longer than [`MAX_MODEL_NAME`] bytes, an input other than 8 or 16 bits, no outputs or
+/// more than [`MAX_MODEL_OUTPUTS`], an output other than 8, 16 or 32 bits,
+/// a zero length and an `optional` byte other than 0 or 1.
+fn parse_models(data: &[u8]) -> Result<Vec<ModelDecl>, String> {
+    let mut reader = Reader { data, at: 0 };
+    reader.format()?;
+    let count = u32::from_le_bytes(reader.array()?);
+    if count as usize > MAX_MODELS {
+        return Err(format!("declares {count} models, limit {MAX_MODELS}"));
+    }
+    let mut models: Vec<ModelDecl> = Vec::with_capacity(count as usize);
+    for index in 0..count {
+        let name = reader.name()?;
+        if name.is_empty() || name.len() > MAX_MODEL_NAME {
+            return Err(format!(
+                "model {index} has a name of {} bytes, must be 1 to {MAX_MODEL_NAME}",
+                name.len()
+            ));
+        }
+        if models.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
+            return Err(format!("duplicate name {name}"));
+        }
+        let package_format = u16::from_le_bytes(reader.array()?);
+        let contract = u16::from_le_bytes(reader.array()?);
+        let [optional, in_bits] = reader.array()?;
+        let tensor = |bits: u8, len: u32, allowed: &[u8]| {
+            if !allowed.contains(&bits) || len == 0 {
+                return Err(format!("{name} has a tensor of {len} × {bits} bits"));
+            }
+            Ok(ModelTensor { bits, len })
+        };
+        let input = tensor(in_bits, u32::from_le_bytes(reader.array()?), &[8, 16])?;
+        let output_count = usize::from(u16::from_le_bytes(reader.array()?));
+        if !(1..=MAX_MODEL_OUTPUTS).contains(&output_count) {
+            return Err(format!(
+                "{name} has {output_count} outputs, must be 1 to {MAX_MODEL_OUTPUTS}"
+            ));
+        }
+        let mut outputs = Vec::with_capacity(output_count);
+        for _ in 0..output_count {
+            let [bits] = reader.array()?;
+            outputs.push(tensor(
+                bits,
+                u32::from_le_bytes(reader.array()?),
+                &[8, 16, 32],
+            )?);
+        }
+        if optional > 1 {
+            return Err(format!("{name} has optional byte {optional}"));
+        }
+        models.push(ModelDecl {
+            name,
+            package_format,
+            contract,
+            input,
+            outputs,
+            optional: optional == 1,
+        });
+    }
+    reader.end()?;
+    Ok(models)
 }
 
 /// `format: u8 = 1, offset: u32, bytes: u32`.

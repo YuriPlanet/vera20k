@@ -320,6 +320,93 @@ struct PathCell {         // 8 字节：PathFound 结果区中的一个格子（
 
 `get_many` 和 `client_get_many` 的 `out` 是按行排列的 `n × m` 个 `i64`：第 `i` 个引用的第 `j` 个属性在 `out[i * m + j]`；空引用或已消失的引用整行写 0，状态为 `Gone`。各项沿用单项读取的空值和状态；写入的槽数（含空值）写入 `count_out`，返回行优先顺序的首个非 `Ok` 状态，全部成功时为 `Ok`。有效空批次返回 `(0, Ok)`。
 
+### 推理布局
+
+`InferInfo` 由 `infer_info` 写入（[RFC 0003](0003-deterministic-integer-inference.md)）：32 字节，每个输出再加 12 字节。刻度是一个整数步长对应的实数值，按 IEEE 754 `f32` 位模式存放：模块用它量化请求、解读响应，引擎从不读它。
+
+```rust
+format: u16,              // 包布局版本，1
+contract: u16,            // 算术契约版本，1 / 2
+in_bits: u8,              // 8 或 16：请求行的元素类型
+reserved: u8,
+outputs: u16,             // 输出个数
+in_len: u32,              // 每个请求行的元素数
+in_scale: u32,            // f32 位模式
+work: u64,                // 每行静态工作量（RFC 0003 第 1 节"费用"）
+max_rows: u32,            // 每次调用的行数上限
+reserved: u32,
+[{ bits: u8,              // 8、16 或 32
+   reserved: [u8; 3],
+   len: u32,              // 元素数
+   scale: u32 }; outputs] // f32 位模式
+```
+
+模型包（草案），小端序。每条记录从 4 字节边界开始，数组之后用 0 字节补齐到下一个边界。以下情况拒绝该包：magic 或版本不认识、`file_len` 与文件长度不符、记录截断、末尾有多余字节、保留字节或填充字节非 0、记录与值表不一致、违反 RFC 0003 第 4 节任一规则，或证明项与加载器自己证明的不同。
+
+```rust
+magic: [u8; 4],           // "SCIM"
+format: u16,              // 1
+contract: u16,            // 1 / 2
+file_len: u64,
+n_values: u32,            // 1..65536
+n_ops: u32,               // 1..65536
+n_outputs: u32,           // 1..256
+flags: u32,               // 0
+[{ bits: u8, reserved: [u8; 3], len: u32, scale: u32 }; n_values]
+[{ opcode: u16, flags: u16, body_len: u32, name_len: u16, reserved: u16,
+   name: [u8; name_len],  // ASCII，可为空；任何规则都不读它
+   body: [u8; body_len] }; n_ops]
+outputs: [u32; n_outputs] // 值编号，即响应行的顺序
+[{ count: u32, [{ key: u32, value: u64, limit: u64 }; count] }; n_ops]
+```
+
+值 0 是请求行（`bits` 为 8 或 16）。每个算子写一个新值 `dst`，只读在它之前写过的值；`src`、`a`、`b`、`mask` 和 `parts` 指名这些值（`u32`）。`bits` 为 32 的值只能是 `Linear` 或 `GroupLinear` logits 头的输出，任何算子都不读它。`M` 和 `n` 是一次重缩放（RFC 0003 第 4.3 节）。
+
+| `opcode` | 算子 | `body` |
+| --- | --- | --- |
+| 1 | `Linear` | `src, dst, in_bits: u8, out_bits: u8, reserved: u16, k, c, segment, n_scales: u32`（`segment` 为 0：不分段），`scales: [u32; n_scales]`（权重刻度的 `f32` 位模式），`weights: [i8; c·k]`（逐行），`bias: [i32; c]`，`out_bits` 不是 32 时再接 `m: [u16; c]`、`n: [u8; c]` |
+| 2 | `ReLU` | `src, dst` |
+| 3 | `LUT_i8` | `src, dst, table: [i8; 256]`（下标 `x + 128`） |
+| 4 | `Softmax_int` | `src, dst, in_bits: u8, ds: u8, reserved: u16, lut: [u16; 256]` |
+| 5 | `LayerNorm_int` | `src, dst, out_bits: u8, n: u8, m: u16, d: u32, gamma: [i16; d], beta: [i32; d]` |
+| 6 | `ResAdd` | `a, b, dst, bits: u8, reserved: [u8; 3]` |
+| 7 | `MaskedSum` | `src, mask, mask_column, dst, items, features: u32, in_bits: u8, out_bits: u8, m: u16, n: u8, reserved: [u8; 3]` |
+| 8 | `Concat` | `dst, count: u32, parts: [u32; count]`（1..1024） |
+| 9 | `Embedding` | `column, dst: u32, bits: u8, reserved: [u8; 3], vocab, len: u32, table: [i8 或 i16; vocab·len]` |
+| 10 | `BatchMatMul` | `a, b, dst, B, R, K, C: u32, M: u16, n: u8, reserved: u8` |
+| 11 | `Gather` | `src, dst, count: u32, indices: [u32; count]` |
+| 12 | `GroupLinear` | `G: u32` + `Linear` |
+| 13 | `GroupLayerNorm` | `G: u32` + `LayerNorm_int` |
+| 14 | `MaskedSoftmax` | `G, mask: u32` + `Softmax_int` |
+
+含编号 10–14 的图使用契约 2，其余图使用契约 1。声明和 `InferInfo.contract` 必须与包头一致。分组体的维度和证明按单组记录，`InferInfo` 报告完整工作量。编号 10 依次记录键 1、2、7，点积界为 K·A_max(a)·128。编号 11 无证明项。API 1.2 包含 1.1 的所有导入。
+
+算子的证明项（RFC 0003 第 4.6 节）按 key 升序排列，但 `requant_max`（每个做重缩放的算子都有）放在最后。`A_max` 对 `i8` 为 128，对 `i16` 为 32768。`Linear` 不分段时有 1、2，分段时有 1 和 3 到 6；`LayerNorm_int` 有 8 到 16；`Softmax_int` 有 17 到 19；`MaskedSum` 有 20；`ResAdd` 有 21；`ReLU`、`LUT_i8`、`Concat` 和 `Embedding` 没有。
+
+| `key` | 名字 | 值 | 上限 |
+| --- | --- | --- | --- |
+| 1 | `k` | 点积长度 | 262,144 |
+| 2 | `dot_max` | 不分段：`max_o Σ|w| · A_max + |b|` | 2^31 − 1 |
+| 3 | `seg_len` | 段长 | `i8` 输入 65,536，`i16` 输入 256 |
+| 4 | `seg_count` | 段数 | 262,144 |
+| 5 | `seg_max` | 最大一段的 `max_o Σ|w| · A_max` | 2^30 |
+| 6 | `wide_max` | 分段：`max_o Σ|w| · A_max + |b|` | 2^63 − 1 |
+| 7 | `requant_max` | `max_o acc_bound · M + 2^(n−1)` | 2^62 − 1 |
+| 8 | `ln_sum_max` | `D · 128` | 2^31 − 1 |
+| 9 | `ln_diff_max` | `|x − μ|` | 255 |
+| 10 | `ln_sumsq_max` | `D · 255²` | 2^31 − 1 |
+| 11 | `isqrt_in_max` | `var + 1` | 65,535 |
+| 12 | `isqrt_iter_max` | 平方根的最大中间值 | 65,535 |
+| 13 | `sigma_max` | `σ` | 255 |
+| 14 | `ln_cg_max` | `255 · max|γ|` | 2^31 − 1 |
+| 15 | `ln_beta_max` | `max|β|` | 2^30 |
+| 16 | `ln_z_max` | `255 · max|γ| + max|β|` | 2^31 − 1 |
+| 17 | `sm_diff_max` | `m − x`：255 或 65,535 | 2^32 − 1 |
+| 18 | `sm_sum_max` | `D · max(lut)` | 2^31 − 1 |
+| 19 | `sm_num_max` | `max(lut) · 32767` | 2^31 − 1 |
+| 20 | `ms_sum_max` | `N · A_max` | 2^27 |
+| 21 | `ra_sum_max` | `2 · A_max` | 65,536 |
+
 ### 自定义段
 
 SDK 构建时写入；小端序，紧密排列（不对齐）；每段以格式版本字节开头；名字为 `u16` 字节长度加 ASCII 字节，按 ASCII 规则统一大小写（[RFC 12](0001-wasm-extension-modules.md#12-版本与-abi)）。格式版本不认识、内容截断、末尾有多余字节、名字不是 ASCII 或在段内重复时，加载拒绝该模块。
@@ -344,7 +431,22 @@ count: u32,
 format: u8,               // 1
 offset: u32,              // 投递区在模块内存中的偏移
 bytes: u32,               // 投递区的字节数
+
+// vera.models（RFC 0003 第 3 节）
+format: u8,               // 1
+count: u32,               // 至多 8
+[{ name_len: u16, name: [u8; name_len],   // 逻辑模型名：ASCII，1..64 字节，不分大小写不得重复
+   package_format: u16,   // 1
+   contract: u16,         // 算术契约版本，1 / 2
+   optional: u8,          // 0 必需，1 可选
+   in_bits: u8,           // 8 或 16
+   in_len: u32,           // 每个请求行的元素数
+   output_count: u16,     // 1..256
+   [{ bits: u8,           // 8、16 或 32
+      len: u32 }; output_count] }; count]
 ```
+
+导入任一 `infer_*` 函数的模块必须声明 `vera.models`。
 
 `vera.actions` 供 INI 和 `lookup(ModuleAction, name)` 分派；加载时检查 `vera.notify` 的名字哈希冲突。`vera.vars.scope` 为 0 全局、1 所属方、2 对象，可见度见 8.3。`vera.delivery` 供事件、决定及结果区、消息和通知共用；单条消息不得超过投递区容量。
 
@@ -416,6 +518,11 @@ bytes: u32,               // 投递区的字节数
 | 23 | `order` | `(house: i64, ptr, len) -> i32` | 为电脑所属方 `house` 排入一条标准玩家指令（`Order`），下一帧执行，像该所属方的玩家输入一样校验（[RFC 6g](0001-wasm-extension-modules.md#6g-所属方指令)） | all |
 | 24 | `ini_register` | `(kind: i32, section: i32, name: ptr, len, key: i32, out: ptr) -> i32` | 注册一个 INI 名字（`IniKind`，[RFC 6h](0001-wasm-extension-modules.md#6h-ini-注册)）；`section` 对 `Key` 为 `IniSection`，对 `Event` 为 0 对象事件、1 全局事件，对 `Registry` 为 0；`key` 为处理函数的分派键（`Event` 忽略）；`out` 写入 `i32`：`Event` 为事件 ID，其他为 0。名字已被注册或以 `Vera.` 开头为 `Refused`；名字不合法、超过数量上限或不在初始化函数中调用为非法参数 | init |
 | 25 | `budget_left` | `() -> i32` | 扣除本次调用的 50 次运算费用后，当前调用剩余的运算次数（余量不足则触发故障，上限钳制为 `i32::MAX`）。读取加载时改写插入的共享运算计量器，每个运行时结果一致；不会失败，直接返回值，没有状态。0.6.3 之前没有 | init、rules、all、decide |
+| 26 | `infer_info` | `(model: i32, out: ptr, cap: i32, len_out: ptr) -> i32` | `vera:sim@1.1`。写入模型的 `InferInfo`，并把长度（`i32`）写入 `len_out`；`cap` 小于该长度时只写长度并返回 `Refused`。未绑定的可选模型返回 `NotFound`（[RFC 0003](0003-deterministic-integer-inference.md#1-导入)） | init、all、decide |
+| 27 | `infer_run` | `(model: i32, rows: i32, in: ptr, in_len, out: ptr, cap: i32) -> i32` | `vera:sim@1.1`。立即计算 `rows` 行并写入响应行（[RFC 0003](0003-deterministic-integer-inference.md#1-导入)） | all、decide |
+| 28 | `infer_submit` | `(model: i32, rows: i32, in: ptr, in_len, ticket_out: ptr) -> i32` | `vera:sim@1.1`。排入 `rows` 行，写入票据（`u32`），其结果由下一帧的 `infer_take` 取回 | all |
+| 29 | `infer_take` | `(ticket: i32, out: ptr, cap: i32) -> i32` | 仅在 F+k 帧写回一次。提前取返回 `Refused`，过期、未知或已取返回 `Gone`。 | all |
+| 30 | `infer_submit_at` | `(model: i32, rows: i32, in: ptr, in_len: i32, k: i32, ticket_out: ptr) -> i32` | 仅限 1.2。在 F 帧提交，F+k 帧取票，1 ≤ k ≤ 60。 | all |
 
 - `on_rules` 中对类型引用和全局规则引用的 `set` 等于以值的 INI 文本调用 `rules_set`（0.1.0 未实现：返回 `Unsupported`）；`get` 读到本层之前处理过的值。触发器、动作、变量、修饰器、`find` 和其他引用的读写返回 `Unsupported`。
 - 写入函数：`set`、`modify`、`unmodify`、`rules_set`、`var_set`、`trigger_create`、`trigger_remove`、`trigger_bind`、`trigger_unbind`、`action`、`send_notify`、`order`、`ini_register`。

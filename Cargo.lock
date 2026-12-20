@@ -4415,6 +4415,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-int-infer"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "vera20k-map"
 version = "0.1.0"
 dependencies = [
@@ -4950,6 +4957,7 @@ dependencies = [
  "js-sys",
  "security-framework",
  "serde",
+ "vera20k-int-infer",
  "vera20k-wasm-ext-abi",
  "wasm-bindgen",
  "wasm-encoder 0.245.1",

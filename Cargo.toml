@@ -70,6 +70,7 @@ members = [
     "crates/gui",
     "crates/wasm-ext/abi",
     "crates/wasm-ext",
+    "crates/int-infer",
     "services/relay-protocol",
     "services/relay",
     "android/lib_main",
@@ -564,6 +565,13 @@ opt-level = 1
 # benchmarks with --release.
 [profile.test]
 opt-level = 0
+
+# The integer inference reference test evaluates a 200,000-feature layer on
+# 4,096 rows (crates/int-infer/src/reference_tests.rs). Unoptimized it takes
+# about half a minute; the crate is small, so its test build optimizes it
+# and the test runs with the library suite.
+[profile.test.package.vera20k-int-infer]
+opt-level = 3
 
 # Test builds of the client crate carry no debug info. On macOS a test
 # executable with line tables keeps every compiler object it was linked from

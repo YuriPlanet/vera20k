@@ -1136,6 +1136,29 @@ const HISTORY: &[Writer] = &[
         after: &[0x89D3_E5C3],
         adds: &[Variant("Command", "SelectGesture")],
     },
+    // The model packages bound to each module, the save's table of their
+    // bytes and each module's inference requests (RFC 0003 section 5).
+    // Older modules bound none and queued none.
+    Writer {
+        layout: 0xE83F_51A4,
+        after: &[0xE752_322A],
+        adds: &[
+            Fields("SavedSlot", &["models", "inference"]),
+            Fields("SavedExtModules", &["model_packages"]),
+        ],
+    },
+    // Older tickets were always due on the next frame (encoded as zero).
+    Writer {
+        layout: 0xC54D_714C,
+        after: &[0xE83F_51A4],
+        adds: &[Fields("InferRequest", &["delay_minus_one"])],
+    },
+    // Merge selection gestures and delayed inference requests.
+    Writer {
+        layout: 0xE8A1_0D2D,
+        after: &[0xE6BC_4DF9, 0xC54D_714C],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
