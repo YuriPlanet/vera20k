@@ -169,6 +169,19 @@ pub(crate) fn queried_flight_height_with_quiet(
     })
 }
 
+/// Read just the attack decision for a target. The non-stamping lookup
+/// below lets a selection share the map without allocating a private
+/// fallback cell for every attacker.
+#[inline]
+pub fn above_manual_attack_cutoff(
+    entity: &crate::sim::game_entity::GameEntity,
+    on_bridge: bool,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> bool {
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+    above_manual_target_cutoff(entity, on_bridge, cells.as_ref())
+}
+
 /// Object attacks and ordinary vehicle repairs require a height strictly above
 /// -20, even under force fire. A pointer query must never stamp a missing cell.
 #[inline]
@@ -553,6 +566,7 @@ pub(crate) mod tests {
         terrain.stamp_dummy_cell_requested_coord(21, -47);
         terrain.test_set_dummy_cell_level_slope(2, 0);
         let cells = NativeCellQuery::canonical(&terrain);
+        let _guard = terrain.shared_cell_dummy().guard_canonical_writes();
         for (x, level, slope) in [(7, 3, 1), (18, 2, 0)] {
             let mut tank = GameEntity::test_default(1, "MTNK", "Americans", x, 6);
             let [wx, wy] = crate::sim::movement::ground_pose::position_world_xy(&tank.position);
@@ -562,6 +576,10 @@ pub(crate) mod tests {
                     .set_exact_z_leptons_for_test(Some(surface - depth));
                 assert_eq!(
                     above_manual_target_cutoff(&tank, false, Some(&cells)),
+                    depth == 19
+                );
+                assert_eq!(
+                    above_manual_attack_cutoff(&tank, false, Some(&terrain)),
                     depth == 19
                 );
                 assert_eq!(terrain.dummy_cell_requested_coord(), (21, -47));
