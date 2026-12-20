@@ -155,11 +155,16 @@ pub use band_box::{BandBoxState, SelectAction};
 
 /// Only a reconciliation can certify an order for a specific world.
 /// A pending click takes priority over membership from the last tick.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum SelectionStatus {
     Unchecked,
-    Pending,
-    Current { revision: u64, rules: Option<u64> },
+    /// An empty list makes no prediction. Saves restore the authoritative
+    /// command and group, so the prediction is never needed for correctness.
+    Pending(Vec<u64>),
+    Current {
+        revision: u64,
+        rules: Option<u64>,
+    },
 }
 
 pub struct MatchInputState {
@@ -1268,7 +1273,25 @@ impl MatchInputState {
     }
 
     pub fn selection_order_pending(&self) -> bool {
-        self.selection_status == SelectionStatus::Pending
+        matches!(self.selection_status, SelectionStatus::Pending(_))
+    }
+
+    /// Keep the encounter order input already computed for a single gesture.
+    /// A batch of pending gestures is reconciled from the live stream.
+    pub(super) fn predict_selection_order(&mut self, order: Vec<u64>, contacts: Vec<u64>) {
+        self.selection_order = order;
+        self.selection_status = SelectionStatus::Pending(if self.selection_order_pending() {
+            Vec::new()
+        } else {
+            contacts
+        });
+    }
+
+    pub(super) fn predicted_selection_contacts(&self) -> &[u64] {
+        match &self.selection_status {
+            SelectionStatus::Pending(contacts) => contacts,
+            _ => &[],
+        }
     }
 
     pub(super) fn selection_order_is_current(&self, revision: u64, rules: Option<u64>) -> bool {
@@ -1288,7 +1311,7 @@ impl MatchInputState {
     pub fn replace_selection_order(&mut self, order: Vec<u64>, pending: bool) {
         self.selection_order = order;
         self.selection_status = if pending {
-            SelectionStatus::Pending
+            SelectionStatus::Pending(Vec::new())
         } else {
             SelectionStatus::Unchecked
         };

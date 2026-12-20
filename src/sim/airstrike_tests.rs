@@ -477,6 +477,131 @@ fn unequal_ammo_retarget_cancels_and_empties_entire_sortie() {
 }
 
 #[test]
+fn stopping_a_strike_after_a_failed_edge_search_kills_the_moving_plane_once() {
+    use crate::sim::command::Command;
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::motion_query::is_moving;
+
+    crate::test_fixture::on_game_stack(|| {
+        let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let rules = stock.rules;
+        // From the north, even the last search ring falls short of this
+        // playable area. Both planes enter at zero, one already in motion.
+        let header =
+            crate::map::map_file::parse_header(&crate::rules::ini_parser::IniFile::from_str(
+                "[Map]\nSize=0,0,40,144\nLocalSize=2,62,36,74\n",
+            ))
+            .unwrap();
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 7, 184);
+        sim.install_playfield_from_map_header(&header);
+        let owner = sim.intern("Russians");
+        let house = sim.houses.get_mut(&owner).unwrap();
+        house.set_is_human_for_test(true);
+        house.set_current_iq_for_test(0);
+        house.set_waypoint_edge_for_test(0);
+        let boris = sim
+            .spawn_object("BORIS", "Russians", 100, 100, 0, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("GAPOWR", "Americans", 103, 100, 0, &rules)
+            .unwrap();
+        let attack = Command::Attack {
+            attacker_id: boris,
+            target_id: target,
+        };
+        assert!(sim.apply_command("Russians", &attack, Some(&rules)));
+        let path = sim.path_grid_snapshot().unwrap();
+        let registry = Some(rules.overlay_registry());
+        let advance = |sim: &mut Simulation| {
+            let tick = sim.advance_tick(&[], Some(&rules), Some(&path), registry, 67);
+            assert!(tick.frame_committed);
+        };
+        for _ in 0..3 {
+            advance(&mut sim);
+        }
+        let planes = sim
+            .substrate
+            .airstrike_manager(boris)
+            .unwrap()
+            .aircraft()
+            .clone();
+        let [moving, waiting] = planes[..] else {
+            panic!("expected the two-plane sortie")
+        };
+        let mover = sim.entities().get(moving).unwrap();
+        assert_eq!((mover.position.rx(), mover.position.ry()), (0, 0));
+        assert_eq!(is_moving(mover), Some(true));
+        assert_eq!(is_moving(sim.entities().get(waiting).unwrap()), Some(false));
+        let hp = sim.entities().health(waiting).unwrap();
+        assert!(sim.airstrike_tint_active(target));
+        let stop = Command::Stop { entity_id: boris };
+        assert!(sim.apply_command("Russians", &stop, Some(&rules)));
+        assert!(!sim.airstrike_tint_active(target));
+        assert_eq!(sim.entities().health(waiting), Some(hp));
+        assert_eq!(sim.entities().health(moving).unwrap().current(), 0);
+        let wreck = sim.entities().get(moving).unwrap();
+        assert!(wreck.crash.is_crashing());
+        let fly = wreck.locomotor.as_ref().unwrap().fly_runtime().unwrap();
+        assert_eq!(fly.destination(), DriveCoord { x: 0, y: 0, z: 0 });
+        for _ in 0..44 {
+            advance(&mut sim);
+        }
+        assert!(planes.iter().all(|&id| !sim.entities().contains(id)));
+        assert_eq!(sim.houses.get(&owner).unwrap().stats().units_lost(), 1);
+    });
+}
+
+#[test]
+fn only_the_current_designator_hands_off_a_building_marker_on_stop() {
+    let rules = RuleSet::empty_for_test();
+    assert!(!rules.phobos());
+    let mut sim = Simulation::new();
+    let target = 4;
+    let mut building = GameEntity::test_default(target, "GAPOWR", "Americans", 15, 12);
+    building.set_category_for_test(EntityCategory::Structure);
+    sim.entities_mut_for_test().insert(building);
+    for (id, house) in [(1, "Russians"), (2, "Arabs"), (3, "Africans")] {
+        let mut unit = GameEntity::test_default(id, "BORIS", house, 12, 12);
+        unit.set_category_for_test(EntityCategory::Infantry);
+        unit.seldom.airstrike.attach_link(id);
+        let mut strike = AirstrikeManager::new(Default::default());
+        strike.aim_at(target);
+        unit.seldom.airstrike.install_manager(strike);
+        sim.entities_mut_for_test().insert(unit);
+    }
+    // The most recent designation need not be the last manager created.
+    for id in [3, 1, 2] {
+        Simulation::airstrike_mark_target(&sim.session, &mut sim.substrate, id, target, rules);
+    }
+    assert_eq!(airstrike_target_owner(sim.entities(), target), Some(2));
+    for stops in [
+        [(1, Some(2)), (2, Some(3)), (3, None)],
+        // With two replacements, the last manager created takes over.
+        [(2, Some(3)), (3, Some(1)), (1, None)],
+    ] {
+        let mut sim = sim.clone();
+        for (id, expected) in stops {
+            airstrike_clear_target(
+                &mut sim.substrate,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                &sim.map,
+                id,
+                rules,
+            );
+            assert_eq!(sim.substrate.airstrike_manager(id).unwrap().target(), None);
+            assert_eq!(airstrike_target_owner(sim.entities(), target), expected);
+            assert_eq!(sim.airstrike_tint_active(target), expected.is_some());
+        }
+    }
+}
+
+#[test]
 #[ignore = "slow; run when changing what it covers"]
 fn marker_restoration_uses_last_other_manager_even_after_its_sortie_finished() {
     let Some(mut f) = Fixture::new() else { return };

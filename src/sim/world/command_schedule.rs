@@ -845,6 +845,17 @@ pub fn pending_command_snapshot(
 }
 
 impl Simulation {
+    /// A later snapshot could put back members removed by this gesture's
+    /// callbacks. Keep subsequent input in gesture form until it commits.
+    pub fn has_pending_selection_gesture(&self) -> bool {
+        !self.session.execution_topology().is_lockstep()
+            && self.pending_commands.iter().any(|entry| {
+                entry
+                    .semantic()
+                    .is_some_and(|command| matches!(command.payload, Command::SelectGesture { .. }))
+            })
+    }
+
     /// Whether provisional local selection still has authoritative queued
     /// work. Derive this from the existing queue; selected-bit equality cannot
     /// distinguish an unconsumed snapshot from later lifecycle deselection.
@@ -875,8 +886,12 @@ pub fn has_pending_selection_commands(
         { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
     >,
 ) -> bool {
-    queued_commands(entities, session, houses, pending_commands, local_commands)
-        .any(|command| matches!(command.payload, Command::Select { .. }))
+    queued_commands(entities, session, houses, pending_commands, local_commands).any(|command| {
+        matches!(
+            command.payload,
+            Command::Select { .. } | Command::SelectGesture { .. }
+        )
+    })
 }
 
 // Rules-indexed records stay raw in the queues. Resolve their command
@@ -1622,6 +1637,7 @@ impl Simulation {
                         }
                     }
                     Command::Select { .. }
+                    | Command::SelectGesture { .. }
                     | Command::AssignControlGroup { .. }
                     | Command::MoveFlash { .. } => {
                         let _ = self.apply_one_due_command(

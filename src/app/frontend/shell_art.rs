@@ -17,6 +17,7 @@ use crate::app::renderer_state::RendererState;
 use crate::assets::asset_manager::AssetManager;
 use crate::map::preview::DecodedPreview;
 use crate::map::rmg::preview::PreviewImage;
+use crate::map::skirmish_scenarios::{SkirmishScenarioRecord, SkirmishScenarioSource};
 use crate::render::batch::BatchTexture;
 use crate::render::main_menu_shell_chrome::MainMenuShellChromeAtlas;
 use crate::render::movie_backdrop::{PlayerPictures, WidePage};
@@ -41,6 +42,16 @@ pub struct ShellArt {
     /// The selected map's preview, drawn by Skirmish, the setup room, the
     /// co-op score page and the enlarged preview.
     map_preview: Option<MapPreview>,
+    map_rows: Vec<MapRowPicture>,
+}
+
+/// Only keep the small texture, including a cached miss for a bad preview.
+/// Catalog indices move when an online map is installed.
+struct MapRowPicture {
+    source: SkirmishScenarioSource,
+    file: String,
+    size: (i32, i32),
+    texture: Option<BatchTexture>,
 }
 
 /// What a page made the map preview box show.
@@ -217,6 +228,7 @@ impl ShellArt {
     /// the in-game menu or a network dialog opens, and the main menu's until
     /// the first shell screen after it: each builds its atlas again then.
     pub fn release_chrome(&mut self) {
+        self.map_rows.clear();
         self.skirmish_chrome = None;
         self.main_menu_chrome = None;
     }
@@ -251,9 +263,43 @@ impl ShellArt {
         self.in_game_pictures = Default::default();
     }
 
-    /// The preview box shows nothing until a page makes its preview again.
+    /// Catalog reloads can replace map files in place.
     pub fn clear_map_preview(&mut self) {
         self.map_preview = None;
+        self.map_rows.clear();
+    }
+
+    /// A little over two pages, most recently shown last. Scrolling back a
+    /// row should not have to read a map or decompress its preview again.
+    pub fn map_row_texture(
+        &mut self,
+        renderer: &RendererState,
+        record: &SkirmishScenarioRecord,
+        size: (i32, i32),
+        load: impl FnOnce() -> Option<DecodedPreview>,
+    ) -> Option<BatchTexture> {
+        let rows = &mut self.map_rows;
+        let item = if let Some(i) = rows
+            .iter()
+            .position(|p| p.file == record.file_name && p.source == record.source && p.size == size)
+        {
+            rows.remove(i)
+        } else {
+            if rows.len() >= 24 {
+                rows.remove(0);
+            }
+            MapRowPicture {
+                file: record.file_name.clone(),
+                source: record.source.clone(),
+                size,
+                texture: load()
+                    .filter(|picture| picture_fits(renderer, picture))
+                    .map(|picture| picture_texture(renderer, &picture, size)),
+            }
+        };
+        let texture = item.texture.clone();
+        rows.push(item);
+        texture
     }
 
     /// A map's picture finished drawing (`app::map_picture`): a chooser
@@ -477,7 +523,7 @@ impl ShellArt {
     pub fn drop_device_art(&mut self) {
         self.skirmish_chrome = None;
         self.main_menu_chrome = None;
-        self.map_preview = None;
+        self.clear_map_preview();
         self.in_game_pictures.forget_device_art();
     }
 }

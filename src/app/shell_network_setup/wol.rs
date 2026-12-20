@@ -223,16 +223,12 @@ pub fn user_joined(
 ) -> anyhow::Result<()> {
     let pending = super::start_phase(protocol.as_ref()).in_progress()
         || protocol.as_ref().is_some_and(|protocol| protocol.locked);
-    if !pending {
-        session.free_network_seat_for_newcomer()?;
-    }
-    let place = if !session.host() {
+    let place = if pending {
+        None
+    } else if !session.host() {
         Some((None, false))
     } else if session.network_several_observers() {
-        // VERA's room, to its host's Max players.
-        session
-            .network_join_row(false)
-            .map(|(row, observer)| (Some(row), observer))
+        modern_join_row(session)?.map(|(row, observer)| (Some(row), observer))
     } else if session.network_no_open_player_row() {
         session.network_free_row(true).map(|row| (Some(row), true))
     } else {
@@ -240,7 +236,7 @@ pub fn user_joined(
             .network_free_row(false)
             .map(|row| (Some(row), false))
     };
-    let Some((row, observer)) = place.filter(|_| !pending) else {
+    let Some((row, observer)) = place else {
         sounds.push(UiSound::PlayerJoined);
         queue(
             protocol,
@@ -284,6 +280,17 @@ pub fn user_joined(
         service::NetworkSetupEvent::ParticipantJoined(human),
     )?;
     Ok(())
+}
+
+/// Keep the usual player and spectator preferences. If a former shared
+/// controller still occupies an extra row, the normal search can count
+/// the newly vacated start against that player. The newcomer can still
+/// replace the computer we just removed, as on LAN.
+fn modern_join_row(session: &mut MatchSession) -> anyhow::Result<Option<(u8, bool)>> {
+    let replaced = session.free_network_seat_for_newcomer()?;
+    Ok(session
+        .network_join_row(false)
+        .or_else(|| replaced.map(|row| (row, false))))
 }
 
 /// `0x785740` for another user leaving this game channel: PlayerLeft
@@ -1437,9 +1444,14 @@ pub fn verify_layout(
         shell_layout::shell_scale_for_screen((width as u32, height as u32))
     } else {
         let dialog = super::dialog(wol, shell_layout, session, session_mode);
-        crate::app::input::multiplayer_setup::page_layout(gpu, dialog, false)
-            .page
-            .scale
+        crate::app::input::multiplayer_setup::page_layout(
+            gpu,
+            dialog,
+            false,
+            session.campaign_room().is_some(),
+        )
+        .page
+        .scale
     };
     crate::ui::shell::modal::wol_verify_layout(width, height, scale)
 }
@@ -1671,6 +1683,59 @@ fn local_nickname(session: &MatchSession) -> String {
 #[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_shared_start_does_not_lose_the_newcomers_ai_seat() {
+        use crate::app::match_runtime::session::{NetworkReturnContext, NetworkRowKind, SeatPick};
+        use crate::skirmish_launch::{
+            AiDifficulty,
+            LaunchStartPosition::{Auto, Position},
+            battle_session,
+        };
+        let mut launch = battle_session("WIDE.MAP", &[]);
+        let mut guest = launch.local_player().clone();
+        guest.name = "Guest".into();
+        guest.raw_slot_index = Some(1);
+        guest.slot.color_random = true;
+        launch.humans.push(guest.clone());
+        let mode = launch.mode.clone();
+        let mut room = MatchSession::default();
+        room.enter_network(NetworkReturnContext::Wol);
+        room.accept_network_setup(launch, true, Some(7), true)
+            .unwrap();
+        room.select_network_map(mode, "WIDE.MAP".into(), 29)
+            .unwrap();
+        room.set_network_teams(None).unwrap();
+        room.set_network_people_limit(4).unwrap();
+        room.set_network_spectators(true).unwrap();
+        room.set_network_seat_picks(&[0, 1].map(|row| (row, SeatPick::Start(Position(1)))))
+            .unwrap();
+        room.choose_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+            .unwrap();
+        for row in 3..29 {
+            room.choose_network_row_kind(row, NetworkRowKind::Closed)
+                .unwrap();
+        }
+        assert_eq!(room.network_join_row(false), Some((29, false)));
+        // The third person took the extra row while two people shared.
+        guest.name = "Third".into();
+        guest.raw_slot_index = Some(29);
+        room.add_network_participant(guest.clone()).unwrap();
+        room.set_network_seat_picks(&[(0, SeatPick::Start(Auto))])
+            .unwrap();
+        assert_eq!(room.network_people_capacity(), Some(4));
+        assert_eq!(room.network_join_row(false), None);
+        assert_eq!(modern_join_row(&mut room).unwrap(), Some((2, false)));
+        assert!(room.network_setup().unwrap().opponents.is_empty());
+        guest.name = "Fourth".into();
+        guest.raw_slot_index = Some(2);
+        room.add_network_participant(guest).unwrap();
+        assert_eq!(modern_join_row(&mut room).unwrap(), None);
+        assert_eq!(
+            room.network_setup().unwrap().humans[2].raw_slot_index,
+            Some(29)
+        );
+    }
 
     #[test]
     fn balance_moves_seated_players_only_onto_listed_teams() {

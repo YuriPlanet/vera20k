@@ -116,9 +116,8 @@ pub struct NativeRulesSourceSnapshot {
     /// games
     /// ([`NativeRulesProcessOwner::use_personal_rules`]).
     personal_rules: PersonalRules,
-    /// VERA: the selected mod supplies the rules root
-    /// (`AssetManager::mod_supplies`), whose computers play Original AI
-    /// unless it sets `[General] VeraAI=` (`rules::vera_ai::mod_scenario_root`).
+    /// The selected mod supplies the rules root. Preserve its historical
+    /// AI default for recordings in `rules::vera_ai::mod_scenario_root`.
     mod_rules: bool,
     /// The game is an Ares game (`AssetManager::ships_ares`: it mounted
     /// `ares.mix`, or the player's Ares setting is On): Ares plays in every
@@ -833,11 +832,6 @@ impl NativeRulesProcessOwner {
         self.sources
             .personal_rules
             .set_building_production_queue(on);
-    }
-
-    /// The Options page's Original AI, read by the next scenario.
-    pub fn set_original_ai(&mut self, on: bool) {
-        self.sources.personal_rules.set_original_ai(on);
     }
 
     /// The skirmish Game Options' Fix Original Gameplay Bugs box, read by the

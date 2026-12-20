@@ -1746,6 +1746,32 @@ mod tests {
             },
             Some(&rules),
         ));
+        // Live input changes use the same local bit writes as snapshots.
+        use crate::sim::command::{Command, SelectionMutation};
+        for mutation in [
+            SelectionMutation {
+                select: vec![selected_id, steady_ally],
+                ..Default::default()
+            },
+            SelectionMutation {
+                deselect: vec![steady_ally],
+                ..Default::default()
+            },
+            SelectionMutation {
+                clear: true,
+                ..Default::default()
+            },
+        ] {
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::SelectGesture {
+                    mutation,
+                    planning: false
+                },
+                Some(&rules),
+            ));
+        }
+        assert!(!sim.substrate.entities.is_selected(steady_ally));
         assert!(
             !sim.substrate
                 .entities

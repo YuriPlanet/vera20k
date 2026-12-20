@@ -682,6 +682,160 @@ fn command_move_matches_native_action_line_destination_inputs() {
 }
 
 #[test]
+fn a_frozen_or_unpowered_jumpjet_releases_its_old_landing_cell_on_reassignment() {
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_ASCEND, STATE_DESCEND};
+    use crate::sim::occupancy::VEHICLE_OCCUPATION_BIT;
+    use crate::sim::world::{FrameEffects, Simulation};
+
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[Clear]\nHover=100%\n[VehicleTypes]\n0=SHAD\n\
+         [SHAD]\nStrength=175\nSpeed=14\nJumpJet=yes\nMovementZone=Fly\nLocomotor={}\n",
+        LocomotorKind::Jumpjet.clsid()
+    )))
+    .unwrap();
+    for (powered, warp_out, warp_in) in [
+        (false, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+        let id = sim
+            .spawn_object("SHAD", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let old = DriveCoord::cell(14, 10, 0);
+        let (unit, status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(id)
+            .unwrap();
+        status.set_warped_out_for_test(warp_out);
+        if warp_in {
+            unit.install_teleport_state_for_test(Some(TeleportState::for_test(
+                TeleportPhase::ChronoDelay,
+                10,
+                10,
+                3,
+            )));
+        }
+        let loco = unit.locomotor.as_mut().unwrap();
+        loco.set_powered_for_test(powered);
+        let jet = loco.jumpjet_runtime_mut().unwrap();
+        *jet = jet
+            .clone()
+            .with_phase_for_test(STATE_DESCEND)
+            .with_landing_latched_for_test(true)
+            .with_moving_for_test(true)
+            .with_destination_for_test(old);
+        unit.navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(14, 10)));
+        Simulation::object_raw_receiver_at(
+            &mut sim.substrate,
+            &sim.map.path_grid,
+            &sim.map.resolved_terrain,
+            id,
+            old,
+            true,
+            rules.ares_form(),
+        );
+        let reservation = |sim: &Simulation| {
+            sim.substrate.raw_cell_occupation.ground_bits(14, 10) & VEHICLE_OCCUPATION_BIT
+        };
+        assert_ne!(reservation(&sim), 0);
+
+        let goal = NavTargetRef::cell(11, 10);
+        assert!(sim.set_unit_destination(id, goal, &rules, true, &mut FrameEffects::default()));
+        assert_eq!(reservation(&sim), 0);
+        let (unit, status) = sim.entities().get_with_status(id).unwrap();
+        let loco = unit.locomotor.as_ref().unwrap();
+        let jet = loco.jumpjet_runtime().unwrap();
+        assert_eq!(unit.navigation.nav_com(), Some(goal));
+        assert_eq!(jet.destination(), DriveCoord::cell(11, 10, 0));
+        assert_eq!(jet.phase(), STATE_ASCEND);
+        assert!(!jet.landing_latched());
+        assert_eq!(loco.is_powered(), powered);
+        assert_eq!(status.is_warped_out(), warp_out);
+        assert_eq!(unit.is_warping_in(), warp_in);
+    }
+}
+
+#[test]
+fn a_queued_chopper_move_survives_the_last_tick_of_a_temporal_beam() {
+    use crate::sim::command::{Command, CommandEnvelope};
+    let Some(stock) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &stock.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena(rules, 7);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let allied = sim.intern("Americans");
+    let soviet = sim.intern("Russians");
+    let house = sim.houses.get_mut(&soviet).unwrap();
+    house.set_is_human_for_test(true);
+    house.set_current_iq_for_test(0);
+    let legionary = sim
+        .spawn_object("CLEG", "Americans", 12, 13, 192, rules)
+        .unwrap();
+    let chopper = sim
+        .spawn_object("SCHP", "Russians", 15, 13, 64, rules)
+        .unwrap();
+    let path = sim.path_grid_snapshot().unwrap();
+    // All orders are on the queue before the beam starts. With this seed,
+    // the target gets its last frozen turn just before the Move executes.
+    sim.queue_command(CommandEnvelope::new(
+        allied,
+        1,
+        Command::Attack {
+            attacker_id: legionary,
+            target_id: chopper,
+        },
+    ));
+    sim.queue_command(CommandEnvelope::new(
+        allied,
+        21,
+        Command::Stop {
+            entity_id: legionary,
+        },
+    ));
+    sim.queue_command(CommandEnvelope::new(
+        soviet,
+        33,
+        Command::Move {
+            entity_id: chopper,
+            target_rx: 24,
+            target_ry: 13,
+        },
+    ));
+    for frame in 1..=200 {
+        let commands = sim.take_due_commands();
+        let tick = sim.advance_tick(
+            &commands,
+            Some(rules),
+            Some(&path),
+            Some(rules.overlay_registry()),
+            67,
+        );
+        let (unit, status) = sim.entities().get_with_status(chopper).unwrap();
+        let at = (unit.position.rx(), unit.position.ry());
+        if frame == 33 {
+            assert_eq!(tick.executed_commands, 1);
+            assert!(status.is_warped_out());
+            assert_eq!(at, (15, 13));
+            assert_eq!(unit.navigation.nav_com(), Some(NavTargetRef::cell(24, 13)));
+        }
+        if frame == 34 {
+            assert!(!status.is_warped_out());
+        }
+        if at == (24, 13) {
+            assert!(frame > 33);
+            return;
+        }
+    }
+    panic!("the released chopper lost its queued destination");
+}
+
+#[test]
 fn live_drive_target_refresh_resumes_after_owner_warp_ends() {
     let (mut e, hot) = actor(&json!({"family":"drive","warp_in":true}));
     let before = e

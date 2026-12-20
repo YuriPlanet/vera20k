@@ -80,9 +80,8 @@ pub(crate) const REORDER_FRAMES: u32 = 450;
 /// Ore within a known enemy defense's ground reach and this many cells more
 /// is not safe.
 pub(crate) const DEFENSE_MARGIN: i32 = 3;
-/// Ore within this many cells of an enemy building it knows, or of a start
-/// place it has not seen while some enemy has no building it knows, is the
-/// enemy's doorstep.
+/// Ore within this many cells of an enemy building it knows is the enemy's
+/// doorstep.
 pub(crate) const DOORSTEP_CELLS: i32 = 16;
 /// Ore within this many cells of one of its buildings is its base's: enemy
 /// fighters there do not keep its harvesters off.

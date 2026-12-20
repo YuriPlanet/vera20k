@@ -104,11 +104,10 @@ intent shows in the original itself: the code path it has, the value it reads or
 sibling case that works. A choice that only looks weak, such as never mending a bridge or aiming
 a superweapon at a factory, stays as it is.
 
-With the box, every computer house plays them: Brutal, a computer on Original AI because of the
-Options' Original AI box or a mod's `[General] VeraAI=no`, Easy, Medium and VERA AI, and a
-map's own computer houses. VERA AI and the Easy and Medium computers already play the two
-harvester fixes in every game ([VERA AI](vera-ai.md#harvesters-from-its-war-factory)); the box
-adds them to Original AI. The enemy search follows the box for every computer. Human houses are
+With the box enabled, these fixes apply to every computer, including map-defined houses.
+[VERA AI](vera-ai.md#harvesters-from-its-war-factory) always uses the two harvester
+fixes. The box extends them to Easy, Medium, Brutal and map-defined computer houses.
+The enemy search follows the box for every computer. Human houses are
 not affected. A save or replay recorded with the box on by an earlier build can go out of sync
 once a computer plays one of these fixes; such recordings are not converted.
 

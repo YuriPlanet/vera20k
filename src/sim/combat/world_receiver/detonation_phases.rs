@@ -46,6 +46,7 @@ pub(super) fn enter_area_damage<'r>(
         warhead_ref: origin.2,
         object_list_layer: crate::sim::map::bridge_topology::ListLayer::Ground,
         routed_wall,
+        isolation_armed: false,
         entered,
     }
 }
