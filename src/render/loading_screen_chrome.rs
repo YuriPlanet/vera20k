@@ -499,8 +499,8 @@ pub fn build_loading_screen_atlas_with_composition<'a>(
 /// `LS800BkgdPal` at either width. `0x0072B2F0/0x0072B310` select the title/bar
 /// strips; `0x0072B340/0x0072B380` provide LDSCRN/SPLDBR palettes. The progress
 /// source is SPLDBR with that same SPLDBR palette, without a house-color remap.
-/// Missing title/bar shapes remain optional so the drawing owner can fill the
-/// corresponding native rectangles. Empty background names return no atlas;
+/// A missing picture, title or bar remains optional so the drawing owner can
+/// fill the corresponding native rectangle. Empty background names return no atlas;
 /// the caller must preserve the campaign family and its empty-art branch.
 pub fn build_campaign_loading_screen_atlas(
     gpu: &GpuContext,

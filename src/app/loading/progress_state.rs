@@ -147,9 +147,9 @@ pub struct NativeLoadingScreenState {
 }
 
 /// Whether campaign loading draws a blank frame: the mission names no picture,
-/// as in the original, or the atlas could not be built because the shared bar
-/// or palettes are missing. A named picture that is merely absent keeps its
-/// atlas. Loading proceeds either way.
+/// as in the original, or the atlas could not be built (the shared bar or
+/// palettes are missing, or the art exceeds the GPU's texture limit). A named
+/// picture that is merely absent keeps its atlas. Loading proceeds either way.
 fn campaign_chrome_suppressed(background_name: Option<&str>, atlas_present: bool) -> bool {
     background_name.is_some_and(|name| name.is_empty() || !atlas_present)
 }
