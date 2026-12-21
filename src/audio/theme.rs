@@ -337,9 +337,8 @@ pub struct ThemeAllowContext {
 #[derive(Debug)]
 pub struct ThemeRuntime {
     catalog: Option<ThemeCatalog>,
-    /// Resolved once with the startup resource stack: use the mod's authored
-    /// INTRO when playable, otherwise its first playable normal theme. Stock
-    /// play always keeps INTRO (`Main__PrepareSession @ 0x0052D9A0`).
+    /// The main menu's song, chosen once with the catalog
+    /// ([`select_menu_theme`]).
     menu_theme_index: Option<i32>,
     /// Player-supplied in-match BGM, indexed once from `musics/` at startup.
     /// `None` keeps the retail playlist exactly as gamemd drives it.
@@ -390,9 +389,9 @@ impl Default for ThemeRuntime {
     }
 }
 
-/// The menu theme: a mod's authored INTRO when playable, otherwise its first
-/// playable normal theme. Stock play always keeps INTRO
-/// (`Main__PrepareSession @ 0x0052D9A0`).
+/// The menu theme: `INTRO`, or where a mod's `INTRO` cannot play, the first
+/// playable normal song of the mod's own list. The other game's songs, which
+/// Mix Edition Playlists adds after that list, never stand in.
 fn select_menu_theme(
     catalog: &ThemeCatalog,
     mod_selected: bool,
@@ -406,6 +405,7 @@ fn select_menu_theme(
     catalog
         .entries()
         .iter()
+        .take(catalog.edition_len())
         .enumerate()
         .find(|(index, entry)| {
             *index as i32 != intro
