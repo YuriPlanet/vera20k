@@ -2,6 +2,174 @@
 
 use super::*;
 
+/// The frozen save at `path`, converted and decoded.
+fn frozen_world(path: &'static str) -> GameSnapshot {
+    let mut save = crate::sim::snapshot::storage::decode(crate::test_fixture::bytes(path)).unwrap();
+    migrate(&mut save).unwrap();
+    save_codec::deserialize(&save).unwrap()
+}
+
+/// No wave recorded the weapon slot that fired it up to v0.4.4. The frozen
+/// saves of that time hold no wave, so one is added to them.
+#[test]
+fn an_older_wave_converts_without_its_weapon_slot() {
+    use crate::sim::projectile::ProjectileCoord;
+    use crate::sim::wave::{Wave, WaveRecordedCell};
+
+    crate::test_fixture::on_game_stack(|| {
+        for (fixture, layout) in [
+            (
+                "tools/save_compatibility/fixtures/v0.3.8.sav",
+                V0_3_8_AND_0_3_9,
+            ),
+            (
+                "tools/save_compatibility/fixtures/storms-272bc4f52.sav",
+                V0_4_4,
+            ),
+        ] {
+            let mut snapshot = frozen_world(fixture);
+            let id = 0x00F0_0000;
+            let coord = |x, y| ProjectileCoord { x, y, z: 0 };
+            let mut wave = Wave::new(0, coord(2_688, 2_944), coord(3_712, 2_944));
+            wave.replace_recorded_cells(vec![WaveRecordedCell::real(11, 11)]);
+            snapshot.sim.waves_mut_for_test().spawn(id, wave);
+
+            let missing: &[(_, &[_])] = &[("Wave", &["emitting_weapon_index"])];
+            let mut save = snapshot
+                .serialize_previous_for_test(layout, missing)
+                .unwrap()
+                .expect("an older layout");
+            migrate(&mut save).unwrap_or_else(|error| panic!("{fixture}: {error}"));
+            let converted = GameSnapshot::load_with_resources(&save).unwrap();
+            let waves: Vec<_> = converted.sim.waves().iter().collect();
+            assert_eq!(waves.len(), 1, "{fixture}");
+            assert_eq!(waves[0].1.emitting_weapon_index(), None, "{fixture}");
+            assert!(
+                waves.into_iter().eq(snapshot.sim.waves().iter()),
+                "{fixture}"
+            );
+        }
+    });
+}
+
+/// `[ShieldTypes]` had no idle animations or transfer rules before the shield
+/// writer. The frozen saves of that time hold no shield type, so one is added
+/// to them.
+#[test]
+fn an_older_shield_type_converts_with_phobos_idle_and_transfer_defaults() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::phobos_shields::IdleAnimAction;
+    use crate::rules::ruleset::RuleSet;
+
+    crate::test_fixture::on_game_stack(|| {
+        let layers = RulesLayerStack::new(IniFile::from_str(
+            "[ShieldTypes]\n0=S\n[S]\nStrength=100\nArmor=steel\nPips.Background=PIPS\n",
+        ));
+        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        for (fixture, layout) in [
+            (
+                "tools/save_compatibility/fixtures/main-f5624a8ba.sav",
+                PHOBOS_OBJECT_STATE,
+            ),
+            (
+                "tools/save_compatibility/fixtures/bot-seats-05756bb86.sav",
+                BOT_SEATS,
+            ),
+        ] {
+            let mut snapshot = frozen_world(fixture);
+            *snapshot
+                .scenario_resources
+                .as_mut()
+                .expect("the frozen save holds its rules")
+                .test_processed_rules_mut() = layers.process().unwrap();
+
+            let missing: &[(_, &[_])] = &[(
+                "ShieldType",
+                &[
+                    "idle_anim",
+                    "idle_anim_yellow",
+                    "idle_anim_red",
+                    "idle_anim_damaged",
+                    "idle_anim_damaged_yellow",
+                    "idle_anim_damaged_red",
+                    "idle_anim_offline_action",
+                    "idle_anim_temporal_action",
+                    "allow_transfer",
+                    "allow_transfer_convert",
+                ],
+            )];
+            let mut save = snapshot
+                .serialize_previous_for_test(layout, missing)
+                .unwrap()
+                .expect("an older layout");
+            migrate(&mut save).unwrap_or_else(|error| panic!("{fixture}: {error}"));
+            let converted = GameSnapshot::load_with_resources(&save).unwrap();
+            let resources = converted.scenario_resources.as_ref().unwrap();
+            let converted = RuleSet::from_processed_rules(resources.processed_rules()).unwrap();
+            let shield = converted.shield_type("S").expect("the saved shield type");
+            assert_eq!(Some(shield), rules.shield_type("S"), "{fixture}");
+            assert_eq!(shield.idle_anim(1.0, 0.5, 0.25), None, "{fixture}");
+            assert_eq!(shield.idle_anim_offline_action(), IdleAnimAction::HIDES);
+            assert_eq!(shield.idle_anim_temporal_action(), IdleAnimAction::HIDES);
+        }
+    });
+}
+
+/// Jumpjets had no climb, crash or layer keys before the jumpjet-climb writer.
+/// The frozen saves of that time hold no jumpjet, so one is added to them.
+#[test]
+fn an_older_jumpjet_converts_with_the_stock_climb_and_crash() {
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::movement::locomotor::LocomotorState;
+
+    crate::test_fixture::on_game_stack(|| {
+        for (fixture, layout) in [
+            (
+                "tools/save_compatibility/fixtures/v0.3.8.sav",
+                V0_3_8_AND_0_3_9,
+            ),
+            (
+                "tools/save_compatibility/fixtures/storms-272bc4f52.sav",
+                V0_4_4,
+            ),
+            (
+                "tools/save_compatibility/fixtures/main-2eb13ccd5f.sav",
+                CUSTOM_INSIGNIA,
+            ),
+        ] {
+            let mut snapshot = frozen_world(fixture);
+            let id = 0x00F0_0000;
+            let mut jumpjet = GameEntity::test_default(id, "DISK", "Americans", 5, 5);
+            jumpjet.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Jumpjet));
+            snapshot.sim.entities_mut_for_test().insert(jumpjet);
+
+            let missing: &[(_, &[_])] = &[(
+                "JumpjetFlightParams",
+                &[
+                    "climb_ignore_building",
+                    "rotate_on_crash",
+                    "allow_layer_deviation",
+                    "crash_rot",
+                ],
+            )];
+            let mut save = snapshot
+                .serialize_previous_for_test(layout, missing)
+                .unwrap()
+                .expect("an older layout");
+            migrate(&mut save).unwrap_or_else(|error| panic!("{fixture}: {error}"));
+            let converted = GameSnapshot::load_with_resources(&save).unwrap();
+            let params = |world: &GameSnapshot| {
+                let entity = world.sim.entities().get(id).expect("the saved jumpjet");
+                let locomotor = entity.locomotor.as_ref().unwrap();
+                locomotor.jumpjet_runtime().unwrap().params()
+            };
+            assert_eq!(params(&converted), params(&snapshot), "{fixture}");
+        }
+    });
+}
+
 #[test]
 fn old_tunnel_cursor_may_wait_at_the_exit_but_not_pass_it() {
     use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_loader_clear_cell};
@@ -701,12 +869,8 @@ fn old_phobos_saves_restore_anim_death_defaults() {
     use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
 
     crate::test_fixture::on_game_stack(|| {
-        let fixture = "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav";
-        let mut current =
-            crate::sim::snapshot::storage::decode(crate::test_fixture::bytes(fixture)).unwrap();
-        migrate(&mut current).unwrap();
-        let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
-
+        let mut snapshot =
+            frozen_world("tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav");
         let id = 0x00F0_0000;
         let type_id = snapshot.sim.intern("TESTANIM");
         let anim = AnimObject::new_unattached_for_test(
@@ -750,28 +914,10 @@ fn old_phobos_saves_restore_anim_death_defaults() {
                 "death_unit_turret_facing",
             ],
         )];
-        let base = previous_layout(PHOBOS_ALTERNATE_FLH).unwrap();
-        // Write the older layout's bytes independently of the history entry
-        // under test, so forgetting it still fails here.
-        let mut absent_fields = base.absent_fields.to_vec();
-        for &entry in missing {
-            if !absent_fields.contains(&entry) {
-                absent_fields.push(entry);
-            }
-        }
-        let absent_fields: &'static _ = Box::leak(absent_fields.into_boxed_slice());
-        let old_writer = save_codec::PreviousLayout {
-            absent_fields,
-            ..base
-        };
-        let mut old = save_codec::serialize_previous(&snapshot, &old_writer).unwrap();
-        let preamble = save_codec::serialize(&GameSnapshotPreamble {
-            product_magic: SNAPSHOT_PRODUCT_MAGIC,
-            envelope_version: SNAPSHOT_ENVELOPE_VERSION,
-            layout: PHOBOS_ALTERNATE_FLH,
-        })
-        .unwrap();
-        old[..preamble.len()].copy_from_slice(&preamble);
+        let mut old = snapshot
+            .serialize_previous_for_test(PHOBOS_ALTERNATE_FLH, missing)
+            .unwrap()
+            .expect("an older layout");
         migrate(&mut old).unwrap();
         let converted = GameSnapshot::load_with_resources(&old).unwrap();
         assert_eq!(
