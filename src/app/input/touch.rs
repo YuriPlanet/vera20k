@@ -209,14 +209,14 @@ impl TouchMouseMapper {
         }
     }
 
-    /// Whether the next touch plays the browser touch HUD's gestures; the
-    /// caller sets it as that finger lands.
     /// Enable one-finger grab pan (Camera Stick off + touch HUD). Call before `translate`.
     /// Clear for minimap, placement/targeting, cheat panel, and layout edit.
     pub fn set_one_finger_pan(&mut self, enabled: bool) {
         self.one_finger_pan = enabled;
     }
 
+    /// Whether the next touch plays the browser touch HUD's gestures; the
+    /// caller sets it as that finger lands.
     pub fn set_touch_hud(&mut self, hud: bool) {
         self.hud = hud;
     }
