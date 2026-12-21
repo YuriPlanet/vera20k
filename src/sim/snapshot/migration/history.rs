@@ -191,6 +191,8 @@ const HISTORY: &[Writer] = &[
             Fields("Seldom", &["web"]),
             Fields("WarheadAnimReadState", &["web"]),
             Fields("InfantrySequenceBank", &["struggle"]),
+            Variant("ParticleBehavesLike", "Web"),
+            Variant("ParticleSystemBehavesLike", "Web"),
         ],
     },
     // The Wasm extension modules' branch (RFC 0001): the modules with their
@@ -213,6 +215,8 @@ const HISTORY: &[Writer] = &[
         adds: &[
             Fields("SavedExtModules", &["projectiles", "motions"]),
             Fields("ModifierStore", &["native_rots"]),
+            Variant("Stat", "Immunity"),
+            Variant("Stat", "Rot"),
         ],
     },
     // Main's writer, meanwhile: each object image's Phobos `[ART] Image=` swap
@@ -254,17 +258,21 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0x9909_B4E7,
         after: &[0xC66C_E753],
-        adds: &[Fields(
-            "SavedExtModules",
-            &["messages", "automation_allowed"],
-        )],
+        adds: &[
+            Fields("SavedExtModules", &["messages", "automation_allowed"]),
+            Variant("Command", "ModuleMessage"),
+        ],
     },
     // What modules hold on their actors: animations (#5297), then door positions
     // (#5298), then image overrides (#5304).
     Writer {
         layout: 0xED16_B100,
         after: &[0x9909_B4E7],
-        adds: &[Fields("ActionHeld", &["anims"])],
+        adds: &[
+            Fields("ActionHeld", &["anims"]),
+            Variant("Stat", "TintColor"),
+            Variant("Stat", "TintIntensity"),
+        ],
     },
     Writer {
         layout: 0x9593_BB1E,
@@ -318,6 +326,7 @@ const HISTORY: &[Writer] = &[
             Fields("ProductionState", &["live_rules"]),
             Fields("ModuleTriggers", &["production_grants"]),
             Fields("FogState", &["unit_sensor_centers"]),
+            Variant("Stat", "BuildTime"),
         ],
     },
     // VERA's No Harvester Auto-Attack room option.
@@ -347,12 +356,16 @@ const HISTORY: &[Writer] = &[
         after: &[0xB3B9_9F82],
         adds: &[Fields("LightningStorm", &["more"])],
     },
-    // Each building's stamped sensor and disguise deposit (NPatch #2972). Older
-    // worlds stamped nothing at a built opening.
+    // The weapon slot that fired each wave, and each building's stamped sensor
+    // and disguise deposit (NPatch #2944, #2972). An older wave keeps following
+    // its firer's primary, and older worlds stamped nothing at a built opening.
     Writer {
         layout: 0xC2DC_4080,
         after: &[0xD745_1610],
-        adds: &[Fields("FogState", &["npatch_sensor_deposits"])],
+        adds: &[
+            Fields("Wave", &["emitting_weapon_index"]),
+            Fields("FogState", &["npatch_sensor_deposits"]),
+        ],
     },
     // The AI each House plays (docs/en/vera-ai.md). Older Houses play Original AI.
     Writer {
@@ -604,14 +617,32 @@ const HISTORY: &[Writer] = &[
         adds: &[
             Fields("HouseClaim", &["by_bot", "bot_seat"]),
             Fields("SavedSlot", &["name"]),
+            Variant("ModuleSource", "Bot"),
         ],
     },
     // Each Phobos shield's recovery modifier windows, idle animation and that
-    // animation's chosen name.
+    // animation's chosen name, and each shield type's idle animations and
+    // transfer rules. An older type names no animation and takes Phobos'
+    // defaults for the rest.
     Writer {
         layout: 0xDCC4_2271,
         after: &[0xDFF2_CD6E],
         adds: &[
+            Fields(
+                "ShieldType",
+                &[
+                    "idle_anim",
+                    "idle_anim_yellow",
+                    "idle_anim_red",
+                    "idle_anim_damaged",
+                    "idle_anim_damaged_yellow",
+                    "idle_anim_damaged_red",
+                    "allow_transfer",
+                    "allow_transfer_convert",
+                ],
+            ),
+            Filled("ShieldType", "idle_anim_offline_action", YES),
+            Filled("ShieldType", "idle_anim_temporal_action", YES),
             Fields(
                 "ShieldState",
                 &[
@@ -656,22 +687,31 @@ const HISTORY: &[Writer] = &[
         after: &[0xB79B_9874],
         adds: &[Fields("ProcessedType", &["phobos_insignia"])],
     },
-    // A jumpjet's crash rotation; -1 keeps the stock spin.
+    // Phobos' jumpjet climb and crash keys. Older jumpjets take the stock values:
+    // buildings count for the climb, the crash spins (-1 keeps the stock rate)
+    // and the unit switches between the Air and Top layers by height.
     Writer {
         layout: 0xF7DB_4561,
         after: &[0xF14A_5A5B],
-        adds: &[Filled(
-            "JumpjetFlightParams",
-            "crash_rot",
-            &(-1_i32).to_le_bytes(),
-        )],
+        adds: &[
+            Fields("JumpjetFlightParams", &["climb_ignore_building"]),
+            Filled("JumpjetFlightParams", "rotate_on_crash", YES),
+            Filled("JumpjetFlightParams", "allow_layer_deviation", YES),
+            Filled("JumpjetFlightParams", "crash_rot", &(-1_i32).to_le_bytes()),
+        ],
     },
     // The orders waiting for a factory in VERA's per-factory queues. Every older
     // match played without that switch.
     Writer {
         layout: 0xD0D3_C2A0,
         after: &[0xF7DB_4561],
-        adds: &[Fields("ProductionState", &["demand"])],
+        adds: &[
+            Fields("ProductionState", &["demand"]),
+            Variant("FactoryHolder", "PlayerBuilding"),
+            Variant("Command", "QueueProductionAtFactory"),
+            Variant("Command", "CancelProductionAtFactory"),
+            Variant("Command", "SuspendProductionAtFactory"),
+        ],
     },
     // Phobos' parachute flag, which an in-air type change raises and the landing
     // clears.
