@@ -219,7 +219,7 @@ fn resolve_palette_smooth(
     terrain_ground_row: f32,
 ) -> vec3f {
     if light.x >> 24u != 0u && is_smooth_light(light) {
-        return srgb_decode(smooth_lit_encoded(encoded, light, index, f32(a), position, terrain_ground_row, true));
+        return srgb_decode(smooth_lit_encoded(encoded, light, index, full_shroud_floor_a(f32(a)), position, terrain_ground_row, true));
     }
     return resolve_palette(encoded, tint, light, index, a);
 }
@@ -233,7 +233,7 @@ fn smooth_packed_word(
     apply_colour_word: bool,
 ) -> u32 {
     if light.x >> 24u != 0u && is_smooth_light(light) {
-        let lit = smooth_lit_encoded(encoded, light, index, f32(a), position, 0.0, apply_colour_word);
+        let lit = smooth_lit_encoded(encoded, light, index, full_shroud_floor_a(f32(a)), position, 0.0, apply_colour_word);
         return pack_smooth_word(vec3u(round(lit * 255.0)));
     }
     let rgb = vec3u(round(clamp(encoded, vec3f(0.0), vec3f(1.0)) * 255.0));
@@ -326,7 +326,7 @@ fn resolve_world_palette_zoom_out(
         if index == 0u {
             return vec3f(0.0);
         }
-        let a_eff = select(a_f, max(a_f - 2.0, 0.0) * (127.0 / 125.0), a_f < 127.0);
+        let a_eff = full_shroud_floor_a(a_f);
         let color_scheme = (light.y >> 31u) != 0u;
         if color_scheme && emissive_weight >= 0.0 {
             let fb_w = clamp(emissive_weight, 0.0, 1.0);
