@@ -102,8 +102,9 @@ struct ReplayEnding {
     terminal_score_snapshot: Option<crate::sim::score::TerminalScoreSnapshot>,
 }
 
-/// Checkpoints require a distinct startup version so older clients refuse them.
+/// A normal authored start. The command format is versioned independently.
 const REPLAY_STARTUP_VERSION: u32 = 6;
+/// Older clients must refuse a checkpoint instead of starting at tick zero.
 const CHECKPOINT_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -727,6 +728,8 @@ impl SkirmishCheckpoint {
         })
     }
 
+    /// Each run owns its mutable simulation. Its immutable match resources
+    /// remain shared with this handle and any other restored runs.
     pub fn restore(&self) -> Result<crate::sim::runtime::SimRuntime> {
         let runtime = self
             .origin

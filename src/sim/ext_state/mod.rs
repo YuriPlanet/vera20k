@@ -697,7 +697,7 @@ impl ExtModules {
         anyhow::ensure!(
             self.pending.len() == trusted.len()
                 && self.rules_ini.is_none()
-                && self.claims == fresh.claims
+                && self.claims.matches_checkpoint_roster(&fresh.claims)
                 && self.automation_allowed == fresh.automation_allowed,
             "checkpoint module seats differ"
         );
@@ -708,6 +708,7 @@ impl ExtModules {
                     && slot.memory_seats == local.memory_seats
                     && slot.frame_budget == local.frame_budget
                     && slot.seat_budget == local.seat_budget
+                    && (slot.disabled.is_none() || self.claims.seats(slot.source) == 0)
                     && slot.rng.valid_checkpoint()
                     && slot.bytes == crate::util::sha256::sha256_bytes(&local.bytes),
                 "checkpoint module identity or budget differs"

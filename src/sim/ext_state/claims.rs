@@ -263,6 +263,23 @@ pub struct DomainClaims {
 }
 
 impl DomainClaims {
+    /// Bot seats are fixed at launch, but their owners can relinquish
+    /// domains. Reapply just the allowed bits to the original seat so that
+    /// ownership and the sight marker still have to match exactly.
+    pub(crate) fn matches_checkpoint_roster(&self, launch: &Self) -> bool {
+        self.houses.len() == launch.houses.len()
+            && launch.houses.iter().all(|(index, &start)| {
+                let Some(&saved) = self.houses.get(index) else {
+                    return false;
+                };
+                let mut expected = start;
+                if let Some(seat) = start.bot_seat.checked_sub(1) {
+                    expected.set(ModuleSource::Bot(seat), saved.by_bot & DOMAIN_ALL as u8);
+                }
+                saved == expected
+            })
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.houses.is_empty()
     }

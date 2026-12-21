@@ -270,6 +270,73 @@ fn check_local_checkpoint() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+#[ignore = "requires RA2_DIR"]
+fn checkpoint_preserves_released_domains_without_changing_bot_seats() {
+    crate::test_fixture::on_game_stack(|| {
+        let mut live = bot_battle().expect("retail map");
+        let mut fresh = bot_battle().expect("same local roster");
+        for scene in [&mut live, &mut fresh] {
+            scene.runtime.simulation.prepare_authored_replay_world();
+        }
+        // The second bot stops on its third call. The first gives up all
+        // but one domain while continuing to play the same house.
+        for _ in 0..4 {
+            live.tick();
+        }
+        let first = house_index(&live, "Computer1");
+        let second = house_index(&live, "Computer2");
+        let owner = live.sim().houses().order()[first];
+        assert_eq!(
+            live.runtime.simulation.write_module_claim(
+                owner,
+                first as u32,
+                ModuleSource::Bot(1),
+                1,
+                &live.runtime.resources.rules,
+            ),
+            Status::Ok
+        );
+        let tick = live.sim().session().tick();
+        let hash = live.sim().state_hash();
+        let bytes = live.runtime.simulation.skirmish_checkpoint().unwrap();
+        let claims = live.sim().ext_modules().claims();
+        assert_eq!(claims.mask(first), 1);
+        assert_eq!(claims.mask(second), 0);
+        assert_eq!(claims.bot_house(2), Some(second));
+        let restored = fresh
+            .runtime
+            .restore_skirmish_checkpoint(&bytes, tick, hash)
+            .unwrap();
+        assert_eq!(restored.simulation.ext_modules().claims(), claims);
+
+        // The same two local modules assigned to different houses cannot
+        // authorize the recorded bindings.
+        let roster = fresh
+            .runtime
+            .simulation
+            .ext_modules_mut()
+            .claims_mut_for_test();
+        *roster = Default::default();
+        assert!(roster.seat_bot_for_test(first as u32, 2));
+        assert!(roster.seat_bot_for_test(second as u32, 1));
+        let error = fresh
+            .runtime
+            .restore_skirmish_checkpoint(&bytes, tick, hash)
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("checkpoint module seats"),
+            "{error}"
+        );
+
+        fresh.runtime = restored;
+        fresh.tick();
+        live.tick();
+        assert_eq!(fresh.sim().state_hash(), live.sim().state_hash());
+    });
+}
+
 fn house_index(scene: &HeadlessScenario, name: &str) -> usize {
     let sim = scene.sim();
     sim.interner()
