@@ -1456,7 +1456,10 @@ fn infantry_ai_turn(
     if techno_ai_temporally_frozen(sim, id, quiet, rules, ctx, outcome) {
         return;
     }
-    infantry_ai_header(sim, id, rules);
+    // InfantryClass::AI's Ready/Commence (51BC51), then its Health reset
+    // (`0x0051BC57`), both before `FootClass::AI` and the Techno body in it.
+    sim.mission_host_promote(id, sim.session.binary_frame(), rules);
+    sim.substrate.infantry_health_reset(id);
     if !techno_ai_early_update(sim, id, rules, ctx) {
         return;
     }
@@ -1489,7 +1492,7 @@ fn aircraft_ai_turn(
     ctx: &mut ObjectAiCtx<'_>,
     outcome: &mut ObjectAiOutcome,
 ) {
-    aircraft_ai_head(sim, id);
+    aircraft_ai_head(&mut sim.substrate.entities, id);
     if techno_ai_temporally_frozen(sim, id, quiet, rules, ctx, outcome) {
         return;
     }
@@ -1497,6 +1500,15 @@ fn aircraft_ai_turn(
         return;
     }
     aircraft_ai_body(sim, id, rules, ctx, outcome);
+    // However far the body got.
+    crate::sim::aircraft::kratos_attitude::on_update_end(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        rules,
+        sim.session.binary_frame(),
+        id,
+    );
 }
 
 /// Each leaf runs its chain head's TemporalClass::Update first (Unit
@@ -1575,15 +1587,6 @@ fn unit_ai_header(
     true
 }
 
-fn infantry_ai_header(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    // InfantryClass::AI's Ready/Commence (51BC51) precedes its Health reset
-    // at 51BC57 and FootClass::AI, which reaches the common Techno body.
-    sim.mission_host_promote(id, sim.session.binary_frame(), rules);
-    // `InfantryClass::AI`'s Health reset (`0x0051BC57`) precedes
-    // `FootClass::AI`, and with it the Techno body below.
-    sim.substrate.infantry_health_reset(id);
-}
-
 fn structure_ai_pre_temporal(
     sim: &mut Simulation,
     id: u64,
@@ -1593,8 +1596,34 @@ fn structure_ai_pre_temporal(
     // Phobos BuildingClass_AI_PoweredKillSpawns (hook 0x0043FBEF), at the
     // start of BuildingClass::Update before its damage fire and Techno AI.
     crate::sim::spawn_manager::phobos_powered_kill_spawns(sim, rules, id, &mut ctx.effects);
-    sim.building_update_world()
-        .update_building_damage_fire(id, rules);
+    update_building_damage_fire(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        rules,
+        Some(&sim.houses),
+    );
     // `BuildingClass::Update`'s turret-rotation sample
     // (reference/Steam `0x0043FCC7..0x0043FCF9`) is taken after damage fire,
     // before `TemporalClass::Update` and the `TechnoClass::AI_Update` call at
@@ -1608,9 +1637,10 @@ fn structure_ai_pre_temporal(
     )
 }
 
-/// Shared TechnoExt::OnEarlyUpdate block, after every category's own
-/// Temporal/death/count/Ready header and before the category's Mission body.
-/// Returns false when a death condition aborted the visit.
+/// Shared TechnoExt::OnEarlyUpdate block and the common Techno body's
+/// estimated-health recover, after every category's own Temporal/death/count/
+/// Ready header and before the category's Mission body. Returns false when a
+/// death condition aborted the visit.
 fn techno_ai_early_update(
     sim: &mut Simulation,
     id: u64,
@@ -1745,7 +1775,19 @@ fn infantry_ai_body(
     if !techno_common_steps(sim, id, rules, ctx.overlay_registry, &mut ctx.effects, None) {
         return;
     }
-    clear_passive_target_off_mission(sim, id, rules);
+    clear_passive_target_off_mission(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups(rules, &mut ctx.effects);
     if !mission_counter_step(sim, id, rules, ctx, outcome) {
         return;
@@ -1778,7 +1820,132 @@ fn structure_ai_body(
     outcome: &mut ObjectAiOutcome,
     turret_rotate_sample: bool,
 ) {
-    structure_ai_update_animation(sim, id, rules);
+    // Building43FC39 damage-fire (run before the warp
+    // update) and43FD2C ProduceCash precede the shared Techno call
+    // at43FE56. A yellow-crossing selfheal must not retire damage
+    // fire one native frame early.
+    crate::sim::credit_income::produce_cash_step(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.houses,
+        &sim.power_states,
+        sim.session.binary_frame(),
+        id,
+        rules,
+    );
+    // UpdateAnimation's depot raise (`0x00450A86..0x00450B34`) runs
+    // just before its InfantryAbsorb block (`0x00450B34`).
+    update_depot_raise_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        rules,
+    );
+    update_building_absorb_anim(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        rules,
+    );
+    update_building_storage_anims(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map.resolved_terrain,
+        &sim.map.shared_cell_dummy,
+        &mut sim.map.overlay_grid,
+        &mut sim.map.smudge_grid,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        id,
+        rules,
+    );
+    // UpdateAnimation's slot-anim light (`0x00450A47..0x00450A77`).
+    sim.substrate
+        .relight_building_anims(id, sim.session.binary_frame());
+    building_missions::update_animation(
+        sim.object_placement_scope_depth(),
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &sim.super_weapons,
+        &mut sim.alpha_shapes,
+        id,
+        rules,
+    );
     // The ready check after UpdateAnimation (`0x0043FE27`).
     building_missions::ready_commence(&sim.session, &mut sim.substrate, id, true);
     if !techno_common_steps(
@@ -1796,7 +1963,19 @@ fn structure_ai_body(
     // then the passive block, which is how a defence on Guard picks
     // its targets. A building commences a queued mission only at
     // Update's ready checks, never here.
-    clear_passive_target_off_mission(sim, id, rules);
+    clear_passive_target_off_mission(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups(rules, &mut ctx.effects);
     if !mission_counter_step(sim, id, rules, ctx, outcome) {
         return;
@@ -1819,8 +1998,20 @@ fn structure_ai_body(
     // Ares BuildingClass_Update_SensorArray10016E30 (hook43FE69),
     // after Update's IsAlive test.
     if rules.ares() && ai_alive(&sim.substrate, id) {
-        sim.building_update_world()
-            .update_ares_sensor_array(id, rules, ctx.overlay_registry);
+        update_ares_sensor_array(
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.lifecycle_outputs,
+            &sim.houses,
+            &sim.power_states,
+            id,
+            rules,
+            ctx.overlay_registry,
+        );
         sim.apply_call_follow_ups(rules, &mut ctx.effects);
     }
     building_missions::gattling_idle(&sim.interner, &sim.session, &mut sim.substrate, id, rules);
@@ -1837,26 +2028,6 @@ fn structure_ai_body(
         id,
     );
     structure_ai_tail(sim, id, rules, ctx, outcome);
-}
-
-/// BuildingClass::UpdateAnimation's pre-Techno work: ProduceCash
-/// (`0x0043FD2C`), depot raise, absorb, storage, slot-anim light and the
-/// StageClass step, all before the `0x0043FE56` TechnoClass::AI call.
-fn structure_ai_update_animation(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    // Building43FC39 damage-fire (run above, before the warp
-    // update) and43FD2C ProduceCash precede the shared Techno call
-    // at43FE56. A yellow-crossing selfheal must not retire damage
-    // fire one native frame early.
-    let mut world = sim.building_update_world();
-    world.produce_cash_step(id, rules);
-    // UpdateAnimation's depot raise (`0x00450A86..0x00450B34`) runs
-    // just before its InfantryAbsorb block (`0x00450B34`).
-    world.update_depot_raise_anim(id, rules);
-    world.update_building_absorb_anim(id, rules);
-    world.update_building_storage_anims(id, rules);
-    // UpdateAnimation's slot-anim light (`0x00450A47..0x00450A77`).
-    world.relight_building_anims(id);
-    world.update_animation(id, rules);
 }
 
 fn structure_ai_tail(
@@ -1905,8 +2076,33 @@ fn structure_ai_tail(
                 &mut ctx.effects,
             );
     }
-    sim.building_update_world()
-        .update_repair_and_power(id, rules, ctx.overlay_registry);
+    crate::sim::production::update_repair_and_power(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.building_upgrade_art_names,
+        &mut sim.terrain_objects,
+        &sim.ore_growth_config,
+        &mut sim.ore_growth_state,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.native_unique_ids,
+        &mut sim.fog,
+        &mut sim.lifecycle_test_events,
+        &mut sim.sound_events,
+        &mut sim.projectiles,
+        &mut sim.waves,
+        &mut sim.houses,
+        &mut sim.expiry_listeners,
+        &mut sim.map,
+        &mut sim.dirty_cells,
+        &sim.power_states,
+        &mut sim.alpha_shapes,
+        &sim.trigger_runtime,
+        rules,
+        id,
+        ctx.overlay_registry,
+    );
     sim.apply_call_follow_ups(rules, &mut ctx.effects);
     // A `Factory=` type's own production (`0x004401BB..0x004401CD`).
     let has_factory = sim
@@ -1934,7 +2130,26 @@ fn structure_ai_tail(
         sim.ares_update_firewall(id, false, rules, ctx.overlay_registry, &mut ctx.effects);
     }
     // The range drop that ends the Update (`0x00440378`).
-    sim.building_update_world().range_drop(id, rules);
+    building_missions::range_drop(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.substrate.spawn_managers,
+        &sim.bombs,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups(rules, &mut ctx.effects);
 }
 
@@ -2032,10 +2247,10 @@ fn commit_building_survivor_smudge(
     sim.apply_call_follow_ups(rules, &mut super::FrameEffects::default());
 }
 
-fn aircraft_ai_head(sim: &mut Simulation, id: u64) {
+fn aircraft_ai_head(entities: &mut EntityStore, id: u64) {
     // AircraftClass::AI's first act, ahead of its TemporalClass::Update
     // (`0x00414BB9..0x00414BD4`): the `+0x6D2` latch clear.
-    if let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(id) {
+    if let Some((entity, mission)) = entities.get_mut_with_mission(id) {
         crate::sim::aircraft::ai_head_latch_clear(entity, *mission);
     }
 }
@@ -2109,13 +2324,23 @@ fn aircraft_ai_body(
         id,
     );
     if !techno_common_steps(sim, id, rules, ctx.overlay_registry, &mut ctx.effects, None) {
-        kratos_aircraft_update_end(sim, id, rules);
         return;
     }
-    clear_passive_target_off_mission(sim, id, rules);
+    clear_passive_target_off_mission(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups(rules, &mut ctx.effects);
     if !mission_counter_step(sim, id, rules, ctx, outcome) {
-        kratos_aircraft_update_end(sim, id, rules);
         return;
     }
     // MissionClass::AI, inside this slot and before Fly Process
@@ -2126,345 +2351,11 @@ fn aircraft_ai_body(
     }
     passive_acquire_step(sim, id, rules, ctx);
     if !techno_after_acquisition(sim, id, rules, ctx, outcome) {
-        kratos_aircraft_update_end(sim, id, rules);
         return;
     }
     techno_common_post(sim, id, rules, &mut ctx.effects);
     if rules.phobos() {
         aircraft_guard::aircraft_unlandable_damage(sim, id, rules, ctx);
-    }
-    kratos_aircraft_update_end(sim, id, rules);
-}
-
-fn kratos_aircraft_update_end(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    let frame = sim.session.binary_frame();
-    crate::sim::aircraft::kratos_attitude::on_update_end(
-        &mut sim.substrate.entities,
-        &sim.interner,
-        sim.map.resolved_terrain.as_ref(),
-        rules,
-        frame,
-        id,
-    );
-}
-
-/// Named owner view for the long building-update parameter lists. Every
-/// field keeps its authoritative owner; methods only forward to those owners
-/// with the exact reference order they take.
-struct BuildingUpdateWorld<'a> {
-    object_placement_scope_depth: u32,
-    object_placement_scope: &'a ObjectPlacementScope,
-    substrate: &'a mut ObjectSubstrate,
-    interner: &'a mut StringInterner,
-    building_upgrade_art_names: &'a BuildingUpgradeArtNames,
-    terrain_objects: &'a mut TerrainObjectStore,
-    ore_growth_config: &'a OreGrowthConfig,
-    ore_growth_state: &'a mut OreGrowthState,
-    session: &'a ScenarioSession,
-    scenario_rng: &'a mut SimRng,
-    native_unique_ids: &'a mut Option<NativeUniqueIdCursor>,
-    fog: &'a mut FogState,
-    lifecycle_test_events: &'a mut LifecycleTestEvents,
-    lifecycle_outputs: &'a mut FrameChannel<LifecycleOutput>,
-    sound_events: &'a mut FrameChannel<SimSoundEvent>,
-    projectiles: &'a mut ProjectileStore,
-    waves: &'a mut WaveStore,
-    bombs: &'a BombList,
-    active_wave_links: &'a ActiveWaveLinks,
-    house_alliances: &'a HouseAlliances,
-    houses: &'a mut Houses,
-    expiry_listeners: &'a mut ExpiryListeners,
-    map: &'a mut WorldMap,
-    dirty_cells: &'a mut DirtyCells,
-    power_states: &'a PowerStates,
-    super_weapons: &'a SuperWeapons,
-    alpha_shapes: &'a mut AlphaShapes,
-    trigger_runtime: &'a TriggerRuntime,
-}
-
-impl Simulation {
-    fn building_update_world(&mut self) -> BuildingUpdateWorld<'_> {
-        let object_placement_scope_depth = self.object_placement_scope_depth();
-        BuildingUpdateWorld {
-            object_placement_scope_depth,
-            object_placement_scope: &self.object_placement_scope,
-            substrate: &mut self.substrate,
-            interner: &mut self.interner,
-            building_upgrade_art_names: &self.building_upgrade_art_names,
-            terrain_objects: &mut self.terrain_objects,
-            ore_growth_config: &self.ore_growth_config,
-            ore_growth_state: &mut self.ore_growth_state,
-            session: &self.session,
-            scenario_rng: &mut self.scenario_rng,
-            native_unique_ids: &mut self.native_unique_ids,
-            fog: &mut self.fog,
-            lifecycle_test_events: &mut self.lifecycle_test_events,
-            lifecycle_outputs: &mut self.lifecycle_outputs,
-            sound_events: &mut self.sound_events,
-            projectiles: &mut self.projectiles,
-            waves: &mut self.waves,
-            bombs: &self.bombs,
-            active_wave_links: &self.active_wave_links,
-            house_alliances: &self.house_alliances,
-            houses: &mut self.houses,
-            expiry_listeners: &mut self.expiry_listeners,
-            map: &mut self.map,
-            dirty_cells: &mut self.dirty_cells,
-            power_states: &self.power_states,
-            super_weapons: &self.super_weapons,
-            alpha_shapes: &mut self.alpha_shapes,
-            trigger_runtime: &self.trigger_runtime,
-        }
-    }
-}
-
-impl BuildingUpdateWorld<'_> {
-    fn update_building_damage_fire(&mut self, id: u64, rules: &RuleSet) {
-        update_building_damage_fire(
-            self.object_placement_scope_depth,
-            self.substrate,
-            self.interner,
-            self.building_upgrade_art_names,
-            self.terrain_objects,
-            self.ore_growth_config,
-            self.ore_growth_state,
-            self.session,
-            self.scenario_rng,
-            self.native_unique_ids,
-            self.fog,
-            self.lifecycle_test_events,
-            self.sound_events,
-            self.projectiles,
-            self.waves,
-            self.expiry_listeners,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            self.dirty_cells,
-            self.power_states,
-            self.alpha_shapes,
-            id,
-            rules,
-            Some(&*self.houses),
-        );
-    }
-
-    fn produce_cash_step(&mut self, id: u64, rules: &RuleSet) {
-        crate::sim::credit_income::produce_cash_step(
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.houses,
-            &self.power_states,
-            self.session.binary_frame(),
-            id,
-            rules,
-        );
-    }
-
-    fn update_depot_raise_anim(&mut self, id: u64, rules: &RuleSet) {
-        update_depot_raise_anim(
-            self.object_placement_scope_depth,
-            self.substrate,
-            self.interner,
-            self.building_upgrade_art_names,
-            self.terrain_objects,
-            self.ore_growth_config,
-            self.ore_growth_state,
-            self.session,
-            self.scenario_rng,
-            self.native_unique_ids,
-            self.fog,
-            self.lifecycle_test_events,
-            self.sound_events,
-            self.projectiles,
-            self.waves,
-            self.expiry_listeners,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            self.dirty_cells,
-            self.power_states,
-            self.alpha_shapes,
-            id,
-            rules,
-        );
-    }
-
-    fn update_building_absorb_anim(&mut self, id: u64, rules: &RuleSet) {
-        update_building_absorb_anim(
-            self.object_placement_scope_depth,
-            self.substrate,
-            self.interner,
-            self.building_upgrade_art_names,
-            self.terrain_objects,
-            self.ore_growth_config,
-            self.ore_growth_state,
-            self.session,
-            self.scenario_rng,
-            self.native_unique_ids,
-            self.fog,
-            self.lifecycle_test_events,
-            self.sound_events,
-            self.projectiles,
-            self.waves,
-            self.expiry_listeners,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            self.dirty_cells,
-            self.power_states,
-            self.alpha_shapes,
-            id,
-            rules,
-        );
-    }
-
-    fn update_building_storage_anims(&mut self, id: u64, rules: &RuleSet) {
-        update_building_storage_anims(
-            self.object_placement_scope_depth,
-            self.substrate,
-            self.interner,
-            self.building_upgrade_art_names,
-            self.terrain_objects,
-            self.ore_growth_config,
-            self.ore_growth_state,
-            self.session,
-            self.scenario_rng,
-            self.native_unique_ids,
-            self.fog,
-            self.lifecycle_test_events,
-            self.sound_events,
-            self.projectiles,
-            self.waves,
-            self.houses,
-            self.expiry_listeners,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            self.dirty_cells,
-            self.power_states,
-            self.alpha_shapes,
-            id,
-            rules,
-        );
-    }
-
-    fn relight_building_anims(&mut self, id: u64) {
-        let frame = self.session.binary_frame();
-        self.substrate.relight_building_anims(id, frame);
-    }
-
-    fn update_animation(&mut self, id: u64, rules: &RuleSet) {
-        building_missions::update_animation(
-            self.object_placement_scope_depth,
-            self.substrate,
-            self.interner,
-            self.building_upgrade_art_names,
-            self.terrain_objects,
-            self.ore_growth_config,
-            self.ore_growth_state,
-            self.session,
-            self.scenario_rng,
-            self.native_unique_ids,
-            self.fog,
-            self.lifecycle_test_events,
-            self.sound_events,
-            self.projectiles,
-            self.waves,
-            self.houses,
-            self.expiry_listeners,
-            self.map,
-            self.dirty_cells,
-            self.power_states,
-            self.super_weapons,
-            self.alpha_shapes,
-            id,
-            rules,
-        );
-    }
-
-    fn update_ares_sensor_array(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
-    ) {
-        update_ares_sensor_array(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            self.interner,
-            self.session,
-            self.fog,
-            self.lifecycle_outputs,
-            self.houses,
-            self.power_states,
-            id,
-            rules,
-            overlay_registry,
-        );
-    }
-
-    fn update_repair_and_power(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        overlay_registry: Option<&OverlayTypeRegistry>,
-    ) {
-        crate::sim::production::update_repair_and_power(
-            self.substrate,
-            self.interner,
-            self.building_upgrade_art_names,
-            self.terrain_objects,
-            self.ore_growth_config,
-            self.ore_growth_state,
-            self.session,
-            self.object_placement_scope,
-            self.scenario_rng,
-            self.native_unique_ids,
-            self.fog,
-            self.lifecycle_test_events,
-            self.sound_events,
-            self.projectiles,
-            self.waves,
-            self.houses,
-            self.expiry_listeners,
-            self.map,
-            self.dirty_cells,
-            self.power_states,
-            self.alpha_shapes,
-            self.trigger_runtime,
-            rules,
-            id,
-            overlay_registry,
-        );
-    }
-
-    fn range_drop(&mut self, id: u64, rules: &RuleSet) {
-        building_missions::range_drop(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.substrate.spawn_managers,
-            self.bombs,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            self.interner,
-            self.terrain_objects,
-            self.session,
-            self.fog,
-            self.house_alliances,
-            self.active_wave_links,
-            self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            self.power_states,
-            id,
-            rules,
-        );
     }
 }
 
@@ -2497,44 +2388,28 @@ use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::anim_class::update_building_damage_fire;
 use crate::sim::ares_firestorm::ares_burn_flying_bullet;
-use crate::sim::bomb::BombList;
 use crate::sim::building_art::update_building_absorb_anim;
 use crate::sim::building_art::update_building_storage_anims;
 use crate::sim::building_art::update_depot_raise_anim;
-use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::combat::world_receiver::{apply_radiation, building_radiation_dose};
-use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::projectiles::module_flight_active;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_host_promote;
-use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::ore_growth::{OreGrowthConfig, OreGrowthState};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::powered_unit::deactivated_unit_sparks;
-use crate::sim::projectile::ProjectileStore;
-use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::sensor_lifecycle::update_ares_sensor_array;
-use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
-use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::wave::{ActiveWaveLinks, WaveStore};
-use crate::sim::world::AlphaShapes;
-use crate::sim::world::ExpiryListeners;
-use crate::sim::world::FrameChannel;
-use crate::sim::world::LifecycleOutput;
-use crate::sim::world::ObjectPlacementScope;
-use crate::sim::world::WorldMap;
+use crate::sim::wave::ActiveWaveLinks;
 use crate::sim::world::alpha_shape::update_alpha_shape;
 use crate::sim::world::gap_generator::visit_building_operational;
-use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::object_sound::object_ai_sounds;
 use crate::sim::world::sim_combat_commit::wave_cell_target_position;
 use crate::sim::world::sim_map_services::map_size_diamond;

@@ -2944,7 +2944,19 @@ pub(super) fn unit_techno_bracket(
         return BracketReach::DiedInPre;
     }
     // The off-mission passive-target clear runs BEFORE the +0xC4 counter.
-    clear_passive_target_off_mission(sim, id, rules);
+    clear_passive_target_off_mission(
+        &mut sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        id,
+        rules,
+    );
     sim.apply_call_follow_ups(rules, &mut ctx.effects);
     if !mission_counter_step(sim, id, rules, ctx, outcome) {
         return BracketReach::Dispatched;
@@ -3011,34 +3023,45 @@ const PASSIVE_TARGET_CLEAR_MISSIONS: [MissionType; 12] = [
 /// be shooting (see [`PASSIVE_TARGET_CLEAR_MISSIONS`]).
 /// `TechnoClass::AI_Update @ 0x006F9E50` at `0x006FA5E8..0x006FA63B`: TarCom `+0x2B4`,
 /// the mark `+0x50C`, then the mission `+0xAC`.
-pub(super) fn clear_passive_target_off_mission(sim: &mut Simulation, id: u64, rules: &RuleSet) {
-    let clears = sim.substrate.entities.slot_of(id).is_some_and(|slot| {
+pub(super) fn clear_passive_target_off_mission(
+    entities: &mut EntityStore,
+    call_follow_ups: &mut CallFollowUps,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    map: &WorldMap,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if !entities.slot_of(id).is_some_and(|slot| {
         off_mission_clear_drops(
-            sim.substrate.entities.mission_at(slot),
-            sim.substrate.entities.attack_target_at(slot),
-            sim.substrate.entities.passive_scan_at(slot),
+            entities.mission_at(slot),
+            entities.attack_target_at(slot),
+            entities.passive_scan_at(slot),
         )
-    });
-    if !clears {
+    }) {
         return;
     }
     let _ = crate::sim::mission::authority::leave_target_represented(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.house_alliances,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
+        &*entities,
+        &mut *call_follow_ups,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        session,
+        alliances,
+        houses,
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
         id,
         None,
         rules,
         true,
     );
-    if let Some(scan) = sim.substrate.entities.passive_scan_mut(id) {
+    if let Some(scan) = entities.passive_scan_mut(id) {
         scan.clear_acquired();
     }
 }
