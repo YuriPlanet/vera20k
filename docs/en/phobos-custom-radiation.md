@@ -145,10 +145,13 @@ receiver if the ordinary scan omitted it, and the per-target
 `RadSiteWarhead` resolves to the constructor-default warhead, not to the real
 `[Radiation]` warhead.
 
-A malformed type can make a site's lifetime or level-step count zero. VERA
-keeps outside data from stopping the game: a zero-lifetime site publishes no
-light and retires on the next tick, and zero level steps clear the cell instead
-of dividing by zero, where native's IDIV would fault.
+Malformed data can make a site's lifetime zero, and a valid short-lived site
+whose duration is shorter than one `RadLevelDelay` can also have zero level
+steps. VERA keeps outside data from stopping the game: a zero-lifetime site
+publishes no light and retires on the next tick, and a decay step with zero
+level steps clears the cell without dividing. In native code, a zero-lifetime
+light fade divides by zero with a signed IDIV, whereas Phobos' level-step
+decay divides by `LevelSteps` in floating point.
 
 Phobos' `CellExt::RadLevels` is a `std::vector<RadLevel>` appended when each
 site activates, so a cell's type groups form in site-creation order. VERA

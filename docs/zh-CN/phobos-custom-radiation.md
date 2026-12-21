@@ -68,7 +68,7 @@ Bullet 一样，走相同的 Phobos `AnimList`/`SplashList` 选择、`Convention
 `PlayAnimUnderground` 与 `AnimZAdjust` 尾部，爆点取受害者坐标，调用方 House 取
 施放方 House。不设它时，辐射区执行 `DamageAreaWithTarget` 所用的裸区域调用；即使弹头 `CellSpread=0`，普通扫描漏掉预定目标时也会把它作为直接受击者补入，并照常执行逐目标 `DetonateOnOneUnit` 的暴击与 AttachEffect。未列名的 `RadSiteWarhead` 解析为构造默认弹头，而不是真正的 `[Radiation]` 弹头。
 
-畸形类型可能让辐射区寿命或等级步数变成零。VERA 保证外部数据不会让游戏停止：零寿命辐射区不发布光照并在下一帧退役，零等级步数的衰减直接清零单元格，而不是发生原生除零错误。
+畸形数据可能让辐射区寿命变成零；寿命短于一次 `RadLevelDelay` 的合法短寿命辐射区也可能得到零等级步数。VERA 保证外部数据不会让游戏停止：零寿命辐射区不发布光照并在下一帧退役，等级步数为零的衰减直接清零单元格而不做除法。原生代码中，零寿命的光照淡出会在有符号 IDIV 上除以零，而 Phobos 的等级步数衰减用浮点数除以 `LevelSteps`。
 
 Phobos 的 `CellExt::RadLevels` 是 `std::vector<RadLevel>`，随每个辐射区激活依次追加，因此单元格的类型分组按辐射区创建顺序建立。VERA 用按稳定辐射区 ID（按创建顺序分配）排序的有序映射保存每格辐射区，所以分组执行顺序一致；每组内的等级钳制与逐辐射区伤害不变。
 

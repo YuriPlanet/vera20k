@@ -76,7 +76,7 @@ gewöhnliche Scan es auslässt, und die zielbezogenen `DetonateOnOneUnit`-Effekt
 löst den Konstruktor-Standardsprengkopf auf, nicht den echten
 `[Radiation]`-Sprengkopf.
 
-Ein fehlerhafter Typ kann die Lebensdauer eines Standorts oder die Anzahl der Pegelschritte auf null setzen. VERA verhindert, dass externe Daten das Spiel anhalten: Ein Standort mit Null-Lebensdauer veröffentlicht kein Licht und läuft im nächsten Tick ab, und null Pegelschritte leeren die Zelle, statt durch null zu teilen, wo nativer IDIV abstürzen würde.
+Fehlerhafte Daten können die Lebensdauer eines Standorts auf null setzen; auch ein gültiger kurzlebiger Standort, dessen Lebensdauer kürzer als ein `RadLevelDelay` ist, kann null Pegelschritte haben. VERA verhindert, dass externe Daten das Spiel anhalten: Ein Standort mit Null-Lebensdauer veröffentlicht kein Licht und läuft im nächsten Tick ab, und ein Abkling-Schritt mit null Pegelschritten leert die Zelle ohne Division. Im nativen Code teilt das Lichtausblenden bei Null-Lebensdauer durch null mit einer vorzeichenbehafteten IDIV, während der Pegelschritt-Abkling von Phobos `LevelSteps` in Gleitkomma teilt.
 
 Phobos' `CellExt::RadLevels` ist ein `std::vector<RadLevel>`, an den jeder Standort beim Aktivieren angehängt wird; daher entstehen die Typgruppen einer Zelle in Reihenfolge der Standorterstellung. VERA speichert die Standorte jeder Zelle in einer sortierten Abbildung nach stabiler Standort-ID, die in Erstellungsreihenfolge vergeben wird, sodass die Gruppen in derselben Reihenfolge wirken; Ebenenbegrenzung und Schaden pro Standort bleiben unverändert.
 
