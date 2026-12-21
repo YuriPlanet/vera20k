@@ -71,7 +71,7 @@ zu starten.
 - Frame und Konnektivität des Nachbarn berechnet der native Aufräumpfad neu,
   nicht dieser Schlüssel.
 - Dass eine Einheit eine Mauer nicht weiter beschießt, die durch die Zerstörung
-  eines Nachbarn verschwindet, löst
-  [Fehler des Originalspiels beheben](original-bug-fixes.md) (mit Phobos
-  aktiviert); dieser Schlüssel ändert nur den Schaden eines überlebenden
+  eines Nachbarn verschwindet, regelt dieselbe Korrektur wie unter
+  [Fehler des Originalspiels beheben](original-bug-fixes.md), die auch mit
+  Phobos gilt; dieser Schlüssel ändert nur den Schaden eines überlebenden
   Nachbarn.

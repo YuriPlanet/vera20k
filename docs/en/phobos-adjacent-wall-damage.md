@@ -65,5 +65,6 @@ whose players disagree on it is refused instead of starting.
 - The neighbour's frame and connectivity are recomputed by the native cleanup
   path, not by this key.
 - A unit force-firing a wall that a neighbour's destruction removes is detached
-  by [Fix Original Gameplay Bugs](original-bug-fixes.md), which Phobos turns on;
-  this key only changes the damage a surviving neighbour takes.
+  by the same fix as in [Fix Original Gameplay Bugs](original-bug-fixes.md),
+  which also plays while Phobos is on; this key only changes the damage a
+  surviving neighbour takes.
