@@ -69,10 +69,22 @@ fn irradiate(
 fn irradiate_bound(
     sim: &mut crate::sim::world::Simulation,
     rules: &RuleSet,
+    center: (u16, u16),
+    rad_level: i32,
+    spread: i32,
+    rad_type: Option<&str>,
+) {
+    irradiate_bound_at(sim, rules, center, rad_level, spread, rad_type, 0);
+}
+
+fn irradiate_bound_at(
+    sim: &mut crate::sim::world::Simulation,
+    rules: &RuleSet,
     (rx, ry): (u16, u16),
     rad_level: i32,
     spread: i32,
     rad_type: Option<&str>,
+    frame: u32,
 ) {
     let mut light_deltas = Vec::new();
     sim.radiation.apply_detonation(
@@ -85,7 +97,7 @@ fn irradiate_bound(
             firing_house: None,
             invoker: None,
         },
-        0,
+        frame,
         sim.session.theater(),
         rules,
         sim.map.resolved_terrain.as_ref(),
@@ -461,6 +473,62 @@ fn phobos_cell_sites_act_in_site_creation_order() {
         sim.substrate.entities.health(neighbour).unwrap().current(),
         300,
         "the creation-order first group kills the target before the later blast group"
+    );
+}
+
+#[test]
+fn phobos_remerged_zero_level_site_keeps_creation_order_in_damage() {
+    let rules = phobos_radiation_rules();
+    let mut sim = radiation_scene(&rules);
+    let terrain = sim.map.resolved_terrain.clone();
+    let center = (5, 5);
+    irradiate_bound(&mut sim, &rules, center, 150, 0, Some("OrderKiller"));
+    irradiate_bound(&mut sim, &rules, center, 250, 0, Some("OrderBlast"));
+    let killer_id = sim
+        .radiation
+        .site_at(center)
+        .expect("killer site exists")
+        .id();
+    let blast_id = sim
+        .radiation
+        .sites_at(center)
+        .map(|site| site.id())
+        .find(|id| *id != killer_id)
+        .expect("blast site exists");
+
+    // At frame 90 OrderKiller's remaining lifetime yields zero level steps
+    // left, clearing its cell slot while its site still lives for ten frames.
+    let mut deltas = Vec::new();
+    for frame in 1..=90 {
+        sim.radiation
+            .tick_decay(frame, &rules, terrain.as_ref(), &mut deltas);
+    }
+    assert_eq!(
+        sim.radiation.cell_site_levels(center).collect::<Vec<_>>(),
+        vec![(blast_id, 125)],
+        "the zero-level killer slot leaves the cell"
+    );
+    assert!(sim.radiation.site(killer_id).is_some());
+
+    irradiate_bound_at(&mut sim, &rules, center, 100, 0, Some("OrderKiller"), 90);
+    assert_eq!(
+        sim.radiation.cell_site_levels(center).collect::<Vec<_>>(),
+        vec![(killer_id, 160), (blast_id, 125)],
+        "the merged site returns before the later-created type group"
+    );
+
+    let victim = sim
+        .spawn_object("E2", "Americans", 5, 5, 0, &rules)
+        .expect("victim spawns");
+    let neighbour = sim
+        .spawn_object("E2", "Americans", 6, 5, 0, &rules)
+        .expect("neighbour spawns");
+    rad_frame(&mut sim, &rules, 96);
+    assert!(!sim.substrate.entities.is_object_alive(victim));
+    assert_eq!(
+        sim.substrate.entities.health(neighbour).unwrap().current(),
+        300,
+        "the restored first group kills the target before the blast group"
     );
 }
 
