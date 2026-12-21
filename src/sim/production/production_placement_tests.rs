@@ -873,7 +873,10 @@ fn refinery_refund_warning_names_a_repeated_house_by_its_stored_name() {
     assert!(unit_ids(&sim, &owner, "CMIN").is_empty());
     let warning = refund_log_capture::messages_since(marker)
         .into_iter()
-        .find(|line| line.contains("could not place free unit"))
+        .find(|line| {
+            // Other tests of this process log the same refusal.
+            line.contains("could not place free unit") && line.contains("RefundOwner")
+        })
         .expect("refused free unit must log its refund");
     assert!(warning.contains("refunded"), "{warning}");
     assert!(warning.contains("to RefundOwner"), "{warning}");

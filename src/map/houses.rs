@@ -20,7 +20,7 @@
 )]
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::rules::color_scheme::ColorSchemeEntry;
 use crate::rules::house_colors::{DEFAULT_SCHEME_ENTRY, HouseColorIndex};
@@ -149,7 +149,7 @@ pub fn find_house_index<'a>(
 pub const INTERNAL_HOUSE_KEY_PREFIX: &str = "\0HOUSE:";
 
 impl HouseRoster {
-    /// Internal interner key for roster entry `index`.
+    /// Internal interner key of each roster entry, in order.
     ///
     /// The first occurrence of a case-folded stored name keeps that name.
     /// Repeated entries, including ASCII case variants, get
@@ -160,36 +160,30 @@ impl HouseRoster {
     /// [`crate::rules::native_processing::anim_type_runtime_keys`]. Name
     /// lookups still use [`HouseDefinition::name`] and return the first
     /// byte-exact match through [`find_house_index`].
-    pub fn house_key(&self, index: usize) -> Option<Cow<'_, str>> {
-        let house = self.houses.get(index)?;
-        let normalized = normalize_house_name(&house.name);
-        Some(
-            if self
-                .houses
-                .iter()
-                .take(index)
-                .any(|prior| normalize_house_name(&prior.name) == normalized)
-            {
-                Cow::Owned(format!(
-                    "{INTERNAL_HOUSE_KEY_PREFIX}{index}:{}",
-                    house.name
-                ))
-            } else {
+    pub fn house_keys(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        let mut seen = HashSet::new();
+        self.houses.iter().enumerate().map(move |(index, house)| {
+            if seen.insert(normalize_house_name(&house.name)) {
                 Cow::Borrowed(house.name.as_str())
-            },
-        )
+            } else {
+                Cow::Owned(format!("{INTERNAL_HOUSE_KEY_PREFIX}{index}:{}", house.name))
+            }
+        })
+    }
+
+    /// The key of roster entry `index` ([`Self::house_keys`]).
+    pub fn house_key(&self, index: usize) -> Option<Cow<'_, str>> {
+        self.house_keys().nth(index)
     }
 
     /// Convert roster entries to the color map used by render code.
     pub fn color_map(&self) -> HouseColorMap {
         let mut map = HouseColorMap::new();
-        for (index, house) in self.houses.iter().enumerate() {
+        for (house, key) in self.houses.iter().zip(self.house_keys()) {
             // FindIndexByName returns the first byte-exact match, so a later
             // repeated name must not overwrite the first entry's color.
             map.entry(house.name.clone()).or_insert(house.color);
-            if let Some(key) = self.house_key(index)
-                && key.as_ref() != house.name
-            {
+            if key.as_ref() != house.name {
                 map.insert(key.into_owned(), house.color);
             }
         }
@@ -199,20 +193,17 @@ impl HouseRoster {
     /// Project the authored directed graph. Full scenario admission and its
     /// initialization context belong to the simulation diplomacy owner.
     pub fn alliance_map(&self) -> HouseAllianceMap {
-        let keys: Vec<String> = (0..self.houses.len())
-            .map(|index| {
-                self.house_key(index)
-                    .map_or_else(String::new, |key| normalize_house_name(&key))
-            })
+        let keys: Vec<String> = self
+            .house_keys()
+            .map(|key| normalize_house_name(&key))
             .collect();
         let mut map: HouseAllianceMap = keys
             .iter()
             .cloned()
             .map(|key| (key, BTreeSet::new()))
             .collect();
-        for (source_index, house) in self.houses.iter().enumerate() {
-            let source = &keys[source_index];
-            for (target_index, _) in self.houses.iter().enumerate() {
+        for (source_index, (house, source)) in self.houses.iter().zip(&keys).enumerate() {
+            for (target_index, target) in keys.iter().enumerate() {
                 // ReadScenarioINI5010DD visits parsed mask bits in House
                 // array order. CanAlly501575 rejects self/already-allied.
                 if source_index == target_index
@@ -222,7 +213,7 @@ impl HouseRoster {
                 }
                 map.entry(source.clone())
                     .or_default()
-                    .insert(keys[target_index].clone());
+                    .insert(target.clone());
             }
         }
         map

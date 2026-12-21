@@ -307,13 +307,15 @@ impl NativeRulesPhaseReceipt {
 pub struct NativeScenarioRulesReceipt {
     pre_reset: NativeRulesPhaseReceipt,
     post_reset: NativeRulesPhaseReceipt,
-    campaign_countries: BTreeMap<String, crate::rules::ruleset::CountryIdx>,
+    campaign_countries: BTreeMap<usize, crate::rules::ruleset::CountryIdx>,
 }
 
 impl NativeScenarioRulesReceipt {
     /// These constructors interleave with campaign houses and their supers,
     /// after the two rules phases. Each belongs to the house that triggered it.
-    pub fn take_campaign_countries(&mut self) -> BTreeMap<String, crate::rules::ruleset::CountryIdx> {
+    pub fn take_campaign_countries(
+        &mut self,
+    ) -> BTreeMap<usize, crate::rules::ruleset::CountryIdx> {
         std::mem::take(&mut self.campaign_countries)
     }
 

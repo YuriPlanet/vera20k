@@ -149,7 +149,15 @@ pub(crate) fn try_spawn_building_free_unit(
         let refund = refund_free_unit(&sim.session, &mut sim.houses, rules, owner, free_unit_type);
         log::warn!(
             "{}",
-            free_unit_refund_warning(sim, owner, building_type, free_unit_type, refund, "construct"),
+            free_unit_refund_warning(
+                &sim.interner,
+                &sim.houses,
+                owner,
+                building_type,
+                free_unit_type,
+                refund,
+                "construct",
+            ),
         );
         return false;
     };
@@ -231,13 +239,22 @@ pub(crate) fn try_spawn_building_free_unit(
     );
     log::warn!(
         "{}",
-        free_unit_refund_warning(sim, owner, building_type, free_unit_type, refund, "place"),
+        free_unit_refund_warning(
+            &sim.interner,
+            &sim.houses,
+            owner,
+            building_type,
+            free_unit_type,
+            refund,
+            "place",
+        ),
     );
     false
 }
 
 fn free_unit_refund_warning(
-    sim: &Simulation,
+    interner: &StringInterner,
+    houses: &Houses,
     owner: InternedId,
     building_type: InternedId,
     free_unit_type: &str,
@@ -246,10 +263,10 @@ fn free_unit_refund_warning(
 ) -> String {
     format!(
         "Completed refinery {} could not {failure} free unit {}; refunded {} to {}",
-        sim.interner.resolve(building_type),
+        interner.resolve(building_type),
         free_unit_type,
         refund,
-        sim.house_display_name(owner),
+        houses.display_name(owner, interner),
     )
 }
 

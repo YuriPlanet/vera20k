@@ -279,7 +279,8 @@ impl AuthoredCampaignStart {
         Ok(())
     }
 
-    /// Resolve the map's retained House name for every authored source.
+    /// The owner key of every authored source's House
+    /// ([`HouseRoster::house_keys`]).
     pub fn primary_house_names(
         &self,
         roster: &HouseRoster,
@@ -289,9 +290,8 @@ impl AuthoredCampaignStart {
             .into_iter()
             .map(|index| {
                 roster
-                    .houses
-                    .get(usize::from(index))
-                    .map(|house| house.name.clone())
+                    .house_key(usize::from(index))
+                    .map(std::borrow::Cow::into_owned)
                     .ok_or_else(|| anyhow::anyhow!("campaign source has no starting House"))
             })
             .collect()

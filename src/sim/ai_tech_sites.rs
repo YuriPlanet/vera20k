@@ -1125,13 +1125,12 @@ pub(crate) fn plan_tech_walls(
         site,
         registry,
     );
-    let owner_name = houses.display_name(owner, interner).to_owned();
     let (wall, needed, posts) = match ring {
         Ok(ring) => ring,
         Err(reason) => {
             log::debug!(
                 "{} leaves {} at ({}, {}) unwalled: {reason}",
-                owner_name,
+                houses.display_name(owner, interner),
                 ty.id,
                 site.0,
                 site.1
@@ -1161,7 +1160,7 @@ pub(crate) fn plan_tech_walls(
     }
     log::info!(
         "{} walls in {} at ({}, {}): {} walls, {} posts",
-        owner_name,
+        houses.display_name(owner, interner),
         ty.id,
         site.0,
         site.1,

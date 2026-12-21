@@ -633,7 +633,7 @@ impl Simulation {
 
     /// Name for telemetry, logs and diagnostics; see [`Houses::display_name`].
     pub fn house_display_name(&self, owner: crate::sim::intern::InternedId) -> &str {
-        self.houses.display_name(owner, &self.interner)
+        crate::sim::houses::house_display_name(&self.houses, &self.interner, owner)
     }
 
     /// Client-crate fixture for a pending radar batch.

@@ -1102,6 +1102,31 @@ fn shared_campaign_role_grants_follow_each_controller_but_not_another_role_on_th
     assert!(start.validate().is_err());
 }
 
+/// Players sharing the map's own `Player=` house look it up by its owner key,
+/// so one that repeats an earlier name in another case is still found.
+#[test]
+fn shared_players_of_a_repeated_house_name_find_their_own_house() {
+    const MAP: &str = "[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+        [Basic]\nPlayer=gdi\n[Houses]\n0=GDI\n1=gdi\n\
+        [GDI]\nCountry=Americans\n[gdi]\nCountry=Americans\nPlayerControl=Yes\n";
+    let manifest = CampaignManifest::read(
+        "campaign.ini",
+        b"[Stage Start]\nMap=first.map\nMaxPlayers=2\n".as_slice(),
+    )
+    .unwrap();
+    let start =
+        AuthoredCampaignStart::for_players(&manifest.stages[0], 0, 0, Default::default(), 2)
+            .unwrap();
+    let sim = construct_authored_campaign_with_map(&start, Some(0), MAP.as_bytes());
+    let ini = IniFile::from_str(MAP);
+    let roster = crate::map::houses::parse_house_roster(&ini, &[], None);
+    let keys = start.primary_house_names(&roster, &ini).unwrap();
+    assert_eq!(keys, ["\0HOUSE:1:gdi"; 2]);
+    let owner = sim.interner.get(&keys[0]).unwrap();
+    assert_eq!(owner, sim.houses.order()[1]);
+    assert!(sim.houses[&owner].is_human());
+}
+
 #[test]
 fn shared_campaign_replay_count_is_bounded_and_exclusive_to_implicit_players() {
     let manifest = CampaignManifest::read(

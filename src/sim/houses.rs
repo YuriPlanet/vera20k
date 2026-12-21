@@ -50,6 +50,15 @@ pub struct Houses {
     writes: u64,
 }
 
+/// [`Houses::display_name`], for the world's method of the same name.
+pub fn house_display_name<'a>(
+    houses: &'a Houses,
+    interner: &'a crate::sim::intern::StringInterner,
+    owner: InternedId,
+) -> &'a str {
+    houses.display_name(owner, interner)
+}
+
 impl Houses {
     #[inline]
     fn note_write(&mut self) {
