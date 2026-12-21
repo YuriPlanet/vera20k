@@ -722,7 +722,7 @@ fn nonempty_overlay_walls_convert_from_bytes_to_words() {
         old[..preamble.len()].copy_from_slice(&preamble);
         let narrow = [5u64.to_le_bytes().as_slice(), &[2, 26, 243, 250, 6]].concat();
         assert!(old.windows(narrow.len()).any(|window| window == narrow));
-        let mut converted = old;
+        let mut converted = old.clone();
         migrate(&mut converted).unwrap();
         let wide = [
             5u64.to_le_bytes().as_slice(),
@@ -740,6 +740,23 @@ fn nonempty_overlay_walls_convert_from_bytes_to_words() {
         )
         .unwrap();
         assert_eq!(rules.general.building_types.overlay_walls, walls);
+
+        let tail = b"state the runtime resets when a player loads";
+        let mut named = old;
+        named.extend_from_slice(tail);
+        let named = migrate_named(named, "renamed overlay walls").unwrap();
+        let (named_snapshot, remainder) =
+            save_codec::deserialize_with_remainder::<GameSnapshot>(&named).unwrap();
+        assert_eq!(remainder, tail);
+        let named_rules = RuleSet::from_processed_rules(
+            named_snapshot
+                .scenario_resources
+                .as_ref()
+                .expect("named converted resources")
+                .processed_rules(),
+        )
+        .unwrap();
+        assert_eq!(named_rules.general.building_types.overlay_walls, walls);
     });
 }
 

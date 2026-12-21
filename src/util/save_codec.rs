@@ -1004,6 +1004,9 @@ impl<'de> de::SeqAccess<'de> for HistoricalFields<'_, 'de, '_> {
         {
             let start = previous.input_len - self.de.input.len();
             let len = self.de.read_len()?;
+            if len > self.de.input.len() {
+                return Err(Error::UnexpectedEnd);
+            }
             let capacity = len
                 .checked_mul(2)
                 .and_then(|bytes| bytes.checked_add(8))
@@ -1413,5 +1416,31 @@ mod tests {
                 Err(Error::Custom(_))
             ));
         }
+    }
+
+    #[test]
+    fn a_widened_list_refuses_a_length_past_its_input() {
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct WideList {
+            walls: Vec<u16>,
+        }
+
+        let layout = PreviousLayout {
+            absent_fields: &[],
+            common_absent_fields: &[],
+            always_absent_fields: &[],
+            absent_fills: &[],
+            removed_fields: &[],
+            widened_fields: &[("WideList", "walls")],
+            absent_variants: &[],
+        };
+        let absurd = (isize::MAX as usize / 2 + 1) as u64;
+        let mut bytes = absurd.to_le_bytes().to_vec();
+        bytes.push(7);
+        assert!(matches!(
+            deserialize_previous::<WideList>(&bytes, layout, &mut Vec::new()),
+            Err(Error::UnexpectedEnd)
+        ));
     }
 }
