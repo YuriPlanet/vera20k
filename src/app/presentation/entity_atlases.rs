@@ -35,7 +35,7 @@ pub fn refresh_cell_lighting(sim_runtime: &SimHost, presentation: &mut MatchPres
     let Some(runtime) = sim_runtime.runtime() else {
         return;
     };
-    let Some(terrain) = runtime.resources.terrain_template.as_ref() else {
+    let Some(terrain) = runtime.presentation_terrain() else {
         return;
     };
     let detail_level = presentation.in_game_options().detail_level;

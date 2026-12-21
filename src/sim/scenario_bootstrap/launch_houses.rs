@@ -499,7 +499,7 @@ pub fn apply_explicit_skirmish_launch_session(
         map_data,
         house_roster,
         rules,
-        resolved_terrain,
+        Some(resolved_terrain),
         descriptor,
         None,
         LaunchStartResolution::PostFillTestCompatibility,
@@ -514,7 +514,7 @@ pub fn apply_pre_fill_scenario_prefix_launch_session(
     map_data: &MapFile,
     house_roster: &HouseRoster,
     rules: &RuleSet,
-    resolved_terrain: &ResolvedTerrainGrid,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     descriptor: &MatchLaunchDescriptor,
     plan: &StockOfflinePrefixProjection,
 ) -> SkirmishLaunchApplyResult {
@@ -541,7 +541,7 @@ fn apply_resolved_skirmish_launch_session(
     map_data: &MapFile,
     house_roster: &HouseRoster,
     rules: &RuleSet,
-    resolved_terrain: &ResolvedTerrainGrid,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     descriptor: &MatchLaunchDescriptor,
     overlay_registry: Option<&OverlayTypeRegistry>,
     start_resolution: LaunchStartResolution<'_>,
@@ -586,7 +586,9 @@ fn apply_resolved_skirmish_launch_session(
 
     let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(
         sim.session(),
-        resolved_terrain,
+        resolved_terrain
+            .or_else(|| sim.resolved_terrain())
+            .expect("populated map"),
     );
     let (_starts, start_assignment) = match start_resolution {
         LaunchStartResolution::Prefix(plan) => {
@@ -600,6 +602,7 @@ fn apply_resolved_skirmish_launch_session(
         }
         #[cfg(any(test, feature = "test-support"))]
         LaunchStartResolution::PostFillTestCompatibility => {
+            let resolved_terrain = resolved_terrain.expect("fixture terrain");
             let cooperative = session.mode.class == crate::skirmish_modes::MpModeClass::Cooperative;
             // Direct unit fixtures historically enter with a constructed map.
             // Keep their compatibility resolver outside production compilation,
@@ -673,6 +676,20 @@ fn apply_resolved_skirmish_launch_session(
         session.options.bases || unholy
     };
     let budget = launch_unit_budget(sim, rules, session.options.unit_count);
+    // No starting army means no placement queries. In particular a frozen
+    // picture needs no second terrain grid to read alongside placements.
+    // Keep the same final random draw and the launch reveal.
+    if !visit_houses && budget <= 0 {
+        return finish_launch(sim, rules, slots.len(), 0, true);
+    }
+    let snapshot;
+    let resolved_terrain = match resolved_terrain {
+        Some(template) => template,
+        None => {
+            snapshot = sim.resolved_terrain().expect("populated map").clone();
+            &snapshot
+        }
+    };
     let initial_veteran = map_data
         .special_flags
         .initial_veteran
@@ -858,6 +875,16 @@ fn apply_resolved_skirmish_launch_session(
         seed_extras(sim, &slots);
     }
 
+    finish_launch(sim, rules, slots.len(), spawned_mcvs, armies_complete)
+}
+
+fn finish_launch(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    active_slots: usize,
+    spawned_mcvs: u32,
+    armies_complete: bool,
+) -> SkirmishLaunchApplyResult {
     if armies_complete {
         // Even a successful zero-budget opening takes the final draw.
         let _ = sim.scenario_rng.next_range_u32_inclusive(0, 0xffff);
@@ -867,7 +894,7 @@ fn apply_resolved_skirmish_launch_session(
 
     SkirmishLaunchApplyResult {
         spawned_mcvs,
-        active_slots: slots.len(),
+        active_slots,
     }
 }
 

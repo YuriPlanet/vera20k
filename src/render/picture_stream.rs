@@ -66,9 +66,17 @@ const UPLOAD_BYTES_PER_FRAME: u64 = 16 << 20;
 /// Decode workers, and the most file jobs sent and not finished.
 const WORKERS: usize = 2;
 const JOBS_IN_FLIGHT: usize = 2 * WORKERS;
+/// Most threads that make frames ([`MadeFrames`]): a third of the
+/// processors, so a crowd coming on to a slope leaves the game its own.
+const MAKERS: usize = 4;
+/// Frames of one file in a job that makes them: few, so what is drawn now is
+/// made before what was drawn a moment ago.
+const MADE_FRAMES: usize = 2;
 /// Finished tiles waiting for the hook: a worker waits while this many are,
 /// so decoded art is never held unbounded.
 const READY_TILES: usize = 8;
+/// Hooks a made frame goes undrawn before another may take its place.
+const SPARE_FRAMES: u64 = 600;
 /// Frames between two cache summaries in the log.
 const SUMMARY_FRAMES: u64 = 600;
 /// Whether this build can decode on threads of its own: not the browser's.
@@ -113,10 +121,38 @@ pub struct PictureStream {
     no_worker: bool,
 }
 
+/// Frames a worker makes instead of reading them from a file
+/// (`render::hd_tilt`).
+pub trait MadeFrames: Send + Sync {
+    /// The frames' canvas in game pixels.
+    fn canvas(&self) -> [u32; 2];
+    /// Their pixels per game pixel, above 1.
+    fn scale(&self) -> u32;
+    /// Frame `frame`'s RGBA and mask on the whole canvas at that scale, as a
+    /// picture file's; None when it cannot be made.
+    fn make(&self, frame: usize) -> Option<(Vec<u8>, Vec<u8>)>;
+}
+
+/// Where a file's frames come from.
+#[derive(Clone)]
+enum FrameSource {
+    File(Arc<HdSource>),
+    Made(Arc<dyn MadeFrames>),
+}
+
+impl FrameSource {
+    fn scale(&self) -> u32 {
+        match self {
+            Self::File(source) => source.scale,
+            Self::Made(source) => source.scale(),
+        }
+    }
+}
+
 /// A file whose frames stream at their own resolution.
 struct StreamFile {
     name: String,
-    source: Arc<HdSource>,
+    source: FrameSource,
     /// A job for it is running.
     busy: bool,
     /// Its frames too large for a page were logged.
@@ -141,6 +177,10 @@ struct Slot {
     /// While resident: its pool page and its tile's corner there, in game
     /// pixels.
     place: Option<(usize, [u32; 2])>,
+    /// The game pixels it has there, at least its tile's.
+    room: [u32; 2],
+    /// The hook clock when it was last drawn while resident.
+    used: AtomicU64,
 }
 
 struct KeyStream {
@@ -190,6 +230,15 @@ impl PictureStream {
     /// Take `file`'s frames as streamable from `source` (once per file), on
     /// a device whose textures are at most `max_side` texels a side.
     pub fn add_file(&mut self, file: PictureFile, source: HdSource, max_side: u32) {
+        self.add_source(file, FrameSource::File(Arc::new(source)), max_side);
+    }
+
+    /// [`Self::add_file`] for frames made on the workers one at a time.
+    pub fn add_made_file(&mut self, file: PictureFile, source: Arc<dyn MadeFrames>, max_side: u32) {
+        self.add_source(file, FrameSource::Made(source), max_side);
+    }
+
+    fn add_source(&mut self, file: PictureFile, source: FrameSource, max_side: u32) {
         self.pool.max_side = max_side;
         if self.file_index.contains_key(&file) {
             return;
@@ -197,7 +246,7 @@ impl PictureStream {
         self.file_index.insert(file.clone(), self.files.len());
         self.files.push(StreamFile {
             name: file.0,
-            source: Arc::new(source),
+            source,
             busy: false,
             told_too_large: false,
             whole: false,
@@ -228,7 +277,7 @@ impl PictureStream {
         let Some(&file) = self.file_index.get(&(id.file.clone(), id.size)) else {
             return;
         };
-        let scale = page_scale(self.files[file].source.scale);
+        let scale = page_scale(self.files[file].source.scale());
         let fits = self.pool.fits(scale, tile_extent(size));
         if !fits && !self.files[file].told_too_large {
             self.files[file].told_too_large = true;
@@ -252,6 +301,8 @@ impl PictureStream {
             keys: Vec::new(),
             state: AtomicU8::new(if fits { IDLE } else { FAILED }),
             place: None,
+            room: [0; 2],
+            used: AtomicU64::new(0),
         });
     }
 
@@ -285,9 +336,12 @@ impl PictureStream {
         }
         let stream = self.keys.get(key)?;
         if let Some((entry, page)) = &stream.hd {
-            self.pool.pages[*page]
-                .used
-                .store(self.frame, Ordering::Relaxed);
+            for used in [
+                &self.pool.pages[*page].used,
+                &self.slots[stream.slot as usize].used,
+            ] {
+                used.store(self.frame, Ordering::Relaxed);
+            }
             return Some(entry);
         }
         if self.slots[stream.slot as usize]
@@ -340,10 +394,10 @@ impl PictureStream {
             return;
         }
         self.want(demand);
-        self.dispatch();
         // A capture (`hd_switch::capture_zoom`) shows few frames: it waits
         // for everything its frame drew.
         let capture = super::hd_switch::capture_zoom().is_some();
+        self.dispatch(capture);
         let budget = if capture {
             u64::MAX
         } else {
@@ -368,7 +422,7 @@ impl PictureStream {
             };
             uploaded += self.handle(message, device, queue, batch, pages, picture_pages, entries);
             if capture {
-                self.dispatch();
+                self.dispatch(capture);
             }
         }
         self.summary();
@@ -395,8 +449,11 @@ impl PictureStream {
     }
 
     /// Hand the wanted slots of every file with no running job to the
-    /// workers, one job a file, at most [`JOBS_IN_FLIGHT`] at once.
-    fn dispatch(&mut self) {
+    /// workers, one job a file, at most [`JOBS_IN_FLIGHT`] at once. Frames to
+    /// be made go to threads of their own, so a pack's pictures never wait
+    /// for them; with `keep` off, those there is no room for are forgotten
+    /// until they are drawn again.
+    fn dispatch(&mut self, keep: bool) {
         if self.wanted.is_empty() {
             return;
         }
@@ -411,20 +468,49 @@ impl PictureStream {
                 return;
             }
         }
+        let is_made =
+            |files: &[StreamFile], file: usize| matches!(files[file].source, FrameSource::Made(_));
+        let mut making = self
+            .jobs
+            .keys()
+            .filter(|&&file| is_made(&self.files, file))
+            .count();
+        let mut reading = self.jobs.len() - making;
         let mut by_file: std::collections::BTreeMap<usize, Vec<u32>> = Default::default();
+        // In the order they were drawn.
+        let mut made: Vec<(usize, Vec<u32>)> = Vec::new();
         for slot in std::mem::take(&mut self.wanted) {
-            if self.slots[slot as usize].state.load(Ordering::Relaxed) == WANTED {
-                by_file
-                    .entry(self.slots[slot as usize].file)
-                    .or_default()
-                    .push(slot);
+            if self.slots[slot as usize].state.load(Ordering::Relaxed) != WANTED {
+                continue;
+            }
+            let file = self.slots[slot as usize].file;
+            if !is_made(&self.files, file) {
+                by_file.entry(file).or_default().push(slot);
+                continue;
+            }
+            let job = made.iter().position(|(other, _)| *other == file);
+            match job {
+                Some(job) if made[job].1.len() < MADE_FRAMES => made[job].1.push(slot),
+                None if !self.files[file].busy && making < 2 * MAKERS => {
+                    making += 1;
+                    made.push((file, vec![slot]));
+                }
+                _ if keep => self.wanted.push(slot),
+                _ => self.slots[slot as usize]
+                    .state
+                    .store(IDLE, Ordering::Relaxed),
             }
         }
-        for (file, mut slots) in by_file {
-            if self.files[file].busy || self.jobs.len() >= JOBS_IN_FLIGHT {
+        let mut ready = made;
+        for (file, slots) in by_file {
+            if self.files[file].busy || reading >= JOBS_IN_FLIGHT {
                 self.wanted.extend(slots);
                 continue;
             }
+            reading += 1;
+            ready.push((file, slots));
+        }
+        for (file, mut slots) in ready {
             slots.sort_by_key(|&slot| self.slots[slot as usize].frame);
             let frames = slots
                 .iter()
@@ -448,7 +534,11 @@ impl PictureStream {
             let Some(worker) = &self.worker else {
                 return;
             };
-            if worker.jobs.send(job).is_err() {
+            let jobs = match job.source {
+                FrameSource::File(_) => &worker.jobs,
+                FrameSource::Made(_) => &worker.made,
+            };
+            if jobs.send(job).is_err() {
                 // The workers are gone: nothing streams any more.
                 for &slot in &slots {
                     self.slots[slot as usize]
@@ -510,6 +600,9 @@ impl PictureStream {
                 }
                 let name = &self.files[file].name;
                 match error {
+                    None if matches!(self.files[file].source, FrameSource::Made(_)) => {
+                        log::debug!("Picture HD: {name}: {decoded} frames made in {millis} ms")
+                    }
                     None => {
                         log::info!("Picture HD: {name} decoded to frame {decoded} in {millis} ms")
                     }
@@ -538,10 +631,17 @@ impl PictureStream {
             return;
         }
         let can_add = u8::try_from(pages.len()).is_ok();
-        let Some((page, at, fresh)) = self
-            .pool
-            .place(tile.scale, tile.extent, self.frame, can_add)
-        else {
+        let spare = self.spare(slot, &tile);
+        let room = spare.map_or(tile.extent, |spare| self.slots[spare as usize].room);
+        let place = match spare {
+            Some(spare) => self.slots[spare as usize]
+                .place
+                .map(|(page, at)| (page, at, Fresh::Reused(spare))),
+            None => self
+                .pool
+                .place(tile.scale, tile.extent, self.frame, can_add),
+        };
+        let Some((page, at, fresh)) = place else {
             self.slots[slot as usize]
                 .state
                 .store(NO_ROOM, Ordering::Relaxed);
@@ -561,6 +661,10 @@ impl PictureStream {
             Fresh::Cleared(slots) => {
                 self.revert(&slots);
             }
+            Fresh::Reused(spare) => {
+                self.pool.pages[page].slots.retain(|&slot| slot != spare);
+                self.revert(&[spare]);
+            }
             Fresh::Replaced(slots) => {
                 self.revert(&slots);
                 let hd = PictureHdPage::empty(device, side, self.levels(scale));
@@ -577,7 +681,38 @@ impl PictureStream {
             &tile.house,
             &tile.indices,
         );
+        self.slots[slot as usize].room = room;
         self.set_resident(slot, page, at, entries);
+    }
+
+    /// The resident made frame whose place `slot`'s `tile` takes when no page
+    /// has free room for it: the smallest large enough of those not drawn for
+    /// [`SPARE_FRAMES`]. A frame is made for one heading on one slope, so most
+    /// are soon done with, on pages that also hold frames still drawn. Only
+    /// made frames give and take places so: a file's come back all together.
+    fn spare(&self, slot: u32, tile: &HdTile) -> Option<u32> {
+        let made = |slot: &Slot| matches!(self.files[slot.file].source, FrameSource::Made(_));
+        if !made(&self.slots[slot as usize]) || self.pool.has_room(tile.scale, tile.extent) {
+            return None;
+        }
+        let takes = |slot: &Slot| {
+            slot.place
+                .is_some_and(|(page, _)| self.pool.pages[page].scale == tile.scale)
+                && slot.used.load(Ordering::Relaxed) + SPARE_FRAMES < self.frame
+                && slot
+                    .room
+                    .iter()
+                    .zip(tile.extent)
+                    .all(|(&room, side)| room >= side)
+                && made(slot)
+        };
+        let (spare, _) = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| takes(slot))
+            .min_by_key(|(_, slot)| slot.room[0] * slot.room[1])?;
+        u32::try_from(spare).ok()
     }
 
     /// `slot` is on pool page `page` with its tile at `at`: its keys get HD
@@ -589,6 +724,12 @@ impl PictureStream {
         at: [u32; 2],
         entries: &HashMap<ShpSpriteKey, ShpSpriteEntry>,
     ) {
+        // Reusing an old slot skips page allocation. Protect that page
+        // from eviction by other uploads in this frame as well.
+        self.pool.pages[page].used.store(self.frame, Ordering::Relaxed);
+        self.slots[slot as usize]
+            .used
+            .store(self.frame, Ordering::Relaxed);
         self.pool.pages[page].slots.push(slot);
         self.slots[slot as usize].place = Some((page, at));
         self.slots[slot as usize]
@@ -736,7 +877,7 @@ impl HdTile {
 /// A decode job: the wanted frames of one file, in frame order.
 struct Job {
     file: usize,
-    source: Arc<HdSource>,
+    source: FrameSource,
     frames: Vec<JobFrame>,
 }
 
@@ -767,24 +908,42 @@ enum Message {
 /// [`READY_TILES`] waiting).
 struct Worker {
     jobs: mpsc::Sender<Job>,
+    /// Jobs of [`FrameSource::Made`] files.
+    made: mpsc::Sender<Job>,
     results: Mutex<mpsc::Receiver<Message>>,
 }
 
 impl Worker {
-    /// [`WORKERS`] threads, None when none starts. They end when the stream
-    /// (the atlas) is dropped.
+    /// [`WORKERS`] threads, and up to [`MAKERS`] more for made frames; None
+    /// when either kind does not start. They end when the stream (the atlas)
+    /// is dropped.
     fn spawn() -> Option<Self> {
         if !THREADS {
             return None;
         }
-        let (jobs, job_queue) = mpsc::channel::<Job>();
         let (sender, results) = mpsc::sync_channel::<Message>(READY_TILES);
+        let makers = std::thread::available_parallelism()
+            .map_or(1, |count| (count.get() / 3).clamp(1, MAKERS));
+        Some(Self {
+            jobs: Self::threads("picture-hd", WORKERS, &sender)?,
+            made: Self::threads("picture-made", makers, &sender)?,
+            results: Mutex::new(results),
+        })
+    }
+
+    /// `count` threads called `name` that run the jobs sent to the result.
+    fn threads(
+        name: &str,
+        count: usize,
+        sender: &mpsc::SyncSender<Message>,
+    ) -> Option<mpsc::Sender<Job>> {
+        let (jobs, job_queue) = mpsc::channel::<Job>();
         let job_queue = Arc::new(Mutex::new(job_queue));
         let mut started = false;
-        for index in 0..WORKERS {
+        for index in 0..count {
             let (job_queue, sender) = (job_queue.clone(), sender.clone());
             let spawned = std::thread::Builder::new()
-                .name(format!("picture-hd-{index}"))
+                .name(format!("{name}-{index}"))
                 .spawn(move || {
                     loop {
                         let job = job_queue
@@ -801,10 +960,7 @@ impl Worker {
                 });
             started |= spawned.is_ok();
         }
-        started.then(|| Self {
-            jobs,
-            results: Mutex::new(results),
-        })
+        started.then_some(jobs)
     }
 }
 
@@ -840,7 +996,10 @@ fn stream_job(
     results: &mpsc::SyncSender<Message>,
     open: &mut bool,
 ) -> Result<usize, (usize, crate::assets::picture_file::PictureError)> {
-    let source = &job.source;
+    let source = match &job.source {
+        FrameSource::File(source) => source,
+        FrameSource::Made(source) => return Ok(make_job(job, source.as_ref(), results, open)),
+    };
     let mut stream = PictureFrameStream::new(&source.bytes).map_err(|error| (0, error))?;
     let (mut decoded, mut next) = (0, 0);
     while next < job.frames.len() {
@@ -885,6 +1044,45 @@ fn stream_job(
     Ok(decoded)
 }
 
+/// Make `job`'s frames one at a time, sending each one's tile as it is
+/// finished; how many were made. One that cannot be made keeps its other
+/// entry.
+fn make_job(
+    job: &Job,
+    source: &dyn MadeFrames,
+    results: &mpsc::SyncSender<Message>,
+    open: &mut bool,
+) -> usize {
+    let mut made = 0;
+    for wanted in &job.frames {
+        let Some((rgba, mask)) = source.make(wanted.frame) else {
+            continue;
+        };
+        let sprite = hd_page_sprite(
+            &rgba,
+            Some(&mask),
+            source.canvas(),
+            source.scale(),
+            wanted.origin,
+            wanted.size,
+            HouseColor::Deferred,
+        );
+        let tile = HdTile::new(&sprite);
+        if results
+            .send(Message::Tile {
+                slot: wanted.slot,
+                tile,
+            })
+            .is_err()
+        {
+            *open = false;
+            break;
+        }
+        made += 1;
+    }
+    made
+}
+
 /// What [`PagePool::place`] did to the page it placed on.
 #[derive(Debug, PartialEq, Eq)]
 enum Fresh {
@@ -892,6 +1090,8 @@ enum Fresh {
     Kept,
     /// A new page: its textures are to be made.
     Created,
+    /// It had none: this slot's place is taken ([`PictureStream::spare`]).
+    Reused(u32),
     /// The least recently drawn page of this scale, emptied: these slots
     /// were on it.
     Cleared(Vec<u32>),
@@ -976,6 +1176,14 @@ impl PagePool {
 
     fn bytes(&self) -> u64 {
         self.pages.iter().map(|page| page.bytes).sum()
+    }
+
+    /// Whether a page there is has free room for a tile of `extent` game
+    /// pixels at `scale`.
+    fn has_room(&self, scale: u32, extent: [u32; 2]) -> bool {
+        self.pages
+            .iter()
+            .any(|page| page.scale == scale && page.shelf.clone().alloc(extent).is_some())
     }
 
     /// A place for a tile of `extent` game pixels at `scale` at hook
@@ -1187,5 +1395,79 @@ mod tests {
 
         stream.revert(&[0]);
         assert!(stream.entry(&key(0)).is_none(), "back to game pixels");
+    }
+
+    /// A made frame takes the place of one long undrawn when its page is full,
+    /// never of one still drawn or of a file's, and only where it fits.
+    #[test]
+    fn a_made_frame_takes_the_place_of_one_long_undrawn() {
+        struct Made;
+        impl MadeFrames for Made {
+            fn canvas(&self) -> [u32; 2] {
+                [16, 16]
+            }
+            fn scale(&self) -> u32 {
+                4
+            }
+            fn make(&self, _: usize) -> Option<(Vec<u8>, Vec<u8>)> {
+                None
+            }
+        }
+        let mut stream = PictureStream::default();
+        let file: PictureFile = ("TILT".into(), Some([16, 16]));
+        stream.add_made_file(file.clone(), Arc::new(Made), 64);
+        let mut at = [0, 0];
+        for frame in 0..4 {
+            let id = PictureFrameId {
+                file: file.0.clone(),
+                size: file.1,
+                frame,
+                deferred: true,
+            };
+            stream.add_frame(&id, [0, 0], [4, 4]);
+        }
+        // One page of 16 game pixels: four tiles of eight fill it.
+        let extent = tile_extent([4, 4]);
+        assert_eq!(extent, [8, 8]);
+        stream.frame = 1;
+        let tile = |extent| HdTile {
+            scale: 4,
+            extent,
+            levels: 1,
+            color: Vec::new(),
+            house: Vec::new(),
+            indices: Vec::new(),
+        };
+        for slot in 0..4u32 {
+            assert_eq!(stream.spare(slot, &tile(extent)), None, "nothing to take");
+            let (page, place, _) = stream.pool.place(4, extent, 1, true).unwrap();
+            assert_eq!(page, 0);
+            at = at.max(place);
+            stream.slots[slot as usize].room = extent;
+            stream.set_resident(slot, page, place, &HashMap::new());
+        }
+        assert_eq!(at, [8, 8]);
+        let id = PictureFrameId {
+            file: file.0.clone(),
+            size: file.1,
+            frame: 4,
+            deferred: true,
+        };
+        stream.add_frame(&id, [0, 0], [4, 4]);
+        stream.frame = 1 + SPARE_FRAMES;
+        assert_eq!(stream.spare(4, &tile(extent)), None, "all drawn lately");
+        stream.frame += 1;
+        stream.slots[0].used.store(stream.frame, Ordering::Relaxed);
+        stream.slots[1].used.store(stream.frame, Ordering::Relaxed);
+        assert_eq!(stream.spare(4, &tile(extent)), Some(2));
+        assert_eq!(stream.spare(4, &tile([12, 8])), None, "too wide");
+
+        let (page, at) = stream.slots[2].place.unwrap();
+        stream.pool.pages[page].slots.retain(|&slot| slot != 2);
+        stream.revert(&[2]);
+        stream.set_resident(4, page, at, &HashMap::new());
+        assert_eq!(stream.pool.pages[page].used(), stream.frame);
+        assert_eq!(stream.slots[4].used.load(Ordering::Relaxed), stream.frame);
+        assert!(stream.pool.place(4, [12, 8], stream.frame, false).is_none());
     }
 }

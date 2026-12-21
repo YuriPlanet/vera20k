@@ -298,6 +298,16 @@ function maybeEndLobbyVisit(): void {
   }
 }
 
+// The game may have outlived the previous launcher. This process won't
+// receive its exit event, so check again once the player returns here.
+function checkForInterruptedGame(): void {
+  if (!isLiveOnline() || state.online.connected || state.online.rejoining ||
+      state.online.signInBusy || state.online.rejoinOffer || state.engine.running) return;
+  void onlineCtrl.refreshRejoinOffer().then((found) => {
+    if (found) renderAll();
+  });
+}
+
 function maybeVisitLobbyIfSeated(targetSub: string): void {
   if (targetSub === 'room') {
     if (state.chatChannel === 'room') {
@@ -306,6 +316,7 @@ function maybeVisitLobbyIfSeated(targetSub: string): void {
     return;
   }
   if (targetSub === 'lobbies') {
+    checkForInterruptedGame();
     maybeStartLobbyVisit();
   }
 }
@@ -1440,6 +1451,7 @@ function wireStaticListeners(): void {
     });
     window.addEventListener('focus', () => {
       audioCtrl.setLauncherWindowFocused(true);
+      checkForInterruptedGame();
       earthCtrl?.setPaused('window-blur', false);
     });
     dropAndStartupCtrl.wireWindowDragDropListeners();
@@ -1543,6 +1555,9 @@ async function boot(): Promise<void> {
   });
   await onEngineExited((exitEvent) => {
     engineCtrl.handleEngineExit(exitEvent);
+    if (exitEvent.mode === 'online' && !exitEvent.watch && !state.online.resumableMatch) {
+      void onlineCtrl.refreshRejoinOffer().then(() => renderAll());
+    }
     document.querySelector('[data-game-options]')?.dispatchEvent(new Event('engine-exit'));
   });
   if (typeof onNativeDragDropEvent === 'function') {
@@ -1716,6 +1731,10 @@ async function boot(): Promise<void> {
     state.qm.pool = null;
     const existingLobbyStatus = await fetchLobbyStatus(state.online.lobbyUrl).catch(() => null);
     if (existingLobbyStatus) onlineCtrl.applyLobbyStatus(existingLobbyStatus);
+    if (await onlineCtrl.refreshRejoinOffer()) {
+      if (!urlView) setTopSection('multiplayer', 'lobbies');
+      renderAll();
+    }
   }
 
   await Promise.all([
@@ -1752,6 +1771,7 @@ async function boot(): Promise<void> {
   if (isLiveOnline()) {
     telemetryPollTimer = setInterval(() => {
       if (!state.online.connected) {
+        if (state.subTab === 'lobbies') checkForInterruptedGame();
         void fetchLobbyStats(state.online.lobbyUrl)
           .then((st) => {
             if (st) {

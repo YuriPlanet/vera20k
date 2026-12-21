@@ -13,6 +13,27 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use std::mem::take;
 
 impl Simulation {
+    /// A map picture never advances a tick. Keep the final visual result
+    /// of startup, including live overlays, cell occupation and shroud.
+    pub fn freeze_picture_terrain(&mut self) {
+        if let Some(grid) = self.map.resolved_terrain.as_mut() {
+            grid.freeze_map_picture();
+        }
+        self.ore_growth_state = crate::sim::ore_growth::OreGrowthState::new(0, 0);
+        self.path_batch = None;
+        self.scan_batch = None;
+    }
+
+    /// The picture's frame now owns the actor records and display order.
+    /// As in a lent frame, its backing world only serves presentation queries.
+    pub fn discard_picture_gameplay(&mut self) {
+        self.substrate.discard_picture_gameplay();
+        self.trigger_runtime = TriggerRuntime::detached();
+        self.expiry_listeners = super::expiry_listeners::ExpiryListeners::detached();
+        self.team_script_vm = Default::default();
+        self.movement_pass_cache = Default::default();
+    }
+
     /// Client state for drawing while the live world ticks elsewhere.
     /// The frame owns actor draw records. Gameplay-only actors, scheduling,
     /// pathfinding, AI observations and trigger indexes stay in the simulation.

@@ -2248,8 +2248,9 @@ impl FogState {
         let (first, next) = cell_shroud_lattice(terrain, (rx, ry));
         let sees = |cell| match cell {
             crate::map::cell_index::NativeCellIdentity::Real(index) => {
-                let cell = &terrain.cells()[index];
-                shown(cell.rx, cell.ry)
+                let (x, y) = terrain
+                    .native_cell_coord(crate::map::cell_index::NativeCellIdentity::Real(index));
+                shown(x as u16, y as u16)
             }
             crate::map::cell_index::NativeCellIdentity::Dummy => {
                 !current_sight_only && self.is_dummy_ground_unshrouded(viewer)
@@ -2414,8 +2415,8 @@ pub struct VisionConfig {
     /// `SIGHT`-ability holder applies to its elevation-scaled sight. Stock
     /// `0.0` disables it (see `veterancy::veteran_sight_cells`).
     veteran_sight: f64,
-    /// Leptons of elevation per +1 sight cell (from [General] LeptonsPerSightIncrease=).
-    /// 256 leptons = 1 z-level. 0 disables the elevation bonus.
+    /// World height in leptons per ten percent of base sight.
+    /// A nonpositive LeptonsPerSightIncrease disables the bonus.
     leptons_per_sight_increase: i32,
     /// Height-based LOS obstruction (from [General] RevealByHeight=).
     /// When true, terrain 4+ levels above the viewer at the midpoint blocks sight.
@@ -2818,6 +2819,26 @@ impl From<SightGeometry> for SightSource {
     }
 }
 
+/// Apply the elevation bonus before veterancy. Rounding after each
+/// operation matters at integer boundaries. For example, a base of five
+/// with two steps stays just below six.
+fn elevated_sight(base: i32, steps: i32, ares: bool) -> i32 {
+    use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF64Bits};
+
+    if steps == 0 || base == 0 {
+        return base;
+    }
+    let percent = i128::from(steps) * i128::from(ELEVATION_SIGHT_PERCENT_PER_STEP);
+    if ares || i8::try_from(percent).is_err() {
+        // Keep extended sight and out-of-range bonuses on the wide path.
+        return (i128::from(base) * (100 + percent) / 100) as i32;
+    }
+    let hundredth = X::load_f64(NativeF64Bits::from_bits(0.01_f64.to_bits()));
+    let bonus = X::mul(X::load_i32(percent as i32), hundredth);
+    let scale = X::add(X::load_i32(1), bonus);
+    X::ftol_i32_low_masked(X::mul(X::load_i32(base), scale))
+}
+
 /// [`entity_sight_admission`] without its footprint.
 pub fn entity_sight_geometry(
     entity: &crate::sim::game_entity_state::GameEntity,
@@ -2842,19 +2863,7 @@ pub fn entity_sight_geometry(
     } else {
         0
     };
-    //Widen the existing deterministic hundredths scaling before truncation;
-    //raw Type Sight no longer silently truncates to WORD/clamps10. An i128
-    //intermediate covers every i32 Sight/Z product before division, including
-    //LeptonsPerSightIncrease=1; narrowing consumes the existing EAX model.
-    //RESIDUAL: x87 threshold rounding outside the consumed sight controls is
-    //not certified by this rational form; no x87 emulation is introduced.
-    let with_elevation = if elev_steps == 0 {
-        base_range
-    } else {
-        let scale =
-            100_i128 + i128::from(ELEVATION_SIGHT_PERCENT_PER_STEP) * i128::from(elev_steps);
-        ((i128::from(base_range) * scale) / 100) as i32
-    };
+    let with_elevation = elevated_sight(base_range, elev_steps, config.ares);
     // `TechnoClass::UpdateReveal @ 0x0070AF50`: the elevation-scaled integer
     // is then `ftol(sight * Rules.VeteranSight)` for a `SIGHT` holder, gated
     // on the double not being exactly 0.0 (`0x0070B082..0x0070B0A4`).
@@ -3500,7 +3509,16 @@ pub fn cell_shroud_lattice(
     use crate::map::cell_index::NativeCellIdentity::{Dummy, Real};
     let lookup = |(x, y)| terrain.native_fixed_cell_index(x, y).map_or(Dummy, Real);
     let point = match lookup((cell.0 as i16, cell.1 as i16)) {
-        Real(index) => crate::sim::sim_geo::CellRef::Real(&terrain.cells()[index]).get_coords(),
+        real @ Real(index) => {
+            let (x, y) = terrain.native_cell_coord(real);
+            let hot = terrain.hot_cell(index);
+            crate::sim::sim_geo::cell_coords_or_flat(
+                i32::from(x),
+                i32::from(y),
+                hot.level,
+                hot.slope_type,
+            )
+        }
         Dummy => {
             let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
             crate::sim::movement::navcom_state::target_cell_coord(cell.0, cell.1, Some(&cells))
@@ -3565,8 +3583,9 @@ pub fn cell_ground_mapped(
 ) -> bool {
     match cell {
         crate::map::cell_index::NativeCellIdentity::Real(index) => {
-            let cell = &terrain.cells()[index];
-            fog.is_cell_revealed(viewer, cell.rx, cell.ry)
+            let (x, y) =
+                terrain.native_cell_coord(crate::map::cell_index::NativeCellIdentity::Real(index));
+            fog.is_cell_revealed(viewer, x as u16, y as u16)
         }
         crate::map::cell_index::NativeCellIdentity::Dummy => fog.is_dummy_ground_unshrouded(viewer),
     }

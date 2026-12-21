@@ -316,6 +316,7 @@ pub(super) fn emit_model_unit(
         let row = region.top.wrapping_sub(native[1]);
         let rows = region.height as f32 / height as f32;
         let instance = SpriteInstance {
+            affine: [0.0; 4],
             position: [center_x + x as f32, top + row as f32],
             size: [width as f32, region.height as f32],
             uv_origin: [

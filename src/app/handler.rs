@@ -3006,6 +3006,10 @@ impl ApplicationHandler for App {
         let result = Self::initialize(
             super::initialize::WindowHost::Loop(event_loop),
             capture_dimensions,
+            matches!(
+                self.hidden_run.as_ref(),
+                Some(super::hidden_run::HiddenRun::Picture(_))
+            ),
             self.startup_options,
             self.spawn_request.is_some() || self.replay_request.is_some(),
             self.replay_request

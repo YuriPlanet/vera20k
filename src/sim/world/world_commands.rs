@@ -228,6 +228,41 @@ impl MegaMissionExecution {
 }
 
 impl Simulation {
+    fn boarding_in_transport_cell(&self, id: u64, rules: &RuleSet) -> bool {
+        use crate::map::entities::EntityCategory;
+        use crate::sim::mission::MissionType;
+
+        let entities = &self.substrate.entities;
+        let Some((actor, hot)) = entities.get_with_hot(id) else {
+            return false;
+        };
+        if !matches!(
+            actor.category(),
+            EntityCategory::Infantry | EntityCategory::Unit
+        ) || hot.mission().effective().known() != Some(MissionType::Enter)
+        {
+            return false;
+        }
+        let Some((carrier, state)) = actor
+            .seldom
+            .radio_contacts
+            .slot(0)
+            .and_then(|contact| entities.get_with_hot(contact))
+        else {
+            return false;
+        };
+        carrier.category() == EntityCategory::Unit
+            && state.status().is_active()
+            && !state.status().in_limbo()
+            && state.status().on_bridge() == hot.status().on_bridge()
+            && carrier.position.rx() == actor.position.rx()
+            && carrier.position.ry() == actor.position.ry()
+            && self
+                .interner
+                .object_type(carrier.type_ref(), rules)
+                .is_some_and(|kind| kind.passengers > 0)
+    }
+
     /// VERA `PerFactoryQueues=yes` plays for the houses people control: a
     /// computer house's order (a Wasm module's, a bot seat's) keeps stock
     /// production.
@@ -421,9 +456,10 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), CommandRefusal> {
         let command_owner = command_owner.into();
+        let module_order = sender == CommandSender::ModuleOrder;
         let (sender, house_order) = match sender {
             CommandSender::Player(source) => (source, false),
-            CommandSender::HouseOrder => (None, true),
+            CommandSender::HouseOrder | CommandSender::ModuleOrder => (None, true),
         };
         // A semantic envelope cannot promote an embedded record into an
         // authenticated source. DoList supplies this byte from its raw entry.
@@ -666,7 +702,7 @@ impl Simulation {
                 )
                 .result(),
             Command::PlanningRecord { record } => {
-                CommandRefusal::Other.unless(apply_planning_record(
+                let edit = apply_planning_record(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
                     &self.substrate.miners,
@@ -683,7 +719,12 @@ impl Simulation {
                     command_owner,
                     record,
                     rules,
-                ))
+                )
+                .ok_or(CommandRefusal::Other)?;
+                if !house_order {
+                    self.apply_planning_selection(edit, record.house_id(), rules, frame_effects);
+                }
+                Ok(())
             }
             Command::SynchronizedRecord { record } => {
                 if let Some((owner, command, preferred_building)) = superweapon_command_from_record(
@@ -801,6 +842,10 @@ impl Simulation {
                     );
                     self.apply_call_follow_ups(context.rules(), context.effects());
                 }
+                Ok(())
+            }
+            Command::SelectGesture { mutation, planning } => {
+                self.apply_selection_gesture(mutation, *planning, rules, frame_effects);
                 Ok(())
             }
             Command::Scatter { entity_id } => {
@@ -924,6 +969,13 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     *entity_id,
                 ) {
+                    return Ok(());
+                }
+                // BREAK here would strand the passenger under the transport.
+                // Let Per_Cell_Process finish boarding once they share a cell.
+                if rules.general.fix_original_bugs
+                    && self.boarding_in_transport_cell(*entity_id, rules)
+                {
                     return Ok(());
                 }
                 // Event6 IDLE4C74CB..4C76BB retains the committed/queued
@@ -1211,7 +1263,9 @@ impl Simulation {
                     &self.interner,
                     &self.session,
                     &self.houses,
+                    &self.ext_modules,
                     granted_source,
+                    module_order,
                     *entity_id,
                     rules,
                 );
@@ -1628,7 +1682,9 @@ impl Simulation {
                     &self.interner,
                     &self.session,
                     &self.houses,
+                    &self.ext_modules,
                     granted_source,
+                    module_order,
                     *entity_id,
                     rules,
                 ) {
@@ -2984,6 +3040,28 @@ impl Simulation {
         {
             return MegaMissionExecution::RepeatedEnter;
         }
+        // In RA2 an Enter order can break the factory contact before
+        // the door opens. Keep the normal exit track until the unit is out.
+        if mission == MissionType::Enter
+            && rules.general.fix_original_bugs
+            && rules.ra2()
+            && let Some(combat::TargetKind::Entity(id)) = destination
+            && self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|b| super::entity_object_type(&self.interner, b, rules))
+                .is_some_and(|ty| ty.unit_repair)
+            && crate::sim::production::production_spawn::unit_in_contact_war_factory(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                entity_id,
+                rules,
+            )
+        {
+            return MegaMissionExecution::TokenRefused;
+        }
         // Assign_Target_Command reads the event tokens only for mission 29.
         // The destination/radio owners handle any existing dock contact.
         queue_megamission(
@@ -3185,6 +3263,9 @@ mod battle_opening_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 mod tests;
+
+#[cfg(all(test, tests_sim_world_t_z))]
+mod yard_redeploy_tests;
 
 /// Phobos's Stop exception (`EventClass_RespondToEvent_Stop`, hook
 /// `0x4C75DA`): an aircraft on Sleep, Guard or Enter whose dock (`+0x6CC`)

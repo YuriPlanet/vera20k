@@ -96,6 +96,7 @@ pub(crate) enum ShellExitThen {
     ChooseMapSavedSeed(SavedSeedFile),
     /// Choose Map's Use: the selection it holds.
     ChooseMapSelection,
+    ChooseMission(crate::ui::skirmish_shell::map_browser::MissionPick),
     /// Choose Map's Cancel.
     CloseChooseMap,
     /// Choose Map's Create Random Map.
@@ -386,6 +387,13 @@ impl ShellExitThen {
                     &state.random,
                     &file,
                     true,
+                );
+            }
+            Self::ChooseMission(pick) => {
+                Self::CloseChooseMap.run(state);
+                crate::app::online_driver::setup::apply_action(
+                    state,
+                    crate::ui::multiplayer_setup::SetupAction::UseMission(pick),
                 );
             }
             Self::ChooseMapSelection => {

@@ -43,8 +43,10 @@ struct Instance {
     @location(2) uv_origin: vec2f,
     @location(3) uv_size: vec2f,
     @location(4) depth: f32,
-    @location(5) tint: vec3f,
-    @location(6) alpha: f32,
+    // tint in rgb, alpha in a (one attribute, `SpriteInstance::tint` + `alpha`).
+    @location(5) tint_alpha: vec4f,
+    // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
+    @location(6) affine: vec4f,
     @location(7) remap_row: u32,
     @location(8) fx_flags: u32,
     @location(9) fx_params: vec4f,
@@ -91,7 +93,7 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
     // Snap the corners to whole world pixels, then scale by the zoom: each
     // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md), the same
     // rounding as the other tactical blitters; at zoom 1 the plain rounding.
-    let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
+    let pixel_pos: vec2f = world_block_corner(instance.position + sprite_affine(local * instance.size, instance.affine)
         - camera.camera_pos);
 
     let clip_x: f32 = (pixel_pos.x / camera.screen_size.x) * 2.0 - 1.0;
@@ -107,12 +109,12 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
         let inset = max(instance.zshape_origin - round(instance.position), vec2f(0.0));
         output.uv += inset * instance.uv_size / max(instance.size, vec2f(1.0));
     }
-    output.tint = instance.tint;
-    output.alpha = instance.alpha;
+    output.tint = instance.tint_alpha.rgb;
+    output.alpha = instance.tint_alpha.a;
     output.fx_flags = instance.fx_flags;
     output.fx_params = instance.fx_params;
     output.source_rect = vec4f(instance.uv_origin, instance.uv_size);
-    output.world_pos = instance.position + local * instance.size;
+    output.world_pos = instance.position + sprite_affine(local * instance.size, instance.affine);
     output.rect = vec4f(instance.position, instance.size);
     output.z_adjust = instance.z_adjust;
     output.z_gradient = instance.z_gradient;

@@ -1196,6 +1196,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         };
         let body = entry.map(|entry| {
             let mut instance = SpriteInstance {
+                affine: [0.0; 4],
                 position: [sx + entry.offset_x, sy + entry.offset_y],
                 size: entry.pixel_size,
                 uv_origin: entry.uv_origin,
@@ -1370,6 +1371,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                 };
                 let turret_entry = atlas.get(&turret_key)?;
                 let turret_instance = SpriteInstance {
+                    affine: [0.0; 4],
                     position: [sx + turret_entry.offset_x, sy + turret_entry.offset_y],
                     size: turret_entry.pixel_size,
                     uv_origin: turret_entry.uv_origin,
@@ -1628,6 +1630,12 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                     rules_obj.turret_anim_x,
                     rules_obj.turret_anim_y,
                     rules_obj.turret_anim_z_adjust,
+                    |step, frame| {
+                        let hd = input.atlas?.hd_voxels()?;
+                        super::hd_units::building_gun_pictures(
+                            hd, rules?, type_str, step, frame, hc,
+                        )
+                    },
                     &mut building_pieces,
                 );
             }
@@ -2080,6 +2088,14 @@ pub(super) fn building_gun_frames(
 /// `TurretAnimIsVoxel` (+32 leptons) and `Gate` (-16 leptons), so the turret
 /// keeps the building's own sort depth. Folding the adjustment into the sort key
 /// instead would pull the turret over units standing in front of the building.
+///
+/// VERA-only: `picture` gives HD art's pictures of the gun at a voxel facing
+/// step and the running HVA counter (`hd_units::building_gun_pictures`). One
+/// of the whole gun draws once in place of the parts, from the turret's draw
+/// point (a lone barrel's without one), over the rows they cover together;
+/// a turret's and a barrel's own each draw in place of their part, in the
+/// native order and with its recoil. The voxel images are still looked up, so
+/// the image cache keeps its native history.
 fn emit_building_turret_vxl(
     poses: &mut crate::render::unit_pose_cache::VxlPoseFrameCache,
     unit_atlas: &crate::render::unit_atlas::UnitAtlas,
@@ -2103,6 +2119,12 @@ fn emit_building_turret_vxl(
     anim_x: i32,
     anim_y: i32,
     anim_z_adjust: i32,
+    picture: impl FnOnce(
+        u8,
+        u32,
+    ) -> Option<
+        super::hd_units::BuildingGun<crate::render::sprite_atlas::ShpSpriteEntry>,
+    >,
     pieces: &mut Vec<PlannedBuildingPieceInstance>,
 ) {
     let frame_count = |layer| unit_atlas.frame_count(type_id, layer, 0);
@@ -2153,6 +2175,17 @@ fn emit_building_turret_vxl(
     } else {
         [[0.0; 2]; 2]
     };
+    let picture = picture(
+        crate::render::vxl_raster::voxel_facing_step_u16(turret_facing),
+        frame_counter.max(0) as u32,
+    );
+    let gun_point = |[ox, oy]: [f32; 2]| {
+        [
+            building_sx + anim_x as f32 + ox,
+            building_sy + anim_y as f32 + oy,
+        ]
+    };
+    let parts_start = pieces.len();
     for (key, image, [ox, oy]) in super::units::native_turret_barrel_order(
         turret_facing,
         (&turret_key, turret_image, offsets[0]),
@@ -2183,7 +2216,7 @@ fn emit_building_turret_vxl(
             ]
         });
         let policy = BlitPolicy::z_read(SpriteEncoding::Voxel);
-        pieces.push(PlannedBuildingPieceInstance {
+        let mut piece = PlannedBuildingPieceInstance {
             kind: BuildingPieceKind::PoweredOrActiveOverlay,
             policy,
             target: source.target(),
@@ -2210,6 +2243,44 @@ fn emit_building_turret_vxl(
                 zshape_origin,
                 ..Default::default()
             },
+        };
+        if let Some(super::hd_units::BuildingGun::Parts { turret, barrel }) = picture {
+            let own = if key.layer == VxlLayer::Barrel {
+                barrel
+            } else {
+                turret
+            };
+            (piece.target, piece.instance) =
+                super::hd_units::picture_instance(own, piece.instance, gun_point([ox, oy]));
+        }
+        pieces.push(piece);
+    }
+    if let Some(super::hd_units::BuildingGun::Whole(picture)) = picture
+        && let Some(first) = pieces.get(parts_start).cloned()
+    {
+        let rows = |piece: &PlannedBuildingPieceInstance| {
+            let [top, height] = piece.instance.zshape_origin;
+            [top, top + height]
+        };
+        let [top, bottom] = pieces[parts_start..]
+            .iter()
+            .map(rows)
+            .fold(rows(&first), |[top, bottom], [t, b]| {
+                [top.min(t), bottom.max(b)]
+            });
+        let (target, instance) = super::hd_units::picture_instance(
+            picture,
+            SpriteInstance {
+                zshape_origin: [top, bottom - top],
+                ..first.instance
+            },
+            gun_point(offsets[0]),
+        );
+        pieces.truncate(parts_start);
+        pieces.push(PlannedBuildingPieceInstance {
+            target,
+            instance,
+            ..first
         });
     }
 }

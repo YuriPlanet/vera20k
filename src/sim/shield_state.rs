@@ -652,3 +652,130 @@ impl ShieldState {
 pub fn timer_started(timer: CdTimer) -> bool {
     timer.start_frame() != crate::sim::timer::PAUSED_START_FRAME
 }
+
+/// `ShieldClass::GetArmorType`: inherit the techno armor when the shield type
+/// asks for it and the type's name gates allow it, otherwise the shield type's
+/// own armor.
+pub fn shield_armor(
+    ty: &ShieldType,
+    object: Option<&crate::rules::object_type::ObjectType>,
+) -> crate::rules::armor::ArmorId {
+    if ty.inherit_armor_from_techno()
+        && let Some(object) = object
+    {
+        let allowed = ty.inherit_armor_allowed().is_empty()
+            || ty
+                .inherit_armor_allowed()
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&object.id))
+                && !ty
+                    .inherit_armor_disallowed()
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&object.id));
+        if allowed {
+            return object.armor_id();
+        }
+    }
+    crate::rules::armor::armor_index(ty.armor())
+}
+
+/// The parsed `ShieldTypeClass*` vector a Phobos list reader built: tokens
+/// the catalog does not know never reached the native vector
+/// (`detail::parse_values`, `Utilities/TemplateDef.h:1728..1741`, drops
+/// every token whose `Parser<T>::Parse` fails).
+pub fn parsed_shield_type_names<'a>(
+    rules: &'a RuleSet,
+    tokens: &'a [String],
+) -> impl Iterator<Item = &'a str> + 'a {
+    tokens
+        .iter()
+        .map(String::as_str)
+        .filter(|token| rules.shield_type(token).is_some())
+}
+
+/// `isShieldTypeEligible` (`Detonate.cpp:437..440`):
+/// `!(list.size() > 0 && !list.contains(shieldType))` over the parsed list,
+/// so a list with no catalog entry reaches every shield type.
+pub fn shield_type_eligible(rules: &RuleSet, tokens: &[String], current: &str) -> bool {
+    for token in parsed_shield_type_names(rules, tokens) {
+        if token.eq_ignore_ascii_case(current) {
+            return true;
+        }
+    }
+    parsed_shield_type_names(rules, tokens).next().is_none()
+}
+
+/// `NullableVector::GetElements(default)` (`Utilities/Template.h:366..375`):
+/// an unset override falls back to `Shield.AffectTypes`.
+pub fn override_or_fallback<'a>(
+    override_list: Option<&'a Vec<String>>,
+    fallback: &'a [String],
+) -> &'a [String] {
+    override_list.map(Vec::as_slice).unwrap_or(fallback)
+}
+
+/// `GeneralUtils::GetWarheadVersusArmor(WH, Techno, Type)` for the split
+/// targeting check: the shield's armor while it is active and the warhead
+/// cannot penetrate it, else the TechnoType's.
+pub fn warhead_armor_for_target(
+    interner: &crate::sim::intern::StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
+    entity: &crate::sim::game_entity_state::GameEntity,
+    warhead: &crate::rules::warhead_type::WarheadType,
+) -> crate::rules::armor::ArmorId {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return crate::rules::armor::ArmorId::NONE;
+    };
+    let Some(state) = entity.shield() else {
+        return object.armor_id();
+    };
+    let Some(ty) = rules.shield_type(state.type_name()) else {
+        return object.armor_id();
+    };
+    restart_armor(rules, state, ty, warhead, object)
+}
+
+/// Phobos `ShieldClass::CanBePenetrated`, used by the receive hook at
+/// `0x701900+0x6`: Psychedelic selects ImmuneToBerserk before Shield.Penetrate.
+/// Source: Phobos b90ab4bc, src/New/Entity/ShieldClass.cpp:379..395.
+pub fn can_be_penetrated(
+    rules: &RuleSet,
+    state: &ShieldState,
+    ty: &ShieldType,
+    warhead: &crate::rules::warhead_type::WarheadType,
+) -> bool {
+    // `affectedTypes = Penetrate_Types.GetElements(AffectTypes)`; the
+    // `size > 0 && !contains` test runs over the parsed vector.
+    if !shield_type_eligible(
+        rules,
+        override_or_fallback(
+            warhead.shield.penetrate_types.as_ref(),
+            &warhead.shield.affect_types,
+        ),
+        state.type_name(),
+    ) {
+        return false;
+    }
+    if warhead.psychedelic {
+        !ty.immune_to_berserk()
+    } else {
+        warhead.shield.penetrate
+    }
+}
+
+/// `GeneralUtils::GetWarheadVersusArmor(WH, Techno, Type)`: the shield's own
+/// armor while it is active and the warhead cannot penetrate it, else the
+/// techno's.
+pub fn restart_armor(
+    rules: &RuleSet,
+    state: &ShieldState,
+    ty: &ShieldType,
+    warhead: &crate::rules::warhead_type::WarheadType,
+    target_type: &crate::rules::object_type::ObjectType,
+) -> crate::rules::armor::ArmorId {
+    if state.is_active() && !can_be_penetrated(rules, state, ty, warhead) {
+        shield_armor(ty, Some(target_type))
+    } else {
+        target_type.armor_id()
+    }
+}

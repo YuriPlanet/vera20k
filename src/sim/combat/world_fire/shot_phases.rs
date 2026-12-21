@@ -262,7 +262,7 @@ pub(super) fn rof_weapon<'r>(
         record.as_ref().and_then(|record| record.weapon(rules)),
         record
             .as_ref()
-            .and_then(|record| record.air_garrison.map(|crew| crew.fire_index)),
+            .and_then(|record| record.air_garrison().map(|crew| crew.fire_index)),
     )
 }
 

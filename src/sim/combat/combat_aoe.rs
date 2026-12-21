@@ -566,8 +566,10 @@ pub(crate) struct AoESpreadCell {
     target: WallPointerTarget,
     initial_overlay_present: bool,
     center: bool,
-    /// Every real wall cell this cell's DestroyOverlay call removed: the
-    /// cell itself, cardinal chain victims and isolated cleanup removals.
+    /// Every wall target this cell's DestroyOverlay call removed: the cell
+    /// itself, cardinal chain victims and isolated cleanup removals. A shared
+    /// Dummy removal is recorded by a packed coordinate that resolves to the
+    /// Dummy, so the sweep matches it by allocation identity.
     wall_destroyed_cells: Vec<(u16, u16)>,
 }
 
@@ -587,8 +589,6 @@ impl AoESpreadCell {
     /// cardinal chain victims and isolated cleanup removals (Fix Original
     /// Gameplay Bugs, `RuleSet::detaches_destroyed_wall_targets`). They are
     /// swept after the whole wall call, where Phobos sweeps each as it goes.
-    /// RESIDUAL: a shared-Dummy wall removed by the chain or the cleanup is
-    /// not listed in `destroyed_cells`, so it is not swept.
     pub fn destroyed_walls_beyond(
         &self,
         detached: Option<(u16, u16)>,
@@ -1543,5 +1543,6 @@ fn push_terrain_aoe_damage(
     }
 }
 
-#[cfg(all(test, tests_sim_combat_a_c))]
+// Changes to cell spread also run sim-combat-d-z. Keep the ring order test in that run.
+#[cfg(all(test, any(tests_sim_combat_a_c, tests_sim_combat_d_z)))]
 mod tests;

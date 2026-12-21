@@ -483,13 +483,20 @@ seat budgets are separate work).
     infantry, `Mission_Hunt`'s computer undeploy, the computer capture arm
     (engineer capture, spy infiltration, garrisoning).
   - `SuperWeapons`: `AI_TryFireSW` (`superweapon::ai_fire::try_fire`).
+- With `Production` claimed (0.6.8), a module may use `UndeployBuilding`
+  to pack up a computer-controlled Construction Yard on the map. The usual
+  multiplayer, MCV redeployment and mind-control checks apply. VERA AI's
+  own orders keep the normal computer restrictions. The scenario
+  `a_bot_packs_up_its_construction_yard_as_a_player` covers both settings
+  of the redeployment option.
 - Residuals (also in `claims.rs`): the strategy tick's enemy search, anger and timer
   draw keep running; a building already in the yard when `Production` is claimed is
   still placed; the production mode still steps at exits; `Abilities` has no
   house-level entry (house AI ability orders mostly come through team scripts);
   ungarrisoning and other computer Hunt arms (paradrop and unit-delivery riders,
   Psychic Dominator minions, EMP recovery) are not gated; a claimed house's
-  emptied team is not dissolved until the claim goes.
+  emptied team stays together until the claim ends. Computer-controlled units
+  still cannot fire at targets protected by the Iron Curtain.
   The lobby does not offer "mod AI" yet (it must send `mod_ai_slots`; an older
   game refuses such a launch, `deny_unknown_fields`).
 - Demo mod `wasm-sdk/examples/rust/ai-takeover` (`rulesmd.ini` with `Controller=yes`, Chinese
@@ -925,6 +932,11 @@ each other while people watch.
   `Prop::Money` (`available_money()` including stored ore) with player rules.
   Earlier saves and replays keep the flag off and the computer's economy; a match without
   bots plays and hashes as before, and a bot's house adds `house-bot-player-economy-v1`.
+- A bot holding `Forces` retains own and allied targets (RFC 0.6.9).
+  This applies to both active and resting units.
+  Releasing `Forces` restores the usual computer rules. Map and mod claims
+  keep their existing behavior. The scenario
+  `a_bot_seat_attacks_its_own_and_its_allys_units` covers both kinds of target.
 - The state hash covers each bot's code digest (`Slot::code_digest`, derived from the
   module bytes, not saved); a match without bots hashes as before. Saves carry
   `SavedSlot::name` and the claims (layout `0xDFF2CD6E`, migrations and the frozen
@@ -1010,6 +1022,33 @@ each other while people watch.
   `src/app/frontend/desktop_options/tests.rs`, `src/ui/skirmish_shell/page.rs`,
   `src/ui/multiplayer_setup/tests.rs`, `src/app/spawn_probe.rs`, and
   `src/app/ui_modules/mod.rs`.
+
+## Done (bot seat reads, RFC 0.6.10)
+
+- House properties `BotStatus`, `BotSeat`, `BotFile`, `BotDigest`, `BotFrameOps` (243..247)
+  appended to `PROPERTIES` (`crates/wasm-ext/abi/src/lib.rs`), with no new import or
+  layout: read in `src/sim/ext_modules/bots.rs` from the claim store's seat
+  (`DomainClaims::bot_seat`, `src/sim/ext_state/claims.rs`) and the seat's slot. A call
+  holds its slot out of the list, so `with_ext_module` keeps the calling bot's facts in
+  `ExtRuntime::calling` (`bots::CallingBot`) meanwhile; a bot reads its own seat, and so
+  does a decision its call raises. The two strings go through `property_text`
+  (`src/sim/ext_modules/props.rs`). House `Difficulty` reads 0 easy, 1 normal, 2 hard
+  from `HouseState::difficulty`. Client reads: `Difficulty` public, `Bot*` in `SIM_HOUSE`
+  (`src/sim/ext_modules/client_reads.rs`).
+- Tests: `houses_tell_which_bot_plays_them` (`ext_modules_bot_tests.rs`: a bot's own seat
+  in its own call, another bot waiting, playing and stopped, a native computer, `find`
+  clauses, a save) and
+  `house_difficulty_is_public_and_bot_properties_are_the_simulations`
+  (`client_reads_tests.rs`, with an Easy campaign's player and computer rows).
+- House `Difficulty` maps the native row by controller: hardest first for a computer, the
+  campaign menu row for a house a player controls (`HouseState::is_controlled_by_human`).
+  `Slot::name` is an `Arc<str>`, so a call lends it to `CallingBot` without a copy; the
+  state hash covers it and the last completed frame cost beside the code digest (`hash_slots`).
+- Still open: the SDKs' named constants for the five properties (wasm-sdk repository;
+  `Prop::named` finds them meanwhile); client reads of `Bot*` (the presentation copy holds
+  no slots or claims), though once a simulation module has read `BotFile` or `BotDigest`
+  a client can find the text through `client_name_of(String, id)`, as for every string
+  the shared table holds.
 
 ## Residuals
 

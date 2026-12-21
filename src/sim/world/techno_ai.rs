@@ -2350,6 +2350,10 @@ pub use target_scan::target_check;
 mod kratos_ai_attack_friendlies_tests;
 
 #[cfg(all(test, tests_sim_world_techno))]
+#[path = "techno_ai/module_allied_target_tests.rs"]
+mod module_allied_target_tests;
+
+#[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/promotion_sound_tests.rs"]
 mod promotion_sound_tests;
 

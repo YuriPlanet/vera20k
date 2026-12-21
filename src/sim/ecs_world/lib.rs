@@ -92,6 +92,7 @@ pub mod sim {
     pub mod infantry_state;
     pub mod limpet_state;
     pub mod locomotor_lift_state;
+    pub mod map;
     pub mod mcv_deploy_state;
     pub mod native_identity_state;
     pub mod occupancy;
@@ -115,6 +116,7 @@ pub mod sim {
     pub mod spawn_manager_state;
     pub mod spy_infiltration_state;
     pub mod temporal_state;
+    pub mod terrain_object_state;
     pub mod tesla_charging_state;
     pub mod transport_unload_state;
     pub mod vehicle_theft_state;

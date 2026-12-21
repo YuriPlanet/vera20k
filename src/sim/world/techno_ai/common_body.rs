@@ -1218,6 +1218,7 @@ pub(super) fn techno_common_steps(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
+        &sim.ext_modules,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         id,
@@ -1767,7 +1768,8 @@ pub(in crate::sim::world) fn target_reach_acts(
 /// allied with (`HouseClass::Is_Ally_ByObject @ 0x004F9AF0`). The deciding
 /// house is the controller's when the object rides a mind-controlled
 /// `OpenTopped=` transport (`+0x11C`, `+0x5E4`, `+0x2C0`), else its own; a
-/// human house never drops (`0x0050B730`). It keeps the target when
+/// human house keeps the target. A bot holding `Forces` keeps own and
+/// allied targets (RFC 0001, section 6j). Other houses keep the target when
 /// - it is an infantryman and the target a building that would admit it as an
 ///   occupant (`0x00457CE0`);
 /// - it is an `Engineer=` infantryman (`+0xEC3`);
@@ -1789,6 +1791,7 @@ pub(super) fn allied_target_drop_step(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     id: u64,
@@ -1802,6 +1805,7 @@ pub(super) fn allied_target_drop_step(
         session,
         alliances,
         houses,
+        ext_modules,
         terrain,
         id,
         rules,
@@ -1839,6 +1843,7 @@ pub(in crate::sim::world) fn allied_target_drops(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
@@ -1860,6 +1865,7 @@ pub(in crate::sim::world) fn allied_target_drops(
         session,
         alliances,
         houses,
+        ext_modules,
         terrain,
         target,
         entity,
@@ -1885,6 +1891,7 @@ pub(in crate::sim::world) fn retained_target(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     terrain: Option<&ResolvedTerrainGrid>,
     target_kind: crate::sim::combat::TargetKind,
     entity: &GameEntity,
@@ -1918,9 +1925,11 @@ pub(in crate::sim::world) fn retained_target(
     };
     // Kratos can let a computer keep an allied target. Retain the
     // target slot as well so later checks still see changes to it.
+    // Limit the bot exemption to allies so Ares healers still drop enemies.
     if rules.allows_ai_attack_friendlies()
         || (!rules.ares() && !allied)
         || owner_is_human(session, houses, house)
+        || (allied && house_keeps_allied_targets(houses, ext_modules, house))
     {
         return Some(watch);
     }
@@ -1975,6 +1984,29 @@ pub(in crate::sim::world) fn retained_target(
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault);
     (engineer || overpowers || occupiable || entity.berserk().is_active()).then_some(watch)
+}
+
+/// Whether `house`'s objects keep an own or allied target as a human house's
+/// do (VERA-only, RFC 0001 6j): a bot plays the house and holds its `Forces`,
+/// so the bot, as a player would, decides what the house's objects attack.
+/// A house the mod's or the map's module claims, and a bot's house once the
+/// bot hands `Forces` back, drop the target as natively. Without a claim this
+/// is one emptiness check.
+fn house_keeps_allied_targets(
+    houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    house: crate::sim::intern::InternedId,
+) -> bool {
+    // Only the bot may claim on its own house, so a `Forces` bit there is
+    // the bot's.
+    crate::sim::ext_modules::module_claims(
+        houses,
+        ext_modules,
+        house,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
+    ) && houses
+        .index_of(house)
+        .is_some_and(|index| ext_modules.claims().is_bot_house(index))
 }
 
 /// The attached manager calls in `TechnoClass::AI_Update` (0x006FA6F5..0x006FA735).
