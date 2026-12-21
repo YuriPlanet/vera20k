@@ -3633,8 +3633,7 @@ impl ApplicationHandler for App {
                     .runtime()
                     .is_some_and(|rt| rt.simulation.session().replay_observer()));
         let observer_mouse = watching || replay_observer;
-        let modal_or_menu_open =
-            Self::modal_or_menu_open(&state.match_state, &state.frontend);
+        let modal_or_menu_open = Self::modal_or_menu_open(&state.match_state, &state.frontend);
         if (replay || watching) && !modal_or_menu_open {
             match &event {
                 WindowEvent::CloseRequested if replay && !state.frontend.replays.playing() => {
