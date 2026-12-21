@@ -1982,7 +1982,7 @@ fn rebuilds_barracks(
 
 fn report(sim: &Simulation, owner: InternedId, frame: u32, log: Vec<String>) {
     if log::log_enabled!(target: "vera_ai", log::Level::Info) {
-        let name = sim.interner().resolve(owner);
+        let name = sim.house_display_name(owner);
         for line in log {
             log::info!(target: "vera_ai", "{name} f={frame}: {line}");
         }

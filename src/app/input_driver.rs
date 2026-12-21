@@ -792,6 +792,34 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
     }
 }
 
+fn skirmish_ai_houses(
+    sim: &crate::sim::world::Simulation,
+) -> Vec<(String, String, crate::sim::house_state::HouseDifficulty)> {
+    let policy = sim.session().rule_policy();
+    let mut computers = Vec::new();
+    for house in sim.houses().in_order() {
+        let id = house.name();
+        let key = sim.interner().resolve(id).to_owned();
+        if house.is_controlled_by_human(policy)
+            || house.is_defeated()
+            || house.multiplay_passive()
+            || sim.session().is_observer_house(id)
+            || matches!(
+                key.as_str(),
+                "Neutral" | "Civilian" | "Passive" | "Special"
+            )
+        {
+            continue;
+        }
+        computers.push((
+            key,
+            sim.house_display_name(id).to_owned(),
+            house.difficulty(),
+        ));
+    }
+    computers
+}
+
 /// `/ai` lists the computer houses or moves one (or all) to another
 /// difficulty. The change is a trainer write, so it needs the offline trainer
 /// gate and closes replay recording instead of entering the command stream.
@@ -809,30 +837,11 @@ fn skirmish_ai_difficulty(
         return Err("VERA:CheatUnavailable");
     }
     // Read-only snapshot first: a bad target must not close replay recording.
-    let computers: Vec<(String, HouseDifficulty)> = {
+    let computers: Vec<(String, String, HouseDifficulty)> = {
         let Some(home) = match_state.sim_runtime.home_runtime() else {
             return Err("VERA:CheatUnavailable");
         };
-        let sim = &home.simulation;
-        let policy = sim.session().rule_policy();
-        let mut computers = Vec::new();
-        for house in sim.houses().in_order() {
-            let id = house.name();
-            let name = sim.interner().resolve(id).to_owned();
-            if house.is_controlled_by_human(policy)
-                || house.is_defeated()
-                || house.multiplay_passive()
-                || sim.session().is_observer_house(id)
-                || matches!(
-                    name.as_str(),
-                    "Neutral" | "Civilian" | "Passive" | "Special"
-                )
-            {
-                continue;
-            }
-            computers.push((name, house.difficulty()));
-        }
-        computers
+        skirmish_ai_houses(&home.simulation)
     };
     let Some(level) = level else {
         if computers.is_empty() {
@@ -840,7 +849,9 @@ fn skirmish_ai_difficulty(
         }
         let listing = computers
             .iter()
-            .map(|(name, difficulty)| format!("{name}={}", difficulty_label(*difficulty)))
+            .map(|(_, display, difficulty)| {
+                format!("{display}={}", difficulty_label(*difficulty))
+            })
             .collect::<Vec<_>>()
             .join(", ");
         return Ok(format!("AI: {listing}"));
@@ -850,22 +861,22 @@ fn skirmish_ai_difficulty(
         AiLevel::Normal => HouseDifficulty::Normal,
         AiLevel::Hard => HouseDifficulty::Hard,
     };
-    let matching: Vec<(String, HouseDifficulty)> = computers
+    let matching: Vec<(String, String, HouseDifficulty)> = computers
         .into_iter()
-        .filter(|(name, _)| {
+        .filter(|(_, display, _)| {
             house
                 .as_deref()
-                .is_none_or(|target| name.eq_ignore_ascii_case(target))
+                .is_none_or(|target| display.eq_ignore_ascii_case(target))
         })
         .collect();
     if matching.is_empty() {
         return Err("VERA:CheatUsage");
     }
     // A selection that changes nothing must not close the replay segment.
-    let targets: Vec<String> = matching
+    let targets: Vec<(String, String)> = matching
         .into_iter()
-        .filter(|(_, current)| *current != difficulty)
-        .map(|(name, _)| name)
+        .filter(|(_, _, current)| *current != difficulty)
+        .map(|(key, display, _)| (key, display))
         .collect();
     if targets.is_empty() {
         return Ok(format!(
@@ -894,19 +905,23 @@ fn skirmish_ai_difficulty(
     let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Debug) else {
         return Err("VERA:CheatUnavailable");
     };
-    for target in &targets {
+    for (target, display) in &targets {
         if let Err(error) =
             rt.simulation
                 .trainer_set_ai_difficulty(target, difficulty, &rt.resources.rules)
         {
-            log::warn!("AI difficulty change for {target} refused: {error}");
+            log::warn!("AI difficulty change for {display} refused: {error}");
             return Err("VERA:CheatUnavailable");
         }
     }
     Ok(format!(
         "AI difficulty: {} for {}",
         difficulty_label(difficulty),
-        targets.join(", ")
+        targets
+            .iter()
+            .map(|(_, display)| display.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     ))
 }
 
@@ -2867,7 +2882,40 @@ pub(crate) fn begin_replay_observer_view(
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
-    use super::{should_clear_held_scroll_keys_on_pause, suppress_key_during_chrono_screen};
+    use super::{
+        should_clear_held_scroll_keys_on_pause, skirmish_ai_houses,
+        suppress_key_during_chrono_screen,
+    };
+
+    #[test]
+    fn slash_ai_list_and_targets_use_the_stored_name_for_repeated_houses() {
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
+        use crate::sim::world::Simulation;
+
+        let mut sim = Simulation::new();
+        let first = sim.intern("GDI");
+        let duplicate = sim.intern("\0HOUSE:1:GDI");
+        let mut first_house = HouseState::new(first, 0, None, false, 1000, 10);
+        first_house.set_difficulty_for_test(HouseDifficulty::Easy);
+        sim.houses_mut_for_test().register(first_house);
+        let mut second = HouseState::new(duplicate, 0, None, false, 1000, 10);
+        second.initialize_scenario_name("GDI");
+        second.set_difficulty_for_test(HouseDifficulty::Hard);
+        sim.houses_mut_for_test().register(second);
+
+        let houses = skirmish_ai_houses(&sim);
+        assert_eq!(
+            houses,
+            vec![
+                ("GDI".to_owned(), "GDI".to_owned(), HouseDifficulty::Easy),
+                (
+                    "\0HOUSE:1:GDI".to_owned(),
+                    "GDI".to_owned(),
+                    HouseDifficulty::Hard
+                ),
+            ]
+        );
+    }
 
     #[test]
     fn clear_held_scroll_keys_on_pause_switch_honors_default_no_and_npatch() {

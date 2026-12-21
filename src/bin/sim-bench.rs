@@ -1025,7 +1025,7 @@ impl Watch {
                 self.defeated.push(owner);
                 println!(
                     "tick={tick} defeated {} ({})",
-                    sim.resolve(owner),
+                    sim.house_display_name(owner),
                     house_kind(sim, owner, house)
                 );
             }
@@ -1045,7 +1045,7 @@ impl Watch {
                     let house = sim.houses().get(owner)?;
                     Some(format!(
                         "{} ({})",
-                        sim.resolve(*owner),
+                        sim.house_display_name(*owner),
                         house_kind(sim, *owner, house)
                     ))
                 })
@@ -1318,7 +1318,7 @@ fn print_computer_houses(runtime: &SimRuntime, computers: usize) {
         let stats = house.stats();
         println!(
             "computer {} ({}) defeated={} buildings={buildings} objects={objects} credits={} spent={} built={} units_lost={} buildings_lost={}",
-            sim.resolve(owner),
+            sim.house_display_name(owner),
             house_kind(sim, owner, house),
             house.is_defeated(),
             house.economy().credits(),
@@ -1331,7 +1331,7 @@ fn print_computer_houses(runtime: &SimRuntime, computers: usize) {
         if (1..=6).contains(&buildings) {
             println!(
                 "computer {} buildings left: {}",
-                sim.resolve(owner),
+                sim.house_display_name(owner),
                 standing.join(" ")
             );
         }
@@ -1783,7 +1783,8 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             let houses = scenario.runtime.simulation.houses().order().len();
             let ticks = args.ticks.map_or(BATTLE_TICKS, NonZeroU64::get);
             let mut battle = Battle::start(&scenario.runtime, args.battle_units);
-            let players = sim_bench_audit::roster(&scenario.runtime, computers, &args.difficulties)?;
+            let players =
+                sim_bench_audit::roster(&scenario.runtime, computers, &args.difficulties)?;
             if args.battle_audit {
                 battle.audit = Some(Box::new(sim_bench_audit::BattleAudit::new(players)));
             }
@@ -2153,7 +2154,10 @@ mod skirmish_roster_tests {
         assert_eq!(adaptive.opponents.len(), 29);
         for (seat, opponent) in adaptive.opponents.iter().enumerate() {
             let previous = &mixed.opponents[seat];
-            assert_eq!(previous.difficulty, sim_bench_match::COMPUTER_ROSTER[seat].1);
+            assert_eq!(
+                previous.difficulty,
+                sim_bench_match::COMPUTER_ROSTER[seat].1
+            );
             assert_eq!(opponent.country, previous.country);
             assert_eq!(opponent.raw_slot_index, previous.raw_slot_index);
             assert_eq!(adaptive.computer_profile(opponent), AiProfile::Adaptive);

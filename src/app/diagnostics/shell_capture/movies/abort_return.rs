@@ -695,7 +695,7 @@ impl AbortReturnInput {
                         "leave_result": if destructs { 3 } else { 2 }, "destruct_queued": destructs}),
                     );
                     route.push(json!({"frame": frame, "action": "EXIT queued", "queued_at_tick": sim.session().tick(),
-                        "execute_tick": exit.execute_tick, "owner": sim.interner().resolve(exit.owner),
+                        "execute_tick": exit.execute_tick, "owner": sim.house_display_name(exit.owner),
                         "owner_native_unique_id": sim.houses().get(&exit.owner).and_then(|house| house.native_unique_id()),
                         "modal_closed": !owners.match_state.paused(), "diagnostic_simulation_freeze": false,
                         "quit_requested": sim.quit_requested()}));
