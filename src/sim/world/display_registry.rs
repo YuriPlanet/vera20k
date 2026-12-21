@@ -179,6 +179,22 @@ impl DrawView<'_> {
         let coord = self.terrain.get(&id)?.world_coord();
         Some(coord.x.wrapping_add(coord.y))
     }
+
+    /// Secondary depth for FixOriginalBugs: equal GetYSort members draw by
+    /// their world Y (farther north first), so a tied building's shadow does
+    /// not reject a neighbour drawn later at the same Ground key.
+    fn tiebreak_y(&self, id: u64) -> Option<i32> {
+        if let Some(entity) = self.entities.get(id) {
+            return Some(position_world_coord(&entity.position).y);
+        }
+        if let Some(system) = self.particles.get(id) {
+            return Some(system.coords().y);
+        }
+        if let Some(anim) = self.anims.get(id) {
+            return Some(crate::sim::anim_class::anim_world_coords(anim, self.entities, None).y);
+        }
+        self.terrain.get(&id).map(|object| object.world_coord().y)
+    }
 }
 
 impl Simulation {
@@ -270,20 +286,28 @@ impl DrawView<'_> {
         unshared: &[(u64, u64)],
     ) {
         let (registered, submission) = self.display.submissions(layer);
+        let fix_original_bugs = self.rules.is_some_and(|rules| rules.fixes_original_bugs());
         crate::sim::parallel::extend_sorted(order, registered + unshared.len(), |i| {
             let (place, id) = if i < registered {
                 submission(i)
             } else {
                 unshared[i - registered]
             };
-            let key = if layer == DisplayLayer::GROUND {
-                self.key(id).unwrap_or(i32::MIN)
+            let (key, tiebreak) = if layer == DisplayLayer::GROUND {
+                let key = self.key(id).unwrap_or(i32::MIN);
+                let tiebreak = if fix_original_bugs {
+                    self.tiebreak_y(id).unwrap_or(i32::MIN)
+                } else {
+                    0
+                };
+                (key, tiebreak)
             } else {
-                0
+                (0, 0)
             };
             DrawSlot {
                 layer,
                 ground_key: key,
+                ground_tiebreak: tiebreak,
                 submission: place,
                 id,
                 registered: i < registered,
@@ -513,6 +537,45 @@ mod tests {
             Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
         }
         assert_eq!(sim.ground_draw_order(Some(&rules)), [3, 1, 4, 2]);
+    }
+
+    /// #6392: Tank Bunker bib (z=-3) drawn after a tied neighbour's shadow
+    /// (z=-4) loses its covered corner in the native FIFO order. Under
+    /// FixOriginalBugs, equal GetYSort values use the render Y so the farther
+    /// building draws first and the nearer building's shadow darkens its pad.
+    #[test]
+    fn fix_original_bugs_orders_tied_buildings_by_render_y() {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[BuildingTypes]\n0=GRINDER\n1=BUNKER\n\
+             [GRINDER]\nStrength=100\n[BUNKER]\nStrength=100\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let owner = sim.interner.intern("Americans");
+        // Grinder (9,22) and Bunker (11,20): both GetYSort 7936.
+        for (id, name, rx, ry) in [(1, "GRINDER", 9, 22), (2, "BUNKER", 11, 20)] {
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+                id,
+                rx,
+                ry,
+                13,
+                0,
+                owner,
+                crate::sim::combat::Health::new(100),
+                sim.interner.intern(name),
+                EntityCategory::Structure,
+                0,
+                5,
+                false,
+            );
+            entity.position.set_sub_x_for_test(SimFixed::from_num(128));
+            entity.position.set_sub_y_for_test(SimFixed::from_num(128));
+            sim.substrate.entities.insert_pair((entity, hot));
+            Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
+        }
+        assert_eq!(sim.ground_draw_order(Some(&rules)), [1, 2]);
+        rules.general.fix_original_bugs = true;
+        assert_eq!(sim.ground_draw_order(Some(&rules)), [2, 1]);
     }
 
     /// Ground551A90 inserts after equal keys and Display4A9770 removes in
