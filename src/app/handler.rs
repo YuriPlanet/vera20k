@@ -2688,16 +2688,16 @@ fn show_menu_bar_and_dock_after_full_screen() {
 
 impl App {
     /// Whether a menu or dialog covers the match and takes its input.
-    fn modal_or_menu_open(state: &AppState) -> bool {
-        state.match_state.menus.is_open()
-            || state.match_state.network_wait.dialog_open()
+    fn modal_or_menu_open(match_state: &MatchState, frontend: &FrontendState) -> bool {
+        match_state.menus.is_open()
+            || match_state.network_wait.dialog_open()
             || crate::app::match_runtime::network_failure::pending(
-                state.frontend.chrome.screen(),
-                state.match_state.control.frame_stopped(),
-                &state.match_state.sim_runtime,
+                frontend.chrome.screen(),
+                match_state.control.frame_stopped(),
+                &match_state.sim_runtime,
             )
-            || Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
-            || state.frontend.main_menu.keyboard_dialog().is_some()
+            || Self::house_outcome_wait_pending(&match_state.sim_runtime)
+            || frontend.main_menu.keyboard_dialog().is_some()
     }
 
     fn accept_initialization_step(
@@ -3354,7 +3354,7 @@ impl ApplicationHandler for App {
                     let mut one_finger = in_game && state.settings.touch_one_finger_pan();
                     if one_finger {
                         if state.match_state.input.targeting_mode().is_some()
-                            || Self::modal_or_menu_open(state)
+                            || Self::modal_or_menu_open(&state.match_state, &state.frontend)
                             || state.match_state.cheat_panel().is_open()
                             || crate::app::input::layout_edit::active(
                                 &state.match_state.match_presentation,
@@ -3633,7 +3633,8 @@ impl ApplicationHandler for App {
                     .runtime()
                     .is_some_and(|rt| rt.simulation.session().replay_observer()));
         let observer_mouse = watching || replay_observer;
-        let modal_or_menu_open = Self::modal_or_menu_open(state);
+        let modal_or_menu_open =
+            Self::modal_or_menu_open(&state.match_state, &state.frontend);
         if (replay || watching) && !modal_or_menu_open {
             match &event {
                 WindowEvent::CloseRequested if replay && !state.frontend.replays.playing() => {
