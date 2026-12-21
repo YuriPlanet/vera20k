@@ -173,6 +173,103 @@ fn battle_of_bots_and_computers(
     Some(scene)
 }
 
+#[test]
+#[ignore = "requires RA2_DIR"]
+fn checkpoint_rebinds_only_the_declared_local_bot() {
+    crate::test_fixture::on_game_stack(check_local_checkpoint);
+}
+
+fn check_local_checkpoint() {
+    use crate::headless_scenario as headless;
+    use crate::sim::replay::{ReplayLaunchInput, ReplayLog, SkirmishCheckpoint};
+    use crate::util::{base64, sha256};
+    let (retail, _) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
+    let _folder = BOTS_FOLDER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let code = bot(-1);
+    let dir = std::env::temp_dir().join(format!("vera20k-checkpoint-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("alpha.wasm"), &code).unwrap();
+    crate::bot_files::set_bots_dir(Some(dir.clone()));
+    let mut launch = headless::battle_session(MAP, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+    launch
+        .set_bot_seats(vec![BotSeat {
+            raw_slot_index: 1,
+            file: "alpha.wasm".to_owned(),
+            sha256: sha256::sha256_hex(&code),
+        }])
+        .unwrap();
+    let mut scene = headless::load_session(&retail, MAP, SEED, launch.clone()).unwrap();
+    let origin =
+        headless::record_authored_match(&mut scene, ReplayLaunchInput::Slots(&launch), 4).unwrap();
+    let log = origin.checkpoint(&mut scene.runtime.simulation).unwrap();
+    let path = dir.join("checkpoint.json");
+    log.write_json(&mut std::fs::File::create(&path).unwrap())
+        .unwrap();
+    assert_eq!(ReplayLog::inspect(&path).unwrap().0, MAP);
+    let log = ReplayLog::load(&path).unwrap();
+    let startup = log.standalone_startup().unwrap();
+    let fresh = headless::load_replay_start(&retail, MAP, startup).unwrap();
+    let mut json = serde_json::to_value(&log).unwrap();
+    let payload = &mut json["startup"]["checkpoint"];
+    let mut bytes = base64::base64_decode(payload["data"].as_str().unwrap()).unwrap();
+    assert!(!bytes.windows(code.len()).any(|part| part == code));
+    let digest = sha256::sha256_bytes(&code);
+    let index = bytes
+        .windows(digest.len())
+        .position(|part| part == digest)
+        .unwrap();
+    let no_bot = headless::battle_session(MAP, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+    let plain = headless::load_session(&retail, MAP, SEED, no_bot).unwrap();
+    let error = plain
+        .runtime
+        .restore_skirmish_checkpoint(&bytes, 4, scene.sim().state_hash())
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("checkpoint module seats"),
+        "{error}"
+    );
+    bytes[index] ^= 1;
+    payload["data"] = base64::base64_encode(&bytes).into();
+    payload["sha256"] = sha256::sha256_hex(&bytes).into();
+    let changed = serde_json::from_value(json).unwrap();
+    let error = headless::verify_replay(&retail, &changed, None).unwrap_err();
+    assert!(
+        error.to_string().contains("checkpoint module identity"),
+        "{error}"
+    );
+    let bound = SkirmishCheckpoint::bind(
+        fresh.runtime,
+        log,
+        &fresh.source,
+        fresh.map.ini.content_hash(),
+    )
+    .unwrap();
+    let (mut first, replay) = headless::record_checkpoint(&bound, 8).unwrap();
+    let (mut second, _) = headless::record_checkpoint(&bound, 8).unwrap();
+    assert_eq!(
+        first.simulation.state_hash(),
+        second.simulation.state_hash()
+    );
+    assert!(
+        first.simulation.skirmish_checkpoint().unwrap()
+            == second.simulation.skirmish_checkpoint().unwrap()
+    );
+    assert_eq!(
+        headless::verify_replay(&retail, &replay, None)
+            .unwrap()
+            .final_tick,
+        12
+    );
+    std::fs::write(dir.join("alpha.wasm"), bot(5)).unwrap();
+    assert!(headless::verify_replay(&retail, &replay, None).is_err());
+    crate::bot_files::set_bots_dir(None);
+    assert!(headless::verify_replay(&retail, &replay, None).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn house_index(scene: &HeadlessScenario, name: &str) -> usize {
     let sim = scene.sim();
     sim.interner()

@@ -102,9 +102,55 @@ struct ReplayEnding {
     terminal_score_snapshot: Option<crate::sim::score::TerminalScoreSnapshot>,
 }
 
-/// 7: the command stream may hold VERA's per-building superweapon launch
-/// (`SuperBuildingPlaceRecord`, 0x35), which a version-6 build cannot run.
+/// Checkpoints require a distinct startup version so older clients refuse them.
 const REPLAY_STARTUP_VERSION: u32 = 6;
+const CHECKPOINT_VERSION: u32 = 7;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ReplayCheckpoint {
+    layout: u32,
+    tick: u64,
+    hash: u64,
+    sha256: String,
+    data: String,
+}
+
+impl ReplayCheckpoint {
+    fn valid_size(len: usize) -> bool {
+        len != 0 && len <= Simulation::MAX_CHECKPOINT_BYTES.div_ceil(3) * 4
+    }
+
+    fn decode(&self) -> Result<Vec<u8>> {
+        let bytes = crate::util::base64::base64_decode(&self.data).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            crate::util::sha256::sha256_hex(&bytes) == self.sha256
+                && crate::util::base64::base64_encode(&bytes) == self.data,
+            "invalid checkpoint payload"
+        );
+        Ok(bytes)
+    }
+}
+
+#[cfg(all(test, tests_sim_snapshot))]
+#[test]
+fn checkpoint_rejects_invalid_size_encoding_and_digest() {
+    assert!(!ReplayCheckpoint::valid_size(0));
+    assert!(!ReplayCheckpoint::valid_size(
+        Simulation::MAX_CHECKPOINT_BYTES.div_ceil(3) * 4 + 1
+    ));
+    let mut checkpoint = ReplayCheckpoint {
+        layout: 0,
+        tick: 0,
+        hash: 0,
+        sha256: crate::util::sha256::sha256_hex(b"a"),
+        data: "YQ==".to_owned(),
+    };
+    assert_eq!(checkpoint.decode().unwrap(), b"a");
+    for bad in ["Yg==", "YQ==!", "YQ== ", "!!!"] {
+        checkpoint.data = bad.to_owned();
+        assert!(checkpoint.decode().is_err());
+    }
+}
 
 #[path = "blueprint.rs"]
 mod blueprint;
@@ -125,6 +171,8 @@ pub struct ReplayStartOptions {
 /// service sessions and credentials stay in the live network owners.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayStartup {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkpoint: Option<ReplayCheckpoint>,
     version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_inis: Option<crate::rules::room_inis::RecordedRoomRules>,
@@ -300,6 +348,7 @@ impl ReplayStartup {
         let blueprint = MatchStartBlueprint::capture(launch, sim.session(), options)?;
         Ok(Self {
             version: REPLAY_STARTUP_VERSION,
+            checkpoint: None,
             per_house_starting_armies: true,
             direct_map_smudges: true,
             room_inis: None,
@@ -340,7 +389,21 @@ impl ReplayStartup {
 
     pub fn validate_header(&self, header: &ReplayHeader) -> Result<()> {
         check_replay_version(header.version, REPLAY_VERSION, "diagnostic replay")?;
-        check_replay_version(self.version, REPLAY_STARTUP_VERSION, "replay startup")?;
+        if let Some(checkpoint) = &self.checkpoint {
+            check_replay_version(self.version, CHECKPOINT_VERSION, "checkpoint startup")?;
+            anyhow::ensure!(
+                self.game_mode() == crate::sim::scenario_session::ScenarioGameMode::Skirmish
+                    && self.authored_campaign().is_none()
+                    && self.room_inis.is_none()
+                    && self.every_frame_network
+                    && checkpoint.layout == crate::sim::snapshot::snapshot_layout()
+                    && ReplayCheckpoint::valid_size(checkpoint.data.len())
+                    && crate::map::source::valid_source_sha256(&checkpoint.sha256),
+                "invalid or unsupported skirmish checkpoint"
+            );
+        } else {
+            check_replay_version(self.version, REPLAY_STARTUP_VERSION, "replay startup")?;
+        }
         self.native_id_prefix()?;
         anyhow::ensure!(
             self.tick_ms != 0
@@ -395,7 +458,46 @@ impl ReplayLog {
         self.ending
             .as_ref()
             .context("diagnostic replay has no completed endpoint")?;
+        if let Some(checkpoint) = &startup.checkpoint {
+            for (i, entry) in self.ticks.iter().enumerate() {
+                anyhow::ensure!(
+                    checkpoint.tick.checked_add(i as u64 + 1) == Some(entry.tick)
+                        && entry.state_hash.is_some(),
+                    "invalid checkpoint tick or missing hash"
+                );
+            }
+        }
         Ok(startup)
+    }
+
+    /// Start a new standalone segment at a committed offline frame.
+    pub fn checkpoint(&self, sim: &mut Simulation) -> Result<Self> {
+        let mut startup = self.standalone_startup()?.clone();
+        self.validate_ending(sim)?;
+        anyhow::ensure!(
+            !sim.has_suspended_frame(),
+            "cannot checkpoint a suspended frame"
+        );
+        let bytes = sim.skirmish_checkpoint()?;
+        startup.version = CHECKPOINT_VERSION;
+        startup.checkpoint = Some(ReplayCheckpoint {
+            layout: crate::sim::snapshot::snapshot_layout(),
+            tick: sim.session().tick(),
+            hash: sim.state_hash(),
+            sha256: crate::util::sha256::sha256_hex(&bytes),
+            data: crate::util::base64::base64_encode(&bytes),
+        });
+        startup.validate_header(&self.header)?;
+        let mut log = Self::new(self.header.clone());
+        log.startup = Some(Box::new(startup));
+        log.finish(sim);
+        Ok(log)
+    }
+
+    pub fn is_checkpoint(&self) -> bool {
+        self.startup
+            .as_deref()
+            .is_some_and(|startup| startup.checkpoint.is_some())
     }
 
     pub fn new(header: ReplayHeader) -> Self {
@@ -523,9 +625,20 @@ impl ReplayLog {
             serde_json::from_slice(bytes).context("Failed to read diagnostic JSON versions")?;
         check_replay_version(versions.header.version, REPLAY_VERSION, "diagnostic replay")?;
         if let Some(startup) = versions.startup {
-            check_replay_version(startup.version, REPLAY_STARTUP_VERSION, "replay startup")?;
+            if startup.version != CHECKPOINT_VERSION {
+                check_replay_version(startup.version, REPLAY_STARTUP_VERSION, "replay startup")?;
+            }
         }
-        serde_json::from_slice(bytes).context("Failed to parse deterministic diagnostic JSON")
+        let replay: Self = serde_json::from_slice(bytes)
+            .context("Failed to parse deterministic diagnostic JSON")?;
+        if replay
+            .startup
+            .as_ref()
+            .is_some_and(|s| s.version == CHECKPOINT_VERSION || s.checkpoint.is_some())
+        {
+            replay.standalone_startup()?;
+        }
+        Ok(replay)
     }
 }
 
@@ -578,6 +691,55 @@ impl crate::sim::world::NetworkCommandBoundary for ReplayNetworkBoundary {
     }
 }
 
+/// Immutable authored origin and validated bytes. Each run owns a new world.
+pub struct SkirmishCheckpoint {
+    origin: crate::sim::runtime::SimRuntime,
+    log: ReplayLog,
+    bytes: Vec<u8>,
+    tick: u64,
+    hash: u64,
+}
+
+impl SkirmishCheckpoint {
+    pub fn bind(
+        mut origin: crate::sim::runtime::SimRuntime,
+        log: ReplayLog,
+        source: &crate::map::source::LoadedMapSource,
+        map_hash: u64,
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            log.is_checkpoint() && log.ticks.is_empty() && log.initial_scenario_services.is_empty(),
+            "expected a standalone skirmish checkpoint"
+        );
+        prepare_authored_replay_world(&mut origin.simulation);
+        ReplayPlayback::prepare_origin(&mut origin, &log, source, map_hash)?;
+        let checkpoint = log
+            .standalone_startup()?
+            .checkpoint
+            .as_ref()
+            .context("missing checkpoint")?;
+        Ok(Self {
+            origin,
+            bytes: checkpoint.decode()?,
+            tick: checkpoint.tick,
+            hash: checkpoint.hash,
+            log,
+        })
+    }
+
+    pub fn restore(&self) -> Result<crate::sim::runtime::SimRuntime> {
+        let runtime = self
+            .origin
+            .restore_skirmish_checkpoint(&self.bytes, self.tick, self.hash)?;
+        self.log.validate_ending(&runtime.simulation)?;
+        Ok(runtime)
+    }
+
+    pub fn begin_recording(&self) -> ReplayLog {
+        self.log.clone()
+    }
+}
+
 /// One playback cursor shared by headless verification and the normal client.
 /// Recorded admissions enter the sole SimRuntime transaction; rendering uses
 /// that transaction's output, without another Logic or command queue.
@@ -599,6 +761,24 @@ impl ReplayPlayback {
         source: &crate::map::source::LoadedMapSource,
         map_hash: u64,
     ) -> Result<Self> {
+        let startup = Self::prepare_origin(runtime, &replay, source, map_hash)?;
+        if let Some(checkpoint) = &startup.checkpoint {
+            *runtime = runtime.restore_skirmish_checkpoint(
+                &checkpoint.decode()?,
+                checkpoint.tick,
+                checkpoint.hash,
+            )?;
+        }
+        let tick_ms = startup.tick_ms;
+        Self::from_runtime(runtime, replay, tick_ms)
+    }
+
+    fn prepare_origin<'a>(
+        runtime: &mut crate::sim::runtime::SimRuntime,
+        replay: &'a ReplayLog,
+        source: &crate::map::source::LoadedMapSource,
+        map_hash: u64,
+    ) -> Result<&'a ReplayStartup> {
         let startup = replay.standalone_startup()?;
         anyhow::ensure!(
             source.physical_identity()
@@ -644,8 +824,13 @@ impl ReplayPlayback {
             startup.mapgen_rng.clone(),
         )
         .map_err(anyhow::Error::msg)?;
-        let tick_ms = startup.tick_ms;
-        Self::from_runtime(runtime, replay, tick_ms)
+        if startup.checkpoint.is_some() {
+            anyhow::ensure!(
+                sim.state_hash() == startup.initial_hash,
+                "authored checkpoint origin differs"
+            );
+        }
+        Ok(startup)
     }
 
     pub(super) fn from_runtime(
@@ -681,11 +866,14 @@ impl ReplayPlayback {
         );
         if let Some(startup) = replay.startup.as_deref() {
             startup.validate_header(&replay.header)?;
+            let expected = startup
+                .checkpoint
+                .as_ref()
+                .map_or(startup.initial_hash, |c| c.hash);
             anyhow::ensure!(
-                tick_ms == startup.tick_ms
-                    && runtime.simulation.state_hash() == startup.initial_hash,
+                tick_ms == startup.tick_ms && runtime.simulation.state_hash() == expected,
                 "reconstructed replay startup hash differs: recorded {:#018x}, reconstructed {:#018x}",
-                startup.initial_hash,
+                expected,
                 runtime.simulation.state_hash()
             );
         }

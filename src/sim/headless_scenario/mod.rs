@@ -491,13 +491,36 @@ pub fn record_authored_match(
             ..Default::default()
         },
     )?));
+    record_frames(&mut scene.runtime, log, frames, &[])
+}
+
+/// Record a continuation without rebuilding the map or launching the match again.
+pub fn record_checkpoint(
+    checkpoint: &crate::sim::replay::SkirmishCheckpoint,
+    frames: u32,
+) -> anyhow::Result<(
+    crate::sim::runtime::SimRuntime,
+    crate::sim::replay::ReplayLog,
+)> {
+    let mut runtime = checkpoint.restore()?;
+    let log = record_frames(&mut runtime, checkpoint.begin_recording(), frames, &[])?;
+    Ok((runtime, log))
+}
+
+fn record_frames(
+    runtime: &mut crate::sim::runtime::SimRuntime,
+    mut log: crate::sim::replay::ReplayLog,
+    frames: u32,
+    opening: &[crate::sim::command::CommandEnvelope],
+) -> anyhow::Result<crate::sim::replay::ReplayLog> {
+    let tick_ms = SIM_TICK_MS;
     let mut network = crate::sim::replay::ReplayNetworkBoundary {
         checksum: Default::default(),
         every_frame_network: true,
     };
     for index in 0..frames {
-        let mut frame = scene.runtime.advance_frame(
-            &[],
+        let mut frame = runtime.advance_frame(
+            if index == 0 { opening } else { &[] },
             tick_ms,
             crate::sim::world::TickLane::Ordinary,
             &mut crate::sim::world::FrameEffects::empty().with_network_commands(&mut network),
@@ -513,7 +536,7 @@ pub fn record_authored_match(
             frame.tick.state_hash,
         );
     }
-    log.finish(scene.sim());
+    log.finish(&runtime.simulation);
     Ok(log)
 }
 
@@ -2715,6 +2738,80 @@ mod retail_construction_tests {
 mod launch_special_flags_tests {
     use super::driverless::{load_session, verify_replay};
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed retail assets"]
+    fn skirmish_checkpoint_matches_uninterrupted_frames_twice() {
+        use crate::sim::replay::{ReplayLaunchInput, ReplayLog};
+        use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+        let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
+        let map = "XMP03T4.MAP";
+        let launch = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+        let mut original = load_session(&retail, map, 1, launch.clone()).unwrap();
+        let log =
+            record_authored_match(&mut original, ReplayLaunchInput::Slots(&launch), 12).unwrap();
+        let checkpoint = log.checkpoint(&mut original.runtime.simulation).unwrap();
+        let mut bytes = Vec::new();
+        checkpoint.write_json(&mut bytes).unwrap();
+        use crate::sim::command::{Command, CommandEnvelope};
+        let commands = [CommandEnvelope::new(
+            original.sim().session().current_house().unwrap(),
+            13,
+            Command::SetGameSpeed { speed: 4 },
+        )];
+        let expected = record_frames(&mut original.runtime, checkpoint, 16, &commands).unwrap();
+        assert!(!expected.ticks[0].commands.is_empty());
+        let mut damaged = expected.clone();
+        damaged.ticks[0].state_hash = None;
+        assert!(damaged.standalone_startup().is_err());
+        damaged.ticks[0].state_hash = Some(0);
+        damaged.ticks[0].tick = 1;
+        assert!(damaged.standalone_startup().is_err());
+        let mut invalid = serde_json::to_value(&expected).unwrap();
+        invalid["startup"]["checkpoint"]["layout"] = 0.into();
+        assert!(ReplayLog::decode_json(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        invalid["startup"]["checkpoint"] = serde_json::Value::Null;
+        assert!(ReplayLog::decode_json(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        let input = ReplayLog::decode_json(&bytes).unwrap();
+        let startup = input.standalone_startup().unwrap();
+        let started = std::time::Instant::now();
+        let scene = driverless::load_replay_start(&retail, map, startup).unwrap();
+        eprintln!("load {:?}", started.elapsed());
+        let bound = crate::sim::replay::SkirmishCheckpoint::bind(
+            scene.runtime,
+            input,
+            &scene.source,
+            scene.map.ini.content_hash(),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let started = std::time::Instant::now();
+            let mut runtime = bound.restore().unwrap();
+            eprintln!("restore {:?}", started.elapsed());
+            let log = record_frames(&mut runtime, bound.begin_recording(), 16, &commands).unwrap();
+            assert_eq!(
+                serde_json::to_vec(&log.ticks).unwrap(),
+                serde_json::to_vec(&expected.ticks).unwrap()
+            );
+            assert_eq!(runtime.simulation.state_hash(), original.sim().state_hash());
+            assert_eq!(
+                runtime.simulation.scenario_rng().logical_state(),
+                original.sim().scenario_rng().logical_state()
+            );
+            assert_eq!(
+                runtime.simulation.main_rng().logical_state(),
+                original.sim().main_rng().logical_state()
+            );
+            assert_eq!(
+                runtime.simulation.mapgen_rng().logical_state(),
+                original.sim().mapgen_rng().logical_state()
+            );
+        }
+        assert_eq!(
+            verify_replay(&retail, &expected, None).unwrap().final_tick,
+            28
+        );
+    }
 
     #[test]
     #[ignore = "slow; CI runs it"]

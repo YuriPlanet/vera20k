@@ -539,6 +539,8 @@ impl ExtDriverSlot {
 /// operations below and the owner stores they hand out.
 #[derive(Default)]
 pub struct ExtModules {
+    // Scoped to checkpoint encoding. Ordinary player saves retain their modules.
+    pub(crate) checkpoint_encoding: bool,
     /// The live modules (`vera20k-sim-ext`'s runtime behind
     /// [`ExtRuntimeBackend`]); empty until a module is installed.
     runtime: ExtRuntimeSlot,
@@ -620,15 +622,21 @@ struct SavedExtModules {
 
 impl serde::Serialize for ExtModules {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let slots = self
-            .runtime
-            .get()
-            .map_or_else(Vec::new, ExtRuntimeBackend::snapshot_slots);
+        let mut slots = self.snapshot_slots();
+        if self.checkpoint_encoding {
+            for slot in &mut slots {
+                slot.bytes = crate::util::sha256::sha256_bytes(&slot.bytes).to_vec();
+            }
+        }
         SavedExtModules {
             slots,
             modifiers: self.modifiers.clone(),
             vars: self.vars.values().clone(),
-            rules_ini: self.rules_ini.clone(),
+            rules_ini: if self.checkpoint_encoding {
+                None
+            } else {
+                self.rules_ini.clone()
+            },
             held: self.held.clone(),
             ini: self.ini.clone(),
             claims: self.claims.clone(),
@@ -676,6 +684,41 @@ impl Clone for ExtModules {
 }
 
 impl ExtModules {
+    fn snapshot_slots(&self) -> Vec<SavedSlot> {
+        self.runtime
+            .get()
+            .map_or_else(Vec::new, ExtRuntimeBackend::snapshot_slots)
+    }
+
+    /// Only the trusted local launch supplies executable code. Check every
+    /// slot before the driver can instantiate any of them.
+    pub(crate) fn bind_checkpoint_modules(&mut self, fresh: &Self) -> anyhow::Result<()> {
+        let trusted = fresh.snapshot_slots();
+        anyhow::ensure!(
+            self.pending.len() == trusted.len()
+                && self.rules_ini.is_none()
+                && self.claims == fresh.claims
+                && self.automation_allowed == fresh.automation_allowed,
+            "checkpoint module seats differ"
+        );
+        for (slot, local) in self.pending.iter_mut().zip(trusted) {
+            anyhow::ensure!(
+                slot.source == local.source
+                    && slot.name == local.name
+                    && slot.memory_seats == local.memory_seats
+                    && slot.frame_budget == local.frame_budget
+                    && slot.seat_budget == local.seat_budget
+                    && slot.rng.valid_checkpoint()
+                    && slot.bytes == crate::util::sha256::sha256_bytes(&local.bytes),
+                "checkpoint module identity or budget differs"
+            );
+            slot.bytes = local.bytes;
+        }
+        self.controller = fresh.controller;
+        self.rules_ini = fresh.rules_ini.clone();
+        Ok(())
+    }
+
     #[inline]
     pub fn is_empty(&self) -> bool {
         !self.runtime.is_active()

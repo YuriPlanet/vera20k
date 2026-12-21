@@ -1,7 +1,10 @@
 //! Replay files and playback. File access and decompression belong to the
 //! snapshot crate. Simulation fixtures use the same in-memory player.
 
+use std::io::Read;
 use std::path::Path;
+
+const MAX_REPLAY_BYTES: u64 = 512 << 20;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -16,9 +19,14 @@ impl ReplayLog {
 
     /// Decode and bind the exact immutable bytes used by a rendered capture.
     pub fn load_bound(path: &Path) -> Result<(Self, String)> {
-        use std::io::Read;
         let mut bytes = Vec::new();
-        replay_reader(path)?.read_to_end(&mut bytes)?;
+        replay_reader(path)?
+            .take(MAX_REPLAY_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        anyhow::ensure!(
+            bytes.len() as u64 <= MAX_REPLAY_BYTES,
+            "replay exceeds size limit"
+        );
         let replay = Self::decode_json(&bytes)?;
         Ok((replay, crate::util::sha256::sha256_hex(&bytes)))
     }
@@ -34,8 +42,9 @@ impl ReplayLog {
             ending: Option<serde::de::IgnoredAny>,
         }
 
-        let file: Inspection =
-            serde_json::from_reader(std::io::BufReader::new(replay_reader(path)?))?;
+        let file: Inspection = serde_json::from_reader(std::io::BufReader::new(
+            replay_reader(path)?.take(MAX_REPLAY_BYTES),
+        ))?;
         let startup = file
             .startup
             .context("diagnostic log has no standalone startup")?;
