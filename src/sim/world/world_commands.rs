@@ -228,6 +228,41 @@ impl MegaMissionExecution {
 }
 
 impl Simulation {
+    fn boarding_in_transport_cell(&self, id: u64, rules: &RuleSet) -> bool {
+        use crate::map::entities::EntityCategory;
+        use crate::sim::mission::MissionType;
+
+        let entities = &self.substrate.entities;
+        let Some((actor, hot)) = entities.get_with_hot(id) else {
+            return false;
+        };
+        if !matches!(
+            actor.category(),
+            EntityCategory::Infantry | EntityCategory::Unit
+        ) || hot.mission().effective().known() != Some(MissionType::Enter)
+        {
+            return false;
+        }
+        let Some((carrier, state)) = actor
+            .seldom
+            .radio_contacts
+            .slot(0)
+            .and_then(|contact| entities.get_with_hot(contact))
+        else {
+            return false;
+        };
+        carrier.category() == EntityCategory::Unit
+            && state.status().is_active()
+            && !state.status().in_limbo()
+            && state.status().on_bridge() == hot.status().on_bridge()
+            && carrier.position.rx() == actor.position.rx()
+            && carrier.position.ry() == actor.position.ry()
+            && self
+                .interner
+                .object_type(carrier.type_ref(), rules)
+                .is_some_and(|kind| kind.passengers > 0)
+    }
+
     /// VERA `PerFactoryQueues=yes` plays for the houses people control: a
     /// computer house's order (a Wasm module's, a bot seat's) keeps stock
     /// production.
@@ -934,6 +969,13 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     *entity_id,
                 ) {
+                    return Ok(());
+                }
+                // BREAK here would strand the passenger under the transport.
+                // Let Per_Cell_Process finish boarding once they share a cell.
+                if rules.general.fix_original_bugs
+                    && self.boarding_in_transport_cell(*entity_id, rules)
+                {
                     return Ok(());
                 }
                 // Event6 IDLE4C74CB..4C76BB retains the committed/queued
@@ -2997,6 +3039,28 @@ impl Simulation {
             )
         {
             return MegaMissionExecution::RepeatedEnter;
+        }
+        // In RA2 an Enter order can break the factory contact before
+        // the door opens. Keep the normal exit track until the unit is out.
+        if mission == MissionType::Enter
+            && rules.general.fix_original_bugs
+            && rules.ra2()
+            && let Some(combat::TargetKind::Entity(id)) = destination
+            && self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|b| super::entity_object_type(&self.interner, b, rules))
+                .is_some_and(|ty| ty.unit_repair)
+            && crate::sim::production::production_spawn::unit_in_contact_war_factory(
+                &self.substrate.occupancy,
+                &self.substrate.entities,
+                &self.interner,
+                entity_id,
+                rules,
+            )
+        {
+            return MegaMissionExecution::TokenRefused;
         }
         // Assign_Target_Command reads the event tokens only for mission 29.
         // The destination/radio owners handle any existing dock contact.
