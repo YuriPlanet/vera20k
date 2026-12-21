@@ -941,7 +941,9 @@ units to select the visible units of its type, or hold a unit to inspect it.
 Drag two fingers to move the map and pinch to zoom by default. The stick in the lower left also moves the camera
 without changing the selection. With **Camera Stick** off, dragging one finger
 moves the map instead, and holding empty ground starts the selection box.
-Tap with two fingers to right-click, which clears the selection. Open **Teams**: hold a team number to assign
+Tap with two fingers to right-click: this clears the selection, or gives the order
+with **Right-Click Orders** on. While you aim a building or a superweapon it does
+nothing. Open **Teams**: hold a team number to assign
 the current selection, then tap to recall it.
 
 **Orders** offers attack move, force fire and the other keyboard orders;

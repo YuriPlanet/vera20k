@@ -109,6 +109,8 @@ pub struct TouchOutput {
     pub held: bool,
     /// The touch HUD's tap: a lone finger's quick release that clicked.
     pub tapped: bool,
+    /// The right click in `events` is a two-finger tap, not a long press.
+    pub two_finger_tap: bool,
 }
 
 /// One step of the two-finger gesture, in window pixels: the map point under
@@ -345,6 +347,7 @@ impl TouchMouseMapper {
                 self.on_finger_move(touch, now, scale)
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
+                let tap_pending = self.two_finger_tap.is_some();
                 let events = self.on_finger_up(
                     touch,
                     now,
@@ -362,9 +365,18 @@ impl TouchMouseMapper {
                             ..
                         })
                     );
+                let two_finger_tap = tap_pending
+                    && matches!(
+                        events[2],
+                        Some(WindowEvent::MouseInput {
+                            button: MouseButton::Right,
+                            ..
+                        })
+                    );
                 TouchOutput {
                     held,
                     tapped,
+                    two_finger_tap,
                     ..TouchOutput::events(events)
                 }
             }
@@ -1145,9 +1157,24 @@ mod tests {
     }
 
     /// Land finger 1 at (100, 100) and finger 2 at (200, 100), play `steps`
-    /// at window scale 2, and return the clicks and camera steps they made.
+    /// at window scale 2, and return the clicks and camera steps they made,
+    /// the same with the touch HUD and one-finger pan on or off.
     fn two_finger_steps(steps: &[(u64, TouchPhase, f64, u64)]) -> (Vec<String>, usize) {
+        let [plain, hud, pan] = [(false, false), (true, false), (true, true)]
+            .map(|(hud, pan)| two_finger_steps_with(hud, pan, steps));
+        assert_eq!(plain, hud, "{steps:?}");
+        assert_eq!(plain, pan, "{steps:?}");
+        plain
+    }
+
+    fn two_finger_steps_with(
+        hud: bool,
+        one_finger_pan: bool,
+        steps: &[(u64, TouchPhase, f64, u64)],
+    ) -> (Vec<String>, usize) {
         let mut mapper = TouchMouseMapper::new();
+        mapper.set_touch_hud(hud);
+        mapper.set_one_finger_pan(one_finger_pan);
         let start = Instant::now();
         let _ = mapper.translate(
             &touch(1, TouchPhase::Started, 100.0, 100.0),
@@ -1171,7 +1198,13 @@ mod tests {
                 2.0,
             );
             camera += usize::from(output.pinch.is_some());
-            clicks.extend(names(output).into_iter().filter(|name| name != "move"));
+            let two_finger_tap = output.two_finger_tap;
+            let made: Vec<_> = names(output)
+                .into_iter()
+                .filter(|name| name != "move")
+                .collect();
+            assert_eq!(two_finger_tap, !made.is_empty(), "{made:?}");
+            clicks.extend(made);
         }
         (clicks, camera)
     }
