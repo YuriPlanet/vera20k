@@ -56,7 +56,7 @@ Die Vorschau wird auf `Cell2Coord(cell, floor + Offset.Z)` zentriert, auf den Bi
 
 `PlacementGrid.Translucency` gilt, während ein Gebäude platziert wird. `PlacementGrid.TranslucencyWithPreview` ersetzt es, wenn sowohl `PlacementPreview` als auch `ShowPlacementPreview` aktiviert sind, auch wenn das aktuelle Gebäude `PlacementPreview=no` festlegt (der native Grid-Hook konsultiert den Typ nicht). Die Werte verwenden die native Zuordnung 0/25/50/75 (0 = undurchsichtig, 25 = 75 % Deckkraft, 50 = 50 %, 75 = 25 %).
 
-Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhandene alpha-gemischte Oberflächenmaterial übermittelt. Nur das gezeichnete Einzelbild wird hochgeladen. Es bleibt pro Spiel erhalten, nach Typ, gesetztem Shape/ShapeFrame/Palette und Farbe des platzierenden Hauses.
+Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhandene alpha-gemischte Oberflächenmaterial übermittelt. Von einer SHP wird nur das gezeichnete Einzelbild hochgeladen. Es bleibt pro Spiel erhalten, nach Typ, gesetztem Shape/ShapeFrame/Palette und Farbe des platzierenden Hauses.
 
 ## Wo VERA20K es besitzt
 

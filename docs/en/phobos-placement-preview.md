@@ -87,8 +87,8 @@ type). The values use the native 0/25/50/75 mapping (0 = opaque, 25 = 75%
 opacity, 50 = 50%, 75 = 25%).
 
 The ghost is submitted after the PLACE cells in the placement pass, through
-the existing alpha-blended surface material. Only the frame
-that is drawn is uploaded. It is kept per match, keyed by type, authored
+the existing alpha-blended surface material. Of an SHP, only
+the frame that is drawn is uploaded. It is kept per match, keyed by type, authored
 Shape/ShapeFrame/Palette and placing house colour.
 
 ## Where VERA20K owns it
