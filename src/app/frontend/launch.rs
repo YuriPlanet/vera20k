@@ -46,6 +46,11 @@ where
             args.next().is_none(),
             "unexpected replay verification argument"
         );
+        // Verification precedes desktop initialization. Only an explicitly
+        // selected profile can supply bot code, never the replay directory.
+        if let Some(profile) = crate::util::config::requested_settings_dir() {
+            crate::bot_files::set_bots_dir(Some(profile.join("Bots")));
+        }
         let replay = crate::sim::replay::ReplayLog::load(&path)?;
         let map_sha256 = replay.standalone_startup()?.map_sha256();
         let map_beside = map_beside_replay(&path, &replay.header.map_name, map_sha256)?;
@@ -856,6 +861,89 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
+    }
+
+    #[test]
+    #[ignore = "requires installed retail assets"]
+    fn checkpoint_plays_from_local_history() {
+        crate::test_fixture::on_game_stack(|| {
+            use crate::app::{match_diagnostics::MatchDiagnosticsState, recent_replays};
+            use crate::headless_scenario as headless;
+            use crate::sim::replay::{ReplayLaunchInput, SkirmishCheckpoint};
+            use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+
+            let retail = PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
+            let map = "XMP03T4.MAP";
+            let launch =
+                headless::battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+            let mut scene = headless::load_session(&retail, map, 1, launch.clone()).unwrap();
+            let log =
+                headless::record_authored_match(&mut scene, ReplayLaunchInput::Slots(&launch), 5)
+                    .unwrap();
+            let start = log.checkpoint(&mut scene.runtime.simulation).unwrap();
+            let fresh =
+                headless::load_replay_start(&retail, map, start.standalone_startup().unwrap())
+                    .unwrap();
+            let checkpoint = SkirmishCheckpoint::bind(
+                fresh.runtime,
+                start,
+                &fresh.source,
+                fresh.map.ini.content_hash(),
+            )
+            .unwrap();
+            let (recorded, replay) = headless::record_checkpoint(&checkpoint, 6).unwrap();
+            let root = test_directory("checkpoint");
+            let path = root.join("replay_tick11_123.json");
+            replay
+                .write_json(&mut std::fs::File::create(&path).unwrap())
+                .unwrap();
+            let entries = recent_replays::list(&root);
+            assert_eq!(entries.len(), 1);
+            let AppLaunchMode::Replay(request) = parse_launch_args([
+                OsString::from("--replay"),
+                entries[0].path.clone().into_os_string(),
+                OsString::from("--ra2-dir"),
+                retail.clone().into_os_string(),
+            ])
+            .unwrap() else {
+                panic!("expected replay playback")
+            };
+            let mut loaded = headless::load_replay_start(
+                &retail,
+                map,
+                request.replay.standalone_startup().unwrap(),
+            )
+            .unwrap();
+            crate::sim::replay::prepare_authored_replay_world(&mut loaded.runtime.simulation);
+            let mut client = MatchDiagnosticsState::default();
+            client.begin_playback(request.replay, None, request.replay_sha256);
+            client
+                .install_playback(
+                    &mut loaded.runtime,
+                    &loaded.source,
+                    loaded.map.ini.content_hash(),
+                )
+                .unwrap();
+            assert_eq!(loaded.sim().session().tick(), 5);
+            while client.playback_can_advance() {
+                client
+                    .playback_and_observations_mut()
+                    .0
+                    .unwrap()
+                    .advance(
+                        &mut loaded.runtime,
+                        &mut crate::sim::world::FrameEffects::empty(),
+                    )
+                    .unwrap();
+            }
+            let result = client
+                .playback_verification(&loaded.runtime)
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.checked_hashes, 6);
+            assert_eq!(result.final_state_hash, recorded.simulation.state_hash());
+            std::fs::remove_dir_all(root).unwrap();
+        });
     }
 
     #[test]

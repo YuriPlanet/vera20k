@@ -94,6 +94,11 @@
 //! `sim_bench_bots`. `--record-skirmish-replay` records a match with bots
 //! too, but prints none of these lines.
 //!
+//! With an offline recording, `--save-checkpoint <new.json>` also writes a
+//! standalone start at the last committed frame. Use `--load-checkpoint <file>`
+//! with the same map and a new recording path to play another `--ticks` frames.
+//! For bot seats, `--settings-dir <profile>` supplies the local Bots folder.
+//!
 //! `--teams 1,1,2,2` assigns the computers to two teams in seat order (0
 //! means unteamed). Team, difficulty and country choices are part of the
 //! replay roster. The benchmark-only AI overrides below cannot be recorded.
@@ -309,6 +314,9 @@ struct Args {
     battle_units: usize,
     battle_audit: bool,
     skirmish_replay: Option<PathBuf>,
+    save_checkpoint: Option<PathBuf>,
+    load_checkpoint: Option<PathBuf>,
+    settings_dir: Option<PathBuf>,
     verify_recording: bool,
     isolation_report: Option<PathBuf>,
     prior_maps: Vec<String>,
@@ -372,6 +380,9 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         battle_units: BATTLE_UNITS,
         battle_audit: false,
         skirmish_replay: None,
+        save_checkpoint: None,
+        load_checkpoint: None,
+        settings_dir: None,
         verify_recording: false,
         isolation_report: None,
         prior_maps: Vec::new(),
@@ -536,6 +547,9 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                     .map_err(|error| format!("--vera-ai-ini {path}: {error}"))?;
                 args.vera_tuning = Some(text);
             }
+            "--save-checkpoint" => args.save_checkpoint = Some(PathBuf::from(value()?)),
+            "--settings-dir" => args.settings_dir = Some(PathBuf::from(value()?)),
+            "--load-checkpoint" => args.load_checkpoint = Some(PathBuf::from(value()?)),
             "--record-skirmish-replay" => args.skirmish_replay = Some(PathBuf::from(value()?)),
             "--verify-recording" => args.verify_recording = true,
             "--frame-hashes" => args.frame_hashes = Some(PathBuf::from(value()?)),
@@ -631,6 +645,17 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
     }
     if args.isolation_report.is_some() && !args.bots.is_empty() {
         return Err("--state-isolation-report seats no --bot".into());
+    }
+    if (args.save_checkpoint.is_some() || args.load_checkpoint.is_some())
+        && (args.skirmish_replay.is_none()
+            || args.lan
+            || args.watchers != 0
+            || (args.load_checkpoint.is_some() && seats_ai))
+    {
+        return Err(
+            "checkpoints require an offline --record-skirmish-replay and retain the recorded bots"
+                .into(),
+        );
     }
     if args.verify_recording && args.skirmish_replay.is_none() {
         return Err("--verify-recording needs --record-skirmish-replay".into());
@@ -1643,7 +1668,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                  [--fix-original-bugs (skirmish)] [--bot N=FILE (skirmish, repeatable)] \
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \
                  [--client-timing] [--threads N] [--battle-units 20000 (battle)] [--battle-audit] \
-                 [--record-skirmish-replay <new.json> (skirmish, --ticks) [--verify-recording]] \
+                 [--record-skirmish-replay <new.json> (skirmish, --ticks) [--verify-recording] [--save-checkpoint <new.json>] [--load-checkpoint <file.json>]] \
                  [--state-isolation-report <new.json> --prior-map <map> \
                  --isolation-mode lan|wol --isolation-humans 1|2]"
             );
@@ -1661,6 +1686,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         return sim_bench_isolation::run(&args);
     }
     let computers = match args.scenario {
+        ScenarioKind::Skirmish if args.load_checkpoint.is_some() => 0,
         ScenarioKind::March => 0,
         ScenarioKind::Match | ScenarioKind::Skirmish | ScenarioKind::Battle => {
             seated_computers(&args)?
@@ -1670,20 +1696,48 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         vera20k_core::rules::vera_ai::set_tuning_override(text);
     }
     if let Some(output) = &args.skirmish_replay {
-        // The verifier reconstructs the ordinary frame-zero world. Record before
-        // the benchmark changes the local House or any simulation settings.
-        let launch = skirmish_session(&args, computers)?;
-        let mut scene = load_skirmish(&args, launch.clone())?;
+        // Record before applying any benchmark-only settings.
         let frames = args
             .ticks
             .and_then(|n| u32::try_from(n.get()).ok())
             .ok_or("replay frame count is out of range")?;
-        let replay = vera20k_core::headless_scenario::record_authored_match(
-            &mut scene,
-            vera20k_core::sim::replay::ReplayLaunchInput::Slots(&launch),
-            frames,
-        )
-        .map_err(|error| error.to_string())?;
+        let (mut runtime, replay) = if let Some(path) = &args.load_checkpoint {
+            if let Some(profile) = &args.settings_dir {
+                vera20k_core::bot_files::set_bots_dir(Some(profile.join("Bots")));
+            }
+            let log =
+                vera20k_core::sim::replay::ReplayLog::load(path).map_err(|e| e.to_string())?;
+            let startup = log.standalone_startup().map_err(|e| e.to_string())?;
+            let scene = headless_scenario::load_replay_start(&args.ra2_dir, &args.map, startup)
+                .map_err(|e| e.to_string())?;
+            let checkpoint = vera20k_core::sim::replay::SkirmishCheckpoint::bind(
+                scene.runtime,
+                log,
+                &scene.source,
+                scene.map.ini.content_hash(),
+            )
+            .map_err(|e| e.to_string())?;
+            headless_scenario::record_checkpoint(&checkpoint, frames).map_err(|e| e.to_string())?
+        } else {
+            let launch = skirmish_session(&args, computers)?;
+            let mut scene = load_skirmish(&args, launch.clone())?;
+            let replay = headless_scenario::record_authored_match(
+                &mut scene,
+                vera20k_core::sim::replay::ReplayLaunchInput::Slots(&launch),
+                frames,
+            )
+            .map_err(|e| e.to_string())?;
+            (scene.runtime, replay)
+        };
+        if let Some(path) = &args.save_checkpoint {
+            let log = replay
+                .checkpoint(&mut runtime.simulation)
+                .map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            log.write_json(&mut bytes).map_err(|e| e.to_string())?;
+            vera20k_core::util::file_system::write_new(path, &bytes)
+                .map_err(|error| format!("write checkpoint {}: {error}", path.display()))?;
+        }
         let mut bytes = Vec::new();
         replay
             .write_json(&mut bytes)
@@ -1691,7 +1745,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         vera20k_core::util::file_system::write_new(output, &bytes)
             .map_err(|error| format!("write replay {}: {error}", output.display()))?;
         if args.verify_recording {
-            drop(scene);
+            drop(runtime);
             let recorded = vera20k_core::sim::replay::ReplayLog::load(output)
                 .map_err(|error| error.to_string())?;
             let checked =
