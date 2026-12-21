@@ -63,14 +63,15 @@ Solange Phobos an ist, gehört der Wert zur Mehrspieler-Regelprüfsumme; ein Rau
 mit abweichenden Werten wird daher abgelehnt, statt mit unterschiedlichen Regeln
 zu starten.
 
-## Abweichungen
+## Verhaltenshinweise
 
 - Die Kette hängt weiterhin an den `DamageLevels` der Mauer. Ein Mauertyp mit
   `DamageLevels` von 2 oder weniger erreicht die vorletzte Stufe nie und löst
   deshalb keine Kette aus, unabhängig vom Wert; das ist die native Prüfung.
 - Frame und Konnektivität des Nachbarn berechnet der native Aufräumpfad neu,
   nicht dieser Schlüssel.
-- Dass eine Einheit eine Mauer weiter beschießt, die durch die Zerstörung eines
-  Nachbarn verschwindet, ist eine eigene Korrektur unter
-  [Fehler des Originalspiels beheben](original-bug-fixes.md); dieser Schlüssel
-  ändert nur den Schaden eines überlebenden Nachbarn.
+- Dass eine Einheit eine Mauer nicht weiter beschießt, die durch die Zerstörung
+  eines Nachbarn verschwindet, regelt dieselbe Korrektur wie unter
+  [Fehler des Originalspiels beheben](original-bug-fixes.md), die auch mit
+  Phobos gilt; dieser Schlüssel ändert nur den Schaden eines überlebenden
+  Nachbarn.
