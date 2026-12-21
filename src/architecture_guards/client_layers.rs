@@ -2264,19 +2264,6 @@ fn dependency_table_kind(name: &str) -> Option<DependencyKind> {
     }
 }
 
-/// Target context and kind of a dependency table:
-/// `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` and their
-/// `[target.<cfg>.*]` variants.
-fn dependency_table_scope(parts: &[String]) -> Option<(DependencyKind, Option<String>)> {
-    match parts {
-        [deps] => dependency_table_kind(deps).map(|kind| (kind, None)),
-        [target, cfg, deps] if target == "target" => {
-            dependency_table_kind(deps).map(|kind| (kind, Some(cfg.clone())))
-        }
-        _ => None,
-    }
-}
-
 /// The kind, target context and dependency key of a `[dependencies.<name>]`
 /// or `[target.<cfg>.dependencies.<name>]` table (and the dev/build variants).
 fn dependency_table_key(parts: &[String]) -> Option<(DependencyKind, Option<String>, String)> {
@@ -2289,87 +2276,107 @@ fn dependency_table_key(parts: &[String]) -> Option<(DependencyKind, Option<Stri
     }
 }
 
-/// Root-table dotted dependency keys such as `dependencies.foo = ...`,
-/// `dependencies.foo.path = ...` or
-/// `target.'cfg(unix)'.dev-dependencies.foo = ...`. Returns the kind, target,
-/// key and the index where the dependency fields start.
-fn root_dotted_dependency(
-    key_path: &[String],
-) -> Option<(DependencyKind, Option<String>, String, usize)> {
-    if key_path.len() < 2 {
-        return None;
-    }
-    if let Some(kind) = dependency_table_kind(&key_path[0]) {
-        return Some((kind, None, key_path[1].clone(), 2));
-    }
-    if key_path.len() >= 4
-        && key_path[0] == "target"
-        && let Some(kind) = dependency_table_kind(&key_path[2])
-    {
-        return Some((kind, Some(key_path[1].clone()), key_path[3].clone(), 4));
-    }
-    None
+fn dependency_entry_mut<'a>(
+    deps: &'a mut BTreeMap<(DependencyKind, Option<String>, String), ProductionDependency>,
+    kind: DependencyKind,
+    target: Option<String>,
+    key: &str,
+) -> &'a mut ProductionDependency {
+    deps.entry((kind, target.clone(), key.to_string()))
+        .or_insert_with(|| ProductionDependency::new(kind, target, key))
 }
 
-/// Root-table dotted workspace dependency keys such as
-/// `workspace.dependencies.foo = ...` and its fields.
-fn root_dotted_workspace_dependency(key_path: &[String]) -> Option<(String, usize)> {
-    if key_path.len() >= 3 && key_path[0] == "workspace" && key_path[1] == "dependencies" {
-        Some((key_path[2].clone(), 3))
-    } else {
-        None
+/// A whole dependency table written as a top-level inline map, e.g.
+/// `dependencies = { foo = { path = "../foo" }, serde = "1" }`.
+fn apply_inline_dependency_map(
+    deps: &mut BTreeMap<(DependencyKind, Option<String>, String), ProductionDependency>,
+    kind: DependencyKind,
+    target: Option<String>,
+    rhs: &str,
+) {
+    for (key, spec) in parse_inline_table_fields(rhs) {
+        let dep = dependency_entry_mut(deps, kind, target.clone(), &key);
+        apply_dependency_fields(dep, &[], &spec);
+    }
+}
+
+/// Handle one manifest assignment against its full TOML path (the current
+/// table header plus the dotted key). This accepts table headers, root dotted
+/// keys, nested dotted subtables (for example `[workspace]` plus
+/// `dependencies.foo = ...`, or `[target.<cfg>]` plus `dev-dependencies.foo`)
+/// and whole-table inline maps (`dependencies = { foo = ... }`).
+fn apply_dependency_assignment(
+    deps: &mut BTreeMap<(DependencyKind, Option<String>, String), ProductionDependency>,
+    full_path: &[String],
+    rhs: &str,
+) {
+    if full_path.is_empty() {
+        return;
+    }
+    if full_path[0] == "target" {
+        if full_path.len() < 3 {
+            return;
+        }
+        let Some(kind) = dependency_table_kind(&full_path[2]) else {
+            return;
+        };
+        let target = full_path[1].clone();
+        match full_path.len() {
+            3 => apply_inline_dependency_map(deps, kind, Some(target), rhs),
+            4 => {
+                let dep = dependency_entry_mut(deps, kind, Some(target), &full_path[3]);
+                apply_dependency_fields(dep, &[], rhs);
+            }
+            _ => {
+                let dep = dependency_entry_mut(deps, kind, Some(target), &full_path[3]);
+                apply_dependency_fields(dep, &full_path[4..], rhs);
+            }
+        }
+        return;
+    }
+    let Some(kind) = dependency_table_kind(&full_path[0]) else {
+        return;
+    };
+    match full_path.len() {
+        1 => apply_inline_dependency_map(deps, kind, None, rhs),
+        2 => {
+            let dep = dependency_entry_mut(deps, kind, None, &full_path[1]);
+            apply_dependency_fields(dep, &[], rhs);
+        }
+        _ => {
+            let dep = dependency_entry_mut(deps, kind, None, &full_path[1]);
+            apply_dependency_fields(dep, &full_path[2..], rhs);
+        }
     }
 }
 
 /// Dependencies from all dependency tables, including dev and build tables and
-/// their target/cfg variants, in both table-header and top-level dotted forms.
+/// their target/cfg variants, in table-header, nested dotted-subtable, root
+/// dotted and whole-table inline-map forms.
 fn parse_dependencies(manifest: &str) -> Vec<ProductionDependency> {
     let mut deps: BTreeMap<(DependencyKind, Option<String>, String), ProductionDependency> =
         BTreeMap::new();
     let mut section: Vec<String> = Vec::new();
-    let mut section_scope: Option<(DependencyKind, Option<String>)> = None;
-    let mut table_dependency: Option<(DependencyKind, Option<String>, String)> = None;
+    let mut in_array_table = false;
     for statement in logical_manifest_lines(manifest) {
         if let Some(parts) = parse_toml_table_header(&statement) {
+            in_array_table = statement.trim_start().starts_with("[[");
             section = parts;
-            table_dependency = dependency_table_key(&section);
-            section_scope = dependency_table_scope(&section);
-            if let Some((kind, target, key)) = &table_dependency {
-                deps.entry((*kind, target.clone(), key.clone()))
-                    .or_insert_with(|| ProductionDependency::new(*kind, target.clone(), key));
+            if !in_array_table && let Some((kind, target, key)) = dependency_table_key(&section) {
+                deps.entry((kind, target.clone(), key.clone()))
+                    .or_insert_with(|| ProductionDependency::new(kind, target, &key));
             }
+            continue;
+        }
+        if in_array_table {
             continue;
         }
         let Some((key_path, rhs)) = parse_toml_assignment(&statement) else {
             continue;
         };
-        if let Some((kind, target, table_key)) = &table_dependency {
-            let field = key_path.join(".");
-            let dep = deps
-                .entry((*kind, target.clone(), table_key.clone()))
-                .or_insert_with(|| ProductionDependency::new(*kind, target.clone(), table_key));
-            apply_dependency_field(dep, &field, &rhs);
-            continue;
-        }
-        if section.is_empty() {
-            if let Some((kind, target, dep_key, field_start)) = root_dotted_dependency(&key_path) {
-                let dep = deps
-                    .entry((kind, target.clone(), dep_key.clone()))
-                    .or_insert_with(|| ProductionDependency::new(kind, target, &dep_key));
-                apply_dependency_fields(dep, &key_path[field_start..], &rhs);
-            }
-            continue;
-        }
-        let Some((kind, section_target)) = &section_scope else {
-            continue;
-        };
-        let Some(dep_key) = key_path.first() else {
-            continue;
-        };
-        let dep = deps
-            .entry((*kind, section_target.clone(), dep_key.clone()))
-            .or_insert_with(|| ProductionDependency::new(*kind, section_target.clone(), dep_key));
-        apply_dependency_fields(dep, &key_path[1..], &rhs);
+        let mut full_path = section.clone();
+        full_path.extend(key_path);
+        apply_dependency_assignment(&mut deps, &full_path, &rhs);
     }
     deps.into_values().collect()
 }
@@ -2393,66 +2400,73 @@ fn parse_non_production_dependencies(manifest: &str) -> Vec<ProductionDependency
         .collect()
 }
 
+fn workspace_dependency_entry_mut<'a>(
+    entries: &'a mut BTreeMap<String, ProductionDependency>,
+    key: &str,
+) -> &'a mut ProductionDependency {
+    entries
+        .entry(key.to_string())
+        .or_insert_with(|| ProductionDependency::new(DependencyKind::Production, None, key))
+}
+
+fn apply_workspace_dependency_assignment(
+    entries: &mut BTreeMap<String, ProductionDependency>,
+    full_path: &[String],
+    rhs: &str,
+) {
+    if full_path.len() < 2 || full_path[0] != "workspace" || full_path[1] != "dependencies" {
+        return;
+    }
+    match full_path.len() {
+        2 => {
+            for (key, spec) in parse_inline_table_fields(rhs) {
+                let dep = workspace_dependency_entry_mut(entries, &key);
+                apply_dependency_fields(dep, &[], &spec);
+            }
+        }
+        3 => {
+            let dep = workspace_dependency_entry_mut(entries, &full_path[2]);
+            apply_dependency_fields(dep, &[], rhs);
+        }
+        _ => {
+            let dep = workspace_dependency_entry_mut(entries, &full_path[2]);
+            apply_dependency_fields(dep, &full_path[3..], rhs);
+        }
+    }
+}
+
 /// Workspace-level dependencies from `[workspace.dependencies]`,
-/// `[workspace.dependencies.<name>]` and their top-level dotted equivalents,
-/// keyed by dependency name.
+/// `[workspace.dependencies.<name>]`, `[workspace]` plus dotted
+/// `dependencies.<name>`, root dotted `workspace.dependencies.<name>` and
+/// whole-table inline maps, keyed by dependency name.
 fn parse_workspace_dependencies(
     workspace_manifest: &str,
 ) -> BTreeMap<String, ProductionDependency> {
     let mut entries: BTreeMap<String, ProductionDependency> = BTreeMap::new();
     let mut section: Vec<String> = Vec::new();
-    let mut workspace_table = false;
-    let mut table_dependency: Option<String> = None;
+    let mut in_array_table = false;
     for statement in logical_manifest_lines(workspace_manifest) {
         if let Some(parts) = parse_toml_table_header(&statement) {
+            in_array_table = statement.trim_start().starts_with("[[");
             section = parts;
-            workspace_table =
-                section.len() == 2 && section[0] == "workspace" && section[1] == "dependencies";
-            table_dependency = if section.len() == 3
+            if !in_array_table
+                && section.len() == 3
                 && section[0] == "workspace"
                 && section[1] == "dependencies"
             {
-                Some(section[2].clone())
-            } else {
-                None
-            };
-            if let Some(key) = &table_dependency {
-                entries.entry(key.clone()).or_insert_with(|| {
-                    ProductionDependency::new(DependencyKind::Production, None, key)
-                });
+                workspace_dependency_entry_mut(&mut entries, &section[2]);
             }
+            continue;
+        }
+        if in_array_table {
             continue;
         }
         let Some((key_path, rhs)) = parse_toml_assignment(&statement) else {
             continue;
         };
-        if let Some(table_key) = &table_dependency {
-            let field = key_path.join(".");
-            let dep = entries.entry(table_key.clone()).or_insert_with(|| {
-                ProductionDependency::new(DependencyKind::Production, None, table_key)
-            });
-            apply_dependency_field(dep, &field, &rhs);
-            continue;
-        }
-        if section.is_empty() {
-            if let Some((dep_key, field_start)) = root_dotted_workspace_dependency(&key_path) {
-                let dep = entries.entry(dep_key.clone()).or_insert_with(|| {
-                    ProductionDependency::new(DependencyKind::Production, None, &dep_key)
-                });
-                apply_dependency_fields(dep, &key_path[field_start..], &rhs);
-            }
-            continue;
-        }
-        if !workspace_table {
-            continue;
-        }
-        let Some(dep_key) = key_path.first() else {
-            continue;
-        };
-        let dep = entries.entry(dep_key.clone()).or_insert_with(|| {
-            ProductionDependency::new(DependencyKind::Production, None, dep_key)
-        });
-        apply_dependency_fields(dep, &key_path[1..], &rhs);
+        let mut full_path = section.clone();
+        full_path.extend(key_path);
+        apply_workspace_dependency_assignment(&mut entries, &full_path, &rhs);
     }
     entries
 }
@@ -2619,9 +2633,14 @@ fn package_field_matches(section: &[String], key_path: &[String], field: &str) -
 /// nearest ancestor workspace.
 fn manifest_package_workspace(manifest: &str) -> Option<String> {
     let mut section: Vec<String> = Vec::new();
+    let mut in_array_table = false;
     for statement in logical_manifest_lines(manifest) {
         if let Some(parts) = parse_toml_table_header(&statement) {
+            in_array_table = statement.trim_start().starts_with("[[");
             section = parts;
+            continue;
+        }
+        if in_array_table {
             continue;
         }
         let Some((key_path, rhs)) = parse_toml_assignment(&statement) else {
@@ -2636,12 +2655,17 @@ fn manifest_package_workspace(manifest: &str) -> Option<String> {
 
 fn manifest_declares_workspace(manifest: &str) -> bool {
     let mut section: Vec<String> = Vec::new();
+    let mut in_array_table = false;
     for statement in logical_manifest_lines(manifest) {
         if let Some(parts) = parse_toml_table_header(&statement) {
-            if parts.first().is_some_and(|part| part == "workspace") {
+            in_array_table = statement.trim_start().starts_with("[[");
+            if !in_array_table && parts.first().is_some_and(|part| part == "workspace") {
                 return true;
             }
             section = parts;
+            continue;
+        }
+        if in_array_table {
             continue;
         }
         if section.is_empty()
@@ -2730,9 +2754,14 @@ fn manifest_package_name(manifest_path: &std::path::Path) -> String {
     let manifest = std::fs::read_to_string(manifest_path)
         .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
     let mut section: Vec<String> = Vec::new();
+    let mut in_array_table = false;
     for statement in logical_manifest_lines(&manifest) {
         if let Some(parts) = parse_toml_table_header(&statement) {
+            in_array_table = statement.trim_start().starts_with("[[");
             section = parts;
+            continue;
+        }
+        if in_array_table {
             continue;
         }
         let Some((key_path, rhs)) = parse_toml_assignment(&statement) else {
@@ -3205,6 +3234,25 @@ fn wasm_ext_abi_has_no_dev_or_build_dependencies() {
 }
 
 #[test]
+fn values_manifest_production_dependencies_are_only_serde() {
+    let deps = manifest_production_dependencies("values/Cargo.toml");
+    let keys: BTreeSet<&str> = deps.iter().map(|dep| dep.key.as_str()).collect();
+    let expected: BTreeSet<&str> = ["serde"].into_iter().collect();
+    assert_eq!(
+        keys, expected,
+        "vera20k-values production dependencies must stay at the neutral `serde` only: {deps:?}"
+    );
+    assert!(
+        !deps.iter().any(|dep| dep.path.is_some()
+            || dep
+                .package
+                .as_deref()
+                .is_some_and(|package| package != "serde")),
+        "vera20k-values production dependencies must not carry a local path or renamed package: {deps:?}"
+    );
+}
+
+#[test]
 fn wasm_ext_abi_dev_build_forbidden_guard_rejects_runtimes_aliases_and_upper_crates() {
     let manifest = r#"
 package.name = "sample"
@@ -3256,6 +3304,43 @@ build-dependencies.sim_alias = { workspace = true }
         forbidden_dependency_violations(&deps, wasm_ext_abi_forbidden_dev_build_dependency),
         vec!["vera20k-sim-storage".to_string(), "wasmer".to_string()],
         "workspace aliases must resolve to their real package before the guard: {deps:?}"
+    );
+
+    let inline_manifest = r#"
+package.name = "sample"
+dev-dependencies = { wasmer = "4", wasmi_alias = { package = "wasmi", version = "0.1" } }
+build-dependencies = { wasmparser = "0.245" }
+[target.'cfg(unix)']
+dev-dependencies = { sim_alias = { package = "vera20k-sim-command", version = "0.1" } }
+build-dependencies.cranelift_codegen = { package = "cranelift-codegen", version = "0.1" }
+"#;
+    let inline_deps = parse_non_production_dependencies(inline_manifest);
+    assert_eq!(
+        forbidden_dependency_violations(&inline_deps, wasm_ext_abi_forbidden_dev_build_dependency),
+        vec![
+            "cranelift-codegen".to_string(),
+            "vera20k-sim-command".to_string(),
+            "wasmer".to_string(),
+            "wasmi".to_string(),
+            "wasmparser".to_string(),
+        ],
+        "whole-table inline and nested dotted dev/build maps must still hit the guard: {inline_deps:?}"
+    );
+    let inline_workspace = r#"
+[workspace]
+members = ["member"]
+dependencies = { wasmer_alias = { package = "wasmer", version = "4" } }
+"#;
+    let inline_member = r#"
+package.name = "member"
+dev-dependencies = { wasmer_alias = { workspace = true } }
+"#;
+    let mut member_deps = parse_non_production_dependencies(inline_member);
+    resolve_workspace_dependency_fields(&mut member_deps, inline_workspace);
+    assert_eq!(
+        forbidden_dependency_violations(&member_deps, wasm_ext_abi_forbidden_dev_build_dependency),
+        vec!["wasmer".to_string()],
+        "whole-table inline workspace dependencies must resolve before the guard: {member_deps:?}"
     );
 }
 
@@ -3431,6 +3516,111 @@ workspace.dependencies.table_alias.path = "src/rules"
         workspace_deps["table_alias"].package.as_deref(),
         Some("vera20k-rules")
     );
+}
+
+#[test]
+fn manifest_parser_reads_nested_dotted_and_inline_dependency_maps() {
+    // Cargo accepts these equivalent TOML forms (`cargo metadata --no-deps`
+    // on temporary manifests): dotted subtables under `[workspace]` and
+    // `[target.<cfg>]`, whole-table inline dependency maps, and whole-table
+    // inline workspace dependency maps.
+    let manifest = r#"
+package.name = "sample"
+dependencies = { serde = "1", direct = { path = "../direct" } }
+dev-dependencies = { dev_direct = { path = "../dev" } }
+build-dependencies = { build_direct = { path = "../build" } }
+[target.'cfg(unix)']
+dependencies = { cfg_direct = { path = "../cfg_direct" } }
+dev-dependencies = { cfg_dev = { path = "../cfg_dev" } }
+build-dependencies.cfg_build = { path = "../cfg_build" }
+target_ignored = "not a dependency"
+[target.'cfg(windows)']
+dependencies.cfg_windows = { path = "../cfg_windows" }
+"#;
+    let production = parse_production_dependencies(manifest);
+    let keys: BTreeSet<&str> = production.iter().map(|dep| dep.key.as_str()).collect();
+    let expected: BTreeSet<&str> = ["serde", "direct", "cfg_direct", "cfg_windows"]
+        .into_iter()
+        .collect();
+    assert_eq!(keys, expected, "deps: {production:?}");
+    assert_eq!(
+        production
+            .iter()
+            .find(|dep| dep.key == "direct")
+            .and_then(|dep| dep.path.as_deref()),
+        Some("../direct")
+    );
+    assert_eq!(
+        production
+            .iter()
+            .find(|dep| dep.key == "cfg_direct")
+            .and_then(|dep| dep.target.as_deref()),
+        Some("cfg(unix)")
+    );
+    assert_eq!(
+        production
+            .iter()
+            .find(|dep| dep.key == "cfg_windows")
+            .and_then(|dep| dep.target.as_deref()),
+        Some("cfg(windows)")
+    );
+    let nonproduction = parse_non_production_dependencies(manifest);
+    let nonproduction_keys: BTreeSet<&str> =
+        nonproduction.iter().map(|dep| dep.key.as_str()).collect();
+    let expected_nonproduction: BTreeSet<&str> =
+        ["dev_direct", "build_direct", "cfg_dev", "cfg_build"]
+            .into_iter()
+            .collect();
+    assert_eq!(
+        nonproduction_keys, expected_nonproduction,
+        "deps: {nonproduction:?}"
+    );
+    let cfg_build = nonproduction
+        .iter()
+        .find(|dep| dep.key == "cfg_build")
+        .expect("target dotted build dependency");
+    assert_eq!(cfg_build.kind, DependencyKind::Build);
+    assert_eq!(cfg_build.target.as_deref(), Some("cfg(unix)"));
+    assert_eq!(cfg_build.path.as_deref(), Some("../cfg_build"));
+
+    let dotted_workspace = r#"
+[workspace]
+members = ["member"]
+dependencies.values_alias = { package = "vera20k-values", path = "src/values" }
+"#;
+    let inline_workspace = r#"
+workspace.members = ["member"]
+workspace.dependencies = { values_alias = { package = "vera20k-values", path = "src/values" } }
+"#;
+    let workspace_table_inline = r#"
+[workspace]
+members = ["member"]
+dependencies = { values_alias = { package = "vera20k-values", path = "src/values" } }
+"#;
+    for (name, workspace) in [
+        ("nested dotted", dotted_workspace),
+        ("root dotted inline", inline_workspace),
+        ("table inline", workspace_table_inline),
+    ] {
+        assert!(
+            manifest_declares_workspace(workspace),
+            "{name}: workspace declaration must be recognized"
+        );
+        let deps = parse_workspace_dependencies(workspace);
+        let values = deps
+            .get("values_alias")
+            .unwrap_or_else(|| panic!("{name}: missing values_alias: {deps:?}"));
+        assert_eq!(
+            values.package.as_deref(),
+            Some("vera20k-values"),
+            "{name}: {values:?}"
+        );
+        assert_eq!(
+            values.path.as_deref(),
+            Some("src/values"),
+            "{name}: {values:?}"
+        );
+    }
 }
 
 #[test]
@@ -3814,6 +4004,74 @@ dependencies.values_alias = { workspace = true }
     assert_eq!(
         closure.get("vera20k-values").map(String::as_str),
         Some("dotted-workspace/src/values/Cargo.toml")
+    );
+    assert_eq!(closure.len(), 2, "{closure:?}");
+}
+
+#[test]
+fn production_path_closure_reads_nested_dotted_and_inline_workspace_forms() {
+    struct TempWorkspace(std::path::PathBuf);
+    impl Drop for TempWorkspace {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!(
+        "vera20k-arch-guards-inline-workspace-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let workspace = TempWorkspace(root.clone());
+    let root_path = workspace.0.clone();
+    let write = |rel: &str, text: &str| {
+        let path = root_path.join(rel);
+        std::fs::create_dir_all(path.parent().expect("manifest parent")).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+
+    write(
+        "nested-workspace/Cargo.toml",
+        r#"
+[workspace]
+members = ["src/values"]
+dependencies.values_alias = { package = "vera20k-values", path = "src/values" }
+"#,
+    );
+    write(
+        "nested-workspace/src/values/Cargo.toml",
+        "[package]\nname = \"vera20k-values\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        "inline-member/Cargo.toml",
+        r#"
+package.name = "vera20k-rules-inline"
+package.workspace = "../nested-workspace"
+dependencies = { values_alias = { workspace = true } }
+"#,
+    );
+
+    let member_manifest = root_path.join("inline-member/Cargo.toml");
+    let root_canonical = root_path
+        .canonicalize()
+        .expect("temporary workspace canonicalizes");
+    let expected_workspace = root_path
+        .join("nested-workspace/Cargo.toml")
+        .canonicalize()
+        .expect("nested dotted workspace manifest canonicalizes");
+    assert_eq!(
+        workspace_root_manifest(&member_manifest),
+        expected_workspace
+    );
+    assert_eq!(
+        manifest_production_path_deps(&member_manifest),
+        vec![root_canonical.join("nested-workspace/src/values")],
+        "nested dotted workspace dependencies and inline member dependencies must inherit paths"
+    );
+    let closure = production_path_closure_in(&root, "inline-member/Cargo.toml");
+    assert_eq!(
+        closure.get("vera20k-values").map(String::as_str),
+        Some("nested-workspace/src/values/Cargo.toml")
     );
     assert_eq!(closure.len(), 2, "{closure:?}");
 }

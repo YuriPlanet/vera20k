@@ -48,27 +48,56 @@ fn src_root() -> &'static Path {
 }
 
 /// `values/` is the neutral Layer-0 crate: it must not name any other source
-/// tree, including the upper layers and their side branches.
+/// tree, including the upper layers, their side branches and top-level
+/// modules, by module path or by cross-crate path.
 const VALUES_FORBIDDEN_ROOTS: &[&str] = &[
     "app",
+    "app_frontend_build",
+    "app_input_build",
+    "app_leaf_build",
+    "app_match_build",
+    "app_menus_build",
+    "app_online_build",
+    "app_presentation_build",
+    "app_services_build",
+    "app_shell_capture_build",
+    "app_tactical_capture_build",
     "architecture_guards",
     "asset_tools",
     "assets",
+    "assets_build",
     "audio",
     "bin",
+    "core_lib",
+    "entry",
     "headless_scenario",
     "i18n",
+    "i18n_build",
+    "ice_build",
+    "lib",
+    "main",
     "map",
     "map_in_core",
     "net",
+    "pack_resource",
     "play_cli",
     "render",
+    "render_build",
+    "retail_battle_fixture",
+    "rng_continuation",
     "rules",
     "rules_in_core",
     "sim",
     "skirmish_launch",
+    "skirmish_modes",
+    "subtitle_preview",
+    "test_fixture",
+    "test_group_cfgs",
+    "test_groups_build",
+    "touch_hud",
     "ui",
     "util",
+    "util_build",
     "web",
 ];
 
@@ -161,18 +190,64 @@ fn values_layer_rule_forbids_all_upper_layers() {
     assert!(src.join("values").is_dir());
     for entry in fs::read_dir(&src).expect("read src directory") {
         let entry = entry.expect("read src entry");
-        if !entry.path().is_dir() {
-            continue;
+        let path = entry.path();
+        if path.is_dir() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name == "values" {
+                continue;
+            }
+            let name: &str = &name;
+            assert!(
+                forbidden.iter().any(|root| *root == name),
+                "values/ must forbid dependency on `{name}`: {forbidden:?}"
+            );
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .expect("a Rust source file has a UTF-8 stem");
+            assert!(
+                forbidden.iter().any(|root| *root == stem),
+                "values/ must forbid dependency on top-level module `{stem}`: {forbidden:?}"
+            );
         }
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name == "values" {
-            continue;
-        }
-        let name: &str = &name;
+    }
+}
+
+#[test]
+fn values_layer_guard_rejects_cross_crate_paths_to_forbidden_layers() {
+    for (text, root) in [
+        ("use vera20k_i18n::LocalizedText;", "i18n"),
+        ("use vera20k_asset_tools::cli;", "asset_tools"),
+        (
+            "fn run() -> vera20k_headless::Outcome { todo!() }",
+            "headless_scenario",
+        ),
+        ("use vera20k_skirmish_launch::launch;", "skirmish_launch"),
+        ("use vera20k_sim_command::Command;", "sim"),
+        ("use vera20k_app_leaf::Leaf;", "app"),
+        ("use vera20k_arch_guards::guard;", "architecture_guards"),
+        ("crate::i18n::LocalizedText", "i18n"),
+    ] {
         assert!(
-            forbidden.iter().any(|root| *root == name),
-            "values/ must forbid dependency on `{name}`: {forbidden:?}"
+            contains_crate_ref(text, root)
+                || group_contains_root(text, root)
+                || contains_cross_crate_ref(text, root),
+            "forbidden root `{root}` must catch `{text}`"
+        );
+    }
+    for (text, root) in [
+        ("use serde::Serialize;", "i18n"),
+        ("fn values_only() {}", "i18n"),
+        ("use vera20k_values::Value;", "i18n"),
+        ("use vera20k_util::util;", "i18n"),
+    ] {
+        assert!(
+            !contains_crate_ref(text, root)
+                && !group_contains_root(text, root)
+                && !contains_cross_crate_ref(text, root),
+            "`{text}` must not look like a forbidden `{root}` dependency"
         );
     }
 }
@@ -1197,7 +1272,10 @@ fn scan_forbidden_edges(src_root: &Path) -> BTreeSet<(String, String)> {
                 continue;
             }
             for root in *forbidden {
-                if contains_crate_ref(production, root) || group_contains_root(production, root) {
+                if contains_crate_ref(production, root)
+                    || group_contains_root(production, root)
+                    || contains_cross_crate_ref(production, root)
+                {
                     found.insert((file.rel.clone(), root.to_string()));
                 }
             }
@@ -1701,6 +1779,51 @@ fn group_contains_root(text: &str, root: &str) -> bool {
             return true;
         }
         start = close.max(start + pos + 1);
+    }
+    false
+}
+
+/// Cross-crate references to another in-tree crate, such as
+/// `use vera20k_i18n::...` or `vera20k_sim_command::...`, which never contain
+/// a `crate::<root>` path. Directory names map to package stems
+/// (`asset_tools` -> `vera20k_asset_tools`), with aliases for the crates
+/// whose package names shorten a directory (`headless_scenario` ->
+/// `vera20k_headless`, `architecture_guards` -> `vera20k_arch_guards`), and
+/// subcrate directories own their `vera20k_<root>_*` family (`sim` ->
+/// `vera20k_sim_*`, `app` -> `vera20k_app_*`).
+fn contains_cross_crate_ref(text: &str, root: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let Some(rest) = text[start..i].strip_prefix("vera20k_") else {
+                continue;
+            };
+            let matches_family = |stem: &str| {
+                rest == stem
+                    || rest
+                        .strip_prefix(stem)
+                        .is_some_and(|suffix| suffix.starts_with('_'))
+            };
+            if matches_family(root) {
+                return true;
+            }
+            let alias = match root {
+                "headless_scenario" => "headless",
+                "architecture_guards" => "arch_guards",
+                _ => continue,
+            };
+            if matches_family(alias) {
+                return true;
+            }
+        } else {
+            i += 1;
+        }
     }
     false
 }
