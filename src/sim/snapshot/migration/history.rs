@@ -49,6 +49,9 @@ enum Change {
     /// Fields that this writer left out although the layouts in `after` store
     /// them. The layouts that follow it lack them too.
     LeavesOut(&'static str, &'static [&'static str]),
+    /// A field whose element type widened from `u8` to `u16`; older saves
+    /// store the same list with one byte per element.
+    Widened(&'static str, &'static str),
 }
 
 /// Values that joined the saves without changing their bytes.
@@ -60,7 +63,7 @@ pub(super) enum NewValue {
     DerelictPower,
 }
 
-use Change::{Fields, Filled, LeavesOut, Value, Variant};
+use Change::{Fields, Filled, LeavesOut, Value, Variant, Widened};
 
 /// Where the six manager records were before [`Change::ManagerStores`].
 const ENTITY_MANAGER_CACHES: &[(&str, &[&str])] = &[(
@@ -954,10 +957,15 @@ const HISTORY: &[Writer] = &[
         ],
     },
     // Overlay ids above 254: a high byte beside the low one older cells stored.
+    // The same writer follows the widening of `GeneralBuildingTypes::overlay_walls`
+    // from bytes to words in the adjacent-wall work.
     Writer {
         layout: 0x8552_7908,
         after: &[0x954F_3458],
-        adds: &[Fields("OverlayCell", &["overlay_id_high"])],
+        adds: &[
+            Fields("OverlayCell", &["overlay_id_high"]),
+            Widened("GeneralBuildingTypes", "overlay_walls"),
+        ],
     },
     // The routines that Wasm modules attach to their actors.
     Writer {
@@ -1217,12 +1225,14 @@ fn derive(at: usize) -> PreviousLayout {
         .collect();
     let mut absent_fills = Vec::new();
     let mut absent_variants = Vec::new();
+    let mut widened_fields = Vec::new();
     let mut removed_fields: &[_] = &[];
     for change in changes(false) {
         match *change {
             Filled(owner, field, _) if held.contains(&(owner, std::slice::from_ref(&field))) => {}
             Filled(owner, field, bytes) => absent_fills.push((owner, field, bytes)),
             Variant(owner, variant) => absent_variants.push((owner, variant)),
+            Widened(owner, field) => widened_fields.push((owner, field)),
             Change::ManagerStores => removed_fields = ENTITY_MANAGER_CACHES,
             Fields(..) | Value(_) | LeavesOut(..) => {}
         }
@@ -1234,12 +1244,15 @@ fn derive(at: usize) -> PreviousLayout {
             _ => {}
         }
     }
+    widened_fields.sort_unstable();
+    widened_fields.dedup();
     PreviousLayout {
         absent_fields: absent_fields.leak(),
         common_absent_fields: &[],
         always_absent_fields: &[],
         absent_fills: absent_fills.leak(),
         removed_fields,
+        widened_fields: widened_fields.leak(),
         absent_variants: absent_variants.leak(),
     }
 }

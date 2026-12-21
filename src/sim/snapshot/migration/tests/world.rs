@@ -694,6 +694,56 @@ fn an_anim_in_flight_converts_without_an_invoker() {
 }
 
 #[test]
+fn nonempty_overlay_walls_convert_from_bytes_to_words() {
+    use crate::rules::ruleset::RuleSet;
+
+    crate::test_fixture::on_game_stack(|| {
+        let fixture = "tools/save_compatibility/fixtures/main-5c39b4800.sav";
+        let mut current =
+            crate::sim::snapshot::storage::decode(crate::test_fixture::bytes(fixture)).unwrap();
+        migrate(&mut current).unwrap();
+        let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+        let walls = vec![2, 26, 243, 250, 6];
+        snapshot
+            .scenario_resources
+            .as_mut()
+            .expect("fixture holds scenario resources")
+            .test_processed_rules_mut()
+            .test_set_overlay_walls(walls.clone());
+        let layout = PHOBOS_FACTORY_RESTRICTIONS;
+        let previous = previous_layout(layout).unwrap();
+        let mut old = save_codec::serialize_previous(&snapshot, &previous).unwrap();
+        let preamble = save_codec::serialize(&GameSnapshotPreamble {
+            product_magic: SNAPSHOT_PRODUCT_MAGIC,
+            envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+            layout,
+        })
+        .unwrap();
+        old[..preamble.len()].copy_from_slice(&preamble);
+        let narrow = [5u64.to_le_bytes().as_slice(), &[2, 26, 243, 250, 6]].concat();
+        assert!(old.windows(narrow.len()).any(|window| window == narrow));
+        let mut converted = old;
+        migrate(&mut converted).unwrap();
+        let wide = [
+            5u64.to_le_bytes().as_slice(),
+            &[2, 0, 26, 0, 243, 0, 250, 0, 6, 0],
+        ]
+        .concat();
+        assert!(converted.windows(wide.len()).any(|window| window == wide));
+        let restored = GameSnapshot::load_with_resources(&converted).unwrap();
+        let rules = RuleSet::from_processed_rules(
+            restored
+                .scenario_resources
+                .as_ref()
+                .expect("converted resources")
+                .processed_rules(),
+        )
+        .unwrap();
+        assert_eq!(rules.general.building_types.overlay_walls, walls);
+    });
+}
+
+#[test]
 fn pre_derelict_manager_store_save_retains_the_original_world_bytes() {
     crate::test_fixture::on_game_stack(|| {
         let stored =

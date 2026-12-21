@@ -768,6 +768,7 @@ impl GameSnapshot {
             previous,
             &mut Vec::new(),
             &mut removed,
+            &mut Vec::new(),
         )?;
         Ok(removed)
     }
@@ -787,6 +788,7 @@ impl GameSnapshot {
             bytes,
             previous,
             &mut inserted,
+            &mut Vec::new(),
             &mut Vec::new(),
         )?;
         Ok(inserted)
