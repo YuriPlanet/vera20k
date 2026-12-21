@@ -742,7 +742,7 @@ pub struct ReceiverRun<'a> {
     pub(crate) handled_deaths: Vec<u64>,
     pub(super) finalizing_terrain: BTreeSet<u64>,
     pub(crate) navigation_changed_cells: Vec<(u16, u16)>,
-    /// Units the local player had selected when their receiver was last
+    /// Units the human player had selected when their receiver was last
     /// entered: `UnitClass::ReceiveDamage` reads it first
     /// (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
     /// `HouseClass::IsHumanPlayer @ 0x0050B6F0`), before the kill's Destroy
@@ -1315,6 +1315,7 @@ fn commit_entity(
             &mut run.selected_units,
             &world.substrate.entities,
             &world.session,
+            &world.houses,
             target_id,
         );
         if target_is_structure {

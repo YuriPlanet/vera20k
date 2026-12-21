@@ -4,24 +4,28 @@
 
 use super::*;
 
-/// Remember the local player's own selected unit when its receiver is
-/// entered; every other target leaves the list.
+/// Remember a selected unit of the human player when its receiver is
+/// entered (`HouseClass::IsHumanPlayer @ 0x0050B6F0`, which in a campaign
+/// also admits a `PlayerControl=yes` house); every other target leaves the
+/// list.
 ///
-/// Without a local house nothing qualifies, and the category column answers
-/// for every non-unit before the record is read.
+/// The category column answers for every non-unit before the record is
+/// read.
 pub(super) fn remember_selected_unit(
     selected_units: &mut Vec<u64>,
     entities: &EntityStore,
     session: &ScenarioSession,
+    houses: &Houses,
     target_id: u64,
 ) {
     if !selected_units.is_empty() {
         selected_units.retain(|&id| id != target_id);
     }
-    if let Some(viewer) = session.current_house()
-        && entities.category_of(target_id) == Some(EntityCategory::Unit)
+    if entities.category_of(target_id) == Some(EntityCategory::Unit)
         && entities.is_selected(target_id)
-        && entities.owner_of(target_id) == Some(viewer)
+        && entities
+            .owner_of(target_id)
+            .is_some_and(|owner| house_is_human_player(session, houses, owner))
     {
         selected_units.push(target_id);
     }
