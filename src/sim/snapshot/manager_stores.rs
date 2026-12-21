@@ -51,29 +51,11 @@ impl<'a> ManagerStoresRef<'a> {
             }
         }
         Self {
-            miners: sim
-                .substrate
-                .miners
-                .records()
-                .iter()
-                .map(|(id, miner)| (*id, miner))
-                .collect(),
+            miners: sim.substrate.miners.records().collect(),
             bombs: sim.bombs.records(),
             capture_managers,
-            spawn_managers: sim
-                .substrate
-                .spawn_managers
-                .records()
-                .iter()
-                .map(|(id, manager)| (*id, manager))
-                .collect(),
-            slave_managers: sim
-                .substrate
-                .slave_managers
-                .records()
-                .iter()
-                .map(|(id, manager)| (*id, manager))
-                .collect(),
+            spawn_managers: sim.substrate.spawn_managers.records().collect(),
+            slave_managers: sim.substrate.slave_managers.records().collect(),
             cloaks,
         }
     }

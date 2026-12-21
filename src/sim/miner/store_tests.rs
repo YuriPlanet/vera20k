@@ -87,13 +87,7 @@ fn records_stay_in_stable_id_order_across_edits() {
         Miner::new(MinerKind::War, &MinerConfig::default(), 40),
     );
 
-    let ids: Vec<u64> = sim
-        .substrate
-        .miners
-        .records()
-        .iter()
-        .map(|(id, _)| *id)
-        .collect();
+    let ids: Vec<u64> = sim.substrate.miners.records().map(|(id, _)| id).collect();
     assert_eq!(ids, [2, 4, 9]);
     assert!(
         sim.substrate
@@ -104,8 +98,7 @@ fn records_stay_in_stable_id_order_across_edits() {
         sim.substrate
             .miners
             .records()
-            .iter()
-            .map(|(id, _)| *id)
+            .map(|(id, _)| id)
             .collect::<Vec<_>>(),
         [2, 4, 9]
     );

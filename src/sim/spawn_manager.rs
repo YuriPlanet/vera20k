@@ -156,8 +156,8 @@ impl SpawnManagerStore {
         }
     }
 
-    pub(crate) fn records(&self) -> &[(u64, SpawnManagerState)] {
-        self.records.rows()
+    pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = (u64, &SpawnManagerState)> {
+        self.records.iter()
     }
 
     pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SpawnManagerState>) {
@@ -277,7 +277,7 @@ impl ObjectSubstrate {
         };
         let owner = match entity.seldom.spawn_owner_id.owner() {
             Some(owner) => Some(owner).filter(holds),
-            None => self.spawn_managers.records().keys().copied().find(holds),
+            None => self.spawn_managers.records.keys().find(holds),
         };
         if let Some(owner) = owner {
             self.update_spawn_manager(owner, |manager| manager.release_child(child, frame));

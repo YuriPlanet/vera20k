@@ -182,8 +182,8 @@ impl SlaveManagerStore {
         self.records.insert(master, manager);
     }
 
-    pub(crate) fn records(&self) -> &[(u64, SlaveManager)] {
-        self.records.rows()
+    pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = (u64, &SlaveManager)> {
+        self.records.iter()
     }
 
     /// The record of `master`, if this world holds one.

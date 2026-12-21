@@ -19,8 +19,8 @@ pub struct MinerStore {
 }
 
 impl MinerStore {
-    pub(crate) fn records(&self) -> &[(u64, Miner)] {
-        self.records.rows()
+    pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = (u64, &Miner)> {
+        self.records.iter()
     }
 
     /// Miner `id`'s record.
