@@ -1075,6 +1075,64 @@ fn ares_own_detach_all_keeps_the_docked_missile() {
     assert!(sim.substrate.entities.is_object_alive(missile));
 }
 
+/// A carrier's aircraft deleted with Health left (one that flew off the map)
+/// frees its slot when it leaves storage. The slot used to keep the missing
+/// id: the next recall steered it and stopped the game, the wing never left
+/// Returning, and a save naming it could not be loaded.
+#[test]
+fn a_hornet_removed_at_full_health_frees_its_slot_and_the_wing_recovers() {
+    let rules = make_spawner_rules();
+    let mut sim = flat_sim();
+    let carrier = sim
+        .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+        .expect("spawn CARRIER");
+    let hornet = sim
+        .substrate
+        .update_spawn_manager(carrier, |manager| {
+            manager.set_mode_for_test(SpawnManagerMode::Returning);
+            manager.slots_mut_for_test()[0].set_state_for_test(SpawnSlotState::Attacking);
+            manager.slots()[0].spawn().expect("a docked Hornet")
+        })
+        .expect("carrier manager");
+    let others = |sim: &Simulation| {
+        sim.substrate.spawn_manager(carrier).unwrap().slots()[1..]
+            .iter()
+            .map(|slot| slot.spawn())
+            .collect::<Vec<_>>()
+    };
+    let wing = others(&sim);
+
+    sim.uninit(hornet);
+    let slot = |sim: &Simulation| sim.substrate.spawn_manager(carrier).unwrap().slots()[0];
+    assert_eq!(
+        slot(&sim).spawn(),
+        Some(hornet),
+        "the expiry alone keeps a healthy aircraft's slot"
+    );
+    sim.process_pending_delete();
+
+    assert!(!sim.substrate.entities.contains(hornet));
+    assert_eq!(slot(&sim).spawn(), None);
+    assert_eq!(slot(&sim).state(), SpawnSlotState::Regenerating);
+    let regen = sim.substrate.spawn_manager(carrier).unwrap().regen_rate();
+    assert_eq!(
+        slot(&sim).timer(),
+        CdTimer::started(sim.session.binary_frame() as i32, regen as i32)
+    );
+    assert_eq!(others(&sim), wing, "the rest of the wing is untouched");
+
+    for _ in 0..40 {
+        spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+        let frame = sim.session.binary_frame();
+        sim.session.set_binary_frame_for_test(frame + 1);
+    }
+    assert_eq!(
+        sim.substrate.spawn_manager(carrier).unwrap().mode(),
+        SpawnManagerMode::Idle,
+        "the carrier can launch again"
+    );
+}
+
 /// Phobos `BuildingExt::ApplyPoweredKillSpawns` (hook `0x0043FBEF`): a
 /// `Powered.KillSpawns=yes` spawner that is offline clears both targets and
 /// kills only its `Attacking` and `ComingHome` aircraft. The kill is the

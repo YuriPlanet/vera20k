@@ -120,10 +120,8 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             return;
         };
-        // A caller can still hold the id of an aircraft whose deferred delete
-        // has already run (seen in a campaign match after a long run of
-        // nuclear strikes). Nothing is left to steer, and the pad departure
-        // and Foot setter below would read a missing entity.
+        // Nothing is left to steer once an aircraft's deferred delete has run,
+        // and the pad departure and Foot setter below read the entity.
         if !self.substrate.entities.contains(id) {
             return;
         }
@@ -189,10 +187,6 @@ impl Simulation {
             }
             None => Some(requested),
         };
-        // The dock handshake's radio calls can end the aircraft too.
-        if !self.substrate.entities.contains(id) {
-            return;
-        }
         aircraft_pad_departure(
             &mut self.substrate,
             &self.interner,
