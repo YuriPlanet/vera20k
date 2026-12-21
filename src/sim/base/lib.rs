@@ -5,15 +5,14 @@
 //! Shared simulation values, clocks and names. The deterministic streams
 //! and parallel workers are re-exported from `vera20k-sim-execution`.
 //!
-//! Sits above `vera20k-sim-command` and the neutral `vera20k-values` crate,
-//! and below `vera20k-skirmish-launch`, `vera20k-sim-pathfinding`, and
+//! Sits above the neutral `vera20k-values` crate and below
+//! `vera20k-skirmish-launch`, `vera20k-sim-pathfinding`, and
 //! `vera20k-sim`, preserving exact `src/sim/...` file paths and `sim::...`
 //! module paths. The shared plain values (`combat::TargetKind`,
 //! `combat::target_kind::NativeCellIdentity`,
 //! `production_types::{ObjectCategory, ProductionCategory, BuildTypeId}` and
-//! `intern::InternedId`) are owned by `vera20k-values`; the command-only
-//! `paid_super_weapon_selection::PaidSuperWeaponSelection` is owned by
-//! `vera20k-sim-command`. All are re-exported here at their old paths.
+//! `intern::InternedId`) are owned by `vera20k-values` and re-exported here at
+//! their old paths.
 //! `nav_target_ref::NavTargetRef` stays here because
 //! its pointer comparison reads the map terrain grid. The other records the
 //! client's interface reads (`radar_event_type`, `saved_local_view`,
@@ -55,7 +54,12 @@ pub mod sim {
     pub mod cell_map;
     #[path = "base/commander_state.rs"]
     pub mod commander_state;
-    pub use vera20k_sim_command::sim::combat;
+    pub mod combat {
+        pub use vera20k_values::values::target_kind;
+        pub use vera20k_values::values::target_kind::{
+            NativeCellIdentity, TargetKind, TargetTerrain,
+        };
+    }
     pub mod dirty_cells;
     pub mod door;
     pub mod estimated_health;
@@ -66,7 +70,6 @@ pub mod sim {
     pub mod ion_blast_ripple;
     pub mod nav_target_ref;
     pub mod object_fall;
-    pub use vera20k_sim_command::sim::paid_super_weapon_selection;
     pub use vera20k_sim_execution::sim::{parallel, rng};
     // The production and superweapon views, the radar event types and the
     // saved local view the client's interface (`vera20k-ui`) reads: plain

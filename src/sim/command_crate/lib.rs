@@ -6,7 +6,7 @@
 //! (`vera20k-sim-command`).
 //!
 //! Sits above the neutral Layer-0 `vera20k-values` and `vera20k-util` crates
-//! and below `vera20k-sim-base` and the simulation crates, beside `vera20k-net`;
+//! and below `vera20k-net` and `vera20k-sim-world`, beside `vera20k-sim-base`;
 //! `vera20k-rules` and `vera20k-map` use `vera20k-values` directly and do not
 //! depend on this crate. Plain shared values and constants are owned by
 //! `vera20k-values`; this crate re-exports them at their historical `sim::...`
@@ -66,9 +66,10 @@ pub mod sim {
     }
 
     pub mod combat {
-        pub mod target_kind;
-
-        pub use target_kind::{NativeCellIdentity, TargetKind, TargetTerrain};
+        pub use vera20k_values::values::target_kind;
+        pub use vera20k_values::values::target_kind::{
+            NativeCellIdentity, TargetKind, TargetTerrain,
+        };
     }
 
     pub mod paid_super_weapon_selection;

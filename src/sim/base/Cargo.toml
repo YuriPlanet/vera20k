@@ -26,7 +26,6 @@ sim-base = ["sim"]
 # Browser builds; forwarded by the crates above.
 wasm = [
     "vera20k-util/wasm",
-    "vera20k-sim-command/wasm",
     "vera20k-rules/wasm",
     "vera20k-map/wasm",
     "vera20k-sim-execution/wasm",
@@ -35,7 +34,6 @@ wasm-threads = ["wasm", "vera20k-util/wasm-threads", "vera20k-sim-execution/wasm
 telemetry = ["vera20k-util/telemetry"]
 test-support = [
     "vera20k-util/test-support",
-    "vera20k-sim-command/test-support",
     "vera20k-values/test-support",
     "vera20k-rules/test-support",
     "vera20k-map/test-support",
@@ -47,7 +45,6 @@ test-focus = []
 tests-sim-base = []
 
 [dependencies]
-vera20k-sim-command = { path = "../command_crate" }
 vera20k-values = { path = "../../values" }
 vera20k-sim-execution = { path = "../execution" }
 vera20k-sim-storage = { path = "../storage" }

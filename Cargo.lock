@@ -4587,7 +4587,6 @@ dependencies = [
  "thiserror 2.0.18",
  "vera20k-map",
  "vera20k-rules",
- "vera20k-sim-command",
  "vera20k-sim-execution",
  "vera20k-sim-storage",
  "vera20k-util",

@@ -300,7 +300,7 @@ pub mod sim {
         pub mod state;
 
         pub use state::{ChronoScreenCommand, ChronoScreenState, DropPodFlight};
-        pub use vera20k_sim_base::sim::paid_super_weapon_selection::PaidSuperWeaponSelection;
+        pub use vera20k_sim_command::sim::superweapon::PaidSuperWeaponSelection;
     }
 
     pub mod teams {

@@ -96,6 +96,7 @@ vera20k-assets = { path = "../../assets", features = ["test-support"] }
 vera20k-rules = { path = "../../rules", features = ["test-support"] }
 vera20k-map = { path = "../../map", features = ["test-support"] }
 vera20k-sim-base = { path = "../base", features = ["test-support"] }
+vera20k-sim-command = { path = "../command_crate", features = ["test-support"] }
 vera20k-sim-storage = { path = "../storage", features = ["test-support"] }
 vera20k-sim-tracks = { path = "../tracks", features = ["test-support"] }
 vera20k-sim-pathfinding = { path = "../pathfinding", features = ["test-support"] }
