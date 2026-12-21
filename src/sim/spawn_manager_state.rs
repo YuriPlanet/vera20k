@@ -311,6 +311,21 @@ impl SpawnManagerState {
             .chain(self.slots.iter().filter_map(SpawnSlot::spawn))
     }
 
+    /// Empty slot `index` and start regenerating its child.
+    fn regenerate_slot(&mut self, index: usize, frame: i32) {
+        let slot = &mut self.slots[index];
+        slot.spawn = None;
+        slot.state = SpawnSlotState::Regenerating;
+        slot.timer = CdTimer::started(frame, self.regen_rate as i32);
+    }
+
+    /// Regenerate the slot `child` still fills, if any.
+    pub fn release_child(&mut self, child: u64, frame: i32) {
+        if let Some(index) = self.slots.iter().position(|slot| slot.spawn == Some(child)) {
+            self.regenerate_slot(index, frame);
+        }
+    }
+
     /// The ManagerMode (`+0x70`).
     pub fn mode(&self) -> SpawnManagerMode {
         self.mode
@@ -882,12 +897,7 @@ pub fn pointer_expired_arms(host: &mut impl SpawnQuery, expired: u64) -> Option<
         if host.child_health(expired) > 0 && !host.child_tracked(expired) && !missile {
             return None;
         }
-        let manager = host.manager();
-        let regen = manager.regen_rate as i32;
-        let slot = &mut manager.slots[index];
-        slot.spawn = None;
-        slot.state = SpawnSlotState::Regenerating;
-        slot.timer = CdTimer::started(frame, regen);
+        host.manager().regenerate_slot(index, frame);
         return None;
     }
     host.is_owner(expired)

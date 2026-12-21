@@ -645,6 +645,7 @@ fn retail_layout_save_gains_site_identities_on_conversion() {
         always_absent_fields: &[],
         absent_fills: &[],
         removed_fields: &[],
+        widened_fields: &[],
         absent_variants: &[],
     };
     let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
@@ -697,6 +698,7 @@ fn a_phobos_load_moves_a_converted_stock_field_into_site_levels() {
         always_absent_fields: &[],
         absent_fills: &[],
         removed_fields: &[],
+        widened_fields: &[],
         absent_variants: &[],
     };
     let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
