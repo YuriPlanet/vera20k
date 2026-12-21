@@ -49,15 +49,20 @@ pub fn page_layout(
     gpu: &GpuContext,
     dialog: SetupDialog,
     chat_log_expanded: bool,
+    campaign: bool,
 ) -> MultiplayerSetupLayout {
     let (w, h) = shell_layout::shell_screen_size(gpu);
-    MultiplayerSetupLayout::new_with_chat_log(
+    let mut layout = MultiplayerSetupLayout::new_with_chat_log(
         dialog,
         w as i32,
         h as i32,
         shell_layout::fills_window(gpu),
         chat_log_expanded,
-    )
+    );
+    if campaign {
+        layout.arrange_campaign(dialog);
+    }
+    layout
 }
 
 /// Where VERA's roster's entries fit in this window: over the team bar,
@@ -69,8 +74,9 @@ pub fn roster_frame(
     teams: bool,
     room_size: bool,
     chat_log_expanded: bool,
+    campaign: bool,
 ) -> crate::ui::multiplayer_setup::RosterFrame {
-    let mut layout = page_layout(gpu, dialog, chat_log_expanded);
+    let mut layout = page_layout(gpu, dialog, chat_log_expanded, campaign);
     layout.fit_team_bar(dialog, teams, room_size);
     layout.roster_frame()
 }
@@ -102,7 +108,12 @@ pub fn layout(
         strings,
     ) {
         Some(view) => layout_of_with_chat_progress(&renderer.gpu, &view, expanded, progress),
-        None => page_layout(&renderer.gpu, ctx.dialog(shell_layout), expanded),
+        None => page_layout(
+            &renderer.gpu,
+            ctx.dialog(shell_layout),
+            expanded,
+            ctx.session.campaign_room().is_some(),
+        ),
     }
 }
 
@@ -114,7 +125,7 @@ pub fn layout_of(
     view: &SetupView,
     chat_log_expanded: bool,
 ) -> MultiplayerSetupLayout {
-    let mut layout = page_layout(gpu, view.dialog, chat_log_expanded);
+    let mut layout = page_layout(gpu, view.dialog, chat_log_expanded, view.campaign);
     if view.dialog.modern {
         layout.arrange_roster(&view.places, &view.headers);
         let shown = |id| view.trackbars.iter().any(|bar| bar.id == id && bar.visible);
@@ -140,7 +151,7 @@ pub fn layout_of_with_chat_progress(
     } else {
         progress <= 0.0
     };
-    if !view.dialog.modern || settled {
+    if !view.dialog.modern || layout.campaign.is_some() || settled {
         return layout;
     }
     let resting = layout_of(gpu, view, false).chat_log;
@@ -172,7 +183,12 @@ pub fn update_geometry(
     let expanded = multiplayer_setup
         .as_ref()
         .is_some_and(|ui| ui.chat_log_expanded);
-    let layout = page_layout(&renderer.gpu, dialog, expanded);
+    let layout = page_layout(
+        &renderer.gpu,
+        dialog,
+        expanded,
+        session.campaign_room().is_some(),
+    );
     let page = dialog.page().dialog;
     let Some(ui) = multiplayer_setup.as_mut() else {
         return;
@@ -483,7 +499,13 @@ pub fn ime_chat_rect(
         .map(|_| {
             let dialog = ctx.dialog(shell_layout);
             let expanded = ctx.multiplayer_setup.is_some_and(|ui| ui.chat_log_expanded);
-            page_layout(&renderer.gpu, dialog, expanded).chat_text(dialog)
+            page_layout(
+                &renderer.gpu,
+                dialog,
+                expanded,
+                ctx.session.campaign_room().is_some(),
+            )
+            .chat_text(dialog)
         })
 }
 
@@ -811,6 +833,7 @@ pub fn mouse_room(
         // VERA's room: a press on the resting chat drawer opens it, and a
         // press anywhere else closes it again; the next layout reads the flag.
         if view.dialog.modern
+            && layout.campaign.is_none()
             && dialogs.top_id() == Some(view.page().dialog)
             && crate::ui::multiplayer_setup::open_list(dialogs.gui()).is_none()
         {
@@ -1087,6 +1110,7 @@ pub fn room_input(
         SetupInput::Press(code, text) => {
             // VERA's room: Enter opens the chat drawer, as a press on it does.
             if view.dialog.modern
+                && !(view.campaign && view.dialog.wol())
                 && code == Some(KeyCode::Enter)
                 && let Some(ui) = multiplayer_setup.as_mut()
                 && !ui.chat_log_expanded
@@ -1209,7 +1233,7 @@ pub fn start_press(
     // A campaign room's map brings its own, so its host may start alone.
     let campaign = session.campaign_room().is_some();
     let armies = session
-        .network_setup()
+        .network_lobby_setup()
         .map_or(0, |launch| launch.humans.len() + launch.opponents.len());
     let dialog = crate::app::shell_network_setup::dialog(wol, shell_layout, session, session_mode);
     let in_progress = crate::app::shell_network_setup::start_phase(protocol.as_ref()).in_progress();

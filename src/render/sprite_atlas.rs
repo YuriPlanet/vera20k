@@ -70,7 +70,7 @@ const INFANTRY_AIR_SHADOW_FRAME: u16 = 1;
 pub const HARVEST_OVERLAY_IMAGE: &str = "OREGATH";
 
 fn register_effect_anim_frames(
-    needed: &mut HashSet<ShpSpriteKey>,
+    needed: Option<&mut HashSet<ShpSpriteKey>>,
     frame_counts: &mut HashMap<String, u16>,
     anim_type: &str,
     raw_count: u16,
@@ -81,14 +81,16 @@ fn register_effect_anim_frames(
     let count = available_effect_anim_frame_count(raw_count, scheduler_owned, shadow);
     // DrawIt selects the shadow from the physical second half of the SHP.
     // Residency includes that companion without extending animation timing.
-    for frame in 0..raw_count {
-        needed.insert(ShpSpriteKey {
-            palette_context,
-            type_id: anim_type.into(),
-            facing: 0,
-            frame,
-            house_color: HouseColorIndex(0),
-        });
+    if let Some(needed) = needed {
+        for frame in 0..raw_count {
+            needed.insert(ShpSpriteKey {
+                palette_context,
+                type_id: anim_type.into(),
+                facing: 0,
+                frame,
+                house_color: HouseColorIndex(0),
+            });
+        }
     }
     if palette_context != ShpPaletteContext::Particle {
         frame_counts.insert(anim_type.to_ascii_uppercase(), count);
@@ -490,7 +492,7 @@ pub fn projectile_key(
 pub fn tiled_anim_key(type_id: &str, frame: u16) -> ShpSpriteKey {
     ShpSpriteKey {
         palette_context: ShpPaletteContext::AnimPalette,
-        type_id: type_id.into(),
+        type_id: type_id.to_ascii_uppercase_smolstr(),
         facing: 0,
         frame,
         house_color: HouseColorIndex(0),
@@ -822,10 +824,9 @@ impl ShpPalettes {
     derive(Clone)
 )]
 struct EffectRegistry {
-    /// Each registered name as the rules spell it and its resident frame count,
-    /// including shadow companions, by upper-case name. Remaps expand through it.
-    frames: HashMap<String, (String, u16)>,
-    /// Registered names as the rules spell them; they take the effect palette.
+    /// Physical frames per canonical animation name, including shadow companions.
+    frames: HashMap<String, u16>,
+    /// Registered animation names that take the effect palette.
     type_ids: HashSet<String>,
     /// Browser build: the picture AnimTypes map load left to growth and no
     /// growth has looked for yet, by upper-case name, as the rules spell
@@ -960,8 +961,11 @@ pub struct SpriteAtlas {
 }
 
 fn push_effect_name(effect_names: &mut Vec<String>, name: &str) {
-    if !effect_names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-        effect_names.push(name.to_string());
+    // A rules reference can precede the ART registration with a different
+    // spelling. Keep one key across palette selection, remaps and drawing.
+    let name = name.to_ascii_uppercase();
+    if !effect_names.contains(&name) {
+        effect_names.push(name);
     }
 }
 
@@ -1368,7 +1372,7 @@ impl SpriteAtlas {
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         on: bool,
-        vxl: impl Fn(&str) -> Option<SharedBytes>,
+        files: impl Fn(&str) -> Option<(SharedBytes, Option<SharedBytes>)>,
         ramps: impl FnOnce() -> Option<Vec<u8>>,
     ) {
         if on && self.hd_voxels.is_none() {
@@ -1384,7 +1388,7 @@ impl SpriteAtlas {
             &mut self.pages,
             &mut self.picture_pages,
             on,
-            vxl,
+            files,
         );
         if added && let Some(ramps) = ramps() {
             batch.write_picture_ramps(queue, &ramps);
@@ -1957,6 +1961,15 @@ pub struct EntityAtlasCoverage<'r> {
     pub anim_demand: crate::render::sprite_atlas_demand::AnimDemand,
 }
 
+/// Collect the world animations that can appear without advancing the
+/// scenario. Keep every frame of a live type, including shadow companions.
+/// Cell animations and remapped variants have their own coverage below.
+pub fn static_animation_types(sim: &impl AtlasWorld) -> HashSet<String> {
+    sim.anims()
+        .map(|anim| sim.interner().resolve(anim.type_id()).to_ascii_uppercase())
+        .collect()
+}
+
 impl<'r> EntityAtlasCoverage<'r> {
     pub fn collect(
         sim: &impl AtlasWorld,
@@ -2449,7 +2462,9 @@ fn insert_anim_remap_frame_keys(
     anim_remaps: &HashSet<AnimRemapKey>,
 ) {
     for (anim_type, context, color) in anim_remaps {
-        let Some((type_id, frame_count)) = effects.frames.get(&anim_type.to_ascii_uppercase())
+        let Some((type_id, frame_count)) = effects
+            .frames
+            .get_key_value(&anim_type.to_ascii_uppercase())
         else {
             continue;
         };
@@ -3533,6 +3548,7 @@ pub fn build_sprite_atlas(
         cell_palette,
         existing.as_ref(),
         interner,
+        None,
         // A build with no match leaves nothing to growth.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         &crate::render::sprite_atlas_demand::AnimDemand::default(),

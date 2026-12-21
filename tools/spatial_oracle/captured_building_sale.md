@@ -142,7 +142,7 @@ sale helper, respectively.
 The separate physical-rules tests
 `stock_computer_capture_walks_then_sells_and_refunds_the_new_owner` and
 `stock_computer_recapture_after_load_keeps_its_original_building` in
-[`ai_captured_building_sale_tests.rs`](../../src/sim/world/ai_captured_building_sale_tests.rs)
+[`ai_captured_building_sale_tests.rs`](../../src/sim/scenario_tests/world/ai_captured_building_sale_tests.rs)
 supply the ordinary AI order and exercise Rust movement, capture, Selling and
 removal, or retained constructor ownership across save/load. Neither Rust
 continuation is described as full native travel or native save/load execution.

@@ -107,7 +107,7 @@ pub use starting_objects::{
 };
 use starting_objects::{
     ares_place_starting_construction_yard, ares_settle_starting_construction_yards,
-    place_starting_mcv, place_unholy_base_units, seed_starting_extra_units_with_overlay_registry,
+    place_starting_mcv, place_unholy_base_units,
 };
 
 /// Opaque owner for the RNG cursors used while a map becomes a world.

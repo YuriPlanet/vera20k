@@ -45,8 +45,10 @@ struct Instance {
     @location(2) uv_origin: vec2f,
     @location(3) uv_size: vec2f,
     @location(4) depth: f32,
-    @location(5) tint: vec3f,
-    @location(6) alpha: f32,
+    // tint in rgb, alpha in a (one attribute, `SpriteInstance::tint` + `alpha`).
+    @location(5) tint_alpha: vec4f,
+    // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
+    @location(6) affine: vec4f,
     @location(11) z_adjust: f32,
     @location(14) palette_light: vec4u,
 };
@@ -84,7 +86,7 @@ fn vs_main(
     let origin_rel: vec2f = floor(instance.position - camera.camera_pos + vec2f(0.5, 0.5));
     let corner_rel: vec2f = floor(instance.position + instance.size - camera.camera_pos
         + vec2f(0.5, 0.5));
-    let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
+    let pixel_pos: vec2f = world_block_corner(instance.position + sprite_affine(local * instance.size, instance.affine)
         - camera.camera_pos);
 
     let clip_x: f32 = (pixel_pos.x / camera.screen_size.x) * 2.0 - 1.0;
@@ -94,7 +96,7 @@ fn vs_main(
     // Set position.z to 0.5 (midpoint) — frag_depth overrides the actual depth.
     output.position = vec4f(clip_x, clip_y, 0.5, 1.0);
     output.uv = instance.uv_origin + quad_uv[idx] * instance.uv_size;
-    output.tint = instance.tint;
+    output.tint = instance.tint_alpha.rgb;
     output.canvas_top = instance.position.y;
     output.z_adjust = instance.z_adjust;
     output.uv_origin = instance.uv_origin;
@@ -170,17 +172,30 @@ fn fs_main(input: VertexOutput) -> FragOutput {
 
     var color: vec4f;
     if (page_size.x > depth_size.x) {
-        // The HD twin, at the level whose texels match the target's pixels
-        // (log2 of the twin texels a target pixel spans, clamped by the
-        // sampler to its last level, one texel per tile pixel); less than
-        // half covered is outside the tile.
-        let dims = vec2f(page_size);
-        let span = max(length(uv_dx * dims), length(uv_dy * dims));
-        let lod = max(log2(max(span, 1e-6)), 0.0);
-        let twin = textureSampleLevel(t_sprite, s_sprite, input.uv, lod);
-        if (twin.a < 0.5) {
+        // The HD twin. Its cutout is the 1x page's: the level-0 texel under
+        // the tile pixel, whose coverage is that pixel's. A filtered coverage
+        // falls below half for every tile that meets at a corner, and leaves
+        // a hole there.
+        let twin_scale = vec2f(page_size / depth_size);
+        let base = textureLoad(t_sprite, depth_texel * vec2i(twin_scale), 0);
+        if (base.a < 0.5) {
             discard;
         }
+        // The colour, at the level whose texels match the target's pixels
+        // (log2 of the twin texels a target pixel spans, clamped to its last
+        // level, one texel per tile pixel), kept off the neighbouring slots.
+        let dims = vec2f(page_size);
+        let span = max(length(uv_dx * dims), length(uv_dy * dims));
+        let lod = clamp(log2(max(span, 1e-6)), 0.0, log2(twin_scale.x));
+        let uv = clamp_tile_uv(
+            input.uv,
+            tile_origin_px * twin_scale,
+            tile_size_px * twin_scale,
+            dims,
+            ceil(lod),
+        );
+        let filtered = textureSampleLevel(t_sprite, s_sprite, uv, lod);
+        let twin = select(base, filtered, filtered.a >= 0.01);
         color = vec4f(min(twin.rgb / twin.a, vec3f(1.0)), 1.0);
     } else {
         // Level-0 texel owns both the pixel-exact 100%/zoomed-in colour and

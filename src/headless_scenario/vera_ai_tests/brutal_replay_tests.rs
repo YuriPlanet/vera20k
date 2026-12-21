@@ -10,12 +10,18 @@ use crate::sim::command::{CommandEnvelope, CommandRecord};
 use crate::sim::replay::*;
 
 #[test]
-#[ignore = "slow; records and rebuilds each generation of Brutal VERA AI with retail assets"]
+#[ignore = "slow; records and rebuilds current and historical opponents with retail assets"]
 fn current_and_pre_commander_brutal_replays_reconstruct_the_recorded_ai() {
     crate::test_fixture::on_game_stack(|| {
         use crate::skirmish_launch::AiDifficulty;
-        authored_match_reconstructs(AiDifficulty::Hard, false, false, false);
-        authored_match_reconstructs(AiDifficulty::Vera, false, false, false);
+        for difficulty in [
+            AiDifficulty::Easy,
+            AiDifficulty::Normal,
+            AiDifficulty::Hard,
+            AiDifficulty::Vera,
+        ] {
+            authored_match_reconstructs(difficulty, false, false, false);
+        }
         for (previous, legacy_rules) in [(false, false), (false, true), (true, true)] {
             authored_match_reconstructs(AiDifficulty::Hard, previous, legacy_rules, !previous);
         }

@@ -845,6 +845,17 @@ pub fn pending_command_snapshot(
 }
 
 impl Simulation {
+    /// A later snapshot could put back members removed by this gesture's
+    /// callbacks. Keep subsequent input in gesture form until it commits.
+    pub fn has_pending_selection_gesture(&self) -> bool {
+        !self.session.execution_topology().is_lockstep()
+            && self.pending_commands.iter().any(|entry| {
+                entry
+                    .semantic()
+                    .is_some_and(|command| matches!(command.payload, Command::SelectGesture { .. }))
+            })
+    }
+
     /// Whether provisional local selection still has authoritative queued
     /// work. Derive this from the existing queue; selected-bit equality cannot
     /// distinguish an unconsumed snapshot from later lifecycle deselection.
@@ -875,8 +886,12 @@ pub fn has_pending_selection_commands(
         { crate::sim::command_queue::NETWORK_SOURCE_COMMAND_CAPACITY },
     >,
 ) -> bool {
-    queued_commands(entities, session, houses, pending_commands, local_commands)
-        .any(|command| matches!(command.payload, Command::Select { .. }))
+    queued_commands(entities, session, houses, pending_commands, local_commands).any(|command| {
+        matches!(
+            command.payload,
+            Command::Select { .. } | Command::SelectGesture { .. }
+        )
+    })
 }
 
 // Rules-indexed records stay raw in the queues. Resolve their command
@@ -1515,7 +1530,7 @@ impl Simulation {
         let envelope = CommandEnvelope::new(owner, self.session.tick(), payload);
         self.ext_modules.begin_command_group();
         self.apply_one_due_command(
-            CommandSender::HouseOrder,
+            CommandSender::ModuleOrder,
             &envelope,
             rules,
             overlay_registry,
@@ -1622,6 +1637,7 @@ impl Simulation {
                         }
                     }
                     Command::Select { .. }
+                    | Command::SelectGesture { .. }
                     | Command::AssignControlGroup { .. }
                     | Command::MoveFlash { .. } => {
                         let _ = self.apply_one_due_command(
@@ -1671,6 +1687,19 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        self.apply_order_groups(CommandSender::HouseOrder, groups, rules, frame_effects)
+    }
+
+    /// [`Self::apply_house_order_groups`] for `sender`'s groups: the
+    /// commander's ([`CommandSender::HouseOrder`]) or the Wasm modules'
+    /// ([`CommandSender::ModuleOrder`]).
+    fn apply_order_groups(
+        &mut self,
+        sender: CommandSender,
+        groups: Vec<Vec<CommandEnvelope>>,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
         let mut spawned = false;
         for mut order in groups {
             adjust_staged_megamission_destinations(
@@ -1687,7 +1716,7 @@ impl Simulation {
                         self.raise_module_command_outcome(
                             rules,
                             frame_effects,
-                            CommandSender::HouseOrder,
+                            sender,
                             command,
                             Err(crate::sim::command::CommandRefusal::Other),
                         );
@@ -1699,7 +1728,7 @@ impl Simulation {
             for command in &order {
                 spawned |= self
                     .apply_one_due_command(
-                        CommandSender::HouseOrder,
+                        sender,
                         command,
                         rules,
                         Some(rules.overlay_registry()),
@@ -1728,7 +1757,7 @@ impl Simulation {
             self.session.tick(),
             rules,
         );
-        self.apply_house_order_groups(groups, rules, frame_effects)
+        self.apply_order_groups(CommandSender::ModuleOrder, groups, rules, frame_effects)
     }
 }
 
@@ -1920,6 +1949,8 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                 // Unit types cannot change between members of one Connect.
                 // Discard negative capability checks before the next record.
                 self.sim.planning.unarmed_in_batch = Some(Default::default());
+                self.sim.planning.formation_batch =
+                    crate::sim::command::planning_batch::is_formation(record);
                 for order in orders {
                     self.execute_order(&QueuedCommand::Native {
                         record: order,
@@ -1927,6 +1958,7 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                     });
                 }
                 self.sim.planning.unarmed_in_batch = None;
+                self.sim.planning.formation_batch = false;
             }
             return;
         }

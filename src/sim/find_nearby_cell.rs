@@ -876,7 +876,7 @@ fn cell_level(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> i16 {
                             .level,
                     )
                 },
-                |index| i16::from(terrain.cells()[index].level as i8),
+                |index| i16::from(terrain.hot_cell(index).level as i8),
             );
     }
     let (Ok(rx), Ok(ry)) = (u16::try_from(cx), u16::try_from(cy)) else {
@@ -901,7 +901,12 @@ fn candidate_is_bridge_cell(q: &NearbyQuery<'_>, cx: i32, cy: i32) -> bool {
                         & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
                         != 0
                 },
-                |index| terrain.cells()[index].bridge_facts.has_structural_bridge(),
+                |index| {
+                    terrain
+                        .draw_cell_at(index)
+                        .bridge_facts
+                        .has_structural_bridge()
+                },
             );
     }
     let (Ok(rx), Ok(ry)) = (u16::try_from(cx), u16::try_from(cy)) else {

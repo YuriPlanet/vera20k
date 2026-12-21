@@ -33,15 +33,23 @@ pub(crate) fn body_palette_light_with_smooth(
     smooth_lift_px: Option<i32>,
 ) -> crate::render::palette_light::PaletteLight {
     use crate::render::palette_light::{PaletteLight, SMOOTH_MODE_LIFT};
-    let Some(lift_px) = smooth_lift_px else {
-        let top = grid.cell_light_at(cell).map_or(1000, |l| l.top_scalar);
-        return PaletteLight::color_scheme(grid.color_scheme_rgb(), top.wrapping_add(extra));
-    };
-    let base = grid
-        .cell_light_at(cell)
-        .map_or(1000, |l| l.base_top_no_lights());
-    PaletteLight::color_scheme(grid.color_scheme_rgb(), base.wrapping_add(extra))
-        .with_smooth(lift_px, SMOOTH_MODE_LIFT)
+    let top = body_cell_light(grid, cell, smooth_lift_px.is_some());
+    let light = PaletteLight::color_scheme(grid.color_scheme_rgb(), top.wrapping_add(extra));
+    match smooth_lift_px {
+        Some(lift) => light.with_smooth(lift, SMOOTH_MODE_LIFT),
+        None => light,
+    }
+}
+
+/// With smooth lighting the GPU samples point lights separately.
+pub(crate) fn body_cell_light(grid: &CellLightGrid, cell: (u16, u16), smooth: bool) -> i32 {
+    grid.cell_light_at(cell).map_or(1000, |light| {
+        if smooth {
+            light.base_top_no_lights()
+        } else {
+            light.top_scalar
+        }
+    })
 }
 
 /// The cell a body draw reads its light at: the one under `drawn`, a
@@ -1746,10 +1754,7 @@ impl MatchLighting {
             self.grid = build_lighting_grid_from_view(terrain, &view);
             self.profile = view.profile;
             self.scenario = Some(*sim.session().lighting());
-            self.heights = terrain
-                .iter()
-                .map(|cell| ((cell.rx, cell.ry), cell.level))
-                .collect();
+            self.heights = terrain.heights().collect();
             self.dimensions = [terrain.width(), terrain.height()];
             self.global_cells = sim.map_size_diamond().map_or_else(
                 || self.heights.keys().copied().collect(),
@@ -2172,13 +2177,15 @@ pub(crate) fn build_lighting_grid_from_view(
     resolved_terrain: &ResolvedTerrainGrid,
     view: &DerivedLightingView,
 ) -> CellLightGrid {
-    let mut grid = lighting::build_cell_light_grid_from_heights_and_units_with_detail(
-        resolved_terrain
-            .iter()
-            .map(|cell| ((cell.rx, cell.ry), cell.level)),
-        view.profile,
-        view.detail_level,
-    );
+    let mut grid = if resolved_terrain.is_picture() {
+        CellLightGrid::for_picture(resolved_terrain, view.profile, view.detail_level)
+    } else {
+        lighting::build_cell_light_grid_from_heights_and_units_with_detail(
+            resolved_terrain.heights(),
+            view.profile,
+            view.detail_level,
+        )
+    };
     lighting::accumulate_point_lights(&mut grid, &view.point_lights);
     grid.set_alternate_rgb(view.alternate_rgb);
     grid.set_constructor_alternate_rgb(view.constructor_rgb);

@@ -8,25 +8,14 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Computerspieler in einem Scharmützel oder einer Netzwerkpartie spielen VERA-KI: die KI des Originalspiels mit VERAs eigenen Werten für einige der Regelschlüssel, die sie liest. Sie schickt Teams häufiger aus, baut mehr Basisverteidigungen, repariert früher und entdeckt einen feuernden Mirage-Panzer häufiger. Außerdem baut sie mehr Kriegsfabriken, wenn sie Geld übrig hat. In neuen Partien gelten für den brutalen VERA-Kommandanten dieselben Regeln für Startgeld, Verkaufserstattung, Kampfwerte und Produktion wie für einen Spieler desselben Landes, plus 1 virtueller Erzläuterer (`VirtualPurifiers=1`, +25 % auf Erz und Edelsteine bei `PurifierBonus=.25`, statt 4 bei der Original-KI).
+Im Gefecht, im LAN und online wählst du die KI für jeden Computer einzeln.
 
-VERA-KI ist eine VERA-Verbesserung und der Standard. Die KI des Originalspiels ist nur einen Schalter entfernt.
+- **Leicht**, **Mittel** und **Brutal** verwenden Westwoods Original-KI in der jeweiligen Schwierigkeitsstufe. Sie nutzen die KI-Teams und Baupläne der Partie.
+- **VERA-KI** wählt den adaptiven Kommandanten. Er passt Produktion und Angriffe an den Verlauf der Partie an.
 
 ## Wer sie spielt
 
-- Jeder Computerplatz eines Scharmützels oder Netzwerkspiels, auf jedem Schwierigkeitsgrad.
-- Nicht menschliche Spieler, Kampagnenmissionen oder die eigenen Häuser einer Karte: Sie spielen die KI des Originalspiels.
-- Nicht die Computer in einem Spiel, dessen Mod eigene Regeln mitbringt (`rulesmd.ini`). Diese Regeln setzen die eigenen KI-Schlüssel des Mods, daher spielen seine Computer die KI des Originalspiels, sofern sie nicht `[General] VeraAI=yes` setzen. Ein Mod ohne Regeln, etwa ein Kartenpaket oder neue Grafik, spielt die Regeln des Originalspiels und VERA-KI.
-
-## Ausschalten
-
-- **Optionen, Spieloptionen, Original-KI** (`[VERA] OriginalAI=yes` in VERA.INI): Die Computer des nächsten Offline-Spiels, darunter das Ein-Mensch-Spiel eines Launchers, spielen die KI des Originalspiels. Online-Räume und die Netzwerkpartien eines Launchers ignorieren das Kästchen, daher trifft jeder Spieler dort auf VERA-KI und ein Raum hat nichts Neues zu vereinbaren. Der Regel-Digest der Launcher-Probe lässt das Kästchen aus, wie er die Gebäudeproduktionswarteschlange auslässt. Ein Ein-Mensch-Start, der ihn prüft (`ExpectedRulesDigest`), wird daher abgelehnt, solange eines von beiden an ist, mit Angabe des Grundes.
-- **`[General] VeraAI=no`** in der `rulesmd.ini` eines Mods oder einer Karte schaltet VERA-KI für jeden Computer dieses Spiels aus, auch online. Das Kästchen Original-KI schreibt diesen Schlüssel in die Regeln, von denen jedes Offline-Szenario startet.
-
-```ini
-[General]
-VeraAI=no   ; Standard: ja
-```
+Auch bei Mods und Karten mit eigenen Regeln gilt die Auswahl für jeden Platz. Die alte Einstellung `[General] VeraAI=` hat auf neue Partien keinen Einfluss. Kampagnen und auf der Karte vorgegebene Parteien behalten ihr eigenes Verhalten. Gespeicherte Partien und ältere Aufzeichnungen behalten ihre jeweilige KI.
 
 ## Was sie ändert
 
@@ -61,9 +50,9 @@ Die frühere Team-KI konnte Fahrzeuge parallel bauen. Mit ihr wurden die Werte i
 
 ## Spielstände, Wiedergaben und Onlinespiel
 
-Ein Spielstand bewahrt die KI, die jeder Computer spielt. Spielstände und Replays des ersten adaptiven Kommandanten behalten ihre damaligen Wirtschafts-, Kampf- und Produktionsregeln. Ein Spielstand von vor VERA-KI lädt seine Computer als Original-KI, die KI, die sie spielten. Eine Wiedergabe bewahrt die Regeln des Spielers, darunter das Kästchen Original-KI, daher spielt sie die aufgezeichnete KI ab. Ein Scharmützel- oder Online-Replay von vor VERA-KI, das Computer enthält, wird beim Start abgelehnt, da seine Computer Original-KI spielten.
+Spielstände und Aufzeichnungen behalten die KI der ursprünglichen Partie. Beim Start mit einer gespeicherten Raumkonfiguration gelten die neuen Zuordnungen für Leicht, Mittel, Brutal und VERA-KI.
 
-VERA-KI ändert keine Nachricht zwischen Spiel, Lobby und Relay. Jeder Spieler in einem Online-Raum führt denselben Build aus (ein anderer Build wird beim Beitritt abgelehnt), daher spielen alle dieselben Computer. Das `VeraAI=` eines Mods oder einer Karte ist Teil seiner Regeln, die die Regelprüfung vergleicht.
+Online verwenden alle Teilnehmer denselben Build und die im Raum gewählte KI für jeden Platz.
 
 ## Direkte Partien
 
@@ -72,14 +61,14 @@ VERA-KI ändert keine Nachricht zwischen Spiel, Lobby und Relay. Jeder Spieler i
 ```sh
 python -m tools.cargo_run -- run --profile fast -p vera20k-core --bin sim-bench -- \
   --map Death.mmx --scenario skirmish --computers 2 --watchers 1 \
-  --difficulty hard --country Russia --original-ai 2 --seed 1 --ticks 60000
+  --difficulty vera,hard --country Russia --seed 1 --ticks 60000
 ```
 
-`--original-ai 2` setzt `Computer2` als Original-KI und den anderen Computer als VERA-KI. `--watchers 1` beendet die Partie, wenn eine Seite besiegt ist, mit einer Zeile `match decided`, die die KI des Siegers nennt. Jeder Lauf endet mit einer Zeile `computer` pro Computer: was ihm bleibt, was er ausgegeben und gebaut hat und was er verloren hat. Spiele jede Karte und jeden Seed zweimal mit getauschten Plätzen (`--original-ai 1`), da eine Startposition eine Partie allein entscheiden kann.
+Mit `--difficulty vera,hard` spielt die VERA-KI gegen einen brutalen Gegner mit Original-KI. Für den Rückkampf vertauscht `--difficulty hard,vera` die Startplätze.
 
 ## Code
 
 - `src/rules/vera_ai.rs`: `AiProfile`, die eingebauten Werte (`VeraAiRules`) und `AiRules`, das jedem KI-Verbraucher die Liste gibt, die sein Haus liest.
 - `HouseState::play_ai_profile`: Der Scharmützelstart (`populate_launch_houses`) setzt die KI jedes Computers einmal, nach `SetDifficulty` (`0x4F6EC0`), und richtet seine erste Teamprüfung und `RepairDelay` neu an den Werten der VERA-KI aus.
 - Die Verbraucher: Teamerstellung (`ai_team_creation.rs`), Basispläne (`base_plan_generation.rs`), zusätzliche Kriegsfabriken (`vera_extra_factory` in `ai_base_building.rs`), Superwaffenverteidigung (`superweapon/fire.rs`), Tarnungserkennung (`combat/greatest_threat.rs`) und automatisches Aufstellen der Infanterie (`techno_ai/mission_handlers.rs`).
-- `PersonalRules::original_ai` und `vera_ai::mod_scenario_root`: das Kästchen Original-KI und der Standard für die eigenen Regeln eines Mods (`AssetManager::mod_supplies`), beide in die Regelwurzel des Szenarios zusammengesetzt.
+- `SkirmishLaunchSession::computer_profile` bestimmt die KI für jeden Platz. Ältere Aufzeichnungen behalten ihre ursprüngliche Auswahl.

@@ -305,7 +305,7 @@ pub fn menu_plan(
 
 /// Whether `spec`'s live value differs from its reference under `active`:
 /// if `active` explicitly sets `spec.key`, that value is the reference (so a
-/// preset such as `Classic YR` setting `OriginalAI=true` does not surface an
+/// preset such as `Classic YR` setting `VeraPathfinding=false` does not surface an
 /// extra control). Otherwise the stock default is the reference.
 fn skirmish_rule_differs_from_reference(
     spec: &SettingSpec,
@@ -431,7 +431,6 @@ pub fn sync_process_assets_from_options(
     process_assets.set_production_queue_limit(options.production_queue_limit());
     process_assets.set_retail_pathfinding(options.retail_pathfinding());
     process_assets.set_building_production_queue(options.building_production_queue());
-    process_assets.set_original_ai(options.original_ai());
     process_assets.set_per_factory_queues(options.effective_per_factory_queues());
     process_assets.set_automation_allowed(options.automation_allowed());
 }
@@ -827,7 +826,11 @@ pub fn reconcile_startup_profile(
         }
         // Only the list of portable settings changed. Retire the old hash
         // without applying unrelated mod defaults over the player's edits.
-        if mod_preset.legacy_mod_fingerprint.as_deref() == Some(previous) {
+        if mod_preset
+            .legacy_mod_fingerprints
+            .iter()
+            .any(|hash| hash == previous)
+        {
             baseline.applied_mod_fingerprint = Some(current);
             save_baseline(settings_dir, &baseline)?;
             return Ok(None);
@@ -2004,7 +2007,6 @@ pub fn read_live_setting(
         "HarvesterTruce" => SettingValue::Bool(skirmish.harvester_truce),
         "NoHarvesterAutoAttack" => SettingValue::Bool(skirmish.no_harvester_auto_attack),
         "SkirmishCheats" => SettingValue::Bool(options.box_ticked(C::AllowCheats)),
-        "OriginalAI" => SettingValue::Bool(options.original_ai()),
         "BuildingProductionQueue" => SettingValue::Bool(options.building_production_queue()),
         "AutoRepair" => SettingValue::Bool(options.auto_repair()),
         "Sidebar" => SettingValue::Choice(sidebar_to_choice(options.sidebar()).to_owned()),
@@ -2158,11 +2160,6 @@ pub fn write_live_setting(
         "SkirmishCheats" => {
             if let Some(on) = value.as_bool() {
                 options.tick_box(C::AllowCheats, on);
-            }
-        }
-        "OriginalAI" => {
-            if let Some(on) = value.as_bool() {
-                options.tick_box(C::OriginalAi, on);
             }
         }
         "BuildingProductionQueue" => {
@@ -2396,7 +2393,7 @@ mod tests {
         let classic = PlayProfile::classic_yr_preset();
         switch_active_profile(&dir, None, &classic, &mut options, &mut skirmish).unwrap();
         assert_eq!(options.active_profile_id(), "classic-yr");
-        assert!(options.original_ai());
+        assert!(options.retail_pathfinding());
         assert_eq!(options.superweapon_limit(), 0);
         assert!(!skirmish.extra_upgrade_crates);
         assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
@@ -2404,12 +2401,11 @@ mod tests {
         assert!(options.mouse_wheel_zoom());
         assert_eq!(options.sidebar(), SidebarSize::Large);
 
-        // Switch Classic YR -> Default: Classic YR's OriginalAI reverts to false,
-        // and personal preferences remain untouched!
+        // Switching back restores the default pathfinder and keeps personal preferences.
         let default = load_profile(&dir, DEFAULT_PROFILE_ID);
         switch_active_profile(&dir, None, &default, &mut options, &mut skirmish).unwrap();
         assert_eq!(options.active_profile_id(), DEFAULT_PROFILE_ID);
-        assert!(!options.original_ai());
+        assert!(!options.retail_pathfinding());
         assert!(!skirmish.extra_upgrade_crates);
         assert_eq!(options.superweapon_limit(), 0);
         assert_eq!(options.color_vision(), ColorVisionMode::Deuteranopia);
@@ -2524,7 +2520,7 @@ mod tests {
         assert_eq!(classic.name, "Classic YR (Custom)");
         assert_eq!(options.active_profile_id(), DEFAULT_PROFILE_ID);
         assert!(!options.auto_repair());
-        assert!(!options.original_ai());
+        assert!(!options.retail_pathfinding());
 
         // Repeat clone of Classic YR gets a unique display name ("Classic YR (Custom 2)").
         let mut classic2 = PlayProfile::classic_yr_preset();
@@ -2968,13 +2964,16 @@ mod tests {
             "Mod",
         )
         .unwrap();
-        assert_eq!(shipped.legacy_mod_fingerprint.as_ref(), Some(&old_hash));
+        assert_eq!(
+            shipped.legacy_mod_fingerprints,
+            std::slice::from_ref(&old_hash)
+        );
         assert_eq!(shipped.settings.len(), 1);
         assert!(
             shipped
                 .duplicate_as("Mine", "mine".into())
-                .legacy_mod_fingerprint
-                .is_none()
+                .legacy_mod_fingerprints
+                .is_empty()
         );
         let current_hash = shipped.overlay_fingerprint();
         assert_ne!(current_hash, old_hash);
@@ -3002,6 +3001,55 @@ mod tests {
         reconcile_startup_profile(&dir, Some(&updated), &mut options).unwrap();
         assert_eq!(options.health_bars(), HealthBarMode::AlwaysExceptFull);
         assert!(options.right_click_orders());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retiring_original_ai_preserves_manual_edits_across_both_mod_profile_upgrades() {
+        let dir = temp_dir("mod-ai-upgrade");
+        let shipped = PlayProfile::from_mod_json_bytes(
+            br#"{"version":1,"settings":{"HealthBars":"Original",
+                "originalai":"yes","RightClickOrders":false}}"#,
+            "Mod",
+        )
+        .unwrap();
+        assert_eq!(shipped.settings.len(), 1);
+        let current = shipped.overlay_fingerprint();
+        let ctx = ActiveModProfile::new("Example", Some(shipped.clone()));
+        let mut old = shipped;
+        old.settings
+            .insert("OriginalAI".into(), SettingValue::Bool(true));
+        for with_global_controls in [false, true] {
+            if with_global_controls {
+                old.settings
+                    .insert("RightClickOrders".into(), SettingValue::Bool(false));
+            }
+            let mut options = RetailOptionsProfile::default();
+            options.set_active_profile_id(MOD_PROFILE_ID);
+            options.choose_health_bars(HealthBarMode::Always);
+            options.commit_settings(&dir).unwrap();
+            let original = std::fs::read(profile_file::path(&dir)).unwrap();
+            let baseline = ProfileBaseline {
+                last_mod: Some("example".into()),
+                mod_profiles: [("example".into(), MOD_PROFILE_ID.into())]
+                    .into_iter()
+                    .collect(),
+                applied_keys: old.settings.keys().cloned().collect(),
+                applied_mod_fingerprint: Some(old.overlay_fingerprint()),
+                ..Default::default()
+            };
+            save_baseline(&dir, &baseline).unwrap();
+            assert_eq!(
+                reconcile_startup_profile(&dir, Some(&ctx), &mut options).unwrap(),
+                None
+            );
+            assert_eq!(options.health_bars(), HealthBarMode::Always);
+            assert_eq!(std::fs::read(profile_file::path(&dir)).unwrap(), original);
+            assert_eq!(
+                load_baseline(&dir).applied_mod_fingerprint.as_ref(),
+                Some(&current)
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

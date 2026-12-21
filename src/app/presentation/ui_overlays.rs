@@ -1904,6 +1904,49 @@ pub(crate) struct TechnoExtras {
 }
 
 impl TechnoExtras {
+    /// Whether lowering this strip would emit no status run. A bomb's
+    /// image and a rank's material have no effect without the mark.
+    pub(super) fn is_empty(&self) -> bool {
+        let Self {
+            bomb_clock,
+            bomb_image: _,
+            wrench,
+            power_off,
+            rank,
+            rank_insignia: _,
+            background,
+            shield_background,
+            fills,
+            scale,
+            self_heal,
+            digital_text,
+            digital_shapes,
+            info_text,
+            group,
+            health_text,
+            health_text_shapes,
+            talk_bubble,
+        } = self;
+        bomb_clock.is_none()
+            && wrench.is_none()
+            && power_off.is_none()
+            && rank.is_none()
+            && background.is_none()
+            && shield_background.is_none()
+            && fills.is_empty()
+            && scale.is_empty()
+            && self_heal.is_none()
+            && digital_text.is_empty()
+            && digital_shapes.is_empty()
+            && info_text.is_empty()
+            && group.rectangles.is_empty()
+            && group.text.is_empty()
+            && health_text.rectangles.is_empty()
+            && health_text.text.is_empty()
+            && health_text_shapes.is_none()
+            && talk_bubble.is_none()
+    }
+
     /// Move the status strip as a unit, preserving its chosen native mark
     /// offsets and the spacing of every pip and label.
     pub(super) fn shift_owner(&mut self, offset: [f32; 2]) {
@@ -3965,6 +4008,40 @@ mod mind_control_pip_tests;
 
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
+    #[test]
+    fn empty_status_strips_skip_motion_but_keep_single_marks_and_text() {
+        let mut strip = TechnoExtras::default();
+        strip.bomb_image = Some(0);
+        strip.rank_insignia = Some("rank".into());
+        assert!(strip.is_empty());
+        for index in 0..17 {
+            let mut strip = TechnoExtras::default();
+            let sprite = SpriteInstance::default();
+            match index {
+                0 => strip.bomb_clock = Some(sprite),
+                1 => strip.wrench = Some(sprite),
+                2 => strip.power_off = Some(sprite),
+                3 => strip.rank = Some(sprite),
+                4 => strip.background = Some(sprite),
+                5 => strip.shield_background = Some(sprite),
+                6 => strip.fills.push(sprite),
+                7 => strip.scale.push(sprite),
+                8 => strip.self_heal = Some(sprite),
+                9 => strip.digital_text.push((0, Default::default())),
+                10 => strip.digital_shapes.push((0, sprite)),
+                11 => strip.info_text.push(Default::default()),
+                12 => strip.group.rectangles.push(sprite),
+                13 => strip.group.text.push(sprite),
+                14 => strip.health_text.rectangles.push(sprite),
+                15 => strip.health_text.text.push(sprite),
+                _ => strip.health_text_shapes = Some(("health".into(), vec![sprite])),
+            }
+            assert!(!strip.is_empty(), "status family {index}");
+        }
+        strip.talk_bubble = Some(Default::default());
+        assert!(!strip.is_empty());
+    }
+
     #[test]
     fn battlefield_label_clip_includes_partial_pixels_at_any_zoom() {
         let clip = [3, 5, 640, 480];

@@ -20,7 +20,7 @@ use crate::map::source::{
     LoadedMapSource, game_folder_file_in, game_folders_in, read_map_ini_for_metadata,
 };
 use crate::map::waypoints::DEFAULT_SKIRMISH_PLAYER_CAPACITY;
-use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::util::case_insensitive_path::{native_listing, native_listing_over};
 use crate::util::config::GameConfig;
 use crate::util::native_string::decode_widened_utf8;
@@ -540,6 +540,68 @@ pub fn register_loose_yro_archives(ra2_dir: &Path, manager: &mut AssetManager) -
     Ok(())
 }
 
+/// The map menu and duel probe read the same title, modes and player limits
+/// from each `[MultiMaps]` entry. Reading the modes first lets the duel probe
+/// skip incompatible maps before opening them. The map supplies the start
+/// positions and the fallback title.
+struct PktMultiMapEntry<'a> {
+    file_name: String,
+    entry_section: &'a IniSection,
+    game_modes: Vec<String>,
+}
+
+impl<'a> PktMultiMapEntry<'a> {
+    fn read(multimaps: &IniSection, pkt: &'a IniFile, key: &str) -> Option<Self> {
+        // The map list reads the stem into a 64-byte buffer.
+        let map_stem = multimaps.read_name(key, 0x40)?;
+        let entry_section = pkt.section_or_empty(map_stem);
+        Some(Self {
+            file_name: format!("{map_stem}.MAP"),
+            entry_section,
+            game_modes: read_game_modes(entry_section, PKT_GAME_MODE_CAPACITY),
+        })
+    }
+
+    fn project(
+        self,
+        source_ordinal: usize,
+        source: SkirmishScenarioSource,
+        map_ini: &IniFile,
+        csf: Option<&CsfFile>,
+    ) -> SkirmishScenarioRecord {
+        let (display_name, title_label) =
+            pkt_display_name(self.entry_section, csf).unwrap_or_else(|| {
+                (
+                    display_name_from_basic_or_file(map_ini, &self.file_name),
+                    None,
+                )
+            });
+        let fields = PktEntryFields {
+            display_name,
+            game_modes: self.game_modes,
+            min_players: pkt_player_count(
+                self.entry_section
+                    .read_int("MinPlayers", PKT_DEFAULT_MIN_PLAYERS.into()),
+            ),
+            max_players: pkt_player_count(
+                self.entry_section
+                    .read_int("MaxPlayers", PKT_DEFAULT_MAX_PLAYERS.into()),
+            ),
+        };
+        let mut record = SkirmishScenarioRecord::pkt_from_ini(
+            source_ordinal,
+            source,
+            &self.file_name,
+            map_ini,
+            fields,
+        );
+        record.title_label = title_label;
+        let title = std::mem::take(&mut record.display_name);
+        finish_pkt_title(&mut record, title);
+        record
+    }
+}
+
 /// Official 2-player concrete Yuri's Revenge maps from the archived retail PKT
 /// catalog (`missionsmd.pkt`) that `mode` admits, in catalog order.
 /// Used by `--probe` so external launchers pick Quick Match maps guaranteed to
@@ -579,48 +641,24 @@ where
     };
     let mut maps = Vec::new();
     for key in multimaps.keys() {
-        let Some(map_stem) = multimaps.read_name(key, 0x40) else {
+        let Some(entry) = PktMultiMapEntry::read(multimaps, pkt, key) else {
             continue;
         };
-        let entry_section = pkt.section_or_empty(map_stem);
         // Pre-filter on mode list before parsing archived map bytes, then rely
         // strictly on `[Waypoints]` `player_capacity == 2` below so capacity
         // decisions cannot diverge from `official_duel`.
-        let game_modes = read_game_modes(entry_section, PKT_GAME_MODE_CAPACITY);
-        let mode_ok = if game_modes.is_empty() {
+        let mode_ok = if entry.game_modes.is_empty() {
             mode.map_filter == "standard"
         } else {
-            game_modes.iter().any(|gm| gm == &mode.map_filter)
+            entry.game_modes.iter().any(|gm| gm == &mode.map_filter)
         };
         if !mode_ok {
             continue;
         }
-        let file_name = format!("{map_stem}.MAP");
-        let Some(ini) = map_ini(&file_name) else {
+        let Some(ini) = map_ini(&entry.file_name) else {
             continue;
         };
-        let (display_name, title_label) = pkt_display_name(pkt, map_stem, csf)
-            .unwrap_or_else(|| (display_name_from_basic_or_file(&ini, &file_name), None));
-        let fields = PktEntryFields {
-            display_name,
-            game_modes,
-            min_players: pkt_player_count(
-                entry_section.read_int("MinPlayers", PKT_DEFAULT_MIN_PLAYERS.into()),
-            ),
-            max_players: pkt_player_count(
-                entry_section.read_int("MaxPlayers", PKT_DEFAULT_MAX_PLAYERS.into()),
-            ),
-        };
-        let mut record = SkirmishScenarioRecord::pkt_from_ini(
-            maps.len(),
-            SkirmishScenarioSource::MissionsMdPkt,
-            &file_name,
-            &ini,
-            fields,
-        );
-        record.title_label = title_label;
-        let title = std::mem::take(&mut record.display_name);
-        finish_pkt_title(&mut record, title);
+        let record = entry.project(maps.len(), SkirmishScenarioSource::MissionsMdPkt, &ini, csf);
         if record.official
             && record.player_capacity == 2
             && crate::map::skirmish_scenarios::record_matches_mode(&record, mode)
@@ -645,39 +683,13 @@ fn append_pkt_records<F>(
     };
     // `ScanMultiplayerMapFiles` 0x00699980: each entry through ReadString(0x40).
     for key in multimaps.keys() {
-        let Some(map_stem) = multimaps.read_name(key, 0x40) else {
+        let Some(entry) = PktMultiMapEntry::read(multimaps, pkt, key) else {
             continue;
         };
-        let file_name = format!("{map_stem}.MAP");
-        let Some(map_ini) = map_ini(&file_name) else {
+        let Some(map_ini) = map_ini(&entry.file_name) else {
             continue;
         };
-        let entry_section = pkt.section_or_empty(map_stem);
-        let (display_name, title_label) = pkt_display_name(pkt, map_stem, csf)
-            .unwrap_or_else(|| (display_name_from_basic_or_file(&map_ini, &file_name), None));
-        let fields = PktEntryFields {
-            display_name,
-            // The mode filter, like the title and the player bounds, is a
-            // property of the PKT entry; the map payload never carries it.
-            game_modes: read_game_modes(entry_section, PKT_GAME_MODE_CAPACITY),
-            min_players: pkt_player_count(
-                entry_section.read_int("MinPlayers", PKT_DEFAULT_MIN_PLAYERS.into()),
-            ),
-            max_players: pkt_player_count(
-                entry_section.read_int("MaxPlayers", PKT_DEFAULT_MAX_PLAYERS.into()),
-            ),
-        };
-        let mut record = SkirmishScenarioRecord::pkt_from_ini(
-            records.len(),
-            source.clone(),
-            &file_name,
-            &map_ini,
-            fields,
-        );
-        record.title_label = title_label;
-        let title = std::mem::take(&mut record.display_name);
-        finish_pkt_title(&mut record, title);
-        records.push(record);
+        records.push(entry.project(records.len(), source.clone(), &map_ini, csf));
     }
 }
 
@@ -690,17 +702,16 @@ fn pkt_player_count(value: i32) -> Option<u8> {
 /// bytes). Native branches on `DescriptionText` being present and fetches
 /// even an empty label, and caps the fetched text at 0x2B units; Rust falls
 /// through to the next source instead. A label's text comes with the label,
-/// which [`relabel_records`] reads again.
+/// which [`relabel_records`] reads again. `entry_section` is the PKT's
+/// already-resolved `[<MultiMaps entry>]` section.
 fn pkt_display_name(
-    pkt: &IniFile,
-    map_stem: &str,
+    entry_section: &IniSection,
     csf: Option<&CsfFile>,
 ) -> Option<(String, Option<String>)> {
-    let section = pkt.section(map_stem)?;
-    if let Some(value) = section.read_name("DescriptionText", 0x2C) {
+    if let Some(value) = entry_section.read_name("DescriptionText", 0x2C) {
         return Some((decode_widened_utf8(value).into_owned(), None));
     }
-    section.read_name("Description", 0x400).map(|label| {
+    entry_section.read_name("Description", 0x400).map(|label| {
         let text = csf.map_or_else(|| label.to_string(), |csf| csf.text(label).into_owned());
         (text, Some(label.to_string()))
     })
@@ -1020,6 +1031,113 @@ mod tests {
                 "MAX4BUT2WP.MAP"
             ]
         );
+    }
+
+    #[test]
+    fn pkt_multimaps_projection_matches_for_listing_and_duel_paths() {
+        let csf = crate::assets::csf_file::test_csf(&[("GUI:PKT_DUEL", "Localized Duel")]);
+        let pkt = IniFile::from_str(
+            "[MultiMaps]\n1=TITLE1\n2=LABEL1\n3=BASIC1\n4=TEAMONLY\n\
+             [TITLE1]\nDescriptionText=Direct Duel\nMinPlayers=2\nMaxPlayers=2\nGameMode=standard, meatgrind\n\
+             [LABEL1]\nDescription=GUI:PKT_DUEL\nMinPlayers=2\nMaxPlayers=3\nGameMode=standard\n\
+             [BASIC1]\nMinPlayers=1\nMaxPlayers=2\nGameMode=\n\
+             [TEAMONLY]\nDescriptionText=Team Only\nMinPlayers=2\nMaxPlayers=2\nGameMode=teamgame\n",
+        );
+        let payloads = |file: &str| match file {
+            "TITLE1.MAP" => Some(IniFile::from_str(
+                "[Basic]\nName=Ignored Title Basic\n[Waypoints]\n0=100\n1=200\n",
+            )),
+            "LABEL1.MAP" => Some(IniFile::from_str(
+                "[Basic]\nName=Ignored Label Basic\n[Waypoints]\n0=100\n1=200\n",
+            )),
+            "BASIC1.MAP" => Some(IniFile::from_str(
+                "[Basic]\nName=Basic Fallback\n[Waypoints]\n0=100\n1=200\n",
+            )),
+            "TEAMONLY.MAP" => Some(IniFile::from_str(
+                "[Basic]\nName=Ignored Team Basic\n[Waypoints]\n0=100\n1=200\n",
+            )),
+            _ => None,
+        };
+        let mut records = Vec::new();
+        append_pkt_records(
+            &mut records,
+            &pkt,
+            SkirmishScenarioSource::MissionsMdPkt,
+            Some(&csf),
+            payloads,
+        );
+        let expected: [(&str, &str, Option<&str>, &[&str], Option<u8>, Option<u8>); 4] = [
+            (
+                "TITLE1.MAP",
+                "Direct Duel",
+                None,
+                &["standard", "meatgrind"],
+                Some(2),
+                Some(2),
+            ),
+            (
+                "LABEL1.MAP",
+                "Localized Duel",
+                Some("GUI:PKT_DUEL"),
+                &["standard"],
+                Some(2),
+                Some(3),
+            ),
+            ("BASIC1.MAP", "Basic Fallback", None, &[], Some(1), Some(2)),
+            (
+                "TEAMONLY.MAP",
+                "Team Only",
+                None,
+                &["teamgame"],
+                Some(2),
+                Some(2),
+            ),
+        ];
+        assert_eq!(records.len(), expected.len());
+        for (record, (file, name, label, modes, min, max)) in records.iter().zip(expected) {
+            assert_eq!(record.file_name, file);
+            assert_eq!(record.display_name, name);
+            assert_eq!(record.title_label.as_deref(), label);
+            assert_eq!(
+                record
+                    .game_modes
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                modes
+            );
+            assert_eq!(record.min_players, min);
+            assert_eq!(record.max_players, max);
+            assert!(record.official);
+        }
+
+        let battle = crate::skirmish_modes::SkirmishGameMode {
+            id: 1,
+            class: crate::skirmish_modes::MpModeClass::Battle,
+            ui_name_key: "GUI:Battle".into(),
+            tooltip_key: "STT:ModeBattle".into(),
+            override_file: "MPBattleMD.ini".into(),
+            map_filter: "standard".into(),
+            random_maps_allowed: true,
+            allies_allowed: true,
+            must_ally: false,
+            wonline_tournament_allowed: true,
+            wonline_clan_tournament_allowed: true,
+        };
+        let mut parsed = Vec::new();
+        let duel = official_duel_pkt_maps_from_pkt(&pkt, &battle, Some(&csf), |file| {
+            parsed.push(file.to_string());
+            payloads(file)
+        });
+        assert_eq!(
+            duel,
+            vec![
+                ("TITLE1.MAP".to_string(), "Direct Duel".to_string()),
+                ("LABEL1.MAP".to_string(), "Localized Duel".to_string()),
+                ("BASIC1.MAP".to_string(), "Basic Fallback".to_string()),
+            ]
+        );
+        assert_eq!(parsed, vec!["TITLE1.MAP", "LABEL1.MAP", "BASIC1.MAP"]);
     }
 
     #[test]
