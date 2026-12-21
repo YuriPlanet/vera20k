@@ -74,8 +74,8 @@ pub mod campaign_carry_over; // the record 0x008A38E0 one campaign mission hands
 pub mod capture_manager;
 pub mod cheats;
 pub mod cloak_disguise;
-pub use vera20k_sim_world::sim::command;
-pub use vera20k_sim_world::sim::command_queue;
+pub use vera20k_sim_command::sim::command;
+pub use vera20k_sim_command::sim::command_queue;
 pub use vera20k_sim_world::sim::components;
 pub mod control_authority;
 pub(crate) mod conversion_health;

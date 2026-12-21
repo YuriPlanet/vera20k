@@ -48,8 +48,8 @@ use crate::sim::ext_modules::{
 const RATE_WINDOW: u32 = 15;
 /// House-wide orders per window.
 const HOUSE_ORDERS_PER_WINDOW: usize = 4;
-/// Message size (RFC 15.4).
-pub(crate) const MAX_MESSAGE_BYTES: usize = 96;
+/// Message size (RFC 15.4), shared with the Wasm ABI and command records.
+pub(crate) const MAX_MESSAGE_BYTES: usize = vera20k_wasm_ext::MAX_MESSAGE_BYTES;
 /// Messages per source per frame.
 const MESSAGES_PER_FRAME: usize = 2;
 /// Messages per source per window.

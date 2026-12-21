@@ -413,7 +413,8 @@ fn command_input_and_radar_do_not_read_raw_house_permissions() {
 }
 
 /// The engine's modules (vera20k-core and the crates split from it: util,
-/// assets, rules and map), whose results every peer and platform must share.
+/// values, assets, rules and map), whose results every peer and platform must
+/// share.
 const ENGINE: &[&str] = &[
     "assets/",
     "headless_scenario/",
@@ -423,6 +424,7 @@ const ENGINE: &[&str] = &[
     "sim/",
     "skirmish_launch/",
     "util/",
+    "values/",
     "core_lib.rs",
     "rng_continuation.rs",
     "skirmish_modes.rs",
@@ -3486,7 +3488,7 @@ fn cfg_test_items(code: &str) -> Vec<(usize, usize)> {
 /// `set_*` method; a single store under a rule's name is an operation.
 #[test]
 fn mutable_handouts_and_setters_are_owner_operations() {
-    const ENGINE: &[&str] = &["sim/", "map/", "net/", "rules/", "util/"];
+    const ENGINE: &[&str] = &["sim/", "map/", "net/", "rules/", "util/", "values/"];
     // (file, function, reason): mutable access to something other than an
     // owner struct.
     const RMG: &str =
