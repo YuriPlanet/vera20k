@@ -252,6 +252,38 @@ impl ObjectSubstrate {
             .expect("a spawn manager keeps its owner for the call")
     }
 
+    /// Free the pool slot of an aircraft that is leaving storage. The slot
+    /// keeps a healthy child through PointerExpired, because its docking Limbo
+    /// broadcasts too ([`pointer_expired_arms`]). A child deleted with Health
+    /// left would then leave a slot that names a missing object, grounds the
+    /// rest of the wing and makes the next save unloadable. A child forgets a
+    /// carrier that cloaks, but under Ares keeps its slot there, so one
+    /// without an owner is looked up in every pool.
+    pub(crate) fn release_spawned_child(&mut self, child: u64, frame: i32) {
+        let Some(entity) = self
+            .entities
+            .get(child)
+            .filter(|entity| entity.category() == EntityCategory::Aircraft)
+        else {
+            return;
+        };
+        let holds = |owner: &u64| {
+            self.spawn_managers.get(*owner).is_some_and(|manager| {
+                manager
+                    .slots()
+                    .iter()
+                    .any(|slot| slot.spawn() == Some(child))
+            })
+        };
+        let owner = match entity.seldom.spawn_owner_id.owner() {
+            Some(owner) => Some(owner).filter(holds),
+            None => self.spawn_managers.records().keys().copied().find(holds),
+        };
+        if let Some(owner) = owner {
+            self.update_spawn_manager(owner, |manager| manager.release_child(child, frame));
+        }
+    }
+
     pub(crate) fn remove_spawn_manager(&mut self, owner: u64) {
         self.spawn_managers.remove(owner);
     }
