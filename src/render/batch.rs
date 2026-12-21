@@ -1020,6 +1020,9 @@ impl SpritePassState {
 /// - `overlay_pipeline` (UI/debug): depth write ON, LessEqual — for passes that
 ///   intentionally update the shared depth buffer.
 pub struct BatchRenderer {
+    /// World atlases normally support every zoom level. A still picture
+    /// stays at native scale and downsamples the completed frame instead.
+    static_preview_atlases: bool,
     /// Render pipeline with depth write ON, LessEqual compare.
     /// Used for UI/debug passes that intentionally write depth.
     overlay_pipeline: wgpu::RenderPipeline,
@@ -1159,6 +1162,25 @@ pub struct BatchRenderer {
 }
 
 impl BatchRenderer {
+    /// Select native-size-only textures before building the first world.
+    /// Only for a renderer dedicated to pictures at fixed 1:1 zoom.
+    pub fn use_static_preview_atlases(&mut self) {
+        self.static_preview_atlases = true;
+    }
+
+    /// The world is fixed for this renderer's entire lifetime.
+    pub fn static_preview_atlases(&self) -> bool {
+        self.static_preview_atlases
+    }
+
+    pub(crate) fn world_mip_levels(&self) -> u32 {
+        if self.static_preview_atlases {
+            1
+        } else {
+            crate::render::atlas_mips::MAX_MIP_LEVELS
+        }
+    }
+
     /// Create a new BatchRenderer. Compiles shader, creates pipeline and camera uniform.
     pub fn new(gpu: &GpuContext) -> Self {
         Self::new_with_device(gpu.device(), gpu.queue(), gpu.surface_format())
@@ -2145,6 +2167,7 @@ impl BatchRenderer {
         );
 
         Self {
+            static_preview_atlases: false,
             overlay_pipeline,
             zsprite_read_pipeline,
             zsprite_write_pipeline,

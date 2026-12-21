@@ -48,18 +48,17 @@ impl RadarShroudLattice {
         use crate::map::cell_index::NativeCellIdentity;
         let pack = |cell| match cell {
             NativeCellIdentity::Dummy => DUMMY_CELL,
-            NativeCellIdentity::Real(index) => {
-                let cell = &terrain.cells()[index];
-                u32::from(cell.rx) | u32::from(cell.ry) << 16
+            NativeCellIdentity::Real(_) => {
+                let (x, y) = terrain.native_cell_coord(cell);
+                u32::from(x as u16) | u32::from(y as u16) << 16
             }
         };
         let raised = terrain
-            .iter()
-            .map(|cell| {
-                let (first, next) =
-                    crate::sim::vision::cell_shroud_lattice(terrain, (cell.rx, cell.ry));
+            .heights()
+            .map(|((x, y), _)| {
+                let (first, next) = crate::sim::vision::cell_shroud_lattice(terrain, (x, y));
                 (
-                    u32::from(cell.rx) | u32::from(cell.ry) << 16,
+                    u32::from(x) | u32::from(y) << 16,
                     [pack(first), next.map_or(NO_CELL, pack)],
                 )
             })

@@ -195,7 +195,7 @@ impl Simulation {
         let chance = rules.general.ore_twinkle_chance;
         let type_id = self.interner.intern(anim_name);
         let shape = NativeOverlayMapShape::new(i32::from(map_width), i32::from(map_height));
-        for (x, y) in shape.recalc_cells() {
+        for (x, y) in shape.recalc_walk() {
             let (Ok(rx), Ok(ry)) = (u16::try_from(x), u16::try_from(y)) else {
                 continue;
             };
@@ -203,8 +203,7 @@ impl Simulation {
                 .map
                 .resolved_terrain
                 .as_ref()
-                .and_then(|terrain| terrain.cell(rx, ry))
-                .map(|cell| (cell.level, cell.slope_type))
+                .and_then(|terrain| terrain.ground_fields_at(rx, ry))
             else {
                 continue;
             };
