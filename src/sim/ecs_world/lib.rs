@@ -4,10 +4,14 @@
 
 //! Lean ECS world and component data substrate (`vera20k-sim-world`).
 //!
-//! Sits cleanly above Layer 0 (`vera20k-sim-base`, `vera20k-sim-pathfinding`,
-//! `vera20k-sim-bridge`) and below sibling phase/subsystem crates and the
-//! `vera20k-sim` tick orchestrator. Preserves exact `src/sim/...` file paths
-//! and `sim::...` module paths.
+//! Sits cleanly above Layer 0 (`vera20k-sim-base`, `vera20k-sim-command`,
+//! `vera20k-sim-pathfinding`, `vera20k-sim-bridge`) and below sibling
+//! phase/subsystem crates and the `vera20k-sim` tick orchestrator. The command
+//! vocabulary, command queues, retail checksum fold and network queue contract
+//! live in `vera20k-sim-command` and are re-exported here at their original
+//! `sim::...` paths; shared value types (`TargetKind`, `NavTargetRef`,
+//! `PaidSuperWeaponSelection`) live in `vera20k-sim-base`. Preserves exact
+//! `src/sim/...` file paths and `sim::...` module paths.
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -41,6 +45,7 @@ use vera20k_rules::test_fixture;
 pub mod sim {
     pub use vera20k_sim_base::sim::*;
     pub use vera20k_sim_bridge::sim::{bridge_specs, bridge_state, overlay_grid};
+    pub use vera20k_sim_command::sim::{command, command_queue, multiplayer_checksum};
     pub use vera20k_sim_pathfinding::sim::pathfinding;
     pub use vera20k_sim_storage::sim::{paged_index, touch_log};
 
@@ -74,8 +79,6 @@ pub mod sim {
     pub mod cell_rect;
     pub mod cell_rect_state;
     pub mod cloak_disguise_state;
-    pub mod command;
-    pub mod command_queue;
     pub mod components;
     pub mod credit_income_state;
     pub mod crew_survival_state;
@@ -149,7 +152,6 @@ pub mod sim {
         pub mod rof;
         pub mod state;
         pub mod tar_com;
-        pub mod target_kind;
         pub mod threat_mask;
         pub mod veterancy_state;
         pub mod world_fire_state;
@@ -170,7 +172,7 @@ pub mod sim {
             WeaponSlot,
         };
         pub use tar_com::TarCom;
-        pub use target_kind::TargetKind;
+        pub use vera20k_sim_base::sim::combat::{TargetKind, target_kind};
         pub use veterancy_state::{
             LEVEL_ELITE, LEVEL_ROOKIE, LEVEL_UNSAMPLED, LEVEL_VETERAN, Promotion, RANK_ELITE_U16,
             RANK_ROOKIE_U16, RANK_VETERAN_U16, Veterancy, VeterancyRank,
@@ -271,14 +273,6 @@ pub mod sim {
         pub use track_state::{TrackFamily, TrackInvocation, TrackProgress, invocation_budget};
     }
 
-    pub mod multiplayer_checksum {
-        pub mod retail;
-
-        pub use retail::{
-            ChecksumObject, RTTI_ANIM, RetailChecksumAccumulator, SYNC_EXEMPT_ANIM_ID,
-        };
-    }
-
     pub mod production {
         pub use vera20k_sim_base::sim::production_types;
         pub mod state;
@@ -304,9 +298,8 @@ pub mod sim {
         pub mod invulnerability_state;
         pub mod state;
 
-        pub use state::{
-            ChronoScreenCommand, ChronoScreenState, DropPodFlight, PaidSuperWeaponSelection,
-        };
+        pub use state::{ChronoScreenCommand, ChronoScreenState, DropPodFlight};
+        pub use vera20k_sim_base::sim::paid_super_weapon_selection::PaidSuperWeaponSelection;
     }
 
     pub mod teams {
@@ -378,7 +371,6 @@ pub mod sim {
         pub mod lifecycle_state;
         pub mod move_sound_state;
         pub mod mover_facts_state;
-        pub mod network_queue;
         pub mod passive_scan_state;
         #[cfg(feature = "unit-ai-split")]
         pub mod per_cell_profile;
@@ -393,10 +385,11 @@ pub mod sim {
         pub mod world_spawn_state;
         pub mod world_state;
 
-        pub use network_queue::{
+        pub use sound_target::TriggerSoundTarget;
+        pub use vera20k_sim_command::sim::world::network_queue;
+        pub use vera20k_sim_command::sim::world::{
             NetworkInterruption, NetworkQueueContext, NetworkQueueError, NetworkQueuePass,
             NetworkQueues,
         };
-        pub use sound_target::TriggerSoundTarget;
     }
 }

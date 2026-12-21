@@ -1973,3 +1973,122 @@ fn shell_capture_manifest_excludes_core_and_tactical_capture() {
         &["vera20k-core", "vera20k-app-tactical-capture"],
     );
 }
+
+/// Production dependencies declared by a manifest: `[dependencies]`,
+/// `[dependencies.<name>]` and `[target.<cfg>.dependencies]`, never dev or
+/// build dependencies.
+fn manifest_production_deps(manifest_rel: &str) -> Vec<String> {
+    let manifest_path = super::src_root().join(manifest_rel);
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    let mut deps = Vec::new();
+    let mut in_production = false;
+    for raw in manifest.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let section = line[1..line.len() - 1].trim();
+            let parts: Vec<&str> = section.split('.').map(str::trim).collect();
+            let dev_or_build = parts
+                .iter()
+                .any(|part| matches!(*part, "dev-dependencies" | "build-dependencies"));
+            in_production = !dev_or_build && parts.iter().any(|part| *part == "dependencies");
+            if in_production
+                && let Some(pos) = parts.iter().position(|part| *part == "dependencies")
+                && let Some(subkey) = parts.get(pos + 1)
+            {
+                deps.push(subkey.trim_matches('"').trim_matches('\'').to_string());
+            }
+            continue;
+        }
+        if !in_production {
+            continue;
+        }
+        if let Some((lhs, rhs)) = line.split_once('=') {
+            let key = lhs.trim().trim_matches('"').trim_matches('\'');
+            if key == "package" {
+                deps.push(rhs.trim().trim_matches('"').trim_matches('\'').to_string());
+            } else {
+                deps.push(key.to_string());
+                if let Some(rest) = rhs.split("package").nth(1)
+                    && let Some((_, val)) = rest.split_once('=')
+                {
+                    deps.push(
+                        val.split([',', '}'])
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches('"')
+                            .trim_matches('\'')
+                            .to_string(),
+                    );
+                }
+            }
+        }
+    }
+    deps
+}
+
+fn assert_manifest_production_excludes_deps(manifest_rel: &str, forbidden: &[&str]) {
+    let deps = manifest_production_deps(manifest_rel);
+    for dep in &deps {
+        assert!(
+            !forbidden.contains(&dep.as_str()),
+            "{manifest_rel}: production dependencies include forbidden `{dep}` ({deps:?})",
+        );
+    }
+}
+
+/// The transport's production build stays on the narrow command contract.
+/// `vera20k-sim-world` carries the ECS world and pulls in assets, rules, map,
+/// pathfinding, bridges, tracks and the simulation runtime's prerequisites;
+/// only `vera20k-net`'s dev-dependencies may drive a whole simulation.
+#[test]
+fn net_manifest_production_uses_only_sim_command() {
+    assert_manifest_production_excludes_deps(
+        "net/Cargo.toml",
+        &[
+            "vera20k-sim-world",
+            "vera20k-sim-runtime",
+            "vera20k-sim-snapshot",
+            "vera20k-sim",
+            "vera20k-sim-pathfinding",
+            "vera20k-sim-bridge",
+            "vera20k-sim-tracks",
+            "vera20k-assets",
+            "vera20k-headless",
+            "vera20k-headless-scenario",
+        ],
+    );
+    let deps = manifest_production_deps("net/Cargo.toml");
+    assert!(
+        deps.iter().any(|dep| dep == "vera20k-sim-command"),
+        "net/Cargo.toml production dependencies must include `vera20k-sim-command`: {deps:?}",
+    );
+}
+
+/// The renderer's production build reads shared simulation state from
+/// `vera20k-sim-world`, not through the snapshot/runtime facade that carries
+/// save migration, replay and the headless loader. `vera20k-sim` and
+/// `vera20k-headless` remain legal as dev-dependencies for render tests.
+#[test]
+fn render_manifest_production_excludes_simulation_facades() {
+    assert_manifest_production_excludes_deps(
+        "render/Cargo.toml",
+        &[
+            "vera20k-sim",
+            "vera20k-sim-snapshot",
+            "vera20k-sim-runtime",
+            "vera20k-headless",
+            "vera20k-headless-scenario",
+        ],
+    );
+    let production = manifest_production_deps("render/Cargo.toml");
+    assert!(
+        production.iter().any(|dep| dep == "vera20k-sim-world"),
+        "render/Cargo.toml production dependencies should use the shared \
+         `vera20k-sim-world` state crate: {production:?}",
+    );
+}

@@ -272,7 +272,7 @@ pub fn unpack(batch: &CommandRecord) -> Option<impl Iterator<Item = CommandRecor
     }))
 }
 
-#[cfg(all(test, tests_sim_world))]
+#[cfg(all(test, tests_sim_command))]
 #[test]
 fn colossal_formation_validates_each_destination_before_expansion() {
     let orders = [999, 1000, 1001].map(|x| {
