@@ -253,14 +253,14 @@ impl NativeCellQuery<'_> {
 
 pub(super) const AUTO_TUBE_DIRECTIONS: [u8; 4] = [2, 4, 6, 0];
 
-pub(super) fn build_auto_low_bridge_tubes(
-    cells: &mut [ResolvedTerrainCell],
+pub(super) fn build_auto_low_bridge_tubes<'a>(
+    cells: impl IntoIterator<Item = &'a mut ResolvedTerrainCell>,
     width: u16,
     height: u16,
     theater_data: Option<&TheaterData>,
     tubes: &mut Vec<TubeFact>,
 ) {
-    for cell in cells.iter_mut() {
+    for cell in cells {
         if cell.land_type != LandType::Tunnel.as_index() || cell.tube_index.is_some() {
             continue;
         }

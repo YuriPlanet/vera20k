@@ -21,6 +21,8 @@ mod wol;
 pub(crate) use wol::{WOL_CHECKPOINTS, WolTarget};
 mod opening;
 pub(super) use opening::OpeningTarget;
+#[cfg(test)]
+pub(super) use opening::group_orders_receipt;
 
 /// Native control corpus read from this checkout's `tools/` at capture time.
 /// Diagnostics run from a development checkout, so the release binary does
@@ -3219,6 +3221,80 @@ fn initial_save_receipt(
     }))
 }
 
+pub(super) fn campaign_house_roster_receipt(
+    sim: &crate::sim::world::Simulation,
+) -> Result<Vec<Value>> {
+    sim.houses()
+        .order()
+        .iter()
+        .map(|id| {
+            let house = sim
+                .houses()
+                .get(id)
+                .context("registered House missing from live roster")?;
+            let native_id = house
+                .native_unique_id()
+                .context("registered House has no native identity")?;
+            let team_timer = house.team_creation().timer();
+            let attack_timer = house.native_attack_timer().map(|(timer, value)| {
+                json!({
+                    "start_frame": timer.start_frame(),
+                    "duration": timer.duration(),
+                    "value": value
+                })
+            });
+            Ok(json!({
+                "name": sim.house_display_name(*id),
+                "native_unique_id": native_id,
+                "house_type": sim.interner().resolve(house.house_type_id()),
+                "country": house.country().map(|country| sim.interner().resolve(country)),
+                "side_index": house.side_index(),
+                "is_human": house.is_human(),
+                "player_control": house.player_control(),
+                "difficulty": house.difficulty() as i32,
+                "credits": house.economy().credits(),
+                "scenario_credits": house.economy().scenario_credits(),
+                "tech_level": house.tech_level(),
+                "authored_iq": house.authored_iq(),
+                "current_iq": house.current_iq(),
+                "authored_edge": house.authored_edge(),
+                "scenario_team_ratios": house.scenario_team_ratios(),
+                "scalar_difficulty_bits": house
+                    .scalar_difficulty_biases()
+                    .map(|value| format!("{:016x}", value.bits())),
+                "attack_timer": attack_timer,
+                "team_creation": {
+                    "ratio": house.team_creation().ratio(),
+                    "start_frame": team_timer.start_frame(),
+                    "duration": team_timer.duration()
+                },
+            }))
+        })
+        .collect()
+}
+
+pub(super) fn campaign_fog_snapshots_receipt(
+    sim: &crate::sim::world::Simulation,
+) -> Vec<Value> {
+    sim.fog()
+        .fogged_objects()
+        .values()
+        .filter_map(|record| {
+            let drawing = record.drawing.as_ref()?;
+            Some(json!({
+                "id": record.id,
+                "viewer": sim.house_display_name(record.viewer),
+                "source": record.source_entity_id,
+                "owner": sim.house_display_name(drawing.owner),
+                "location": drawing.location,
+                "records": drawing.records.iter().map(|row| {
+                    json!({"type": sim.interner().resolve(row.type_ref), "frame": row.frame})
+                }).collect::<Vec<_>>(),
+            }))
+        })
+        .collect()
+}
+
 fn installed_campaign_runtime_receipt(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -3254,26 +3330,7 @@ fn installed_campaign_runtime_receipt(
     let current_native_id = current_house
         .native_unique_id()
         .context("current House has no native identity")?;
-    let roster = sim.houses().order().iter().map(|id| {
-        let house = sim.houses().get(id).context("registered House missing from live roster")?;
-        let native_id = house.native_unique_id().context("registered House has no native identity")?;
-        let team_timer = house.team_creation().timer();
-        let attack_timer = house.native_attack_timer().map(|(timer, value)| json!({
-            "start_frame": timer.start_frame(), "duration": timer.duration(), "value": value}));
-        Ok(json!({"name": sim.interner().resolve(*id), "native_unique_id": native_id,
-            "house_type": sim.interner().resolve(house.house_type_id()),
-            "country": house.country().map(|country| sim.interner().resolve(country)),
-            "side_index": house.side_index(), "is_human": house.is_human(),
-            "player_control": house.player_control(), "difficulty": house.difficulty() as i32,
-            "credits": house.economy().credits(), "scenario_credits": house.economy().scenario_credits(),
-            "tech_level": house.tech_level(), "authored_iq": house.authored_iq(), "current_iq": house.current_iq(),
-            "authored_edge": house.authored_edge(), "scenario_team_ratios": house.scenario_team_ratios(),
-            "scalar_difficulty_bits": house.scalar_difficulty_biases().map(|value| format!("{:016x}", value.bits())),
-            "attack_timer": attack_timer,
-            "team_creation": {"ratio": house.team_creation().ratio(),
-                "start_frame": team_timer.start_frame(), "duration": team_timer.duration()},
-        }))
-    }).collect::<Result<Vec<_>>>()?;
+    let roster = campaign_house_roster_receipt(sim)?;
     let flags = sim.retained_campaign_special_flags();
     let rng = sim.rng_state();
     let rng_receipt = |stream: &crate::sim::rng::SimRngLogicalState| {
@@ -3306,7 +3363,7 @@ fn installed_campaign_runtime_receipt(
         "destinations": {"next": match_state.map_meta.basic().next_scenario,
             "alternate": match_state.map_meta.basic().alt_next_scenario},
         "campaign_difficulty_rows": {"player": player_difficulty as i32, "computer": computer_difficulty as i32},
-        "current_house": {"name": sim.interner().resolve(current), "native_unique_id": current_native_id},
+        "current_house": {"name": sim.house_display_name(current), "native_unique_id": current_native_id},
         "fog": {"enabled": sim.session().game_options().fog_of_war,
             "shroud_growth": {"enabled": rules.general.shroud_grow,
                 "interval": rules.general.shroud_growth_interval_frames(),
@@ -3314,14 +3371,7 @@ fn installed_campaign_runtime_receipt(
                 "duration": sim.session().shroud_growth_timer().duration()},
             "regrow_timer": {"start": sim.session().fog_regrow_timer().start_frame(),
                 "duration": sim.session().fog_regrow_timer().duration()},
-            "snapshots": sim.fog().fogged_objects().values().filter_map(|record| {
-                let drawing = record.drawing.as_ref()?;
-                Some(json!({"id": record.id, "viewer": sim.interner().resolve(record.viewer),
-                    "source": record.source_entity_id, "owner": sim.interner().resolve(drawing.owner),
-                    "location": drawing.location, "records": drawing.records.iter().map(|row| {
-                        json!({"type": sim.interner().resolve(row.type_ref), "frame": row.frame})
-                    }).collect::<Vec<_>>()}))
-            }).collect::<Vec<_>>()},
+            "snapshots": campaign_fog_snapshots_receipt(sim)},
         "flags": {"inert": flags.inert, "tiberium_grows": flags.tiberium_grows,
             "tiberium_spreads": flags.tiberium_spreads, "destroyable_bridges": flags.destroyable_bridges,
             "free_radar": sim.session().free_radar(), "ignore_global_ai_triggers": sim.session().ignore_global_ai_triggers()},

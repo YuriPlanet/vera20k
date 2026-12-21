@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use smol_str::StrExt;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::app::presentation::world::PresentationMatch;
@@ -730,7 +731,9 @@ pub(crate) fn build_display_effect_instances_with_smooth(
             } else {
                 crate::render::sprite_atlas::ShpPaletteContext::GlobalAnim
             },
-            type_id: type_name.into(),
+            // The interner preserves the first spelling it saw. ART and
+            // the atlas identify the same effect regardless of that spelling.
+            type_id: type_name.to_ascii_uppercase_smolstr(),
             facing: 0,
             frame,
             house_color: if cell_drawer {

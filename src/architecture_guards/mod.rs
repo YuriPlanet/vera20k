@@ -413,7 +413,8 @@ fn command_input_and_radar_do_not_read_raw_house_permissions() {
 }
 
 /// The engine's modules (vera20k-core and the crates split from it: util,
-/// assets, rules and map), whose results every peer and platform must share.
+/// values, assets, rules and map), whose results every peer and platform must
+/// share.
 const ENGINE: &[&str] = &[
     "assets/",
     "headless_scenario/",
@@ -423,6 +424,7 @@ const ENGINE: &[&str] = &[
     "sim/",
     "skirmish_launch/",
     "util/",
+    "values/",
     "core_lib.rs",
     "rng_continuation.rs",
     "skirmish_modes.rs",
@@ -542,6 +544,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "net/web_socket.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
+                // Only the local launcher's reconnect offer uses this file's
+                // heartbeat and expiry. Neither enters simulation or checksums.
+                "util/match_rejoin.rs",
                 // The browser file system's modification times.
                 "util/file_system.rs",
                 // A mod append checks directory modification times to detect
@@ -663,6 +668,9 @@ fn engine_per_client_reads_have_pinned_callers() {
             "current_house",
             &[
                 ("sim/anim_class/spawn.rs", 1),
+                // Campaign clock and Engineer cursor only. Network games
+                // always read the requested house's own last sight sample.
+                ("sim/bomb.rs", 1),
                 ("sim/campaign_carry_over.rs", 2),
                 ("sim/cheats.rs", 1),
                 ("sim/cloak_disguise.rs", 2),
@@ -1795,9 +1803,9 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed reduces this count.
 /// Review growth separately from the per-function ownership checks.
-const KNOT_COUNT: usize = 442;
+const KNOT_COUNT: usize = 455;
 /// Reference count for the less frequent operations in COLD_WORLD_ORCHESTRATORS.
-const COLD_KNOT_COUNT: usize = 131;
+const COLD_KNOT_COUNT: usize = 132;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -3483,7 +3491,7 @@ fn cfg_test_items(code: &str) -> Vec<(usize, usize)> {
 /// `set_*` method; a single store under a rule's name is an operation.
 #[test]
 fn mutable_handouts_and_setters_are_owner_operations() {
-    const ENGINE: &[&str] = &["sim/", "map/", "net/", "rules/", "util/"];
+    const ENGINE: &[&str] = &["sim/", "map/", "net/", "rules/", "util/", "values/"];
     // (file, function, reason): mutable access to something other than an
     // owner struct.
     const RMG: &str =
@@ -3662,6 +3670,16 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "values_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
+        (
+            "sim/side_records.rs",
+            "get_mut",
+            "generic sorted per-object container; every `SideRecords` is a private field of its owning store (`MinerStore`, `SpawnManagerStore`, `SlaveManagerStore`)",
+        ),
+        (
+            "sim/side_records.rs",
+            "values_mut",
+            "generic sorted per-object container; every `SideRecords` is a private field of its owning store (`MinerStore`, `SpawnManagerStore`, `SlaveManagerStore`)",
+        ),
         ("util/sparse.rs", "deref_mut", SPARSE),
         ("util/sparse.rs", "stored_mut", SPARSE),
         (
@@ -3723,12 +3741,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "set_building_production_queue",
             "VERA's own switch with no native member: the Options page's Building Production \
              Queue box, which the app passes in for the rules the next scenario reads",
-        ),
-        (
-            "rules/personal_rules.rs",
-            "set_original_ai",
-            "VERA's own switch with no native member: the Options page's Original AI box, which \
-             the app passes in for the rules the next offline scenario reads",
         ),
         (
             "rules/personal_rules.rs",

@@ -8,6 +8,136 @@ use super::*;
 use crate::app::types::CursorId;
 use crate::sim::world::Simulation;
 
+#[test]
+fn an_armed_aircraft_can_force_fire_through_the_visible_cell_under_a_deep_target() {
+    use crate::sim::vision_fixtures::FogStateFixtures;
+    let Some((retail, registry)) = retail() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = arena(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let jet = sim
+        .spawn_object("ORCA", "Americans", 15, 16, 0, rules)
+        .unwrap();
+    let transport = sim
+        .spawn_object("CARGOPLANE", "Americans", 15, 17, 0, rules)
+        .unwrap();
+    let enemy = sim
+        .spawn_object("HTNK", "Russians", 17, 16, 0, rules)
+        .unwrap();
+    sim.entity_mut_for_test(enemy)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(-20));
+    let target = TargetKind::Entity(enemy);
+    let action =
+        |sim: &Simulation, id, ctrl| attack_action(sim, rules, id, &target, ctrl, Some(&registry));
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
+    assert_ne!(action(&sim, jet, true), AttackAction::Attack);
+    sim.fog_mut_for_test().reveal_all_for_owner(owner);
+    assert_ne!(action(&sim, transport, true), AttackAction::Attack);
+    assert_eq!(action(&sim, jet, false), AttackAction::Move);
+    assert_eq!(action(&sim, jet, true), AttackAction::Attack);
+    let order = attack_branch_orders(
+        &sim,
+        rules,
+        &[jet],
+        target,
+        true,
+        OrderMode::Move,
+        &registry,
+    );
+    assert_eq!(
+        order.commands,
+        [Command::Attack {
+            attacker_id: jet,
+            target_id: enemy
+        }]
+    );
+}
+
+#[test]
+fn a_tank_cannot_force_fire_on_a_deep_target_but_can_fire_at_its_cell() {
+    use crate::app::types::HoverTargetKind;
+    let Some((retail, registry)) = retail() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = arena(rules);
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 15, 16, 0, rules)
+        .unwrap();
+    let enemy = sim
+        .spawn_object("HTNK", "Russians", 17, 16, 0, rules)
+        .unwrap();
+    crate::sim::arena_fixture::discover(&mut sim, enemy);
+    for (height, cursor) in [
+        (-19, CursorId::Attack),
+        (-20, CursorId::NoMove),
+        (-21, CursorId::NoMove),
+    ] {
+        sim.entity_mut_for_test(enemy)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(height));
+        let prior = sim.state_hash();
+        for modifier in [OrderModifier::Normal, OrderModifier::ForceFire] {
+            assert_eq!(
+                hover_cursor(
+                    &sim,
+                    rules,
+                    &registry,
+                    tank,
+                    enemy,
+                    HoverTargetKind::EnemyUnit,
+                    modifier
+                ),
+                Some(cursor)
+            );
+        }
+        let forced = attack_branch_orders(
+            &sim,
+            rules,
+            &[tank],
+            TargetKind::Entity(enemy),
+            true,
+            OrderMode::Move,
+            &registry,
+        );
+        assert!(forced.consumed);
+        if height == -19 {
+            assert_eq!(
+                forced.commands,
+                [Command::Attack {
+                    attacker_id: tank,
+                    target_id: enemy
+                }]
+            );
+        } else {
+            assert!(matches!(forced.commands.as_slice(), [Command::Move { .. }]));
+        }
+        let ground = attack_branch_orders(
+            &sim,
+            rules,
+            &[tank],
+            TargetKind::Cell(17, 16),
+            true,
+            OrderMode::Move,
+            &registry,
+        );
+        assert_eq!(
+            ground.commands,
+            [Command::ForceAttackCell {
+                attacker_id: tank,
+                target_rx: 17,
+                target_ry: 16
+            }]
+        );
+        assert_eq!(sim.state_hash(), prior);
+    }
+}
+
 /// Infantry51F190 reaches Foot4D769F's IsActive gate only for the final
 /// object Attack. Cell Attack4D80B1 does not repeat that gate.
 #[test]

@@ -24,7 +24,7 @@ Im aktuellen `main` befindet sich der zugehörige Code an zwei Stellen: Phobos `
 
 ### 1.2 Platzierung der Crate-Ebene
 
-Die Modulplatzierung folgt [architecture_guards.rs](../../src/architecture_guards/mod.rs) (`rules/` darf nicht von `sim/` oder `map/` abhängen; `map/` darf nicht von `sim/`, `render/` oder `app/` abhängen; `sim/` darf nicht von `render/`, `ui/`, `audio/` oder `net/` abhängen):
+Die Modulplatzierung folgt [architecture_guards.rs](../../src/architecture_guards/mod.rs) (`rules/` und `map/` dürfen das neutrale Layer-0-Vokabular `vera20k-values` nutzen, aber nicht von `sim/` abhängen; `rules/` darf nicht von `map/` abhängen; `map/` darf nicht von `render/` oder `app/` abhängen; `sim/` darf nicht von `render/`, `ui/`, `audio/` oder `net/` abhängen):
 
 | Crate-Schicht | Modulpfad | Verantwortung |
 |---|---|---|

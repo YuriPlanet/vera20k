@@ -1665,7 +1665,7 @@ impl LiveLanCapture {
                 })?;
                 self.actor_last_seen = Some(json!({"native_frame":committed,
                     "type":simulation.interner().resolve(entity.type_ref()),
-                    "owner":simulation.interner().resolve(entity.owner()),
+                    "owner":simulation.house_display_name(entity.owner()),
                     "health":hot.health().current(),"alive":hot.health().is_alive(),
                     "position":entity.position,"mission":hot.mission().current().raw(),
                     "destination":entity.navigation.nav_com()}));
@@ -2142,7 +2142,7 @@ impl LiveLanCapture {
             "actions":self.actions,"actor_last_seen":self.actor_last_seen,"observed_movement":self.observed_movement,"stopped_position":self.stop_observation.position(),"stop_settled_at_frame":self.stop_observation.settled.as_ref().map(|(frame,_)|frame),"route":self.route,
             "final_native_frame":sim.session().binary_frame(),"checksum_failure":format!("{:?}",sim.pending_network_failure()),
             "sent_commands":live.map(|live| live.sent_commands()),"peers":live.map(|live| live.peers().iter().map(|peer| json!({"house":peer.house_id(),"frame":peer.frame(),"advertised_commands":peer.advertised_commands(),"received_commands":peer.received_commands()})).collect::<Vec<_>>()),
-            "mobile_objects":sim.entities().iter_with_core().filter(|&(_, entity, _)| matches!(entity.category(), crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).map(|(id, entity, core)| json!({"id":id,"owner":sim.interner().resolve(entity.owner()),"position":entity.position,"alive":core.is_alive()})).collect::<Vec<_>>() });
+            "mobile_objects":sim.entities().iter_with_core().filter(|&(_, entity, _)| matches!(entity.category(), crate::map::entities::EntityCategory::Infantry | crate::map::entities::EntityCategory::Unit)).map(|(id, entity, core)| json!({"id":id,"owner":sim.house_display_name(entity.owner()),"position":entity.position,"alive":core.is_alive()})).collect::<Vec<_>>() });
         receipt["latency"] = json!(self.latency.as_ref().map(latency::LatencyCapture::receipt));
         receipt["setup_catalog"] = json!(self.setup_catalog);
         if self.shared_campaign() {

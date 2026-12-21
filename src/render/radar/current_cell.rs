@@ -81,7 +81,7 @@ impl<'a> CurrentRadarCellAuthority<'a> {
     ) -> Option<([u8; 3], OverlayClassification)> {
         let resolved_cell = self
             .resolved_terrain
-            .and_then(|terrain| terrain.cell(rx, ry));
+            .and_then(|terrain| terrain.draw_attributes(rx, ry));
         let terrain_object_present =
             resolved_cell.is_some_and(|cell| cell.terrain_object_occupation.is_some());
         let terrain_object_color = resolved_cell

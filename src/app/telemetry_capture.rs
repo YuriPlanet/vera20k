@@ -72,6 +72,12 @@ pub(crate) fn synchronize_observer(
     }
 }
 
+fn session_local_owner(sim: &Simulation) -> Option<String> {
+    sim.session()
+        .current_house()
+        .map(|owner| bounded_text(sim.house_display_name(owner), TELEMETRY_MAX_NAME_BYTES))
+}
+
 fn bounded_text(value: &str, maximum: usize) -> String {
     let mut end = value.len().min(maximum);
     while !value.is_char_boundary(end) {
@@ -151,9 +157,7 @@ pub fn capture_snapshot(
         game_speed: crate::sim::game_options::clamp_game_speed(
             sim.session().game_options().game_speed,
         ),
-        local_owner: match_state
-            .local_player_owner()
-            .map(|owner| bounded_text(owner, TELEMETRY_MAX_NAME_BYTES)),
+        local_owner: session_local_owner(sim),
         local_outcome: sim
             .session()
             .current_house()
@@ -398,7 +402,11 @@ pub fn publish_if_due(
         diag,
         match_state,
         screen,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     ) else {
         return;
     };
@@ -552,7 +560,7 @@ fn capture_debug(
             ),
             category: category_label(entity.category()).to_string(),
             owner: bounded_text(
-                sim.interner().resolve(entity.owner()),
+                sim.house_display_name(entity.owner()),
                 TELEMETRY_MAX_NAME_BYTES,
             ),
             hp: core.health().current(),
@@ -588,7 +596,7 @@ fn capture_debug(
                     ex,
                     ey,
                     bounded_text(
-                        sim.interner().resolve(entity.owner()),
+                        sim.house_display_name(entity.owner()),
                         TELEMETRY_MAX_NAME_BYTES
                     )
                 ));
@@ -606,7 +614,8 @@ fn capture_debug(
         active_speed_type: active_speed_type.name().to_string(),
         vxl_sprites: match_state
             .match_presentation
-            .atlases().unit_atlas()
+            .atlases()
+            .unit_atlas()
             .map(|atlas| u32::try_from(atlas.sprite_count()).unwrap_or(u32::MAX)),
         entities_at_cursor,
         footprint,
@@ -669,6 +678,25 @@ mod tests {
         let at = (9 * 16 + 8) * 2;
         assert_eq!(&captured.levels[at..at + 2], "00");
         assert_eq!(&captured.deck_rises[at..at + 2], "08");
+    }
+
+    #[test]
+    fn duplicate_session_house_is_named_by_its_stored_scenario_name() {
+        use crate::sim::house_state::HouseState;
+
+        let mut sim = Simulation::with_seed(37);
+        let first = sim.intern("GDI");
+        let duplicate = sim.intern("\0HOUSE:1:GDI");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(first, 0, None, true, 1000, 10));
+        let mut second = HouseState::new(duplicate, 0, None, false, 1000, 10);
+        second.initialize_scenario_name("GDI");
+        sim.houses_mut_for_test().register(second);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(duplicate));
+
+        assert_eq!(sim.interner().resolve(duplicate), "\0HOUSE:1:GDI");
+        assert_eq!(session_local_owner(&sim).as_deref(), Some("GDI"));
     }
 
     #[test]

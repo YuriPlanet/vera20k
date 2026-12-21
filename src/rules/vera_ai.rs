@@ -72,6 +72,12 @@ pub struct BrainTuning {
     pub rally_distance: i32,
     /// How close to the gathering point a unit counts as gathered.
     pub rally_radius: i32,
+    /// The army waits for its next attack at the edge of its base, towards
+    /// the way the enemy comes in: a few cells past its front building, at
+    /// most a few past `BaseRadius=` and a third of the way to the enemy,
+    /// not out past its base. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub home_rally: bool,
     /// How far from its own buildings an enemy counts as inside its base.
     pub base_radius: i32,
     /// An attack sets out once the army outweighs what defends the target,
@@ -146,6 +152,11 @@ pub struct BrainTuning {
     /// Its infantry garrisons a building it fires on that it may occupy, as
     /// the original AI's does; else it stays with its army.
     pub garrison: bool,
+    /// The house's own sales (the economy rebuild's, the fire sale, the
+    /// all-to-hunt) leave its Battle Bunker standing while infantry is
+    /// inside, so the sale does not pull the crew out. Off in the stable
+    /// profile; on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub keep_manned_bunkers: bool,
     /// Its units go around the enemy fire they know of, by turns a player
     /// would set: terror drones, engineers, scouts, and the army by the way
     /// its defenses least hurt it.
@@ -161,12 +172,6 @@ pub struct BrainTuning {
     pub air_routes: bool,
     /// Once it found the enemy, a cheap unit keeps scouting all match.
     pub keep_scouting: bool,
-    /// A scout out that finds no way it lives through to any place it would
-    /// look at waits at the rally point this many frames before it heads out
-    /// again. 0: it heads out again as soon as a way seems clear. Off in the
-    /// stable profile; on for the selectable VERA AI
-    /// (`vera_ai_adaptive.ini`).
-    pub scout_turn_back: i32,
     /// It finds the land ways into its base from the enemy, posts a cheap
     /// unit at each one its army does not watch, and answers an enemy at
     /// one as a raid.
@@ -225,6 +230,12 @@ pub struct BrainTuning {
     /// stable profile; on for the selectable VERA AI
     /// (`vera_ai_adaptive.ini`).
     pub save_for_best: i32,
+    /// Where the war factory and the naval yard share one choice: while
+    /// enemy land units that fight stand within 16 cells of its base's
+    /// middle, a land unit goes before a ship, and `save_for_best` does not
+    /// leave the land units out for the ships. Off in the stable profile;
+    /// on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub raid_land_first: bool,
     /// The land units waiting at home that its transports must carry
     /// count only those that cannot cross the water by themselves (not a
     /// Robot Tank or a Navy SEAL), for how many transports it wants and
@@ -292,10 +303,20 @@ pub struct BrainTuning {
     /// `OccupyROFMultiplier=`), behind its armor. Infantry at home also
     /// defends owned bunkers and visible civilian garrisons near the base.
     pub rate_garrisons: bool,
+    /// Fill Battle Bunkers, then claim safe civilian buildings and reinforce
+    /// occupied ones using the current positions of enemy combat units.
+    /// Enabled for the selectable VERA AI only.
+    pub claim_each_garrison: bool,
     /// Its base defenses leave out tank bunkers (`Bunker=`), which it never
     /// fills and which stand empty. Off in the stable profile; on for the
     /// selectable VERA AI (`vera_ai_adaptive.ini`).
     pub skip_tank_bunkers: bool,
+    /// A unit it mind-controlled that the game sends into its own Grinder or
+    /// Bio Reactor (the capture fate, `[General] AICapture*=`) is left to go
+    /// there, out of its army, instead of taking orders of its own. Off in
+    /// the stable profile; on for the selectable VERA AI
+    /// (`vera_ai_adaptive.ini`).
+    pub keep_capture_fate: bool,
     /// Its factories weigh the enemy's fliers as a front of their own, by
     /// their share of the worth of the enemy units it knows, so that
     /// anti-air answers the fliers it has seen.
@@ -346,9 +367,7 @@ pub struct BrainTuning {
     pub reach_refresh: bool,
     /// Its engineers mend first the bridge that opens the most: the way to
     /// the enemy, then a way to ore or to its refineries, also far from its
-    /// base; with the way to the enemy cut at a broken bridge whose hut it has
-    /// not seen, it trains an engineer and sends it to look for the hut. Off
-    /// in the stable profile; on for the selectable VERA AI.
+    /// base. Off in the stable profile; on for the selectable VERA AI.
     pub mend_routes: bool,
     /// It follows the enemy groups it sees, where each heads and what it is
     /// worth: it meets a group on its way to its buildings or miners before
@@ -390,6 +409,11 @@ pub struct BrainTuning {
     /// the retail rules). Off in the stable profile; on for the selectable
     /// VERA AI (`vera_ai_adaptive.ini`).
     pub mcv_prerequisites: bool,
+    /// With no barracks standing once it has its first refineries, it wants
+    /// one back ahead of the buildings it brings forward (low power and its
+    /// first war factory aside). Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub rebuild_barracks: bool,
     /// With `refinery_at_ore`: besides one more refinery each 6000 frames
     /// (up to 4), past its first two the commander builds one more, ahead of
     /// its radar, battle lab and multipliers, while a site it may build on
@@ -404,14 +428,12 @@ pub struct BrainTuning {
     /// construction yards. Off in the stable profile; on for the selectable
     /// VERA AI (`vera_ai_adaptive.ini`).
     pub refinery_needs_ore: bool,
-    /// With `expand_bases`: it packs up its construction yard for the shore
-    /// only when no way by land to the enemy can be opened (a wall, or a
-    /// broken bridge that a repair hut on its side can mend), waits 3000
-    /// frames after a pack-up order that did not take effect before ordering
-    /// it again, and takes a shore site only by water that reaches the enemy.
-    /// Off in the stable profile; on for the selectable VERA AI
-    /// (`vera_ai_adaptive.ini`).
-    pub shore_pack_check: bool,
+    /// With `expand_bases`: it builds an MCV for the shore only when no way
+    /// by land to the enemy can be opened (a wall, or a broken bridge that a
+    /// repair hut on its side can mend), and takes a shore site only by water
+    /// that reaches the enemy. Off in the stable profile; on for the
+    /// selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub shore_check: bool,
     /// A tech building it builds (one that neither makes units nor
     /// defends, nor gathers, nor serves units: radar, battle lab, ore
     /// purifier, industrial plant, spy satellite, superweapons, a reactor
@@ -502,6 +524,9 @@ pub struct BrainTuning {
     /// never hidden fog-of-war intel (`vera_commander::team`). Off in the stable
     /// profile; on for the selectable VERA AI (`vera_ai_adaptive.ini`).
     pub team_command: bool,
+    /// Allow earlier expansion to remote ore fields, up to three yards.
+    /// Only the adaptive profile enables this by default.
+    pub expand_early: bool,
     /// For test opponents: the unit types (names) it builds, where a
     /// factory can build one of them; else what the fight model picks.
     /// Empty: no such limit.
@@ -517,6 +542,7 @@ impl Default for BrainTuning {
             think_frames: 30,
             rally_distance: 14,
             rally_radius: 9,
+            home_rally: false,
             base_radius: 13,
             attack_percent: 140,
             min_attack_value: 6000,
@@ -544,10 +570,10 @@ impl Default for BrainTuning {
             search_map: true,
             ferry_transports: 6,
             garrison: false,
+            keep_manned_bunkers: false,
             routes: true,
             air_routes: false,
             keep_scouting: true,
-            scout_turn_back: 0,
             guard: true,
             guard_percent: 100,
             home_guard_percent: 0,
@@ -559,6 +585,7 @@ impl Default for BrainTuning {
             spy_watch_frames: 5400,
             spy_watch_credits: 1000,
             save_for_best: 0,
+            raid_land_first: false,
             ferry_walkers: false,
             radar_frames: 4500,
             lab_frames: 9000,
@@ -573,7 +600,9 @@ impl Default for BrainTuning {
             air_lessons: false,
             hidden_army: false,
             rate_garrisons: true,
+            claim_each_garrison: false,
             skip_tank_bunkers: false,
+            keep_capture_fate: false,
             air_front: true,
             balance_fronts: true,
             hold_drones: true,
@@ -597,9 +626,10 @@ impl Default for BrainTuning {
             expand_bases: true,
             refinery_at_ore: false,
             mcv_prerequisites: false,
+            rebuild_barracks: false,
             refineries_per_field: false,
             refinery_needs_ore: false,
-            shore_pack_check: false,
+            shore_check: false,
             tech_siting: false,
             tech_walls: false,
             harvester_route: false,
@@ -612,6 +642,7 @@ impl Default for BrainTuning {
             para_drops: false,
             power_margin: false,
             team_command: false,
+            expand_early: false,
             favor_units: Vec::new(),
             turtle: false,
         }
@@ -619,6 +650,11 @@ impl Default for BrainTuning {
 }
 
 impl BrainTuning {
+    /// Early production changes require base expansion to be enabled.
+    pub fn early_expansion_enabled(&self) -> bool {
+        self.expand_bases && self.expand_early
+    }
+
     fn read(section: &IniSection) -> Self {
         let default = Self::default();
         let int = |key: &str, value: i32| section.read_int(key, value);
@@ -626,6 +662,7 @@ impl BrainTuning {
             think_frames: int("ThinkFrames", default.think_frames).max(1),
             rally_distance: int("RallyDistance", default.rally_distance),
             rally_radius: int("RallyRadius", default.rally_radius).max(1),
+            home_rally: section.read_bool("HomeRally", default.home_rally),
             base_radius: int("BaseRadius", default.base_radius),
             attack_percent: int("AttackPercent", default.attack_percent),
             min_attack_value: int("MinAttackValue", default.min_attack_value),
@@ -656,10 +693,11 @@ impl BrainTuning {
             search_map: section.read_bool("SearchMap", default.search_map),
             ferry_transports: int("FerryTransports", default.ferry_transports).max(1),
             garrison: section.read_bool("Garrison", default.garrison),
+            keep_manned_bunkers: section
+                .read_bool("KeepMannedBunkers", default.keep_manned_bunkers),
             routes: section.read_bool("Routes", default.routes),
             air_routes: section.read_bool("AirRoutes", default.air_routes),
             keep_scouting: section.read_bool("KeepScouting", default.keep_scouting),
-            scout_turn_back: int("ScoutTurnBack", default.scout_turn_back).max(0),
             guard: section.read_bool("Guard", default.guard),
             guard_percent: int("GuardPercent", default.guard_percent).max(0),
             home_guard_percent: int("HomeGuardPercent", default.home_guard_percent).max(0),
@@ -671,6 +709,7 @@ impl BrainTuning {
             spy_watch_frames: int("SpyWatchFrames", default.spy_watch_frames).max(0),
             spy_watch_credits: int("SpyWatchCredits", default.spy_watch_credits).max(0),
             save_for_best: int("SaveForBest", default.save_for_best).clamp(0, 100),
+            raid_land_first: section.read_bool("RaidLandFirst", default.raid_land_first),
             ferry_walkers: section.read_bool("FerryWalkers", default.ferry_walkers),
             radar_frames: int("RadarFrames", default.radar_frames).max(0),
             lab_frames: int("LabFrames", default.lab_frames).max(0),
@@ -685,7 +724,10 @@ impl BrainTuning {
             air_lessons: section.read_bool("AirLessons", default.air_lessons),
             hidden_army: section.read_bool("HiddenArmy", default.hidden_army),
             rate_garrisons: section.read_bool("RateGarrisons", default.rate_garrisons),
+            claim_each_garrison: section
+                .read_bool("ClaimEachGarrison", default.claim_each_garrison),
             skip_tank_bunkers: section.read_bool("SkipTankBunkers", default.skip_tank_bunkers),
+            keep_capture_fate: section.read_bool("KeepCaptureFate", default.keep_capture_fate),
             air_front: section.read_bool("AirFront", default.air_front),
             balance_fronts: section.read_bool("BalanceFronts", default.balance_fronts),
             hold_drones: section.read_bool("HoldDrones", default.hold_drones),
@@ -709,10 +751,15 @@ impl BrainTuning {
             expand_bases: section.read_bool("ExpandBases", default.expand_bases),
             refinery_at_ore: section.read_bool("RefineryAtOre", default.refinery_at_ore),
             mcv_prerequisites: section.read_bool("McvPrerequisites", default.mcv_prerequisites),
+            rebuild_barracks: section.read_bool("RebuildBarracks", default.rebuild_barracks),
             refineries_per_field: section
                 .read_bool("RefineriesPerField", default.refineries_per_field),
             refinery_needs_ore: section.read_bool("RefineryNeedsOre", default.refinery_needs_ore),
-            shore_pack_check: section.read_bool("ShorePackCheck", default.shore_pack_check),
+            // Older benchmark profiles supply the entire tuning file.
+            shore_check: section.read_bool(
+                "ShoreCheck",
+                section.read_bool("ShorePackCheck", default.shore_check),
+            ),
             tech_siting: section.read_bool("TechSiting", default.tech_siting),
             tech_walls: section.read_bool("TechWalls", default.tech_walls),
             harvester_route: section.read_bool("HarvesterRoute", default.harvester_route),
@@ -725,6 +772,7 @@ impl BrainTuning {
             para_drops: section.read_bool("ParaDrops", default.para_drops),
             power_margin: section.read_bool("PowerMargin", default.power_margin),
             team_command: section.read_bool("TeamCommand", default.team_command),
+            expand_early: section.read_bool("ExpandEarly", default.expand_early),
             favor_units: section
                 .read_list("FavorUnits", 512)
                 .map(|names| {
@@ -852,12 +900,9 @@ impl VeraAiRules {
     }
 }
 
-/// The scenario root a selected mod supplies: its computers play Original AI
-/// (`[General] VeraAI=no`) unless the root sets `VeraAI=`. VERA AI's values
-/// are tuned for the original game's rules, and a mod's own rules set its own
-/// AI keys; a mod that wants VERA AI writes `VeraAI=yes`. A mod that ships no
-/// rules plays the original game's, and VERA AI with them. The Original AI
-/// switch, composed before this, already sets the key.
+/// Preserve the historical rules root for mods with their own rules.
+/// Old recordings can depend on this default and the resulting rules digest.
+/// New skirmish choices select their controller independently.
 pub(crate) fn mod_scenario_root(root: Cow<'_, IniFile>) -> Cow<'_, IniFile> {
     if root
         .section("General")
@@ -1010,20 +1055,6 @@ mod tests {
         assert!(VeraAiRules::adaptive_settings(None).brain_tuning().kite_air);
     }
 
-    /// A turned-back scout's wait is VERA AI's: the historical commanders
-    /// scout as they did, so their replays and saves stay as they were.
-    #[test]
-    fn scout_turn_back_is_on_for_vera_ai_only() {
-        assert_eq!(BrainTuning::default().scout_turn_back, 0);
-        assert_eq!(VeraAiRules::built_in().brain_tuning().scout_turn_back, 0);
-        assert_eq!(
-            VeraAiRules::adaptive_settings(None)
-                .brain_tuning()
-                .scout_turn_back,
-            1500
-        );
-    }
-
     /// Repairable reach, the refresh and the mending by what a bridge opens
     /// are VERA AI's: the historical commanders keep their reach as it was,
     /// so their replays and saves stay as they were.
@@ -1102,6 +1133,22 @@ mod tests {
         );
     }
 
+    /// The rally point at the base's edge is VERA AI's
+    /// (`vera_ai_adaptive.ini`): the built-in file leaves it off, so the
+    /// historical commanders keep their replays and saves.
+    #[test]
+    fn home_rally_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().home_rally);
+        assert!(!VeraAiRules::built_in().brain_tuning().home_rally);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .home_rally
+        );
+        let on = VeraAiRules::from_text("[VeraAIBrain]\nHomeRally=yes\n");
+        assert!(on.brain_tuning().home_rally);
+    }
+
     /// Each key the built-in file sets reads as a list for the three
     /// difficulties.
     #[test]
@@ -1175,6 +1222,20 @@ mod tests {
         );
     }
 
+    /// Claiming each nearby garrison is VERA AI's: the historical commanders
+    /// keep manning them as before, so their replays and saves stay as they
+    /// were.
+    #[test]
+    fn claim_each_garrison_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().claim_each_garrison);
+        assert!(!VeraAiRules::built_in().brain_tuning().claim_each_garrison);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .claim_each_garrison
+        );
+    }
+
     /// Ore-side refineries are VERA AI's: the historical commanders keep
     /// placing them as before, so their replays and saves stay as they were.
     #[test]
@@ -1215,17 +1276,28 @@ mod tests {
         );
     }
 
-    /// The shore pack-up check is VERA AI's: the historical commanders keep
-    /// packing up as before, so their replays and saves stay as they were.
+    /// The adaptive profile checks land access before building a coastal MCV.
     #[test]
-    fn shore_pack_check_is_on_for_vera_ai_only() {
-        assert!(!BrainTuning::default().shore_pack_check);
-        assert!(!VeraAiRules::built_in().brain_tuning().shore_pack_check);
+    fn shore_check_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().shore_check);
+        assert!(!VeraAiRules::built_in().brain_tuning().shore_check);
         assert!(
             VeraAiRules::adaptive_settings(None)
                 .brain_tuning()
-                .shore_pack_check
+                .shore_check
         );
+    }
+
+    #[test]
+    fn shore_check_takes_precedence_over_the_older_benchmark_key() {
+        let read = |text: &str| {
+            VeraAiRules::adaptive_settings(Some(text))
+                .brain_tuning()
+                .shore_check
+        };
+        assert!(read("[VeraAIBrain]\nShorePackCheck=yes\n"));
+        assert!(!read("[VeraAIBrain]\nShorePackCheck=yes\nShoreCheck=no\n"));
+        assert!(read("[VeraAIBrain]\nShoreCheck=yes\nShorePackCheck=no\n"));
     }
 
     /// Air routes are VERA AI's: the historical commanders keep striking
@@ -1276,6 +1348,18 @@ mod tests {
         assert!(!stable.skip_tank_bunkers);
         let adaptive = VeraAiRules::adaptive_settings(None).brain_tuning().clone();
         assert!(adaptive.skip_tank_bunkers);
+    }
+
+    /// Keeping the capture fate is VERA AI's: the historical commanders keep
+    /// ordering their captured units as before, so their replays and saves
+    /// stay as they were.
+    #[test]
+    fn capture_fates_are_kept_by_vera_ai_only() {
+        assert!(!BrainTuning::default().keep_capture_fate);
+        let stable = VeraAiRules::built_in().brain_tuning().clone();
+        assert!(!stable.keep_capture_fate);
+        let adaptive = VeraAiRules::adaptive_settings(None).brain_tuning().clone();
+        assert!(adaptive.keep_capture_fate);
     }
 
     /// The island-map keys are VERA AI's: the historical commanders keep
@@ -1396,6 +1480,23 @@ mod tests {
         );
     }
 
+    /// `RaidLandFirst=`, `RebuildBarracks=` and `KeepMannedBunkers=` are VERA
+    /// AI's: the historical commanders keep them off, so their replays and
+    /// saves stay as they were.
+    #[test]
+    fn raid_barracks_and_bunker_fixes_are_on_for_vera_ai_only() {
+        let default = BrainTuning::default();
+        let built_in = VeraAiRules::built_in();
+        let adaptive = VeraAiRules::adaptive_settings(None);
+        for tuning in [&default, built_in.brain_tuning()] {
+            assert!(!tuning.raid_land_first);
+            assert!(!tuning.rebuild_barracks);
+            assert!(!tuning.keep_manned_bunkers);
+        }
+        let on = adaptive.brain_tuning();
+        assert!(on.raid_land_first && on.rebuild_barracks && on.keep_manned_bunkers);
+    }
+
     /// The production changes for maps where money runs out are VERA AI's:
     /// the historical commanders keep them off, so their replays and saves
     /// stay as they were.
@@ -1492,6 +1593,27 @@ mod tests {
             !VeraAiRules::from_text("[VeraAIBrain]\nTeamCommand=no\n")
                 .brain_tuning()
                 .team_command
+        );
+    }
+
+    #[test]
+    fn expand_early_is_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().expand_early);
+        assert!(
+            !VeraAiRules::from_text("[VeraAIBrain]\nExpandBases=no\nExpandEarly=yes\n")
+                .brain_tuning()
+                .early_expansion_enabled()
+        );
+        assert!(!VeraAiRules::built_in().brain_tuning().expand_early);
+        assert!(
+            VeraAiRules::adaptive_settings(None)
+                .brain_tuning()
+                .expand_early
+        );
+        assert!(
+            !VeraAiRules::from_text("[VeraAIBrain]\nExpandEarly=no\n")
+                .brain_tuning()
+                .expand_early
         );
     }
 }

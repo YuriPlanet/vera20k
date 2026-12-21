@@ -57,6 +57,7 @@ pub mod hd_art;
 pub mod hd_loader;
 pub mod hd_switch;
 pub mod hd_terrain;
+pub mod hd_tilt;
 pub mod hd_voxel;
 pub mod hud_paint;
 pub mod interface_picture;

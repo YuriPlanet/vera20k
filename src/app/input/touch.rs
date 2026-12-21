@@ -16,6 +16,9 @@
 //!   for the caller to apply — native RA2's right-drag pan is a joystick that
 //!   keeps gliding while the finger rests, which overshoots badly on a
 //!   touchscreen, and its release can fire the right-click cancel ladder;
+//! - with Android one-finger pan (Camera Stick off + touch HUD), a single-finger
+//!   drag pans the same way; a long still press keeps today's path (unit under
+//!   the finger, or the select box on empty ground via [`TouchMouseMapper::begin_held_box`]);
 //! - a long, still touch fires the right button — RA2's cancel/context action.
 //!
 //! A touch first only moves the cursor: the button decision waits until the
@@ -182,6 +185,12 @@ pub struct TouchMouseMapper {
     hud: bool,
     /// A long press first noticed at its release, reported with it.
     held_at_release: bool,
+    /// When set with the touch HUD, a single-finger drag past the threshold
+    /// pans the camera instead of synthesizing a left-button select drag.
+    /// Long-press is unchanged (HUD held / select box). Stylus and classic
+    /// touch do not use this flag. Caller clears this over the minimap,
+    /// while targeting, and over in-game overlays.
+    one_finger_pan: bool,
 }
 
 impl TouchMouseMapper {
@@ -196,7 +205,14 @@ impl TouchMouseMapper {
             suppress_tap: false,
             hud: false,
             held_at_release: false,
+            one_finger_pan: false,
         }
+    }
+
+    /// Enable one-finger grab pan (Camera Stick off + touch HUD). Call before `translate`.
+    /// Clear for minimap, placement/targeting, cheat panel, and layout edit.
+    pub fn set_one_finger_pan(&mut self, enabled: bool) {
+        self.one_finger_pan = enabled;
     }
 
     /// Whether the next touch plays the browser touch HUD's gestures; the
@@ -512,20 +528,42 @@ impl TouchMouseMapper {
                     return TouchOutput::events(Self::click_at(touch, MouseButton::Right));
                 }
                 if distance(touch.location, self.origin) > threshold {
-                    // Upgrade to the select box: press the left button where
-                    // the finger landed, so the box starts at the origin. The
-                    // same path drags sliders and lists over the UI.
-                    self.gesture = Gesture::Drag;
-                    self.suppress_tap = false;
-                    TouchOutput::events([
-                        Some(Self::cursor_at(touch.device_id, self.origin)),
-                        Some(Self::mouse_input(
-                            touch,
-                            ElementState::Pressed,
-                            MouseButton::Left,
-                        )),
-                        None,
-                    ])
+                    // One-finger pan (touch HUD only): immediate drag moves the
+                    // camera. Select box stays on the long-press path /
+                    // begin_held_box. Require `hud` so classic sidebar drags
+                    // keep left-button behavior; stylus uses its own module.
+                    // Caller leaves this off over the minimap (scrub needs
+                    // Drag), while targeting, and over in-game overlays.
+                    if self.one_finger_pan && self.hud {
+                        let pos = touch.location;
+                        self.gesture = Gesture::Pan {
+                            origin: pos,
+                            last: pos,
+                            spread: 0.0,
+                            landed: 0.0,
+                            zooming: false,
+                        };
+                        self.suppress_tap = true;
+                        TouchOutput {
+                            events: [Some(Self::cursor_moved(touch)), None, None],
+                            ..TouchOutput::default()
+                        }
+                    } else {
+                        // Upgrade to the select box: press the left button where
+                        // the finger landed, so the box starts at the origin. The
+                        // same path drags sliders and lists over the UI.
+                        self.gesture = Gesture::Drag;
+                        self.suppress_tap = false;
+                        TouchOutput::events([
+                            Some(Self::cursor_at(touch.device_id, self.origin)),
+                            Some(Self::mouse_input(
+                                touch,
+                                ElementState::Pressed,
+                                MouseButton::Left,
+                            )),
+                            None,
+                        ])
+                    }
                 } else {
                     // Still pending: the cursor follows the finger.
                     TouchOutput::events([Some(Self::cursor_moved(touch)), None, None])
@@ -807,6 +845,63 @@ mod tests {
         // Over the sidebar the same left-button drag moves a slider or list,
         // so the press must land on the grabbed origin, not the moved finger.
         assert_eq!(upgrade, vec!["move".to_owned(), "Pressed Left".to_owned()]);
+    }
+
+    #[test]
+    fn one_finger_pan_with_hud_drags_the_camera_not_the_select_box() {
+        let mut mapper = TouchMouseMapper::new();
+        mapper.set_touch_hud(true);
+        mapper.set_one_finger_pan(true);
+        let now = Instant::now();
+        let _ = mapper.translate(&touch(1, TouchPhase::Started, 100.0, 100.0), now, true, 1.0);
+        let out = mapper.translate(
+            &touch(1, TouchPhase::Moved, 100.0 + STEP, 100.0),
+            now,
+            true,
+            1.0,
+        );
+        assert!(mapper.pan_active());
+        assert!(!names(out).iter().any(|n| n.contains("Left")));
+    }
+
+    #[test]
+    fn one_finger_pan_off_or_without_hud_keeps_select_drag() {
+        for (hud, pan_opt) in [(false, true), (true, false), (false, false)] {
+            let mut mapper = TouchMouseMapper::new();
+            mapper.set_touch_hud(hud);
+            mapper.set_one_finger_pan(pan_opt);
+            let now = Instant::now();
+            let _ = mapper.translate(&touch(1, TouchPhase::Started, 50.0, 50.0), now, true, 1.0);
+            let upgrade = names(mapper.translate(
+                &touch(1, TouchPhase::Moved, 50.0 + STEP, 50.0),
+                now,
+                true,
+                1.0,
+            ));
+            assert!(!mapper.pan_active(), "hud={hud} pan_opt={pan_opt}");
+            assert_eq!(
+                upgrade,
+                vec!["move".to_owned(), "Pressed Left".to_owned()],
+                "hud={hud} pan_opt={pan_opt}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_finger_pan_long_press_on_hud_still_reports_held() {
+        let mut mapper = TouchMouseMapper::new();
+        mapper.set_touch_hud(true);
+        mapper.set_one_finger_pan(true);
+        let now = Instant::now();
+        let _ = mapper.translate(&touch(1, TouchPhase::Started, 80.0, 90.0), now, true, 1.0);
+        let out = mapper.translate(
+            &touch(1, TouchPhase::Moved, 80.0, 90.0),
+            now + LONG_PRESS + Duration::from_millis(10),
+            true,
+            1.0,
+        );
+        assert!(out.held);
+        assert!(!mapper.pan_active());
     }
 
     #[test]

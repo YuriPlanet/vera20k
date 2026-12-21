@@ -261,12 +261,14 @@ impl LoadingRequest {
                 seed,
                 game_mode,
                 native_id_prefix,
+                smudge_placement: startup.smudge_placement(),
             }
         } else {
             LoadingStartup::Replay {
                 launch: Box::new(startup.launch_descriptor(map_file)?),
                 game_mode,
                 native_id_prefix,
+                smudge_placement: startup.smudge_placement(),
                 seed,
             }
         };
@@ -1944,6 +1946,8 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                     progress.runtime_color_scheme_count,
                 );
                 let result = load.step(init::FreshMapLoadServices {
+                    world_only_preview: state.platform.capture.world_only_preview(),
+                    purpose: state.platform.capture.scenario_purpose(),
                     gpu: &state.renderer.gpu,
                     batch: &state.renderer.batch_renderer,
                     asset_manager,
@@ -2119,6 +2123,8 @@ fn pump_map_construction(
         );
         let _canonical = shared_cell_dummy.attach_canonical();
         constructing.load.step(init::FreshMapLoadServices {
+            world_only_preview: platform.capture.world_only_preview(),
+            purpose: platform.capture.scenario_purpose(),
             gpu: &renderer.gpu,
             batch: &renderer.batch_renderer,
             asset_manager,
@@ -3012,14 +3018,12 @@ pub(crate) fn ensure_native_loading_atlas(
             wide,
             presentation.theme,
         );
-        if atlas.is_none() && !presentation.background_name.is_empty() {
-            anyhow::bail!(
-                "campaign loading assets unavailable for {}",
-                presentation.background_name
-            );
+        if atlas.is_some() {
+            log::info!("Native campaign loading atlas ready");
+        } else if !presentation.background_name.is_empty() {
+            log::warn!("Campaign loading screen unavailable; loading continues on a blank frame");
         }
         loading.show_campaign_art(presentation, ares_text_rgb, names, atlas);
-        log::info!("Native campaign loading atlas ready");
         return Ok(());
     }
     let variant = selected_loading_art_variant(frontend.chrome.screen(), loading);

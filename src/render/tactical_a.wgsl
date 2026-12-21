@@ -28,6 +28,12 @@ fn world_block_corner(world_rel: vec2f) -> vec2f {
     );
 }
 
+// VERA-only: a quad point `l` world pixels from its top left, shaped by the
+// instance's affine (stored as its offset from identity, so zero is none).
+fn sprite_affine(l: vec2f, a: vec4f) -> vec2f {
+    return vec2f(l.x + a.x * l.x + a.y * l.y, l.y + a.z * l.x + a.w * l.y);
+}
+
 // The world pixels from the target's top left to target point `position`,
 // the inverse of `world_block_corner`.
 fn block_world(position: vec2f) -> vec2f {
@@ -213,7 +219,7 @@ fn resolve_palette_smooth(
     terrain_ground_row: f32,
 ) -> vec3f {
     if light.x >> 24u != 0u && is_smooth_light(light) {
-        return srgb_decode(smooth_lit_encoded(encoded, light, index, f32(a), position, terrain_ground_row, true));
+        return srgb_decode(smooth_lit_encoded(encoded, light, index, full_shroud_floor_a(f32(a)), position, terrain_ground_row, true));
     }
     return resolve_palette(encoded, tint, light, index, a);
 }
@@ -227,7 +233,7 @@ fn smooth_packed_word(
     apply_colour_word: bool,
 ) -> u32 {
     if light.x >> 24u != 0u && is_smooth_light(light) {
-        let lit = smooth_lit_encoded(encoded, light, index, f32(a), position, 0.0, apply_colour_word);
+        let lit = smooth_lit_encoded(encoded, light, index, full_shroud_floor_a(f32(a)), position, 0.0, apply_colour_word);
         return pack_smooth_word(vec3u(round(lit * 255.0)));
     }
     let rgb = vec3u(round(clamp(encoded, vec3f(0.0), vec3f(1.0)) * 255.0));
@@ -320,7 +326,7 @@ fn resolve_world_palette_zoom_out(
         if index == 0u {
             return vec3f(0.0);
         }
-        let a_eff = select(a_f, max(a_f - 2.0, 0.0) * (127.0 / 125.0), a_f < 127.0);
+        let a_eff = full_shroud_floor_a(a_f);
         let color_scheme = (light.y >> 31u) != 0u;
         if color_scheme && emissive_weight >= 0.0 {
             let fb_w = clamp(emissive_weight, 0.0, 1.0);

@@ -200,6 +200,12 @@ impl ObjectSubstrate {
         }
     }
 
+    pub(super) fn discard_picture_gameplay(&mut self) {
+        self.entities = EntityStore::detached();
+        self.logic = Default::default();
+        self.base_reservations = Default::default();
+    }
+
     pub(super) fn presentation_copy(&mut self, mut cells: PictureCells) -> Self {
         use crate::sim::parallel::alongside;
         let sync = || {

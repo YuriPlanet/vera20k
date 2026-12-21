@@ -164,6 +164,25 @@ impl HierarchyCells<'_> {
         self.index(x, y).map_or(0, |index| index.zone(graph))
     }
 
+    fn append_seed(
+        self,
+        graph: &mut ZoneLevelGraph,
+        parent: Option<&ZoneLevelGraph>,
+        x: i32,
+        y: i32,
+        wide_ids: bool,
+    ) -> Option<ZoneId> {
+        let zone = ZoneId::try_from(graph.record_slot_count()).ok()?;
+        let record = ZoneRecord::from_seed(
+            zone,
+            parent.map_or(0, |level| self.zone(level, x, y)),
+            self.class(x, y),
+            (x as i16, y as i16),
+            graph.cell_grid(),
+        );
+        graph.append_level_record(record, wide_ids).then_some(zone)
+    }
+
     fn set_zone(self, graph: &mut ZoneLevelGraph, x: i32, y: i32, zone: ZoneId) {
         if let Some(index) = self.index(x, y) {
             index.set_zone(graph, zone);
@@ -195,10 +214,23 @@ pub fn build_zone_hierarchy_with_query(
     query: &mut impl FnMut(i32, i32) -> bool,
 ) -> ZoneHierarchy {
     let cells = HierarchyCells::new(base, terrain, width, height);
-    let level2 = build_hierarchy_level(cells, terrain, records, 2, None, query);
-    let level1 = build_hierarchy_level(cells, terrain, records, 1, Some(&level2), query);
-    let level0 = build_hierarchy_level(cells, terrain, records, 0, Some(&level1), query);
-    ZoneHierarchy::new(level0, level1, level2)
+    let mut build = |wide_ids| {
+        let level2 = build_hierarchy_level(cells, terrain, records, 2, None, query, wide_ids)?;
+        let level1 =
+            build_hierarchy_level(cells, terrain, records, 1, Some(&level2), query, wide_ids)?;
+        let level0 =
+            build_hierarchy_level(cells, terrain, records, 0, Some(&level1), query, wide_ids)?;
+        Some(ZoneHierarchy::new(level0, level1, level2))
+    };
+    // Retry only when live regions exhaust the compact IDs. All levels
+    // must agree on horizontal and bridge edges, including those already
+    // visited. Cell addressing and threat coordinates keep their old grid.
+    if !crate::map::cell_index::CellGrid::for_extent(width, height).is_extended()
+        && let Some(hierarchy) = build(false)
+    {
+        return hierarchy;
+    }
+    build(true).expect("one region per cell fits in a wide hierarchy")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +281,7 @@ pub fn patch_zone_hierarchy_with_query(
         return LocalHierarchyPatchResult::Outside;
     }
     let cells = HierarchyCells::new(base, Some(terrain), width, height);
+    let wide_ids = hierarchy.uses_wide_ids();
     for level in (0..3).rev() {
         let size = 1i32 << (level + 1);
         let block = HierarchyBlock {
@@ -266,6 +299,7 @@ pub fn patch_zone_hierarchy_with_query(
             records,
             block,
             query,
+            wide_ids,
         ) {
             return LocalHierarchyPatchResult::NeedsFullRebuild;
         }
@@ -297,8 +331,9 @@ fn patch_hierarchy_level(
     records: &[BridgeEndpointRecord],
     block: HierarchyBlock,
     query: &mut impl FnMut(i32, i32) -> bool,
+    wide_ids: bool,
 ) -> bool {
-    let mut buckets = HierarchyEdgeBuckets::new();
+    let mut buckets = HierarchyEdgeBuckets::for_level(wide_ids);
     let mut old_ids = Vec::new();
     // Native56D3F0 packs, linearizes and clamps; no playfield gate here.
     // A partial right block can alias represented cells on the next row.
@@ -327,19 +362,9 @@ fn patch_hierarchy_level(
             {
                 continue;
             }
-            let Ok(zone) = ZoneId::try_from(graph.record_slot_count()) else {
+            let Some(zone) = cells.append_seed(graph, parent, x, y, wide_ids) else {
                 return false;
             };
-            let parent_id = parent.map_or(0, |parent| cells.zone(parent, x, y));
-            if !graph.append_record(ZoneRecord::from_seed(
-                zone,
-                parent_id,
-                cells.class(x, y),
-                (x as i16, y as i16),
-                crate::map::cell_index::CellGrid::for_extent(cells.width, cells.height),
-            )) {
-                return false;
-            }
             flood_fill_hierarchy_scanline(
                 (x, y),
                 zone,
@@ -380,14 +405,15 @@ fn build_hierarchy_level(
     level: usize,
     parent: Option<&ZoneLevelGraph>,
     query: &mut impl FnMut(i32, i32) -> bool,
-) -> ZoneLevelGraph {
+    wide_ids: bool,
+) -> Option<ZoneLevelGraph> {
     let mut graph = ZoneLevelGraph::new(0).with_cell_zone_ids(
         vec![0; usize::from(cells.width) * usize::from(cells.height)],
         cells.width,
         cells.height,
     );
     graph.set_record(ZoneRecord::new(0, 0, zone_class::OUTSIDE));
-    let mut buckets = HierarchyEdgeBuckets::new();
+    let mut buckets = HierarchyEdgeBuckets::for_level(wide_ids);
     let size = 1i32 << (level + 1);
     for y in 0..i32::from(cells.height) {
         let mut x = 0;
@@ -400,29 +426,7 @@ fn build_hierarchy_level(
                 x += 1;
                 continue;
             }
-            let next_zone = graph.record_slot_count();
-            // Retail maps keep the native 16-bit zone capacity; extended maps
-            // use the full ZoneId.
-            let zone = ZoneId::try_from(next_zone)
-                .ok()
-                .filter(|&zone| {
-                    crate::map::cell_index::CellGrid::for_extent(cells.width, cells.height)
-                        .is_extended()
-                        || zone <= ZoneId::from(u16::MAX)
-                })
-                .unwrap_or_else(|| {
-                    panic!(
-                        "zone hierarchy level {level} exceeds ZoneId capacity at real zone {next_zone}"
-                    )
-                });
-            let parent_id = parent.map_or(0, |parent| cells.zone(parent, x, y));
-            assert!(graph.append_record(ZoneRecord::from_seed(
-                zone,
-                parent_id,
-                cells.class(x, y),
-                (x as i16, y as i16),
-                crate::map::cell_index::CellGrid::for_extent(cells.width, cells.height)
-            )));
+            let zone = cells.append_seed(&mut graph, parent, x, y, wide_ids)?;
             let block = HierarchyBlock {
                 x_min: x & !(size - 1),
                 x_max: (x & !(size - 1)) + size - 1,
@@ -453,7 +457,7 @@ fn build_hierarchy_level(
     }
     buckets.drain_into(&mut graph);
     graph.compact_edges();
-    graph
+    Some(graph)
 }
 
 pub const HIGH_BRIDGE_HIERARCHY_DIRECTIONS: [i8; 16] =
@@ -558,7 +562,7 @@ pub fn register_native_hierarchy_pair(
     //582FFD..583012 sign-extends both words before OR. Preserve exact packed
     //transcript, including the native high-bit zone-ID limitation.
     let bucket = (((a & 15) << 4) | (b & 15)) as usize;
-    let (existing, current) = if grid.is_extended() {
+    let (existing, current) = if buckets.wide_ids || grid.is_extended() {
         // VERA extension: native word packing corrupts identifiers above 32767
         // and cannot represent the >65535 records in a literal 500x500 map.
         (a, b)
@@ -687,14 +691,12 @@ fn register_hierarchy_horizontal_edge(
     last_neighbor: &mut Option<ZoneId>,
 ) {
     let existing = cells.zone(graph, candidate.0, candidate.1);
-    // Native tests the signed zone word. VERA extension: extended maps keep
-    // their wide identifiers, as in `register_native_hierarchy_pair`.
-    let positive =
-        if crate::map::cell_index::CellGrid::for_extent(cells.width, cells.height).is_extended() {
-            existing > 0
-        } else {
-            existing as i16 > 0
-        };
+    // Compact levels retain the signed horizontal-neighbor test.
+    let positive = if buckets.wide_ids {
+        existing > 0
+    } else {
+        existing as i16 > 0
+    };
     if positive
         && *last_neighbor != Some(existing)
         && cells.level_gap(

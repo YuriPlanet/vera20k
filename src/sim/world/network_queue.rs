@@ -5,9 +5,9 @@
 //! What the network transport (`vera20k-net`) asks of the world's command
 //! queues while it exchanges a frame: the frame's values, the pass it ends
 //! with, its fatal interruptions and queue errors, and the queues themselves
-//! as [`NetworkQueues`]. Kept in `vera20k-sim-world` so the transport does not
-//! depend on the simulation runtime, whose `NetworkCommandQueues` implements
-//! the trait.
+//! as [`NetworkQueues`]. Kept in `vera20k-sim-command` so the transport does
+//! not depend on the simulation world or runtime, whose `NetworkCommandQueues`
+//! implements the trait.
 
 use crate::sim::command::CommandRecord;
 use crate::sim::command_queue::NetworkCommandTiming;

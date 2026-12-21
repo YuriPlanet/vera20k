@@ -267,6 +267,7 @@ impl EntityAtlasGrowth {
             Some(&cell_palette),
             sprite_atlas,
             Some(sim.interner()),
+            None,
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
             &coverage.anim_demand,
         );

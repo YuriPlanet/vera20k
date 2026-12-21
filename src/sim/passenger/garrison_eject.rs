@@ -45,8 +45,10 @@ use crate::sim::world::{
 pub(crate) enum GarrisonEjectMode {
     /// SellBuilding(0,1): an interior fallback is allowed.
     PlayerSell,
-    /// SellBuilding(0,0): remove occupants when no exit is available.
+    /// The host remains available if the no-exit fix refuses a release.
     Release,
+    /// A lethal hit must retire anyone who cannot get out.
+    Destroyed,
     /// SellBuilding(1,0): Scatter, leave the team and queue Hunt.
     Hunt,
 }
@@ -371,7 +373,7 @@ fn eject_garrison_passengers_at_edges(
     mode: GarrisonEjectMode,
     mut uninit_context: UninitContext<'_>,
 ) -> Option<usize> {
-    if width == 0 || height == 0 {
+    if (width == 0 || height == 0) && mode != GarrisonEjectMode::Destroyed {
         return Some(0);
     }
     let Some(building) = sim.substrate.entities.get(building_id) else {
@@ -411,7 +413,7 @@ fn eject_garrison_passengers_at_edges(
         GarrisonEjectMode::PlayerSell => {
             Some(garrison_inside_foundation_fallback(rx, ry, width, height))
         }
-        GarrisonEjectMode::Release | GarrisonEjectMode::Hunt => None,
+        GarrisonEjectMode::Release | GarrisonEjectMode::Destroyed | GarrisonEjectMode::Hunt => None,
     });
     let mut ejected: usize = 0;
     // The occupants that left, LIFO, with how many stayed inside after each
@@ -615,8 +617,8 @@ pub(crate) fn kill_building_occupants(
 /// The one SellBuilding457DE0 owner: sale (0,1), red-health/Unload/Action111
 /// (0,0), AllToHunt (1,0), and a destroyed `CanBeOccupied` building's
 /// Building44263B (0,0), after Techno's death weapon and before
-/// DestructionEffects. It never transfers passenger ownership; if no edge
-/// cell is accepted, an occupant is removed rather than placed inside.
+/// DestructionEffects. Only a sale allows an interior exit. The optional
+/// no-exit fix can keep occupants inside a building that will survive.
 /// Empty-garrison ownership reconciliation stays with its callers.
 pub(crate) fn sell_building_occupants(
     sim: &mut Simulation,
@@ -1087,6 +1089,7 @@ pub(crate) mod tests {
         for mode in [
             GarrisonEjectMode::PlayerSell,
             GarrisonEjectMode::Release,
+            GarrisonEjectMode::Destroyed,
             GarrisonEjectMode::Hunt,
         ] {
             let rules = garrison_edge_rules();
@@ -1105,6 +1108,231 @@ pub(crate) mod tests {
                 expected,
                 "{mode:?}: successful Unlimbo must use the caller's direction"
             );
+        }
+    }
+
+    #[test]
+    fn blocked_unload_red_health_and_sale_keep_their_own_exit_policies() {
+        for (fix, npatch) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut rules = garrison_edge_rules();
+            rules.general.fix_original_bugs = fix;
+            rules.set_npatch_fixes_for_test(npatch);
+            rules.general.condition_red = 0.25;
+            rules.object_mut_for_test("CAGAS01").unwrap().tech_level = -1;
+            let blocked = || {
+                let mut sim = garrison_map(&rules);
+                insert_captured_player_owned_garrison(&mut sim, &rules, 20, 21);
+                block_all_garrison_exit_cells(&mut sim, &rules, 10, 10, 2, 2);
+                sim
+            };
+            for red in [false, true] {
+                let mut sim = blocked();
+                let mut effects = FrameEffects::default();
+                if red {
+                    sim.substrate
+                        .entities
+                        .health_mut_for_test(20)
+                        .unwrap()
+                        .set_for_test(1);
+                    crate::sim::passenger::reconcile_civilian_garrison_owner_for_building(
+                        &mut sim,
+                        &rules,
+                        None,
+                        20,
+                        &mut effects,
+                    );
+                } else {
+                    assert_eq!(
+                        sell_building_occupants(
+                            &mut sim,
+                            &rules,
+                            20,
+                            GarrisonEjectMode::Release,
+                            &mut effects,
+                        ),
+                        0
+                    );
+                }
+                sim.flush_pending_delete();
+                let entities = &sim.substrate.entities;
+                let occupants = entities.get(20).unwrap().passenger_role().occupants();
+                if fix || npatch {
+                    assert_eq!(occupants.ids(), [21]);
+                    assert_eq!(
+                        entities
+                            .get(21)
+                            .unwrap()
+                            .passenger_role()
+                            .inside_transport_id(),
+                        Some(20)
+                    );
+                    assert!(entities.is_object_alive(21));
+                } else {
+                    assert!(occupants.is_empty());
+                    assert!(entities.get(21).is_none());
+                }
+            }
+            // A sale alone may use the interior of a surrounded foundation.
+            let mut sim = blocked();
+            assert_eq!(
+                sell_building_occupants(
+                    &mut sim,
+                    &rules,
+                    20,
+                    GarrisonEjectMode::PlayerSell,
+                    &mut FrameEffects::default(),
+                ),
+                1
+            );
+            let (gi, status) = sim.substrate.entities.get_with_status(21).unwrap();
+            assert!(status.is_object_alive() && !status.in_limbo());
+            assert!(!gi.passenger_role().is_inside_transport());
+            assert_eq!((gi.position.rx(), gi.position.ry()), (11, 11));
+        }
+    }
+
+    #[test]
+    fn fatal_stage_cannot_leave_a_blocked_garrison_inside() {
+        for foundation in ["2x2", "0x0"] {
+            let mut rules = garrison_edge_rules();
+            rules.general.fix_original_bugs = true;
+            rules.object_mut_for_test("CAGAS01").unwrap().foundation = foundation.into();
+            let mut sim = garrison_map(&rules);
+            insert_captured_player_owned_garrison(&mut sim, &rules, 20, 21);
+            if foundation == "2x2" {
+                block_all_garrison_exit_cells(&mut sim, &rules, 10, 10, 2, 2);
+            }
+            sim.apply_fatal_lifecycle_stage(
+                &rules,
+                crate::sim::combat::FatalLifecycleStage::BeforeBuildingDestruction,
+                20,
+                EntityCategory::Structure,
+                UninitContext::new(&rules).with_effects(&mut FrameEffects::default()),
+            );
+            let host = sim.substrate.entities.get(20).unwrap();
+            assert!(host.passenger_role().occupants().is_empty());
+            assert!(sim.substrate.pending_delete.contains_object(&21));
+            sim.flush_pending_delete();
+            assert!(!sim.substrate.entities.contains(21));
+        }
+    }
+
+    #[test]
+    fn destroying_a_bunker_frees_every_trapped_occupants_build_slot() {
+        use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+        use crate::sim::production::{CanBuild, can_build};
+
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let mut rules = retail.rules.with_fresh_serial();
+        // Give the two stock GIs a positive limit to observe the replacement check.
+        rules.object_mut_for_test("E1").unwrap().build_limit = 2;
+        let bunker = rules.object("CABUNK01").unwrap();
+        assert_eq!(bunker.foundation.dimensions(), (2, 2));
+        let strength = bunker.strength;
+        for (fix, npatch) in [(false, false), (true, false), (false, true), (true, true)] {
+            rules.general.fix_original_bugs = fix;
+            rules.set_npatch_fixes_for_test(npatch);
+            for blocked in [false, true] {
+                let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 65);
+                let owner = sim.interner.get("Americans").unwrap();
+                let host = sim
+                    .spawn_object("CABUNK01", "Americans", 10, 10, 0, &rules)
+                    .unwrap();
+                let soldiers = [10, 11].map(|y| {
+                    let id = sim
+                        .spawn_object("E1", "Americans", 7, y, 0, &rules)
+                        .unwrap();
+                    assert!(
+                        crate::sim::passenger::add_garrison_occupant(
+                            &mut sim,
+                            &rules,
+                            id,
+                            host,
+                            None,
+                            &mut FrameEffects::default(),
+                        )
+                        .unwrap()
+                    );
+                    id
+                });
+                if blocked {
+                    for x in 9..=12 {
+                        for y in 9..=12 {
+                            if x == 9 || x == 12 || y == 9 || y == 12 {
+                                sim.spawn_object("HTNK", "Russians", x, y, 0, &rules)
+                                    .unwrap();
+                            }
+                        }
+                    }
+                }
+                let replacement = |sim: &Simulation| {
+                    can_build(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.production,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        &sim.trigger_runtime,
+                        &sim.ext_modules,
+                        &rules,
+                        owner,
+                        rules.object("E1").unwrap(),
+                        true,
+                        false,
+                    )
+                };
+                assert_eq!(replacement(&sim), CanBuild::AtLimit);
+                let hit = EntityDamageEvent::direct_receiver(
+                    host,
+                    strength,
+                    0,
+                    RAD_NO_ATTACKER,
+                    None,
+                    sim.interner.intern(&rules.bridge_warheads.c4_name),
+                    ReceiverCallFlags {
+                        ignore_defenses: true,
+                        arg6: false,
+                    },
+                );
+                sim.commit_direct_damage_receiver(&rules, None, hit, &mut FrameEffects::default());
+                for id in soldiers {
+                    assert_eq!(sim.substrate.pending_delete.contains_object(&id), blocked);
+                }
+                sim.flush_pending_delete();
+                assert!(sim.substrate.entities.get(host).is_none());
+                for id in soldiers {
+                    if blocked {
+                        assert!(sim.substrate.entities.get(id).is_none());
+                    } else {
+                        let (gi, status) = sim.substrate.entities.get_with_status(id).unwrap();
+                        assert!(status.is_object_alive() && !status.in_limbo());
+                        assert!(!gi.passenger_role().is_inside_transport());
+                    }
+                }
+                let tracking = sim.houses[&owner].tracking();
+                let gi = sim.interner.get("E1").unwrap();
+                let expected = if blocked { 0 } else { 2 };
+                assert_eq!(
+                    tracking.owned_count_for_test(EntityCategory::Infantry, gi),
+                    expected
+                );
+                assert_eq!(
+                    tracking.active_count(EntityCategory::Infantry, gi),
+                    expected
+                );
+                assert_eq!(
+                    replacement(&sim),
+                    if blocked {
+                        CanBuild::Yes
+                    } else {
+                        CanBuild::AtLimit
+                    }
+                );
+            }
         }
     }
 

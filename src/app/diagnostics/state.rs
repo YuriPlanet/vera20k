@@ -503,6 +503,7 @@ impl DebugFrameStep {
 
 pub struct DiagnosticsState {
     presentation_clock: PresentationClock,
+    main_menu_logged: bool,
     /// The debug overlay switches the dev chord and the dashboard flip.
     pub overlays: DebugOverlays,
     pub frame_step: DebugFrameStep,
@@ -553,6 +554,7 @@ impl DiagnosticsState {
     ) -> Self {
         Self {
             presentation_clock: PresentationClock::Wall,
+            main_menu_logged: false,
             overlays: DebugOverlays::default(),
             frame_step: DebugFrameStep::default(),
             parity_digest_sink,
@@ -573,6 +575,14 @@ impl DiagnosticsState {
             telemetry_observer: Default::default(),
             #[cfg(feature = "debug-tools")]
             debug_session: Default::default(),
+        }
+    }
+
+    /// Only the first usable menu needs to wait for frame presentation.
+    pub fn log_main_menu_ready(&mut self, version: &str, ready: impl FnOnce() -> bool) {
+        if !self.main_menu_logged && ready() {
+            self.main_menu_logged = true;
+            log::info!("VERA20k {version} main menu ready");
         }
     }
 
@@ -642,6 +652,17 @@ pub fn radar_presentation_ms(diag: &DiagnosticsState, committed_tick: u64) -> u6
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_diagnostic_waits_for_readiness_once_per_launch() {
+        let mut diagnostics = DiagnosticsState::new(None);
+        diagnostics.log_main_menu_ready("test", || false);
+        assert!(!diagnostics.main_menu_logged);
+        diagnostics.log_main_menu_ready("test", || true);
+        assert!(diagnostics.main_menu_logged);
+        diagnostics.log_main_menu_ready("test", || panic!("waited for another frame"));
+        assert!(!DiagnosticsState::new(None).main_menu_logged);
+    }
 
     #[test]
     fn only_explicit_map_policy_overrides_existing_clock_sources() {

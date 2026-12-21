@@ -1521,6 +1521,7 @@ impl ShellCaptureRequest {
                             | movies::WolTarget::ModernChangeCountry
                             | movies::WolTarget::ModernRoomOptions
                             | movies::WolTarget::LobbyVisit
+                            | movies::WolTarget::ModernCampaigns(_)
                             | movies::WolTarget::ModernTeams
                             | movies::WolTarget::ModernSpectators
                             | movies::WolTarget::ModernOptions
@@ -1947,6 +1948,7 @@ where
                     | movies::WolTarget::ModernPlayerCard
                     | movies::WolTarget::ModernChangeCountry
                     | movies::WolTarget::ModernQuickMatch
+                    | movies::WolTarget::ModernCampaigns(_)
                     | movies::WolTarget::ModernTeams
                     | movies::WolTarget::ModernLobbySummary { .. }
                     | movies::WolTarget::ModernOptions
