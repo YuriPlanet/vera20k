@@ -132,6 +132,24 @@ impl Drop for Describing {
 /// Describe the layout `save_codec` reads for `T`, one line for the root and
 /// one per struct or enum, in name order.
 pub fn describe<T: DeserializeOwned>() -> Result<String, Error> {
+    let (tracer, root) = trace::<T>()?;
+    tracer.finish(&root)
+}
+
+/// Describe `T` without the fields and variants `previous` lacks. Where no
+/// saved type was renamed, regrouped or widened since `previous` was written,
+/// this is the text [`describe`] gave its writer, so equal texts prove that
+/// `previous` names everything added since, and nothing else.
+#[cfg(any(test, feature = "test-support"))]
+pub fn describe_previous<T: DeserializeOwned>(
+    previous: &super::PreviousLayout,
+) -> Result<String, Error> {
+    let (mut tracer, root) = trace::<T>()?;
+    tracer.forget(previous);
+    tracer.finish(&root)
+}
+
+fn trace<T: DeserializeOwned>() -> Result<(Tracer, Layout), Error> {
     let _describing = Describing::enter();
     let mut tracer = Tracer::default();
     let mut root = Layout::Unknown;
@@ -140,7 +158,7 @@ pub fn describe<T: DeserializeOwned>() -> Result<String, Error> {
         tracer.learned = false;
         T::deserialize(Describer::new(&mut tracer, &mut root, false))?;
         if !tracer.learned {
-            return tracer.finish(&root);
+            return Ok((tracer, root));
         }
     }
     let pending = tracer.pending.iter().map(|key| tracer.nodes[key].name);
@@ -450,6 +468,38 @@ impl Tracer {
                 .find(|(_, shape)| wanted(shape))
                 .map(|(index, _)| *index),
             Container::Struct(_) => None,
+        }
+    }
+
+    /// Drop the fields and variants `previous` lacks from every struct and
+    /// enum of that name. A type only they reached leaves the description
+    /// with them.
+    #[cfg(any(test, feature = "test-support"))]
+    fn forget(&mut self, previous: &super::PreviousLayout) {
+        let lists = [
+            previous.absent_fields,
+            previous.common_absent_fields,
+            previous.always_absent_fields,
+        ];
+        for node in self.nodes.values_mut() {
+            match &mut node.container {
+                Container::Struct(Shape::Struct(fields)) => {
+                    fields.retain(|(field, _)| {
+                        !lists
+                            .iter()
+                            .any(|list| super::lacks(list, node.name, field))
+                    });
+                }
+                Container::Struct(_) => {}
+                Container::Enum { variants, shapes } => {
+                    let all: &'static [&'static str] = variants;
+                    let absent =
+                        |variant: &&str| previous.absent_variants.contains(&(node.name, *variant));
+                    let kept = all.iter().position(absent).unwrap_or(all.len());
+                    *variants = &all[..kept];
+                    shapes.retain(|&index, _| (index as usize) < kept);
+                }
+            }
         }
     }
 

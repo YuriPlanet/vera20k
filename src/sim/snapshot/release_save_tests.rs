@@ -13,6 +13,7 @@ use crate::sim::drivers::SimDrivers;
 use crate::sim::rng::MainRng;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::snapshot::frozen_saves;
 use crate::sim::snapshot::player_restore::{
     PlayerSavePrepareError, PreparedPlayerSave, StagedPlayerSave, commit_restored_simulation,
 };
@@ -22,7 +23,8 @@ use crate::sim::snapshot::{GameSnapshot, SnapshotError};
 use crate::sim::world::Simulation;
 
 // One libtest case per release so a broken old reader does not hide failures
-// for later releases. The newest fixture also identifies the current writer.
+// for later releases. A save the freeze command wrote is named for its layout
+// and needs no row: `each_layout_named_save_resumes_and_saves_again`.
 macro_rules! released_saves {
     ($( $case:ident: $tag:literal, $layout:literal, $mode:ident; )+) => {
         const RELEASES: &[&str] = &[$($tag),+];
@@ -107,6 +109,7 @@ released_saves! {
     phobos_veinhole_weeds: "phobos-veinhole-weeds", 0xEF6A_D7E4, Skirmish;
     phobos_team_considered_as: "phobos-team-considered-as", 0xE803_4946, Skirmish;
     phobos_timer_blink_color: "phobos-timer-blink-color", 0xC63F_75CC, Skirmish;
+    v0_4_9_units: "v0.4.9-units", 0xC63F_75CC, Skirmish;
     phobos_keep_target_on_move: "phobos-keep-target-on-move", 0xEE93_CC71, Skirmish;
     phobos_prone_speed_land_only: "phobos-prone-speed-land-only", 0xEF9A_0D92, Skirmish;
     phobos_destroy_anim: "phobos-destroy-anim", 0xA024_1FB6, Skirmish;
@@ -152,13 +155,11 @@ const IMAGE_FIXTURE: &str = "main-eb05f451e-images";
 #[test]
 fn every_frozen_save_has_a_load_case() {
     use std::collections::BTreeSet;
-    let directory = crate::test_fixture::checkout_root().join("tools/save_compatibility/fixtures");
-    let frozen: BTreeSet<_> = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "sav"))
-        .map(|path| path.file_stem().unwrap().to_str().unwrap().to_owned())
-        .collect();
+    let frozen: BTreeSet<_> = frozen_saves::names().into_iter().collect();
+    let layout_named = frozen
+        .iter()
+        .filter(|name| layout_named(name).is_some())
+        .cloned();
     let cases: BTreeSet<_> = RELEASES
         .iter()
         .copied()
@@ -171,6 +172,7 @@ fn every_frozen_save_has_a_load_case() {
             IMAGE_FIXTURE,
         ])
         .map(str::to_owned)
+        .chain(layout_named)
         .collect();
     assert_eq!(
         cases, frozen,
@@ -179,30 +181,36 @@ fn every_frozen_save_has_a_load_case() {
 }
 
 fn fixture(release: &str) -> Vec<u8> {
-    let file_name = format!("{release}.sav");
-    let path = crate::test_fixture::checkout_root()
-        .join("tools/save_compatibility/fixtures")
-        .join(&file_name);
-    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    let sums = crate::test_fixture::text("tools/save_compatibility/fixtures/SHA256SUMS");
-    let digest = sums
-        .lines()
-        .filter_map(|line| line.split_once("  "))
-        .find(|(_, name)| *name == file_name)
-        .unwrap_or_else(|| panic!("missing source digest for {file_name}"))
-        .0;
-    assert_eq!(
-        crate::util::sha256::sha256_hex(&bytes),
-        digest,
-        "{file_name}"
-    );
-    bytes
+    frozen_saves::stored(release)
 }
+
+/// The layout a frozen save's name spells, when it is named for one as the
+/// freeze command names it: `9ABC1234`.
+fn layout_named(name: &str) -> Option<u32> {
+    let spelled = name.len() == 8
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'A'..=b'F').contains(&byte));
+    spelled.then(|| u32::from_str_radix(name, 16).unwrap())
+}
+
+/// The command `freeze_the_current_layout` runs as. The runner then reports
+/// the files it wrote as a source change.
+const FREEZE_COMMAND: &str = "python -m tools.cargo_run -- test --locked -p vera20k-sim-snapshot \
+     --lib -- sim::snapshot::release_save_tests::freeze_the_current_layout --exact --ignored \
+     --nocapture";
 
 #[test]
 fn current_writer_has_a_frozen_player_save() {
-    let latest = RELEASES.last().unwrap();
-    let header = GameSnapshot::read_header(&fixture(latest))
+    let current = crate::sim::snapshot::migration::CURRENT;
+    let (_, frozen) = frozen_saves::of_layout(current).unwrap_or_else(|| {
+        panic!(
+            "no frozen player save holds {current:#010X}, the layout this build writes. Write it \
+             from the checkout root with `{FREEZE_COMMAND}` and commit the new save with its \
+             line in SHA256SUMS."
+        )
+    });
+    let header = GameSnapshot::read_header(&frozen)
         .expect("the current writer must admit its frozen player-save header");
     // A stock snapshot-layout build has no test-support. With its output set,
     // a cfg-only change to the actual player's wire layout fails this row.
@@ -213,6 +221,73 @@ fn current_writer_has_a_frozen_player_save() {
             "stock writer layout"
         );
     }
+}
+
+/// Each save the freeze command wrote resumes and saves again as a released
+/// one does. One that fails does not hide the others.
+#[test]
+fn each_layout_named_save_resumes_and_saves_again() {
+    let failed: Vec<String> = frozen_saves::names()
+        .into_iter()
+        .filter(|name| {
+            let Some(layout) = layout_named(name) else {
+                return false;
+            };
+            let case = name.clone();
+            std::panic::catch_unwind(move || {
+                crate::test_fixture::on_game_stack(move || {
+                    resume_and_save_again(&case, layout, ScenarioGameMode::Skirmish);
+                });
+            })
+            .is_err()
+        })
+        .collect();
+    assert!(failed.is_empty(), "these frozen saves failed: {failed:?}");
+}
+
+/// Writes the frozen save of the layout this build writes when no frozen save
+/// holds it: the frozen save of the newest layout in the save history,
+/// converted to this one and named for it, with its line in `SHA256SUMS`.
+/// Run it with [`FREEZE_COMMAND`] from the checkout root.
+#[test]
+#[ignore = "writes a local frozen save; tools/save_compatibility/fixtures/README.md"]
+fn freeze_the_current_layout() {
+    crate::test_fixture::on_game_stack(|| {
+        use std::io::Write;
+
+        let current = crate::sim::snapshot::migration::CURRENT;
+        if let Some((name, _)) = frozen_saves::of_layout(current) {
+            println!("{name}.sav already holds {current:#010X}");
+            return;
+        }
+        let (source, _) = frozen_saves::newest().expect("a frozen save of an older layout");
+        let name = format!("{current:08X}");
+        let frozen =
+            crate::sim::snapshot::migration::migrate_named(frozen_saves::decoded(&source), &name)
+                .unwrap_or_else(|error| panic!("converting {source}.sav: {error}"));
+        GameSnapshot::read_header(&frozen).expect("this build admits the save it converted");
+        let folder = crate::test_fixture::checkout_root().join(frozen_saves::FOLDER);
+        std::fs::File::create_new(folder.join(format!("{name}.sav")))
+            .and_then(|mut file| file.write_all(&frozen))
+            .unwrap();
+        let sums = folder.join("SHA256SUMS");
+        let listed = std::fs::read_to_string(&sums).unwrap();
+        let separator = if listed.is_empty() || listed.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        let line = format!(
+            "{separator}{}  {name}.sav\n",
+            crate::util::sha256::sha256_hex(&frozen)
+        );
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&sums)
+            .and_then(|mut file| file.write_all(line.as_bytes()))
+            .unwrap();
+        println!("wrote {name}.sav, {source}.sav converted to {current:#010X}");
+    });
 }
 
 /// A loose, redistributable temperate theater with one clear ground tile.
@@ -460,6 +535,29 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
                 } else {
                     992
                 })
+            );
+        }
+        if release == "v0.4.9-units" {
+            let find = |name| {
+                sim.entities()
+                    .iter_sorted()
+                    .find(|(_, entity)| sim.interner().resolve(entity.type_ref()) == name)
+                    .unwrap_or_else(|| panic!("the saved {name}"))
+            };
+            let owner = |name| sim.interner().resolve(find(name).1.owner());
+            // The controller still holds the vehicle it took.
+            let (controller, mind) = find("MIND");
+            let (victim, held) = find("APC");
+            let manager = mind.capture_manager().expect("the saved capture manager");
+            assert!(manager.victims_for_test().eq([victim]));
+            assert_eq!(held.seldom.mind_control.controller(), Some(controller));
+            assert_eq!((owner("APC"), owner("RIG")), ("Americans", "Russians"));
+            // The tank keeps its cloak and its Attack order.
+            let (tank_id, tank) = find("TANK");
+            assert!(tank.cloak().is_some());
+            assert_eq!(
+                sim.entities().attack_target_of(tank_id),
+                Some(crate::sim::combat::TargetKind::Entity(find("RIG").0))
             );
         }
     };
@@ -825,3 +923,6 @@ fn resume_player_file(
 
 #[path = "release_save_tests/early_columns_tests.rs"]
 mod early_columns_tests;
+
+#[path = "release_save_tests/rules_digest_tests.rs"]
+mod rules_digest_tests;

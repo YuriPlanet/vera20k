@@ -7,13 +7,13 @@ use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::StringInterner;
 
 /// Read the existing type, Building occupants and bunker owners. Native checks
 /// the receiver's type first, then Building occupant count, then Building+2E4
 /// (installed tank), and finally the receiver type's ThreatPosed+670.
-pub(crate) fn live_threat_posed(
+pub fn live_threat_posed(
     candidate: &GameEntity,
     candidate_type: Option<&ObjectType>,
     entities: &EntityStore,

@@ -816,3 +816,1143 @@ fn gsi_05_14_death_debris_joins_the_live_order_the_hash_and_the_snapshot() {
     );
     sim.object_stores_for_test().debug_assert_membership();
 }
+
+#[test]
+fn drain_links_clear_on_detach_all() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [VehicleTypes]\n0=DRAINER\n\
+         [BuildingTypes]\n0=POWERPLANT\n\
+         [DRAINER]\nStrength=200\nArmor=light\n\
+         [POWERPLANT]\nStrength=500\nArmor=wood\nPower=200\n",
+    ))
+    .expect("drain rules");
+    let mut sim = Simulation::with_seed(7);
+    let drainer_owner = sim.interner.intern("YuriCountry");
+    let target_owner = sim.interner.intern("Americans");
+
+    let mut drainer = GameEntity::test_default(10, "DRAINER", "YuriCountry", 4, 4);
+    drainer.set_owner_for_test(drainer_owner);
+    drainer.set_type_ref_for_test(sim.interner.intern("DRAINER"));
+    drainer.drain.set_target_for_test(Some(20));
+    sim.substrate.entities.insert(drainer);
+    let _ = sim.reveal(10);
+
+    let mut plant = GameEntity::test_default_of_category(
+        20,
+        "POWERPLANT",
+        "Americans",
+        6,
+        4,
+        EntityCategory::Structure,
+    );
+    plant.set_owner_for_test(target_owner);
+    plant.set_type_ref_for_test(sim.interner.intern("POWERPLANT"));
+    plant.drain.set_draining_me_for_test(Some(10));
+    sim.substrate.entities.insert(plant);
+    let _ = sim.reveal(20);
+
+    sim.detach_all_pointer_expired(10, &rules, &mut crate::sim::world::FrameEffects::default());
+
+    assert_eq!(
+        sim.substrate.entities.get(10).unwrap().drain.target(),
+        None,
+        "cloaking/limbo detach clears the drainer's drain target"
+    );
+    assert_eq!(
+        sim.substrate.entities.get(20).unwrap().drain.draining_me(),
+        None,
+        "cloaking/limbo detach clears the building's drainer link"
+    );
+}
+
+#[test]
+fn dead_unit_skips_post_foot_repair_seek_and_visceroid_rng() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [VehicleTypes]\n0=VISC\n1=DRON\n\
+         [BuildingTypes]\n0=DEPOT\n\
+         [Warheads]\n0=DroneWH\n\
+         [VISC]\nStrength=100\nArmor=light\nSmallVisceroid=yes\nAmmo=4\nInitialAmmo=0\nReload=1\n\
+         [DRON]\nStrength=100\nArmor=light\nPrimary=DroneJump\n\
+         [DroneJump]\nDamage=50\nROF=10\nRange=4\nWarhead=DroneWH\n\
+         [DroneWH]\nParasite=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [DEPOT]\nStrength=500\nArmor=wood\nUnitRepair=yes\nNumberOfDocks=1\n",
+    ))
+    .expect("dead unit tail rules");
+    let mut sim = Simulation::with_seed(11);
+    let owner = sim.interner.intern("Russians");
+    let enemy = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, false, 1000, 10,
+    ));
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        enemy, 1, None, false, 1000, 10,
+    ));
+
+    let mut depot = GameEntity::test_default_of_category(
+        20,
+        "DEPOT",
+        "Russians",
+        6,
+        5,
+        EntityCategory::Structure,
+    );
+    depot.set_owner_for_test(owner);
+    depot.set_type_ref_for_test(sim.interner.intern("DEPOT"));
+    depot.seldom.radio_contacts.set_capacity(1);
+    sim.substrate.entities.insert(depot);
+    let _ = sim.reveal_entity_with_rules(20, &rules);
+
+    let mut unit = GameEntity::test_default(10, "VISC", "Russians", 4, 5);
+    unit.set_owner_for_test(owner);
+    unit.set_type_ref_for_test(sim.interner.intern("VISC"));
+    unit.initialize_ammo_from_type(rules.object("VISC").expect("VISC type"));
+    unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    sim.substrate.entities.insert(unit);
+    sim.substrate
+        .entities
+        .health_mut_for_test(10)
+        .unwrap()
+        .set_for_test(1);
+    let _ = sim.reveal_entity_with_rules(10, &rules);
+
+    let mut drone = GameEntity::test_default(30, "DRON", "Americans", 4, 5);
+    drone.set_owner_for_test(enemy);
+    drone.set_type_ref_for_test(sim.interner.intern("DRON"));
+    drone.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    drone.parasite_mut().allocate_class(0);
+    sim.substrate.entities.insert(drone);
+    let _ = sim.reveal_entity_with_rules(30, &rules);
+
+    let mut effects = crate::sim::world::FrameEffects::default();
+    sim.parasite_attach(30, Some(10), &rules, &mut effects);
+    // Advance the binary frame past the parasite's initial bite delay so the
+    // lethal parasite tick kills the 1-HP vehicle inside Foot AI.
+    sim.session.set_binary_frame_for_test(16);
+
+    let mut ctx = crate::sim::world::techno_ai::ObjectAiCtx::default();
+    let _ = sim.advance_live_object_turn(10, &rules, &mut ctx);
+
+    assert!(
+        !sim.substrate.entities.is_object_alive(10),
+        "parasite tick must kill the 1-HP vehicle during Foot AI"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(10)
+            .unwrap()
+            .ammo()
+            .map(|ammo| ammo.current()),
+        Some(0),
+        "dead unit must not reload ammo after lethal Foot tick"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(20)
+            .unwrap()
+            .seldom
+            .radio_contacts
+            .slot(0),
+        None,
+        "dead AI unit must not acquire a Service Depot radio slot"
+    );
+}
+
+#[test]
+fn stationary_transport_closes_door_unless_loading_passenger_answers_roger() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [InfantryTypes]\n0=GI\n\
+         [VehicleTypes]\n0=APC\n\
+         [GI]\nStrength=100\nArmor=none\nSpeed=4\n\
+         [APC]\nStrength=200\nArmor=heavy\nPassengers=5\nSizeLimit=5\nDeployTime=0\n",
+    ))
+    .expect("apc door rules");
+    let mut sim = Simulation::with_seed(13);
+    let owner = sim.interner.intern("Americans");
+
+    let mut apc = GameEntity::test_default(10, "APC", "Americans", 5, 5);
+    apc.set_owner_for_test(owner);
+    apc.set_type_ref_for_test(sim.interner.intern("APC"));
+    apc.open_door(0, 0);
+    apc.advance_door(0);
+    assert_eq!(apc.door_phase(), crate::sim::door::DoorPhase::OpenStable);
+    apc.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    sim.substrate.entities.insert(apc);
+    let _ = sim.reveal(10);
+
+    let mut gi = GameEntity::test_default_of_category(
+        11,
+        "GI",
+        "Americans",
+        4,
+        5,
+        EntityCategory::Infantry,
+    );
+    gi.set_owner_for_test(owner);
+    gi.set_type_ref_for_test(sim.interner.intern("GI"));
+    sim.substrate.entities.insert(gi);
+    let _ = sim.reveal(11);
+
+    // Link GI on Mission::Enter as contact 0: door must stay open.
+    sim.substrate
+        .entities
+        .get_mut(10)
+        .unwrap()
+        .seldom
+        .radio_contacts
+        .set_slot(0, 11);
+    sim.substrate
+        .entities
+        .mission_mut_for_test(11)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Enter),
+            0,
+        );
+    let mut ctx = crate::sim::world::techno_ai::ObjectAiCtx::default();
+    let _ = sim.advance_live_object_turn(10, &rules, &mut ctx);
+    assert_eq!(
+        sim.substrate.entities.get(10).unwrap().door_phase(),
+        crate::sim::door::DoorPhase::OpenStable,
+        "door stays open while linked passenger is entering"
+    );
+
+    // Once the passenger switches to Guard, the stationary transport closes its door.
+    sim.substrate
+        .entities
+        .mission_mut_for_test(11)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+            0,
+        );
+    let mut ctx = crate::sim::world::techno_ai::ObjectAiCtx::default();
+    let _ = sim.advance_live_object_turn(10, &rules, &mut ctx);
+    assert_eq!(
+        sim.substrate.entities.get(10).unwrap().door_phase(),
+        crate::sim::door::DoorPhase::Closing,
+        "stationary transport closes open door when no passenger is loading"
+    );
+}
+
+#[test]
+fn imbue_locomotor_rejects_tunnel_and_mech_and_ship_piggyback_can_end() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [VehicleTypes]\n0=VICTIM\n1=FIRER\n\
+         [VICTIM]\nStrength=200\nArmor=heavy\n\
+         [FIRER]\nStrength=200\nArmor=heavy\n",
+    ))
+    .expect("locomotor imbue rules");
+    let mut sim = Simulation::with_seed(17);
+    let owner = sim.interner.intern("YuriCountry");
+    let enemy = sim.interner.intern("Americans");
+
+    let mut firer = GameEntity::test_default(1, "FIRER", "YuriCountry", 4, 4);
+    firer.set_owner_for_test(owner);
+    firer.set_type_ref_for_test(sim.interner.intern("FIRER"));
+    sim.substrate.entities.insert(firer);
+    let _ = sim.reveal(1);
+
+    let mut victim = GameEntity::test_default(2, "VICTIM", "Americans", 5, 4);
+    victim.set_owner_for_test(enemy);
+    victim.set_type_ref_for_test(sim.interner.intern("VICTIM"));
+    victim.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    sim.substrate.entities.insert(victim);
+    let _ = sim.reveal(2);
+
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let jumpjet_override = crate::rules::jumpjet_params::JumpjetOverride::default();
+    for kind in [LocomotorKind::Tunnel, LocomotorKind::Mech] {
+        sim.imbue_locomotor(1, 2, kind, &jumpjet_override, &rules, None, &mut effects);
+        let loco = sim
+            .substrate
+            .entities
+            .get(2)
+            .unwrap()
+            .locomotor
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            loco.active_kind(),
+            LocomotorKind::Drive,
+            "{kind:?} does not support piggyback and must not be imbued"
+        );
+    }
+
+    let mut ship_carrier = GameEntity::test_default(3, "VICTIM", "Americans", 6, 4);
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+    assert!(loco.begin_piggyback(LocomotorKind::Ship, 0));
+    ship_carrier.locomotor = Some(loco);
+    assert!(
+        crate::sim::movement::locomotor_owner::piggyback_end_admitted(&ship_carrier),
+        "idle piggybacked Ship locomotor must be allowed to end"
+    );
+}
+
+#[test]
+fn mcv_deploy_and_undeploy_move_attached_trigger_tag() {
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[VehicleTypes]\n0=AMCV\n\
+             [BuildingTypes]\n0=GACNST\n\
+             [AMCV]\nStrength=600\nArmor=heavy\nSpeed=4\nDeploysInto=GACNST\n\
+             [GACNST]\nStrength=1000\nArmor=wood\nConstructionYard=yes\nUndeploysInto=AMCV\nDeployFacing=0\n\
+             [Clear]\nBuildable=yes\n",
+        ),
+        &IniFile::from_str("[GACNST]\nFoundation=3x3\n"),
+    )
+    .expect("mcv tag rules");
+    rules.set_buildup_control_for_test("GACNST", [0, 17, 3]);
+    let mut sim = Simulation::with_seed(19);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let owner = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, true, 5000, 10,
+    ));
+
+    let mcv = sim
+        .spawn_object_at_height("AMCV", "Americans", 10, 10, 0, 0, &rules)
+        .expect("spawn MCV");
+    let tag_ty = sim
+        .trigger_runtime
+        .tag_type_for_test("mcv-objective")
+        .expect("tag type");
+    let tag = sim.construct_trigger_tag_for_test(tag_ty);
+    sim.trigger_runtime.replace_trigger_tag_attachment_for_test(
+        crate::sim::trigger_runtime::TagAttachment::Object(mcv),
+        Some(tag),
+    );
+    assert_eq!(sim.trigger_runtime.object_tag(mcv), Some(tag));
+    assert_eq!(sim.trigger_runtime.tag(tag).unwrap().refs_for_test(), 1);
+
+    assert!(sim.deploy_mcv(
+        mcv,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let yard = sim
+        .substrate
+        .entities
+        .values()
+        .find(|e| sim.interner.resolve(e.type_ref()) == "GACNST")
+        .expect("deployed yard")
+        .stable_id();
+    assert_eq!(
+        sim.trigger_runtime.object_tag(yard),
+        Some(tag),
+        "MCV deploy must move its trigger tag onto the deployed building"
+    );
+    assert_eq!(sim.trigger_runtime.object_tag(mcv), None);
+    assert_eq!(sim.trigger_runtime.tag(tag).unwrap().refs_for_test(), 1);
+
+    sim.finish_undeploy(
+        yard,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let repacked = sim
+        .substrate
+        .entities
+        .values()
+        .find(|e| {
+            sim.interner.resolve(e.type_ref()) == "AMCV"
+                && sim.substrate.entities.is_object_alive(e.stable_id())
+        })
+        .expect("repacked MCV")
+        .stable_id();
+    assert_eq!(
+        sim.trigger_runtime.object_tag(repacked),
+        Some(tag),
+        "building undeploy must move its trigger tag back onto the repacked vehicle"
+    );
+    assert_eq!(sim.trigger_runtime.object_tag(yard), None);
+    assert_eq!(sim.trigger_runtime.tag(tag).unwrap().refs_for_test(), 1);
+}
+
+#[test]
+fn unplaced_building_limbo_preserves_house_self_heal_count() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=CAHOSP\n\
+         [CAHOSP]\nStrength=600\nArmor=wood\nInfantryGainSelfHeal=1\nUnitsGainSelfHeal=1\n\
+         [Clear]\nBuildable=yes\n",
+    ))
+    .expect("self-heal rules");
+    let mut sim = Simulation::with_seed(23);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let owner = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, true, 5000, 10,
+    ));
+
+    let placed = sim
+        .spawn_object("CAHOSP", "Americans", 8, 8, 0, &rules)
+        .expect("placed hospital");
+    assert!(
+        sim.substrate
+            .entities
+            .get(placed)
+            .unwrap()
+            .building_art
+            .actually_placed()
+    );
+    assert_eq!(sim.houses[&owner].self_heal_infantry(), 1);
+    assert_eq!(sim.houses[&owner].self_heal_units(), 1);
+
+    // Construct a second hospital in Construction (so it enters the map
+    // without running building opening / setting actually_placed), then limbo it.
+    let unplaced = sim
+        .construct_object_limbo_at_height(
+            "CAHOSP",
+            "Americans",
+            12,
+            12,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("unplaced hospital");
+    sim.substrate
+        .entities
+        .mission_mut_for_test(unplaced)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(
+                crate::sim::mission::MissionType::Construction,
+            ),
+            0,
+        );
+    let _ = sim.reveal_entity_with_rules(unplaced, &rules);
+    assert!(
+        !sim.substrate.entities.status(unplaced).unwrap().in_limbo(),
+        "constructing hospital must be on the map before limbo"
+    );
+    assert!(
+        !sim.substrate
+            .entities
+            .get(unplaced)
+            .unwrap()
+            .building_art
+            .actually_placed(),
+        "constructing hospital must not be marked actually_placed"
+    );
+    let _ = sim.techno_limbo_with_context(unplaced, crate::sim::world::UninitContext::new(&rules));
+
+    assert_eq!(
+        sim.houses[&owner].self_heal_infantry(),
+        1,
+        "limboing a building that was never opened must not revoke house infantry self-heal"
+    );
+    assert_eq!(
+        sim.houses[&owner].self_heal_units(),
+        1,
+        "limboing a building that was never opened must not revoke house unit self-heal"
+    );
+}
+
+#[test]
+fn cloakable_unit_revealed_outside_playfield_cloaks_immediately() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=SUB\n\
+         [SUB]\nStrength=200\nArmor=heavy\nCloakable=yes\n",
+    ))
+    .expect("cloak rules");
+    let mut sim = Simulation::with_seed(29);
+    sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
+        base: 70,
+        off_fc: 2,
+        off_100: 8,
+        off_104: 65,
+        off_108: 62,
+    }));
+    let owner = sim.interner.intern("Russians");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, true, 5000, 10,
+    ));
+
+    // Place at (1, 1), which lies outside the configured playfield diamond.
+    let sub = sim
+        .construct_object_limbo_at_height(
+            "SUB",
+            "Russians",
+            1,
+            1,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("construct SUB");
+    let outcome = sim.reveal_entity_with_rules(sub, &rules);
+    assert!(matches!(
+        outcome,
+        crate::sim::world::RevealOutcome::Revealed { .. }
+    ));
+    assert!(
+        !sim.substrate.entities.status(sub).unwrap().in_playfield(),
+        "test coordinate must be outside playfield"
+    );
+    assert_eq!(
+        sim.substrate.entities.cloak(sub).map(|c| c.state()),
+        Some(2),
+        "cloakable vehicle revealed off-playfield must immediately enter Cloaked state"
+    );
+}
+
+#[test]
+fn foot_reveal_restores_locomotor_power_clears_path_and_syncs_open_topped_riders() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n0=GI\n\
+         [VehicleTypes]\n0=BFRT\n\
+         [GI]\nStrength=100\nArmor=none\nSpeed=4\n\
+         [BFRT]\nStrength=400\nArmor=heavy\nSpeed=4\nPassengers=5\nOpenTopped=yes\n",
+    ))
+    .expect("open-topped reveal rules");
+    let mut sim = Simulation::with_seed(31);
+    let owner = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, true, 5000, 10,
+    ));
+
+    let mut rider = GameEntity::test_default_of_category(
+        20,
+        "GI",
+        "Americans",
+        2,
+        2,
+        EntityCategory::Infantry,
+    );
+    rider.set_owner_for_test(owner);
+    rider.set_type_ref_for_test(sim.interner.intern("GI"));
+    rider.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
+        10, false,
+    ));
+    sim.substrate.entities.insert(rider);
+
+    let mut cargo = crate::sim::passenger::PassengerCargo::new(5, 1.0);
+    cargo.board_forced_chain(&[(20, 1.0)]);
+    let mut bfrt = GameEntity::test_default(10, "BFRT", "Americans", 15, 18);
+    bfrt.set_owner_for_test(owner);
+    bfrt.set_type_ref_for_test(sim.interner.intern("BFRT"));
+    bfrt.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Drive);
+    loco.power_off();
+    bfrt.locomotor = Some(loco);
+    bfrt.navigation
+        .set_path_replay_for_test(crate::sim::components::FootPathQueue::for_test(
+            vec![3],
+            0,
+            Some((15, 18)),
+        ));
+    sim.substrate.entities.insert(bfrt);
+
+    let outcome = sim.reveal_entity_with_rules(10, &rules);
+    assert!(matches!(
+        outcome,
+        crate::sim::world::RevealOutcome::Revealed { .. }
+    ));
+
+    let revealed = sim.substrate.entities.get(10).unwrap();
+    assert!(
+        revealed.locomotor.as_ref().unwrap().is_powered(),
+        "revealing a foot object restores locomotor power"
+    );
+    assert_eq!(
+        revealed.navigation.path_replay().first_direction(),
+        None,
+        "revealing a foot object clears its stale path head"
+    );
+    let synced_rider = sim.substrate.entities.get(20).unwrap();
+    assert_eq!(
+        (synced_rider.position.rx(), synced_rider.position.ry()),
+        (15, 18),
+        "revealing a loaded OpenTopped transport syncs rider coordinates"
+    );
+}
+
+#[test]
+fn placement_scope_limbo_preserves_base_reservation_and_unplaced_purifier_excluded() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=GAOREP\n\
+         [GAOREP]\nStrength=1000\nArmor=wood\nOrePurifier=yes\n\
+         [Clear]\nBuildable=yes\n",
+    ))
+    .expect("purifier rules");
+    let mut sim = Simulation::with_seed(37);
+    let owner = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, true, 5000, 10,
+    ));
+
+    let mut purifier = GameEntity::test_default_of_category(
+        10,
+        "GAOREP",
+        "Americans",
+        10,
+        10,
+        EntityCategory::Structure,
+    );
+    purifier.set_owner_for_test(owner);
+    purifier.set_type_ref_for_test(sim.interner.intern("GAOREP"));
+    purifier
+        .seldom
+        .type_facts
+        .set_base_reservation_spacing_for_test(Some(1));
+    sim.substrate.entities.insert(purifier);
+    let _ = sim.reveal_entity_with_rules(10, &rules);
+    assert_eq!(sim.substrate.base_reservations.raw_mask(None, 10, 10), 1);
+
+    // Put the purifier on Guard so only actually_placed distinguishes it from an
+    // opened purifier. Before building opening marks actually_placed, it must not count.
+    let _ = sim.substrate.mission_assign_exact(
+        10,
+        crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+        0,
+    );
+    let (entity, status, mission) = (
+        sim.substrate.entities.get(10).unwrap(),
+        sim.substrate.entities.status(10).unwrap(),
+        sim.substrate.entities.mission(10).unwrap(),
+    );
+    assert!(
+        !crate::sim::miner::miner_system::counts_as_purifier(
+            &sim.interner,
+            &rules,
+            entity,
+            status,
+            mission,
+        ),
+        "purifier not yet opened onto the map must not count for deposit bonus"
+    );
+
+    // Concealing inside an active placement scope must preserve base reservations.
+    sim.with_object_placement_scope(|sim| {
+        let _ = sim.techno_limbo_with_context(10, crate::sim::world::UninitContext::new(&rules));
+    });
+    assert_eq!(
+        sim.substrate.base_reservations.raw_mask(None, 10, 10),
+        1,
+        "limbo during scenario placement scope must not release base area reservations"
+    );
+
+    // Re-reveal in Guard, open onto map, verify purifier counts, then conceal outside scope.
+    let _ = sim.reveal_entity_with_rules(10, &rules);
+    let _ = sim.substrate.mission_assign_exact(
+        10,
+        crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+        0,
+    );
+    sim.grand_opening(
+        10,
+        false,
+        false,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let (entity, status, mission) = (
+        sim.substrate.entities.get(10).unwrap(),
+        sim.substrate.entities.status(10).unwrap(),
+        sim.substrate.entities.mission(10).unwrap(),
+    );
+    assert!(
+        crate::sim::miner::miner_system::counts_as_purifier(
+            &sim.interner,
+            &rules,
+            entity,
+            status,
+            mission,
+        ),
+        "opened purifier must count for deposit bonus"
+    );
+
+    let _ = sim.techno_limbo_with_context(10, crate::sim::world::UninitContext::new(&rules));
+    assert_eq!(
+        sim.substrate.base_reservations.raw_mask(None, 10, 10),
+        0,
+        "normal limbo outside placement scope releases base area reservations"
+    );
+}
+
+#[test]
+fn grand_opening_activates_operational_gap_generator_immediately() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=GAGAP\n\
+         [GAGAP]\nStrength=600\nArmor=wood\nGapGenerator=yes\nGapRadiusInCells=8\nPowered=no\n\
+         [Clear]\nBuildable=yes\n",
+    ))
+    .expect("gap rules");
+    let mut sim = Simulation::with_seed(41);
+    sim.fog.set_width_for_test(32);
+    sim.fog.set_height_for_test(32);
+    let owner = sim.interner.intern("Americans");
+    let enemy = sim.interner.intern("Russians");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, true, 5000, 10,
+    ));
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        enemy, 1, None, true, 5000, 10,
+    ));
+    sim.fog.ensure_viewer(enemy);
+
+    let mut gap = GameEntity::test_default_of_category(
+        10,
+        "GAGAP",
+        "Americans",
+        16,
+        16,
+        EntityCategory::Structure,
+    );
+    gap.set_owner_for_test(owner);
+    gap.set_type_ref_for_test(sim.interner.intern("GAGAP"));
+    sim.substrate.entities.insert(gap);
+    let _ = sim.reveal_entity_with_rules(10, &rules);
+    let _ = sim.substrate.mission_assign_exact(
+        10,
+        crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+        0,
+    );
+
+    sim.grand_opening(
+        10,
+        false,
+        false,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    let active_for_enemy = sim
+        .substrate
+        .entities
+        .get(10)
+        .unwrap()
+        .building
+        .gap_generator
+        .viewers()
+        .get(&enemy)
+        .is_some_and(|deposit| deposit.active());
+    assert!(
+        active_for_enemy,
+        "operational GapGenerator=yes structure must activate its shroud gap immediately in grand_opening"
+    );
+}
+
+#[test]
+fn deploy_order_refuses_emp_disabled_unit_until_emp_clears() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=AMCV\n\
+         [BuildingTypes]\n0=GACNST\n\
+         [AMCV]\nStrength=600\nArmor=heavy\nSpeed=4\nDeploysInto=GACNST\n\
+         [GACNST]\nStrength=1000\nArmor=wood\n",
+    ))
+    .expect("deploy emp rules");
+    let mut sim = Simulation::with_seed(43);
+    let owner = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, true, 5000, 10,
+    ));
+
+    let mut mcv = GameEntity::test_default(10, "AMCV", "Americans", 10, 10);
+    mcv.set_owner_for_test(owner);
+    mcv.set_type_ref_for_test(sim.interner.intern("AMCV"));
+    mcv.set_emp_remaining_for_test(15);
+    sim.substrate.entities.insert(mcv);
+    let _ = sim.reveal_entity_with_rules(10, &rules);
+
+    let mut effects = crate::sim::world::FrameEffects::default();
+    assert!(
+        !crate::sim::deploy::issue_order(&mut sim, 10, &rules, &mut effects),
+        "deploy order must be refused while the actor is disabled by EMP"
+    );
+
+    sim.substrate
+        .entities
+        .get_mut(10)
+        .unwrap()
+        .set_emp_remaining_for_test(0);
+    assert!(
+        crate::sim::deploy::issue_order(&mut sim, 10, &rules, &mut effects),
+        "deploy order succeeds once EMP lock expires"
+    );
+}
+
+#[test]
+fn victim_side_detach_all_clears_drainers_link_and_power() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\n\
+         [VehicleTypes]\n0=DRAINER\n\
+         [BuildingTypes]\n0=POWERPLANT\n\
+         [DRAINER]\nStrength=200\nArmor=light\n\
+         [POWERPLANT]\nStrength=500\nArmor=wood\nPower=200\n",
+    ))
+    .expect("victim drain rules");
+    let mut sim = Simulation::with_seed(53);
+    let drainer_owner = sim.interner.intern("YuriCountry");
+    let target_owner = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        drainer_owner,
+        0,
+        None,
+        false,
+        1000,
+        10,
+    ));
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        target_owner,
+        1,
+        None,
+        true,
+        1000,
+        10,
+    ));
+
+    let mut drainer = GameEntity::test_default(10, "DRAINER", "YuriCountry", 4, 4);
+    drainer.set_owner_for_test(drainer_owner);
+    drainer.set_type_ref_for_test(sim.interner.intern("DRAINER"));
+    drainer.drain.set_target_for_test(Some(20));
+    sim.substrate.entities.insert(drainer);
+    let _ = sim.reveal(10);
+
+    let mut plant = GameEntity::test_default_of_category(
+        20,
+        "POWERPLANT",
+        "Americans",
+        6,
+        4,
+        EntityCategory::Structure,
+    );
+    plant.set_owner_for_test(target_owner);
+    plant.set_type_ref_for_test(sim.interner.intern("POWERPLANT"));
+    plant.drain.set_draining_me_for_test(Some(10));
+    sim.substrate.entities.insert(plant);
+    let _ = sim.reveal(20);
+
+    // Detaching the drained victim building must also clear the drainer's link.
+    sim.detach_all_pointer_expired(20, &rules, &mut crate::sim::world::FrameEffects::default());
+
+    assert_eq!(
+        sim.substrate.entities.get(10).unwrap().drain.target(),
+        None,
+        "victim-side detach must clear the drainer's active drain target"
+    );
+    assert_eq!(
+        sim.substrate.entities.get(20).unwrap().drain.draining_me(),
+        None,
+        "victim-side detach must clear the building's drainer link"
+    );
+}
+
+#[test]
+fn hover_pad_opening_spawns_pad_aircraft_at_building_center_with_tether_and_balanced_scope() {
+    let art = IniFile::from_str("[HPAD]\nFoundation=2x2\nDockingOffset0=256,128,0\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nSeparateAircraft=no\nPadAircraft=ORCA\n\
+             [Countries]\n0=Americans\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [BuildingTypes]\n0=HPAD\n\
+             [ORCA]\nStrength=150\nSpeed=12\nArmor=light\nDock=HPAD\n\
+             [HPAD]\nStrength=600\nArmor=wood\nHelipad=yes\nHoverPad=yes\nNumberOfDocks=1\n\
+             [Clear]\nBuildable=yes\n",
+        ),
+        &art,
+    )
+    .expect("hover pad rules");
+    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+    let mut sim = Simulation::with_seed(59);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner.intern("Americans");
+    sim.houses.register(crate::sim::house_state::HouseState::new(
+        owner, 0, None, true, 5000, 10,
+    ));
+
+    let pad = sim
+        .construct_object_limbo_at_height(
+            "HPAD",
+            "Americans",
+            10,
+            10,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("construct HPAD");
+    sim.substrate
+        .entities
+        .mission_mut_for_test(pad)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(
+                crate::sim::mission::MissionType::Construction,
+            ),
+            0,
+        );
+    let _ = sim.reveal_constructed_object_at_coord_with_overlay_context(
+        pad,
+        crate::sim::components::DriveCoord {
+            x: 10 * 256,
+            y: 10 * 256,
+            z: 0,
+        },
+        0,
+        crate::sim::world::PlacementEvidence::EvaluateMark,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let pad_center = {
+        let (building, status) = sim.substrate.entities.get_with_status(pad).unwrap();
+        crate::sim::movement::ground_pose::object_get_coords(
+            building,
+            status.on_bridge(),
+            sim.map.resolved_terrain.as_ref(),
+        )
+    };
+    let pad_dock = crate::sim::movement::building_dock_coordinate(
+        &sim.substrate.entities,
+        pad,
+        None,
+        sim.map.resolved_terrain.as_ref(),
+        &rules,
+        &sim.interner,
+    )
+    .expect("dock coordinate");
+    assert_ne!(
+        (pad_center.x, pad_center.y),
+        (pad_dock.x, pad_dock.y),
+        "test fixture must have a non-zero DockingOffset0"
+    );
+
+    sim.grand_opening(
+        pad,
+        false,
+        false,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    assert_eq!(
+        sim.object_placement_scope_depth(),
+        0,
+        "placement scope around bundled PadAircraft spawn must close cleanly"
+    );
+    let aircraft = sim
+        .substrate
+        .entities
+        .values()
+        .find(|e| sim.interner.resolve(e.type_ref()) == "ORCA")
+        .expect("HoverPad opening must spawn bundled PadAircraft");
+    let air_id = aircraft.stable_id();
+    let (air_entity, air_status) = sim.substrate.entities.get_with_status(air_id).unwrap();
+    let air_coord = crate::sim::movement::ground_pose::object_get_coords(
+        air_entity,
+        air_status.on_bridge(),
+        sim.map.resolved_terrain.as_ref(),
+    );
+    assert_eq!(
+        (air_coord.x, air_coord.y),
+        (pad_center.x, pad_center.y),
+        "bundled PadAircraft must spawn at building center rather than DockingOffset0"
+    );
+    assert_eq!(
+        air_entity.seldom.radio_contacts.slot(0),
+        Some(pad),
+        "bundled PadAircraft must establish Hello radio contact with its pad"
+    );
+    assert_eq!(
+        air_entity.seldom.tether.partner(),
+        Some(pad),
+        "bundled PadAircraft must be tethered to its pad"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(pad)
+            .unwrap()
+            .seldom
+            .tether
+            .partner(),
+        Some(air_id),
+        "pad must record reciprocal tether with its bundled PadAircraft"
+    );
+}
+
+#[test]
+fn phobos_attach_effect_lethal_expire_bails_out_of_common_turn_steps() {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n\
+         [VehicleTypes]\n0=VICTIM\n\
+         [VICTIM]\nStrength=10\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=DOOM\nAttachEffect.Delays=-1\n\
+         [HIT]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [EXPW]\nDamage=100\nRange=1\nWarhead=HIT\n\
+         [AttachEffectTypes]\n0=DOOM\n\
+         [DOOM]\nDuration=2\nExpireWeapon=EXPW\nExpireWeapon.TriggerOn=expire\n",
+    ))
+    .expect("attach effect bailout rules");
+    assert!(rules.phobos());
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 67);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let victim = sim
+        .spawn_object("VICTIM", "Americans", 12, 12, 0, &rules)
+        .expect("spawn victim");
+    assert_eq!(sim.substrate.entities.health(victim).unwrap().current(), 10);
+
+    // Tick until Duration=2 expires mid-turn inside techno_common_steps and kills
+    // the victim; the post-AttachEffect alive guard must bail out cleanly.
+    for _ in 0..4 {
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+    }
+    assert!(
+        sim.substrate.entities.get(victim).is_none()
+            || !sim
+                .substrate
+                .entities
+                .status(victim)
+                .unwrap()
+                .is_object_alive(),
+        "lethal ExpireWeapon during AttachEffect update must kill the owner and bail out cleanly"
+    );
+}
+
+#[test]
+fn repeat_uninit_on_smudge_and_spotlight_skips_second_limbo_expiry_broadcast() {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[Countries]\n0=Americans\n\
+         [BuildingTypes]\n0=GUARD\n\
+         [GUARD]\nStrength=500\nHasSpotlight=yes\n",
+    ))
+    .expect("spotlight rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 71);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let tower = sim
+        .spawn_object("GUARD", "Americans", 10, 10, 0, &rules)
+        .expect("spawn spotlight tower");
+    let spotlight_id = sim
+        .substrate
+        .entities
+        .get(tower)
+        .unwrap()
+        .building
+        .building_light
+        .light()
+        .expect("HasSpotlight=yes building must create a spotlight");
+
+    // Register tower as an explicit expiry listener for its spotlight to count
+    // broadcasts across first vs repeat UnInit.
+    sim.lifecycle_test_events.clear();
+    sim.uninit(spotlight_id);
+    let first_visits = sim
+        .lifecycle_test_events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                crate::sim::world::LifecycleTestEvent::UninitRemovalListenerVisited {
+                    expired_id,
+                    ..
+                } if *expired_id == spotlight_id
+            )
+        })
+        .count();
+    assert_eq!(
+        first_visits, 2,
+        "first active Spotlight UnInit broadcasts both direct and limbo-phase expiry"
+    );
+    assert!(
+        !sim.substrate.spotlights.get(spotlight_id).unwrap().alive(),
+        "Spotlight must be marked not alive after UnInit"
+    );
+
+    // Repeat UnInit while already retired must skip the limbo-phase broadcast.
+    let before_repeat = sim.lifecycle_test_events.len();
+    sim.uninit(spotlight_id);
+    let repeat_visits = sim.lifecycle_test_events[before_repeat..]
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                crate::sim::world::LifecycleTestEvent::UninitRemovalListenerVisited {
+                    expired_id,
+                    ..
+                } if *expired_id == spotlight_id
+            )
+        })
+        .count();
+    assert_eq!(
+        repeat_visits, 1,
+        "repeat Spotlight UnInit while already retired must skip the limbo-phase broadcast"
+    );
+
+    // Smudge marks in_limbo on first UnInit so repeat UnInit likewise skips the limbo broadcast.
+    sim.map.smudge_grid = Some(crate::sim::smudge_grid::SmudgeGrid::new(8, 8));
+    let smudge_id = sim
+        .map
+        .smudge_grid
+        .as_mut()
+        .unwrap()
+        .insert_object_for_test(
+            900,
+            0,
+            crate::sim::smudge_grid::SimCoord {
+                x: 512,
+                y: 512,
+                z: 0,
+            },
+        );
+    assert!(!sim.map.smudge_grid.as_ref().unwrap().object(smudge_id).unwrap().in_limbo());
+    let before_smudge_first = sim.lifecycle_test_events.len();
+    sim.uninit(smudge_id);
+    let smudge_first_visits = sim.lifecycle_test_events[before_smudge_first..]
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                crate::sim::world::LifecycleTestEvent::UninitRemovalListenerVisited {
+                    expired_id,
+                    listener_id,
+                    ..
+                } if *expired_id == smudge_id && *listener_id == tower
+            )
+        })
+        .count();
+    assert_eq!(
+        smudge_first_visits, 2,
+        "first active Smudge UnInit broadcasts both direct and limbo-phase expiry"
+    );
+    assert!(sim.map.smudge_grid.as_ref().unwrap().object(smudge_id).unwrap().in_limbo());
+    let before_smudge_repeat = sim.lifecycle_test_events.len();
+    sim.uninit(smudge_id);
+    let smudge_repeat_visits = sim.lifecycle_test_events[before_smudge_repeat..]
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                crate::sim::world::LifecycleTestEvent::UninitRemovalListenerVisited {
+                    expired_id,
+                    listener_id,
+                    ..
+                } if *expired_id == smudge_id && *listener_id == tower
+            )
+        })
+        .count();
+    assert_eq!(
+        smudge_repeat_visits, 1,
+        "repeat Smudge UnInit while already in limbo must skip the limbo-phase broadcast"
+    );
+    assert!(sim.map.smudge_grid.as_ref().unwrap().object(smudge_id).unwrap().in_limbo());
+}

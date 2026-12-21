@@ -591,6 +591,170 @@ fn add_action(map: &[u8], trigger: &str, tag: &str, seconds: u8, action: &str) -
 }
 
 #[test]
+#[ignore = "requires retail archives for map infantry and house objectives"]
+fn missing_infantry_cell_does_not_block_destroyed_house_objectives() {
+    let (root, _) = crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");
+    let directory = TestDirectory::new("infantry-objectives");
+    let map = b"[Basic]\nNewINIFormat=4\nMultiplayerOnly=1\nMaxPlayers=2\n\
+        [Map]\nTheater=TEMPERATE\nSize=0,0,32,32\nLocalSize=2,4,28,22\n\
+        [Waypoints]\n0=24022\n1=28042\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+        [VariableNames]\n0=NoArmy,0\n1=NoObjects,0\n2=Started,0\n\
+        [Triggers]\nT0=Neutral,<none>,Army,0,1,1,1,0\nT1=Neutral,<none>,Objects,0,1,1,1,0\nT2=Neutral,<none>,Start,0,1,1,1,0\n\
+        [Tags]\nA0=0,Army,T0\nA1=0,Objects,T1\nA2=0,Start,T2\n\
+        [Events]\nT0=1,9,0,12\nT1=1,11,0,12\nT2=1,8,0,12\n\
+        [Actions]\nT0=1,56,0,0,0,0,0,0,A\nT1=1,56,0,1,0,0,0,0,A\nT2=1,56,0,2,0,0,0,0,A\n";
+    // The packed lookup for (529,15) reaches the real (17,16) cell, so
+    // admission succeeds. Only Guard checks the actual position on its turn.
+    for (x, y, mission, initial, remaining) in [
+        (16, 16, "Guard", 0, 0),
+        (17, 16, "Guard", 1, 1),
+        (529, 15, "Guard", 1, 0),
+        (529, 15, "Area Guard", 1, 1),
+    ] {
+        let name = format!("Objective{x}{remaining}.map");
+        let soldier = format!("Neutral,E1,256,{x},{y},1,{mission},0,None,0,-1,0,0,1");
+        directory.write(&name, &set_ini_values(map, "Infantry", &[("0", &soldier)]));
+        let path = directory.path().join(&name);
+        let file = path.to_str().unwrap();
+        let mut session = battle_session(&name, &[(LaunchCountry::Russia, AiDifficulty::Normal)]);
+        session.options.unit_count = 0;
+        session.options.bases = true;
+        let mut recording = AuthoredReplay::begin(
+            &root,
+            file,
+            MatchLaunchDescriptor::from_resolved(session).unwrap(),
+            ScenarioGameMode::Skirmish,
+            Default::default(),
+        );
+        assert_eq!(recording.scene.map.entities.len(), 1);
+        let sim = recording.scene.sim();
+        let neutral = sim.interner().get("Neutral").unwrap();
+        assert_eq!(
+            sim.houses()[&neutral].tracking().active_for_test().1,
+            initial
+        );
+        recording.frame(&[]);
+        let sim = recording.scene.sim();
+        assert_eq!(
+            sim.houses()[&neutral].tracking().active_for_test().1,
+            remaining
+        );
+        assert_eq!(sim.houses()[&neutral].stats().units_lost(), 0);
+        let flags = [0, 1, 2].map(|i| sim.trigger_runtime().local_variable_is_set(i));
+        assert_eq!(flags, [remaining == 0, remaining == 0, true]);
+        let log = recording.roundtrip();
+        recording.verify(&root, file, &log);
+    }
+}
+
+#[test]
+#[ignore = "requires retail archives for authored map marks and replay startup"]
+fn replay_keeps_the_original_map_mark_placement_and_id_sequence() {
+    let (root, _) = crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");
+    let directory = TestDirectory::new("map-marks");
+    let name = "marks.map";
+    directory.write(
+        name,
+        b"[Basic]\nNewINIFormat=4\nMultiplayerOnly=1\nMaxPlayers=2\n\
+        [Map]\nTheater=TEMPERATE\nSize=0,0,32,32\nLocalSize=2,4,28,22\n\
+        [Waypoints]\n0=24022\n1=28042\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+        [Smudge]\n0=CRATER11,30,30,0\n1=BURNT01,30,30\n2=CRATER01,31,31,1\n3=MISSING,31,31,0\n",
+    );
+    let path = directory.path().join(name);
+    let file = path.to_str().unwrap();
+    let session = battle_session(name, &[(LaunchCountry::Russia, AiDifficulty::Normal)]);
+    let mut recording = AuthoredReplay::begin(
+        &root,
+        file,
+        MatchLaunchDescriptor::from_resolved(session).unwrap(),
+        ScenarioGameMode::Skirmish,
+        Default::default(),
+    );
+    let initial_cursor = recording.scene.sim().native_identity_cursor().unwrap();
+    let marks = |scene: &HeadlessScenario| {
+        let grid = scene.sim().smudge_grid().unwrap();
+        [(30, 30), (31, 30), (30, 31), (31, 31)].map(|(x, y)| {
+            let mark = grid.cell(x, y);
+            (mark.type_id, mark.frame_offset)
+        })
+    };
+    let types = &recording.scene.runtime.resources.rules.smudge_types;
+    let crater = Some(types.find_by_name("CRATER11").unwrap());
+    let burn = Some(types.find_by_name("BURNT01").unwrap());
+    assert_eq!(recording.scene.map.smudges.len(), 3);
+    assert_eq!(
+        marks(&recording.scene),
+        [(burn, 0), (crater, 1), (crater, 2), (crater, 3)]
+    );
+    for _ in 0..3 {
+        recording.frame(&[]);
+    }
+    let log = recording.roundtrip();
+    recording.verify(&root, file, &log);
+
+    let mut json = serde_json::to_value(log).unwrap();
+    assert_eq!(
+        json["startup"]
+            .as_object_mut()
+            .unwrap()
+            .remove("direct_map_smudges"),
+        Some(true.into())
+    );
+    let prior = ReplayLog::decode_json(&serde_json::to_vec(&json).unwrap()).unwrap();
+    let old = crate::headless_scenario::load_replay_start(
+        &root,
+        file,
+        prior.standalone_startup().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(old.sim().native_identity_cursor(), Some(initial_cursor));
+    assert_eq!(
+        marks(&old),
+        [(crater, 0), (crater, 1), (crater, 2), (crater, 3)]
+    );
+}
+
+#[test]
+#[ignore = "requires retail archives for recording and replaying a Battle start"]
+fn older_recordings_rebuild_base_ids_before_support_units() {
+    let (root, _) = crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");
+    let mut launch = battle_session(BATTLE_MAP, &[(LaunchCountry::Russia, AiDifficulty::Normal)]);
+    launch.options.bases = true;
+    launch.options.unit_count = 6;
+    let descriptor = MatchLaunchDescriptor::from_resolved(launch)
+        .unwrap()
+        .with_legacy_base_order_for_replay();
+    let mut recording = AuthoredReplay::begin(
+        &root,
+        BATTLE_MAP,
+        descriptor,
+        ScenarioGameMode::Skirmish,
+        Default::default(),
+    );
+    let sim = recording.scene.sim();
+    let houses = &sim.houses().order()[..2];
+    let owners: Vec<_> = sim
+        .entities()
+        .values_sorted()
+        .map(|e| e.owner())
+        .filter(|owner| houses.contains(owner))
+        .take(3)
+        .collect();
+    assert_eq!(owners, [houses[0], houses[1], houses[0]]);
+    for _ in 0..3 {
+        recording.frame(&[]);
+    }
+    let mut json = serde_json::to_value(recording.roundtrip()).unwrap();
+    let startup = json["startup"].as_object_mut().unwrap();
+    assert_eq!(
+        startup.remove("per_house_starting_armies"),
+        Some(true.into())
+    );
+    let prior = ReplayLog::decode_json(&serde_json::to_vec(&json).unwrap()).unwrap();
+    recording.verify(&root, BATTLE_MAP, &prior);
+}
+
+#[test]
 #[ignore = "slow; retail Skirmish diagnostic replay with an authored cutscene and terminal score"]
 fn authored_stock_skirmish_replays_an_in_place_cutscene_and_terminal_score() {
     let (root, assets) = crate::rules::retail_ini_fixture::retail_assets().expect("retail RA2_DIR");

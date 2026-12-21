@@ -27,7 +27,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
-use crate::sim::movement::ground_pose::position_world_coord;
+use crate::sim::movement::ground_pose::{object_get_coords, position_world_coord};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
@@ -54,8 +54,9 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::publish_tiberium_cells;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits, distance_3d_leptons};
-
+#[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::crates::effects_state::CrateMultipliers;
+
 pub(crate) use vera20k_sim_world::sim::crates::effects_state::HEAL_PERIOD;
 use vera20k_sim_world::sim::crates::effects_state::HP_STEP;
 pub use vera20k_sim_world::sim::crates::effects_state::{UPGRADE_KINDS, UpgradeKind};
@@ -121,13 +122,16 @@ fn ground_members_in_radius(
         .iter()
         .copied()
         .filter(|&id| {
-            substrate.entities.get(id).is_some_and(|entity| {
-                let position = position_world_coord(&entity.position);
-                distance_3d_leptons(
-                    [center.x, center.y, center.z],
-                    [position.x, position.y, position.z],
-                ) < radius
-            })
+            let Some((entity, status)) = substrate.entities.get_with_status(id) else {
+                return false;
+            };
+            // Use the foundation center for buildings. Keep the object's
+            // retained elevation, including any height above the ground.
+            let position = object_get_coords(entity, status.on_bridge(), None);
+            distance_3d_leptons(
+                [center.x, center.y, center.z],
+                [position.x, position.y, position.z],
+            ) < radius
         })
         .collect()
 }
@@ -1239,6 +1243,10 @@ pub(super) fn place_unit_crate(
     sim.discard_constructed_limbo(id, rules, frame_effects);
     UnitCrateOutcome::FellBackToMoney
 }
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "radius_tests.rs"]
+mod radius_tests;
 
 #[cfg(all(test, tests_sim_c_g))]
 mod extra_upgrade_tests {

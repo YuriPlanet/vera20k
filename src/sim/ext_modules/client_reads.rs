@@ -12,7 +12,7 @@
 //! | Reference | This player | Anyone else |
 //! | --- | --- | --- |
 //! | Own house | every `all` and `own` property | — |
-//! | Other house (allies too) | — | `Name`, `Country`, `Side`, `Index`, `IsDefeated`, `IsHuman`, `IsCivilian`, `Relation`; the rest `Refused` |
+//! | Other house (allies too) | — | `Name`, `Country`, `Side`, `Index`, `IsDefeated`, `IsHuman`, `IsCivilian`, `Relation`, `Difficulty`; the rest `Refused` |
 //! | Own object, own superweapon | every `all`, `own`, `seen` property | — |
 //! | Other object seen now | — | `Type`, `Owner`, `Category`, `Health`, `Strength`, `HealthPercent`, `X`, `Y`, `Z`, `Cell`, `OnMap`, `OnBridge`, `UnderConstruction`, `DoorOpen`, `Animating`, tint, laser trail and `ImageOverride`; the rest `Refused` |
 //! | Other object not seen now | — | `Gone` (and `find` skips it) |
@@ -21,7 +21,8 @@
 //! | Type, global rules | everything (viewpoint: the own house) | |
 //!
 //! `sim` properties (`Team`, `Tag`, `ControlDomains`, `AiTriggersActive`,
-//! `CellTag`, projectile `Data0`/`Data1`) and the sim-only objects (modifiers,
+//! the `Bot*` house properties, `CellTag`, projectile `Data0`/`Data1`; the
+//! presentation copy holds no module slots or claims) and the sim-only objects (modifiers,
 //! triggers, tags, teams) answer an empty value and `Refused`, and so do the
 //! sim-only `find` scopes. `Selected` and `ControlGroup` are the client's
 //! own ([`LocalFacts`]), for any object this player sees.
@@ -75,7 +76,7 @@ use super::{
 use crate::map::entities::EntityCategory;
 use crate::map::ext_module_pack::{RULES_PACK, UI_PACK};
 use crate::rules::ini_parser::{IniFile, IniSection};
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::{GameEntity, GameEntityRuntime};
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::Projectile;
 use crate::sim::runtime::SimRuntime;
@@ -143,8 +144,17 @@ const PUBLIC_HOUSE: &[&str] = &[
     "IsHuman",
     "IsCivilian",
     "Relation",
+    "Difficulty",
 ];
-const SIM_HOUSE: &[&str] = &["AiTriggersActive", "ControlDomains"];
+const SIM_HOUSE: &[&str] = &[
+    "AiTriggersActive",
+    "ControlDomains",
+    "BotStatus",
+    "BotSeat",
+    "BotFile",
+    "BotDigest",
+    "BotFrameOps",
+];
 /// Cell properties (appendix 7.6): public (with every `Zone.*`), the own
 /// house's viewpoint ones and `sim`; the rest need the cell in sight.
 const PUBLIC_CELL: &[&str] = &["LandType", "Height", "Waypoint", "Cell"];

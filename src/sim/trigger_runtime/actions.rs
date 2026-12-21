@@ -1121,18 +1121,18 @@ impl Simulation {
                 //incoming Cell, the same587180 owner as Action63 retries at
                 //most four times. No authored waypoint substitutes for Cell.
                 if context.input.cell != (0, 0) && self.map.resolved_terrain.is_some() {
-                    let mut driver =
-                        crate::sim::world::bridge_orchestrator::BridgeDamageDrivers::new(
-                            self,
-                            rules,
-                            frame_effects.reborrow(),
-                        );
+                    let mut driver = crate::sim::world::bridge_orchestrator::BridgeDamageDrivers {
+                        sim: self,
+                        rules,
+                        collapsed: false,
+                        frame_effects: frame_effects.reborrow(),
+                    };
                     for _ in 0..4 {
                         if driver.apply_damage_to_cell(context.input.cell) {
                             break;
                         }
                     }
-                    if driver.collapsed() {
+                    if driver.collapsed {
                         effects.push(TriggerEffect::BridgeStateChanged);
                     }
                     //6E213D..6E21AF invalidates a256px rectangle; the app's

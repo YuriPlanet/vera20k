@@ -131,8 +131,6 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::map_cell_in_bounds;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
-pub(crate) use vera20k_sim_world::sim::docking::building_dock_state::PendingEntry;
-
 ///Type+ED4: original45C300 startup's22 terminated rows at89D368+id*78.
 ///The row order is native data, including refinery/special foundations that
 ///are not rectangular rings. Both depot exit scanning and factory Unload use
@@ -1503,6 +1501,34 @@ fn distance_to_pad(
     ))
 }
 
+fn within_repair_radius(distance: i32, hover_or_ship: bool) -> bool {
+    distance < if hover_or_ship { 200 } else { 100 }
+}
+
+fn on_repair_pad(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    depot: u64,
+    unit: u64,
+) -> bool {
+    // `0x0044C75E..0x0044C78F`: the 200-lepton radius is for the Hover
+    // (CLSID literal at 0x7E9A40) and Ship (0x7E9AB0) locomotors.
+    let hover_or_ship = entities
+        .get(unit)
+        .and_then(|e| e.locomotor.as_ref())
+        .is_some_and(|l| {
+            matches!(
+                l.active_kind(),
+                crate::rules::locomotor_type::LocomotorKind::Hover
+                    | crate::rules::locomotor_type::LocomotorKind::Ship
+            )
+        });
+    distance_to_pad(entities, interner, resolved_terrain, rules, depot, unit)
+        .is_some_and(|d| within_repair_radius(d, hover_or_ship))
+}
+
 ///44BC01/44BDCA/44BFEF: restore SpecialAnimThree and ActiveAnim through the
 /// existing slot owner. These calls may construct animations and draw RNG.
 fn idle_service_art(
@@ -2082,29 +2108,34 @@ pub(crate) fn mission_repair(
         }
         return Some(1);
     };
+    // A new contact can inherit the previous unit's active service phase.
+    // Keep its approach order, but require admission before any paid work.
+    if rules.general.fix_original_bugs
+        && matches!(status, 1 | 2)
+        && !on_repair_pad(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            rules,
+            depot,
+            unit,
+        )
+    {
+        sim.substrate
+            .entities
+            .mission_mut(depot)?
+            .set_handler_state(0);
+        return Some(1);
+    }
     if status == 0 {
         sim.substrate
             .entities
             .get_mut(depot)?
             .mission_leaf
             .set_building_ready_latch(0);
-        // `0x0044C75E..0x0044C78F`: the 200-lepton radius is for the Hover
-        // (CLSID literal at 0x7E9A40) and Ship (0x7E9AB0) locomotors.
-        let hover_or_ship = sim
-            .substrate
-            .entities
-            .get(unit)
-            .and_then(|e| e.locomotor.as_ref())
-            .is_some_and(|l| {
-                matches!(
-                    l.active_kind(),
-                    crate::rules::locomotor_type::LocomotorKind::Hover
-                        | crate::rules::locomotor_type::LocomotorKind::Ship
-                )
-            });
         if radio::transmit_to_contact(sim, depot, RadioMessage::NeedToMove, rules, frame_effects)
             == RadioResponse::Roger
-            && distance_to_pad(
+            && on_repair_pad(
                 &sim.substrate.entities,
                 &sim.interner,
                 sim.map.resolved_terrain.as_ref(),
@@ -2112,7 +2143,6 @@ pub(crate) fn mission_repair(
                 depot,
                 unit,
             )
-            .is_some_and(|d| d < if hover_or_ship { 200 } else { 100 })
         {
             sim.substrate
                 .entities
@@ -2411,6 +2441,7 @@ mod frame_tests;
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
+
     use crate::map::entities::EntityCategory;
     use crate::rules::ini_parser::IniFile;
     use crate::sim::combat::Health;
@@ -2418,6 +2449,14 @@ mod tests {
     use crate::sim::game_entity::GameEntity;
     use crate::sim::movement::locomotor::MovementLayer;
     use crate::sim::occupancy::CellListInsertion;
+
+    #[test]
+    fn p29_repair_radius_is_exclusive() {
+        for (hover_or_ship, limit) in [(false, 100), (true, 200)] {
+            assert!(within_repair_radius(limit - 1, hover_or_ship));
+            assert!(!within_repair_radius(limit, hover_or_ship));
+        }
+    }
 
     /// Every initialized45C300 row comes from saved original execution,
     /// including omitted/repeated entries and the empty0x0 row.

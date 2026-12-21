@@ -415,3 +415,19 @@ impl TrackingFacts {
         self.storage_capacity = capacity;
     }
 }
+
+/// The Ares `FactoryPlant.Multiplier` an object of class `category` and type
+/// `ty` retains beside its facts (`AresPart::factory_plant_multiplier`): the
+/// type's, for a priced object in a game read the Ares way, unless it is the
+/// neutral 1.0, which an unset one reads as.
+pub fn retained_plant_multiplier(
+    category: EntityCategory,
+    ty: &ObjectType,
+    rules: &RuleSet,
+) -> Option<crate::util::native_x87::NativeF64Bits> {
+    if !rules.ares_form() || category == EntityCategory::Structure {
+        return None;
+    }
+    let multiplier = ty.ares_production().factory_plant_multiplier();
+    (multiplier != crate::util::native_x87::NativeF64Bits::ONE).then_some(multiplier)
+}

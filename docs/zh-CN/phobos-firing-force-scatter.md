@@ -39,7 +39,7 @@ AircraftType 自己的值优先于全局值，未设置时继承全局。这个�
 `AircraftTypeExt::FiringForceScatter.Get(RulesExt::Global()->
 AircraftFiringForceScatter)` 为 false 时，钩子返回并跳过这些调用。VERA 在
 `rules::phobos_firing_force_scatter` 中读取同样的“类型优先、再取全局”链，
-`CombatStrike::scatter` 得到 false 时会在接触目标格前直接返回。
+结果为 false 时，`combat::aircraft_release` 中的攻击不会触碰目标格。
 
 这个开关只控制战机攻击对目标格造成的强制散开。受伤、建造、出售建筑等来源的
 散开不受影响；攻击本身仍会开火、消耗弹药，并按原来的任务状态继续推进。

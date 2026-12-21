@@ -193,7 +193,7 @@ fn unlimbo_z(
         .native_fixed_cell_index((xy[0] / 256) as i16, (xy[1] / 256) as i16)
         .map_or_else(
             || terrain.shared_cell_dummy().snapshot().level,
-            |index| terrain.cells()[index].level as i8,
+            |index| terrain.hot_cell(index).level as i8,
         );
     let input_z = if let Some(input_z) = position.exact_z_leptons() {
         input_z
@@ -403,15 +403,7 @@ impl Simulation {
             position,
             context.reborrow(),
         );
-        // RESIDUAL: `ObjectClass::Unlimbo` sets this Location through
-        // SetLocation (vt+0x1B4 at 0x005F4FA8, before its Mark(1) at
-        // 0x005F4FB4), which for a Foot also runs the OpenTopped rider tail.
-        // VERA copies the parts, keeping no exact Z for a tube owner
-        // (`unlimbo_z`), so it cannot go through `foot_set_location`
-        // yet. Trigger: a loaded OpenTopped transport revealed away from its
-        // riders. Frequency: none known in retail. Effect: the riders keep
-        // their old Location.
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+        let is_foot = if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity
                 .position
                 .copy_from(crate::sim::components::Position::new(
@@ -422,6 +414,20 @@ impl Simulation {
                     position.sub_x(),
                     position.sub_y(),
                 ));
+            matches!(
+                entity.category(),
+                EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+            )
+        } else {
+            false
+        };
+        if is_foot {
+            crate::sim::passenger::open_topped_riders_follow(
+                &mut self.substrate.entities,
+                stable_id,
+                context.rules(),
+                &self.interner,
+            );
         }
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
@@ -731,6 +737,19 @@ impl Simulation {
                 self.session.binary_frame(),
             );
         }
+        // Entering the map restores locomotor power and clears any stale cached
+        // movement path on foot objects.
+        if let Some(entity) = self.substrate.entities.get_mut(stable_id)
+            && matches!(
+                entity.category(),
+                EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+            )
+        {
+            if let Some(locomotor) = entity.locomotor.as_mut() {
+                locomotor.power_on();
+            }
+            entity.clear_live_path_head();
+        }
         // Ares3.0 FootPut hook4D7221 ->1004E780 follows successful
         // locomotor Put and precedes owner discovery4D722F. Declaration
         // membership alone requests the owner's existing House+1FC pass.
@@ -855,6 +874,15 @@ impl Simulation {
         {
             barrel.snap(u16::from(facing) << 8, self.session.binary_frame());
         }
+        // Establish cloak state on every successful reveal, including immediate
+        // cloaking for cloakable vehicles revealed outside the playfield.
+        Self::initialize_cloak_after_unlimbo(
+            &self.interner,
+            &self.session,
+            &mut self.substrate,
+            stable_id,
+            context.rules(),
+        );
         // Unit737BF5..737C75 resets the SAME +F8 StageClass after Foot
         // success. E18/E19 are Unit-section booleans, not General references.
         // The existing owner preserves FC/110; +104 is native stack padding.
@@ -905,7 +933,11 @@ impl Simulation {
         //   `0x0065DCE9`).
         if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(stable_id) {
             let type_id = self.interner.resolve(entity.type_ref());
-            entity.retain_aircraft_unlimbo_control(context.rules(), type_id);
+            crate::sim::game_entity::retain_aircraft_unlimbo_control(
+                entity,
+                context.rules(),
+                type_id,
+            );
             if entity.category() == EntityCategory::Aircraft
                 && let Some(object) = context.rules().object_in_category(
                     crate::rules::object_type::ObjectCategory::Aircraft,

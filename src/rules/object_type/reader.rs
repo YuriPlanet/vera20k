@@ -773,9 +773,11 @@ impl ObjectType {
             aibuild_limit: crate::rules::npatch_switch::npatch_read(|| {
                 section.read_int("AIBuildLimit", i32::MAX)
             }),
-            forbid_parallel_ai_queues: crate::rules::phobos_switch::phobos_read(|| {
-                section.read_bool("ForbidParallelAIQueues", false)
-            }),
+            forbid_parallel_ai_queues:
+                crate::rules::phobos_parallel_ai_queues::read_forbid_flag(
+                    section,
+                    "ForbidParallelAIQueues",
+                ),
             // TechnoTypeExt::ExtData::LoadFromINIFile (src/Ext/TechnoType/Body.cpp).
             target_zone_scan_type: crate::rules::phobos_switch::phobos_read(|| {
                 TargetZoneScanType::read_ini(section)
@@ -2060,6 +2062,7 @@ impl ObjectType {
             // `Selectable=no` turn it off.
             selectable: section.read_bool("Selectable", true),
             is_selectable_combatant: section.read_bool("IsSelectableCombatant", false),
+            select_at_front: false,
             // The constructor's value; ART supplies the key (`project_art_data`).
             can_be_hidden: true,
             silo_damage: false,

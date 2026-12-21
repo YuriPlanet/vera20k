@@ -127,7 +127,10 @@ The service journal reports aggregate traffic and rejection counts once a minute
 with the ordering push datagrams and their bytes as `pushed` and `pushed_bytes`
 the Pull requests answered as `pull_replies`, the matches it ended with a
 desync record as `desyncs`, and the startups it refused for a different initial
-world as `start_mismatches`. The reader downlink adds `push_packets` and
+world as `start_mismatches`. For single-relay matches, `start_silence`
+counts starts cancelled when one of the last two players stopped sending,
+and `start_loading_limit` counts cancellations at the loading deadline
+while a player was still answering. The reader downlink adds `push_packets` and
 `push_bytes` by kind (status, new pack, repeat, retransmission, tail probe),
 `piggybacked_records`, `down_lost` datagrams and the `retransmitted_records`
 for them, `readers_avg` (subscribed readers per state: good, lossy, congested,
@@ -314,19 +317,30 @@ at least 5 seconds apart. After 30 seconds with no fresh behind or catching-up
 report, and while every tick-cost reporter holds the next faster rate, the clock
 tries one row faster; a slowdown within 30 seconds of a raise doubles that wait,
 up to 5 minutes. Pauses displace these times like the start. Status keeps the
-certificate's rate. A `VO2C` with flags bit 2 (continuous pacing) instead lets
-the clock seal at any whole rate from the game speed players set down to 10, a
-step at most every 5 seconds. A reporter's estimate is what its tick cost holds and,
-while frames wait on it, 90% of what it ran; the relay holds the estimate's low
-point and, once the reporter has kept up for a raise wait (30 seconds, doubled
-by each raise it could not hold up to 2 minutes, reset by a raise that held a
-minute), raises it 20%, or to 90% of the most the reporter ran since, and 20%
-again after each further wait. The clock aims at the least estimate
-less that reporter's backlog over 10 seconds, at most 40% of the estimate. The
-backlog is the head's frame when a sampled checksum arrives less the
-checksum's frame, less the least such gap while the reporter kept up. A step
-comes only when the aim is 5% or more away: down at most 50%, up all the way,
-at most 25%.
+certificate's rate.
+
+With continuous pacing (`VO2C` bit 2) the relay instead checks two recent
+reports 0.5–1.75 seconds apart from each player with frames waiting locally.
+It uses the better reported throughput and tick budget over the two windows,
+taking the lower of those ceilings. If the tick costs fit and throughput is
+within 25% of the clock, reports of falling behind must span two seconds.
+No progress or a missing tick measurement supplies no new limit. A client
+that runs exactly at the clock rate for two seconds while frames remain
+queued also needs a margin to clear them. A gap over 1.75 seconds breaks
+the run of evidence. A sample that old cannot trigger another cut.
+
+The relay targets about 5% below measured capacity with extra headroom to
+drain queued frames over six seconds, capped at 20% in total. The gap from
+the current head to a sampled checksum, less its smallest value while keeping
+up, sizes that drain only during a confirmed backlog. The clock moves at most
+once every two seconds, down by up to 25% or up by up to 20%. A 5% threshold
+suppresses small changes except at the floor and on return to full speed.
+
+A client running faster while draining queued frames can lift its limit early.
+Otherwise, after 12 seconds keeping up, the relay tests about 5% above measured
+capacity for eight seconds before allowing further recovery within the tick
+budget. A fast relapse extends the next wait to 90 seconds, then five minutes.
+Each player has a separate limit and the lowest target governs the room.
 Its rate markers carry any rate from 10 to 90; each game checks the rate
 against its certificate and the speed set. In a federated room the coordinator decides from every
 relay's reports (see below). The relay's
@@ -426,10 +440,14 @@ match's UPLINKs and pushes are its keepalive (a released game pings throughout).
 A started
 source silent for 10 minutes departs through the stream (`ABSENT_MS`; a game
 that hears nothing from its relay for that long releases its route, which ends
-the match). Before the start, a
-source that never sent Ready departs in frame 1 after 60 seconds of silence,
-counted from its last packet even before the room existed, or once the room is 3
-minutes old, and the others start without it; a Ready source waits. A Ready
+the match). Before the start, a source that never sent Ready times out
+after 60 seconds of silence, counted from its last packet even before the
+room existed, or once the room is 3 minutes old. On a single relay, the
+others can start with a departure in frame 1 if at least two remain
+in contact. A player silent for 60 seconds no longer counts toward that
+minimum, even after sending Ready. If fewer than two remain, players
+receive the ordinary cancelled-start reply on their next Ready. A signed
+one-source match can still start alone. A Ready
 whose agreement or signed match settings (including pacing) differ from the
 room's first gets
 `AgreementMismatch`. From a source still loading, it proves the others cannot

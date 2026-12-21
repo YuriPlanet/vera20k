@@ -58,6 +58,11 @@ pub struct TileImage {
     /// Added to the native tile base Z for pixel admission and storage.
     /// Stock flat Clear01 diamonds also carry nonzero values (1..29).
     pub depth: Vec<u8>,
+    /// Per-pixel source palette indices (`width * height`) for TMP-decoded tiles,
+    /// or empty for `Picture=` overrides / synthetic tiles. Inside sloped/ramp
+    /// diamonds, index-0 filler pixels are opaque for level-0 parity blits but
+    /// carry chroma-key colour that must be excluded from zoom-out mip averages.
+    pub mip_mask: Vec<u8>,
     pub width: u32,
     pub height: u32,
     /// X offset of diamond origin within this buffer (negative = extra data extends left).
@@ -1762,12 +1767,14 @@ impl TilePicture {
 
 /// Cell `index`'s RGBA: from its template picture when one loaded
 /// ([`TilePicture`]), else the TMP's own pixels through `palette`.
+/// Returns `(rgba, used_picture)` so callers only attach TMP palette-index
+/// masks when the TMP pixels were actually decoded.
 fn tile_rgba(
     tmp: &TmpFile,
     index: usize,
     palette: &Palette,
     picture: Option<&TilePicture>,
-) -> Result<Vec<u8>, crate::assets::error::AssetError> {
+) -> Result<(Vec<u8>, bool), crate::assets::error::AssetError> {
     if let Some(picture) = picture
         && let Some(tile) = tmp.tiles.get(index).and_then(Option::as_ref)
         && let Some(rgba) = picture.frames.shrunk_region(
@@ -1776,9 +1783,9 @@ fn tile_rgba(
             [tile.pixel_width, tile.pixel_height],
         )
     {
-        return Ok(rgba);
+        return Ok((rgba, true));
     }
-    tmp.tile_to_rgba(index, palette)
+    tmp.tile_to_rgba(index, palette).map(|rgba| (rgba, false))
 }
 
 /// Load RGBA tile images for tiles needed by the map. Groups by tile_id
@@ -1903,7 +1910,7 @@ pub fn load_tile_images(
                 continue;
             };
             match tile_rgba(&tmp, source_sub, palette, picture.as_ref()) {
-                Ok(rgba) => {
+                Ok((rgba, used_picture)) => {
                     images.insert(
                         TileKey {
                             tile_id: *tile_id,
@@ -1913,6 +1920,11 @@ pub fn load_tile_images(
                         TileImage {
                             rgba,
                             depth: tile.depth.clone(),
+                            mip_mask: if used_picture {
+                                Vec::new()
+                            } else {
+                                tile.pixels.clone()
+                            },
                             width: tile.pixel_width,
                             height: tile.pixel_height,
                             offset_x: tile.offset_x,
@@ -1965,7 +1977,9 @@ pub fn load_tile_images(
                 else {
                     continue;
                 };
-                if let Ok(rgba) = tile_rgba(&var_tmp, source_sub, palette, picture.as_ref()) {
+                if let Ok((rgba, used_picture)) =
+                    tile_rgba(&var_tmp, source_sub, palette, picture.as_ref())
+                {
                     images.insert(
                         TileKey {
                             tile_id: *tile_id,
@@ -1975,6 +1989,11 @@ pub fn load_tile_images(
                         TileImage {
                             rgba,
                             depth: tile.depth.clone(),
+                            mip_mask: if used_picture {
+                                Vec::new()
+                            } else {
+                                tile.pixels.clone()
+                            },
                             width: tile.pixel_width,
                             height: tile.pixel_height,
                             offset_x: tile.offset_x,

@@ -1122,6 +1122,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 | 231..234 | 0.3.0：7.2 可修饰、7.5 所属方、7.7 类型 | 231 `BuildTimeMultiplier`, 232 `IgnorePrerequisites`, 233 `InstantProduction`, 234 `ProductionQueued` |
 | 240 | 0.5.0：7.8 全局引用（RFC 6j；235..239 见英文版） | 240 `SeatHouse` |
 | 241..242 | 0.6.0：7.1 对象、7.6 地格 | 241 `OnBridge`、242 `BridgeDeck` |
+| 243..247 | 0.6.10：7.5 所属方（RFC 6j） | 243 `BotStatus`、244 `BotSeat`、245 `BotFile`、246 `BotDigest`、247 `BotFrameOps` |
 
 `TargetArmor`（7.2，preview）没有 ID：0.1.0 未实现。
 
@@ -1296,6 +1297,12 @@ Phobos 键为 `—` 的属性随模块功能开启（[RFC 14](0001-wasm-extensio
 | `Factory.<Kind>.Queued` | int | R | own | v1 | 队列中的条目数 |
 | `Relation` | enum `Relation` | R（视点） | all | v1 | 盟友和敌人用带 `Relation` 子句的 `find` 列出 |
 | `PowerOutage` | bool | R | own | later | 可修饰（7.2） |
+| `Difficulty` | enum `Difficulty` | R | all | preview | 0.6.10：该所属方实际使用的难度（0 简单、1 普通、2 困难）：电脑座位为其等级，对局中有不止一个人类且 `CompEasyBonus=` 开启时再难一档（机器人座位从不加档）；战役玩家的所属方读到所选难度，与全局属性一致。与全局属性共用 ID（7.8） |
+| `BotStatus` | int | R | sim | preview | 0.6.10（[RFC 6j](0001-wasm-extension-modules.md#6j-机器人座位)“读取座位”）：0 没有机器人在玩该所属方，1 机器人已入座、还没跑第一帧，2 正在玩，3 已停止。通常由原生 AI 接管，RFC 0.5.3 之前的存档可能保留已停止机器人的控制权 |
+| `BotSeat` | int | R | sim | preview | 0.6.10：座位的 `raw_slot_index`（玩家看到的是座位号 + 1），机器人停止后不变；没有机器人时为 −1 |
+| `BotFile` | string | R | sim | preview | 0.6.10：机器人的文件名，与启动信息一致。没有机器人时返回 `NotFound`；槽位尚未保存文件名的旧存档中返回 `Unsupported` |
+| `BotDigest` | string | R | sim | preview | 0.6.10：机器人字节的 SHA-256，64 位小写十六进制。没有机器人时返回 `NotFound` |
+| `BotFrameOps` | int | R | sim | preview | 0.6.10：机器人上一次成功完成的 `on_frame` 所用的运算次数，来自各运行时计数一致的加载期计量器；第一帧之前和没有机器人时为 0 |
 
 ### 7.6 格子
 
@@ -1562,7 +1569,7 @@ Ares 和 Phobos 的键尚未分类。
 | 11 | `Layer` | `Underground`、`Surface`、`Ground`、`Air`、`Top`（水面是地形类型，不是层） |
 | 12 | `LandType` | `Clear`、`Road`、`Water`、`Rock`、`Wall`、`Tiberium`、`Beach`、`Rough`、`Ice`、`Railroad`、`Tunnel`、`Weeds` |
 | 13 | `SpeedType` | INI 键 `SpeedType` 的取值；每个对应一个 `Passable.<SpeedType>` 格子属性 |
-| 14 | `Difficulty` | `Easy`、`Normal`、`Hard`（全局引用的 `Difficulty` 属性；触发器难度用 `TriggerDef.difficulty` 掩码） |
+| 14 | `Difficulty` | `Easy`、`Normal`、`Hard`（全局引用和所属方的 `Difficulty` 属性；触发器难度用 `TriggerDef.difficulty` 掩码） |
 | 15 | `TagRepeat` | 0 `OneTimeOr`、1 `OneTimeAnd`、2 `Repeating`（原版标签的重复类型） |
 | 16 | `Rank` | 0 `Rookie`、1 `Veteran`、2 `Elite` |
 | 17 | `Outcome` | 0 `Win`、1 `Lose` |
@@ -1615,7 +1622,7 @@ Ares 和 Phobos 的键尚未分类。
 | 29 | `PlanConnect` | 该所属方已计划的路点所在的格子或对象 | — | 单位 |
 | 30 | `PlanCommit` | — | — | 无 |
 
-`Scatter` 让单位向旁边让开一小段，和散开键一样。`TogglePrimaryFactory` 切换工厂的主工厂标记，和点击一座非主工厂一样。`Enter` 登上运输载具，或进入碉堡、维修厂、矿石精炼厂、回收厂（Grinder），和点击目标一样。
+`UndeployBuilding` 把建筑收回成它的 `UndeploysInto=` 单位，和玩家点击收起一样。建造厂只为其所属方的玩家收起，且只在多人对局、开启基地车重新部署时；模块认领了该所属方的 `Production` 时（机器人在自己座位上就是如此），`order` 算作该玩家的指令（0.6.8）。`Scatter` 让单位向旁边让开一小段，和散开键一样。`TogglePrimaryFactory` 切换工厂的主工厂标记，和点击一座非主工厂一样。`Enter` 登上运输载具，或进入碉堡、维修厂、矿石精炼厂、回收厂（Grinder），和点击目标一样。
 
 `PlanWaypoint`、`PlanConnect` 和 `PlanCommit` 是玩家的计划模式，只用于 `order`（[RFC 第 6g 节](0001-wasm-extension-modules.md#6g-所属方指令)）。`PlanWaypoint` 在每个单位的路径上加一个路点，和在计划模式中用 `value` 里的命令点击一样：单位在那里执行这条命令，然后走向下一个路点。`PlanConnect` 是点击一个已计划的路点：在单位自己的路径上就在那里闭合成循环，没有路径的单位则从这个路点起加入那条路径。`PlanCommit` 退出计划模式：所属方的路径开始执行。
 

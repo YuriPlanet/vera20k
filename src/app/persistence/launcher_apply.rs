@@ -155,6 +155,10 @@ pub(crate) fn dispatch_launcher_preview_event(
         // Baked into a battle's colour tables when it loads, like the sprite
         // atlas that reads them.
         E::HouseColorStrengthChanged(strength) => settings.choose_house_color_strength(strength),
+        E::WheelZoomStepChanged(step) => settings.choose_wheel_zoom_step(step),
+        E::WheelZoomSmoothnessChanged(smoothness) => {
+            settings.choose_wheel_zoom_smoothness(smoothness)
+        }
         #[cfg(target_os = "android")]
         E::PlacementOffsetChanged(offset) => settings.choose_placement_offset(offset),
         E::ScorePreview(volume) => {
@@ -245,13 +249,10 @@ fn apply_box(
         // scenario's rules read it, so a running match keeps what it started
         // with and every peer, save and replay plays the same rules.
         C::BuildingProductionQueue => process_assets.set_building_production_queue(on),
-        // VERA improvement (docs/en/vera-ai.md): a rule switch as the Building
-        // Production Queue is; the next offline scenario reads it.
-        C::OriginalAi => process_assets.set_original_ai(on),
         // Allow Wasm client automation in offline skirmish; online rooms decide
         // this per room (`HostRules::automation_allowed`).
         C::AutomationAllowed => process_assets.set_automation_allowed(on),
-        // Experimental, a rule switch as Original AI is: the next offline
+        // Experimental rule switch. The next offline
         // scenario reads it, and only while its master switch is on.
         C::ExperimentalMaster | C::PerFactoryQueues => {
             process_assets.set_per_factory_queues(settings.effective_per_factory_queues());

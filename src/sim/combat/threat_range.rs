@@ -40,7 +40,7 @@
 //! airborne pre-pass and the ring walk outright and enumerates the global
 //! object array instead, passing a literal `-1` where the ring path passes its
 //! computed radius. That is a scan *topology*, so it lives in
-//! [`super::greatest_threat`]; [`ScanRange::NoCutoff`] is only the
+//! the runtime's `greatest_threat`; [`ScanRange::NoCutoff`] is only the
 //! per-candidate half of it. See [`ScanMission::Hunt`].
 //!
 //! ## Why plain Guard really is `CanFireAt` — the mask literals
@@ -100,7 +100,7 @@
 //! self-healing type, or the wider range of slots 0/1 otherwise. It adds one
 //! cell and AirRangeBonus. That number is a **search** bound, not an acceptance
 //! radius: the candidate still has to pass its selected weapon's InRange.
-//! [`super::greatest_threat`] owns the walk and applies that bound; this file
+//! The runtime's `greatest_threat` owns the walk and applies that bound; this file
 //! owns the acceptance radius the walk carries into each candidate.
 //!
 //! ## Dependency rules
@@ -108,7 +108,7 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::rules::object_type::ObjectType;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
@@ -196,7 +196,7 @@ pub enum ScanMission {
     /// lands past the airborne pre-pass *and* past the expanding-ring cell walk
     /// (`0x006F9169` and `0x006F9AE2` both sit below `0x006F9B6E`), so a
     /// hunting object never walks a single cell ring — it walks the global
-    /// object array. [`super::greatest_threat`] owns that branch; this variant
+    /// object array. The runtime's `greatest_threat` owns that branch; this variant
     /// only names which mask the caller pushed.
     Hunt,
     /// A quarry's mask (`Quarry_To_Threat @ 0x00645BB0`) pushed directly:
@@ -369,7 +369,7 @@ impl ScanMission {
     /// The literal the caller pushes as `Greatest_Threat`'s arg1: Guard `1`
     /// (the passive block), Area Guard `2`, Hunt `0` (`0x004D5373`), a
     /// quarry its own mask.
-    pub(crate) const fn literal_mask(self) -> u32 {
+    pub const fn literal_mask(self) -> u32 {
         match self {
             Self::Guard => 1,
             Self::AreaGuard => 2,
@@ -383,7 +383,7 @@ impl ScanMission {
     }
 
     /// `Greatest_Threat`'s arg3, which only team actions 0 and 57 set.
-    pub(crate) const fn only_target_house_enemy(self) -> bool {
+    pub const fn only_target_house_enemy(self) -> bool {
         matches!(
             self,
             Self::Quarry {
@@ -395,7 +395,7 @@ impl ScanMission {
 
     /// The Phobos attack's keep order, or the native greatest score for every
     /// other caller.
-    pub(crate) const fn threat_order(self) -> ThreatOrder {
+    pub const fn threat_order(self) -> ThreatOrder {
         match self {
             Self::PhobosAttack { order, .. } | Self::PhobosMove { order, .. } => order,
             _ => ThreatOrder::Greatest,
@@ -403,7 +403,7 @@ impl ScanMission {
     }
 
     /// The `[AITargetTypes]` list of a Phobos attack or move action.
-    pub(crate) const fn phobos_target_list(self) -> Option<usize> {
+    pub const fn phobos_target_list(self) -> Option<usize> {
         match self {
             Self::PhobosAttack { list, .. } | Self::PhobosMove { list, .. } => list,
             _ => None,
@@ -413,7 +413,7 @@ impl ScanMission {
 
 /// The distance filter the candidate acceptance test applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScanRange {
+pub enum ScanRange {
     /// Radius zero: no cutoff of the scan's own. Acceptance defers to whether
     /// the attacker can actually fire at that candidate, which is a per-
     /// candidate question because weapon choice depends on the target.
@@ -426,7 +426,7 @@ pub(crate) enum ScanRange {
     /// `Evaluate_Candidate` treats as neither `> 0` (no distance reject) nor
     /// `== 0` (no Sight / can-fire-at fallback). Weapon legality still decides;
     /// distance does not. Only mask 0 produces it, and it selects the flat
-    /// global-list topology in [`super::greatest_threat`] as well as the
+    /// global-list topology in the runtime's `greatest_threat` as well as the
     /// per-candidate predicate.
     NoCutoff,
 }
@@ -450,7 +450,7 @@ pub(crate) enum ScanRange {
 /// Player-issued and map-created Area Guard share the committed mission and
 /// its ArchiveTarget post. A queued order changes this choice only when the
 /// mission owner promotes it.
-pub(crate) fn scan_mission_for(mission: crate::sim::mission::MissionCom) -> ScanMission {
+pub fn scan_mission_for(mission: crate::sim::mission::MissionCom) -> ScanMission {
     if mission.current().known() == Some(MissionType::AreaGuard) {
         ScanMission::AreaGuard
     } else {
@@ -470,7 +470,7 @@ pub(crate) fn scan_mission_for(mission: crate::sim::mission::MissionCom) -> Scan
 /// (`0x004D6E4B`) and, resolved once per scan, Phobos'
 /// `AreaThreats` target type (`Mission.Attack.cpp` asks the leader for
 /// `GetGuardRange(1)`).
-pub(crate) fn object_threat_range(
+pub fn object_threat_range(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
     id: u64,
@@ -500,7 +500,7 @@ pub(crate) fn object_threat_range(
 /// `healer` is the scanner's `GetWeaponDamageValue(-1) < 0`. On mission
 /// Guard (`+0xAC == 5`) it replaces the mask's radius with
 /// [`HEALER_GUARD_RADIUS`] (`0x006F9024..0x006F903E`).
-pub(crate) fn scan_range(
+pub fn scan_range(
     obj: &ObjectType,
     mask: u32,
     weapon_range: i32,
@@ -556,7 +556,7 @@ fn range_from_leptons(leptons: i32) -> ScanRange {
 /// Both `AreaGuardRange` and `MaxGuardRange` are Phobos keys: the switch owner
 /// clears them when Phobos does not play (`rules/ruleset/loading.rs`), so the
 /// field holds a value only in a game where Phobos plays.
-pub(crate) fn guard_range_leptons(obj: &ObjectType, on_area_guard: bool) -> i32 {
+pub fn guard_range_leptons(obj: &ObjectType, on_area_guard: bool) -> i32 {
     if on_area_guard {
         if let Some(range) = obj.area_guard_range {
             return range;
@@ -571,7 +571,7 @@ pub(crate) fn guard_range_leptons(obj: &ObjectType, on_area_guard: bool) -> i32 
 /// `1` and `0` into `vt+0x168` (`GetWeaponRange @ 0x007012C0`) and keeps the
 /// larger. It never calls `HasMultipleTurrets @ 0x717880`, so a turreted type
 /// answers the wider slot here too.
-pub(crate) fn stock_guard_weapon_range(
+pub fn stock_guard_weapon_range(
     entity: &GameEntity,
     obj: &ObjectType,
     entities: &crate::sim::entity_store::EntityStore,
@@ -603,7 +603,7 @@ pub(crate) fn stock_guard_weapon_range(
 /// *without* multiple turrets (`GetMultiWeaponRange`, reached through
 /// `0x6F90DE` in the walk bound) — has no VERA port; the key is unread, so that
 /// arm stays dormant rather than being approximated by the wider-of-two rule.
-pub(crate) fn turret_guard_weapon_range(
+pub fn turret_guard_weapon_range(
     entity: &GameEntity,
     obj: &ObjectType,
     entities: &crate::sim::entity_store::EntityStore,
@@ -629,7 +629,7 @@ pub(crate) fn turret_guard_weapon_range(
 /// 0 and 1 ([`stock_guard_weapon_range`]). The same `rules.phobos()` that owns
 /// every other Phobos TechnoType value picks between them, so a game without
 /// Phobos keeps the native radius.
-pub(crate) fn guard_weapon_range(
+pub fn guard_weapon_range(
     entity: &GameEntity,
     obj: &ObjectType,
     entities: &crate::sim::entity_store::EntityStore,
@@ -702,7 +702,7 @@ pub fn threat_range_leptons(
     }
 }
 
-#[cfg(all(test, tests_sim_combat_d_z))]
+#[cfg(all(test, tests_sim_combat_core))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -765,7 +765,8 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
     }
 
     fn type_weapon_ranges(rules: &RuleSet, obj: &ObjectType, veterancy: u16) -> [i32; 2] {
-        let mut actor = crate::sim::game_entity::GameEntity::test_default(1, &obj.id, "Test", 0, 0);
+        let mut actor =
+            crate::sim::game_entity_state::GameEntity::test_default(1, &obj.id, "Test", 0, 0);
         actor.veterancy.set_rank_for_test(veterancy);
         let entities = crate::sim::entity_store::EntityStore::new();
         let interner = crate::sim::intern::test_interner();
@@ -938,7 +939,7 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
         // AreaGuardRange=0 and GuardRange=9 it must still read them; a check
         // against GuardRange alone would pass [0, 0] and lose the fallback.
         let actor =
-            crate::sim::game_entity::GameEntity::test_default(1, "ZEROAREA", "Test", 0, 0);
+            crate::sim::game_entity_state::GameEntity::test_default(1, "ZEROAREA", "Test", 0, 0);
         let mut entities = crate::sim::entity_store::EntityStore::new();
         entities.insert(actor);
         entities
@@ -1035,7 +1036,7 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
         // Phobos' `AreaThreats` candidate check reads the same owner
         // (`object_threat_range`), so the cap has to arrive there too.
         let scanner =
-            crate::sim::game_entity::GameEntity::test_default(1, "MAXCUSTOM", "Test", 0, 0);
+            crate::sim::game_entity_state::GameEntity::test_default(1, "MAXCUSTOM", "Test", 0, 0);
         let mut entities = crate::sim::entity_store::EntityStore::new();
         entities.insert(scanner);
         entities
@@ -1065,7 +1066,7 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
         let interner = crate::sim::intern::test_interner();
         let entities = crate::sim::entity_store::EntityStore::new();
         let mut actor =
-            crate::sim::game_entity::GameEntity::test_default(1, "TURRETED", "Test", 0, 0);
+            crate::sim::game_entity_state::GameEntity::test_default(1, "TURRETED", "Test", 0, 0);
         let object = obj(&rules, "TURRETED");
         assert!(rules.phobos());
         assert_eq!(object.turret_count, 1, "multiple turrets");
@@ -1131,8 +1132,13 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
         // IsGattling keeps the native wider-of-two selection.
         let gattling = obj(&rules, "GATTLETURRET");
         assert!(gattling.is_gattling);
-        let gunner =
-            crate::sim::game_entity::GameEntity::test_default(2, "GATTLETURRET", "Test", 0, 0);
+        let gunner = crate::sim::game_entity_state::GameEntity::test_default(
+            2,
+            "GATTLETURRET",
+            "Test",
+            0,
+            0,
+        );
         assert_eq!(
             turret_guard_weapon_range(&gunner, gattling, &entities, &rules, &interner),
             6 * 256
@@ -1182,8 +1188,8 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
     fn original_threat_range_and_cargo_rows() {
         use crate::sim::combat::combat_weapon::weapon_range;
         use crate::sim::entity_store::EntityStore;
-        use crate::sim::game_entity::GameEntity;
-        use crate::sim::passenger::{PassengerCargo, PassengerRole};
+        use crate::sim::game_entity_state::GameEntity;
+        use crate::sim::passenger_state::{PassengerCargo, PassengerRole};
 
         let payload: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/threat_range_cargo.json",

@@ -65,8 +65,6 @@ use crate::sim::world::{
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::direction_tables::{dir_from_facing16, round_facing16_to_8};
 
-pub(crate) use vera20k_sim_world::sim::transport_unload_state::UnloadKeep;
-
 /// `DAT_008458D0`: `[4, 5, 6, 7, 0, 1, 2, 3]` — the octant the transport
 /// turns to so that its REAR faces the chosen exit cell.
 const fn opposite_octant(octant: usize) -> usize {

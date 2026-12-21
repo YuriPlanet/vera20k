@@ -418,6 +418,9 @@ fn page_settings(category: Category, plan: MenuPlan) -> Vec<Setting> {
     let mut settings = category.settings();
     settings.retain(|setting| match *setting {
         Setting::Checkbox(id) => preference_visible(plan, id),
+        Setting::Slider(
+            LauncherTrackbarId::WheelZoomStep | LauncherTrackbarId::WheelZoomSmoothness,
+        ) => preference_visible(plan, LauncherCheckboxId::MouseWheelZoom),
         _ => true,
     });
     settings
@@ -462,7 +465,9 @@ fn page_rows(
                     // A level number needs a narrow box; a step name, such
                     // as Visual Details' "Medium", half the track.
                     let step_w = match id {
-                        LauncherTrackbarId::HouseColorStrength => 20,
+                        LauncherTrackbarId::HouseColorStrength
+                        | LauncherTrackbarId::WheelZoomSmoothness => 20,
+                        LauncherTrackbarId::WheelZoomStep => 24,
                         _ => 60,
                     };
                     out.push((caption, dlu(ROW_X, top, 120 - step_w, 10)));
@@ -479,6 +484,72 @@ fn page_rows(
         }
     }
     top
+}
+
+/// Second column x (in DLUs) for Android's wheel-zoom sliders on `Controls`.
+/// Aligned beside the 150-DLU placement-offset sliders (right edge 359 px in
+/// 800x600, 279 px at 640x480) so the 120-DLU (181 px) tracks sit at x=366..547
+/// (286..467 at 640x480), leaving 7 px gap on the left and 5 px headroom before
+/// the 168 px sidebar.
+const ANDROID_WHEEL_ZOOM_COL_X: i32 = 244;
+
+/// Lay out `settings` for `category` from `first_row` DLUs down. On Android's
+/// `Controls` page (`split_android_wheel_zoom`), place the two wheel-zoom
+/// sliders in a second column aligned beside the placement-offset sliders so
+/// both 640x480 in-game and 800x600 launcher dialogs keep headroom above the
+/// status line and clear of the sidebar.
+fn layout_page_settings(
+    out: &mut Vec<(Control, RectPx)>,
+    category: Category,
+    settings: &[Setting],
+    first_row: i32,
+    split_android_wheel_zoom: bool,
+    px: impl Fn(RectPx) -> RectPx,
+) -> i32 {
+    if !split_android_wheel_zoom || category != Category::Controls {
+        return page_rows(out, settings, first_row, px);
+    }
+    let is_wheel_zoom_slider = |setting: &Setting| {
+        matches!(
+            setting,
+            Setting::Slider(
+                LauncherTrackbarId::WheelZoomStep | LauncherTrackbarId::WheelZoomSmoothness
+            )
+        )
+    };
+    let primary: Vec<Setting> = settings
+        .iter()
+        .copied()
+        .filter(|setting| !is_wheel_zoom_slider(setting))
+        .collect();
+    let wheel_sliders: Vec<Setting> = settings
+        .iter()
+        .copied()
+        .filter(is_wheel_zoom_slider)
+        .collect();
+    let end = page_rows(out, &primary, first_row, &px);
+    if !wheel_sliders.is_empty() {
+        // Align with the first non-Scroll slider (the 150-DLU placement-offset
+        // pair on Android) so checkboxes above (`BOX_W = 160` DLUs) never meet
+        // the second column horizontally, even when a MenuPlan hides rows.
+        let mut second_col_top = first_row;
+        for &setting in &primary {
+            if matches!(setting, Setting::Slider(id) if id != LauncherTrackbarId::Scroll) {
+                break;
+            }
+            second_col_top += match setting {
+                Setting::List(LauncherComboId::Font) => LIST_PITCH + 30,
+                Setting::List(_) => LIST_PITCH,
+                Setting::Slider(_) => SLIDER_PITCH,
+                Setting::Checkbox(_) => BOX_PITCH,
+            };
+        }
+        let dx = dlu_rect(ANDROID_WHEEL_ZOOM_COL_X, 0, 0, 0).x - dlu_rect(ROW_X, 0, 0, 0).x;
+        page_rows(out, &wheel_sliders, second_col_top, |rect| {
+            px(rect.translate(dx, 0))
+        });
+    }
+    end
 }
 
 /// Buttons that don't fit in the column sit below the page's rows and
@@ -678,7 +749,14 @@ impl LauncherOptionsLayout {
             Control::Label(PageLabel::Blank),
             px(dlu_rect(2, 355, 303, 12)),
         ));
-        let end = page_rows(&mut controls, &page_settings(category, plan), FIRST_ROW, px);
+        let end = layout_page_settings(
+            &mut controls,
+            category,
+            &page_settings(category, plan),
+            FIRST_ROW,
+            cfg!(target_os = "android"),
+            &px,
+        );
         controls.extend(page_button(category, end, px));
         let size = (width.max(0) as u32, height.max(0) as u32);
         Self {
@@ -837,18 +915,23 @@ impl LauncherOptionsLayout {
             .into_iter()
             .filter(|setting| match setting {
                 // The clips play in a skirmish only (`app::commander_feedback`),
-                // Original AI changes only offline games (docs/en/vera-ai.md),
                 // and Allow cheat codes applies only to offline Skirmish/Campaign;
                 // under FF's group a 640x480 page has no row left for offline boxes.
                 Setting::Checkbox(
                     LauncherCheckboxId::CommanderFeedback
-                    | LauncherCheckboxId::OriginalAi
                     | LauncherCheckboxId::AllowCheats,
                 ) => template != PauseMenuTemplate::Internet,
                 _ => true,
             })
             .collect();
-        let end = page_rows(controls, &settings, first_row, px);
+        let end = layout_page_settings(
+            controls,
+            category,
+            &settings,
+            first_row,
+            cfg!(target_os = "android"),
+            &px,
+        );
         let show_page_button = match category {
             Category::General => plan.shows_system(SystemElement::CheckForUpdates),
             Category::Interface => plan.shows_battle(BattleElement::EditLayout),
@@ -1295,6 +1378,12 @@ impl OptionsDialogState {
             LauncherTrackbarId::HouseColorStrength => {
                 return Cow::Owned(self.house_color_strength().to_string());
             }
+            LauncherTrackbarId::WheelZoomStep => {
+                return Cow::Owned(format!("{}%", self.wheel_zoom_step()));
+            }
+            LauncherTrackbarId::WheelZoomSmoothness => {
+                return Cow::Owned(self.wheel_zoom_smoothness().to_string());
+            }
             _ => id
                 .steps()
                 .get(position)
@@ -1687,26 +1776,30 @@ impl OptionsDialogState {
                 Control::Setting(Setting::Slider(id)) => {
                     let base = id.value_base();
                     let position = base + i32::from(self.trackbar_position(id));
-                    node.with(Prop::Min, Value::Int(base))
+                    let show_value = if layout.category == Category::Enhancements
+                        && layout.surface == OptionsSurface::Launcher
+                    {
+                        launcher_pages::shows_value(id)
+                    } else {
+                        id.plaque_reserve() > 0
+                    };
+                    let mut node = node
+                        .with(Prop::Min, Value::Int(base))
                         .with(
                             Prop::Max,
                             Value::Int(base + i32::from(self.trackbar_maximum(id))),
                         )
                         .with(Prop::Step, Value::Int(1))
                         .with(Prop::Pos, Value::Int(position))
-                        .with(
-                            Prop::ShowValue,
-                            Value::Bool(
-                                if layout.category == Category::Enhancements
-                                    && layout.surface == OptionsSurface::Launcher
-                                {
-                                    launcher_pages::shows_value(id)
-                                } else {
-                                    id.plaque_reserve() > 0
-                                },
-                            ),
-                        )
-                        .with(Prop::Enabled, Value::Bool(self.trackbar_enabled(id)))
+                        .with(Prop::ShowValue, Value::Bool(show_value))
+                        .with(Prop::Enabled, Value::Bool(self.trackbar_enabled(id)));
+                    if show_value && id == LauncherTrackbarId::WheelZoomStep {
+                        node = node.with(
+                            Prop::Text,
+                            Value::Text(self.slider_step(id).into_owned()),
+                        );
+                    }
+                    node
                 }
                 // The boxes toggle on the press (`0x006163A0`).
                 Control::Setting(Setting::Checkbox(id)) => {
@@ -2332,17 +2425,15 @@ mod tests {
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, phobos, copilot, hd] =
-                [Ares, Kratos, Npatch, Phobos, Copilot, HdLook]
-                    .map(|id| layout.combo_rect(id).unwrap());
+            assert!(layout.combo_rect(Copilot).is_none());
+            let [ares, kratos, npatch, phobos, hd] =
+                [Ares, Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
             assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
-            assert_eq!((phobos.x, phobos.w), (copilot.x, copilot.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
             assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
             assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
             assert!(npatch.y + npatch.h < phobos.y);
-            assert!(phobos.y + phobos.h < copilot.y);
             let checks: Vec<_> = layout
                 .settings()
                 .filter_map(|(setting, rect)| match setting {
@@ -2352,13 +2443,18 @@ mod tests {
                 .collect();
             assert_eq!(
                 checks.len(),
-                6 + 4 * usize::from(cfg!(target_os = "android"))
+                4 + 4 * usize::from(cfg!(target_os = "android"))
+            );
+            assert!(
+                checks
+                    .iter()
+                    .all(|&(id, _)| id != LauncherCheckboxId::AutomationAllowed)
             );
             for (id, rect) in checks {
                 #[cfg(target_os = "android")]
                 if id == LauncherCheckboxId::ClassicTouch {
-                    assert_eq!(rect.x, copilot.x);
-                    assert!(rect.y >= copilot.y + copilot.h);
+                    assert_eq!(rect.x, phobos.x);
+                    assert!(rect.y >= phobos.y + phobos.h);
                     assert!(disjoint(
                         rect,
                         button(&layout, LauncherButton::ResetPlacementOffset)
@@ -2378,16 +2474,11 @@ mod tests {
                 (Kratos, kratos),
                 (Npatch, npatch),
                 (Phobos, phobos),
-                (Copilot, copilot),
                 (HdLook, hd),
             ] {
                 let mut dialog = state();
                 dialog.select_category(Category::Extensions);
                 dialog.values.hd_look_available = true;
-                dialog.set_copilots(
-                    vec!["autoplay_copilot.wasm".to_owned()],
-                    "autoplay_copilot.wasm".to_owned(),
-                );
                 dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
                 let popup = dialog.shell_popup(&layout).unwrap();
                 assert_eq!(popup.combo, id);
@@ -2469,6 +2560,159 @@ mod tests {
                 .find(|(control, _)| *control == Control::Setting(Setting::Slider(id)))
                 .unwrap();
             assert!(node.props.contains(&(Prop::ShowValue, Value::Bool(true))));
+        }
+    }
+
+    #[test]
+    fn wheel_zoom_sliders_place_cleanly_format_values_and_emit_events() {
+        use LauncherOptionsEvent as Event;
+        use LauncherTrackbarId::{WheelZoomSmoothness, WheelZoomStep};
+
+        let mut dialog = state();
+        assert_eq!(dialog.wheel_zoom_step(), 4);
+        assert_eq!(dialog.wheel_zoom_smoothness(), 6);
+        assert_eq!(dialog.slider_step(WheelZoomStep), "4%");
+        assert_eq!(dialog.slider_step(WheelZoomSmoothness), "6");
+
+        dialog.set_trackbar_position(WheelZoomStep, 9);
+        dialog.set_trackbar_position(WheelZoomSmoothness, 0);
+        assert_eq!(dialog.wheel_zoom_step(), 10);
+        assert_eq!(dialog.wheel_zoom_smoothness(), 0);
+        assert_eq!(dialog.slider_step(WheelZoomStep), "10%");
+        assert_eq!(dialog.slider_step(WheelZoomSmoothness), "0");
+        assert_eq!(
+            dialog.drain_output().events,
+            [
+                Event::WheelZoomStepChanged(10),
+                Event::WheelZoomSmoothnessChanged(0),
+            ]
+        );
+
+        let enhancements = page(Category::Enhancements);
+        let controls = in_game((640, 480), Category::Controls, false);
+        for layout in [&enhancements, &controls] {
+            let step = layout.trackbar_rect(WheelZoomStep).unwrap();
+            let smooth = layout.trackbar_rect(WheelZoomSmoothness).unwrap();
+            assert!(disjoint(step, smooth));
+            assert!(step.y + step.h <= layout.status_help.y);
+            assert!(smooth.y + smooth.h <= layout.status_help.y);
+            for (other, rect) in layout.settings() {
+                if !matches!(
+                    other,
+                    Setting::Slider(WheelZoomStep | WheelZoomSmoothness)
+                ) {
+                    assert!(disjoint(step, rect), "{other:?} overlaps WheelZoomStep");
+                    assert!(
+                        disjoint(smooth, rect),
+                        "{other:?} overlaps WheelZoomSmoothness"
+                    );
+                }
+            }
+        }
+        let wanted = dialog.shell_wanted(&enhancements);
+        for id in [WheelZoomStep, WheelZoomSmoothness] {
+            let (_, node) = wanted
+                .iter()
+                .find(|(control, _)| *control == Control::Setting(Setting::Slider(id)))
+                .unwrap();
+            assert!(node.props.contains(&(Prop::ShowValue, Value::Bool(true))));
+            if id == WheelZoomStep {
+                assert!(
+                    node.props
+                        .contains(&(Prop::Text, Value::Text("10%".to_owned())))
+                );
+            }
+        }
+
+        // Hiding MouseWheelZoom via MenuPlan hides both wheel-zoom tuning
+        // sliders on Enhancements and in-game Controls.
+        let hidden = MenuPlan::full().without_element(
+            crate::util::play_profiles::UiElement::Options(OptionsControlKey::MouseWheelZoom),
+        );
+        let enh_hidden =
+            LauncherOptionsLayout::new_with_plan(800, 600, Category::Enhancements, hidden, true);
+        let menu = in_game_menu((640, 480), Category::Controls, PauseMenuTemplate::Offline);
+        let ctrl_hidden = LauncherOptionsLayout::in_game_with_plan(
+            (640, 480),
+            menu.page_column(),
+            Category::Controls,
+            menu.template,
+            false,
+            true,
+            (1920, 1080),
+            hidden,
+        );
+        for layout in [&enh_hidden, &ctrl_hidden] {
+            assert!(layout.trackbar_rect(WheelZoomStep).is_none());
+            assert!(layout.trackbar_rect(WheelZoomSmoothness).is_none());
+        }
+
+        // Verify the Android two-column Controls split directly on all hosts:
+        // Scroll + 8 checkboxes + two 150-DLU offset sliders (represented by
+        // Score/Sound with the same plaque_reserve() == 50) + LockCursor +
+        // Reset button, at both 640x480 in-game and 800x600 launcher sizes.
+        use LauncherCheckboxId as Check;
+        use LauncherTrackbarId as Slider;
+        let android_like_rows = [
+            Setting::Slider(Slider::Scroll),
+            Setting::Checkbox(Check::RightClickOrders),
+            Setting::Checkbox(Check::MinimapBeacons),
+            Setting::Checkbox(Check::MouseWheelZoom),
+            Setting::Slider(WheelZoomStep),
+            Setting::Slider(WheelZoomSmoothness),
+            Setting::Checkbox(Check::ScrollWheelQueue),
+            Setting::Checkbox(Check::Tooltips),
+            Setting::Checkbox(Check::TargetLines),
+            Setting::Checkbox(Check::ShowHidden),
+            Setting::Checkbox(Check::AutoRepair),
+            Setting::Slider(Slider::Score),
+            Setting::Slider(Slider::Sound),
+            Setting::Checkbox(Check::LockCursor),
+        ];
+        for (size, first_row, status_y, px_fn) in [
+            (
+                (640, 480),
+                IN_GAME_FIRST_ROW,
+                in_game_shell::status_line_rect(480).y,
+                Box::new(|r| in_game_shell::ordinary_child_rect(r, 640, 480))
+                    as Box<dyn Fn(RectPx) -> RectPx>,
+            ),
+            (
+                (800, 600),
+                FIRST_ROW,
+                dlu_rect(2, 355, 303, 12).y,
+                Box::new(|r| r) as Box<dyn Fn(RectPx) -> RectPx>,
+            ),
+        ] {
+            let mut placed = Vec::new();
+            let end = layout_page_settings(
+                &mut placed,
+                Category::Controls,
+                &android_like_rows,
+                first_row,
+                true,
+                &*px_fn,
+            );
+            // Include the Android Reset button below the primary column.
+            placed.push((
+                Control::Button(LauncherButton::EditLayout),
+                px_fn(dlu_rect(ROW_X, end + 6, 83, 15)),
+            ));
+            for (i, (a, ra)) in placed.iter().enumerate() {
+                assert!(
+                    ra.x >= 0
+                        && ra.y >= 0
+                        && ra.x + ra.w <= size.0 - 168
+                        && ra.y + ra.h <= status_y,
+                    "Android Controls {a:?} out of bounds at {size:?}: {ra:?} (status_y={status_y})"
+                );
+                for (b, rb) in &placed[i + 1..] {
+                    assert!(
+                        disjoint(*ra, *rb),
+                        "Android Controls {a:?} {ra:?} overlaps {b:?} {rb:?} at {size:?}"
+                    );
+                }
+            }
         }
     }
 
@@ -2829,14 +3073,11 @@ mod tests {
         }
     }
 
-    /// A skirmish's Game Options page keeps the Commander Clips and Original
-    /// AI boxes; an Internet match's leaves them out, as no clip plays there
-    /// and its computers play VERA AI whatever the box says.
+    /// Commander clips and cheat codes are offline options.
     #[test]
     fn offline_boxes_stay_off_an_internet_match_page() {
         for id in [
             LauncherCheckboxId::CommanderFeedback,
-            LauncherCheckboxId::OriginalAi,
             LauncherCheckboxId::AllowCheats,
         ] {
             let has_box = |internet| {
@@ -3840,53 +4081,41 @@ mod tests {
     }
 
     #[test]
-    fn copilot_dropdown_stays_clear_of_status_line_and_neighbors_for_long_lists() {
+    fn copilot_and_automation_controls_stay_hidden_in_options_and_in_game_menus() {
         for (w, h) in [(800, 600), (1920, 1080)] {
-            let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let face = layout.combo_rect(LauncherComboId::Copilot).unwrap();
-            for count in [1usize, 6] {
-                let names: Vec<String> = (1..=count)
-                    .map(|i| format!("copilot_{i}.wasm"))
-                    .collect();
-                let mut dialog = state();
-                dialog.select_category(Category::Extensions);
-                dialog.set_copilots(names.clone(), names[0].clone());
-                dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
-                let popup = dialog.shell_popup(&layout).unwrap();
-                assert_eq!(popup.combo, LauncherComboId::Copilot);
+            for category in [
+                Category::LauncherMain,
+                Category::Extensions,
+                Category::Enhancements,
+                Category::Experimental,
+                Category::General,
+            ] {
+                let layout = LauncherOptionsLayout::responsive(w, h, category);
                 assert!(
-                    popup.rect.y >= 0 && popup.rect.y + popup.rect.h <= layout.status_help.y,
-                    "{w}x{h} count={count}: popup {:?} exceeds status_help {:?}",
-                    popup.rect,
-                    layout.status_help
+                    layout.combo_rect(LauncherComboId::Copilot).is_none(),
+                    "{w}x{h} {category:?} unexpectedly exposes Copilot"
                 );
-                for (other, rect) in layout.settings() {
-                    if other != Setting::List(LauncherComboId::Copilot) {
-                        assert!(
-                            disjoint(popup.rect, rect),
-                            "{w}x{h} count={count}: Copilot popup {:?} overlaps {other:?} {rect:?}",
-                            popup.rect
-                        );
-                    }
-                }
+                assert!(
+                    layout.settings().all(|(setting, _)| {
+                        setting != Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)
+                            && setting != Setting::List(LauncherComboId::Copilot)
+                    }),
+                    "{w}x{h} {category:?} unexpectedly exposes AutomationAllowed or Copilot"
+                );
             }
         }
-
-        // Simulate Android's ClassicTouch checkbox directly beneath Copilot:
-        // even a 2-row list must flip upward instead of overlapping it.
-        let mut android_like = LauncherOptionsLayout::responsive(800, 600, Category::Extensions);
-        let copilot = android_like.combo_rect(LauncherComboId::Copilot).unwrap();
-        let obstacle = RectPx::new(copilot.x - 7, copilot.y + copilot.h + 30, copilot.w, 19);
-        android_like.controls.push((
-            Control::Setting(Setting::Checkbox(LauncherCheckboxId::AutoRepair)),
-            obstacle,
-        ));
-        let (visible_rows, flip_below) = copilot_popup_bounds(copilot, &android_like, 2);
-        assert_eq!(flip_below, Some(obstacle.y));
-        assert!(visible_rows.is_none());
-        let (capped_rows, capped_flip) = copilot_popup_bounds(copilot, &android_like, 7);
-        assert_eq!(capped_flip, Some(obstacle.y));
-        assert!(capped_rows.is_some_and(|rows| (1..=4).contains(&rows)));
+        for internet in [false, true] {
+            for category in [Category::Gameplay, Category::Extensions] {
+                let layout = in_game((800, 600), category, internet);
+                assert!(
+                    layout.settings().all(|(setting, _)| {
+                        setting != Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)
+                            && setting != Setting::List(LauncherComboId::Copilot)
+                    }),
+                    "in-game {category:?} (internet={internet}) unexpectedly exposes AutomationAllowed or Copilot"
+                );
+            }
+        }
     }
 
     #[cfg(target_os = "android")]

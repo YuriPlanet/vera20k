@@ -4,11 +4,39 @@ use super::*;
 use crate::assets::asset_manager::MediaArchiveMode;
 use crate::util::save_codec;
 
+#[test]
+fn static_preview_keeps_animation_timing_and_live_shadow_frames() {
+    let mut needed = HashSet::new();
+    let mut counts = HashMap::new();
+    for (name, live) in [("unused", false), ("live", true)] {
+        register_effect_anim_frames(
+            live.then_some(&mut needed),
+            &mut counts,
+            name,
+            8,
+            false,
+            true,
+            ShpPaletteContext::GlobalAnim,
+        );
+        assert_eq!(counts[&name.to_ascii_uppercase()], 4);
+    }
+    assert_eq!(needed.len(), 8);
+    for frame in 0..8 {
+        assert!(needed.contains(&ShpSpriteKey {
+            type_id: "live".into(),
+            frame,
+            facing: 0,
+            palette_context: ShpPaletteContext::GlobalAnim,
+            house_color: HouseColorIndex(0),
+        }));
+    }
+}
+
 /// Whether `atlas` covers every live anim's colour remap, asked as the atlas
 /// check asks it of the anims whose look changed.
 fn atlas_covers_anim_remaps(
     atlas: Option<&SpriteAtlas>,
-    sim: &crate::sim::world::Simulation,
+    sim: &crate::sim_runtime::world::Simulation,
     colors: &HouseColorMap,
 ) -> bool {
     let anims: Vec<_> = sim.anims().map(|(_, anim)| anim).collect();
@@ -19,6 +47,7 @@ fn atlas_covers_anim_remaps(
         &anims,
         std::iter::empty(),
         sim.interner(),
+        sim.session().current_house(),
         None,
         colors,
     )
@@ -66,7 +95,7 @@ fn one_object_world(
     crate::sim::intern::StringInterner,
 ) {
     let mut entity =
-        crate::sim::game_entity::GameEntity::test_default(1, type_id, "Americans", 5, 5);
+        crate::sim::game_entity_state::GameEntity::test_default(1, type_id, "Americans", 5, 5);
     entity.set_category_for_test(category);
     entity.set_is_voxel_for_test(false);
     let mut store = crate::sim::entity_store::EntityStore::new();
@@ -370,7 +399,7 @@ fn registered_underscore_building_requests_make_frames_from_buildup_asset() {
     let colors = HouseColorMap::from([("Americans".to_string(), HouseColorIndex(2))]);
     let (mut world, _) = one_object_world("GAGATE_A", EntityCategory::Structure);
     let mut vehicle =
-        crate::sim::game_entity::GameEntity::test_default(2, "YAMOBILE", "Americans", 6, 5);
+        crate::sim::game_entity_state::GameEntity::test_default(2, "YAMOBILE", "Americans", 6, 5);
     vehicle.set_category_for_test(EntityCategory::Unit);
     vehicle.set_is_voxel_for_test(false);
     world.insert(vehicle);
@@ -594,6 +623,7 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
         let mut needed = HashSet::new();
         let mut counts = HashMap::new();
         let mut files = HashMap::new();
+        let house_colors = HouseColorMap::new();
         for color in [HouseColorIndex(1), HouseColorIndex(2)] {
             register_building_anim(
                 &mut needed,
@@ -605,6 +635,7 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
                 "YATEST",
                 2,
                 color,
+                &house_colors,
                 "tem",
                 "TEMPERATE",
                 false,
@@ -634,23 +665,124 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
 }
 
 #[test]
+fn phobos_active_anim_keeps_all_frames_and_follows_next_in_the_building_scheme() {
+    use crate::rules::ini_parser::IniFile;
+
+    let directory = StoredFrameTestDirectory::new();
+    for name in ["GLOW", "TAIL"] {
+        std::fs::write(
+            directory.0.join(format!("{name}.SHP")),
+            raw_shp(&[([2, 2], 1); 4]),
+        )
+        .expect("write four body frames");
+    }
+    std::fs::write(directory.0.join("PLANT.SHP"), raw_shp(&[([2, 2], 2)]))
+        .expect("write building body");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=100\n\
+         [Animations]\n0=GLOW\n1=TAIL\n",
+    );
+    // Neither animation has a shadow or LoopEnd. Only Glow is named by
+    // the building. Next reaches the other animation and then cycles back.
+    let art_ini = IniFile::from_str(
+        "[PLANT]\nHeight=2\nActiveAnim=Glow\n[GLOW]\nLayer=ground\nNext=TAIL\n\
+         [TAIL]\nLayer=ground\nNext=GLOW\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).expect("rules");
+    let mut art = ArtRegistry::from_ini(&art_ini);
+    for name in ["GLOW", "TAIL"] {
+        art.bind_anim_frame_count_for_test(name, 4);
+    }
+    rules.install_art_data(art);
+    assert!(rules.phobos());
+    let owner = HouseColorIndex(2);
+    let prepared = prepare_sprite_atlas(
+        8192,
+        &crate::sim::entity_store::EntityStore::new(),
+        false,
+        &assets,
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &HouseColorMap::from([("Americans".to_owned(), owner)]),
+        &["PLANT"],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        None,
+        None,
+    );
+    let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
+        panic!("the building must produce an atlas raster");
+    };
+    let (rendered, _, _) = upload.drawn(work.render()).expect("a drawn refresh");
+    for name in ["GLOW", "TAIL"] {
+        for frame in 0..4 {
+            let key = ShpSpriteKey {
+                palette_context: ShpPaletteContext::AnimScheme,
+                type_id: name.into(),
+                facing: 0,
+                frame,
+                house_color: owner,
+            };
+            assert!(
+                rendered.iter().any(|sprite| sprite.key == key),
+                "missing {key:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
     let directory = StoredFrameTestDirectory::new();
     std::fs::write(directory.0.join("YGTEST.SHP"), raw_shp(&[([2, 2], 1); 4]))
         .expect("write four physical animation frames");
     let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    // The local player uses colour 1 and the building owner uses colour 2.
+    // The cases below distinguish both schemes from terrain and tiled art.
+    let house_colors = HouseColorMap::from([("Player".to_owned(), HouseColorIndex(1))]);
     for (keys, phobos, expected_context, expected_house) in [
         (
             "ShouldUseCellDrawer=no\nTheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimCell,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=yes\nTheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimCell,
+            HouseColorIndex(0),
+        ),
+        (
+            "TheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimCell,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nTheaterPalette=yes\n",
+            false,
+            ShpPaletteContext::GlobalAnim,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=yes\nTheaterPalette=no\n",
             true,
             ShpPaletteContext::AnimScheme,
             HouseColorIndex(2),
         ),
         (
-            "ShouldUseCellDrawer=yes\nTheaterPalette=no\n",
+            "TheaterPalette=no\n",
             true,
-            ShpPaletteContext::GlobalAnim,
-            HouseColorIndex(0),
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(2),
         ),
         (
             "ShouldUseCellDrawer=yes\nTheaterPalette=no\n",
@@ -662,7 +794,49 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
             "ShouldUseCellDrawer=yes\nIsVeins=yes\nTheaterPalette=no\n",
             true,
             ShpPaletteContext::AnimScheme,
-            HouseColorIndex(2),
+            HouseColorIndex(1),
+        ),
+        (
+            "IsVeins=yes\nTheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(1),
+        ),
+        (
+            "IsVeins=yes\nTheaterPalette=yes\n",
+            false,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(1),
+        ),
+        (
+            "IsVeins=yes\n",
+            true,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(1),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nAltPalette=yes\nIsVeins=yes\nTheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(1),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nTiled=yes\nTheaterPalette=yes\n",
+            true,
+            ShpPaletteContext::AnimPalette,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nTiled=yes\nTheaterPalette=yes\nIsVeins=yes\n",
+            true,
+            ShpPaletteContext::AnimPalette,
+            HouseColorIndex(0),
+        ),
+        (
+            "ShouldUseCellDrawer=no\nTiled=yes\nAltPalette=yes\nIsVeins=yes\n",
+            false,
+            ShpPaletteContext::AnimPalette,
+            HouseColorIndex(0),
         ),
         (
             "ShouldUseCellDrawer=no\nTiled=yes\n",
@@ -677,12 +851,11 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
             HouseColorIndex(0),
         ),
         (
-            // Phobos ctor hook 0x4226F6 defaults TheaterPalette to false for
-            // non-tile building slots even when ART says ShouldUseCellDrawer=yes.
+            // Omitting `TheaterPalette` preserves the building's scheme.
             "ShouldUseCellDrawer=yes\n",
             true,
-            ShpPaletteContext::GlobalAnim,
-            HouseColorIndex(0),
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(2),
         ),
         (
             "ShouldUseCellDrawer=yes\n",
@@ -708,6 +881,7 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
             "YATEST",
             2,
             house_color,
+            &house_colors,
             "tem",
             "TEMPERATE",
             phobos,
@@ -726,7 +900,563 @@ fn phobos_theater_palette_building_anim_keys_match_runtime_override() {
                 .all(|key| key.palette_context == expected_context),
             "building anim keys must use the single effective palette context: {keys}"
         );
+        if keys.contains("IsVeins=yes") {
+            assert!(
+                !needed.iter().any(|key| key.house_color == house_color),
+                "IsVeins=yes must not key the building owner colour: {keys}"
+            );
+        }
     }
+}
+
+#[test]
+fn is_veins_building_slot_registers_every_house_color_for_player_scheme() {
+    let directory = StoredFrameTestDirectory::new();
+    std::fs::write(directory.0.join("YVEIN.SHP"), raw_shp(&[([2, 2], 1); 4]))
+        .expect("write four physical animation frames");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let art = ArtRegistry::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[YVEIN]\nShadow=yes\nLoopEnd=2\nIsVeins=yes\nShouldUseCellDrawer=yes\n",
+    ));
+    let house_colors = HouseColorMap::from([
+        ("Player".to_owned(), HouseColorIndex(1)),
+        ("Ally".to_owned(), HouseColorIndex(3)),
+        ("Neutral".to_owned(), crate::rules::house_colors::NO_REMAP),
+    ]);
+    let building_house = HouseColorIndex(2);
+    let mut needed = HashSet::new();
+    let mut counts = HashMap::new();
+    let mut files = HashMap::new();
+    register_building_anim(
+        &mut needed,
+        &mut counts,
+        &mut files,
+        &assets,
+        &art,
+        None,
+        "YVEIN",
+        2,
+        building_house,
+        &house_colors,
+        "tem",
+        "TEMPERATE",
+        false,
+        None,
+    );
+    for player_color in [HouseColorIndex(0), HouseColorIndex(1), HouseColorIndex(3)] {
+        assert!(
+            needed.contains(&ShpSpriteKey {
+                palette_context: ShpPaletteContext::AnimScheme,
+                type_id: "YVEIN".into(),
+                facing: 0,
+                frame: 0,
+                house_color: player_color,
+            }),
+            "IsVeins=yes must pre-register the player's scheme {player_color:?}"
+        );
+    }
+    assert!(
+        needed
+            .iter()
+            .all(|key| key.palette_context == ShpPaletteContext::AnimScheme
+                && key.house_color != building_house
+                && key.house_color != crate::rules::house_colors::NO_REMAP),
+        "IsVeins=yes uses only AnimScheme player colours, never the building or NO_REMAP: {needed:?}"
+    );
+    assert_eq!(
+        needed.len(),
+        3 * 4,
+        "three schemes across four resident frames"
+    );
+}
+
+/// A live free animation in a synthetic world for palette-key tests.
+fn spawn_free_anim_fixture(
+    name: &str,
+    art_keys: &str,
+    general: &str,
+) -> (crate::sim_runtime::world::Simulation, RuleSet, u64) {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::components::AnimClassSpawnDescriptor;
+    use crate::sim_runtime::world::Simulation;
+    use crate::util::fixed_math::SimFixed;
+
+    let art_ini = IniFile::from_str(&format!("[{name}]\nEnd=20\n{art_keys}"));
+    let rules_ini = IniFile::from_str(&format!(
+        "[General]\n{general}[Animations]\n0={name}\n\
+         [AudioVisual]\nAnimRemapDefaultColorScheme=Blue\n\
+         [Colors]\nGold=0,0,0\nBlue=10,200,255\n"
+    ));
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
+    let mut art = ArtRegistry::from_ini(&art_ini);
+    art.bind_anim_frame_count_for_test(name, 20);
+    rules.install_art_data(art);
+    let mut sim = Simulation::new();
+    let type_id = sim.intern(name);
+    let id = sim
+        .spawn_anim_object(
+            &rules,
+            AnimClassSpawnDescriptor::new(
+                type_id,
+                10,
+                10,
+                SimFixed::from_num(0),
+                SimFixed::from_num(0),
+                0,
+            ),
+        )
+        .unwrap();
+    (sim, rules, id)
+}
+
+#[test]
+fn static_preview_keeps_the_ore_effect_added_at_scenario_start() {
+    // The post-map pass adds a free animation. No unit, building or
+    // cell-drawer key would otherwise make this effect resident.
+    let (mut sim, rules, _) =
+        spawn_free_anim_fixture("OREGLOW", "Shadow=no\n", "OreTwinkle=OREGLOW\n");
+    sim.freeze_picture_terrain();
+    let live = static_animation_types(&sim);
+    let name = rules.general.ore_twinkle.as_deref().unwrap();
+    assert!(live.contains(name));
+
+    let dir = StoredFrameTestDirectory::new();
+    std::fs::write(dir.0.join("OREGLOW.SHP"), raw_shp(&[([2, 2], 16); 20])).unwrap();
+    let prepared = prepare_sprite_atlas(
+        8192,
+        sim.entities(),
+        false,
+        &AssetManager::from_loose_root_for_test(&dir.0),
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &HouseColorMap::new(),
+        &[],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        Some(sim.interner()),
+        Some(&live),
+    );
+    let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
+        panic!("expected the ore effect in the preview atlas");
+    };
+    let (sprites, _, _) = upload.drawn(work.render()).unwrap();
+    for frame in 0..20 {
+        assert!(sprites.iter().any(|sprite| {
+            sprite.key.type_id == name
+                && sprite.key.palette_context == ShpPaletteContext::GlobalAnim
+                && sprite.key.frame == frame
+        }));
+    }
+}
+
+/// A free `IsVeins` animation uses the same player scheme as a building
+/// slot, except that a tiled draw never needs a scheme variant.
+#[test]
+fn free_anim_is_veins_key_precedes_remap_alt_palette_theater_and_tiled() {
+    use crate::sim::anim_class::AnimRemap;
+
+    let (mut sim, rules, id) = spawn_free_anim_fixture(
+        "YVEINA",
+        "IsVeins=yes\nTheaterPalette=yes\nShouldUseCellDrawer=no\nAltPalette=yes\n",
+        "Phobos=yes\n",
+    );
+    assert!(rules.phobos());
+    let a = sim.intern("A");
+    let player = sim.intern("Player");
+    let neutral = sim.intern("Neutral");
+    let colors = HouseColorMap::from([
+        ("A".to_owned(), HouseColorIndex(2)),
+        ("Player".to_owned(), HouseColorIndex(1)),
+        ("Neutral".to_owned(), crate::rules::house_colors::NO_REMAP),
+    ]);
+    assert!(
+        sim.anims_mut_for_test()
+            .set_anim_remap(id, AnimRemap::House(a))
+    );
+    let config = rules
+        .art()
+        .anim_runtime_config("YVEINA")
+        .expect("art config");
+    assert!(config.is_veins);
+    assert!(
+        !anim_cell_drawer(Some(config), true, true),
+        "IsVeins skips the cell drawer even with runtime true and TheaterPalette=yes"
+    );
+    assert!(
+        !anim_cell_drawer(Some(config), false, false),
+        "IsVeins precedes the cell arm with Phobos off too"
+    );
+    let player_color = local_player_scheme(Some(player), sim.interner(), Some(&colors));
+    assert_eq!(player_color, HouseColorIndex(1));
+    assert_eq!(
+        anim_palette_key(
+            sim.anim(id).unwrap(),
+            Some(config),
+            sim.interner(),
+            &colors,
+            Some(&rules),
+            player_color,
+        ),
+        Some((ShpPaletteContext::AnimScheme, HouseColorIndex(1))),
+        "IsVeins overrides explicit AnimRemap, AltPalette and TheaterPalette"
+    );
+    assert_eq!(
+        local_player_scheme(Some(neutral), sim.interner(), Some(&colors)),
+        HouseColorIndex(0),
+        "NO_REMAP player falls back to scheme 0"
+    );
+    assert_eq!(
+        local_player_scheme(None, sim.interner(), Some(&colors)),
+        HouseColorIndex(0),
+        "no local player falls back to scheme 0"
+    );
+
+    let (sim_tiled, rules_tiled, id_tiled) = spawn_free_anim_fixture(
+        "YVEINT",
+        "Tiled=yes\nIsVeins=yes\nTheaterPalette=yes\nAltPalette=yes\n",
+        "Phobos=yes\n",
+    );
+    let config_tiled = rules_tiled
+        .art()
+        .anim_runtime_config("YVEINT")
+        .expect("tiled art config");
+    assert!(config_tiled.tiled && config_tiled.is_veins);
+    assert_eq!(
+        anim_palette_key(
+            sim_tiled.anim(id_tiled).unwrap(),
+            Some(config_tiled),
+            sim_tiled.interner(),
+            &colors,
+            Some(&rules_tiled),
+            HouseColorIndex(1),
+        ),
+        None,
+        "Tiled uses AnimPalette with house colour 0"
+    );
+    assert!(
+        !collect_anim_palette_keys(&sim_tiled, &rules_tiled, &colors)
+            .iter()
+            .any(|(type_id, _, _)| type_id == "YVEINT"),
+        "Tiled IsVeins registers no AnimScheme variant"
+    );
+}
+
+/// The atlas tracks the local player's colour for free `IsVeins` animations.
+#[test]
+fn free_anim_is_veins_coverage_follows_house_class_player() {
+    let (mut sim, rules, _) = spawn_free_anim_fixture(
+        "YVEINB",
+        "IsVeins=yes\nTheaterPalette=yes\nAltPalette=yes\n",
+        "Phobos=yes\n",
+    );
+    let player = sim.intern("Player");
+    let ally = sim.intern("Ally");
+    let neutral = sim.intern("Neutral");
+    let colors = HouseColorMap::from([
+        ("Player".to_owned(), HouseColorIndex(2)),
+        ("Ally".to_owned(), HouseColorIndex(3)),
+        ("Neutral".to_owned(), crate::rules::house_colors::NO_REMAP),
+    ]);
+    let expected = |color: HouseColorIndex| {
+        HashSet::from([("YVEINB".to_owned(), ShpPaletteContext::AnimScheme, color)])
+    };
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(player));
+    let keys = collect_anim_palette_keys(&sim, &rules, &colors);
+    assert_eq!(keys, expected(HouseColorIndex(2)));
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(ally));
+    assert_eq!(
+        collect_anim_palette_keys(&sim, &rules, &colors),
+        expected(HouseColorIndex(3))
+    );
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(neutral));
+    assert_eq!(
+        collect_anim_palette_keys(&sim, &rules, &colors),
+        expected(HouseColorIndex(0))
+    );
+
+    let anims: Vec<_> = sim.anims().map(|(_, anim)| anim).collect();
+    let mut atlas = SpriteAtlas::from_test_entries(HashMap::new());
+    atlas.covered_anim_remaps.insert((
+        "YVEINB".to_owned(),
+        ShpPaletteContext::AnimScheme,
+        HouseColorIndex(2),
+    ));
+    let covers = |sim: &crate::sim_runtime::world::Simulation, player| {
+        atlas_covers_changes(
+            Some(&atlas),
+            &[],
+            false,
+            &anims,
+            std::iter::empty(),
+            sim.interner(),
+            Some(player),
+            Some(&rules),
+            &colors,
+        )
+    };
+    assert!(covers(&sim, player));
+    assert!(
+        !covers(&sim, ally),
+        "a changed local player scheme needs a new IsVeins atlas key"
+    );
+
+    let (mut sim_tiled, rules_tiled, _) =
+        spawn_free_anim_fixture("YVEINBT", "Tiled=yes\nIsVeins=yes\n", "Phobos=yes\n");
+    let tiled_player = sim_tiled.intern("Player");
+    sim_tiled
+        .session_mut_for_test()
+        .set_current_house_for_test(Some(tiled_player));
+    assert!(
+        collect_anim_palette_keys(&sim_tiled, &rules_tiled, &colors).is_empty(),
+        "a Tiled IsVeins anim needs only its AnimPalette/0 key"
+    );
+}
+
+/// A change of local player requires one full atlas check even when no
+/// object changed. The next check can use the cached player again.
+#[test]
+fn local_player_change_triggers_full_entity_atlas_check() {
+    use crate::render::entity_atlas_growth::EntityAtlasCheck;
+
+    let (mut sim, rules, _) = spawn_free_anim_fixture(
+        "YVEINCHK",
+        "IsVeins=yes\nTheaterPalette=yes\n",
+        "Phobos=yes\n",
+    );
+    let player = sim.intern("Player");
+    let ally = sim.intern("Ally");
+    let colors = HouseColorMap::from([
+        ("Player".to_owned(), HouseColorIndex(2)),
+        ("Ally".to_owned(), HouseColorIndex(3)),
+    ]);
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(player));
+    let mut atlas = SpriteAtlas::from_test_entries(HashMap::new());
+    atlas.covered_anim_remaps.insert((
+        "YVEINCHK".to_owned(),
+        ShpPaletteContext::AnimScheme,
+        HouseColorIndex(2),
+    ));
+    let mut check = EntityAtlasCheck::default();
+    check.checked(&sim, &colors);
+    assert!(
+        !check.finds_miss(&sim, Some(&rules), Some(&atlas), None, &colors),
+        "covered local player scheme with no touched look"
+    );
+
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(ally));
+    assert!(
+        check.finds_miss(&sim, Some(&rules), Some(&atlas), None, &colors),
+        "a local player change must request the full atlas check without touched looks"
+    );
+    check.checked(&sim, &colors);
+    assert!(
+        !check.finds_miss(&sim, Some(&rules), Some(&atlas), None, &colors),
+        "checked records the new local player"
+    );
+}
+
+#[test]
+fn custom_effects_sharing_an_image_keep_their_own_palette_on_every_frame() {
+    use crate::rules::ini_parser::IniFile;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let dir = StoredFrameTestDirectory::new();
+    std::fs::write(dir.0.join("FLARE.SHP"), raw_shp(&[([2, 2], 16); 2])).unwrap();
+    // Index 16 belongs to the custom palette, even in the house colour band.
+    for (file, rgb) in [
+        ("HOT.PAL", [60u8, 5, 0]),
+        ("ICESNO.PAL", [0, 8, 55]),
+        ("ANIM.PAL", [5, 20, 7]),
+    ] {
+        let mut palette = [0; 768];
+        palette[48..51].copy_from_slice(&rgb);
+        std::fs::write(dir.0.join(file), palette).unwrap();
+    }
+    let ini =
+        IniFile::from_str("[General]\nWarpIn=Spark\n[Animations]\n0=SPARK\n1=FROST\n2=SMOKE\n");
+    let art_ini = IniFile::from_str(
+        "[SPARK]\nImage=FLARE\nCustomPalette=hot.pal\n\
+         [FROST]\nImage=FLARE\nCustomPalette=ice~~~.pal\n\
+         [SMOKE]\nImage=FLARE\nCustomPalette=missing.pal\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art_ini).unwrap();
+    let mut art = ArtRegistry::from_ini(&art_ini);
+    for name in ["SPARK", "FROST", "SMOKE"] {
+        art.bind_anim_frame_count_for_test(name, 2);
+    }
+    rules.install_art_data(art);
+    let assets = AssetManager::from_loose_root_for_test(&dir.0);
+    let prepared = prepare_sprite_atlas(
+        8192,
+        &crate::sim::entity_store::EntityStore::new(),
+        false,
+        &assets,
+        &Palette::from_rgb(|_| [0; 3]),
+        "sno",
+        "SNOW",
+        Some(&rules),
+        Some(rules.art()),
+        &HouseColorMap::new(),
+        &[],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        None,
+        None,
+    );
+    let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
+        panic!("expected a raster job for the three effects");
+    };
+    let (rendered, _, rows) = upload.drawn(work.render()).unwrap();
+    for (name, custom, rgb) in [
+        ("SPARK", true, [240u8, 20, 0]),
+        ("FROST", true, [0, 32, 220]),
+        ("SMOKE", false, [20, 80, 28]),
+    ] {
+        for frame in 0..2 {
+            let sprite = rendered
+                .iter()
+                .find(|sprite| {
+                    sprite.key.palette_context == ShpPaletteContext::GlobalAnim
+                        && sprite.key.type_id == name
+                        && sprite.key.frame == frame
+                })
+                .unwrap_or_else(|| panic!("missing {name} frame {frame}"));
+            assert_eq!(sprite.custom_palette, custom, "{name}");
+            assert_eq!(rows.colors[sprite.palette as usize][64..67], rgb, "{name}");
+        }
+    }
+}
+
+/// Free-animation atlas preparation registers the `IsVeins=yes` player
+/// scheme key and does not add the unused `AnimCell` key even with
+/// `TheaterPalette=yes` and `ShouldUseCellDrawer=yes`.
+#[test]
+fn prepare_sprite_atlas_registers_free_anim_is_veins_player_scheme() {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::components::AnimClassSpawnDescriptor;
+    use crate::sim_runtime::world::Simulation;
+    use crate::util::fixed_math::SimFixed;
+
+    let directory = StoredFrameTestDirectory::new();
+    std::fs::write(directory.0.join("YVEINF.SHP"), raw_shp(&[([2, 2], 1); 2]))
+        .expect("write two free animation frames");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let art_ini = IniFile::from_str(
+        "[YVEINF]\nEnd=2\nIsVeins=yes\nTheaterPalette=yes\n\
+         ShouldUseCellDrawer=yes\nAltPalette=yes\n",
+    );
+    let mut art = ArtRegistry::from_ini(&art_ini);
+    art.bind_anim_frame_count_for_test("YVEINF", 2);
+    let rules_ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[Animations]\n0=YVEINF\n\
+         [AudioVisual]\nAnimRemapDefaultColorScheme=Blue\n\
+         [Colors]\nGold=0,0,0\nBlue=10,200,255\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
+    rules.install_art_data(art);
+    assert!(rules.phobos());
+    let colors = HouseColorMap::from([
+        ("Player".to_owned(), HouseColorIndex(3)),
+        ("Ally".to_owned(), HouseColorIndex(2)),
+        ("Neutral".to_owned(), crate::rules::house_colors::NO_REMAP),
+    ]);
+    let mut sim = Simulation::new();
+    let player = sim.intern("Player");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(player));
+    let type_id = sim.intern("YVEINF");
+    sim.spawn_anim_object(
+        &rules,
+        AnimClassSpawnDescriptor::new(
+            type_id,
+            10,
+            10,
+            SimFixed::from_num(0),
+            SimFixed::from_num(0),
+            0,
+        ),
+    )
+    .unwrap();
+    let remaps = collect_anim_palette_keys(&sim, &rules, &colors);
+    assert_eq!(
+        remaps,
+        HashSet::from([(
+            "YVEINF".to_owned(),
+            ShpPaletteContext::AnimScheme,
+            HouseColorIndex(3)
+        )]),
+        "only the local player's scheme is requested, not building/Alt/AnimCell keys"
+    );
+    let entities = crate::sim::entity_store::EntityStore::new();
+    let prepared = prepare_sprite_atlas(
+        8192,
+        &entities,
+        false,
+        &assets,
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &colors,
+        &[],
+        &remaps,
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        Some(sim.interner()),
+        None,
+    );
+    let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
+        panic!("synthetic free IsVeins animation must produce an atlas raster");
+    };
+    let (rendered, unrenderable, _) = upload.drawn(work.render()).expect("a drawn refresh");
+    let player_key = ShpSpriteKey {
+        palette_context: ShpPaletteContext::AnimScheme,
+        type_id: "YVEINF".into(),
+        facing: 0,
+        frame: 0,
+        house_color: HouseColorIndex(3),
+    };
+    assert!(
+        rendered.iter().any(|sprite| sprite.key == player_key),
+        "prepare must render the local player's AnimScheme key; rendered={:?} unrenderable={:?}",
+        rendered
+            .iter()
+            .map(|sprite| &sprite.key)
+            .collect::<Vec<_>>(),
+        unrenderable
+    );
+    assert!(
+        !rendered.iter().any(|sprite| {
+            sprite.key.type_id == "YVEINF"
+                && sprite.key.palette_context == ShpPaletteContext::AnimCell
+        }),
+        "IsVeins must not register an AnimCell variant"
+    );
+    assert!(
+        !rendered.iter().any(|sprite| {
+            sprite.key.type_id == "YVEINF" && sprite.key.house_color == HouseColorIndex(2)
+        }),
+        "a non-player house colour must not own an IsVeins key"
+    );
 }
 
 /// A Phobos `AltPalette=yes` building slot has no `AnimClass::Owner` house
@@ -754,13 +1484,20 @@ fn phobos_building_slot_alt_palette_registers_default_scheme_for_runtime_key() {
     let house_color = HouseColorIndex(2);
     let config = art.anim_runtime_config("YATEST").expect("art config");
     assert_eq!(
-        building_anim_palette_key(Some(config), true, Some(&rules), house_color),
+        building_anim_palette_key(
+            Some(config),
+            true,
+            Some(&rules),
+            house_color,
+            HouseColorIndex(0)
+        ),
         (ShpPaletteContext::AnimScheme, HouseColorIndex(1)),
         "AltPalette slot key uses AnimRemapDefaultColorScheme, not the building house"
     );
     let mut needed = HashSet::new();
     let mut counts = HashMap::new();
     let mut files = HashMap::new();
+    let house_colors = HouseColorMap::new();
     register_building_anim(
         &mut needed,
         &mut counts,
@@ -771,6 +1508,7 @@ fn phobos_building_slot_alt_palette_registers_default_scheme_for_runtime_key() {
         "YATEST",
         2,
         house_color,
+        &house_colors,
         "tem",
         "TEMPERATE",
         true,
@@ -856,7 +1594,13 @@ fn prepare_sprite_atlas_registers_building_slot_alt_palette_default_scheme() {
         "Gold is colour entry 0"
     );
     assert_eq!(
-        building_anim_palette_key(Some(gun_config), true, Some(&rules), HouseColorIndex(2)),
+        building_anim_palette_key(
+            Some(gun_config),
+            true,
+            Some(&rules),
+            HouseColorIndex(2),
+            HouseColorIndex(0)
+        ),
         (ShpPaletteContext::AnimScheme, HouseColorIndex(0)),
         "shared key helper selects the default scheme"
     );
@@ -875,6 +1619,7 @@ fn prepare_sprite_atlas_registers_building_slot_alt_palette_default_scheme() {
         &Default::default(),
         &Default::default(),
         &Default::default(),
+        None,
         None,
         None,
         None,
@@ -1109,6 +1854,8 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
             "CELL.SHP",
             "AMK.SHP",
             "BMK.SHP",
+            "PAD.SHP",
+            "DOOR.SHP",
             "WRECK.SHP",
         ] {
             std::fs::write(directory.0.join(name), &shp).unwrap();
@@ -1123,8 +1870,11 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
         }
         let assets = AssetManager::from_loose_root_for_test(&directory.0);
         let art = IniFile::from_str(
-            "[FIRST]\nPalette=first\nImage=A\nBuildup=AMK\n[EMPTY]\nImage=A\nBuildup=AMK\n\
-         [B]\nPalette=second\nBuildup=BMK\n[MISS]\nPalette=absent\n[CELL]\nPalette=second\nTerrainPalette=yes\n[WRECK]\nEnd=2\n",
+            "[FIRST]\nPalette=first\nImage=A\nBuildup=AMK\n\
+             [EMPTY]\nImage=A\nBuildup=AMK\nBibShape=PAD\nDeployingAnim=DOOR\n\
+             [B]\nPalette=second\nBuildup=BMK\nBibShape=PAD\nUnderDoorAnim=DOOR\n\
+             [MISS]\nPalette=absent\nBibShape=PAD\n\
+             [CELL]\nPalette=second\nTerrainPalette=yes\nBibShape=PAD\n[WRECK]\nEnd=2\n",
         );
         let mut layers = RulesLayerStack::new(IniFile::from_str(
             "[BuildingTypes]\n0=A\n1=B\n2=MISS\n3=CELL\n[A]\nImage=FIRST\nStrength=10\nDestroyAnim=WRECK\n[B]\nStrength=10\nDestroyAnim=WRECK\n[MISS]\nStrength=10\n[CELL]\nStrength=10\n[Animations]\n0=WRECK\n",
@@ -1279,6 +2029,32 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
             gpu.finish(encoder, &[read], size).remove(0)
         };
         let high_pixels = draw(&atlas, &high);
+        // The very same pad and door pixels belong to different buildings.
+        // Each part must still match its own body after the second load.
+        for owner in ["A", "B", "MISS", "CELL"] {
+            let object = rules.object(owner).unwrap();
+            let art = rules
+                .art()
+                .resolve_metadata_entry(owner, &object.image)
+                .unwrap();
+            let context = building_art_palette_context(art, Some(&rules), owner);
+            let body = atlas.get(&key(owner)).unwrap();
+            for part in art
+                .bib_shape
+                .as_deref()
+                .into_iter()
+                .chain(art.factory_door.names())
+            {
+                let entry = atlas
+                    .get(&ShpSpriteKey {
+                        palette_context: context,
+                        ..key(part)
+                    })
+                    .unwrap();
+                assert_eq!(entry.source_palette, body.source_palette, "{owner} {part}");
+                assert_eq!(draw(&atlas, entry), draw(&atlas, body), "{owner} {part}");
+            }
+        }
         let b_pixels = draw(&atlas, atlas.get(&key("B")).unwrap());
         assert_eq!(
             high_pixels,
@@ -1312,7 +2088,7 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
         // building or extra-building request remains in the world.
         use crate::sim::anim_class::AnimRemap;
         use crate::sim::components::AnimClassSpawnDescriptor;
-        use crate::sim::world::Simulation;
+        use crate::sim_runtime::world::Simulation;
         use crate::util::fixed_math::SimFixed;
         let mut sim = Simulation::new();
         let house = sim.intern("Americans");
@@ -1538,6 +2314,7 @@ fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
             None,
             old,
             None,
+            None,
         )
     };
     // No GPU pages are needed to exercise the metadata publication owner.
@@ -1638,6 +2415,7 @@ fn a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution() {
         None,
         None,
         None,
+        None,
     ) else {
         panic!("the picture building's keys are prepared");
     };
@@ -1662,8 +2440,9 @@ fn a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution() {
 fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
     use crate::rules::art_data::ArtRegistry;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
+    use crate::sim::anim_class::{AnimRuntime, AnimWorldCoord};
     use crate::sim::timer::CdTimer;
+    use crate::sim_runtime::anim_class::AnimObject;
 
     let mut interner = crate::sim::intern::test_interner();
     let wreck = interner.intern("WRECK");
@@ -1778,6 +2557,7 @@ fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
     let keys = super::anim_remap_keys(
         std::iter::once(&owned),
         &interner,
+        None,
         &colors,
         Some(&keyed_rules),
     )
@@ -1792,7 +2572,7 @@ fn phobos_alt_palette_uses_owner_invoker_then_default_color_scheme() {
         "atlas coverage asks for the AltPalette scheme variant"
     );
     assert!(
-        super::anim_remap_keys(std::iter::once(&owned), &interner, &colors, None)
+        super::anim_remap_keys(std::iter::once(&owned), &interner, None, &colors, None)
             .next()
             .is_none(),
         "stock/no-rules atlas key collection does not add AltPalette variants"

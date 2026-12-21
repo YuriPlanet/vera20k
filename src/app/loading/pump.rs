@@ -261,12 +261,14 @@ impl LoadingRequest {
                 seed,
                 game_mode,
                 native_id_prefix,
+                smudge_placement: startup.smudge_placement(),
             }
         } else {
             LoadingStartup::Replay {
                 launch: Box::new(startup.launch_descriptor(map_file)?),
                 game_mode,
                 native_id_prefix,
+                smudge_placement: startup.smudge_placement(),
                 seed,
             }
         };
@@ -548,7 +550,7 @@ impl LoadingRequest {
         mapgen_retention: &mut crate::app::shell_random_map::RandomMapGenerationRetention,
         mut resident: Option<&mut crate::sim::world::Simulation>,
         progress: &mut dyn LoadingProgressSink,
-    ) -> anyhow::Result<PreparedScenarioLoad> {
+    ) -> anyhow::Result<Box<PreparedScenarioLoad>> {
         let mut initial = self.load_initial_with_assets(
             ra2_dir,
             assets,
@@ -603,15 +605,15 @@ impl LoadingRequest {
     fn prepare_initial(
         mut self,
         mut initial: MapLoadInitial,
-    ) -> anyhow::Result<PreparedScenarioLoad> {
+    ) -> anyhow::Result<Box<PreparedScenarioLoad>> {
         let context = self.admit_context(&initial)?;
         initial.supplied_tiberium = self.supplied_tiberium;
-        Ok(PreparedScenarioLoad {
+        Ok(Box::new(PreparedScenarioLoad {
             request: self,
             initial,
             context,
             rules_prefix: None,
-        })
+        }))
     }
 }
 
@@ -653,14 +655,10 @@ impl PreparedScenarioLoad {
     }
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one stage per loading session; Prepared carries the Selected request onward"
-)]
 enum LoadingStage {
-    Selected(LoadingRequest),
-    Prepared(PreparedScenarioLoad),
-    ConstructingScenario(ConstructingScenarioLoad),
+    Selected(Box<LoadingRequest>),
+    Prepared(Box<PreparedScenarioLoad>),
+    ConstructingScenario(Box<ConstructingScenarioLoad>),
     PreparingPresentation {
         result: Box<MapLoadResult>,
     },
@@ -890,7 +888,7 @@ impl LoadingSession {
                 .map(|startup| NativeLoadingScreenState::campaign(startup.campaign().cd())),
         };
         Self {
-            stage: LoadingStage::Selected(request),
+            stage: LoadingStage::Selected(Box::new(request)),
             next_frame: if native.is_some() {
                 NextLoadingFrame::Blank
             } else {
@@ -1792,7 +1790,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
         initial,
         context: fresh_scenario_context,
         rules_prefix: mut prepared_rules_prefix,
-    } = prepared;
+    } = *prepared;
     if !state.frontend.replays.playing() {
         state
             .frontend
@@ -1948,6 +1946,8 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                     progress.runtime_color_scheme_count,
                 );
                 let result = load.step(init::FreshMapLoadServices {
+                    world_only_preview: state.platform.capture.world_only_preview(),
+                    purpose: state.platform.capture.scenario_purpose(),
                     gpu: &state.renderer.gpu,
                     batch: &state.renderer.batch_renderer,
                     asset_manager,
@@ -1996,10 +1996,10 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
     Ok(match result {
         Ok(None) => {
             state.loading.park(LoadingSession {
-                stage: LoadingStage::ConstructingScenario(ConstructingScenarioLoad {
+                stage: LoadingStage::ConstructingScenario(Box::new(ConstructingScenarioLoad {
                     load: continuing.expect("pending native construction"),
                     rules_prefix: prepared_rules_prefix,
-                }),
+                })),
                 native,
                 job,
                 next_frame: NextLoadingFrame::Later,
@@ -2123,6 +2123,8 @@ fn pump_map_construction(
         );
         let _canonical = shared_cell_dummy.attach_canonical();
         constructing.load.step(init::FreshMapLoadServices {
+            world_only_preview: platform.capture.world_only_preview(),
+            purpose: platform.capture.scenario_purpose(),
             gpu: &renderer.gpu,
             batch: &renderer.batch_renderer,
             asset_manager,
@@ -3016,14 +3018,12 @@ pub(crate) fn ensure_native_loading_atlas(
             wide,
             presentation.theme,
         );
-        if atlas.is_none() && !presentation.background_name.is_empty() {
-            anyhow::bail!(
-                "campaign loading assets unavailable for {}",
-                presentation.background_name
-            );
+        if atlas.is_some() {
+            log::info!("Native campaign loading atlas ready");
+        } else if !presentation.background_name.is_empty() {
+            log::warn!("Campaign loading screen unavailable; loading continues on a blank frame");
         }
         loading.show_campaign_art(presentation, ares_text_rgb, names, atlas);
-        log::info!("Native campaign loading atlas ready");
         return Ok(());
     }
     let variant = selected_loading_art_variant(frontend.chrome.screen(), loading);
@@ -3515,7 +3515,7 @@ fn fail_loading_with(
     );
     reset_loading_presentation(&mut state.renderer, &mut state.loading);
     if state.frontend.replays.playing() {
-        crate::app::App::return_to_replays(state);
+        crate::app::App::replays(state, crate::app::shell_driver::ReplaysStep::Return);
         if notify {
             crate::app::shell_movies_credits::replay_error(
                 &state.platform,

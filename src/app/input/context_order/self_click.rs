@@ -2,8 +2,8 @@
 //! actions and the self-click command a lone foot unit or building sends.
 
 use super::{
-    LeftRelease, ReleaseAction, context_actor_viewer, context_owns_actor, left_release,
-    move_click_command, object_guard_command,
+    LeftRelease, ReleaseAction, context_actor_viewer, left_release, move_click_command,
+    object_guard_command,
 };
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::input::transport_orders;
@@ -51,40 +51,37 @@ fn self_deploy_is_blocked(
                 .is_none_or(|cargo| cargo.is_empty()))
 }
 
-/// Techno What_Action's Detonate rung (`0x006FFF8D..0x00700003`) for the
-/// lone selected (`[0xA8ECC8] == 1`) `target` over itself, past the berserk
-/// and warp exits (`0x006FFEC9`, `0x006FFF03`): its bomb may go off on a
-/// click ([`crate::sim::world::Simulation::bomb_detonate_action`]). The
-/// carrier's owner is not asked: a player may set off a bomb on a selected
-/// enemy. Cursor and click share it; both ask an Engineer's DisarmBomb
-/// first (Infantry `0x0051E462`). The click sends the DETONATE event
-/// (`Simulation::encode_detonate_record`), with no voice.
-///
-/// RESIDUALS: only Infantry and Units are represented. Native also answers
-/// it for an Aircraft or Building carrier, whose class ladders VERA does not
-/// route through this rung, and a player's healer Unit (negative weapon
-/// damage) over itself answers Select first (`0x0073FDF0..0x0073FE3B`).
-/// Shift's ToggleSelect, which native asks after this rung, is asked first.
+/// Whether the lone selected object detonates its own attached bomb on hover
+/// or click (preceding Shift toggle-select). Applies to infantry, units,
+/// aircraft, and visible structures; carrier ownership is not checked so a
+/// player may detonate a bomb planted on a selected enemy. An Engineer's
+/// disarm, a healer infantryman's self-guard, and a player healer vehicle's
+/// self-select override it in their respective class action paths.
 pub(in crate::app::input) fn self_detonates(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     selected_ids: &[u64],
     target: u64,
 ) -> bool {
-    // Ares 3.0 IvanBombsA (10056D30, hook 0x6FFEC0) answers before the
-    // berserk and warp exits; the click's berserk and deactivation refusals
-    // let Detonate through (0x51F1D8, 0x7388EB, 0x4D74EC: 10056BF0,
-    // 10056DA0, 1004CBC0).
     let exits = |entity: &crate::sim::game_entity::GameEntity,
                  status: crate::sim::entity_store::HotStatus| {
         !rules.ares() && (entity.berserk().is_active() || status.is_warped_out())
     };
     selected_ids == [target]
         && sim.entities().get_with_status(target).is_some_and(|(entity, status)| {
+            let invisible_building = entity.category() == EntityCategory::Structure
+                && sim
+                    .interner()
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.invisible_in_game);
             matches!(
                 entity.category(),
-                EntityCategory::Infantry | EntityCategory::Unit
-            ) && !exits(entity, status)
+                EntityCategory::Infantry
+                    | EntityCategory::Unit
+                    | EntityCategory::Aircraft
+                    | EntityCategory::Structure
+            ) && !invisible_building
+                && !exits(entity, status)
         })
         && sim.bomb_detonate_action(target, rules)
 }
@@ -298,7 +295,7 @@ pub(in crate::app::input) fn self_answers_no_deploy(
             planning,
         ) || (selected_ids == [target.stable_id]
             && sim.entities().get(target.stable_id).is_some_and(|entity| {
-                context_owns_actor(sim, entity, local_owner)
+                transport_orders::can_order_self(&sim.control_projection(), entity, local_owner)
                     && sim
                         .interner()
                         .object_type(entity.type_ref(), rules)
@@ -344,7 +341,7 @@ pub(super) fn lone_self_foot_release(
 ) -> Option<(LeftRelease, Option<Command>)> {
     let entity = sim.entities().get(target).filter(|entity| {
         selected_ids == [target]
-            && context_owns_actor(sim, entity, owner)
+            && transport_orders::can_order_self(&sim.control_projection(), entity, owner)
             && matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
@@ -366,7 +363,7 @@ pub(super) fn lone_self_foot_release(
         crate::app::input::commands::object_move_destination(
             sim,
             rules,
-            owner,
+            viewer,
             target,
             target,
             action,
@@ -423,7 +420,7 @@ fn planning_refuses_self(
     planning
         && selected_ids == [target.stable_id]
         && sim.entities().get(target.stable_id).is_some_and(|entity| {
-            context_owns_actor(sim, entity, local_owner)
+            transport_orders::can_order_self(&sim.control_projection(), entity, local_owner)
                 && matches!(
                     entity.category(),
                     EntityCategory::Unit | EntityCategory::Infantry

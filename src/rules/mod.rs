@@ -351,6 +351,9 @@ pub mod rules_type_references;
 pub mod ruleset;
 pub mod secret_lab;
 pub mod shp_vehicle_sequence;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "simulation_digest_pin_tests.rs"]
+mod simulation_digest_pin_tests;
 pub mod skirmish_colors;
 pub mod smudge_type;
 pub mod sound_ini;

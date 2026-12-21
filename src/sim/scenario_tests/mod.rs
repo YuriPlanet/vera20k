@@ -10,6 +10,8 @@ mod aircraft;
 #[cfg(all(test, tests_sim_headless_retail))]
 mod building_ai_sale_tag_retail_tests;
 #[cfg(all(test, tests_sim_headless_retail))]
+mod boarding_retail_tests;
+#[cfg(all(test, tests_sim_headless_retail))]
 mod combat;
 #[cfg(all(test, tests_sim_headless_retail))]
 mod locomotor_lift_tests;

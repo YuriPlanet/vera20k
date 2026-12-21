@@ -21,6 +21,7 @@
 //! - Part of render/ — depends on assets/ (SHP/Palette), render/batch (GPU upload).
 //! - Reads from sim/ via EntityStore iteration (GameEntity fields).
 
+use crate::sim::render_view::{AnimLook, AtlasWorld};
 use crate::util::time::Instant;
 use std::collections::{HashMap, HashSet};
 
@@ -69,7 +70,7 @@ const INFANTRY_AIR_SHADOW_FRAME: u16 = 1;
 pub const HARVEST_OVERLAY_IMAGE: &str = "OREGATH";
 
 fn register_effect_anim_frames(
-    needed: &mut HashSet<ShpSpriteKey>,
+    needed: Option<&mut HashSet<ShpSpriteKey>>,
     frame_counts: &mut HashMap<String, u16>,
     anim_type: &str,
     raw_count: u16,
@@ -80,14 +81,16 @@ fn register_effect_anim_frames(
     let count = available_effect_anim_frame_count(raw_count, scheduler_owned, shadow);
     // DrawIt selects the shadow from the physical second half of the SHP.
     // Residency includes that companion without extending animation timing.
-    for frame in 0..raw_count {
-        needed.insert(ShpSpriteKey {
-            palette_context,
-            type_id: anim_type.into(),
-            facing: 0,
-            frame,
-            house_color: HouseColorIndex(0),
-        });
+    if let Some(needed) = needed {
+        for frame in 0..raw_count {
+            needed.insert(ShpSpriteKey {
+                palette_context,
+                type_id: anim_type.into(),
+                facing: 0,
+                frame,
+                house_color: HouseColorIndex(0),
+            });
+        }
     }
     if palette_context != ShpPaletteContext::Particle {
         frame_counts.insert(anim_type.to_ascii_uppercase(), count);
@@ -272,7 +275,10 @@ fn building_anim_frame_count(raw_count: u16, loop_end: u16) -> u16 {
 /// Register every frame of one building animation (ActiveAnim, IdleAnim and
 /// their damaged or garrisoned variants) for one house colour. `scanned`
 /// holds the counts this build has read, so each animation's SHP header is
-/// read once per build.
+/// read once per build. An `IsVeins=yes` type takes the local player's scheme
+/// instead of the building's, which preparation cannot know, so its
+/// `AnimScheme` frames are registered for every colour `house_colors` holds
+/// (and scheme 0 for the no-player fallback); the draw selects one of them.
 fn register_building_anim(
     needed: &mut HashSet<ShpSpriteKey>,
     scanned: &mut HashMap<String, (u16, u16)>,
@@ -283,6 +289,7 @@ fn register_building_anim(
     anim_type: &str,
     loop_end: u16,
     house_color: HouseColorIndex,
+    house_colors: &crate::map::houses::HouseColorMap,
     theater_ext: &str,
     theater_name: &str,
     phobos: bool,
@@ -315,22 +322,40 @@ fn register_building_anim(
             }
         }
     }
-    let (count, raw_count) = scanned.get(&upper).copied().unwrap_or((1, 1));
+    // Timing can stop or loop before the image ends. A slot can still
+    // request any physical frame, including a Start offset or a shadow.
+    let (_, raw_count) = scanned.get(&upper).copied().unwrap_or((1, 1));
     let config = art.anim_runtime_config(anim_type);
-    let resident_count = if config.is_some_and(|config| config.shadow) {
-        raw_count
+    if config.is_some_and(|config| config.is_veins && !config.tiled) {
+        // A building can belong to a different player from the one viewing it.
+        let mut colors = vec![HouseColorIndex(0)];
+        for &color in house_colors.values() {
+            if color != crate::rules::house_colors::NO_REMAP && !colors.contains(&color) {
+                colors.push(color);
+            }
+        }
+        for player_color in colors {
+            let (palette_context, key_house_color) =
+                building_anim_palette_key(config, phobos, rules, house_color, player_color);
+            insert_building_anim_frame_keys(
+                needed,
+                &upper,
+                raw_count,
+                key_house_color,
+                palette_context,
+            );
+        }
     } else {
-        count
-    };
-    let (palette_context, key_house_color) =
-        building_anim_palette_key(config, phobos, rules, house_color);
-    insert_building_anim_frame_keys(
-        needed,
-        anim_type,
-        resident_count,
-        key_house_color,
-        palette_context,
-    );
+        let (palette_context, key_house_color) =
+            building_anim_palette_key(config, phobos, rules, house_color, HouseColorIndex(0));
+        insert_building_anim_frame_keys(
+            needed,
+            &upper,
+            raw_count,
+            key_house_color,
+            palette_context,
+        );
+    }
 }
 
 fn insert_building_anim_frame_keys(
@@ -390,6 +415,9 @@ pub enum ShpPaletteContext {
     /// AnimClass `+0xD4` holding a house's scheme from this frozen palette
     /// name. The interner and atlas both have scenario lifetime.
     ExtraScheme(crate::sim::intern::InternedId),
+    /// Building parts can share an image but draw in different palettes.
+    /// Keep the palette owner separate from the file and frame identity.
+    BuildingScheme(crate::rules::ruleset::TypeHandle),
 }
 
 /// One remapped AnimClass palette variant: the anim type, its remap's atlas
@@ -411,7 +439,9 @@ impl ShpPaletteContext {
             | Self::ExtraScheme(_) => ShpImageKind::Animation,
             Self::Particle => ShpImageKind::Particle,
             Self::BulletDefault | Self::BulletAnim | Self::BulletFirer => ShpImageKind::Projectile,
-            Self::Legacy | Self::SelectedScheme | Self::Cell => ShpImageKind::Object,
+            Self::Legacy | Self::SelectedScheme | Self::Cell | Self::BuildingScheme(_) => {
+                ShpImageKind::Object
+            }
         }
     }
 }
@@ -462,7 +492,7 @@ pub fn projectile_key(
 pub fn tiled_anim_key(type_id: &str, frame: u16) -> ShpSpriteKey {
     ShpSpriteKey {
         palette_context: ShpPaletteContext::AnimPalette,
-        type_id: type_id.into(),
+        type_id: type_id.to_ascii_uppercase_smolstr(),
         facing: 0,
         frame,
         house_color: HouseColorIndex(0),
@@ -482,73 +512,75 @@ pub(crate) fn anim_frame_context(
     }
 }
 
-/// Phobos `TheaterPalette=` replaces the cell-drawer choice unless the type
-/// is `IsVeins=yes` (native precedence) or Phobos is off. `runtime_cell_drawer`
-/// is the caller's stock choice: terrain/tile Anims default yes, other free
-/// Anims and building slots default no/`ShouldUseCellDrawer`.
+/// Free animations inherit the terrain tile's palette choice unless Phobos
+/// overrides it. `IsVeins` always selects the local player's scheme first.
 pub fn anim_cell_drawer(
     config: Option<&art_data::AnimTypeRuntimeConfig>,
     runtime_cell_drawer: bool,
     phobos: bool,
 ) -> bool {
+    if config.is_some_and(|config| config.is_veins) {
+        return false;
+    }
     if !phobos {
         return runtime_cell_drawer;
     }
     let Some(config) = config else {
         return runtime_cell_drawer;
     };
-    if config.is_veins {
-        return runtime_cell_drawer;
-    }
     config.phobos_theater_palette.unwrap_or(runtime_cell_drawer)
 }
 
-/// A building slot's effective cell-drawer choice. Stock uses
-/// `ShouldUseCellDrawer=` (default yes). With Phobos on, the AnimClass
-/// constructor hook (`0x4226F6` inside `0x421EA0`) writes
-/// `UseCellLightConvert = TheaterPalette.Get(false)`, so an omitted
-/// `TheaterPalette=` defaults to false for a non-tile building slot;
-/// `IsVeins=yes` keeps the stock choice ahead of `TheaterPalette`, and terrain
-/// tiles use [`anim_cell_drawer`] with their default true.
+/// Building slots only use the terrain palette for an explicit Phobos
+/// `TheaterPalette=yes`. `IsVeins` takes priority even then. The slot's
+/// stored building scheme is a separate choice in [`building_anim_scheme_drawer`].
 pub fn building_anim_cell_drawer(
     config: Option<&art_data::AnimTypeRuntimeConfig>,
     phobos: bool,
 ) -> bool {
     if !phobos {
-        return config.is_none_or(|config| config.should_use_cell_drawer);
+        return false;
     }
     let Some(config) = config else {
         return false;
     };
     if config.is_veins {
-        return config.should_use_cell_drawer;
+        return false;
     }
-    config.phobos_theater_palette.unwrap_or(false)
+    config.phobos_theater_palette == Some(true)
 }
 
-/// The palette key context and house-colour component for one building slot
-/// Anim, shared by atlas pre-registration and the slot draw so both cannot
-/// select different keys:
+/// By default a building slot inherits its owner's scheme. An omitted or
+/// false `TheaterPalette` leaves this choice intact, ahead of `AltPalette`.
+pub fn building_anim_scheme_drawer(config: Option<&art_data::AnimTypeRuntimeConfig>) -> bool {
+    config.is_none_or(|config| config.should_use_cell_drawer)
+}
+
+/// Select the same building animation key for atlas preparation and drawing.
+/// Tiled animations always use the animation palette or a Phobos custom
+/// palette. They keep the brightness chosen separately at draw time.
 ///
-/// - `Tiled=yes`: [`ShpPaletteContext::AnimPalette`] with house colour 0.
-/// - Cell drawer: [`ShpPaletteContext::AnimScheme`] with the building house.
-/// - Phobos `AltPalette=yes` (not cell-drawn): `AnimClass::Owner` is null for
-///   building slot anims (constructor `0x421EA0` clears `+0x180`, and
-///   `0x451890` never calls `SetOwnerHouse 0x424CA0`), and the slot anim has
-///   no invoker, so hook `0x4232E2` falls to
-///   `AnimRemapDefaultColorScheme=`: [`ShpPaletteContext::AnimScheme`] with
-///   that default scheme.
-/// - Otherwise [`ShpPaletteContext::GlobalAnim`] with house colour 0.
+/// Otherwise `IsVeins` selects the local player's scheme, followed in
+/// priority by the terrain palette and the building's scheme. A remaining
+/// Phobos `AltPalette` slot uses `AnimRemapDefaultColorScheme` because it
+/// has no independent owner or invoker. Other slots use the global palette.
 pub fn building_anim_palette_key(
     config: Option<&art_data::AnimTypeRuntimeConfig>,
     phobos: bool,
     rules: Option<&RuleSet>,
     building_house_color: HouseColorIndex,
+    player_house_color: HouseColorIndex,
 ) -> (ShpPaletteContext, HouseColorIndex) {
     if config.is_some_and(|config| config.tiled) {
         return (ShpPaletteContext::AnimPalette, HouseColorIndex(0));
     }
+    if config.is_some_and(|config| config.is_veins) {
+        return (ShpPaletteContext::AnimScheme, player_house_color);
+    }
     if building_anim_cell_drawer(config, phobos) {
+        return (ShpPaletteContext::AnimCell, HouseColorIndex(0));
+    }
+    if building_anim_scheme_drawer(config) {
         return (ShpPaletteContext::AnimScheme, building_house_color);
     }
     if phobos && config.is_some_and(|config| config.alt_palette) {
@@ -582,9 +614,21 @@ pub fn frozen_anim_palette_context(
     }
 }
 
-pub fn building_art_palette_context(art: &art_data::ArtEntry) -> ShpPaletteContext {
+pub fn building_art_palette_context(
+    art: &art_data::ArtEntry,
+    rules: Option<&RuleSet>,
+    type_id: &str,
+) -> ShpPaletteContext {
     if art.terrain_palette {
         ShpPaletteContext::Cell
+    } else if let Some(rules) = rules
+        && let Some(owner) = rules.type_handle(type_id)
+        && rules
+            .object_by_handle(owner)
+            .custom_palette_name()
+            .is_some()
+    {
+        ShpPaletteContext::BuildingScheme(owner)
     } else {
         ShpPaletteContext::SelectedScheme
     }
@@ -780,10 +824,9 @@ impl ShpPalettes {
     derive(Clone)
 )]
 struct EffectRegistry {
-    /// Each registered name as the rules spell it and its resident frame count,
-    /// including shadow companions, by upper-case name. Remaps expand through it.
-    frames: HashMap<String, (String, u16)>,
-    /// Registered names as the rules spell them; they take the effect palette.
+    /// Physical frames per canonical animation name, including shadow companions.
+    frames: HashMap<String, u16>,
+    /// Registered animation names that take the effect palette.
     type_ids: HashSet<String>,
     /// Browser build: the picture AnimTypes map load left to growth and no
     /// growth has looked for yet, by upper-case name, as the rules spell
@@ -918,8 +961,11 @@ pub struct SpriteAtlas {
 }
 
 fn push_effect_name(effect_names: &mut Vec<String>, name: &str) {
-    if !effect_names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-        effect_names.push(name.to_string());
+    // A rules reference can precede the ART registration with a different
+    // spelling. Keep one key across palette selection, remaps and drawing.
+    let name = name.to_ascii_uppercase();
+    if !effect_names.contains(&name) {
+        effect_names.push(name);
     }
 }
 
@@ -1326,7 +1372,7 @@ impl SpriteAtlas {
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         on: bool,
-        vxl: impl Fn(&str) -> Option<SharedBytes>,
+        files: impl Fn(&str) -> Option<(SharedBytes, Option<SharedBytes>)>,
         ramps: impl FnOnce() -> Option<Vec<u8>>,
     ) {
         if on && self.hd_voxels.is_none() {
@@ -1342,7 +1388,7 @@ impl SpriteAtlas {
             &mut self.pages,
             &mut self.picture_pages,
             on,
-            vxl,
+            files,
         );
         if added && let Some(ramps) = ramps() {
             batch.write_picture_ramps(queue, &ramps);
@@ -1856,7 +1902,7 @@ fn object_pairs<'a>(
 /// house's colour. Objects of one type and owner give one pair between them,
 /// at the first.
 fn entity_pairs<'a>(
-    objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity> + 'a,
+    objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     house_colors: &'a HouseColorMap,
     interner: Option<&'a crate::sim::intern::StringInterner>,
 ) -> impl Iterator<Item = (&'a str, HouseColorIndex)> + 'a {
@@ -1915,9 +1961,18 @@ pub struct EntityAtlasCoverage<'r> {
     pub anim_demand: crate::render::sprite_atlas_demand::AnimDemand,
 }
 
+/// Collect the world animations that can appear without advancing the
+/// scenario. Keep every frame of a live type, including shadow companions.
+/// Cell animations and remapped variants have their own coverage below.
+pub fn static_animation_types(sim: &impl AtlasWorld) -> HashSet<String> {
+    sim.anims()
+        .map(|anim| sim.interner().resolve(anim.type_id()).to_ascii_uppercase())
+        .collect()
+}
+
 impl<'r> EntityAtlasCoverage<'r> {
     pub fn collect(
-        sim: &crate::sim::world::Simulation,
+        sim: &impl AtlasWorld,
         rules: Option<&'r RuleSet>,
         house_colors: &HouseColorMap,
     ) -> Self {
@@ -2017,7 +2072,7 @@ pub fn ares_shp_water_image_types(rules: Option<&RuleSet>) -> Vec<&str> {
 /// Tiberium cell and Unit deploy animations), so the attached object's live
 /// ownership cannot supply the color key.
 pub fn collect_anim_remap_base_keys(
-    sim: &crate::sim::world::Simulation,
+    sim: &impl AtlasWorld,
     house_colors: &HouseColorMap,
 ) -> HashSet<AnimRemapKey> {
     anim_remap_base_keys(sim, house_colors, None).collect()
@@ -2027,7 +2082,7 @@ pub fn collect_anim_remap_base_keys(
 /// owning/invoker/default scheme: explicit remaps plus Phobos `AltPalette`
 /// animations (which otherwise carry no `AnimRemap`).
 pub fn collect_anim_palette_keys(
-    sim: &crate::sim::world::Simulation,
+    sim: &impl AtlasWorld,
     rules: &RuleSet,
     house_colors: &HouseColorMap,
 ) -> HashSet<AnimRemapKey> {
@@ -2062,10 +2117,9 @@ fn fogged_sprite_keys<'a>(
                         continue;
                     };
                     let art = rules.art().resolve_metadata_entry(name, &object.image);
-                    let context = art.map_or(
-                        ShpPaletteContext::SelectedScheme,
-                        building_art_palette_context,
-                    );
+                    let context = art.map_or(ShpPaletteContext::SelectedScheme, |art| {
+                        building_art_palette_context(art, Some(rules), name)
+                    });
                     if let Some(bib) = art.and_then(|art| art.bib_shape.as_deref()) {
                         keys.insert(ShpSpriteKey {
                             palette_context: context,
@@ -2161,18 +2215,25 @@ fn fogged_shadow_key(body: &ShpSpriteKey, count: u16) -> Option<ShpSpriteKey> {
 /// change, a producer's anim palette) reaches the ordinary draw this way
 /// before its first frame. [`atlas_covers_world`] and
 /// [`atlas_covers_sprite_keys`] ask the same of the whole world.
-pub fn atlas_covers_changes<'a>(
+pub fn atlas_covers_changes<'a, A: AnimLook>(
     atlas: Option<&SpriteAtlas>,
-    objects: &[&crate::sim::game_entity::GameEntity],
+    objects: &[&crate::sim::game_entity_state::GameEntity],
     has_miners: bool,
-    anims: &[&crate::sim::anim_class::AnimObject],
+    anims: &[&A],
     records: impl Iterator<Item = &'a crate::sim::vision::FoggedObjectFootprintRecord>,
     interner: &crate::sim::intern::StringInterner,
+    local_player: Option<crate::sim::intern::InternedId>,
     rules: Option<&RuleSet>,
     house_colors: &HouseColorMap,
 ) -> bool {
     let mut pairs = entity_pairs(objects.iter().copied(), house_colors, Some(interner));
-    let mut remaps = anim_remap_keys(anims.iter().copied(), interner, house_colors, rules);
+    let mut remaps = anim_remap_keys(
+        anims.iter().copied(),
+        interner,
+        local_player,
+        house_colors,
+        rules,
+    );
     let frozen = rules.map_or_else(HashSet::new, |rules| {
         fogged_sprite_keys(records, interner, rules, house_colors)
     });
@@ -2187,45 +2248,42 @@ pub fn atlas_covers_changes<'a>(
     }
 }
 
-fn anim_remap_base_keys<'a>(
-    sim: &'a crate::sim::world::Simulation,
+fn anim_remap_base_keys<'a, W: AtlasWorld>(
+    sim: &'a W,
     house_colors: &'a HouseColorMap,
     rules: Option<&'a RuleSet>,
 ) -> impl Iterator<Item = AnimRemapKey> + 'a {
     anim_remap_keys(
-        sim.anims().map(|(_, anim)| anim),
+        sim.anims(),
         sim.interner(),
+        sim.current_house(),
         house_colors,
         rules,
     )
 }
 
-/// The atlas key of each palette-remapped Anim of `anims`. Many Anims share
-/// a type, palette and colour: each such triple gives one key, at its first
-/// Anim.
-fn anim_remap_keys<'a>(
-    anims: impl Iterator<Item = &'a crate::sim::anim_class::AnimObject> + 'a,
+/// Yield one key per animation type, palette and colour. The same selection
+/// at draw time lets `IsVeins` follow the local player even with a remap.
+fn anim_remap_keys<'a, A: AnimLook + 'a>(
+    anims: impl Iterator<Item = &'a A> + 'a,
     interner: &'a crate::sim::intern::StringInterner,
+    local_player: Option<crate::sim::intern::InternedId>,
     house_colors: &'a HouseColorMap,
     rules: Option<&'a RuleSet>,
 ) -> impl Iterator<Item = AnimRemapKey> + 'a {
+    let player_house_color = local_player_scheme(local_player, interner, Some(house_colors));
     let mut asked = crate::util::lookup_hash::LookupSet::default();
     anims.filter_map(move |anim| {
         let type_name = interner.resolve(anim.type_id());
         let config = rules.and_then(|rules| rules.art().anim_runtime_config(type_name));
-        let (color, context) = if let Some(color) = anim_remap_color(anim, interner, house_colors) {
-            (color, anim_remap_context(anim))
-        } else {
-            let color = anim_palette_color_with_config(
-                anim,
-                config,
-                interner,
-                house_colors,
-                rules,
-                anim.owner_house(),
-            )?;
-            (color, anim_remap_context(anim))
-        };
+        let (context, color) = anim_palette_key(
+            anim,
+            config,
+            interner,
+            house_colors,
+            rules,
+            player_house_color,
+        )?;
         asked
             .insert((anim.type_id(), context, color))
             .then(|| (type_name.to_ascii_uppercase(), context, color))
@@ -2236,17 +2294,43 @@ fn anim_remap_keys<'a>(
 /// draw lookup. House colors have one owner, the immutable match color map;
 /// an attached unit's later owner/disguise does not change this selection.
 pub fn anim_remap_color(
-    anim: &crate::sim::anim_class::AnimObject,
+    anim: &impl AnimLook,
     interner: &crate::sim::intern::StringInterner,
     house_colors: &HouseColorMap,
 ) -> Option<HouseColorIndex> {
     anim_remap_color_with(anim, |house| house_scheme(interner, house_colors, house))
 }
 
+/// Resolve the scheme for a free animation during atlas preparation,
+/// coverage checks and drawing. `None` means no separate scheme is needed.
+///
+/// `IsVeins` takes priority over remaps and `AltPalette`. A tiled `IsVeins`
+/// animation keeps its brightness but draws from the animation palette,
+/// so it needs no local scheme key.
+pub fn anim_palette_key(
+    anim: &impl AnimLook,
+    config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>,
+    interner: &crate::sim::intern::StringInterner,
+    house_colors: &HouseColorMap,
+    rules: Option<&RuleSet>,
+    player_house_color: HouseColorIndex,
+) -> Option<(ShpPaletteContext, HouseColorIndex)> {
+    if let Some(config) = config.filter(|config| config.is_veins) {
+        if config.tiled {
+            return None;
+        }
+        return Some((ShpPaletteContext::AnimScheme, player_house_color));
+    }
+    let color = anim_palette_color(anim, config, interner, house_colors, rules)?;
+    Some((anim_remap_context(anim), color))
+}
+
 /// The palette-remap colour a draw uses, including Phobos `AltPalette`'s
 /// owner/invoker/default scheme when no explicit `AnimRemap` is attached.
+/// Free draws use [`anim_palette_key`] so `IsVeins` takes its native
+/// precedence ahead of explicit remaps and `AltPalette`.
 pub fn anim_palette_color(
-    anim: &crate::sim::anim_class::AnimObject,
+    anim: &impl AnimLook,
     config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>,
     interner: &crate::sim::intern::StringInterner,
     house_colors: &HouseColorMap,
@@ -2266,7 +2350,7 @@ pub fn anim_palette_color(
 }
 
 fn anim_palette_color_with_config(
-    anim: &crate::sim::anim_class::AnimObject,
+    anim: &impl AnimLook,
     config: Option<&crate::rules::art_data::AnimTypeRuntimeConfig>,
     interner: &crate::sim::intern::StringInterner,
     house_colors: &HouseColorMap,
@@ -2295,7 +2379,7 @@ fn anim_palette_color_with_config(
 /// `ColorScheme::Array`; VERA has one lit 53-row ramp per `[Colors]` entry, so
 /// the chosen entry is unchanged.
 fn anim_alt_palette_scheme(
-    anim: &crate::sim::anim_class::AnimObject,
+    anim: &impl AnimLook,
     config: &crate::rules::art_data::AnimTypeRuntimeConfig,
     interner: &crate::sim::intern::StringInterner,
     house_colors: &HouseColorMap,
@@ -2323,7 +2407,7 @@ fn anim_alt_palette_scheme(
 /// [`anim_remap_color`], with each house's scheme from `scheme`: a draw that
 /// meets many Anims of one house looks it up once.
 pub fn anim_remap_color_with(
-    anim: &crate::sim::anim_class::AnimObject,
+    anim: &impl AnimLook,
     scheme: impl FnOnce(crate::sim::intern::InternedId) -> HouseColorIndex,
 ) -> Option<HouseColorIndex> {
     use crate::sim::anim_class::AnimRemap;
@@ -2345,9 +2429,23 @@ pub fn house_scheme(
         .unwrap_or(crate::rules::house_colors::NO_REMAP)
 }
 
+/// Local player colour for free and building `IsVeins` animations.
+/// Use scheme 0 when no player colour is available.
+pub fn local_player_scheme(
+    current_house: Option<crate::sim::intern::InternedId>,
+    interner: &crate::sim::intern::StringInterner,
+    house_colors: Option<&HouseColorMap>,
+) -> HouseColorIndex {
+    current_house
+        .zip(house_colors)
+        .map(|(house, colors)| house_scheme(interner, colors, house))
+        .filter(|&color| color != crate::rules::house_colors::NO_REMAP)
+        .unwrap_or(HouseColorIndex(0))
+}
+
 /// The palette a remapped anim's scheme is built on: the unit palette, or
 /// the extra building palette for a custom-palette producer's scheme.
-pub fn anim_remap_context(anim: &crate::sim::anim_class::AnimObject) -> ShpPaletteContext {
+pub fn anim_remap_context(anim: &impl AnimLook) -> ShpPaletteContext {
     match anim.remap() {
         Some(crate::sim::anim_class::AnimRemap::ExtraBuildingScheme { palette, .. }) => {
             ShpPaletteContext::ExtraScheme(palette)
@@ -2364,7 +2462,9 @@ fn insert_anim_remap_frame_keys(
     anim_remaps: &HashSet<AnimRemapKey>,
 ) {
     for (anim_type, context, color) in anim_remaps {
-        let Some((type_id, frame_count)) = effects.frames.get(&anim_type.to_ascii_uppercase())
+        let Some((type_id, frame_count)) = effects
+            .frames
+            .get_key_value(&anim_type.to_ascii_uppercase())
         else {
             continue;
         };
@@ -2600,12 +2700,15 @@ fn sprite_palette_for_key(
                 SpritePaletteChoice::Anim
             }
         }
-        ShpPaletteContext::ExtraScheme(_) if extra_palette_type_ids.is_some() => {
+        ShpPaletteContext::ExtraScheme(_) | ShpPaletteContext::BuildingScheme(_)
+            if extra_palette_type_ids.is_some() =>
+        {
             SpritePaletteChoice::ExtraBuilding
         }
-        // Production creates this context only for a successfully bound name.
-        // An unavailable diagnostic resource keeps the ordinary house scheme.
-        ShpPaletteContext::ExtraScheme(_) => SpritePaletteChoice::Unit,
+        // A missing palette keeps the ordinary house scheme.
+        ShpPaletteContext::ExtraScheme(_) | ShpPaletteContext::BuildingScheme(_) => {
+            SpritePaletteChoice::Unit
+        }
         ShpPaletteContext::Legacy => {
             let upper = key.type_id.to_ascii_uppercase();
             if !cell_palette_type_ids.contains(&upper)
@@ -2723,7 +2826,7 @@ fn insert_object_keys(
             if let Some(set) = seq_set {
                 // Data-driven: iterate Stand + Walk sequences (and others)
                 // to collect exactly the right frames.
-                use crate::sim::animation::SequenceKind;
+                use crate::rules::animation_sequence::SequenceKind;
                 let relevant_kinds: &[SequenceKind] = &[
                     SequenceKind::Stand,
                     SequenceKind::Walk,
@@ -2836,7 +2939,7 @@ fn infantry_asset_frames(
             bases.push((
                 action,
                 facing,
-                crate::sim::animation::resolve_shp_frame(action, facing, 0),
+                crate::sim::animation_state::resolve_shp_frame(action, facing, 0),
             ));
         }
     }
@@ -2844,8 +2947,11 @@ fn infantry_asset_frames(
         .filter(|&frame| {
             let frame = i32::from(frame);
             bases.iter().any(|&(action, facing, base)| {
-                crate::sim::animation::resolve_shp_frame(action, facing, frame.wrapping_sub(base))
-                    == frame
+                crate::sim::animation_state::resolve_shp_frame(
+                    action,
+                    facing,
+                    frame.wrapping_sub(base),
+                ) == frame
             })
         })
         .collect()
@@ -3051,8 +3157,9 @@ fn insert_new_object_keys(
                     .filter(|_| category == EntityCategory::Structure)
                     .and_then(|rules| Some((rules, rules.object(type_str)?)))
                 {
-                    for frame in crate::sim::building_art::firestorm_body_frames(object, rules)
-                        .filter(|&frame| frame < raw_count)
+                    for frame in
+                        crate::sim::building_art_state::firestorm_body_frames(object, rules)
+                            .filter(|&frame| frame < raw_count)
                     {
                         let key = ShpSpriteKey {
                             palette_context: ShpPaletteContext::Legacy,
@@ -3441,6 +3548,7 @@ pub fn build_sprite_atlas(
         cell_palette,
         existing.as_ref(),
         interner,
+        None,
         // A build with no match leaves nothing to growth.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         &crate::render::sprite_atlas_demand::AnimDemand::default(),

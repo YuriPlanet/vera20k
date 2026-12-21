@@ -25,6 +25,10 @@
 @group(1) @binding(4) var source_house: texture_2d<f32>;
 @group(1) @binding(5) var source_ramps: texture_2d<f32>;
 
+// Slack below 100% zoom so wheel notches in and back out that land a rounding
+// error short of 1.0 stay on the pixel-exact path (matches hd_art::ZOOM_SLACK).
+const SPRITE_ZOOM_EXACT_MIN: f32 = 1.0 - 1e-4;
+
 // Whether the page bound is an RGBA HD page: only such a binding binds
 // house ramps bigger than the 1x1 placeholder.
 fn source_hd() -> bool {
@@ -32,9 +36,84 @@ fn source_hd() -> bool {
 }
 
 // Whether the page bound is an indexed SHP page with VERA's HD art twin at
-// binding 4: the ramps placeholder beside a twin bigger than 1x1.
-fn source_shp_hd() -> bool {
-    return textureDimensions(source_ramps).x <= 1u && textureDimensions(source_house).x > 1u;
+// binding 4: an indexed draw (`source_palette` nonzero and not a picture house)
+// with the 1x1 ramps placeholder beside a twin bigger than 1x1.
+fn source_shp_hd_for(source_palette: u32) -> bool {
+    return source_palette != 0u
+        && !picture_house(source_palette)
+        && textureDimensions(source_ramps).x <= 1u
+        && textureDimensions(source_house).x > 1u;
+}
+
+// Whether the page bound is an RGBA atlas page (`OverlayAtlas`, `BridgeAtlas`)
+// carrying a multi-level dilated sRGB mip chain at binding 4 (`source_house`)
+// and its `max_lod` byte in the 1x1 binding-5 texture (`source_ramps`).
+fn source_rgba_mip(source_palette: u32) -> bool {
+    return source_palette == 0u
+        && textureDimensions(source_ramps).x <= 1u
+        && any(textureDimensions(source_house) > vec2u(1u));
+}
+
+// Clamp `uv` to the texel-centre bounds of one sprite's aligned slot at mip
+// level `level` so hardware bilinear filtering never samples across a slot
+// boundary into a neighbouring sprite in the atlas.
+fn clamp_sprite_uv(
+    uv: vec2f,
+    origin_px: vec2f,
+    size_px: vec2f,
+    atlas_size: vec2f,
+    level: f32,
+) -> vec2f {
+    let scale = exp2(level);
+    let min_texel = round(origin_px / scale);
+    let span_texels = floor(max(size_px - vec2f(1.0), vec2f(0.0)) / scale);
+    let max_texel = min_texel + span_texels;
+    let uv_min = (min_texel + vec2f(0.5)) * scale / atlas_size;
+    let uv_max = (max_texel + vec2f(0.5)) * scale / atlas_size;
+    return clamp(uv, uv_min, uv_max);
+}
+
+// Sample a mipmapped RGBA atlas page (`OverlayAtlas`, `BridgeAtlas`):
+// - Level-0 `t_sprite` owns both pixel-exact 100%/zoomed-in colour and the
+//   crisp sprite cutout at every zoom level.
+// - Below 100% zoom, `source_house` (`Rgba8UnormSrgb` mip chain) is sampled at
+//   integer levels `l0`/`l1` with per-level slot UV clamping and blended in
+//   linear light, then re-encoded with `srgb_encode`.
+fn rgba_mip_sample(uv: vec2f, source_rect: vec4f, span: f32) -> vec4f {
+    let sprite_dims = vec2f(textureDimensions(t_sprite));
+    let rect_min = min(source_rect.xy, source_rect.xy + source_rect.zw);
+    let rect_size = abs(source_rect.zw);
+    let origin_px = round(rect_min * sprite_dims);
+    let size_px = max(round(rect_size * sprite_dims), vec2f(1.0));
+    let min_px = clamp(origin_px, vec2f(0.0), sprite_dims - vec2f(1.0));
+    let max_px = clamp(origin_px + size_px - vec2f(1.0), min_px, sprite_dims - vec2f(1.0));
+    let texel = vec2i(clamp(uv * sprite_dims, min_px, max_px));
+    let base = textureLoad(t_sprite, texel, 0);
+    if base.a < 0.01 {
+        return vec4f(0.0);
+    }
+    let max_lod = round(textureLoad(source_ramps, vec2i(0, 0), 0).r * 255.0);
+    if camera.zoom < SPRITE_ZOOM_EXACT_MIN && max_lod > 0.0 {
+        let lod = clamp(log2(max(span, 1e-6)), 0.0, max_lod);
+        let l0 = floor(lod);
+        let l1 = min(l0 + 1.0, max_lod);
+        let blend = lod - l0;
+        let uv0 = clamp_sprite_uv(uv, origin_px, size_px, sprite_dims, l0);
+        var lin = textureSampleLevel(source_house, s_sprite, uv0, l0).rgb;
+        if blend > 0.0 && l1 > l0 {
+            let uv1 = clamp_sprite_uv(uv, origin_px, size_px, sprite_dims, l1);
+            let lin1 = textureSampleLevel(source_house, s_sprite, uv1, l1).rgb;
+            lin = mix(lin, lin1, blend);
+        }
+        return vec4f(srgb_encode(lin), base.a);
+    }
+    if is_fractional_zoom_in(camera.zoom) && max_lod > 0.0 && span < 1.0 - 1e-3 {
+        let scale = vec2f(1.0 / max(span, 1e-6));
+        let sharp_uv = sharp_bilinear_uv(uv * sprite_dims, scale, min_px, max_px, sprite_dims);
+        let lin = textureSampleLevel(source_house, s_sprite, sharp_uv, 0.0).rgb;
+        return vec4f(srgb_encode(lin), base.a);
+    }
+    return rgba_source_color(base);
 }
 
 // An SHP HD twin texel `twin` (premultiplied by its coverage) at a pixel
@@ -113,7 +192,7 @@ fn indexed_color(index: u32, source_palette: u32) -> vec4f {
 fn source_color(texel: vec2i, index: u32, source_palette: u32) -> vec4f {
     let planes = vec2i(textureDimensions(source_indices));
     var twin = vec2i(textureDimensions(t_sprite));
-    if source_shp_hd() {
+    if source_shp_hd_for(source_palette) {
         twin = vec2i(textureDimensions(source_house));
     }
     return loaded_source_color(texel, texel * twin / planes, index, source_palette);
@@ -123,17 +202,412 @@ fn source_color(texel: vec2i, index: u32, source_palette: u32) -> vec4f {
 // twin, the twin's own.
 fn source_color_at(uv: vec2f, index: u32, source_palette: u32) -> vec4f {
     var twin = vec2f(textureDimensions(t_sprite));
-    if source_shp_hd() {
+    if source_shp_hd_for(source_palette) {
         twin = vec2f(textureDimensions(source_house));
     }
     let twin_texel = vec2i(clamp(uv * twin, vec2f(0.0), twin - 1.0));
     return loaded_source_color(source_texel(uv), twin_texel, index, source_palette);
 }
 
+// Filtered sprite source output carrying optional separated full-bright
+// (indices 240..=254) colour and coverage weight (`emissive_weight < 0.0`
+// denotes single-index / RGBA paths without footprint emissive separation).
+struct FilteredSource {
+    color: vec4f,
+    emissive: vec3f,
+    emissive_weight: f32,
+};
+
+fn plain_filtered_source(color: vec4f) -> FilteredSource {
+    return FilteredSource(color, vec3f(0.0), -1.0);
+}
+
+// `source_color_at` with per-sprite `source_rect` for post-discard blitters
+// (`terrain_edit.wgsl`, `terrain_packed_shp.wgsl`). Uses `1 / camera.zoom` for
+// mip/filter footprint so no screen-space derivatives are needed.
+fn source_lit_rect(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    source_palette: u32,
+    split_emissive: bool,
+) -> FilteredSource {
+    if source_palette != 0u && !picture_house(source_palette) && !source_shp_hd_for(source_palette) {
+        let span = 1.0 / max(camera.zoom, 1e-6);
+        return indexed_mip_lit(uv, source_rect, index, source_palette, vec2f(span, span), split_emissive);
+    }
+    if source_rgba_mip(source_palette) {
+        return plain_filtered_source(rgba_mip_sample(uv, source_rect, 1.0 / max(camera.zoom, 1e-6)));
+    }
+    return plain_filtered_source(source_color_at(uv, index, source_palette));
+}
+
+fn source_color_rect(uv: vec2f, source_rect: vec4f, index: u32, source_palette: u32) -> vec4f {
+    return source_lit_rect(uv, source_rect, index, source_palette, false).color;
+}
+
+// Bounded-cost variant of `source_color_rect` for windowed translucent replay
+// (`terrain_translucent.wgsl`), where one fragment can replay dozens of
+// overlapping draws. Caps indexed SHP filtering at a 4-tap rotated 2x2 grid
+// while keeping hardware mip sampling for `OverlayAtlas` / `BridgeAtlas`.
+fn source_color_rect_fast(uv: vec2f, source_rect: vec4f, index: u32, source_palette: u32) -> vec4f {
+    if source_palette != 0u && !picture_house(source_palette) && !source_shp_hd_for(source_palette) {
+        let span = 1.0 / max(camera.zoom, 1e-6);
+        return indexed_mip_sample_4tap(uv, source_rect, index, source_palette, vec2f(span, span));
+    }
+    if source_rgba_mip(source_palette) {
+        return rgba_mip_sample(uv, source_rect, 1.0 / max(camera.zoom, 1e-6));
+    }
+    return source_color_at(uv, index, source_palette);
+}
+
+// Sharp-bilinear linear-light filtering for palette-indexed SHP sprites at
+// fractional zoom-in (`is_fractional_zoom_in` and `span < 1.0`): keeps texel
+// interiors on the zero-cost 1-tap path and blends only covered opaque taps
+// strictly inside `source_rect`. When `split_emissive` is enabled, keeps
+// emissive (`240..=254`) and ambient-lit texels from blending across seams
+// before RGB565 lighting so glowing windows do not shift on dark/tinted maps.
+fn indexed_sharp_bilinear_lit(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    center: vec4f,
+    source_palette: u32,
+    span_xy: vec2f,
+    split_emissive: bool,
+) -> FilteredSource {
+    let dims = vec2f(textureDimensions(source_indices));
+    let rect_min = min(source_rect.xy, source_rect.xy + source_rect.zw);
+    let rect_size = abs(source_rect.zw);
+    let min_px = clamp(round(rect_min * dims), vec2f(0.0), dims - vec2f(1.0));
+    let size_px = max(round(rect_size * dims), vec2f(1.0));
+    let max_px = clamp(min_px + size_px - vec2f(1.0), min_px, dims - vec2f(1.0));
+    let p = clamp(uv * dims, min_px, max_px + vec2f(1.0));
+    let shifted = p - vec2f(0.5);
+    let base = floor(shifted);
+    let frac = shifted - base;
+    let scale = vec2f(1.0) / max(span_xy, vec2f(1e-6));
+    let t = clamp((frac - vec2f(0.5)) * scale + vec2f(0.5), vec2f(0.0), vec2f(1.0));
+
+    // Texel interior fast path: single active texel equals `center` exactly.
+    if (t.x <= 1e-4 || t.x >= 1.0 - 1e-4) && (t.y <= 1e-4 || t.y >= 1.0 - 1e-4) {
+        return plain_filtered_source(center);
+    }
+
+    let min_px_i = vec2i(min_px);
+    let max_px_i = vec2i(max_px);
+    let b = vec2i(base);
+    let row = i32(source_palette) - 1;
+    let center_emissive = index >= 240u && index <= 254u;
+
+    var lin_sum = vec3f(0.0);
+    var weight_sum = 0.0;
+
+    for (var dy = 0; dy < 2; dy++) {
+        let wy = select(1.0 - t.y, t.y, dy == 1);
+        if wy <= 1e-4 {
+            continue;
+        }
+        let py = clamp(b.y + dy, min_px_i.y, max_px_i.y);
+        for (var dx = 0; dx < 2; dx++) {
+            let wx = select(1.0 - t.x, t.x, dx == 1);
+            if wx <= 1e-4 {
+                continue;
+            }
+            let px = clamp(b.x + dx, min_px_i.x, max_px_i.x);
+            let s_idx = textureLoad(source_indices, vec2i(px, py), 0).r;
+            if s_idx == 0u {
+                continue;
+            }
+            if split_emissive && ((s_idx >= 240u && s_idx <= 254u) != center_emissive) {
+                continue;
+            }
+            let rgba = textureLoad(t_sprite, vec2i(i32(s_idx), row), 0);
+            if rgba.a < 0.01 {
+                continue;
+            }
+            let w = wx * wy;
+            lin_sum += srgb_decode_fast(rgba.rgb) * w;
+            weight_sum += w;
+        }
+    }
+
+    if weight_sum <= 0.0 {
+        return plain_filtered_source(center);
+    }
+    return plain_filtered_source(vec4f(srgb_encode(lin_sum / weight_sum), center.a));
+}
+
+// 4-tap rotated-grid linear-light filter for translucent indexed SHP replay.
+// Exact 2x2 average at 50% zoom and balanced 2/2 parity on 1-px stripes and
+// checkerboards at 25% zoom while capping work to at most 4 index/palette pairs.
+fn indexed_mip_sample_4tap(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    source_palette: u32,
+    span_xy: vec2f,
+) -> vec4f {
+    let center = indexed_color(index, source_palette);
+    if index == 0u || center.a < 0.01 {
+        return center;
+    }
+    if is_fractional_zoom_in(camera.zoom) && max(span_xy.x, span_xy.y) < 1.0 - 1e-3 {
+        return indexed_sharp_bilinear_lit(
+            uv,
+            source_rect,
+            index,
+            center,
+            source_palette,
+            span_xy,
+            false,
+        ).color;
+    }
+    if camera.zoom >= SPRITE_ZOOM_EXACT_MIN
+        || (span_xy.x <= 1.0 + 1e-4 && span_xy.y <= 1.0 + 1e-4)
+    {
+        return center;
+    }
+
+    let dims = vec2f(textureDimensions(source_indices));
+    let rect_min = min(source_rect.xy, source_rect.xy + source_rect.zw);
+    let rect_size = abs(source_rect.zw);
+    let min_px = clamp(round(rect_min * dims), vec2f(0.0), dims - vec2f(1.0));
+    let size_px = max(round(rect_size * dims), vec2f(1.0));
+    let max_px = clamp(min_px + size_px - vec2f(1.0), min_px, dims - vec2f(1.0));
+    let slot_max = max_px + vec2f(1.0);
+
+    let pos = clamp(uv * dims, min_px, slot_max);
+    let half_span = max(span_xy, vec2f(1.0)) * 0.5;
+    let box_min = clamp(pos - half_span, min_px, slot_max);
+    let box_max = clamp(pos + half_span, min_px, slot_max);
+    let box_size = box_max - box_min;
+    if box_size.x <= 1e-5 || box_size.y <= 1e-5 {
+        return center;
+    }
+
+    let row = i32(source_palette) - 1;
+    let min_px_i = vec2i(min_px);
+    let max_px_i = vec2i(max_px);
+    var offsets = array<vec2f, 4>(
+        vec2f(0.375, 0.125),
+        vec2f(0.875, 0.375),
+        vec2f(0.625, 0.875),
+        vec2f(0.125, 0.625),
+    );
+    var lin_sum = vec3f(0.0);
+    var weight_sum = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let sample_px = clamp(
+            vec2i(floor(box_min + offsets[i] * box_size)),
+            min_px_i,
+            max_px_i,
+        );
+        let s_idx = textureLoad(source_indices, sample_px, 0).r;
+        if s_idx == 0u {
+            continue;
+        }
+        let rgba = textureLoad(t_sprite, vec2i(i32(s_idx), row), 0);
+        if rgba.a < 0.01 {
+            continue;
+        }
+        lin_sum += srgb_decode_fast(rgba.rgb);
+        weight_sum += 1.0;
+    }
+    if weight_sum <= 0.0 {
+        return center;
+    }
+    return vec4f(srgb_encode(lin_sum / weight_sum), center.a);
+}
+
+// Downsample an indexed SHP sprite (`SpriteAtlas`) across its pixel footprint
+// below 100% zoom, resolving each covered opaque palette index through the
+// sprite's `source_palette` row in linear light so house colours, palettes and
+// mid-match growth pages filter smoothly with zero extra VRAM or atlas bleed.
+//
+// - At >= 100% zoom (or footprints <= 1 texel), returns the single level-0
+//   `indexed_color` for bit-for-bit parity.
+// - Level-0 `index` owns the crisp cutout and Z-depth silhouette at every zoom.
+// - Footprints covering up to 3x3 / 5x5 integer texels (down to 50% / 25% zoom)
+//   use exact 2D box-overlap weights for continuous filtering without
+//   transition pops; deeper zoom-outs use a 16-tap rotated orthogonal 4x4 grid
+//   to avoid axis and checkerboard parity aliasing while capping tap count.
+fn indexed_mip_lit(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    source_palette: u32,
+    span_xy: vec2f,
+    split_emissive: bool,
+) -> FilteredSource {
+    let center = indexed_color(index, source_palette);
+    if index == 0u || center.a < 0.01 {
+        return plain_filtered_source(center);
+    }
+    if is_fractional_zoom_in(camera.zoom) && max(span_xy.x, span_xy.y) < 1.0 - 1e-3 {
+        return indexed_sharp_bilinear_lit(
+            uv,
+            source_rect,
+            index,
+            center,
+            source_palette,
+            span_xy,
+            split_emissive,
+        );
+    }
+    if camera.zoom >= SPRITE_ZOOM_EXACT_MIN
+        || (span_xy.x <= 1.0 + 1e-4 && span_xy.y <= 1.0 + 1e-4)
+    {
+        return plain_filtered_source(center);
+    }
+
+    let dims = vec2f(textureDimensions(source_indices));
+    let rect_min = min(source_rect.xy, source_rect.xy + source_rect.zw);
+    let rect_size = abs(source_rect.zw);
+    let min_px = clamp(round(rect_min * dims), vec2f(0.0), dims - vec2f(1.0));
+    let size_px = max(round(rect_size * dims), vec2f(1.0));
+    let max_px = clamp(min_px + size_px - vec2f(1.0), min_px, dims - vec2f(1.0));
+    let slot_max = max_px + vec2f(1.0);
+
+    let pos = clamp(uv * dims, min_px, slot_max);
+    let half_span = max(span_xy, vec2f(1.0)) * 0.5;
+    let box_min = clamp(pos - half_span, min_px, slot_max);
+    let box_max = clamp(pos + half_span, min_px, slot_max);
+    let box_size = box_max - box_min;
+    if box_size.x <= 1e-5 || box_size.y <= 1e-5 {
+        return plain_filtered_source(center);
+    }
+
+    let row = i32(source_palette) - 1;
+    let split = split_emissive && center.a >= 1.0;
+    let house_boost = select(1.0, deep_zoom_house_boost(camera.zoom), split_emissive);
+    let min_px_i = vec2i(min_px);
+    let max_px_i = vec2i(max_px);
+    let base = vec2i(floor(box_min));
+    let last = min(vec2i(floor(max(box_max - vec2f(1e-4), box_min))), max_px_i);
+    let span_texels = last - base + vec2i(1);
+    var lin_sum = vec3f(0.0);
+    var weight_sum = 0.0;
+    var fb_lin_sum = vec3f(0.0);
+    var fb_weight_sum = 0.0;
+
+    if span_texels.x <= 3 && span_texels.y <= 3 {
+        for (var dy = 0; dy < 3; dy++) {
+            let py = base.y + dy;
+            let wy = min(box_max.y, f32(py + 1)) - max(box_min.y, f32(py));
+            if wy <= 0.0 || py > max_px_i.y {
+                continue;
+            }
+            for (var dx = 0; dx < 3; dx++) {
+                let px = base.x + dx;
+                let wx = min(box_max.x, f32(px + 1)) - max(box_min.x, f32(px));
+                if wx <= 0.0 || px > max_px_i.x {
+                    continue;
+                }
+                let s_idx = textureLoad(source_indices, vec2i(px, py), 0).r;
+                if s_idx == 0u {
+                    continue;
+                }
+                let rgba = textureLoad(t_sprite, vec2i(i32(s_idx), row), 0);
+                if rgba.a < 0.01 {
+                    continue;
+                }
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let w = wx * wy * boost;
+                let lin = srgb_decode_fast(rgba.rgb) * w;
+                if split && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += w;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += w;
+                }
+            }
+        }
+    } else if span_texels.x <= 5 && span_texels.y <= 5 {
+        for (var dy = 0; dy < 5; dy++) {
+            let py = base.y + dy;
+            let wy = min(box_max.y, f32(py + 1)) - max(box_min.y, f32(py));
+            if wy <= 0.0 || py > max_px_i.y {
+                continue;
+            }
+            for (var dx = 0; dx < 5; dx++) {
+                let px = base.x + dx;
+                let wx = min(box_max.x, f32(px + 1)) - max(box_min.x, f32(px));
+                if wx <= 0.0 || px > max_px_i.x {
+                    continue;
+                }
+                let s_idx = textureLoad(source_indices, vec2i(px, py), 0).r;
+                if s_idx == 0u {
+                    continue;
+                }
+                let rgba = textureLoad(t_sprite, vec2i(i32(s_idx), row), 0);
+                if rgba.a < 0.01 {
+                    continue;
+                }
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let w = wx * wy * boost;
+                let lin = srgb_decode_fast(rgba.rgb) * w;
+                if split && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += w;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += w;
+                }
+            }
+        }
+    } else {
+        for (var iy = 0; iy < 4; iy++) {
+            for (var ix = 0; ix < 4; ix++) {
+                let fx = (f32(ix) + (f32(iy) + 0.5) * 0.25) * 0.25;
+                let fy = (f32(iy) + (3.5 - f32(ix)) * 0.25) * 0.25;
+                let sample_px = clamp(
+                    vec2i(floor(box_min + vec2f(fx, fy) * box_size)),
+                    min_px_i,
+                    max_px_i,
+                );
+                let s_idx = textureLoad(source_indices, sample_px, 0).r;
+                if s_idx == 0u {
+                    continue;
+                }
+                let rgba = textureLoad(t_sprite, vec2i(i32(s_idx), row), 0);
+                if rgba.a < 0.01 {
+                    continue;
+                }
+                let boost = select(1.0, house_boost, s_idx >= 16u && s_idx < 32u);
+                let lin = srgb_decode_fast(rgba.rgb) * boost;
+                if split && s_idx >= 240u && s_idx <= 254u {
+                    fb_lin_sum += lin;
+                    fb_weight_sum += boost;
+                } else {
+                    lin_sum += lin;
+                    weight_sum += boost;
+                }
+            }
+        }
+    }
+
+    let total_weight = weight_sum + fb_weight_sum;
+    if total_weight <= 0.0 {
+        return plain_filtered_source(center);
+    }
+    if !split || fb_weight_sum <= 0.0 {
+        let norm_enc = srgb_encode(lin_sum / max(weight_sum, 1e-6));
+        return FilteredSource(vec4f(norm_enc, center.a), vec3f(0.0), select(0.0, -1.0, !split));
+    }
+    let fb_enc = srgb_encode(fb_lin_sum / fb_weight_sum);
+    if weight_sum <= 0.0 {
+        return FilteredSource(vec4f(fb_enc, center.a), fb_enc, 1.0);
+    }
+    let norm_enc = srgb_encode(lin_sum / weight_sum);
+    return FilteredSource(vec4f(norm_enc, center.a), fb_enc, fb_weight_sum / total_weight);
+}
+
 // `source_color` with the index plane's `texel` and an HD twin's `twin_texel`.
 fn loaded_source_color(texel: vec2i, twin_texel: vec2i, index: u32, source_palette: u32) -> vec4f {
     if source_palette != 0u && !picture_house(source_palette) {
-        if source_shp_hd() {
+        if source_shp_hd_for(source_palette) {
             return shp_hd_color(textureLoad(source_house, twin_texel, 0), index, source_palette);
         }
         return indexed_color(index, source_palette);
@@ -156,30 +630,64 @@ fn rgba_source_color(color: vec4f) -> vec4f {
     return vec4f(srgb_encode(color.rgb), color.a);
 }
 
-// `source_color` for blitters that sample `uv`. A plain page has one mip and
-// one filter, so level 0 is the texel an ordinary sample reads. An HD page
-// (`source_hd`, `source_shp_hd`) is sampled at the level whose texels match
-// the target's pixels (`twin_lod`). The UV's derivatives are taken first, in
-// uniform control flow; callers call this at the top of their fragment entry
-// points.
-fn sampled_source_color(uv: vec2f, index: u32, source_palette: u32) -> vec4f {
+// `source_color` for blitters that sample `uv` with the sprite's `source_rect`
+// (`uv_origin`, `uv_size`). A plain page has one mip and one filter; indexed
+// SHP pages (`SpriteAtlas`) filter in linear light across their footprint
+// below 100% zoom while staying pixel-exact at >= 100%; mipmapped RGBA atlas
+// pages (`OverlayAtlas`, `BridgeAtlas`) sample their linear-light mip chain
+// below 100%; HD pages (`source_hd`, `source_shp_hd_for`) sample at
+// `twin_lod`. Derivatives are taken first in uniform control flow.
+fn sampled_source_lit_rect(
+    uv: vec2f,
+    source_rect: vec4f,
+    index: u32,
+    source_palette: u32,
+    split_emissive: bool,
+) -> FilteredSource {
     let uv_dx = dpdx(uv);
     let uv_dy = dpdy(uv);
     if source_palette != 0u && !picture_house(source_palette) {
-        if source_shp_hd() {
+        if source_shp_hd_for(source_palette) {
             let lod = twin_lod(textureDimensions(source_house), uv_dx, uv_dy);
-            return shp_hd_color(textureSampleLevel(source_house, s_sprite, uv, lod), index, source_palette);
+            return plain_filtered_source(shp_hd_color(
+                textureSampleLevel(source_house, s_sprite, uv, lod),
+                index,
+                source_palette,
+            ));
         }
-        return indexed_color(index, source_palette);
+        let dims = vec2f(textureDimensions(source_indices));
+        let inv_zoom = 1.0 / max(camera.zoom, 1e-6);
+        let raw_span = vec2f(
+            length(vec2f(uv_dx.x, uv_dy.x)),
+            length(vec2f(uv_dx.y, uv_dy.y)),
+        ) * dims;
+        // Snap 1:1 world quads back to `1 / camera.zoom` when subpixel vertex
+        // snapping nudges non-dyadic derivatives slightly past 2.0 or 4.0.
+        let tol = vec2f(max(0.05 * inv_zoom, 0.05));
+        let span_xy = select(
+            raw_span,
+            vec2f(inv_zoom, inv_zoom),
+            abs(raw_span - vec2f(inv_zoom)) <= tol,
+        );
+        return indexed_mip_lit(uv, source_rect, index, source_palette, span_xy, split_emissive);
     }
     if source_hd() {
         let lod = twin_lod(textureDimensions(t_sprite), uv_dx, uv_dy);
-        return hd_source_color(
+        return plain_filtered_source(hd_source_color(
             textureSampleLevel(t_sprite, s_sprite, uv, lod),
             textureSampleLevel(source_house, s_sprite, uv, lod),
             index,
             source_palette,
-        );
+        ));
     }
-    return rgba_source_color(textureSampleLevel(t_sprite, s_sprite, uv, 0.0));
+    if source_rgba_mip(source_palette) {
+        let dims = vec2f(textureDimensions(t_sprite));
+        let span = max(length(uv_dx * dims), length(uv_dy * dims));
+        return plain_filtered_source(rgba_mip_sample(uv, source_rect, span));
+    }
+    return plain_filtered_source(rgba_source_color(textureSampleLevel(t_sprite, s_sprite, uv, 0.0)));
+}
+
+fn sampled_source_color_rect(uv: vec2f, source_rect: vec4f, index: u32, source_palette: u32) -> vec4f {
+    return sampled_source_lit_rect(uv, source_rect, index, source_palette, false).color;
 }

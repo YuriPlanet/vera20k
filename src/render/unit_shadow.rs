@@ -105,7 +105,7 @@ pub fn pose(
     // plain cached key with the mask present.
     // Unported: those types take this path while grounded or in low flight,
     // likely a cached rather than fresh mask (a pixel-level difference).
-    let high_flying = crate::sim::movement::air_movement::object_flight_predicate(
+    let high_flying = crate::sim::movement::air_movement_state::object_flight_predicate(
         context.marked,
         || height,
         true,

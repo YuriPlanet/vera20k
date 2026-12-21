@@ -1,6 +1,7 @@
 //! State that `ext_state::modifiers` owns.
 
 use crate::sim::ext_state::ext_state_state::ModuleSource;
+use crate::sim::game_entity_state::GameEntity;
 use std::collections::BTreeMap;
 
 /// The modifiable properties (appendix 7.2) wired into engine owners. New
@@ -309,3 +310,27 @@ pub enum Unit {
 
 /// `1.0` in a `fixed` value (raw `I16F16`).
 pub const FIXED_ONE: f64 = 65536.0;
+
+/// The Phobos AttachEffect value this stage starts from. Range and crit
+/// fold per weapon or warhead at their sites, so they start from the
+/// identity here.
+pub fn stat_phobos(stat: Stat, entity: &GameEntity) -> f64 {
+    let flag = |on: bool| if on { 1.0 } else { 0.0 };
+    match stat {
+        Stat::Firepower => entity.phobos_stat_multipliers().firepower,
+        Stat::Armor => entity.phobos_armor_multiplier(),
+        Stat::Speed => entity.phobos_speed_multiplier(),
+        Stat::Rof => entity.phobos_rof_multiplier(),
+        // Phobos has no turn-rate effect.
+        Stat::RangeMultiplier | Stat::CritMultiplier | Stat::Rot | Stat::BuildTime => 1.0,
+        Stat::RangeExtra | Stat::CritExtraChance | Stat::DisableWeapons => 0.0,
+        // Phobos' tints compose with the module tint where the draw
+        // folds them (`lighting::custom_tint`), not here.
+        Stat::TintColor | Stat::TintIntensity => 0.0,
+        // Read through `GameEntity::immunity_flags`, which knows the type.
+        Stat::Immunity => 0.0,
+        Stat::Unkillable => flag(entity.phobos_unkillable()),
+        Stat::Cloakable => flag(entity.phobos_cloakable()),
+        Stat::ForceDecloak => flag(entity.phobos_force_decloak()),
+    }
+}

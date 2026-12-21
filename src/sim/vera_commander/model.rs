@@ -178,6 +178,9 @@ pub(crate) struct Profile {
     pub spy: bool,
     /// C4 sabotage commando (`C4=`: Tanya, Navy SEAL).
     pub c4: bool,
+    /// Infantry that may man a `Gunner=` carrier where the army fills or
+    /// plans its seat with `CrewPlan=` ([`super::crew_plan::GUNNER_CREW`]).
+    pub gunner_crew: bool,
     /// A building that C4 can destroy (`CanC4=`).
     pub can_c4: bool,
     /// A building a spy can infiltrate (`Spyable=`).
@@ -566,6 +569,10 @@ impl Profile {
                 && object.infiltrate
                 && object.can_disguise,
             c4: object.category == ObjectCategory::Infantry && object.c4,
+            gunner_crew: object.category == ObjectCategory::Infantry
+                && super::crew_plan::GUNNER_CREW
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&object.id)),
             can_c4: object.category == ObjectCategory::Building && object.can_c4,
             spyable: object.category == ObjectCategory::Building && object.spyable,
             detect_disguise: object.detect_disguise,

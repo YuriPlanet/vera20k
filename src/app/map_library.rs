@@ -574,7 +574,11 @@ pub fn briefing(
                 &record.file_name,
             )
             .ok()?;
-            let bytes = crate::util::content_crypt::read(&path).ok()?;
+            let bytes = crate::util::content_crypt::read_bounded(
+                &path,
+                crate::map::map_file::MAX_MAP_FILE_BYTES,
+            )
+            .ok()?;
             crate::map::basic::briefing_text_with_csf(&bytes, strings.table())
         }
         _ => None,

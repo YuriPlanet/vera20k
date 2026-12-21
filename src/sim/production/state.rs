@@ -3,7 +3,11 @@
 
 use crate::sim::timer::CdTimer;
 
-/// Per-building AI placement cooldown timer.
+/// `BuildingClass+0x550..+0x558`, the wait before the building's computer
+/// factory tries its finished object again. The constructor starts it with no
+/// duration (`0x0043B7A7`, `0x0043B7AD`); a placement that must wait restarts
+/// it for `[General] PlacementDelay=` (`0x004501CB..0x004501F7`). Only
+/// `production::factory_ai` writes or reads it.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -27,7 +31,13 @@ impl AiPlacementTimer {
     }
 }
 
-/// Per-building repair-active flag.
+/// A building's repair byte, `BuildingClass+0x6E8`: the repair step pays for
+/// each `RepairStep=` of health while it is on. The constructor clears it;
+/// `production::toggle_repair` switches it and the repair step
+/// (`0x00450813..0x004509BB`) stops it when the owner cannot pay or the
+/// building is whole. `BuildingClass::ChangeOwner` stops it without a sound
+/// (`0x00448CE8`, [`Self::stop_on_capture`]). The other reader is the wrench
+/// `TechnoClass::DrawExtras` draws over a repairing building.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct RepairByte {

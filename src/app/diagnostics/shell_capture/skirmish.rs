@@ -190,6 +190,9 @@ pub(super) enum RandomMapTarget {
     SeedBrowserReturn,
     /// The same route's seed browser, still open.
     SeedBrowser,
+    /// VERA's tab `.0` (from 0, strip order) pressed, `0x105` settled with
+    /// the pointer at rest.
+    Tab(usize),
     /// Terrain Type's list open, `0x105` settled with the pointer below the
     /// list on Map Size's face. The list holds the mouse, so the status line
     /// keeps Terrain Type's help.
@@ -858,7 +861,10 @@ impl SkirmishCapture {
                 owners.strings,
                 owners.audio,
                 owners.settings,
-                chrome_input::SidebarScroll::ObserverWheel(lines),
+                chrome_input::SidebarScroll::ObserverWheel {
+                    ui_lines: lines,
+                    zoom_lines: lines,
+                },
             );
             let view = current_sidebar_view(owners.match_state.match_presentation)
                 .context("replay sidebar after using the wheel")?;
@@ -2046,6 +2052,42 @@ impl SkirmishCapture {
                         self.route.push(json!({"dialog": 0x105, "frame": frame,
                             "action": "pointer rests", "point": [point.0, point.1]}));
                     }
+                    RandomMapTarget::Tab(tab)
+                        if !self.hovered && Self::random_map_settled(&host.owners().frontend) =>
+                    {
+                        // Use the same scaled or wide layout as the pointer handler.
+                        let owners = host.owners();
+                        let layout = crate::app::frontend::shell_layout::random_map_setup_layout(
+                            owners.renderer,
+                            owners.frontend.chrome.screen(),
+                            owners.frontend.chrome.shell_route(),
+                            owners.frontend.skirmish_shell_state,
+                        );
+                        let rect = layout.rect(
+                            RandomMapSetupLayout::TABS
+                                .get(tab)
+                                .copied()
+                                .ok_or_else(|| anyhow::anyhow!("no tab {tab}"))?,
+                        );
+                        let point = (rect.x + rect.w / 2, rect.y + rect.h / 2);
+                        Self::set_pointer(host.owners_mut().match_state.input, point);
+                        entry::handle_skirmish_shell_mouse_move(host);
+                        Self::press_random_map_setup(host);
+                        ensure!(
+                            host.owners()
+                                .frontend
+                                .skirmish_shell_state
+                                .random_map_setup_modal()
+                                .is_some_and(|modal| modal.tab.index() == tab),
+                            "Generate Map did not select tab {tab}"
+                        );
+                        let rest = self.rest_point();
+                        Self::set_pointer(host.owners_mut().match_state.input, rest);
+                        entry::handle_skirmish_shell_mouse_move(host);
+                        self.hovered = true;
+                        self.route.push(json!({"dialog": 0x105, "frame": frame,
+                            "action": "press tab", "tab": tab, "point": [point.0, point.1]}));
+                    }
                     RandomMapTarget::ListOpen
                         if !self.hovered && Self::random_map_settled(&host.owners().frontend) =>
                     {
@@ -2801,7 +2843,9 @@ impl SkirmishCapture {
                             && self.entry_held
                             && entry_wave_tick(frontend, ShellSlideKind::RandomMap) == Some(tick)
                     }
-                    RandomMapTarget::Hover(_) | RandomMapTarget::ListOpen => {
+                    RandomMapTarget::Hover(_)
+                    | RandomMapTarget::ListOpen
+                    | RandomMapTarget::Tab(_) => {
                         self.phase == Phase::RandomMap
                             && self.hovered
                             && Self::random_map_settled(frontend)
@@ -3117,6 +3161,35 @@ mod tests {
             assert!(invalid.validate().is_err());
         }
     }
+}
+
+/// Press a visible destination in the left column through normal input.
+pub(super) fn click_browse_row(host: &mut dyn ShellCaptureHost, id: i32) -> Result<()> {
+    let rect = {
+        let owners = host.owners();
+        let layout = crate::app::frontend::shell_layout::choose_map_layout(
+            owners.renderer,
+            owners.frontend.chrome.screen(),
+            owners.frontend.chrome.shell_route(),
+            owners.frontend.skirmish_shell_state,
+        );
+        let modal = owners
+            .frontend
+            .skirmish_shell_state
+            .choose_map_modal()
+            .context("picker")?;
+        let geometry = modal.mode_geometry(&layout);
+        let row = modal
+            .mode_rows()
+            .iter()
+            .skip(modal.mode_top_index)
+            .take(geometry.visible_rows)
+            .position(|mode| mode.id == id)
+            .context("missing visible browser row")?;
+        geometry.row(row)
+    };
+    click_chooser(host, (rect.x + rect.w / 2, rect.y + rect.h / 2));
+    Ok(())
 }
 
 /// A press and release at `point` through the chooser's production

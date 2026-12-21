@@ -77,6 +77,10 @@ const _: () = assert!(std::mem::size_of::<TranslucentRecord>() == 96);
 
 impl TranslucentRecord {
     fn new(instance: &SpriteInstance, draw: &Scheduled) -> Self {
+        Self::new_shifted(instance, draw, 0)
+    }
+
+    fn new_shifted(instance: &SpriteInstance, draw: &Scheduled, slot_shift: u32) -> Self {
         let [x, y] = instance.position;
         let [width, height] = instance.size;
         let [u, v] = instance.uv_origin;
@@ -84,6 +88,7 @@ impl TranslucentRecord {
         let [rx, ry, rw, rh] = draw.rect;
         let selector = instance.draw_state.native_selector_bits() & 7;
         let reads_depth = u32::from(draw.draw.render_z != RenderZPolicy::None);
+        let earlier = draw.earlier << slot_shift;
         Self {
             quad: [x, y, width, height],
             uv: [u, v, uv_width, uv_height],
@@ -98,10 +103,10 @@ impl TranslucentRecord {
                 selector | (reads_depth << 3),
             ],
             earlier: [
-                draw.earlier as u32,
-                (draw.earlier >> 32) as u32,
-                (draw.earlier >> 64) as u32,
-                (draw.earlier >> 96) as u32,
+                earlier as u32,
+                (earlier >> 32) as u32,
+                (earlier >> 64) as u32,
+                (earlier >> 96) as u32,
             ],
         }
     }
@@ -124,6 +129,10 @@ fn camera_supports_replay(camera: &CameraUniform) -> bool {
             .camera_pos
             .into_iter()
             .all(|v| v.is_finite() && v.abs() <= 65_536.0)
+        && camera
+            .subpixel_offset
+            .into_iter()
+            .all(|v| v.is_finite() && v.fract() == 0.0 && v.abs() <= 65_536.0)
 }
 
 fn instance_replayable(
@@ -496,6 +505,7 @@ pub(super) struct TranslucentShpGpu {
     pipeline: wgpu::RenderPipeline,
     records: UniformWindows,
     batches: TranslucentBatches,
+    packed_records: Vec<TranslucentRecord>,
 }
 
 impl TranslucentShpGpu {
@@ -521,9 +531,7 @@ impl TranslucentShpGpu {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("Translucent SHP replay"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::render::webgl::camera_source(device, shader_source()).into(),
-                ),
+                source: wgpu::ShaderSource::Wgsl(shader_source().into()),
             },
         );
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -573,6 +581,7 @@ impl TranslucentShpGpu {
             pipeline,
             records,
             batches: TranslucentBatches::default(),
+            packed_records: Vec::with_capacity(WINDOW),
         }
     }
 
@@ -690,7 +699,7 @@ impl TerrainDrawRenderer {
         if batches.wave_count == 0 {
             return stats;
         }
-        let mut scratch_records = Vec::with_capacity(WINDOW);
+        let mut packed_records = std::mem::take(&mut self.translucent.packed_records);
         for wave_idx in 0..batches.wave_count {
             let win_ids = &batches.wave_windows[wave_idx];
             let active_windows = win_ids
@@ -704,9 +713,12 @@ impl TerrainDrawRenderer {
                 stats.passes +=
                     self.flush_tail(encoder, color, depth, previous, batch, atlas, buffer);
             }
-            // Snapshot each window's bounding box once (windows within one wave
-            // cover compact connected clusters, avoiding redundant per-puff
-            // fullscreen-triangle snapshot overdraw).
+            // Snapshot each window's bounding box in one instanced draw.
+            let target_size = self.target_size();
+            let (rect_chunk, rect_range) = self.push_ndc_rects(
+                target_size,
+                active_windows.clone().map(|win_id| batches.windows[win_id].bounds),
+            );
             {
                 let targets = self
                     .targets
@@ -731,28 +743,30 @@ impl TerrainDrawRenderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                pass.set_pipeline(&self.snapshot_pipeline);
+                pass.set_pipeline(self.tactical_snapshot_pipeline());
                 pass.set_bind_group(0, &targets.source, &[]);
-                for win_id in active_windows.clone() {
-                    let [x, y, width, height] = batches.windows[win_id].bounds;
-                    pass.set_scissor_rect(x, y, width, height);
-                    pass.draw(0..3, 0..1);
-                }
+                pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
+                pass.draw(0..6, rect_range);
             }
             self.submission.note_closed_passes(encoder, 1);
             stats.passes += 1;
             stats.waves += 1;
 
-            // Pack pure disjoint windows on the same atlas page into batches of
-            // up to WINDOW draws so each batch renders in one instanced draw
-            // call; replaying windows keep their own exact slot numbering.
+            // All windows in one wave are pairwise disjoint in screen space.
+            // Group by `atlas_slot` and pack both replaying and non-replaying
+            // windows into shared 128-slot uniform buffers by shifting each
+            // replaying window's `earlier` bitmask by its base slot.
+            let mut ordered_windows: Vec<usize> = active_windows.collect();
+            if ordered_windows.len() > 1 {
+                ordered_windows.sort_by_key(|&w| batches.windows[w].atlas_slot);
+            }
             let mut resolved_windows = Vec::new();
-            let mut disjoint_records: Vec<TranslucentRecord> = Vec::new();
-            let mut disjoint_atlas: Option<usize> = None;
-            let flush_disjoint = |records_gpu: &mut UniformWindows,
-                                  resolved: &mut Vec<ResolvedWindow>,
-                                  buf: &mut Vec<TranslucentRecord>,
-                                  atlas_slot: &mut Option<usize>| {
+            packed_records.clear();
+            let mut packed_atlas: Option<usize> = None;
+            let flush_packed = |records_gpu: &mut UniformWindows,
+                                resolved: &mut Vec<ResolvedWindow>,
+                                buf: &mut Vec<TranslucentRecord>,
+                                atlas_slot: &mut Option<usize>| {
                 if let Some(slot) = atlas_slot.take()
                     && !buf.is_empty()
                 {
@@ -767,56 +781,42 @@ impl TerrainDrawRenderer {
             };
             #[cfg(any(test, feature = "test-support", feature = "perf"))]
             let mut wave_pieces = 0usize;
-            for win_id in active_windows {
+            for win_id in ordered_windows {
                 let win = &batches.windows[win_id];
                 #[cfg(any(test, feature = "test-support", feature = "perf"))]
                 {
                     wave_pieces += win.members.len();
                 }
-                if win.has_replays {
-                    scratch_records.clear();
-                    for &cmd_idx in &win.members {
-                        let cmd = &batches.commands[cmd_idx];
-                        scratch_records.push(TranslucentRecord::new(
-                            &instances[cmd.draw.index as usize],
-                            cmd,
-                        ));
-                    }
-                    let uploaded = self
-                        .translucent
-                        .records
-                        .write(bytemuck::cast_slice(&scratch_records));
-                    resolved_windows.push(ResolvedWindow {
-                        atlas_slot: win.atlas_slot,
-                        records: uploaded,
-                        count: win.members.len() as u32,
-                    });
+                if packed_atlas.is_some_and(|slot| slot != win.atlas_slot)
+                    || packed_records.len() + win.members.len() > WINDOW
+                {
+                    flush_packed(
+                        &mut self.translucent.records,
+                        &mut resolved_windows,
+                        &mut packed_records,
+                        &mut packed_atlas,
+                    );
+                }
+                packed_atlas = Some(win.atlas_slot);
+                let shift = if win.has_replays {
+                    packed_records.len() as u32
                 } else {
-                    if disjoint_atlas.is_some_and(|slot| slot != win.atlas_slot)
-                        || disjoint_records.len() + win.members.len() > WINDOW
-                    {
-                        flush_disjoint(
-                            &mut self.translucent.records,
-                            &mut resolved_windows,
-                            &mut disjoint_records,
-                            &mut disjoint_atlas,
-                        );
-                    }
-                    disjoint_atlas = Some(win.atlas_slot);
-                    for &cmd_idx in &win.members {
-                        let cmd = &batches.commands[cmd_idx];
-                        disjoint_records.push(TranslucentRecord::new(
-                            &instances[cmd.draw.index as usize],
-                            cmd,
-                        ));
-                    }
+                    0
+                };
+                for &cmd_idx in &win.members {
+                    let cmd = &batches.commands[cmd_idx];
+                    packed_records.push(TranslucentRecord::new_shifted(
+                        &instances[cmd.draw.index as usize],
+                        cmd,
+                        shift,
+                    ));
                 }
             }
-            flush_disjoint(
+            flush_packed(
                 &mut self.translucent.records,
                 &mut resolved_windows,
-                &mut disjoint_records,
-                &mut disjoint_atlas,
+                &mut packed_records,
+                &mut packed_atlas,
             );
             #[cfg(any(test, feature = "test-support", feature = "perf"))]
             {
@@ -829,6 +829,7 @@ impl TerrainDrawRenderer {
                 windows: resolved_windows,
             })));
         }
+        self.translucent.packed_records = packed_records;
         stats
     }
 
@@ -848,6 +849,8 @@ impl TerrainDrawRenderer {
         if let Some(previous) = tail.take() {
             passes += self.flush_tail(encoder, color, depth, previous, batch, atlas, buffer);
         }
+        let target_size = self.target_size();
+        let (rect_chunk, rect_range) = self.push_ndc_rects(target_size, [single.rect]);
         {
             let targets = self
                 .targets
@@ -872,11 +875,10 @@ impl TerrainDrawRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.snapshot_pipeline);
+            pass.set_pipeline(self.tactical_snapshot_pipeline());
             pass.set_bind_group(0, &targets.source, &[]);
-            let [x, y, width, height] = single.rect;
-            pass.set_scissor_rect(x, y, width, height);
-            pass.draw(0..3, 0..1);
+            pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
+            pass.draw(0..6, rect_range);
         }
         self.submission.note_closed_passes(encoder, 1);
         passes += 1;
@@ -1158,6 +1160,7 @@ mod tests {
             _pad: 0.0,
             native_z_origin_y: 0.0,
             native_z_pan: 0.0,
+            subpixel_offset: [0.0; 2],
         };
         assert!(camera_supports_replay(&cam));
         cam.zoom = 1.5;

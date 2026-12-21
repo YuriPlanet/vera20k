@@ -657,12 +657,13 @@ fn fallback_for_virtual_key(virtual_key: u16) -> Option<HotkeyFallback> {
     })
 }
 
-/// The three modifiers the game reads, as a key edge names them.
+/// The four modifiers the game reads, as a key edge names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModifierKind {
     Shift,
     Control,
     Alt,
+    Super,
 }
 
 /// A non-modifier key the layout maps to a modifier.
@@ -714,10 +715,12 @@ impl HeldModifierKeys {
     const RCONTROL: u16 = 1 << 3;
     const LALT: u16 = 1 << 4;
     const RALT: u16 = 1 << 5;
+    const LSUPER: u16 = 1 << 6;
+    const RSUPER: u16 = 1 << 7;
 
     /// The kind and side bit of a physical modifier code.
     fn physical(code: KeyCode) -> Option<(ModifierKind, u16)> {
-        use ModifierKind::{Alt, Control, Shift};
+        use ModifierKind::{Alt, Control, Shift, Super};
         Some(match code {
             KeyCode::ShiftLeft => (Shift, Self::LSHIFT),
             KeyCode::ShiftRight => (Shift, Self::RSHIFT),
@@ -725,6 +728,8 @@ impl HeldModifierKeys {
             KeyCode::ControlRight => (Control, Self::RCONTROL),
             KeyCode::AltLeft => (Alt, Self::LALT),
             KeyCode::AltRight => (Alt, Self::RALT),
+            KeyCode::SuperLeft => (Super, Self::LSUPER),
+            KeyCode::SuperRight => (Super, Self::RSUPER),
             _ => return None,
         })
     }
@@ -735,6 +740,7 @@ impl HeldModifierKeys {
             Key::Named(NamedKey::Shift) => Some(ModifierKind::Shift),
             Key::Named(NamedKey::Control) => Some(ModifierKind::Control),
             Key::Named(NamedKey::Alt) => Some(ModifierKind::Alt),
+            Key::Named(NamedKey::Super | NamedKey::Meta) => Some(ModifierKind::Super),
             _ => None,
         }
     }
@@ -800,6 +806,10 @@ impl HeldModifierKeys {
         state.set(
             ModifiersState::ALT,
             self.bits & (Self::LALT | Self::RALT) != 0 || remapped(ModifierKind::Alt),
+        );
+        state.set(
+            ModifiersState::SUPER,
+            self.bits & (Self::LSUPER | Self::RSUPER) != 0 || remapped(ModifierKind::Super),
         );
         state
     }
@@ -1490,5 +1500,29 @@ mod modifier_owner_tests {
         assert_eq!(views.gameplay, ModifiersState::ALT);
         assert!(views.edge_with_logical(KeyCode::AltRight, Some(&alt_graph), false, false));
         assert!(views.gameplay.is_empty());
+    }
+
+    #[test]
+    fn super_keys_track_sides_independently_and_accept_logical_remaps() {
+        let mut views = Views::default();
+        assert!(views.edge(KeyCode::SuperLeft, true, false));
+        assert_eq!(views.gameplay, ModifiersState::SUPER);
+        assert!(views.edge(KeyCode::SuperRight, true, false));
+        assert!(views.edge(KeyCode::SuperLeft, false, false));
+        assert_eq!(views.gameplay, ModifiersState::SUPER);
+        assert!(views.edge(KeyCode::SuperRight, false, false));
+        assert!(views.gameplay.is_empty());
+
+        let meta = Key::Named(NamedKey::Meta);
+        assert!(views.edge_with_logical(KeyCode::CapsLock, Some(&meta), true, false));
+        assert_eq!(views.gameplay, ModifiersState::SUPER);
+        assert!(views.edge_with_logical(KeyCode::CapsLock, Some(&meta), false, false));
+        assert!(views.gameplay.is_empty());
+
+        let super_key = Key::Named(NamedKey::Super);
+        assert!(views.edge_with_logical(KeyCode::F13, Some(&super_key), true, false));
+        assert_eq!(views.gameplay, ModifiersState::SUPER);
+        views.held.clear();
+        assert!(views.held.state().is_empty());
     }
 }

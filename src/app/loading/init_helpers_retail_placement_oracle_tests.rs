@@ -14,6 +14,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::theater;
 use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;

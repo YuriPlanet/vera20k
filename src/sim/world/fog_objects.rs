@@ -285,7 +285,9 @@ mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
+    use crate::sim::game_entity::EntityStoreFixtures;
     use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::vision_fixtures::FogStateFixtures;
     use crate::sim::world::FrameEffects;
 
     fn world() -> (Simulation, RuleSet, InternedId) {

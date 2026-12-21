@@ -90,7 +90,7 @@ pub fn voxel_facing_step_u16(facing16: u16) -> u8 {
 /// rotation — the same convention `glam::Mat4::from_rotation_*` uses — so the two
 /// expressions transcribe one-for-one. This is a pure rotation: there is no scale
 /// anywhere in the camera.
-pub(crate) fn voxel_camera_view() -> Mat4 {
+pub fn voxel_camera_view() -> Mat4 {
     // Original startup setters 0x00754980/0x007549A0 and the camera block
     // 0x007558CE..0x00755904 produce these bits. Its lookup-table trig is
     // asymmetric; evaluating sin/cos at exact -60/-45 degrees is different.
@@ -120,7 +120,7 @@ fn voxel_draw_rotation(slope: Mat4, facing: Mat4) -> Mat4 {
 /// the part matrix by `-(step * -π/16)` before the camera
 /// (`0x0073BB7E..0x0073BBAC`); negating the step instead forms the same
 /// float angle, the one the retail table answers for `-step`.
-fn voxel_barrel_pitch(matrix: Mat4, pitch: i8) -> Mat4 {
+pub fn voxel_barrel_pitch(matrix: Mat4, pitch: i8) -> Mat4 {
     let (sin, cos) = crate::util::native_trig::native_sin_cos_by_step(-i32::from(pitch))
         .expect("a five-bit pitch step fits the native trig table");
     affine::rotate_y(matrix, sin, cos)
@@ -1027,6 +1027,30 @@ pub fn native_draw_bounds_from_extents(minimum: [f32; 2], maximum: [f32; 2]) -> 
     Some(result)
 }
 
+/// Section `index` of a model at animation frame `frame`: from its voxel grid
+/// to model space.
+pub fn section_transform(limb: &VxlLimb, hva: Option<&HvaFile>, frame: u32, index: usize) -> Mat4 {
+    // Section scale: maps grid coordinates to model-space units.
+    let side = |low: usize, size: u8| {
+        if size > 0 {
+            (limb.bounds[low + 3] - limb.bounds[low]) / f32::from(size)
+        } else {
+            1.0
+        }
+    };
+    let scale = Mat4::from_scale(Vec3::new(
+        side(0, limb.size_x),
+        side(1, limb.size_y),
+        side(2, limb.size_z),
+    ));
+    let translate =
+        Mat4::from_translation(Vec3::new(limb.bounds[0], limb.bounds[1], limb.bounds[2]));
+    let bone = hva
+        .and_then(|hva| hva.get_transform(frame, index as u32))
+        .unwrap_or(&limb.transform);
+    translate * hva_to_mat4(bone, limb.scale) * scale
+}
+
 /// Precompute per-limb transforms, voxel grids, lighting pages, and footprints.
 ///
 /// This is Phase 1 of the VXL render pipeline. It builds the combined
@@ -1086,36 +1110,7 @@ pub fn prepare_limb_data(
                 .lighting
                 .pages(limb.normals_mode, draw_rotation, params.light);
 
-        // Section scale: maps grid coordinates to model-space units.
-        let sx: f32 = if limb.size_x > 0 {
-            (limb.bounds[3] - limb.bounds[0]) / limb.size_x as f32
-        } else {
-            1.0
-        };
-        let sy: f32 = if limb.size_y > 0 {
-            (limb.bounds[4] - limb.bounds[1]) / limb.size_y as f32
-        } else {
-            1.0
-        };
-        let sz: f32 = if limb.size_z > 0 {
-            (limb.bounds[5] - limb.bounds[2]) / limb.size_z as f32
-        } else {
-            1.0
-        };
-
-        let section_scale: Mat4 = Mat4::from_scale(Vec3::new(sx, sy, sz));
-        let section_translate: Mat4 =
-            Mat4::from_translation(Vec3::new(limb.bounds[0], limb.bounds[1], limb.bounds[2]));
-
-        let bone_mat: Mat4 = match hva {
-            Some(h) => match h.get_transform(params.frame, limb_idx as u32) {
-                Some(raw) => hva_to_mat4(raw, limb.scale),
-                None => hva_to_mat4(&limb.transform, limb.scale),
-            },
-            None => hva_to_mat4(&limb.transform, limb.scale),
-        };
-
-        let section_transform: Mat4 = section_translate * bone_mat * section_scale;
+        let section_transform = section_transform(limb, hva, params.frame, limb_idx);
         let combined: Mat4 = draw_matrix * section_transform;
 
         let footprint: f32 = compute_voxel_footprint(&combined, scale);

@@ -308,9 +308,9 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "util/content_crypt.rs",
-        1,
-        "never looks a cell up: a thread writes the content decoder's handoff to a \
-         child process's standard input",
+        2,
+        "never looks a cell up: threads read the content decoder's handoff from \
+         standard input and write it to a child process's standard input",
     ),
 ];
 
@@ -868,11 +868,24 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "a process-unique serial per interner, never hashed or saved",
     ),
     (
+        "sim/movement/approach_oracle_seam.rs",
+        4,
+        "test oracle: a test installs supplied approach returns in a thread-local; \
+         `vera20k-sim-movement-core` mounts the module only for tests and \
+         test-support, a gate on its `lib.rs` declaration this scan cannot follow",
+    ),
+    (
         "sim/movement/foot_path.rs",
         3,
         "one search's own-cell mark, approach and last real cell: A* and path finishing \
          hold the entry's marker overlay by `&` across every class question, \
          so the entry is shared, never lent `&mut`",
+    ),
+    (
+        "sim/movement/fresh_oracle_seam.rs",
+        4,
+        "test oracle: a test installs supplied fresh-track answers in a thread-local; \
+         mounted only for tests and test-support like `approach_oracle_seam`",
     ),
     (
         "sim/movement/path_batch.rs",

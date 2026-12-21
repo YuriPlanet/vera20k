@@ -177,7 +177,6 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::planning::PlanningState;
 use crate::sim::world::planning::planning_enter_idle;
 use crate::sim::world::world_spawn::building_enter_idle_mode;
-pub(crate) use ares_prism_forwarding::AresPrismForwarding;
 pub(crate) use ares_prism_forwarding::ares_prism_breaks_support;
 pub(crate) use ares_prism_forwarding::ares_prism_change_owner;
 pub(crate) use ares_prism_forwarding::ares_prism_shot_damage_add;

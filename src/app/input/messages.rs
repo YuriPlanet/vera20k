@@ -1431,6 +1431,13 @@ pub fn post_chat_command_answer(
     post_grey_row(ctx, None, sounds, text, false);
 }
 
+/// Silent grey HUD notice for local chat feedback (e.g., watcher chat mute
+/// toggle or local send cooldown) without playing notification audio.
+pub fn post_silent_grey_notice(ctx: &mut MessageCtx<'_>, text: &str) {
+    let mut sounds = UiSounds::default();
+    post_grey_row(ctx, None, &mut sounds, text, true);
+}
+
 /// VERA: what online play and a replay are doing, as silent Grey rows
 /// ([`crate::ui::messages::MessageList::show_notice`]): the game server
 /// connection, the shared pause and the replay. Each frame of a match brings

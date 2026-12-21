@@ -67,6 +67,14 @@ impl RocketHost for RocketProcessHost<'_> {
     fn vera_only_map(&self) -> bool {
         self.sim.session.map_exceeds_original_size()
     }
+    fn fix_dreadnought_overshoot(&self) -> bool {
+        self.rules.general.fix_original_bugs
+            && self
+                .sim
+                .interner
+                .resolve(self.owner().type_ref())
+                .eq_ignore_ascii_case(&self.rules.missile_spawn.dmisl.type_name)
+    }
     fn spawn_owner_is_elite(&self) -> bool {
         self.owner()
             .seldom
@@ -381,7 +389,7 @@ impl RocketHost for RocketProcessHost<'_> {
             payload: bullet.payload(),
             reason: ProjectileDetonationReason::DeathWeapon,
         };
-        self.bridge_state_changed |= self.sim.commit_logic_projectile_detonations(
+        self.bridge_state_changed |= self.sim.commit_projectile_detonations(
             self.rules,
             Some(self.rules.overlay_registry()),
             &[detonation],

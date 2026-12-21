@@ -498,7 +498,7 @@ pub(crate) fn commit_prepared_load(
         sfx_player: &mut state.audio.sfx_player,
         settings: &state.settings,
     };
-    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, ui_sources);
+    crate::app::ui_modules::install(&mut ui_ctx, &mod_key, ui_sources, true);
     if from_menu {
         // Main-menu loads have no in-game State_Machine exit to reconcile a
         // negative client cursor depth left by the previous scenario.

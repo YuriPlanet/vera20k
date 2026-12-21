@@ -419,7 +419,11 @@ impl Simulation {
         // the sound prefix (`FootClass::AI`'s edge sounds) and the commit
         // that publishes pending overlay Recalcs and smudge dirt.
         effects.flush_sound(|| self.client_world(), rules);
-        let _ = self.commit_no_fire(rules, effects);
+        if let Some(pending) =
+            super::damage_consequences::DamageConsequences::no_fire(&self.map)
+        {
+            pending.commit(self, rules, effects);
+        }
         SleepVisit::Counted
     }
 
@@ -549,6 +553,17 @@ pub(super) fn sleep_after_turn(
     match entities.category_at(slot) {
         EntityCategory::Structure => building_sleep(view, slot, id),
         EntityCategory::Infantry => {
+            // A team may release this guard without moving him. Keep the
+            // edge check live until he returns or leaves the world.
+            if crate::sim::movement::infantry_action::guard_outside_map(
+                entities.get_slot(slot)?,
+                entities.mission_at(slot),
+                view.world.playfield_bounds,
+                view.world.playfield_size_height,
+                view.world.terrain,
+            ) {
+                return None;
+            }
             infantry_sleep_at_slot(view, slot, id, entities.move_sound_at(slot).is_active())
         }
         _ => None,

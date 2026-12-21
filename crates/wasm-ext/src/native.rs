@@ -22,6 +22,7 @@ pub struct Embedded {
     store: Store<Ctx>,
     instance: Instance,
     memory: Option<Memory>,
+    deadline: Option<std::time::Duration>,
 }
 
 /// An import's view of the calling module.
@@ -109,13 +110,18 @@ fn linker(engine: &Engine, world: World) -> Linker<Ctx> {
     linker
 }
 
-/// The module compiled: a decoder to machine code where the process may run it
-/// ([`machine_code_engine`]), else on the engine every module uses.
+/// The module compiled: a decoder on its epoch-interrupted engine (compiled to
+/// machine code where the process may run it), else on the deterministic engine
+/// simulation and client modules use.
 fn compile(bytes: &[u8], world: World) -> Result<(&'static Engine, Module), String> {
-    if world == World::Decoder
-        && let Some(engine) = machine_code_engine()
-        && let Ok(module) = Module::new(engine, bytes)
-    {
+    if world == World::Decoder {
+        if let Some(engine) = decoder_machine_code_engine()
+            && let Ok(module) = Module::new(engine, bytes)
+        {
+            return Ok((engine, module));
+        }
+        let engine = decoder_engine();
+        let module = Module::new(engine, bytes).map_err(|e| format!("{e:#}"))?;
         return Ok((engine, module));
     }
     let engine = engine();
@@ -127,6 +133,9 @@ impl Runtime for Embedded {
     fn instantiate(bytes: &[u8], ctx: Ctx, world: World) -> Result<Self, String> {
         let (engine, module) = compile(bytes, world)?;
         let mut store = Store::new(engine, ctx);
+        if world == World::Decoder {
+            init_decoder_store(&mut store);
+        }
         let instance = instantiate(&linker(engine, world), &mut store, &module)
             .map_err(|e| format!("{e:#}"))?;
         let memory = instance.get_memory(&mut store, "memory");
@@ -134,6 +143,7 @@ impl Runtime for Embedded {
             store,
             instance,
             memory,
+            deadline: None,
         })
     }
 
@@ -142,6 +152,9 @@ impl Runtime for Embedded {
     }
 
     fn call(&mut self, name: &str, args: &[Arg]) -> Result<(), TrapKind> {
+        let _deadline = self
+            .deadline
+            .map(|limit| arm_deadline(&mut self.store, limit));
         let result = match *args {
             [] => self
                 .instance
@@ -169,6 +182,9 @@ impl Runtime for Embedded {
     }
 
     fn call_i32(&mut self, name: &str, args: &[Arg]) -> Result<i32, TrapKind> {
+        let _deadline = self
+            .deadline
+            .map(|limit| arm_deadline(&mut self.store, limit));
         let result = match *args {
             [Arg::I32(a)] => self
                 .instance
@@ -246,5 +262,9 @@ impl Runtime for Embedded {
         global
             .set(&mut self.store, value)
             .map_err(|e| e.to_string())
+    }
+
+    fn set_deadline(&mut self, deadline: Option<std::time::Duration>) {
+        self.deadline = deadline;
     }
 }

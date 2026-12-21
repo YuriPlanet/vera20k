@@ -25,6 +25,8 @@ use crate::sim::ares_firestorm::ares_foot_firestorm;
 use crate::sim::ares_tiberium::ares_foot_tiberium_heal;
 use crate::sim::cloak_disguise::update_unit_disguise;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::parasite::ParasiteRelease;
+use crate::sim::combat::world_receiver::{apply_radiation, foot_radiation_dose};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_motion_active;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -57,6 +59,7 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::client_world;
 use crate::sim::world::crash::aircraft_crash_smoke;
+use crate::sim::world::damage_consequences::DamageConsequences;
 use crate::sim::world::follow_ups::has_world_follow_ups;
 use crate::sim::world::idle_sleep::sleep_after_turn;
 use crate::sim::world::lifecycle::lose_projectile_targets;
@@ -763,7 +766,7 @@ impl Simulation {
                 .get(stable_id)
                 .and_then(|entity| entity.parasite().eater())
             {
-                sim.parasite_exit_unit(eater, rules, &mut ctx.effects);
+                sim.parasite_release(eater, ParasiteRelease::Exit, rules, &mut ctx.effects);
             }
             // `0x007195DB` Mark(UP) and `0x007196BF` Mark(DOWN) bracket the
             // relocation: the cell list entry, and a Unit's raw 0x20, leave
@@ -1904,10 +1907,13 @@ impl Simulation {
                                     object_ctx
                                         .effects
                                         .flush_sound(|| self.client_world(), rules);
-                                    let receipt =
-                                        self.commit_no_fire(rules, &mut object_ctx.effects);
-                                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                                    outcome.destroyed_structure |= receipt.structure_destroyed;
+                                    if let Some(pending) = DamageConsequences::no_fire(&self.map) {
+                                        let receipt =
+                                            pending.commit(self, rules, &mut object_ctx.effects);
+                                        outcome.bridge_state_changed |=
+                                            receipt.bridge_state_changed;
+                                        outcome.destroyed_structure |= receipt.structure_destroyed;
+                                    }
                                     changes = None;
                                 }
                                 continue;
@@ -1992,11 +1998,8 @@ impl Simulation {
                     object_ctx
                         .effects
                         .flush_sound(|| self.client_world(), rules);
-                    if super::damage_consequences::commit_work_pending(
-                        self.map.overlay_grid.as_ref(),
-                        self.map.smudge_grid.as_ref(),
-                    ) {
-                        let receipt = self.commit_no_fire(rules, &mut object_ctx.effects);
+                    if let Some(pending) = DamageConsequences::no_fire(&self.map) {
+                        let receipt = pending.commit(self, rules, &mut object_ctx.effects);
                         outcome.bridge_state_changed |= receipt.bridge_state_changed;
                         outcome.destroyed_structure |= receipt.structure_destroyed;
                     }
@@ -2051,12 +2054,9 @@ impl Simulation {
                 // post-turn parallel pass (neither post-move nor move sounds
                 // produce overlay/smudge dirt).
                 if walked.is_ok()
-                    && super::damage_consequences::commit_work_pending(
-                        self.map.overlay_grid.as_ref(),
-                        self.map.smudge_grid.as_ref(),
-                    )
+                    && let Some(pending) = DamageConsequences::no_fire(&self.map)
                 {
-                    let receipt = self.commit_no_fire(rules, &mut object_ctx.effects);
+                    let receipt = pending.commit(self, rules, &mut object_ctx.effects);
                     outcome.bridge_state_changed |= receipt.bridge_state_changed;
                     outcome.destroyed_structure |= receipt.structure_destroyed;
                 }
@@ -2520,7 +2520,10 @@ impl Simulation {
                 }
             }
         }
-        self.fog.settle_plane_writes();
+        {
+            let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::VISION);
+            self.fog.settle_plane_writes();
+        }
         self.reveal_viewers.end();
         // A module that claimed a house during the pass seats it now, with
         // its sight (`ext_modules::claims`).
@@ -2843,7 +2846,11 @@ impl Simulation {
                 if was_structure && dying {
                     outcome.destroyed_structure = true;
                 }
-                if dying || (!tube_active_at_entry && foot && !status.is_object_alive()) {
+                if dying
+                    || (foot
+                        && !status.is_object_alive()
+                        && (!tube_active_at_entry || entity.category() == EntityCategory::Unit))
+                {
                     // Foot4DA53E..548 reloads Object+90 after TechnoAI and returns
                     // before locomotor Process when false. Health and the Rust dying
                     // state are independent: even Process's slope prelude must wait
@@ -2893,9 +2900,11 @@ impl Simulation {
                             &mut object_ctx.effects,
                         );
                         // A visit that fires nothing commits no consequences.
-                        let receipt = sim.commit_no_fire(rules, &mut object_ctx.effects);
-                        outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                        outcome.destroyed_structure |= receipt.structure_destroyed;
+                        if let Some(pending) = DamageConsequences::no_fire(&sim.map) {
+                            let receipt = pending.commit(sim, rules, &mut object_ctx.effects);
+                            outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                            outcome.destroyed_structure |= receipt.structure_destroyed;
+                        }
                     }
                     return Ok(outcome);
                 }
@@ -2961,10 +2970,22 @@ impl Simulation {
                 // suffix. A field created by a later Logic slot cannot hit this Foot
                 // retroactively. Complete its receiver/lifecycle callbacks now.
                 if !tube_active_at_entry
-                    && let Some(receipt) = crate::sim::combat::world_receiver::apply_foot_radiation(
+                    && let Some(dose) = foot_radiation_dose(
+                        &sim.receiver_fixture,
+                        &sim.substrate,
+                        &mut sim.interner,
+                        &sim.terrain_objects,
+                        sim.map.resolved_terrain.as_ref(),
+                        &sim.radiation,
+                        sim.session.binary_frame(),
+                        rules,
+                        stable_id,
+                    )
+                    && let Some(receipt) = apply_radiation(
                         sim,
                         rules,
                         stable_id,
+                        dose,
                         overlay_registry,
                         &mut object_ctx.effects,
                     )
@@ -3216,13 +3237,28 @@ impl Simulation {
             // Aircraft414DA8..414DB0 rereads Object+90 after the complete Foot
             // tail. A dead aircraft returns before descent, wake draws and the
             // remaining class suffix, regardless of which callback cleared Alive.
-            let category = sim.substrate.entities.category_of(stable_id);
-            if category == Some(EntityCategory::Aircraft)
-                && !sim.substrate.entities.is_object_alive(stable_id)
-            {
+            let current = sim.substrate.entities.get_with_status(stable_id);
+            let category = current.map(|(entity, _)| entity.category());
+            let mut alive = current.is_some_and(|(_, status)| status.is_object_alive());
+            if category == Some(EntityCategory::Aircraft) && !alive {
                 break 'post;
             }
-            if sim.tick_ship_sinking(stable_id, rules, overlay_registry, &mut object_ctx.effects) {
+            // Only a sinking hull can run callbacks between the two alive checks.
+            if current.is_some_and(|(entity, _)| entity.sinking().is_active()) {
+                if sim.tick_ship_sinking(
+                    stable_id,
+                    rules,
+                    overlay_registry,
+                    &mut object_ctx.effects,
+                ) {
+                    break 'post;
+                }
+                alive = sim.substrate.entities.is_object_alive(stable_id);
+            }
+            // Vehicles killed during movement, sinking, or parasite updates
+            // exit the turn before firing, visceroid, reload, door, repair-seek,
+            // and refinery-pad tail steps.
+            if category == Some(EntityCategory::Unit) && !alive {
                 break 'post;
             }
             // Aircraft414ED0..414F42 emits after sinking, before the off-map
@@ -3400,7 +3436,9 @@ impl Simulation {
                 // A quiet unit's fire visit fires nothing and changes nothing
                 // (`world::quiet_units`); its commit remains.
                 let receipt = if quiet(sim) {
-                    sim.commit_no_fire(rules, &mut object_ctx.effects)
+                    DamageConsequences::no_fire(&sim.map)
+                        .map(|pending| pending.commit(sim, rules, &mut object_ctx.effects))
+                        .unwrap_or_default()
                 } else {
                     sim.commit_fire_visit(
                         crate::sim::combat::world_fire::FireVisit::UnitTarget(stable_id),
@@ -3448,17 +3486,62 @@ impl Simulation {
                         && sim
                             .interner
                             .object_type(entity.type_ref(), rules)
-                            .is_some_and(|obj| entity.reload_unit_ammo_writes(obj, now))
+                            .is_some_and(|obj| {
+                                entity.reload_unit_ammo_writes(
+                                    obj,
+                                    now,
+                                    crate::sim::movement::motion_query::is_moving,
+                                )
+                            })
                 }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
                 {
                     entity
-                        .reload_unit_ammo(obj, sim.session.binary_frame() as i32, rules.ares())
+                        .reload_unit_ammo(
+                            obj,
+                            sim.session.binary_frame() as i32,
+                            rules.ares(),
+                            crate::sim::movement::motion_query::is_moving,
+                        )
                         .map_err(|cause| super::FrameAdvanceError {
                             tick: sim.session.tick(),
                             binary_frame: sim.session.binary_frame(),
                             entity_id: stable_id,
                             cause,
                         })?;
+                }
+                // Close an open transport door when the vehicle is not unloading
+                // and no radio-linked passenger is actively entering it.
+                if let Some(deploy_ticks) = sim
+                    .substrate
+                    .entities
+                    .get_with_core_and_mission(stable_id)
+                    .and_then(|(entity, _, mission)| {
+                        if entity.category() != EntityCategory::Unit
+                            || matches!(
+                                entity.door_phase(),
+                                crate::sim::door::DoorPhase::ClosedStable
+                                    | crate::sim::door::DoorPhase::Closing
+                            )
+                            || mission.effective().known()
+                                == Some(crate::sim::mission::MissionType::Unload)
+                        {
+                            return None;
+                        }
+                        let obj = sim.interner.object_type(entity.type_ref(), rules)?;
+                        (obj.passengers > 0).then_some(obj.deploy_time_ticks)
+                    })
+                    && crate::sim::radio::transmit_to_contact(
+                        sim,
+                        stable_id,
+                        crate::sim::radio::RadioMessage::IsUnitLinked,
+                        rules,
+                        &mut object_ctx.effects,
+                    ) != crate::sim::radio::RadioResponse::Roger
+                {
+                    let close_frame = sim.session.binary_frame();
+                    if let Some(entity) = sim.substrate.entities.get_mut(stable_id) {
+                        entity.close_door(deploy_ticks, close_frame);
+                    }
                 }
                 object_ai_post_movement_promote_one(
                     &mut sim.substrate,

@@ -27,7 +27,7 @@ use crate::app::presentation::render_pose::RenderPose;
 use crate::map::entities::EntityCategory;
 use crate::render::draw_state::ObserverDrawContext;
 use crate::render::locomotor_visual::HighTerrainLift;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::{GameEntity, GameEntityRuntime};
 use crate::sim::intern::InternedId;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::world::Simulation;
@@ -932,8 +932,12 @@ at.options.high_terrain_lift,
             details,
             radar: crate::render::radar::RadarFacts::capture(
                 entity,
-                at.sim.interner(),
-                at.rules,
+                crate::sim::movement::ground_pose::entity_navigation_cell_words(
+                    entity,
+                    at.cells.as_ref().map(|cells| cells.terrain()),
+                    Some((at.rules, at.sim.interner())),
+                )
+                .ok(),
                 at.cells.as_ref(),
                 at.binary_frame,
             ),

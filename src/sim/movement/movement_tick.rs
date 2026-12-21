@@ -309,6 +309,7 @@ impl FootPathRequest {
             ctx.blocker_neighbor_counts.is_some() == ctx.path_grid.is_some(),
             "path build on a pass that skipped the blocker plane; see pass_may_build_paths"
         );
+        let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
         super::movement_path::find_move_path_with(
             ctx,
             start,

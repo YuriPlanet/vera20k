@@ -429,7 +429,40 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
     (sim, rules)
 }
 
-pub(super) fn assert_reengagement(sim: &mut Simulation, row: &Value) {
+// Compare the entire world except for the temporary shared destination.
+// Stock loads clear it even if the next attack leaves navigation untouched.
+fn assert_stock_aircraft_state(live: &Simulation, restored: &Simulation) {
+    let mut expected = live.clone();
+    let nav = &mut expected.substrate.entities.get_mut(1).unwrap().navigation;
+    nav.clear_nav_com_aux();
+    let loaded_nav = &restored.substrate.entities.get(1).unwrap().navigation;
+    assert_eq!(loaded_nav.nav_com_aux(), None);
+    assert_eq!(expected.state_hash(), restored.state_hash());
+}
+
+pub(super) fn check_aircraft_dispatch(
+    live: &mut Simulation,
+    row: &Value,
+    dispatch: impl Fn(&mut Simulation),
+) {
+    let saved = GameSnapshot::save(live, 0, 0, "aircraft dispatch", 0);
+    let mut restored = GameSnapshot::load(&saved).unwrap().sim;
+    restored.restore_after_snapshot_load().unwrap();
+    // Use the same random stream to isolate the mission and navigation state.
+    restored.scenario_rng = live.scenario_rng.clone();
+
+    let nav = &live.substrate.entities.get(1).unwrap().navigation;
+    assert_eq!(nav.nav_com_aux(), Some(NavTargetRef::Object { id: 2 }));
+    assert_stock_aircraft_state(live, &restored);
+
+    dispatch(live);
+    assert_reengagement(live, row, row["aux"].as_bool().unwrap());
+    dispatch(&mut restored);
+    assert_reengagement(&mut restored, row, false);
+    assert_stock_aircraft_state(live, &restored);
+}
+
+fn assert_reengagement(sim: &mut Simulation, row: &Value, expected_aux: bool) {
     let (entity, hot) = sim.substrate.entities.get_with_hot(1).unwrap();
     let nav = match entity.navigation.nav_com() {
         Some(NavTargetRef::Cell { rx, ry }) => json!([rx, ry]),
@@ -446,7 +479,7 @@ pub(super) fn assert_reengagement(sim: &mut Simulation, row: &Value) {
     let fields = json!({
         "state": sub_state,
         "delay": hot.mission().dispatch_timer().delay(),
-        "nav": nav, "aux": entity.navigation.nav_com_aux().is_some(),
+        "nav": nav,
         "ammo": entity.ammo().unwrap().current(),
         "pending": entity.ammo().unwrap().release_pending(),
         "latch": entity.mission_leaf.as_aircraft().unwrap().action_latch() != 0,
@@ -456,6 +489,12 @@ pub(super) fn assert_reengagement(sim: &mut Simulation, row: &Value) {
         "blocked_timer": [path.blocked_timer().start_frame(), path.blocked_timer().duration()],
         "retry": path.retries_left(), "blocked": path.path_blocked(),
     });
+    assert_eq!(
+        entity.navigation.nav_com_aux(),
+        expected_aux.then_some(NavTargetRef::Object { id: 2 }),
+        "{} aux",
+        row["input"]
+    );
     for (key, value) in fields.as_object().unwrap() {
         assert_eq!(value, &row[key], "{} {key}", row["input"]);
     }
@@ -476,22 +515,13 @@ fn aircraft_reengagement_matches_original_through_production_dispatch() {
     assert_eq!(rows.len(), 16);
     for row in rows {
         let (mut sim, rules) = reengagement_fixture(&row["input"]);
-        let saved = GameSnapshot::save(&sim, 0, 0, "aircraft re-engagement", 0);
-        let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-        restored.restore_after_snapshot_load().unwrap();
-        // The snapshot envelope's seed-reset policy is independent of the
-        // persisted mission/navigation inputs compared in this fixture.
-        restored.scenario_rng = sim.scenario_rng.clone();
-        assert_eq!(sim.state_hash(), restored.state_hash());
-        for world in [&mut sim, &mut restored] {
+        check_aircraft_dispatch(&mut sim, &row, |world| {
             crate::sim::aircraft::tick_aircraft_missions(world, &rules);
             let hash = world.state_hash();
             // A second same-frame call must respect the native returned delay.
             crate::sim::aircraft::tick_aircraft_missions(world, &rules);
             assert_eq!(world.state_hash(), hash);
-            assert_reengagement(world, &row);
-        }
-        assert_eq!(sim.state_hash(), restored.state_hash());
+        });
     }
 }
 

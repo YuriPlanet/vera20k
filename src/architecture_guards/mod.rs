@@ -112,6 +112,8 @@ fn production_scenario_mode_reads_stay_behind_admission() {
         "sim/combat/base_defense_response.rs",
         "sim/combat/greatest_threat.rs",
         "sim/combat/world_fire.rs",
+        "sim/combat/world_fire/admission_phases.rs",
+        "sim/combat/world_fire/shot_phases.rs",
         "sim/crates/pickup.rs",
         "sim/crates/runtime.rs",
         "sim/house_strategy.rs",
@@ -540,6 +542,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "net/web_socket.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
+                // Only the local launcher's reconnect offer uses this file's
+                // heartbeat and expiry. Neither enters simulation or checksums.
+                "util/match_rejoin.rs",
                 // The browser file system's modification times.
                 "util/file_system.rs",
                 // A mod append checks directory modification times to detect
@@ -661,12 +666,15 @@ fn engine_per_client_reads_have_pinned_callers() {
             "current_house",
             &[
                 ("sim/anim_class/spawn.rs", 1),
+                // Campaign clock and Engineer cursor only. Network games
+                // always read the requested house's own last sight sample.
+                ("sim/bomb.rs", 1),
                 ("sim/campaign_carry_over.rs", 2),
                 ("sim/cheats.rs", 1),
                 ("sim/cloak_disguise.rs", 2),
                 ("sim/combat/aircraft_release.rs", 1),
                 ("sim/combat/world_fire.rs", 1),
-                ("sim/combat/world_receiver.rs", 1),
+                ("sim/combat/world_receiver/entity_phases.rs", 1),
                 // Campaign Money crates pay PlayerPtr (0x004824B0): mode 0 only.
                 ("sim/crates/pickup.rs", 1),
                 ("sim/flashing.rs", 1),
@@ -678,6 +686,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/production/per_factory.rs", 1),
                 ("sim/production/production_placement.rs", 4),
                 ("sim/production/production_tech.rs", 1),
+                // Local player house for sprite-atlas IsVeins palette key
+                // selection (presentation only).
+                ("sim/render_view.rs", 1),
                 ("sim/scenario_bootstrap.rs", 3),
                 ("sim/scenario_bootstrap/launch_houses.rs", 2),
                 // Local identity owner, legacy restoration, accessor, and
@@ -707,6 +718,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/temporal.rs", 1),
                 ("sim/trigger_runtime/events.rs", 1),
                 ("sim/world/aircraft_fire_location.rs", 1),
+                // AtlasWorld adapter exposing the local player house for
+                // presentation-only IsVeins palette key selection.
+                ("sim/world/atlas_world.rs", 2),
                 ("sim/world/camera_home.rs", 2),
                 ("sim/world/command_schedule.rs", 2),
                 ("sim/world/fog_objects.rs", 1),
@@ -798,7 +812,8 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/combat/parasite.rs", 3),
                 ("sim/combat/receiver_death.rs", 1),
                 ("sim/combat/techno_death.rs", 2),
-                ("sim/combat/world_receiver.rs", 2),
+                ("sim/combat/world_receiver.rs", 1),
+                ("sim/combat/world_receiver/entity_phases.rs", 1),
                 // Campaign Money crates (0x004824A7): mode 0 only, where it
                 // reads the House's own control flags.
                 ("sim/crates/pickup.rs", 2),
@@ -831,10 +846,9 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "owned_by_current_house",
             &[
-                ("sim/cloak_disguise.rs", 2),
-                ("sim/cloak_disguise_state.rs", 11),
+                ("sim/cloak_disguise_state.rs", 13),
                 ("sim/combat/greatest_threat.rs", 1),
-                ("sim/game_entity.rs", 3),
+                ("sim/game_entity_state.rs", 3),
                 ("sim/miner/ore_scan.rs", 1),
                 // Whether the local player sees a Techno's glow: Ares'
                 // ShouldDraw hooks (100477D0, 10047470) ask VisualCharacter,
@@ -914,6 +928,137 @@ fn engine_per_client_reads_have_pinned_callers() {
          RNG draws, hashed fields) must not depend on it: keep the read to \
          drawing, sound or input, or adapt it as `shared_owned_by_current_house` \
          does, then update the pin."
+    );
+}
+
+/// Capability tokens (`sim::authority_tokens`) and the spawn identity are
+/// minted with `issue()`, which sim-world makes public so the runtime owners
+/// across the crate line can reach it. Each pinned file is an owner its type
+/// names: a new issuer is a new writer of the state the token gates.
+#[test]
+fn authority_token_issuers_are_pinned() {
+    let pinned: &[(&str, &[(&str, usize)])] = &[
+        (
+            "AirMembershipAuthority",
+            &[("sim/entity_store/indexes.rs", 1)],
+        ),
+        ("AnimHolderAuthority", &[("sim/entity_store/indexes.rs", 1)]),
+        (
+            "LiveTypeStore",
+            &[("sim/game_entity/type_conversion.rs", 1)],
+        ),
+        (
+            "OwnerChangeAuthority",
+            &[("sim/entity_store/indexes.rs", 1)],
+        ),
+        // Fresh spawns, the diagnostics spawn and the generated init rows.
+        ("SpawnIdentity", &[("sim/world/world_spawn.rs", 3)]),
+        ("TrackingWrite", &[("sim/house_tracking.rs", 1)]),
+        (
+            "TypeProjectionWrite",
+            &[
+                ("sim/world/world_spawn/construction.rs", 1),
+                ("sim/world/world_spawn/construction_entity.rs", 1),
+            ],
+        ),
+        ("UnreadNamesAuthority", &[("sim/entity_store.rs", 2)]),
+    ];
+    let expected: BTreeSet<(&str, &str, usize)> = pinned
+        .iter()
+        .flat_map(|&(token, files)| files.iter().map(move |&(file, count)| (file, token, count)))
+        .collect();
+    let mut found = BTreeSet::new();
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        for &(token, _) in pinned {
+            let call = format!("{token}::issue(");
+            let bytes = production.as_bytes();
+            let count = production
+                .match_indices(&call)
+                .filter(|&(at, _)| {
+                    at == 0 || !(bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_')
+                })
+                .count();
+            if count > 0 {
+                found.insert((file.rel.as_str(), token, count));
+            }
+        }
+    }
+    assert_eq!(
+        found, expected,
+        "a capability token or spawn identity is issued outside its pinned \
+         owners, or a pin is stale. Route the write through the owner that \
+         issues it, or review the new issuer and pin it here."
+    );
+}
+
+/// `GameEntity::attachments_mut`, `GameEntity::foot_air_mut` and
+/// `Attachments::emp_mut` allocate the attachment box (and the slot behind
+/// it) on first use, so a caller that only needed a read would change save
+/// bytes and state hashes (upstream fix ccda54aa5a). sim-world makes them
+/// public for the runtime owners; each caller here writes state it owns.
+#[test]
+fn allocating_attachment_handouts_have_pinned_callers() {
+    let pinned: &[(&str, &[(&str, usize)])] = &[
+        (
+            "attachments_mut",
+            &[
+                // The attachment owner and the sim-world writers it serves.
+                ("sim/game_entity/attachments.rs", 19),
+                ("sim/game_entity/behind_indicator.rs", 3),
+                ("sim/game_entity/emp_entity.rs", 3),
+                ("sim/game_entity/fixtures.rs", 3),
+                ("sim/game_entity/foot_air_entity.rs", 1),
+                ("sim/game_entity/voxel_recoil.rs", 1),
+                ("sim/game_entity_state.rs", 7),
+                // Ares EMP (`game_entity::emp`): every use writes Techno+504
+                // or the held sparkle after deciding to change it.
+                ("sim/game_entity/emp.rs", 6),
+            ],
+        ),
+        (
+            "emp_mut",
+            &[
+                ("sim/game_entity/emp.rs", 6),
+                ("sim/game_entity_state.rs", 1),
+            ],
+        ),
+        (
+            "foot_air_mut",
+            &[
+                ("sim/game_entity/foot_air_entity.rs", 3),
+                // The air shadow's write (`game_entity::foot_air`).
+                ("sim/game_entity/foot_air.rs", 1),
+            ],
+        ),
+    ];
+    let expected: BTreeSet<(&str, &str, usize)> = pinned
+        .iter()
+        .flat_map(|&(handout, files)| {
+            files
+                .iter()
+                .map(move |&(file, count)| (file, handout, count))
+        })
+        .collect();
+    let mut found = BTreeSet::new();
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        for handout in ["attachments_mut", "foot_air_mut", "emp_mut"] {
+            let count = count_identifier(production, handout);
+            if count > 0 {
+                found.insert((file.rel.as_str(), handout, count));
+            }
+        }
+    }
+    assert_eq!(
+        found, expected,
+        "an allocating attachment handout has a caller outside its pinned \
+         owners, or a pin is stale. Read through the non-allocating getter \
+         unless the caller writes, then pin it here."
     );
 }
 
@@ -1653,9 +1798,9 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed reduces this count.
 /// Review growth separately from the per-function ownership checks.
-const KNOT_COUNT: usize = 470;
+const KNOT_COUNT: usize = 442;
 /// Reference count for the less frequent operations in COLD_WORLD_ORCHESTRATORS.
-const COLD_KNOT_COUNT: usize = 133;
+const COLD_KNOT_COUNT: usize = 132;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -1664,6 +1809,8 @@ struct WorldFn {
     /// `rel:name`, or `rel:Type::name` in an impl block: the key the pins use.
     key: String,
     name: String,
+    /// Where its `fn` starts in the file's [`SourceFile::production`].
+    at: usize,
     /// A method of `Simulation` (its own `impl` or a trait impl for it).
     sim_method: bool,
     /// A method of a struct that holds the world (`HostName`).
@@ -2210,6 +2357,7 @@ fn world_fns(files: &[SourceFile]) -> Vec<WorldFn> {
                     None => format!("{}:{}", file.rel, item.name),
                 },
                 name: item.name.to_string(),
+                at,
                 sim_method: in_sim && receiver,
                 host_key: host.as_ref().map(|(ty, _, rel)| format!("{rel}:{ty}")),
                 host: host.map(|(ty, _, _)| ty),
@@ -2879,7 +3027,7 @@ const ROOTS: &[(&str, &str)] = &[
     ("sim/world/mod.rs", "Simulation"),
     ("sim/world/substrate.rs", "ObjectSubstrate"),
     ("sim/world/world_map.rs", "WorldMap"),
-    ("sim/game_entity.rs", "GameEntity"),
+    ("sim/game_entity_state.rs", "GameEntity"),
 ];
 
 /// Each non-private slot of the simulation's composition roots is typed as an
@@ -3581,12 +3729,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         (
             "rules/personal_rules.rs",
-            "set_original_ai",
-            "VERA's own switch with no native member: the Options page's Original AI box, which \
-             the app passes in for the rules the next offline scenario reads",
-        ),
-        (
-            "rules/personal_rules.rs",
             "set_fix_original_bugs",
             "VERA's own switch with no native member: the skirmish Game Options' Fix Original \
              Gameplay Bugs box, which the app passes in for the rules the next scenario reads",
@@ -3692,7 +3834,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "the module SetScore action assigns the house score outright (RFC 0001 appendix 5.3)",
         ),
         (
-            "sim/game_entity.rs",
+            "sim/game_entity_state.rs",
             "set_useless",
             "Mission_Harvest alone writes Techno+3D0 at 0x0073E8FA/0x0073E925; \
              depot admission reads the same latch",
@@ -4717,3 +4859,6 @@ mod client_layers;
 
 // Deterministic ECS hot-column ownership and narrow-component parallel phase guards.
 mod ecs_ownership;
+
+// A ratchet that keeps combat and damage code on the owners it uses.
+mod combat_world;

@@ -128,21 +128,28 @@ fn oversized_local_bounds_keep_scroll_and_cinematic_focus_stable() {
 }
 
 #[test]
-fn one_notch_past_fit_frames_shifted_maps_in_wide_and_tall_views() {
+fn zoom_floor_covers_the_viewport_without_exposing_outside_map_edges() {
     for (view, map) in [
         ((1198., 736.), (7200., 3735.)),
         ((560., 992.), (19200., 9735.)),
         ((3392., 904.), (6000., 13035.)),
+        ((3272., 1440.), (7200., 3600.)),
         ((472., 448.), (30720., 15495.)),
         ((1200., 700.), (1200., 700.)),
     ] {
         let floor = whole_map_zoom(view, map);
-        let fraction = (map.0 * floor / view.0).max(map.1 * floor / view.1);
-        assert!((fraction - 0.840_896_4).abs() < 1e-6);
+        // At full zoom-out neither axis shows more than the playable map, and
+        // the limiting axis touches the playable map's edges exactly.
+        assert!(view.0 / floor <= map.0, "x overruns map for {view:?} / {map:?}");
+        assert!(view.1 / floor <= map.1, "y overruns map for {view:?} / {map:?}");
+        let fill = (map.0 * floor / view.0).min(map.1 * floor / view.1);
+        assert!((fill - 1.0).abs() < 1e-5, "limiting axis fill {fill}");
+        let area = (-120., 75., map.0, map.1);
+        let (x_min, y_min, area_w, area_h) = shown_world_rect(area);
         for point in [(-1e6, -1e6), (1e6, 1e6)] {
-            let (x, y) = clamp_camera_point_to_rect(point, (-120., 75., map.0, map.1), view, floor);
-            assert!((x + view.0 / floor / 2. - (-150. + map.0 / 2.)).abs() < 0.01);
-            assert!((y + view.1 / floor / 2. - (75. + map.1 / 2.)).abs() < 0.01);
+            let (x, y) = clamp_camera_point_to_rect(point, area, view, floor);
+            assert!(x >= x_min && x + view.0 / floor <= x_min + area_w + 1e-3);
+            assert!(y >= y_min && y + view.1 / floor <= y_min + area_h + 1e-3);
         }
     }
     assert_eq!(whole_map_zoom((1500., 900.), (360., 315.)), 1.0);
@@ -150,17 +157,15 @@ fn one_notch_past_fit_frames_shifted_maps_in_wide_and_tall_views() {
 }
 
 #[test]
-fn zoomed_out_panning_allows_a_bounded_border_and_ignores_clicks_there() {
+fn zoomed_out_panning_stays_inside_map_edges_and_outside_map_still_rejects_oversized_bars() {
     let area = (30., 0., 7200., 3600.);
     let view = (1000., 600.);
     let limit = |p, zoom| clamp_camera_point_to_rect(p, area, view, zoom);
     assert_eq!(limit((-500., -500.), 1.), (0., 0.));
     let low = limit((-1e6, -1e6), 0.25);
     let high = limit((1e6, 1e6), 0.25);
-    assert!((-320.0..-316.0).contains(&low.0));
-    assert!((-192.0..-190.0).contains(&low.1));
-    assert!((high.0 - 3200. + low.0).abs() < 0.001);
-    assert!((high.1 - 1200. + low.1).abs() < 0.001);
+    assert_eq!(low, (0., 0.));
+    assert_eq!(high, (3200., 1200.));
     let mut input = MatchInputState::new(Default::default());
     input.set_zoom_immediate(0.25);
     input.set_camera_position(-200., -120.);
@@ -174,6 +179,113 @@ fn zoomed_out_panning_allows_a_bounded_border_and_ignores_clicks_there() {
     ] {
         input.set_cursor_position(x, y);
         assert_eq!(outside_map(&input, shown_world_rect(area)), outside);
+    }
+}
+
+#[test]
+fn rounded_camera_clamp_never_exposes_outside_map_edge_pixels() {
+    use crate::ui::main_menu_dialogs::options::ZoomGeometry;
+
+    // Exercise Options Resolution Zoom > 100%, left-sidebar non-zero tactical
+    // origins, ultrawide viewports, and fractional zooms (including single 3%
+    // steps and max zoom 4.0) against both the shader's rounded-camera
+    // `world_block_corner` projection and `outside_map`.
+    let cases = [
+        // (area, origin_px, view_px, zoom_percent)
+        ((30., 0., 7200., 3600.), (0., 0.), (1112., 720.), 150u32), // 1920x1080 @ 150%
+        ((30., 0., 7200., 3600.), (0., 0.), (792., 540.), 200),     // 1920x1080 @ 200%
+        ((30., 0., 7200., 3600.), (168., 0.), (1752., 1080.), 100), // left sidebar @ 100%
+        ((30., 0., 7200., 3600.), (168., 0.), (1752., 1080.), 150), // left sidebar @ 150%
+        ((30., 0., 7200., 3600.), (0., 0.), (1750., 1080.), 100),   // zoom=4.0 edge repro
+        ((30., 0., 7200., 3600.), (0., 0.), (3272., 1440.), 100),   // 3440x1440 ultrawide
+        ((30., 0., 7200., 3600.), (33., 19.), (1001., 601.), 225),  // fractional scale & odd dims
+    ];
+    for (area, origin, view, percent) in cases {
+        let shown = shown_world_rect(area);
+        let floor = whole_map_zoom_for(origin, view, (area.2, area.3));
+        let scale = percent as f32 / 100.0;
+        let frame = (percent != 100).then_some(ZoomGeometry {
+            percent,
+            src_width: (origin.0 + view.0) as u32 + 168,
+            src_height: (origin.1 + view.1) as u32,
+            origin: (0, 0),
+        });
+        let mut zooms = vec![
+            floor, 1.0, 1.03, 1.15, 1.25, 1.5, 2.37, 3.03, 3.5, MAX_ZOOM,
+        ];
+        let mut z = 1.0_f32;
+        for _ in 0..40 {
+            z = (z / 1.03).max(floor);
+            zooms.push(z);
+        }
+        zooms.push(0.9739); // glide zoom that rounded off-edge with left sidebar
+        for zoom in zooms {
+            let lo = clamp_camera_point_to_rect_with_origin((-1e6, -1e6), area, origin, view, zoom);
+            let hi = clamp_camera_point_to_rect_with_origin((1e6, 1e6), area, origin, view, zoom);
+            let mut seeds = vec![lo, hi];
+            for eps in [0.01_f32, 0.49, 0.51, 0.99] {
+                if lo.0 + eps <= hi.0 && lo.1 + eps <= hi.1 {
+                    seeds.push((lo.0 + eps, lo.1 + eps));
+                    seeds.push((hi.0 - eps, hi.1 - eps));
+                }
+            }
+            for seed in seeds {
+                let cam = clamp_camera_point_to_rect_with_origin(seed, area, origin, view, zoom);
+                let mut input = MatchInputState::new(Default::default());
+                input.set_zoom_immediate(zoom);
+                input.set_camera_position(cam.0, cam.1);
+                // First and last visible target pixel indices inside the actual
+                // tactical scissor (`scale_frame_rect`).
+                let target = (
+                    ((origin.0 + view.0 + 168.0) * scale).ceil() as u32,
+                    ((origin.1 + view.1) * scale).ceil() as u32,
+                );
+                let [sx, sy, sw, sh] = crate::render::upscale_pass::scale_frame_rect(
+                    scale,
+                    target,
+                    (origin.0 as u32, origin.1 as u32, view.0 as u32, view.1 as u32),
+                );
+                let first_tx = sx as f32;
+                let last_tx = (sx + sw - 1) as f32;
+                let first_ty = sy as f32;
+                let last_ty = (sy + sh - 1) as f32;
+                // Check shader world_block_corner (including integer
+                // subpixel_offset when zoomed in) against target pixel centres.
+                let cam_r = (cam.0.round() + 0.0, cam.1.round() + 0.0);
+                let eff = zoom * scale;
+                let shift = if eff == 1.0 { 0.0 } else { 1.0 / 64.0 };
+                let [sub_x, sub_y] = crate::render::batch::camera_subpixel_offset(
+                    [cam.0, cam.1],
+                    [cam_r.0, cam_r.1],
+                    eff,
+                );
+                let left_edge = (shown.0 - cam_r.0) * eff + shift + sub_x;
+                let right_edge = (shown.0 + shown.2 - cam_r.0) * eff + shift + sub_x;
+                let top_edge = (shown.1 - cam_r.1) * eff + shift + sub_y;
+                let bottom_edge = (shown.1 + shown.3 - cam_r.1) * eff + shift + sub_y;
+                assert!(
+                    left_edge <= first_tx + 0.5 && right_edge > last_tx + 0.5,
+                    "x edge sliver for origin={origin:?} view={view:?} {percent}% zoom={zoom} cam={cam:?} sub={sub_x}: [{left_edge}, {right_edge}) vs [{first_tx}, {last_tx}]"
+                );
+                assert!(
+                    top_edge <= first_ty + 0.5 && bottom_edge > last_ty + 0.5,
+                    "y edge sliver for origin={origin:?} view={view:?} {percent}% zoom={zoom} cam={cam:?} sub={sub_y}: [{top_edge}, {bottom_edge}) vs [{first_ty}, {last_ty}]"
+                );
+                // Check production cursor outside_map at all four scissor corners.
+                for pixel in [
+                    (first_tx, first_ty),
+                    (last_tx, first_ty),
+                    (first_tx, last_ty),
+                    (last_tx, last_ty),
+                ] {
+                    input.set_cursor_from_window(pixel, frame, false);
+                    assert!(
+                        !outside_map(&input, shown),
+                        "outside_map rejected edge pixel {pixel:?} for origin={origin:?} view={view:?} {percent}% zoom={zoom} cam={cam:?}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -222,8 +334,13 @@ fn clicks_follow_the_rendered_pixel_at_half_pixel_map_edges() {
 }
 
 #[test]
-fn wheel_progress_depends_on_elapsed_time_and_keeps_the_cursor_fixed() {
+fn wheel_progress_depends_on_elapsed_time_and_keeps_the_active_anchor_fixed() {
     for lines in [-1.0, 0.5, 1.0] {
+        let anchor = if lines < 0.0 {
+            TEST_VIEWPORT_CENTRE
+        } else {
+            [640., 100.]
+        };
         let mut reference = None;
         for hz in [30, 60, 120, 144, 240, 2_000] {
             let mut input = MatchInputState::new(Default::default());
@@ -232,15 +349,15 @@ fn wheel_progress_depends_on_elapsed_time_and_keeps_the_cursor_fixed() {
             wheel_event(&mut input, lines);
             let target = input.zoom_target();
             let mut elapsed = 0.0_f64;
-            while elapsed < 0.140 {
-                let dt = (1.0 / f64::from(hz)).min(0.140 - elapsed);
+            while elapsed < 0.229 {
+                let dt = (1.0 / f64::from(hz)).min(0.229 - elapsed);
                 let before = input.zoom_level();
                 advance_zoom(&mut input, MIN_ZOOM, dt);
                 let zoom = input.zoom_level();
                 assert!((before.min(target)..=before.max(target)).contains(&zoom));
                 for (world, camera, screen) in [
-                    (940., input.camera_x(), 640.),
-                    (300., input.camera_y(), 100.),
+                    (300. + anchor[0], input.camera_x(), anchor[0]),
+                    (200. + anchor[1], input.camera_y(), anchor[1]),
                 ] {
                     assert!(((world - camera) * zoom - screen).abs() < 0.001);
                 }
@@ -265,6 +382,9 @@ fn wheel_progress_depends_on_elapsed_time_and_keeps_the_cursor_fixed() {
 
 #[test]
 fn wheel_events_between_draws_only_move_for_their_own_elapsed_time() {
+    use crate::ui::main_menu_dialogs::options::{
+        WHEEL_ZOOM_SMOOTHNESS_DEFAULT, WHEEL_ZOOM_STEP_DEFAULT,
+    };
     use crate::util::time::Duration;
 
     let start = Instant::now();
@@ -274,7 +394,16 @@ fn wheel_events_between_draws_only_move_for_their_own_elapsed_time() {
         let run = |poll_before_second| {
             let mut input = MatchInputState::new(Default::default());
             input.set_cursor_position(640., 100.);
-            wheel_zoom_at(&mut input, 1., start, MIN_ZOOM, |_| {});
+            wheel_zoom_at(
+                &mut input,
+                1.,
+                start,
+                MIN_ZOOM,
+                TEST_VIEWPORT_CENTRE,
+                WHEEL_ZOOM_STEP_DEFAULT,
+                WHEEL_ZOOM_SMOOTHNESS_DEFAULT,
+                |_| {},
+            );
             let poll = |input: &mut MatchInputState, time| {
                 let seconds = input.zoom_mut().elapsed_at(Some(time));
                 advance_zoom(input, MIN_ZOOM, seconds);
@@ -283,35 +412,60 @@ fn wheel_events_between_draws_only_move_for_their_own_elapsed_time() {
                 poll(&mut input, second);
             }
             input.set_cursor_position(220., 350.);
-            wheel_zoom_at(&mut input, lines, second, MIN_ZOOM, |_| {});
+            wheel_zoom_at(
+                &mut input,
+                lines,
+                second,
+                MIN_ZOOM,
+                TEST_VIEWPORT_CENTRE,
+                WHEEL_ZOOM_STEP_DEFAULT,
+                WHEEL_ZOOM_SMOOTHNESS_DEFAULT,
+                |_| {},
+            );
             poll(&mut input, paint);
             (input.zoom_level(), input.camera_x(), input.camera_y())
         };
         let batched = run(false);
         assert_eq!(batched, run(true));
-        assert!((1.03..1.05).contains(&batched.0));
+        assert!((1.002..1.006).contains(&batched.0));
     }
 }
 
 #[test]
 fn wheel_bursts_keep_momentum_but_the_first_reverse_click_changes_direction() {
+    let step = wheel_zoom_step_factor(
+        crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_STEP_DEFAULT,
+    );
     for direction in [-1.0, 1.0] {
         let mut input = MatchInputState::new(Default::default());
         wheel_event(&mut input, direction);
         advance_zoom(&mut input, MIN_ZOOM, 0.040);
         let moving = input.zoom_level();
         let stamp = input.zoom_mut().last_update;
-        wheel_event(&mut input, 3.0 * direction);
+        wheel_event(&mut input, 9.0 * direction);
         assert_eq!(stamp, input.zoom_mut().last_update);
         let target = input.zoom_target();
-        assert!((target - 2.0_f32.powf(direction)).abs() < 1e-6);
+        assert!((target - step.powf(10.0 * direction)).abs() < 1e-5);
         advance_zoom(&mut input, MIN_ZOOM, 0.001);
         let next = input.zoom_level();
-        // One millisecond from rest barely moves. Retaining speed across
-        // the additional clicks moves at least a pixel at 1000 px radius.
-        assert!((next - moving) * direction > 0.001);
+        // Compare against starting from rest at the same scale and target:
+        // retaining speed across additional clicks moves much farther in 1 ms.
+        let mut from_rest = MatchInputState::new(Default::default());
+        from_rest.set_zoom_immediate(moving);
+        from_rest.set_zoom_target(target);
+        advance_zoom(&mut from_rest, MIN_ZOOM, 0.001);
+        let rest_delta = (from_rest.zoom_level() - moving) * direction;
+        assert!((next - moving) * direction > rest_delta * 2.0);
         wheel_event(&mut input, -0.5 * direction);
         assert!((input.zoom_target() - next) * direction < 0.0);
+        if direction > 0.0 {
+            assert_eq!(input.zoom_anchor_screen(), TEST_VIEWPORT_CENTRE);
+        } else {
+            assert_eq!(
+                input.zoom_anchor_screen(),
+                [input.cursor_x(), input.cursor_y()]
+            );
+        }
         advance_zoom(&mut input, MIN_ZOOM, 0.008);
         assert!((input.zoom_level() - next) * direction < 0.0);
     }
@@ -368,7 +522,7 @@ fn direct_zoom_and_tighter_limits_stop_the_spring_without_a_bounce() {
         advance_zoom(view, MIN_ZOOM, seconds);
     }
     assert_eq!(input.zoom_level(), fresh.zoom_level());
-    assert!((1.01..1.02).contains(&input.zoom_level()));
+    assert!((1.0010..1.0015).contains(&input.zoom_level()));
 }
 
 #[test]
@@ -376,13 +530,18 @@ fn repeated_scroll_at_the_roof_stays_still_and_reverses_immediately() {
     let mut input = MatchInputState::new(Default::default());
     input.set_cursor_position(440., 290.);
     let floor = whole_map_zoom((1200., 800.), (18000., 9700.));
-    wheel_event(&mut input, -100.);
-    for _ in 0..64 {
+    wheel_event(&mut input, -200.);
+    for _ in 0..128 {
         advance_zoom(&mut input, floor, 0.016);
     }
     assert_eq!(input.zoom_level(), floor);
     let point = (input.camera_x(), input.camera_y());
-    assert!(((point.0 + 440. / floor) - 440.).abs() < 0.001);
+    assert!(
+        ((point.0 + TEST_VIEWPORT_CENTRE[0] / floor) - TEST_VIEWPORT_CENTRE[0]).abs() < 0.001
+    );
+    assert!(
+        ((point.1 + TEST_VIEWPORT_CENTRE[1] / floor) - TEST_VIEWPORT_CENTRE[1]).abs() < 0.001
+    );
     input.set_cursor_position(0., 0.);
     for _ in 0..30 {
         wheel_event(&mut input, -1.);

@@ -640,10 +640,10 @@ impl Simulation {
                     )
                 })
                 .collect();
-            self.commit_attach_effect_detonations(
-                &detonations,
+            self.commit_projectile_detonations(
                 rules,
                 overlay_registry,
+                &detonations,
                 frame_effects,
             );
         }
@@ -1006,10 +1006,10 @@ impl Simulation {
                     )
                 })
                 .collect();
-            self.commit_attach_effect_detonations(
-                &detonations,
+            self.commit_projectile_detonations(
                 rules,
                 overlay_registry,
+                &detonations,
                 frame_effects,
             );
         }

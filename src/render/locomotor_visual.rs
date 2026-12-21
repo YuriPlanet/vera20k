@@ -72,7 +72,7 @@ pub trait Placed {
     fn placed_category(&self) -> EntityCategory;
 }
 
-impl Placed for crate::sim::game_entity::GameEntity {
+impl Placed for crate::sim::game_entity_state::GameEntity {
     fn placed_position(&self) -> &Position {
         &self.position
     }
@@ -192,7 +192,7 @@ pub fn facing_step_screen_position(
     distance: i32,
     high_terrain: HighTerrainLift,
 ) -> (f32, f32) {
-    let location = crate::sim::movement::ground_pose::position_world_xy(entity.placed_position());
+    let location = crate::sim::movement::position::position_world_xy(entity.placed_position());
     let [x, y] = crate::util::native_trig::facing_step_world_xy(location, facing, distance);
     let z = entity
         .placed_position()
@@ -324,7 +324,7 @@ fn z_free_screen_position(position: &crate::sim::components::Position) -> (f32, 
 mod tests {
     use super::*;
     use crate::map::entities::EntityCategory;
-    use crate::sim::game_entity::GameEntity;
+    use crate::sim::game_entity_state::GameEntity;
 
     /// gamemd lifts a building by AdjustForZ alone on every terrain level
     /// (`0x0043D83E`), which from level 15 up leaves its art below its tile

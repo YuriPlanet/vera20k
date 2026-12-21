@@ -212,7 +212,7 @@ fn cell_owner_tag(
 impl OccupancyGrid {
     /// Publish for the frozen reads of a single scan batch. Mutable
     /// membership invalidates publication even before the batch ends.
-    pub(crate) fn prepare_target_grid(
+    pub fn prepare_target_grid(
         &mut self,
         entities: &EntityStore,
         terrain: Option<&ResolvedTerrainGrid>,
@@ -270,7 +270,7 @@ impl OccupancyGrid {
         grid.published = Some((self.generation, entities.removals()));
     }
 
-    pub(crate) fn finish_target_grid(&mut self) {
+    pub fn finish_target_grid(&mut self) {
         self.targets.published = None;
     }
 
@@ -278,7 +278,7 @@ impl OccupancyGrid {
     /// containing only allies (`is_ally`), when `TargetGrid` is published for
     /// the exact current occupancy and entity state.
     #[inline]
-    pub(crate) fn target_edges(
+    pub fn target_edges(
         &self,
         entities: &EntityStore,
         owner: InternedId,
@@ -319,7 +319,7 @@ impl OccupancyGrid {
 /// Adjacent cells in an axis follow one edge of a square ring.
 /// A candidate cell on each of a pair of edges visits the first edge first.
 #[derive(Clone, Copy)]
-pub(crate) struct Edges<'a> {
+pub struct Edges<'a> {
     grid: &'a TargetGrid,
     /// Bit `b` (`0..63`) is set iff house `b` is NOT allied to the scanner.
     /// Bit 63 (`CELL_MIXED_OR_OVERFLOW`) is always set.
@@ -331,7 +331,7 @@ impl Edges<'_> {
     /// Include the partial segments at each side. Occupants outside the
     /// square can only send us through the ordinary ring walk.
     #[inline]
-    pub(crate) fn may_offer(self, shift: u8, xs: [u16; 2], ys: [u16; 2]) -> bool {
+    pub fn may_offer(self, shift: u8, xs: [u16; 2], ys: [u16; 2]) -> bool {
         let first = usize::from(xs[0]) >> 3;
         let last = usize::from(xs[1]) >> 3;
         (ys[0]..=ys[1]).any(|y| {
@@ -345,7 +345,7 @@ impl Edges<'_> {
     /// The two horizontal edges include the corners. The vertical edges
     /// skip them. At radius zero the rows coincide and offer the centre twice.
     #[inline]
-    pub(crate) fn ring(
+    pub fn ring(
         self,
         shift: u8,
         xs: [u16; 2],
@@ -367,7 +367,7 @@ impl Edges<'_> {
     /// `EntityStore`, so the first occupant on the cell's active layer is the
     /// exact target offered by the ordinary cell walk.
     #[inline]
-    fn paired<const ROW: bool>(
+    pub fn paired<const ROW: bool>(
         self,
         shift: u8,
         lines: [u16; 2],
@@ -442,13 +442,9 @@ impl Edges<'_> {
     }
 }
 
-#[cfg(all(test, tests_sim_h_o))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
-    use crate::rules::ruleset::RuleSet;
-    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
-    use crate::sim::game_entity::GameEntity;
-    use crate::sim::occupancy::{CellListInsertion, MovementLayer};
 
     #[test]
     fn edges_cross_word_boundaries_in_original_pair_order() {
@@ -572,146 +568,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn target_rows_follow_mixed_houses_transfer_removal_and_restore() {
-        let rules = RuleSet::from_ini(&clear_ground_ini(
-            "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\n",
-        ))
-        .unwrap();
-        let sim = rival_arena_with_size(&rules, 7, 128);
-        let terrain = sim.map.resolved_terrain.as_ref();
-        let mut actors = EntityStore::new();
-        actors.insert(GameEntity::test_default(1, "MTNK", "Americans", 65, 64));
-        actors.insert(GameEntity::test_default(2, "MTNK", "Russians", 65, 64));
-        let own = actors.get(1).unwrap().owner();
-        let other = actors.get(2).unwrap().owner();
-        assert_ne!(own, other);
-        let mut grid = OccupancyGrid::new();
-        let add = |g: &mut OccupancyGrid, x, y, id| {
-            g.add(
-                x,
-                y,
-                id,
-                MovementLayer::Ground,
-                None,
-                CellListInsertion::PrependNonBuilding,
-            )
-        };
-        for x in 1..=32 {
-            for y in 1..=16 {
-                add(&mut grid, x, y, 1);
-            }
-        }
-        add(&mut grid, 65, 64, 1);
-        let visible = |g: &OccupancyGrid, store: &EntityStore| {
-            let mut result = Vec::new();
-            g.target_edges(store, own, true, |_| false)
-                .unwrap()
-                .paired::<true>(7, [64, 68], [61, 71], |x, y, single| {
-                    result.push((x, y, single));
-                });
-            result
-        };
-        grid.prepare_target_grid(&actors, terrain);
-        assert!(visible(&grid, &actors).is_empty());
-        assert!(grid.clone().target_edges(&actors, own, true, |_| false).is_none());
-        add(&mut grid, 65, 64, 2);
-        assert!(grid.target_edges(&actors, own, true, |_| false).is_none());
-        grid.prepare_target_grid(&actors, terrain);
-        // Mixed cell (both own + other) is visited with single_non_ally == false.
-        assert_eq!(visible(&grid, &actors), [(65, 64, false)]);
-        grid.remove(65, 64, 1);
-        grid.prepare_target_grid(&actors, terrain);
-        // Pure enemy cell is visited with single_non_ally == true.
-        assert_eq!(visible(&grid, &actors), [(65, 64, true)]);
-        grid.finish_target_grid();
-        actors.change_owner(2, own);
-        grid.prepare_target_grid(&actors, terrain);
-        assert!(visible(&grid, &actors).is_empty());
-        grid.remove(65, 64, 2);
-        grid.prepare_target_grid(&actors, terrain);
-        assert!(visible(&grid, &actors).is_empty());
-        // Removing an entity from EntityStore invalidates publication immediately.
-        actors.remove(2);
-        assert!(grid.target_edges(&actors, own, true, |_| false).is_none());
-        grid.prepare_target_grid(&actors, terrain);
-        assert!(grid.target_edges(&actors, own, true, |_| false).is_some());
-        grid.finish_target_grid();
-        assert!(grid.target_edges(&actors, own, true, |_| false).is_none());
-    }
-
-    #[test]
-    fn target_grid_skips_many_houses_and_allies_and_handles_64_house_overflow() {
-        let rules = RuleSet::from_ini(&clear_ground_ini(
-            "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\n",
-        ))
-        .unwrap();
-        let sim = rival_arena_with_size(&rules, 11, 128);
-        let terrain = sim.map.resolved_terrain.as_ref();
-        let mut actors = EntityStore::new();
-        let mut grid = OccupancyGrid::new();
-        let mut houses = Vec::new();
-        // 65 distinct houses (> 63 bit budget) across the same row strip!
-        for i in 0..65u32 {
-            let name = format!("House{i:02}");
-            let id = u64::from(i + 1);
-            let x = (i + 10) as u16;
-            actors.insert(GameEntity::test_default(id, "MTNK", &name, x, 64));
-            houses.push(actors.get(id).unwrap().owner());
-            grid.add(
-                x,
-                64,
-                id,
-                MovementLayer::Ground,
-                None,
-                CellListInsertion::PrependNonBuilding,
-            );
-        }
-        // Populate >= 512 occupied cells so TargetGrid activates.
-        for x in 1..=32 {
-            for y in 1..=16 {
-                grid.add(
-                    x,
-                    y,
-                    1,
-                    MovementLayer::Ground,
-                    None,
-                    CellListInsertion::PrependNonBuilding,
-                );
-            }
-        }
-        grid.prepare_target_grid(&actors, terrain);
-
-        // House 30 (well past the old 2-lane limit) skips its own cell (40, 64)
-        // AND its ally house 31 at (41, 64), while still seeing all other houses
-        // including overflow houses 63 and 64 (single_non_ally == false for overflow).
-        let h30 = houses[30];
-        let h31 = houses[31];
-        let mut seen = Vec::new();
-        grid.target_edges(&actors, h30, false, |h| h == h30 || h == h31)
-            .unwrap()
-            .paired::<true>(7, [64, 65], [10, 74], |x, y, single| {
-                seen.push((x, y, single));
-            });
-        assert!(!seen.iter().any(|&(x, y, _)| (x, y) == (40, 64)));
-        assert!(!seen.iter().any(|&(x, y, _)| (x, y) == (41, 64)));
-        // Non-allied houses within 0..63 are visited with single == true.
-        assert!(seen.contains(&(42, 64, true)));
-        // Overflow houses (63, 64) are never skipped and report single == false.
-        assert!(seen.contains(&(73, 64, false)));
-        assert!(seen.contains(&(74, 64, false)));
-        assert_eq!(seen.len(), 63);
-
-        // Overflow house 64 never falsely skips its own or any other cell.
-        let h64 = houses[64];
-        let mut seen_overflow = Vec::new();
-        grid.target_edges(&actors, h64, true, |_| false)
-            .unwrap()
-            .paired::<true>(7, [64, 65], [10, 74], |x, y, _| {
-                seen_overflow.push((x, y));
-            });
-        assert_eq!(seen_overflow.len(), 65);
     }
 }

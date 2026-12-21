@@ -27,7 +27,7 @@ use crate::sim::world::house_added_to_game;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// Only the live type store can request a fresh projection for a registered actor.
-pub(in crate::sim) struct LiveTypeStore(());
+pub(in crate::sim) use vera20k_sim_world::sim::authority_tokens::LiveTypeStore;
 
 /// Installed Ares TechnoClass_Update1004B320..1004B39C, hooked at6F9E50:
 /// sample Object+8C before GetCell5F6960 and Cell+EC, then reuse the one
@@ -97,10 +97,7 @@ fn replace_live_type<'w>(
         *mover_facts = crate::sim::world::MoverFacts::stamp(destination);
     }
     let actor = entities.get_mut(id)?;
-    actor.type_ref = new_type;
-    actor.is_voxel = GameEntity::object_uses_voxel(&destination.id, destination, rules);
-    actor.clear_kratos_aircraft_attitude();
-    actor.refresh_after_type_store(LiveTypeStore(()), destination, rules);
+    actor.store_live_type(LiveTypeStore::issue(), new_type, destination, rules);
     if let Some(locomotor) = actor.locomotor.as_mut() {
         locomotor.rebind_type_caches(destination);
     }

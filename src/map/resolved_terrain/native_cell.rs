@@ -1487,13 +1487,17 @@ impl ResolvedTerrainGrid {
                 let coord = ((index % width) as i16, (index / width) as i16);
                 debug_assert_eq!(
                     coord,
-                    (self.cells[index].rx as i16, self.cells[index].ry as i16),
+                    (
+                        self.cells.coord(index).0 as i16,
+                        self.cells.coord(index).1 as i16
+                    ),
                     "a regular terrain's cells are stored row-major"
                 );
                 coord
             }
             NativeCellIdentity::Real(index) => {
-                (self.cells[index].rx as i16, self.cells[index].ry as i16)
+                let (x, y) = self.cells.coord(index);
+                (x as i16, y as i16)
             }
             NativeCellIdentity::Dummy => {
                 let (x, y) = self.shared_cell_dummy.snapshot().coord;
@@ -1755,6 +1759,15 @@ impl ResolvedTerrainGrid {
         &self,
         size_width: i32,
     ) -> impl Iterator<Item = &ResolvedTerrainCell> {
+        self.native_cell_indices(size_width).map(|i| &self.cells[i])
+    }
+
+    pub fn native_cell_positions(&self, size_width: i32) -> impl Iterator<Item = (u16, u16)> {
+        self.native_cell_indices(size_width)
+            .map(|i| self.cells.coord(i))
+    }
+
+    fn native_cell_indices(&self, size_width: i32) -> impl Iterator<Item = usize> {
         let mut cursor = NativeAllocatedCellCursor::reset(size_width);
         let mut ended = false;
         std::iter::from_fn(move || {
@@ -1764,7 +1777,7 @@ impl ResolvedTerrainGrid {
             let selected = cursor.next_in_terrain(self, size_width);
             ended = selected.is_none();
             selected.map(|cell| match cell {
-                NativeCellIdentity::Real(index) => &self.cells[index],
+                NativeCellIdentity::Real(index) => index,
                 NativeCellIdentity::Dummy => unreachable!("allocated iterator has no Dummy"),
             })
         })

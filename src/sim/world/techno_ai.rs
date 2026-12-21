@@ -20,10 +20,8 @@ pub mod building_missions;
 mod building_retaliation;
 pub mod common_body;
 mod foot_patrol;
-pub(crate) use building_missions::AresPrismForwarding;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use building_missions::PendingBuildingFire;
-pub(crate) use building_missions::PrismSupport;
 pub(crate) use building_missions::queue_and_commence;
 pub(crate) use building_missions::scatter_exit_bib_neighbour;
 pub use building_missions::{BuildingDelayedFire, DelayedFire};
@@ -47,7 +45,6 @@ pub(super) use common_body::{
     illegal_target_drop_frame, illegal_target_drops, off_mission_clear_drops, retained_target,
     stage_step, target_reach_acts, target_reach_asks,
 };
-pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
 mod scan_batch;
 mod target_scan;
@@ -805,7 +802,7 @@ impl Simulation {
         ctx: &mut ObjectAiCtx<'_>,
         outcome: &mut ObjectAiOutcome,
     ) {
-        outcome.bridge_state_changed |= self.commit_logic_projectile_detonations(
+        outcome.bridge_state_changed |= self.commit_projectile_detonations(
             rules,
             ctx.overlay_registry,
             detonations,
@@ -1193,10 +1190,20 @@ impl Simulation {
         // runs for every live building each frame. The function keeps the
         // retail path inert while the game's Phobos switch is off.
         if category == Some(EntityCategory::Structure)
-            && let Some(receipt) = crate::sim::combat::world_receiver::apply_building_radiation(
+            && let Some(dose) = building_radiation_dose(
+                &self.receiver_fixture,
+                &self.substrate.entities,
+                &self.interner,
+                &self.radiation,
+                self.session.binary_frame(),
+                rules,
+                id,
+            )
+            && let Some(receipt) = apply_radiation(
                 self,
                 rules,
                 id,
+                dose,
                 ctx.overlay_registry,
                 &mut ctx.effects,
             )
@@ -1303,16 +1310,11 @@ impl Simulation {
             return outcome;
         }
 
-        // UnitClass::AI / InfantryClass::AI test the object-owned TubeMovement
-        // index before entering the ordinary Foot/mission body.  The active
-        // leaf runs later in this same LogicVector slot (the world host owns
-        // the mutable movement substrates), so this visit must contribute no
-        // mission-counter, queued-mission, cadence, or passive-target work.
-        // A quiet unit holds no tube (`world::quiet_units`).
-        if matches!(
-            entity.category(),
-            EntityCategory::Unit | EntityCategory::Infantry
-        ) && !quiet
+        // Infantry traversing a map tunnel tube skip the temporal prologue and
+        // ordinary mission body; vehicles still run temporal/death-frame checks
+        // before deferring to the tunnel movement step later in the turn.
+        if entity.category() == EntityCategory::Infantry
+            && !quiet
             && entity.active_tube().is_some()
         {
             return outcome;
@@ -1490,6 +1492,16 @@ fn techno_ai_shell(
     {
         return;
     }
+    if category == EntityCategory::Unit
+        && !quiet
+        && sim
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.active_tube().is_some())
+    {
+        return;
+    }
     // Unit7363C9..7363DE precedes Hunt/Ready/Foot AI, after the existing
     // Tube, death and Temporal entry gates. Limboed Units have no Logic visit.
     if category == EntityCategory::Unit
@@ -1585,10 +1597,10 @@ fn techno_ai_shell(
             shield_emissions.into_shots(),
             rules,
         );
-        sim.commit_attach_effect_detonations(
-            &shield_detonations,
+        sim.commit_projectile_detonations(
             rules,
             ctx.overlay_registry,
+            &shield_detonations,
             &mut ctx.effects,
         );
     }
@@ -2285,6 +2297,7 @@ use crate::sim::ares_firestorm::ares_burn_flying_bullet;
 use crate::sim::building_art::update_building_absorb_anim;
 use crate::sim::building_art::update_building_storage_anims;
 use crate::sim::building_art::update_depot_raise_anim;
+use crate::sim::combat::world_receiver::{apply_radiation, building_radiation_dose};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::projectiles::module_flight_active;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -2335,6 +2348,10 @@ pub use target_scan::target_check;
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/kratos_ai_attack_friendlies_tests.rs"]
 mod kratos_ai_attack_friendlies_tests;
+
+#[cfg(all(test, tests_sim_world_techno))]
+#[path = "techno_ai/module_allied_target_tests.rs"]
+mod module_allied_target_tests;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/promotion_sound_tests.rs"]

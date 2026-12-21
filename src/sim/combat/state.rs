@@ -296,7 +296,14 @@ impl RetargetAfterStop {
     }
 }
 
-/// Per-entity recruitment flags, archive target, and base-defense response cooldown.
+/// Persistent TechnoClass state used by the active House base-defence
+/// responder. The two recruitment admission bytes are constructor-true; an
+/// authored object's scenario line ([`Self::author_recruitable`]) and
+/// `TeamClass::Add_Member` ([`Self::set_team_recruitable`]) write them. The
+/// cooldown starts only when the assigned sum strictly exceeds the budget: an
+/// assignment overshoot, or a scan whose engaged defenders left it negative. The
+/// ArchiveTarget (`+0x218`) stored here is the general Techno field, which
+/// responders, miners, the slave manager and the rally click all write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BaseDefenseResponseState {
     recruitable_a: bool,
