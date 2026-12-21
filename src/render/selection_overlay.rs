@@ -1312,6 +1312,60 @@ mod tests {
         assert_eq!(digital_display_palette(&assets, "digits.pal"), "digits.pal");
     }
 
+    /// `count` frames of 100x60 at (3, 5) on a 120x80 canvas.
+    fn wide_shape(count: usize) -> ShpFile {
+        ShpFile {
+            width: 120,
+            height: 80,
+            frames: (0..count)
+                .map(|_| crate::assets::shp_file::ShpFrame {
+                    frame_x: 3,
+                    frame_y: 5,
+                    frame_width: 100,
+                    frame_height: 60,
+                    format: 0,
+                    radar_color: [0; 3],
+                    pixels: vec![1; 100 * 60],
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn one_frame_draws_as_in_its_strip_and_needs_no_room_for_the_others() {
+        let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+        let palette = Palette::from_bytes(&[0; 768]).unwrap();
+        let (device, queue) = (&gpu.device, &gpu.queue);
+        let strip = |shp: &ShpFile| {
+            CenteredShapeStrip::from_shp_on_device(device, queue, &batch, shp, &palette)
+        };
+        let single = |shp: &ShpFile, frame| {
+            CenteredShapeStrip::from_shp_frame_on_device(
+                device, queue, &batch, shp, frame, &palette,
+            )
+        };
+        let placed = |strip: &CenteredShapeStrip, frame| {
+            let instance = strip.instance(frame, (400.0, 300.0), 0.0).unwrap();
+            (instance.position, instance.size)
+        };
+
+        let shape = wide_shape(4);
+        assert_eq!(
+            placed(&single(&shape, 2).unwrap(), 0),
+            placed(&strip(&shape).unwrap(), 2)
+        );
+        assert!(single(&shape, 4).is_none(), "no such frame");
+
+        // Side by side the frames pass the device's texture limit, as a stock
+        // war factory's buildup does where that limit is 8192.
+        let limit = device.limits().max_texture_dimension_2d as usize;
+        let shape = wide_shape(limit / 100 + 1);
+        assert!(strip(&shape).is_none());
+        assert_eq!(single(&shape, 40).unwrap().frame_count(), 1);
+    }
+
     fn grid(cells: &[(u16, u16, bool)]) -> BuildingPlacementPreview {
         BuildingPlacementPreview {
             rx: 0,
