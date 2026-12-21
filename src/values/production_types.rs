@@ -1,13 +1,13 @@
 //! Production sidebar and build-target vocabulary shared by command records,
 //! the simulation and the client's interface.
 //!
-//! These plain values live in `vera20k-sim-command` so a command order record
-//! does not pull the rules, map or world crates into the network leaf. The
-//! rules and simulation crates re-export them at their old paths.
+//! These plain values live in `vera20k-values` so command records, rules, map
+//! and the simulation share one definition without depending on one another.
+//! The rules, simulation and command crates re-export them at their old paths.
 
 use serde::{Deserialize, Serialize};
 
-use crate::intern_id::InternedId;
+use super::intern_id::InternedId;
 
 /// Which type registry an object belongs to.
 ///

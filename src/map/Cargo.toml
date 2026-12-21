@@ -29,13 +29,13 @@ map = ["vera20k-util:util-random"]
 
 [features]
 # Browser builds: the archive reads hand out owned bytes there.
-wasm = ["vera20k-util/wasm", "vera20k-rules/wasm", "vera20k-sim-command/wasm"]
+wasm = ["vera20k-util/wasm", "vera20k-rules/wasm"]
 # The browser's online play: the map cache and received maps live in the
 # page's storage (`map::source::cache`).
 wasm-net = ["wasm", "vera20k-util/wasm-net"]
 # Test fixtures and helpers the engine's and the client's tests share; their
 # dev-dependencies enable it.
-test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-sim-command/test-support"]
+test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-values/test-support"]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-map = []
@@ -43,7 +43,7 @@ tests-map = []
 [dependencies]
 vera20k-util = { path = "../util" }
 vera20k-rules = { path = "../rules" }
-vera20k-sim-command = { path = "../sim/command_crate" }
+vera20k-values = { path = "../values" }
 glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

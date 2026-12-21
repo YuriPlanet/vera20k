@@ -3,20 +3,17 @@ name = "vera20k-wasm-ext-abi"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Pure ABI types, constants, and host traits for VERA20k Wasm extension modules"
+description = "Pure ABI types, constants, and host traits for VERA20k Wasm extension modules (zero Wasm runtime or compiler dependencies)"
 publish = false
 
 [lib]
 path = "src/lib.rs"
 
-[features]
-wasm = ["vera20k-sim-command/wasm"]
-
 [dependencies]
 # Saved module state (memory pages, globals) travels in the game snapshot.
 serde = { workspace = true }
 # The client-message byte limit is shared with command records.
-vera20k-sim-command = { path = "../../../src/sim/command_crate" }
+vera20k-values = { path = "../../../src/values" }
 
 [lints]
 workspace = true

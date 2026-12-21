@@ -1,8 +1,8 @@
 //! Mission selector vocabulary shared by command records and rules.
 //!
 //! The native 32-name table is read by scenario MISSION lookup and mission
-//! control-section parsing. Command order records carry `MissionType` without
-//! pulling the rules crate and its asset layers into the network leaf.
+//! control-section parsing. `vera20k-values` owns the selector so rules and
+//! command records share it without depending on one another.
 
 /// Number of dispatched mission ids (0..=31). The `None` sentinel is outside
 /// this range and is never iterated by [`MissionType::all`].

@@ -14,7 +14,7 @@ const NORMALIZED_DELAY_SHORT: [[u16; 8]; 4] = [
     [7, 6, 5, 4, 4, 4, 3, 2],
 ];
 
-pub use vera20k_sim_command::sim::game_options::{
+pub use vera20k_values::values::game_options::{
     GAME_SPEED_90_TPS, IN_GAME_OPTIONS_MAX_SPEED, clamp_game_speed, is_selectable_game_speed,
     is_stored_game_speed,
 };

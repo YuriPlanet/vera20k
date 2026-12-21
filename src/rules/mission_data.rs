@@ -1,9 +1,9 @@
 //! Mission control data and the re-exported mission selector vocabulary.
 //!
-//! `MissionType` and its native 32-name table live in `vera20k-sim-command`,
-//! shared by command records and scenario lookup without dragging the rules
-//! crate into the command/network leaf. Runtime selectors, transition state,
-//! dispatch timers, authority, and handler execution remain in sim::mission.
+//! `MissionType` and its native 32-name table live in the neutral Layer-0
+//! `vera20k-values` crate, shared by rules and command records without making
+//! either depend on the other. Runtime selectors, transition state, dispatch
+//! timers, authority, and handler execution remain in sim::mission.
 //!
 //! Float appears only here, at parse time — the per-minute control rates are
 //! pre-converted to integer frames so no float ever reaches a tick path.
@@ -16,7 +16,7 @@ use crate::rules::ini_parser::IniFile;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub use vera20k_sim_command::sim::mission::{MISSION_COUNT, MissionType};
+pub use vera20k_values::values::mission_type::{MISSION_COUNT, MissionType};
 
 /// Simulation frames per game-minute (15 fps × 60 s). `Rate=`/`AARate=` are
 /// expressed in minutes; multiply by this and truncate (ftol) to get integer frames.

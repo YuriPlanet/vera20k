@@ -2,7 +2,7 @@
 //! handshake and the simulation's `GameOptions`.
 //!
 //! The full `GameOptions` record, including its INI reader, stays in
-//! `vera20k-sim-base` and re-exports these pure values.
+//! `vera20k-sim-base`, which re-exports these pure values from here.
 
 /// Highest stored value emitted by the retail in-game speed trackbar.
 pub const IN_GAME_OPTIONS_MAX_SPEED: u8 = 6;

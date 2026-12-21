@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Shared command vocabulary, command queues and the network queue contract
+//! Shared command records, command queues and the network queue contract
 //! (`vera20k-sim-command`).
 //!
-//! Sits below `vera20k-rules`, `vera20k-map`, `vera20k-sim-base`, the
-//! simulation crates and `vera20k-net`. Command records carry only plain
-//! values and constants owned here; the rules, map, simulation and ABI crates
-//! re-export them at their old paths.
+//! Sits above the neutral Layer-0 `vera20k-values` and `vera20k-util` crates
+//! and below `vera20k-sim-base` and the simulation crates, beside `vera20k-net`;
+//! `vera20k-rules` and `vera20k-map` use `vera20k-values` directly and do not
+//! depend on this crate. Plain shared values and constants are owned by
+//! `vera20k-values`; this crate re-exports them at their historical `sim::...`
+//! paths alongside the command-owned records and queues, and the Wasm ABI
+//! re-exports the shared message limit from the same owner.
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -35,34 +38,31 @@ use vera20k_util::util;
 #[cfg(any(test, feature = "test-support"))]
 use vera20k_util::test_fixture;
 
-mod game_options;
-mod intern_id;
-mod mission_type;
-mod production_types;
-
 #[path = ".."]
 pub mod sim {
     pub mod command;
     pub mod command_queue;
 
     pub mod intern {
-        pub use crate::intern_id::InternedId;
+        pub use vera20k_values::values::intern_id::InternedId;
     }
 
     pub mod mission {
-        pub use crate::mission_type::{MISSION_COUNT, MissionType};
+        pub use vera20k_values::values::mission_type::{MISSION_COUNT, MissionType};
     }
 
     pub mod game_options {
-        pub use crate::game_options::*;
+        pub use vera20k_values::values::game_options::*;
     }
 
     pub mod production {
-        pub use crate::production_types::{BuildTypeId, ProductionCategory};
+        pub use vera20k_values::values::production_types::{BuildTypeId, ProductionCategory};
     }
 
     pub mod production_types {
-        pub use crate::production_types::{BuildTypeId, ObjectCategory, ProductionCategory};
+        pub use vera20k_values::values::production_types::{
+            BuildTypeId, ObjectCategory, ProductionCategory,
+        };
     }
 
     pub mod combat {
@@ -77,12 +77,7 @@ pub mod sim {
         pub use crate::sim::paid_super_weapon_selection::PaidSuperWeaponSelection;
     }
 
-    /// Capacity supported by this engine's cell addressing.
-    pub const MAX_CELL_SIDE: u16 = 1024;
-    /// VERA seats up to thirty players in a network room.
-    pub const NETWORK_PLAYER_SLOT_COUNT: usize = 30;
-    /// Largest client message (RFC 15.4, `client_send_message`).
-    pub const MAX_MESSAGE_BYTES: usize = 96;
+    pub use vera20k_values::values::{MAX_CELL_SIDE, MAX_MESSAGE_BYTES, NETWORK_PLAYER_SLOT_COUNT};
 
     pub mod multiplayer_checksum {
         pub mod retail;

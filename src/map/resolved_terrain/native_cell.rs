@@ -1784,7 +1784,7 @@ impl ResolvedTerrainGrid {
     }
 }
 
-impl vera20k_sim_command::sim::combat::target_kind::TargetTerrain for ResolvedTerrainGrid {
+impl vera20k_values::values::target_kind::TargetTerrain for ResolvedTerrainGrid {
     #[inline]
     fn native_fixed_cell_index(&self, x: i16, y: i16) -> Option<usize> {
         ResolvedTerrainGrid::native_fixed_cell_index(self, x, y)

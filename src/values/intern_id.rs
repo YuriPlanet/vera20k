@@ -1,4 +1,5 @@
-//! Interned string handle shared by command records and the simulation.
+//! Interned string handle shared by command records, rules, map and the
+//! simulation.
 //!
 //! `InternedId` is a `Copy` newtype around `u32`; the string table and type
 //! bindings stay in `sim::intern` in `vera20k-sim-base`.

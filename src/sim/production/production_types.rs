@@ -5,9 +5,9 @@
 //!
 //! Compiled in `vera20k-sim-base`, below the simulation, so the client's
 //! interface reads these records without depending on the simulation crate;
-//! `vera20k-sim` re-exports them as `sim::production::*`. The command-facing
+//! `vera20k-sim` re-exports them as `sim::production::*`. The shared
 //! vocabulary (`ObjectCategory`, `ProductionCategory`, `BuildTypeId`) is owned
-//! by `vera20k-sim-command` and re-exported here at its old path.
+//! by the neutral `vera20k-values` crate and re-exported here at its old path.
 
 use serde::{Deserialize, Serialize};
 
@@ -384,7 +384,7 @@ pub enum BuildQueueState {
     Done,
 }
 
-pub use vera20k_sim_command::sim::production_types::{
+pub use vera20k_values::values::production_types::{
     BuildTypeId, ObjectCategory, ProductionCategory,
 };
 

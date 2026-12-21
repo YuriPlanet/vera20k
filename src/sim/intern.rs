@@ -20,7 +20,7 @@ use crate::util::lookup_hash::LookupMap;
 use crate::util::native_string::with_ascii_uppercase;
 use crate::util::synced::Synced;
 
-pub use vera20k_sim_command::sim::intern::InternedId;
+pub use vera20k_values::values::intern_id::InternedId;
 
 /// A name a constructor is given: an id the simulation already holds, or
 /// text from outside it (a map row, a tool, a test). The constructor interns

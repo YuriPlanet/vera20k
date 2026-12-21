@@ -5,14 +5,16 @@
 //! Shared simulation values, clocks and names. The deterministic streams
 //! and parallel workers are re-exported from `vera20k-sim-execution`.
 //!
-//! Sits above `vera20k-sim-command` and below `vera20k-skirmish-launch`,
-//! `vera20k-sim-pathfinding`, and `vera20k-sim`, preserving exact
-//! `src/sim/...` file paths and `sim::...` module paths. The plain command
-//! values (`combat::TargetKind`, `combat::target_kind::NativeCellIdentity`,
-//! `paid_super_weapon_selection::PaidSuperWeaponSelection`,
+//! Sits above `vera20k-sim-command` and the neutral `vera20k-values` crate,
+//! and below `vera20k-skirmish-launch`, `vera20k-sim-pathfinding`, and
+//! `vera20k-sim`, preserving exact `src/sim/...` file paths and `sim::...`
+//! module paths. The shared plain values (`combat::TargetKind`,
+//! `combat::target_kind::NativeCellIdentity`,
 //! `production_types::{ObjectCategory, ProductionCategory, BuildTypeId}` and
-//! `intern::InternedId`) are owned by `vera20k-sim-command` and re-exported
-//! here at their old paths. `nav_target_ref::NavTargetRef` stays here because
+//! `intern::InternedId`) are owned by `vera20k-values`; the command-only
+//! `paid_super_weapon_selection::PaidSuperWeaponSelection` is owned by
+//! `vera20k-sim-command`. All are re-exported here at their old paths.
+//! `nav_target_ref::NavTargetRef` stays here because
 //! its pointer comparison reads the map terrain grid. The other records the
 //! client's interface reads (`radar_event_type`, `saved_local_view`,
 //! `superweapon_view`) sit at `sim::` here, and `vera20k-sim` re-exports them

@@ -9,9 +9,10 @@
 //! phase/subsystem crates and the `vera20k-sim` tick orchestrator. The command
 //! vocabulary, command queues, retail checksum fold and network queue contract
 //! live in `vera20k-sim-command` and are re-exported here at their original
-//! `sim::...` paths; shared value types (`TargetKind`, `NavTargetRef`,
-//! `PaidSuperWeaponSelection`) live in `vera20k-sim-base`. Preserves exact
-//! `src/sim/...` file paths and `sim::...` module paths.
+//! `sim::...` paths; shared plain values (`TargetKind`, `NativeCellIdentity`)
+//! live in `vera20k-values`, `PaidSuperWeaponSelection` in
+//! `vera20k-sim-command`, and `NavTargetRef` in `vera20k-sim-base`. Preserves
+//! exact `src/sim/...` file paths and `sim::...` module paths.
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),

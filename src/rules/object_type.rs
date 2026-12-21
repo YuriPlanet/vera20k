@@ -57,7 +57,7 @@ pub(crate) fn read_object_theater_flags(
     )
 }
 
-pub use vera20k_sim_command::sim::production_types::ObjectCategory;
+pub use vera20k_values::values::production_types::ObjectCategory;
 
 /// Phobos `EdgeType`: which map edge a reinforcement aircraft spawns from or
 /// retreats to.

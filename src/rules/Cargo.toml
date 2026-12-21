@@ -29,10 +29,10 @@ rules-o-z = ["rules", "test_fixture"]
 
 [features]
 # Browser builds: the asset readers hand out owned archive bytes there.
-wasm = ["vera20k-util/wasm", "vera20k-assets/wasm", "vera20k-sim-command/wasm"]
+wasm = ["vera20k-util/wasm", "vera20k-assets/wasm"]
 # Test fixtures and helpers the engine's and the client's tests share; their
 # dev-dependencies enable it.
-test-support = ["vera20k-util/test-support", "vera20k-assets/test-support", "vera20k-sim-command/test-support"]
+test-support = ["vera20k-util/test-support", "vera20k-assets/test-support", "vera20k-values/test-support"]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-rules-a-n = []
@@ -41,7 +41,7 @@ tests-rules-o-z = []
 [dependencies]
 vera20k-util = { path = "../util" }
 vera20k-assets = { path = "../assets" }
-vera20k-sim-command = { path = "../sim/command_crate" }
+vera20k-values = { path = "../values" }
 glam = { workspace = true }
 libm = "0.2.16"
 serde = { workspace = true }

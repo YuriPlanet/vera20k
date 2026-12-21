@@ -4429,8 +4429,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "vera20k-rules",
- "vera20k-sim-command",
  "vera20k-util",
+ "vera20k-values",
 ]
 
 [[package]]
@@ -4567,8 +4567,8 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.18",
  "vera20k-assets",
- "vera20k-sim-command",
  "vera20k-util",
+ "vera20k-values",
 ]
 
 [[package]]
@@ -4591,6 +4591,7 @@ dependencies = [
  "vera20k-sim-execution",
  "vera20k-sim-storage",
  "vera20k-util",
+ "vera20k-values",
 ]
 
 [[package]]
@@ -4630,7 +4631,9 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.18",
+ "vera20k-map",
  "vera20k-util",
+ "vera20k-values",
 ]
 
 [[package]]
@@ -4916,8 +4919,8 @@ dependencies = [
  "vera20k-map",
  "vera20k-rules",
  "vera20k-sim-base",
- "vera20k-sim-command",
  "vera20k-util",
+ "vera20k-values",
 ]
 
 [[package]]
@@ -4961,6 +4964,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-values"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "vera20k-wasm-ext"
 version = "0.1.0"
 dependencies = [
@@ -4982,7 +4992,7 @@ name = "vera20k-wasm-ext-abi"
 version = "0.1.0"
 dependencies = [
  "serde",
- "vera20k-sim-command",
+ "vera20k-values",
 ]
 
 [[package]]

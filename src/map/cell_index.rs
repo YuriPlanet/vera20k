@@ -7,15 +7,15 @@
 //!
 //! ## Dependency rules
 //! - Part of map/; the cell identity and `MAX_CELL_SIDE` values are owned by
-//!   `vera20k-sim-command` and re-exported here.
+//!   the neutral `vera20k-values` crate and re-exported here.
 
-pub use vera20k_sim_command::sim::combat::target_kind::NativeCellIdentity;
+pub use vera20k_values::values::target_kind::NativeCellIdentity;
 
 /// Fixed cell-array stride — the engine indexes cells `y*0x200 + x` regardless of
 /// the loaded map's playfield width. The valid linear range is `[0, MAX_CELL_INDEX]`.
 /// This is NOT the loaded-map width index (that is `PathGrid`'s `y*width+x` cache).
 pub const CELL_ROW_STRIDE: i64 = 512;
-pub use vera20k_sim_command::sim::MAX_CELL_SIDE;
+pub use vera20k_values::values::MAX_CELL_SIDE;
 pub const MAX_CELL_INDEX: i64 = CELL_ROW_STRIDE * CELL_ROW_STRIDE - 1;
 
 /// Addressing belongs to a map, never to a process-wide or thread-local switch.

@@ -3,7 +3,7 @@ name = "vera20k-sim-command"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Shared command vocabulary, command queues and network queue contract for VERA20k"
+description = "Shared command records, command queues and network queue contract for VERA20k"
 publish = false
 # The manifest sits in `src/sim/command_crate/` and declares each module at its
 # original `src/sim/<name>.rs` path inside `pub mod sim`, so backtraces and
@@ -25,19 +25,21 @@ sim-command = ["sim"]
 [features]
 # Browser builds; forwarded by the crates above.
 wasm = ["vera20k-util/wasm"]
-test-support = ["vera20k-util/test-support", "dep:serde_json"]
+test-support = ["vera20k-util/test-support", "vera20k-values/test-support", "dep:serde_json"]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-sim-command = []
 
 [dependencies]
 vera20k-util = { path = "../../util" }
+vera20k-values = { path = "../../values" }
 serde = { workspace = true }
 serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
 vera20k-util = { path = "../../util", features = ["test-support"] }
+vera20k-map = { path = "../../map" }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [lints]

@@ -1977,6 +1977,427 @@ fn shell_capture_manifest_excludes_core_and_tactical_capture() {
     );
 }
 
+/// One dependency entry declared by a manifest's production dependency
+/// tables. `package` is an explicit Cargo rename; `workspace` marks a
+/// `workspace = true` inheritance resolved from `[workspace.dependencies]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProductionDependency {
+    key: String,
+    package: Option<String>,
+    path: Option<String>,
+    workspace: bool,
+}
+
+impl ProductionDependency {
+    fn new(key: &str) -> Self {
+        Self {
+            key: key.to_string(),
+            package: None,
+            path: None,
+            workspace: false,
+        }
+    }
+}
+
+fn strip_toml_comment(raw: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, ch) in raw.char_indices() {
+        if let Some(q) = quote {
+            if q == '"' && !escaped && ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if !escaped && ch == q {
+                quote = None;
+            }
+            escaped = false;
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '#' {
+            return &raw[..i];
+        }
+    }
+    raw
+}
+
+fn toml_value_is_balanced(text: &str) -> bool {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0i32;
+    for ch in text.chars() {
+        if let Some(q) = quote {
+            if q == '"' && !escaped && ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if !escaped && ch == q {
+                quote = None;
+            }
+            escaped = false;
+        } else {
+            match ch {
+                '"' | '\'' => quote = Some(ch),
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+    depth <= 0 && quote.is_none()
+}
+
+/// Manifest lines with comments removed and multi-line inline tables/arrays
+/// joined, so dependency entries are parsed as complete statements.
+fn logical_manifest_lines(text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut pending = String::new();
+    for raw in text.lines() {
+        let line = strip_toml_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !pending.is_empty() {
+            pending.push(' ');
+        }
+        pending.push_str(line);
+        if toml_value_is_balanced(&pending) {
+            lines.push(std::mem::take(&mut pending));
+        }
+    }
+    if !pending.is_empty() {
+        lines.push(pending);
+    }
+    lines
+}
+
+fn unquote_toml_key(segment: &str) -> String {
+    let text = segment.trim();
+    if text.len() >= 2
+        && ((text.starts_with('"') && text.ends_with('"'))
+            || (text.starts_with('\'') && text.ends_with('\'')))
+    {
+        text[1..text.len() - 1].to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+fn toml_string_value(raw: &str) -> Option<String> {
+    let text = raw.trim();
+    if text.len() >= 2
+        && ((text.starts_with('"') && text.ends_with('"'))
+            || (text.starts_with('\'') && text.ends_with('\'')))
+    {
+        Some(text[1..text.len() - 1].to_string())
+    } else {
+        None
+    }
+}
+
+/// Split a dotted key/section path on dots outside quoted segments.
+fn split_dotted_key(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut start = 0;
+    for (i, ch) in text.char_indices() {
+        if let Some(q) = quote {
+            if q == '"' && !escaped && ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if !escaped && ch == q {
+                quote = None;
+            }
+            escaped = false;
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '.' {
+            parts.push(unquote_toml_key(&text[start..i]));
+            start = i + 1;
+        }
+    }
+    parts.push(unquote_toml_key(&text[start..]));
+    parts.retain(|part| !part.is_empty());
+    parts
+}
+
+fn split_top_level<'a>(text: &'a str, separator: char) -> Vec<&'a str> {
+    let mut parts = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (i, ch) in text.char_indices() {
+        if let Some(q) = quote {
+            if q == '"' && !escaped && ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if !escaped && ch == q {
+                quote = None;
+            }
+            escaped = false;
+        } else {
+            match ch {
+                '"' | '\'' => quote = Some(ch),
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth -= 1,
+                c if c == separator && depth == 0 => {
+                    parts.push(&text[start..i]);
+                    start = i + c.len_utf8();
+                }
+                _ => {}
+            }
+        }
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+fn split_toml_assignment(text: &str) -> Option<(&str, &str)> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0i32;
+    for (i, ch) in text.char_indices() {
+        if let Some(q) = quote {
+            if q == '"' && !escaped && ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if !escaped && ch == q {
+                quote = None;
+            }
+            escaped = false;
+        } else {
+            match ch {
+                '"' | '\'' => quote = Some(ch),
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth -= 1,
+                '=' if depth == 0 => return Some((&text[..i], &text[i + 1..])),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// Table header parts; array tables (`[[bin]]`) yield an empty path so their
+/// entries are ignored by dependency parsing.
+fn parse_toml_table_header(line: &str) -> Option<Vec<String>> {
+    let text = line.trim();
+    if text.starts_with("[[") && text.ends_with("]]") {
+        return Some(Vec::new());
+    }
+    if text.starts_with('[') && text.ends_with(']') {
+        return Some(split_dotted_key(&text[1..text.len() - 1]));
+    }
+    None
+}
+
+fn parse_toml_assignment(line: &str) -> Option<(Vec<String>, String)> {
+    let (lhs, rhs) = split_toml_assignment(line)?;
+    Some((split_dotted_key(lhs), rhs.trim().to_string()))
+}
+
+fn parse_inline_table_fields(raw: &str) -> Vec<(String, String)> {
+    let text = raw.trim();
+    let Some(inner) = text
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    else {
+        return Vec::new();
+    };
+    split_top_level(inner, ',')
+        .into_iter()
+        .filter_map(|field| {
+            let (lhs, rhs) = split_toml_assignment(field)?;
+            Some((split_dotted_key(lhs).join("."), rhs.trim().to_string()))
+        })
+        .collect()
+}
+
+fn apply_dependency_field(dep: &mut ProductionDependency, field: &str, raw: &str) {
+    match field {
+        "path" => dep.path = toml_string_value(raw),
+        "package" => dep.package = toml_string_value(raw),
+        "workspace" => dep.workspace = raw.trim() == "true",
+        _ => {}
+    }
+}
+
+fn is_production_dependencies_table(parts: &[String]) -> bool {
+    if parts
+        .iter()
+        .any(|part| matches!(part.as_str(), "dev-dependencies" | "build-dependencies"))
+    {
+        return false;
+    }
+    match parts {
+        [deps] => deps == "dependencies",
+        [target, _, deps] => target == "target" && deps == "dependencies",
+        _ => false,
+    }
+}
+
+/// The dependency key of a `[dependencies.<name>]` or
+/// `[target.<cfg>.dependencies.<name>]` table, when it is a production table.
+fn production_dependencies_table_key(parts: &[String]) -> Option<String> {
+    if parts
+        .iter()
+        .any(|part| matches!(part.as_str(), "dev-dependencies" | "build-dependencies"))
+    {
+        return None;
+    }
+    match parts {
+        [deps, name] if deps == "dependencies" => Some(name.clone()),
+        [target, _, deps, name] if target == "target" && deps == "dependencies" => {
+            Some(name.clone())
+        }
+        _ => None,
+    }
+}
+
+/// Production dependencies from `[dependencies]`, `[dependencies.<name>]`,
+/// `[target.<cfg>.dependencies]` and `[target.<cfg>.dependencies.<name>]`.
+/// Dev and build dependency tables (including target/cfg variants) are
+/// excluded, as are `[workspace.dependencies]` tables in the root manifest.
+fn parse_production_dependencies(manifest: &str) -> Vec<ProductionDependency> {
+    let mut deps: BTreeMap<String, ProductionDependency> = BTreeMap::new();
+    let mut section: Vec<String> = Vec::new();
+    let mut table_dependency: Option<String> = None;
+    for statement in logical_manifest_lines(manifest) {
+        if let Some(parts) = parse_toml_table_header(&statement) {
+            section = parts;
+            table_dependency = production_dependencies_table_key(&section);
+            if let Some(key) = &table_dependency {
+                deps.entry(key.clone())
+                    .or_insert_with(|| ProductionDependency::new(key));
+            }
+            continue;
+        }
+        let Some((key_path, rhs)) = parse_toml_assignment(&statement) else {
+            continue;
+        };
+        let Some(dep_key) = key_path.first() else {
+            continue;
+        };
+        if let Some(table_key) = &table_dependency {
+            let field = key_path.join(".");
+            let dep = deps
+                .entry(table_key.clone())
+                .or_insert_with(|| ProductionDependency::new(table_key));
+            apply_dependency_field(dep, &field, &rhs);
+            continue;
+        }
+        if !is_production_dependencies_table(&section) {
+            continue;
+        }
+        let dep = deps
+            .entry(dep_key.clone())
+            .or_insert_with(|| ProductionDependency::new(dep_key));
+        if key_path.len() == 1 {
+            for (field, value) in parse_inline_table_fields(&rhs) {
+                apply_dependency_field(dep, &field, &value);
+            }
+        } else {
+            let field = key_path[1..].join(".");
+            apply_dependency_field(dep, &field, &rhs);
+        }
+    }
+    deps.into_values().collect()
+}
+
+/// Workspace-level path dependencies from `[workspace.dependencies]` (and
+/// `[workspace.dependencies.<name>]`), keyed by dependency name.
+fn parse_workspace_dependency_paths(workspace_manifest: &str) -> BTreeMap<String, String> {
+    let mut entries: BTreeMap<String, ProductionDependency> = BTreeMap::new();
+    let mut section: Vec<String> = Vec::new();
+    let mut workspace_table = false;
+    let mut table_dependency: Option<String> = None;
+    for statement in logical_manifest_lines(workspace_manifest) {
+        if let Some(parts) = parse_toml_table_header(&statement) {
+            section = parts;
+            workspace_table =
+                section.len() == 2 && section[0] == "workspace" && section[1] == "dependencies";
+            table_dependency = if section.len() == 3
+                && section[0] == "workspace"
+                && section[1] == "dependencies"
+            {
+                Some(section[2].clone())
+            } else {
+                None
+            };
+            if let Some(key) = &table_dependency {
+                entries
+                    .entry(key.clone())
+                    .or_insert_with(|| ProductionDependency::new(key));
+            }
+            continue;
+        }
+        let Some((key_path, rhs)) = parse_toml_assignment(&statement) else {
+            continue;
+        };
+        if let Some(table_key) = &table_dependency {
+            let field = key_path.join(".");
+            let dep = entries
+                .entry(table_key.clone())
+                .or_insert_with(|| ProductionDependency::new(table_key));
+            apply_dependency_field(dep, &field, &rhs);
+            continue;
+        }
+        if !workspace_table {
+            continue;
+        }
+        let Some(dep_key) = key_path.first() else {
+            continue;
+        };
+        let dep = entries
+            .entry(dep_key.clone())
+            .or_insert_with(|| ProductionDependency::new(dep_key));
+        if key_path.len() == 1 {
+            for (field, value) in parse_inline_table_fields(&rhs) {
+                apply_dependency_field(dep, &field, &value);
+            }
+        } else {
+            let field = key_path[1..].join(".");
+            apply_dependency_field(dep, &field, &rhs);
+        }
+    }
+    entries
+        .into_iter()
+        .filter_map(|(key, dep)| dep.path.map(|path| (key, path)))
+        .collect()
+}
+
+/// Resolve production path dependencies to manifest directories. Direct
+/// `path` values are relative to `manifest_dir`; `workspace = true` paths come
+/// from `[workspace.dependencies]` and are relative to `workspace_dir`.
+fn resolve_production_path_dependencies(
+    manifest: &str,
+    workspace_paths: &BTreeMap<String, String>,
+    manifest_dir: &std::path::Path,
+    workspace_dir: &std::path::Path,
+) -> Vec<std::path::PathBuf> {
+    let mut paths = Vec::new();
+    for dep in parse_production_dependencies(manifest) {
+        if let Some(path) = &dep.path {
+            paths.push(manifest_dir.join(path));
+        } else if dep.workspace {
+            let inherited = workspace_paths.get(&dep.key).or_else(|| {
+                dep.package
+                    .as_deref()
+                    .and_then(|package| workspace_paths.get(package))
+            });
+            if let Some(path) = inherited {
+                paths.push(workspace_dir.join(path));
+            }
+        }
+    }
+    paths
+}
+
 /// Production dependencies declared by a manifest: `[dependencies]`,
 /// `[dependencies.<name>]` and `[target.<cfg>.dependencies]`, never dev or
 /// build dependencies.
@@ -1985,50 +2406,10 @@ fn manifest_production_deps(manifest_rel: &str) -> Vec<String> {
     let manifest = std::fs::read_to_string(&manifest_path)
         .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
     let mut deps = Vec::new();
-    let mut in_production = false;
-    for raw in manifest.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            let section = line[1..line.len() - 1].trim();
-            let parts: Vec<&str> = section.split('.').map(str::trim).collect();
-            let dev_or_build = parts
-                .iter()
-                .any(|part| matches!(*part, "dev-dependencies" | "build-dependencies"));
-            in_production = !dev_or_build && parts.iter().any(|part| *part == "dependencies");
-            if in_production
-                && let Some(pos) = parts.iter().position(|part| *part == "dependencies")
-                && let Some(subkey) = parts.get(pos + 1)
-            {
-                deps.push(subkey.trim_matches('"').trim_matches('\'').to_string());
-            }
-            continue;
-        }
-        if !in_production {
-            continue;
-        }
-        if let Some((lhs, rhs)) = line.split_once('=') {
-            let key = lhs.trim().trim_matches('"').trim_matches('\'');
-            if key == "package" {
-                deps.push(rhs.trim().trim_matches('"').trim_matches('\'').to_string());
-            } else {
-                deps.push(key.to_string());
-                if let Some(rest) = rhs.split("package").nth(1)
-                    && let Some((_, val)) = rest.split_once('=')
-                {
-                    deps.push(
-                        val.split([',', '}'])
-                            .next()
-                            .unwrap_or("")
-                            .trim()
-                            .trim_matches('"')
-                            .trim_matches('\'')
-                            .to_string(),
-                    );
-                }
-            }
+    for dep in parse_production_dependencies(&manifest) {
+        deps.push(dep.key);
+        if let Some(package) = dep.package {
+            deps.push(package);
         }
     }
     deps
@@ -2044,61 +2425,51 @@ fn assert_manifest_production_excludes_deps(manifest_rel: &str, forbidden: &[&st
     }
 }
 
-/// Production dependencies declared by a manifest, including their `path`
-/// values. Only `[dependencies]` and `[target.<cfg>.dependencies]` count;
-/// dev-dependencies, build-dependencies and target dev-dependencies do not.
-fn manifest_production_path_deps(manifest_path: &std::path::Path) -> Vec<String> {
-    let manifest = std::fs::read_to_string(manifest_path)
-        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
-    let mut paths = Vec::new();
-    let mut in_production = false;
-    let mut table_dependency = false;
-    for raw in manifest.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
+/// Locate the Cargo workspace manifest owning `manifest_path` by walking up
+/// to the nearest manifest with a `[workspace]` table.
+fn workspace_root_manifest(manifest_path: &std::path::Path) -> std::path::PathBuf {
+    let Some(parent) = manifest_path.parent() else {
+        panic!("{} has no parent directory", manifest_path.display());
+    };
+    for ancestor in parent.ancestors() {
+        let candidate = ancestor.join("Cargo.toml");
+        if !candidate.is_file() {
             continue;
         }
-        if line.starts_with('[') && line.ends_with(']') {
-            let section = line[1..line.len() - 1].trim();
-            let parts: Vec<&str> = section.split('.').map(str::trim).collect();
-            let dev_or_build = parts
-                .iter()
-                .any(|part| matches!(*part, "dev-dependencies" | "build-dependencies"));
-            in_production = !dev_or_build && parts.iter().any(|part| *part == "dependencies");
-            table_dependency = in_production
-                && parts
-                    .iter()
-                    .position(|part| *part == "dependencies")
-                    .is_some_and(|pos| pos + 1 < parts.len());
-            continue;
-        }
-        if !in_production {
-            continue;
-        }
-        let Some((lhs, rhs)) = line.split_once('=') else {
+        let Ok(text) = std::fs::read_to_string(&candidate) else {
             continue;
         };
-        if table_dependency {
-            if lhs.trim().trim_matches('"').trim_matches('\'') == "path" {
-                paths.push(rhs.trim().trim_matches('"').trim_matches('\'').to_string());
-            }
-            continue;
-        }
-        // Inline table: `name = { path = "...", ... }`.
-        if let Some(pos) = rhs.find("path") {
-            let rest = &rhs[pos + "path".len()..];
-            if let Some(eq) = rest.find('=') {
-                let value = rest[eq + 1..].trim_start();
-                let quote = value.chars().next();
-                if matches!(quote, Some('"') | Some('\''))
-                    && let Some(end) = value[1..].find(quote.unwrap())
-                {
-                    paths.push(value[1..1 + end].to_string());
-                }
-            }
+        let is_workspace = logical_manifest_lines(&text).iter().any(|statement| {
+            parse_toml_table_header(statement)
+                .is_some_and(|parts| parts.len() == 1 && parts[0] == "workspace")
+        });
+        if is_workspace {
+            return candidate;
         }
     }
-    paths
+    panic!(
+        "{} is not inside a Cargo workspace",
+        manifest_path.display()
+    );
+}
+
+/// Production path dependencies declared by a manifest, including paths
+/// inherited through `workspace = true`. Only production tables count;
+/// dev-dependencies, build-dependencies and their target/cfg variants do not.
+fn manifest_production_path_deps(manifest_path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let manifest = std::fs::read_to_string(manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    let workspace_manifest = workspace_root_manifest(manifest_path);
+    let workspace_text = std::fs::read_to_string(&workspace_manifest)
+        .unwrap_or_else(|err| panic!("read {}: {err}", workspace_manifest.display()));
+    let workspace_paths = parse_workspace_dependency_paths(&workspace_text);
+    let manifest_dir = manifest_path
+        .parent()
+        .expect("a manifest has a parent directory");
+    let workspace_dir = workspace_manifest
+        .parent()
+        .expect("a workspace manifest has a parent directory");
+    resolve_production_path_dependencies(&manifest, &workspace_paths, manifest_dir, workspace_dir)
 }
 
 /// Package name of a manifest, from its `[package]` table.
@@ -2106,23 +2477,23 @@ fn manifest_package_name(manifest_path: &std::path::Path) -> String {
     let manifest = std::fs::read_to_string(manifest_path)
         .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
     let mut in_package = false;
-    for raw in manifest.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if line.starts_with('[') && line.ends_with(']') {
-            in_package = line == "[package]";
+    for statement in logical_manifest_lines(&manifest) {
+        if let Some(parts) = parse_toml_table_header(&statement) {
+            in_package = parts.len() == 1 && parts[0] == "package";
             continue;
         }
         if in_package
-            && let Some((lhs, rhs)) = line.split_once('=')
-            && lhs.trim() == "name"
+            && let Some((key_path, rhs)) = parse_toml_assignment(&statement)
+            && key_path.len() == 1
+            && key_path[0] == "name"
         {
-            return rhs.trim().trim_matches('"').trim_matches('\'').to_string();
+            return toml_string_value(&rhs).unwrap_or(rhs);
         }
     }
     panic!("{} has no [package] name", manifest_path.display());
 }
 
-/// Every workspace crate reachable through production `path` dependencies,
+/// Every workspace crate reachable through production path dependencies,
 /// as package name -> manifest path relative to `src/`. External registry
 /// dependencies have no path and are outside this boundary.
 fn production_path_closure(manifest_rel: &str) -> BTreeMap<String, String> {
@@ -2147,11 +2518,7 @@ fn production_path_closure(manifest_rel: &str) -> BTreeMap<String, String> {
             .unwrap_or_else(|_| canonical.to_string_lossy().into_owned());
         closure.insert(package, display);
         for dep_path in manifest_production_path_deps(&canonical) {
-            let dep_manifest = canonical
-                .parent()
-                .expect("a manifest has a parent directory")
-                .join(dep_path)
-                .join("Cargo.toml");
+            let dep_manifest = dep_path.join("Cargo.toml");
             let dep_canonical = dep_manifest
                 .canonicalize()
                 .unwrap_or_else(|err| panic!("resolve {}: {err}", dep_manifest.display()));
@@ -2165,110 +2532,226 @@ fn production_path_closure(manifest_rel: &str) -> BTreeMap<String, String> {
     closure
 }
 
+/// Allowed production path-dependency closure of `vera20k-net`: the transport,
+/// the command contract and its neutral Layer-0 owners, and relay protocol.
+const NET_PRODUCTION_ALLOWED: &[&str] = &[
+    "vera20k-net",
+    "vera20k-sim-command",
+    "vera20k-util",
+    "vera20k-values",
+    "vera20k-relay-protocol",
+];
+
+/// Every workspace crate outside `NET_PRODUCTION_ALLOWED` that the transport
+/// must not reach in production: rules, map, skirmish launch, Wasm ABI and
+/// extensions, every simulation layer above command, assets, and the client.
+const NET_PRODUCTION_FORBIDDEN: &[&str] = &[
+    "vera20k",
+    "vera20k-core",
+    "vera20k-arch-guards",
+    "vera20k-assets",
+    "vera20k-asset-tools",
+    "vera20k-rules",
+    "vera20k-map",
+    "vera20k-skirmish-launch",
+    "vera20k-wasm-ext-abi",
+    "vera20k-wasm-ext",
+    "vera20k-sim",
+    "vera20k-sim-base",
+    "vera20k-sim-storage",
+    "vera20k-sim-order",
+    "vera20k-sim-formations",
+    "vera20k-sim-tracks",
+    "vera20k-sim-execution",
+    "vera20k-sim-pathfinding",
+    "vera20k-sim-bridge",
+    "vera20k-sim-radiation",
+    "vera20k-sim-world",
+    "vera20k-sim-movement-core",
+    "vera20k-sim-combat-core",
+    "vera20k-sim-production",
+    "vera20k-sim-runtime",
+    "vera20k-sim-snapshot",
+    "vera20k-sim-scenario-tests",
+    "vera20k-sim-commander",
+    "vera20k-sim-ext",
+    "vera20k-sim-teams",
+    "vera20k-headless",
+    "vera20k-play-cli",
+    "vera20k-i18n",
+    "vera20k-ui",
+    "vera20k-audio",
+    "vera20k-render-voxel",
+    "vera20k-render",
+    "vera20k-app-leaf",
+    "vera20k-app-match",
+    "vera20k-app-services",
+    "vera20k-app-input",
+    "vera20k-app-presentation",
+    "vera20k-app-menus",
+    "vera20k-app-frontend",
+    "vera20k-app-online",
+    "vera20k-app-tactical-capture",
+    "vera20k-app-shell-capture",
+    "vera20k-gui",
+    "vera20k-relay",
+    "vera20k-android",
+    "vera20k-mappic",
+];
+
+/// `vera20k-sim-command` production closure: command records and queues plus
+/// the neutral util/values layers it records commands with.
+const SIM_COMMAND_PRODUCTION_ALLOWED: &[&str] =
+    &["vera20k-sim-command", "vera20k-util", "vera20k-values"];
+
+/// The Wasm ABI stays neutral: its production path closure may only contain
+/// itself and `vera20k-values`, never the command crate or a Wasm runtime.
+const WASM_EXT_ABI_PRODUCTION_ALLOWED: &[&str] = &["vera20k-wasm-ext-abi", "vera20k-values"];
+
+fn closure_outside_allowed(closure: &BTreeMap<String, String>, allowed: &[&str]) -> Vec<String> {
+    closure
+        .keys()
+        .filter(|name| !allowed.contains(&name.as_str()))
+        .cloned()
+        .collect()
+}
+
+fn net_production_dependency_violations<'a>(
+    deps: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    deps.into_iter()
+        .filter(|dep| dep.starts_with("vera20k-") && !NET_PRODUCTION_ALLOWED.contains(dep))
+        .map(str::to_string)
+        .collect()
+}
+
+fn net_production_closure_violations<'a>(crates: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut violations: Vec<String> = crates
+        .into_iter()
+        .filter(|name| {
+            NET_PRODUCTION_FORBIDDEN.contains(name) || !NET_PRODUCTION_ALLOWED.contains(name)
+        })
+        .map(str::to_string)
+        .collect();
+    violations.sort();
+    violations.dedup();
+    violations
+}
+
 /// The transport's production build stays on the narrow command contract.
 /// Its whole production path-dependency closure may only contain `net`,
-/// `sim-command`, `util` and `relay-protocol`; the ECS world, runtime,
-/// snapshot, asset, rules, map, skirmish-launch and ABI layers are all out.
-/// Only `vera20k-net`'s dev-dependencies may drive a whole simulation.
+/// `sim-command`, `util`, `values` and `relay-protocol`; the ECS world,
+/// runtime, snapshot, asset, rules, map, skirmish-launch and ABI layers are all
+/// out. Only `vera20k-net`'s dev-dependencies may drive a whole simulation.
 #[test]
 fn net_manifest_production_uses_only_sim_command() {
-    assert_manifest_production_excludes_deps(
-        "net/Cargo.toml",
-        &[
-            "vera20k-sim-base",
-            "vera20k-sim-world",
-            "vera20k-sim-runtime",
-            "vera20k-sim-snapshot",
-            "vera20k-sim",
-            "vera20k-sim-pathfinding",
-            "vera20k-sim-bridge",
-            "vera20k-sim-tracks",
-            "vera20k-assets",
-            "vera20k-rules",
-            "vera20k-map",
-            "vera20k-skirmish-launch",
-            "vera20k-wasm-ext-abi",
-            "vera20k-wasm-ext",
-            "vera20k-headless",
-            "vera20k-headless-scenario",
-        ],
-    );
+    assert_manifest_production_excludes_deps("net/Cargo.toml", NET_PRODUCTION_FORBIDDEN);
     let deps = manifest_production_deps("net/Cargo.toml");
+    let direct_violations = net_production_dependency_violations(deps.iter().map(String::as_str));
     assert!(
-        deps.iter().any(|dep| dep == "vera20k-sim-command"),
-        "net/Cargo.toml production dependencies must include `vera20k-sim-command`: {deps:?}",
+        direct_violations.is_empty(),
+        "net/Cargo.toml production dependencies include crates outside the allowed low set: \
+         {direct_violations:?} ({deps:?})",
     );
-
-    let closure = production_path_closure("net/Cargo.toml");
     for expected in [
-        "vera20k-net",
-        "vera20k-sim-command",
         "vera20k-util",
+        "vera20k-sim-command",
         "vera20k-relay-protocol",
     ] {
         assert!(
-            closure.contains_key(expected),
+            deps.iter().any(|dep| dep == expected),
+            "net/Cargo.toml production dependencies must include `{expected}`: {deps:?}",
+        );
+    }
+
+    let closure = production_path_closure("net/Cargo.toml");
+    for expected in NET_PRODUCTION_ALLOWED {
+        assert!(
+            closure.contains_key(*expected),
             "net production path-dependency closure should contain `{expected}`: {closure:?}"
         );
     }
-    let allowed: BTreeSet<&str> = [
-        "vera20k-net",
-        "vera20k-sim-command",
-        "vera20k-util",
-        "vera20k-relay-protocol",
-    ]
-    .into_iter()
-    .collect();
-    let unexpected: Vec<_> = closure
-        .keys()
-        .filter(|name| !allowed.contains(name.as_str()))
-        .collect();
+    let unexpected = closure_outside_allowed(&closure, NET_PRODUCTION_ALLOWED);
     assert!(
         unexpected.is_empty(),
         "net production path-dependency closure reaches crates outside the low command layer: \
          {unexpected:?}; full closure: {closure:?}"
     );
-    for forbidden in [
-        "vera20k-rules",
-        "vera20k-map",
-        "vera20k-skirmish-launch",
-        "vera20k-wasm-ext-abi",
+    let violations = net_production_closure_violations(closure.keys().map(String::as_str));
+    assert!(
+        violations.is_empty(),
+        "net production path-dependency closure re-introduced forbidden upper layers: \
+         {violations:?}; full closure: {closure:?}"
+    );
+}
+
+/// `vera20k-sim-command` itself stays a leaf above `util` and `values`: it must
+/// not pull the rules, map, skirmish-launch, Wasm ABI, base or simulation
+/// layers back into the network transport.
+#[test]
+fn sim_command_manifest_production_closure_is_self_contained() {
+    let closure = production_path_closure("sim/command_crate/Cargo.toml");
+    for expected in SIM_COMMAND_PRODUCTION_ALLOWED {
+        assert!(
+            closure.contains_key(*expected),
+            "sim-command production path-dependency closure should contain `{expected}`: \
+             {closure:?}"
+        );
+    }
+    let unexpected = closure_outside_allowed(&closure, SIM_COMMAND_PRODUCTION_ALLOWED);
+    assert!(
+        unexpected.is_empty(),
+        "sim-command production path-dependency closure reaches upper layers: \
+         {unexpected:?}; full closure: {closure:?}"
+    );
+}
+
+/// `vera20k-rules` and `vera20k-map` use the neutral `vera20k-values`
+/// vocabulary directly and never depend on the command crate or a simulation
+/// layer above it.
+#[test]
+fn rules_and_map_manifests_exclude_sim_command_and_layers() {
+    let forbidden = [
+        "vera20k-sim-command",
         "vera20k-sim-base",
         "vera20k-sim-world",
         "vera20k-sim-runtime",
         "vera20k-sim-snapshot",
+        "vera20k-sim",
+        "vera20k-skirmish-launch",
+        "vera20k-wasm-ext-abi",
+        "vera20k-wasm-ext",
         "vera20k-headless",
-        "vera20k-sim-pathfinding",
-        "vera20k-sim-bridge",
-        "vera20k-sim-tracks",
-    ] {
-        assert!(
-            !closure.contains_key(forbidden),
-            "net production path-dependency closure re-introduced `{forbidden}`: {closure:?}"
-        );
+    ];
+    for manifest in ["rules/Cargo.toml", "map/Cargo.toml"] {
+        assert_manifest_production_excludes_deps(manifest, &forbidden);
+        let closure = production_path_closure(manifest);
+        for name in forbidden {
+            assert!(
+                !closure.contains_key(name),
+                "{manifest} production path-dependency closure re-introduced `{name}`: {closure:?}"
+            );
+        }
     }
 }
 
-/// `vera20k-sim-command` itself stays a leaf above `util`: it must not pull
-/// the rules, map, skirmish-launch, Wasm ABI, base or simulation layers back
-/// into the network transport.
+/// `vera20k-wasm-ext-abi` is the stable boundary Wasm modules compile against:
+/// it keeps only the neutral `values` vocabulary and must not depend on the
+/// command crate, the simulation, rules/map, or a Wasm runtime.
 #[test]
-fn sim_command_manifest_production_closure_is_self_contained() {
-    let closure = production_path_closure("sim/command_crate/Cargo.toml");
-    assert!(
-        closure.contains_key("vera20k-sim-command") && closure.contains_key("vera20k-util"),
-        "sim-command production path-dependency closure should contain itself and util: {closure:?}"
-    );
-    let allowed: BTreeSet<&str> = ["vera20k-sim-command", "vera20k-util"]
-        .into_iter()
-        .collect();
-    let unexpected: Vec<_> = closure
-        .keys()
-        .filter(|name| !allowed.contains(name.as_str()))
-        .collect();
+fn wasm_ext_abi_production_closure_stays_neutral() {
+    let closure = production_path_closure("../crates/wasm-ext/abi/Cargo.toml");
+    for expected in WASM_EXT_ABI_PRODUCTION_ALLOWED {
+        assert!(
+            closure.contains_key(*expected),
+            "wasm-ext ABI production path-dependency closure should contain `{expected}`: \
+             {closure:?}"
+        );
+    }
+    let unexpected = closure_outside_allowed(&closure, WASM_EXT_ABI_PRODUCTION_ALLOWED);
     assert!(
         unexpected.is_empty(),
-        "sim-command production path-dependency closure reaches upper layers: \
+        "wasm-ext ABI production path-dependency closure expanded beyond neutral values: \
          {unexpected:?}; full closure: {closure:?}"
     );
 }
@@ -2295,4 +2778,155 @@ fn render_manifest_production_excludes_simulation_facades() {
         "render/Cargo.toml production dependencies should use the shared \
          `vera20k-sim-world` state crate: {production:?}",
     );
+}
+
+#[test]
+fn manifest_parser_reads_production_tables_and_skips_dev_build() {
+    let manifest = r#"
+[package]
+name = "sample"
+[dependencies]
+direct = { path = "../direct", features = ["x"] }
+serde.workspace = true
+renamed = { package = "vera20k-rules", path = "../rules" }
+[dependencies.table_dep]
+path = "../table"
+workspace = false
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+cfg_direct = { path = "../cfg_direct" }
+[target.'cfg(unix)'.dependencies.cfg_table]
+workspace = true
+[dev-dependencies]
+dev_direct = { path = "../dev" }
+[build-dependencies]
+build_direct = { path = "../build" }
+[target.'cfg(windows)'.dev-dependencies]
+cfg_dev = { path = "../cfg_dev" }
+[target.'cfg(windows)'.build-dependencies]
+cfg_build = { path = "../cfg_build" }
+"#;
+    let deps = parse_production_dependencies(manifest);
+    let keys: BTreeSet<&str> = deps.iter().map(|dep| dep.key.as_str()).collect();
+    let expected: BTreeSet<&str> = [
+        "direct",
+        "serde",
+        "renamed",
+        "table_dep",
+        "cfg_direct",
+        "cfg_table",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(keys, expected, "deps: {deps:?}");
+    let renamed = deps.iter().find(|dep| dep.key == "renamed").unwrap();
+    assert_eq!(renamed.package.as_deref(), Some("vera20k-rules"));
+    assert_eq!(renamed.path.as_deref(), Some("../rules"));
+    let table = deps.iter().find(|dep| dep.key == "table_dep").unwrap();
+    assert_eq!(table.path.as_deref(), Some("../table"));
+    assert!(!table.workspace);
+    assert!(
+        deps.iter()
+            .find(|dep| dep.key == "serde")
+            .unwrap()
+            .workspace
+    );
+}
+
+#[test]
+fn manifest_parser_resolves_workspace_inherited_production_paths() {
+    let workspace = r#"
+[workspace]
+members = ["src/net"]
+[workspace.package]
+license = "test"
+[workspace.dependencies]
+vera20k-util = { path = "src/util" }
+vera20k-rules = { version = "1" }
+[workspace.dependencies.vera20k-map]
+path = "src/map"
+[workspace.dependencies.vera20k-world]
+path = "src/sim/ecs_world"
+"#;
+    let workspace_paths = parse_workspace_dependency_paths(workspace);
+    assert_eq!(
+        workspace_paths.get("vera20k-util").map(String::as_str),
+        Some("src/util")
+    );
+    assert_eq!(
+        workspace_paths.get("vera20k-map").map(String::as_str),
+        Some("src/map")
+    );
+    assert!(!workspace_paths.contains_key("vera20k-rules"));
+
+    let member = r#"
+[package]
+name = "vera20k-net"
+[dependencies]
+vera20k-util = { workspace = true }
+vera20k-rules = { workspace = true }
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+vera20k-map = { workspace = true, features = ["x"] }
+[dev-dependencies]
+vera20k-world = { workspace = true }
+"#;
+    let manifest_dir = std::path::Path::new("repo/src/net");
+    let workspace_dir = std::path::Path::new("repo");
+    let paths =
+        resolve_production_path_dependencies(member, &workspace_paths, manifest_dir, workspace_dir);
+    assert!(paths.contains(&workspace_dir.join("src/util")), "{paths:?}");
+    assert!(paths.contains(&workspace_dir.join("src/map")), "{paths:?}");
+    assert!(
+        !paths.iter().any(|path| path.ends_with("src/rules")),
+        "registry-only workspace deps have no path: {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|path| path.ends_with("ecs_world")),
+        "dev-dependencies are excluded even when inherited: {paths:?}"
+    );
+    assert_eq!(paths.len(), 2, "{paths:?}");
+}
+
+#[test]
+fn net_manifest_guard_flags_upper_layers_and_accepts_low_closure() {
+    let allowed = [
+        "vera20k-net",
+        "vera20k-sim-command",
+        "vera20k-util",
+        "vera20k-values",
+        "vera20k-relay-protocol",
+    ];
+    assert!(
+        net_production_closure_violations(allowed).is_empty(),
+        "allowed low closure must pass"
+    );
+    let violations = net_production_closure_violations([
+        "vera20k-net",
+        "vera20k-sim-command",
+        "vera20k-values",
+        "vera20k-rules",
+        "vera20k-map",
+        "vera20k-sim-world",
+        "vera20k-wasm-ext-abi",
+        "vera20k-sim-pathfinding",
+    ]);
+    assert_eq!(
+        violations,
+        vec![
+            "vera20k-map",
+            "vera20k-rules",
+            "vera20k-sim-pathfinding",
+            "vera20k-sim-world",
+            "vera20k-wasm-ext-abi",
+        ]
+    );
+    let direct = net_production_dependency_violations([
+        "vera20k-util",
+        "vera20k-sim-command",
+        "vera20k-values",
+        "vera20k-rules",
+        "vera20k-wasm-ext-abi",
+        "serde",
+        "anyhow",
+    ]);
+    assert_eq!(direct, vec!["vera20k-rules", "vera20k-wasm-ext-abi"]);
 }
