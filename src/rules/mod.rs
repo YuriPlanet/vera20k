@@ -117,7 +117,7 @@
 //! ## Dependency rules
 //! - rules/ depends on: assets/ (reads INI files extracted from .mix archives)
 //!   and the neutral Layer-0 `vera20k-values` vocabulary
-//! - rules/ is depended on by: sim/, map/, render/, app/, audio/, ui/, net/
+//! - rules/ is depended on by: sim/, map/, render/, app/, audio/, ui/
 //! - rules/ does NOT depend on (outside tests): sim/, render/, ui/, audio/, net/
 
 pub mod aircraft_trailer;

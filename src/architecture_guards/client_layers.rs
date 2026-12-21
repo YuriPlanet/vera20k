@@ -2325,9 +2325,11 @@ fn parse_production_dependencies(manifest: &str) -> Vec<ProductionDependency> {
     deps.into_values().collect()
 }
 
-/// Workspace-level path dependencies from `[workspace.dependencies]` (and
+/// Workspace-level dependencies from `[workspace.dependencies]` (and
 /// `[workspace.dependencies.<name>]`), keyed by dependency name.
-fn parse_workspace_dependency_paths(workspace_manifest: &str) -> BTreeMap<String, String> {
+fn parse_workspace_dependencies(
+    workspace_manifest: &str,
+) -> BTreeMap<String, ProductionDependency> {
     let mut entries: BTreeMap<String, ProductionDependency> = BTreeMap::new();
     let mut section: Vec<String> = Vec::new();
     let mut workspace_table = false;
@@ -2382,6 +2384,12 @@ fn parse_workspace_dependency_paths(workspace_manifest: &str) -> BTreeMap<String
         }
     }
     entries
+}
+
+/// Workspace-level path dependencies from `[workspace.dependencies]`, keyed
+/// by dependency name.
+fn parse_workspace_dependency_paths(workspace_manifest: &str) -> BTreeMap<String, String> {
+    parse_workspace_dependencies(workspace_manifest)
         .into_iter()
         .filter_map(|(key, dep)| dep.path.map(|path| (key, path)))
         .collect()
@@ -2414,21 +2422,68 @@ fn resolve_production_path_dependencies(
     paths
 }
 
+fn production_dependency_names(deps: &[ProductionDependency]) -> Vec<String> {
+    let mut names = Vec::new();
+    for dep in deps {
+        names.push(dep.key.clone());
+        if let Some(package) = &dep.package {
+            names.push(package.clone());
+        }
+    }
+    names
+}
+
+fn internal_production_dependency_violations<'a>(
+    deps: impl IntoIterator<Item = &'a str>,
+    allowed: &[&str],
+) -> Vec<String> {
+    let mut violations: Vec<String> = deps
+        .into_iter()
+        .filter(|dep| dep.starts_with("vera20k-") && !allowed.contains(dep))
+        .map(str::to_string)
+        .collect();
+    violations.sort();
+    violations.dedup();
+    violations
+}
+
+/// Resolve the package name of a `workspace = true` dependency from the
+/// workspace manifest, so a renamed workspace dependency is checked under its
+/// real crate name even when its member declaration only names the alias.
+fn resolve_workspace_dependency_packages(
+    deps: &mut [ProductionDependency],
+    workspace_manifest: &str,
+) {
+    let workspace_deps = parse_workspace_dependencies(workspace_manifest);
+    for dep in deps {
+        if dep.workspace
+            && dep.package.is_none()
+            && let Some(inherited) = workspace_deps.get(&dep.key)
+        {
+            dep.package = inherited.package.clone();
+        }
+    }
+}
+
+fn manifest_production_dependencies(manifest_rel: &str) -> Vec<ProductionDependency> {
+    let manifest_path = super::src_root().join(manifest_rel);
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    let mut deps = parse_production_dependencies(&manifest);
+    if deps.iter().any(|dep| dep.workspace) {
+        let workspace_manifest = workspace_root_manifest(&manifest_path);
+        let workspace_text = std::fs::read_to_string(&workspace_manifest)
+            .unwrap_or_else(|err| panic!("read {}: {err}", workspace_manifest.display()));
+        resolve_workspace_dependency_packages(&mut deps, &workspace_text);
+    }
+    deps
+}
+
 /// Production dependencies declared by a manifest: `[dependencies]`,
 /// `[dependencies.<name>]` and `[target.<cfg>.dependencies]`, never dev or
 /// build dependencies.
 fn manifest_production_deps(manifest_rel: &str) -> Vec<String> {
-    let manifest_path = super::src_root().join(manifest_rel);
-    let manifest = std::fs::read_to_string(&manifest_path)
-        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
-    let mut deps = Vec::new();
-    for dep in parse_production_dependencies(&manifest) {
-        deps.push(dep.key);
-        if let Some(package) = dep.package {
-            deps.push(package);
-        }
-    }
-    deps
+    production_dependency_names(&manifest_production_dependencies(manifest_rel))
 }
 
 fn assert_manifest_production_excludes_deps(manifest_rel: &str, forbidden: &[&str]) {
@@ -2441,12 +2496,68 @@ fn assert_manifest_production_excludes_deps(manifest_rel: &str, forbidden: &[&st
     }
 }
 
-/// Locate the Cargo workspace manifest owning `manifest_path` by walking up
-/// to the nearest manifest with a `[workspace]` table.
+/// `[package] workspace = "..."`, when the manifest explicitly points at its
+/// workspace root instead of inheriting the nearest ancestor workspace.
+fn manifest_package_workspace(manifest: &str) -> Option<String> {
+    let mut in_package = false;
+    for statement in logical_manifest_lines(manifest) {
+        if let Some(parts) = parse_toml_table_header(&statement) {
+            in_package = parts.len() == 1 && parts[0] == "package";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        let Some((key_path, rhs)) = parse_toml_assignment(&statement) else {
+            continue;
+        };
+        if key_path.len() == 1 && key_path[0] == "workspace" {
+            return toml_string_value(&rhs);
+        }
+    }
+    None
+}
+
+fn manifest_declares_workspace(manifest: &str) -> bool {
+    logical_manifest_lines(manifest).iter().any(|statement| {
+        parse_toml_table_header(statement)
+            .is_some_and(|parts| parts.len() == 1 && parts[0] == "workspace")
+    })
+}
+
+/// Locate the Cargo workspace manifest owning `manifest_path`: an explicit
+/// `[package] workspace = "..."` pointer first (relative to the package
+/// directory), otherwise walking up to the nearest ancestor with a
+/// `[workspace]` table.
 fn workspace_root_manifest(manifest_path: &std::path::Path) -> std::path::PathBuf {
     let Some(parent) = manifest_path.parent() else {
         panic!("{} has no parent directory", manifest_path.display());
     };
+    let manifest = std::fs::read_to_string(manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    if let Some(workspace) = manifest_package_workspace(&manifest) {
+        let pointer = parent.join(&workspace);
+        let candidate = if pointer.is_file() {
+            pointer
+        } else {
+            pointer.join("Cargo.toml")
+        };
+        let candidate = candidate.canonicalize().unwrap_or_else(|err| {
+            panic!(
+                "{}: package.workspace `{workspace}` does not resolve: {err}",
+                manifest_path.display()
+            )
+        });
+        let text = std::fs::read_to_string(&candidate)
+            .unwrap_or_else(|err| panic!("read {}: {err}", candidate.display()));
+        assert!(
+            manifest_declares_workspace(&text),
+            "{}: package.workspace `{workspace}` points to {} which has no [workspace] table",
+            manifest_path.display(),
+            candidate.display()
+        );
+        return candidate;
+    }
     for ancestor in parent.ancestors() {
         let candidate = ancestor.join("Cargo.toml");
         if !candidate.is_file() {
@@ -2455,11 +2566,7 @@ fn workspace_root_manifest(manifest_path: &std::path::Path) -> std::path::PathBu
         let Ok(text) = std::fs::read_to_string(&candidate) else {
             continue;
         };
-        let is_workspace = logical_manifest_lines(&text).iter().any(|statement| {
-            parse_toml_table_header(statement)
-                .is_some_and(|parts| parts.len() == 1 && parts[0] == "workspace")
-        });
-        if is_workspace {
+        if manifest_declares_workspace(&text) {
             return candidate;
         }
     }
@@ -2748,14 +2855,24 @@ fn sim_command_manifest_production_closure_is_self_contained() {
 
 /// `vera20k-rules` and `vera20k-map` use the neutral `vera20k-values`
 /// vocabulary directly and never depend on the command crate or a simulation
-/// layer above it. Their entire production path closures are whitelisted, so
-/// any new upper, presentation or unlisted workspace dependency fails here.
+/// layer above it. Their entire production path closures are whitelisted, and
+/// direct production dependency names are checked too, so registry, renamed or
+/// workspace-aliased declarations outside the allowed layer also fail here.
 #[test]
 fn rules_and_map_manifests_exclude_sim_command_and_layers() {
     for (manifest, allowed) in [
         ("rules/Cargo.toml", RULES_PRODUCTION_ALLOWED),
         ("map/Cargo.toml", MAP_PRODUCTION_ALLOWED),
     ] {
+        let dependencies = manifest_production_dependencies(manifest);
+        let names = production_dependency_names(&dependencies);
+        let direct =
+            internal_production_dependency_violations(names.iter().map(String::as_str), allowed);
+        assert!(
+            direct.is_empty(),
+            "{manifest} production dependencies include crates outside its low layer: \
+             {direct:?}; dependencies: {dependencies:?}"
+        );
         let closure = production_path_closure(manifest);
         for expected in allowed {
             assert!(
@@ -2771,6 +2888,56 @@ fn rules_and_map_manifests_exclude_sim_command_and_layers() {
              layer: {unexpected:?}; full closure: {closure:?}"
         );
     }
+}
+
+#[test]
+fn rules_and_map_direct_dependency_guard_rejects_non_path_internal_crates() {
+    let manifest = r#"
+[package]
+name = "vera20k-rules"
+[dependencies]
+serde = "1"
+vera20k-sim-command = "0.1"
+renamed = { package = "vera20k-map", version = "0.1" }
+values_alias = { package = "vera20k-values", path = "../values" }
+[dev-dependencies]
+dev_internal = { package = "vera20k-sim-world", path = "../sim/ecs_world" }
+[build-dependencies]
+build_internal = { package = "vera20k-render", version = "0.1" }
+"#;
+    let names = production_dependency_names(&parse_production_dependencies(manifest));
+    assert_eq!(
+        internal_production_dependency_violations(
+            names.iter().map(String::as_str),
+            RULES_PRODUCTION_ALLOWED
+        ),
+        vec!["vera20k-map".to_string(), "vera20k-sim-command".to_string()],
+        "non-path and renamed internal production dependencies must be rejected: {names:?}"
+    );
+
+    let workspace = r#"
+[workspace]
+members = ["member"]
+[workspace.dependencies]
+internal_alias = { package = "vera20k-sim-command", version = "0.1" }
+"#;
+    let member = r#"
+[package]
+name = "vera20k-rules"
+[dependencies]
+internal_alias = { workspace = true }
+"#;
+    let mut deps = parse_production_dependencies(member);
+    resolve_workspace_dependency_packages(&mut deps, workspace);
+    let names = production_dependency_names(&deps);
+    assert_eq!(
+        internal_production_dependency_violations(
+            names.iter().map(String::as_str),
+            RULES_PRODUCTION_ALLOWED
+        ),
+        vec!["vera20k-sim-command".to_string()],
+        "a renamed workspace alias must be checked under its real package name: {names:?}"
+    );
 }
 
 #[test]
@@ -2825,7 +2992,10 @@ fn wasm_ext_abi_production_closure_stays_neutral() {
 
 /// The ABI carries plain data only: besides the neutral values crate its
 /// production dependencies are `serde` alone, so no Wasm runtime or compiler
-/// crate can enter the extension ABI.
+/// crate can enter the extension ABI. Dev- and build-dependencies are excluded
+/// by policy: downstream extension modules and the host production closure do
+/// not compile them, so they are outside this production boundary (and the
+/// manifest parser test pins that dev/build tables are skipped).
 #[test]
 fn wasm_ext_abi_production_dependencies_are_only_serde_and_values() {
     let deps: BTreeSet<String> = manifest_production_deps("../crates/wasm-ext/abi/Cargo.toml")
@@ -3094,6 +3264,83 @@ values_local = { package = "vera20k-values", path = "../values" }
         Some("src/values/Cargo.toml")
     );
     assert_eq!(closure.len(), 4, "{closure:?}");
+}
+
+#[test]
+fn production_path_closure_follows_explicit_package_workspace_pointer() {
+    struct TempWorkspace(std::path::PathBuf);
+    impl Drop for TempWorkspace {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!(
+        "vera20k-arch-guards-explicit-workspace-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let workspace = TempWorkspace(root.clone());
+    let root_path = workspace.0.clone();
+    let write = |rel: &str, text: &str| {
+        let path = root_path.join(rel);
+        std::fs::create_dir_all(path.parent().expect("manifest parent")).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+
+    write(
+        "workspace/Cargo.toml",
+        r#"
+[workspace]
+members = ["src/values"]
+[workspace.dependencies]
+values_alias = { package = "vera20k-values", path = "src/values" }
+"#,
+    );
+    write(
+        "workspace/src/values/Cargo.toml",
+        "[package]\nname = \"vera20k-values\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        "member/Cargo.toml",
+        r#"
+[package]
+name = "vera20k-rules"
+workspace = "../workspace"
+[dependencies]
+values_alias = { workspace = true }
+"#,
+    );
+
+    let member_manifest = root_path.join("member/Cargo.toml");
+    let root_canonical = root_path
+        .canonicalize()
+        .expect("temporary workspace canonicalizes");
+    let expected_workspace = root_path
+        .join("workspace/Cargo.toml")
+        .canonicalize()
+        .expect("workspace manifest canonicalizes");
+    assert_eq!(
+        workspace_root_manifest(&member_manifest),
+        expected_workspace
+    );
+    let expected_path = root_canonical.join("workspace/src/values");
+    assert_eq!(
+        manifest_production_path_deps(&member_manifest),
+        vec![expected_path],
+        "workspace-relative paths resolve from the explicit workspace root"
+    );
+
+    let closure = production_path_closure_in(&root, "member/Cargo.toml");
+    assert_eq!(
+        closure.get("vera20k-rules").map(String::as_str),
+        Some("member/Cargo.toml")
+    );
+    assert_eq!(
+        closure.get("vera20k-values").map(String::as_str),
+        Some("workspace/src/values/Cargo.toml")
+    );
+    assert_eq!(closure.len(), 2, "{closure:?}");
 }
 
 #[test]

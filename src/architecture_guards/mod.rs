@@ -51,6 +51,12 @@ fn src_root() -> &'static Path {
 /// name. The simulation direction contract is in AGENTS.md; the remaining
 /// rules preserve the established lower-layer boundaries.
 const LAYER_RULES: &[(&str, &[&str])] = &[
+    (
+        "values",
+        &[
+            "assets", "util", "sim", "rules", "map", "render", "ui", "app", "audio", "net",
+        ],
+    ),
     ("assets", &["sim", "rules", "map", "render", "ui", "app"]),
     ("util", &["sim", "rules", "map", "render", "ui", "app"]),
     ("rules", &["sim", "map"]),
@@ -96,6 +102,23 @@ fn production_dependency_edges_match_frozen_ledger_inventory() {
         !FROZEN_EXCEPTIONS.iter().any(|(f, _)| f.starts_with("sim/")),
         "sim/ may never appear in FROZEN_EXCEPTIONS"
     );
+}
+
+#[test]
+fn values_layer_rule_forbids_all_upper_layers() {
+    let (_, forbidden) = LAYER_RULES
+        .iter()
+        .find(|(layer, _)| *layer == "values")
+        .expect("LAYER_RULES must scan src/values");
+    for root in [
+        "assets", "util", "sim", "rules", "map", "render", "ui", "app", "audio", "net",
+    ] {
+        assert!(
+            forbidden.contains(&root),
+            "values/ must forbid dependency on `{root}`: {forbidden:?}"
+        );
+    }
+    assert!(src_root().join("values").is_dir());
 }
 
 /// The Phase 1 chains and construction layers read admitted rules and topology.
