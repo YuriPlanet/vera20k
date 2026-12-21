@@ -29,10 +29,10 @@ AllowBerzerkOnAllies=false         ; 布尔值
 `Psychedelic=yes` 弹头会跳过 Ares 的阵营目标检查（`CanTargetHouse`），与 Phobos 的
 Ares 兼容钩子一致；未启用 Ares 时本来就没有该检查。
 
+该开关只影响 `Psychedelic=yes` 的狂暴判定：不会让其他心控弹头作用于友军；原版的
+`AffectsAllies=no`、心灵免疫和建筑免疫仍会拒绝目标。由于上文所述的 Ares
+`CanTargetHouse` 检查会被跳过，Phobos 开启时 Ares 自己的 `AffectsOwner=no`
+也无法拒绝这类 `Psychedelic=yes` 弹头。
+
 该键是布尔值，默认 `false`。Phobos 关闭或保持默认值时，原版的友军拒绝仍然存在。
 该值与默认值不同时会进入多人规则摘要。
-
-## 残余差异
-
-该开关只影响 `Psychedelic=yes` 的狂暴判定；不会让其他心控弹头作用于友军，也不会
-绕过 `AffectsAllies`、`AffectsOwn`、心灵免疫或建筑免疫。

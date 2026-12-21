@@ -36,13 +36,15 @@ gleichzeitig aktiv, wird für `Psychedelic=yes`-Warheads die
 Ares-Hauszielprüfung (`CanTargetHouse`) übersprungen, wie in Phobos'
 Ares-Kompatibilitäts-Hook; ohne Ares gibt es diese Prüfung nicht.
 
+Der Schalter betrifft nur das Berserk-Gate für `Psychedelic=yes`: Er lässt
+andere Mind-Control-Warheads nicht auf Verbündete wirken, und das
+ursprüngliche `AffectsAllies=no`, Psionik-Immunität sowie Gebäudeimmunität
+lehnen das Ziel weiterhin ab. Da die oben beschriebene Ares-Prüfung
+(`CanTargetHouse`) übersprungen wird, kann auch Ares' eigenes
+`AffectsOwner=no` einen `Psychedelic=yes`-Warhead nicht ablehnen, solange
+Phobos aktiv ist.
+
 Der Schlüssel ist ein Boolean mit Standardwert `false`. Mit ausgeschaltetem
 Phobos oder beim Standardwert bleibt die ursprüngliche Ablehnung verbündeter
 Ziele bestehen. Sein von der Vorgabe abweichender Wert geht in den
 Mehrspieler-Regel-Digest ein.
-
-## Restabweichungen
-
-Der Schalter betrifft nur das Berserk-Gate für `Psychedelic=yes`; er lässt andere
-Mind-Control-Warheads nicht auf Verbündete wirken und umgeht weder
-`AffectsAllies`, `AffectsOwn`, Psionik-Immunität noch Gebäudeimmunität.
