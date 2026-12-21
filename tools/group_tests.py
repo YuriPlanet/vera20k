@@ -320,8 +320,8 @@ def undiscovered(root: Path, crates: dict[str, Crate]) -> list[str]:
     return found
 
 
-# The crates each low crate may be built on, through any number of path
-# dependencies, so an edit further up never rebuilds it. Tests may use more.
+# The crates each of these may be built on, through any number of path
+# dependencies, so an edit to any other never rebuilds it. Tests may use more.
 LOW_CRATES = {
     'vera20k-values': set(),
     'vera20k-wasm-ext-abi': {'vera20k-values'},
@@ -332,6 +332,11 @@ LOW_CRATES = {
                          'vera20k-sim-storage', 'vera20k-util', 'vera20k-values'},
     'vera20k-net': {'vera20k-relay-protocol', 'vera20k-sim-command', 'vera20k-util', 'vera20k-values'},
 }
+# The renderer reads the world, never the crates that run, save or load it.
+LOW_CRATES['vera20k-render'] = LOW_CRATES['vera20k-sim-base'] | {
+    'vera20k-gui', 'vera20k-i18n', 'vera20k-render-voxel', 'vera20k-sim-base', 'vera20k-sim-bridge',
+    'vera20k-sim-command', 'vera20k-sim-pathfinding', 'vera20k-sim-tracks', 'vera20k-sim-world',
+    'vera20k-skirmish-launch', 'vera20k-ui', 'vera20k-wasm-ext-abi'}
 
 
 def layer_problems(root: Path) -> list[str]:
@@ -346,7 +351,8 @@ def layer_problems(root: Path) -> list[str]:
         if name not in packages:
             tables = [data, *data.get('target', {}).values()]
             below = []
-            for key, entry in (item for table in tables for item in table.get('dependencies', {}).items()):
+            for key, entry in (item for table in tables for kind in ('dependencies', 'build-dependencies')
+                               for item in table.get(kind, {}).items()):
                 base = manifest.parent
                 if isinstance(entry, dict) and entry.get('workspace'):
                     base, entry = root, shared.get(key)

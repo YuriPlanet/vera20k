@@ -24,7 +24,6 @@ path = "lib.rs"
 values = ["values"]
 
 [features]
-test-support = []
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-values = []

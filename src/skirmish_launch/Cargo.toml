@@ -23,7 +23,7 @@ skirmish-launch = ["skirmish_launch"]
 
 [features]
 wasm = ["vera20k-util/wasm", "vera20k-rules/wasm", "vera20k-map/wasm", "vera20k-sim-base/wasm"]
-test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-map/test-support", "vera20k-sim-base/test-support", "vera20k-values/test-support"]
+test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-map/test-support", "vera20k-sim-base/test-support"]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-skirmish-launch = []

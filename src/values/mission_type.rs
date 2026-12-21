@@ -99,13 +99,6 @@ impl MissionType {
         self as u8
     }
 
-    /// Alias of `MissionType::id` for dispatch call sites.
-    #[cfg(any(test, feature = "test-support"))]
-    #[inline]
-    pub fn dispatch_id(self) -> u8 {
-        self as u8
-    }
-
     /// Map a wire id to its mission. Explicit match (no transmute) so a
     /// malformed map byte `>= 32` yields `None` rather than UB — lockstep-safe.
     pub fn from_id(id: u8) -> Option<Self> {

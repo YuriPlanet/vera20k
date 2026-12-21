@@ -9,8 +9,8 @@
 //! tracing, `VERA20K_SNAPSHOT_LAYOUT`, migration tables, gzip/zlib storage, or
 //! frozen release-save tests. Leaf clients (`vera20k-net`, `vera20k-render`,
 //! `vera20k-audio`, `vera20k-ui`) depend on narrower crates such as
-//! `vera20k-sim-command`, `vera20k-sim-base` or `vera20k-sim-world` and never
-//! on this crate or the `vera20k-sim` facade.
+//! `vera20k-sim-command`, `vera20k-sim-base` or `vera20k-sim-world`, and only
+//! their tests on this crate or the `vera20k-sim` facade.
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),

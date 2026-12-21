@@ -32,7 +32,7 @@ rules-o-z = ["rules", "test_fixture"]
 wasm = ["vera20k-util/wasm", "vera20k-assets/wasm"]
 # Test fixtures and helpers the engine's and the client's tests share; their
 # dev-dependencies enable it.
-test-support = ["vera20k-util/test-support", "vera20k-assets/test-support", "vera20k-values/test-support"]
+test-support = ["vera20k-util/test-support", "vera20k-assets/test-support"]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-rules-a-n = []

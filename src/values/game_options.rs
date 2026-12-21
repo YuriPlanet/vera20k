@@ -16,7 +16,7 @@ pub const fn is_selectable_game_speed(speed: u8) -> bool {
 }
 
 /// Whether a match can run at stored `speed`: SpeedNormalize
-/// ([`GameOptions::speed_normalize`]) has a table column for it (0..=7), or it
+/// (`GameOptions::speed_normalize`) has a table column for it (0..=7), or it
 /// is VERA's 90-tick preset. The menus offer fewer
 /// ([`is_selectable_game_speed`]).
 pub const fn is_stored_game_speed(speed: i32) -> bool {

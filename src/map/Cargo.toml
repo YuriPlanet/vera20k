@@ -35,7 +35,7 @@ wasm = ["vera20k-util/wasm", "vera20k-rules/wasm"]
 wasm-net = ["wasm", "vera20k-util/wasm-net"]
 # Test fixtures and helpers the engine's and the client's tests share; their
 # dev-dependencies enable it.
-test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-values/test-support"]
+test-support = ["vera20k-util/test-support", "vera20k-rules/test-support"]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-map = []
