@@ -16,9 +16,12 @@
 //! them; VERA draws the preview after every PLACE cell, which differs only
 //! for walls.
 //!
-//! VERA bakes the resolved palette into the strip's RGBA once per (type,
-//! shape, palette, house colour) and draws it through the placement overlay
-//! material, which carries the instance alpha.
+//! VERA bakes the resolved palette into a single-frame RGBA texture once per
+//! (type, shape, frame, palette, house colour) and draws it through the
+//! placement overlay material, which carries the instance alpha. Uploading
+//! only the selected frame avoids horizontal-strip overflow against
+//! `max_texture_dimension_2d` (8192 on integrated/Android GPUs, 16384 on
+//! discrete desktop GPUs).
 
 use std::collections::HashMap;
 
@@ -45,6 +48,7 @@ pub(crate) struct PlacementPreviewArt {
 struct PreviewKey {
     type_id: String,
     shape: Option<String>,
+    shape_frame: Option<i32>,
     palette: Option<String>,
     remap: Option<HouseColorIndex>,
     theater_name: String,
@@ -53,8 +57,9 @@ struct PreviewKey {
 
 struct CachedPreview {
     strip: CenteredShapeStrip,
-    /// Buildup's last first-half frame, or 0 for a custom shape/body.
-    default_frame: usize,
+    /// Frame index inside `strip` (0 for single-frame SHP uploads, or the
+    /// resolved frame for multi-frame `Picture=` strips).
+    frame: usize,
 }
 
 impl PlacementPreviewArt {
@@ -95,6 +100,7 @@ impl PlacementPreviewArt {
         let key = PreviewKey {
             type_id: type_id.to_owned(),
             shape: object.placement_preview_shape().map(str::to_owned),
+            shape_frame: object.placement_preview_shape_frame(),
             palette: object.placement_preview_palette().map(str::to_owned),
             remap: remap_house,
             theater_name: theater_name.to_owned(),
@@ -116,16 +122,7 @@ impl PlacementPreviewArt {
             self.cache.insert(key.clone(), loaded);
         }
         let cached = self.cache.get(&key)?.as_ref()?;
-        let frames = cached.strip.frame_count();
-        if frames == 0 {
-            return None;
-        }
-        let last = frames - 1;
-        let frame = object
-            .placement_preview_shape_frame()
-            .map_or(cached.default_frame, |frame| frame.max(0) as usize)
-            .min(last);
-        let mut instance = cached.strip.instance(frame, point, 0.0)?;
+        let mut instance = cached.strip.instance(cached.frame, point, 0.0)?;
         instance.alpha = alpha;
         self.current = Some(key);
         Some(instance)
@@ -169,15 +166,23 @@ impl PlacementPreviewArt {
                 .unwrap_or(unit_palette)
         };
 
+        let explicit_frame = object.placement_preview_shape_frame();
+
         // A missing or unreadable custom Shape falls through to the building's
         // own buildup/body, as Phobos' null TheaterSpecificSHP does.
         if let Some(name) = object.placement_preview_shape() {
             let name = with_extension(&theater_name_with_suffix(name, theater_ext), "shp");
-            if let Some(strip) = load_strip(device, queue, batch, assets, &[name], &palette) {
-                return Some(CachedPreview {
-                    strip,
-                    default_frame: 0,
-                });
+            if let Some(strip) = load_single_frame(
+                device,
+                queue,
+                batch,
+                assets,
+                &[name],
+                |_| 0,
+                explicit_frame,
+                &palette,
+            ) {
+                return Some(CachedPreview { strip, frame: 0 });
             }
         }
 
@@ -201,31 +206,34 @@ impl PlacementPreviewArt {
                     .and_then(|buildup| load(&buildup))
             {
                 let default_frame = (strip.frame_count() / 2).saturating_sub(1);
-                return Some(CachedPreview {
-                    strip,
-                    default_frame,
-                });
+                let frame =
+                    select_preview_frame(strip.frame_count(), default_frame, explicit_frame)?;
+                return Some(CachedPreview { strip, frame });
             }
-            return Some(CachedPreview {
-                strip: load(&body)?,
-                default_frame: 0,
-            });
+            let strip = load(&body)?;
+            let frame = select_preview_frame(strip.frame_count(), 0, explicit_frame)?;
+            return Some(CachedPreview { strip, frame });
         }
+
         let buildup_candidates = crate::render::sprite_atlas::buildup_shp_candidates(
             art,
             Some(rules),
             type_id,
             theater_name,
         );
-        if let Some(strip) = load_strip(device, queue, batch, assets, &buildup_candidates, &palette)
-        {
+        if let Some(strip) = load_single_frame(
+            device,
+            queue,
+            batch,
+            assets,
+            &buildup_candidates,
             // `LoadBuildup`'s last frame is `Frames / 2 - 1`; the SHP's second
             // half is its shadow. One-frame/empty art clamps to frame 0.
-            let default_frame = (strip.frame_count() / 2).saturating_sub(1);
-            return Some(CachedPreview {
-                strip,
-                default_frame,
-            });
+            |frames| (frames / 2).saturating_sub(1),
+            explicit_frame,
+            &palette,
+        ) {
+            return Some(CachedPreview { strip, frame: 0 });
         }
 
         let image_id = art.resolve_effective_image_id(type_id, &object.image);
@@ -236,15 +244,37 @@ impl PlacementPreviewArt {
             theater_ext,
             theater_name,
         );
-        let strip = load_strip(device, queue, batch, assets, &body_candidates, &palette)?;
-        Some(CachedPreview {
-            strip,
-            default_frame: 0,
-        })
+        let strip = load_single_frame(
+            device,
+            queue,
+            batch,
+            assets,
+            &body_candidates,
+            |_| 0,
+            explicit_frame,
+            &palette,
+        )?;
+        Some(CachedPreview { strip, frame: 0 })
     }
 }
 
 pub(crate) use crate::app::presentation::placement_geometry::preview_screen_point;
+
+fn select_preview_frame(
+    frame_count: usize,
+    default_frame: usize,
+    explicit_frame: Option<i32>,
+) -> Option<usize> {
+    if frame_count == 0 {
+        return None;
+    }
+    let last = frame_count - 1;
+    Some(
+        explicit_frame
+            .map_or(default_frame, |frame| frame.max(0) as usize)
+            .min(last),
+    )
+}
 
 /// Phobos `ApplyTheaterSuffixToString` plus the `.shp`/`.pal` extension rule:
 /// the first `~~~` becomes the active theater extension (e.g. `tem`).
@@ -267,12 +297,18 @@ fn load_named_palette(assets: &AssetManager, name: &str) -> Option<Palette> {
     Palette::from_bytes(assets.get_ref(name)?).ok()
 }
 
-fn load_strip(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "single-frame SHP upload forwards device, assets, candidates and frame selection"
+)]
+fn load_single_frame(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     batch: &BatchRenderer,
     assets: &AssetManager,
     candidates: &[String],
+    default_frame_for: impl Fn(usize) -> usize,
+    explicit_frame: Option<i32>,
     palette: &Palette,
 ) -> Option<CenteredShapeStrip> {
     for name in candidates {
@@ -282,8 +318,15 @@ fn load_strip(
         let Ok(shp) = ShpFile::from_bytes(bytes) else {
             continue;
         };
+        let Some(frame) = select_preview_frame(
+            shp.frames.len(),
+            default_frame_for(shp.frames.len()),
+            explicit_frame,
+        ) else {
+            continue;
+        };
         if let Some(strip) =
-            CenteredShapeStrip::from_shp_on_device(device, queue, batch, &shp, palette)
+            CenteredShapeStrip::from_shp_frame_on_device(device, queue, batch, &shp, frame, palette)
         {
             return Some(strip);
         }
