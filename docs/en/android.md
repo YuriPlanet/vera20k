@@ -940,7 +940,8 @@ Drag one finger across the battlefield to box-select, double-tap one of your
 units to select the visible units of its type, or hold a unit to inspect it.
 Drag two fingers to move the map and pinch to zoom by default. The stick in the lower left also moves the camera
 without changing the selection. With **Camera Stick** off, dragging one finger
-moves the map instead, and holding empty ground starts the selection box. Open **Teams**: hold a team number to assign
+moves the map instead, and holding empty ground starts the selection box.
+Tap with two fingers to right-click, which clears the selection. Open **Teams**: hold a team number to assign
 the current selection, then tap to recall it.
 
 **Orders** offers attack move, force fire and the other keyboard orders;
