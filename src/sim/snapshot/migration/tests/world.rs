@@ -693,6 +693,165 @@ fn an_anim_in_flight_converts_without_an_invoker() {
     });
 }
 
+/// The DestroyAnim writer added death facts to `AnimObject` without a history
+/// entry. An older world holding an anim converts, reading those fields as
+/// their defaults.
+#[test]
+fn old_phobos_saves_restore_anim_death_defaults() {
+    use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
+
+    crate::test_fixture::on_game_stack(|| {
+        let fixture = "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav";
+        let mut current =
+            crate::sim::snapshot::storage::decode(crate::test_fixture::bytes(fixture)).unwrap();
+        migrate(&mut current).unwrap();
+        let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+
+        let id = 0x00F0_0000;
+        let type_id = snapshot.sim.intern("TESTANIM");
+        let anim = AnimObject::new_unattached_for_test(
+            id,
+            0x00F0_0000,
+            type_id,
+            AnimWorldCoord {
+                x: 2_688,
+                y: 2_944,
+                z: 0,
+            },
+            AnimRuntime {
+                current_frame: 3,
+                frame_step: 1,
+                delay_remaining: 0,
+                rate_reload: 2,
+                frame_timer: crate::sim::timer::CdTimer::started(0, 2),
+                loop_remaining: 1,
+                first_ai_guard: false,
+                constructor_reverse: false,
+                inactive: false,
+                paused: false,
+                temporal_paused: false,
+                is_veins: false,
+            },
+        );
+        assert!(
+            snapshot
+                .sim
+                .anims_mut_for_test()
+                .insert_for_test(anim.clone())
+                .is_none()
+        );
+
+        let missing: &[(&str, &[&str])] = &[(
+            "AnimObject",
+            &[
+                "from_death_unit",
+                "death_unit_facing",
+                "death_unit_has_turret",
+                "death_unit_turret_facing",
+            ],
+        )];
+        let base = previous_layout(PHOBOS_ALTERNATE_FLH).unwrap();
+        // Write the older layout's bytes independently of the history entry
+        // under test, so forgetting it still fails here.
+        let mut absent_fields = base.absent_fields.to_vec();
+        for &entry in missing {
+            if !absent_fields.contains(&entry) {
+                absent_fields.push(entry);
+            }
+        }
+        let absent_fields: &'static _ = Box::leak(absent_fields.into_boxed_slice());
+        let old_writer = save_codec::PreviousLayout {
+            absent_fields,
+            ..base
+        };
+        let mut old = save_codec::serialize_previous(&snapshot, &old_writer).unwrap();
+        let preamble = save_codec::serialize(&GameSnapshotPreamble {
+            product_magic: SNAPSHOT_PRODUCT_MAGIC,
+            envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+            layout: PHOBOS_ALTERNATE_FLH,
+        })
+        .unwrap();
+        old[..preamble.len()].copy_from_slice(&preamble);
+        migrate(&mut old).unwrap();
+        let converted = GameSnapshot::load_with_resources(&old).unwrap();
+        assert_eq!(
+            converted
+                .sim
+                .anims()
+                .find(|&(anim_id, _)| *anim_id == id)
+                .map(|(_, anim)| anim),
+            Some(&anim)
+        );
+    });
+}
+
+#[test]
+fn nonempty_overlay_walls_convert_from_bytes_to_words() {
+    use crate::rules::ruleset::RuleSet;
+
+    crate::test_fixture::on_game_stack(|| {
+        let fixture = "tools/save_compatibility/fixtures/main-5c39b4800.sav";
+        let mut current =
+            crate::sim::snapshot::storage::decode(crate::test_fixture::bytes(fixture)).unwrap();
+        migrate(&mut current).unwrap();
+        let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+        let walls = vec![2, 26, 243, 250, 6];
+        snapshot
+            .scenario_resources
+            .as_mut()
+            .expect("fixture holds scenario resources")
+            .test_processed_rules_mut()
+            .test_set_overlay_walls(walls.clone());
+        let layout = PHOBOS_FACTORY_RESTRICTIONS;
+        let previous = previous_layout(layout).unwrap();
+        let mut old = save_codec::serialize_previous(&snapshot, &previous).unwrap();
+        let preamble = save_codec::serialize(&GameSnapshotPreamble {
+            product_magic: SNAPSHOT_PRODUCT_MAGIC,
+            envelope_version: SNAPSHOT_ENVELOPE_VERSION,
+            layout,
+        })
+        .unwrap();
+        old[..preamble.len()].copy_from_slice(&preamble);
+        let narrow = [5u64.to_le_bytes().as_slice(), &[2, 26, 243, 250, 6]].concat();
+        assert!(old.windows(narrow.len()).any(|window| window == narrow));
+        let mut converted = old.clone();
+        migrate(&mut converted).unwrap();
+        let wide = [
+            5u64.to_le_bytes().as_slice(),
+            &[2, 0, 26, 0, 243, 0, 250, 0, 6, 0],
+        ]
+        .concat();
+        assert!(converted.windows(wide.len()).any(|window| window == wide));
+        let restored = GameSnapshot::load_with_resources(&converted).unwrap();
+        let rules = RuleSet::from_processed_rules(
+            restored
+                .scenario_resources
+                .as_ref()
+                .expect("converted resources")
+                .processed_rules(),
+        )
+        .unwrap();
+        assert_eq!(rules.general.building_types.overlay_walls, walls);
+
+        let tail = b"state the runtime resets when a player loads";
+        let mut named = old;
+        named.extend_from_slice(tail);
+        let named = migrate_named(named, "renamed overlay walls").unwrap();
+        let (named_snapshot, remainder) =
+            save_codec::deserialize_with_remainder::<GameSnapshot>(&named).unwrap();
+        assert_eq!(remainder, tail);
+        let named_rules = RuleSet::from_processed_rules(
+            named_snapshot
+                .scenario_resources
+                .as_ref()
+                .expect("named converted resources")
+                .processed_rules(),
+        )
+        .unwrap();
+        assert_eq!(named_rules.general.building_types.overlay_walls, walls);
+    });
+}
+
 #[test]
 fn pre_derelict_manager_store_save_retains_the_original_world_bytes() {
     crate::test_fixture::on_game_stack(|| {
