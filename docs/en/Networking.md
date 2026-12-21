@@ -1586,7 +1586,9 @@ command stream above is an intentional adaptation.
   player's dropship loadout as a count and up to fifteen candidate indices in
   a 16-byte body. It is positional: entry `k` is slot `k` (dropship `k / 5`),
   255 an empty slot, 254 the map's fixed unit kept in that slot, 200 + n the
-  dropship's initial unit n, and any value below 200 a candidate index. The 0x33 body is a native House slot byte, an
+  dropship's initial unit n, and any value below 200 a candidate index. Record
+  0x39 has the same body and carries a player's picks while they still choose,
+  for observers, live watchers and replays only. The 0x33 body is a native House slot byte, an
   inner economic opcode byte, and 21 bytes of inner payload with zero padding.
   The event header still authenticates the issuing source. The simulation
   requires FullControl over the target. Ordinary production, placement and
@@ -1618,10 +1620,22 @@ live watchers never choose a loadout, are not counted as loadout players and
 do not hold the phase open. The phase is in the saved game and the sync hash;
 a replay plays it from its records.
 
+While a player chooses, their client sends a 0x39 draft record when the picks
+change, at most four times a second. Each peer lays it over that player's
+fresh draft, as 0x38 would, but keeps the result only as a preview: it moves no
+money, keeps no loadout, is not saved and is outside the sync hash. A 0x38
+commit replaces the preview, a draft from a player who has committed or from
+outside the phase is refused, and the previews are dropped when the phase
+closes. Observer Houses, live watchers and replays of the match open a
+read-only loadout screen on the first player still choosing. It shows that
+player's look, units, money and the shared countdown, and Tab, Left and Right
+change the player watched. The world keeps running under this screen, in a
+replay too.
+
 ### Dropship loadout compatibility
 
 A released game sends one 0x38 record per player when that player continues or
-the online countdown expires. The existing build check refuses a mixed room
+the online countdown expires, and 0x39 drafts while they choose. The existing build check refuses a mixed room
 before play, so an older peer never receives 0x38 and never meets the phase.
 Rolling back the feature removes the online loadout screen and the phase
 again; dropship teams for human houses then bring nothing.

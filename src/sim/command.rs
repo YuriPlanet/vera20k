@@ -563,6 +563,10 @@ pub const VERA_MODULE_MESSAGE_PAYLOAD_LEN: u8 = 2 + MODULE_MESSAGE_BYTES as u8;
 pub const VERA_DROPSHIP_LOADOUT_OPCODE: u8 = 0x38;
 /// Count followed by up to fifteen indices, with zero padding.
 pub const VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN: u8 = 16;
+/// VERA-only: one House's dropship picks while it still chooses, for
+/// observers, live watchers and replays. Presentation only: it never moves
+/// money or loadouts and is outside the sync hash. Same body as 0x38.
+pub const VERA_DROPSHIP_DRAFT_OPCODE: u8 = 0x39;
 /// The largest message (RFC 0001 15.4).
 pub const MODULE_MESSAGE_BYTES: usize = vera20k_wasm_ext_abi::MAX_MESSAGE_BYTES;
 /// VERA-only: `SPECIAL_PLACE` scoped to a specific provider building id for
@@ -670,7 +674,9 @@ pub fn event_body_len(opcode: u8) -> Option<u8> {
         TARGET_HOUSE_OPCODE => Some(TARGET_HOUSE_PAYLOAD_LEN),
         VERA_MODULE_MESSAGE_OPCODE => Some(VERA_MODULE_MESSAGE_PAYLOAD_LEN),
         VERA_SILO_SUPER_OPCODE => Some(VERA_SILO_SUPER_PAYLOAD_LEN),
-        VERA_DROPSHIP_LOADOUT_OPCODE => Some(VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN),
+        VERA_DROPSHIP_LOADOUT_OPCODE | VERA_DROPSHIP_DRAFT_OPCODE => {
+            Some(VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN)
+        }
         // Ares 3.0 1006A130: TrenchRedirectClick (0x60) carries 10 bytes. Only
         // a game Ares plays in raises one (`context_order`'s trench Enter).
         ARES_TRENCH_REDIRECT_OPCODE => Some(ARES_TRENCH_REDIRECT_PAYLOAD_LEN),
@@ -1053,23 +1059,34 @@ pub struct DropshipLoadoutRecord {
 
 impl DropshipLoadoutRecord {
     pub fn encode(&self) -> Option<CommandRecord> {
+        self.encode_as(VERA_DROPSHIP_LOADOUT_OPCODE)
+    }
+
+    pub fn decode(record: &CommandRecord) -> Option<Self> {
+        Self::decode_as(record, VERA_DROPSHIP_LOADOUT_OPCODE)
+    }
+
+    /// The same picks as a 0x39 draft preview.
+    pub fn encode_draft(&self) -> Option<CommandRecord> {
+        self.encode_as(VERA_DROPSHIP_DRAFT_OPCODE)
+    }
+
+    pub fn decode_draft(record: &CommandRecord) -> Option<Self> {
+        Self::decode_as(record, VERA_DROPSHIP_DRAFT_OPCODE)
+    }
+
+    fn encode_as(&self, opcode: u8) -> Option<CommandRecord> {
         if self.picks.len() > 15 {
             return None;
         }
         let mut payload = [0u8; VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN as usize];
         payload[0] = self.picks.len() as u8;
         payload[1..1 + self.picks.len()].copy_from_slice(&self.picks);
-        CommandRecord::encode(
-            VERA_DROPSHIP_LOADOUT_OPCODE,
-            i32::from(self.house_id),
-            self.frame,
-            &payload,
-        )
-        .ok()
+        CommandRecord::encode(opcode, i32::from(self.house_id), self.frame, &payload).ok()
     }
 
-    pub fn decode(record: &CommandRecord) -> Option<Self> {
-        if record.opcode() != VERA_DROPSHIP_LOADOUT_OPCODE {
+    fn decode_as(record: &CommandRecord, opcode: u8) -> Option<Self> {
+        if record.opcode() != opcode {
             return None;
         }
         let payload = &record.payload()[..usize::from(VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN)];
@@ -2180,6 +2197,9 @@ pub enum Command {
     },
     /// One ordered loadout event from the header's issuing House.
     DropshipLoadout { picks: Vec<u8> },
+    /// The issuing House's picks while it still chooses (0x39), shown to
+    /// observers, watchers and replays. Presentation only.
+    DropshipDraft { picks: Vec<u8> },
 }
 
 /// A local selection clears first, removes individual members, then
@@ -2284,7 +2304,8 @@ impl Command {
             | Self::SynchronizedRecord { .. }
             | Self::AssignControlGroup { .. }
             | Self::ModuleMessage { .. }
-            | Self::DropshipLoadout { .. } => [None, None],
+            | Self::DropshipLoadout { .. }
+            | Self::DropshipDraft { .. } => [None, None],
         };
         ids.into_iter().flatten()
     }
@@ -2348,7 +2369,8 @@ impl Command {
             | Self::SetLatencyFudge { .. }
             | Self::SynchronizedRecord { .. }
             | Self::ModuleMessage { .. }
-            | Self::DropshipLoadout { .. } => true,
+            | Self::DropshipLoadout { .. }
+            | Self::DropshipDraft { .. } => true,
         }
     }
 

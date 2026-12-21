@@ -657,6 +657,37 @@ fn dropship_opening_house(
     .then_some(house)
 }
 
+/// The player a non-player's read-only loadout view opens on: a lockstep
+/// match's loadout phase is about to run, this game watches it (a live
+/// watcher, a replay, or an observer House) and a player still chooses.
+fn dropship_spectated_house(
+    sim: &crate::sim::world::Simulation,
+    replaying: bool,
+) -> Option<crate::sim::intern::InternedId> {
+    let session = sim.session();
+    let loadouts = session.dropship_loadouts();
+    if !session.execution_topology().is_lockstep()
+        || !loadouts.enabled()
+        || loadouts.phase_length() != 0
+        || session.tick() != 0
+    {
+        return None;
+    }
+    let watching = replaying
+        || session.is_watching()
+        || session.replay_observer()
+        || sim
+            .control_projection()
+            .local_command_house()
+            .is_none_or(|house| session.is_observer_house(house));
+    if !watching {
+        return None;
+    }
+    sim.dropship_players()
+        .into_iter()
+        .find(|&house| !loadouts.has_committed(house))
+}
+
 pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadResult) {
     // Retiring Radar may record a service input after the outgoing frame.
     // Publish that frame before the retire/reset sequence.
@@ -1282,13 +1313,25 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             );
             // Start_Scenario -> Dropship_Screen (0x004B6C30), before the first
             // simulation frame. The picks enter the synchronized command path.
-            if !state.frontend.replays.playing() {
+            // Observers, live watchers and replays get a read-only view of
+            // the players' picks while the shared phase runs.
+            {
+                let replaying = state.frontend.replays.playing();
                 let opening = state
                     .match_state
                     .sim_runtime
                     .runtime()
-                    .and_then(|runtime| dropship_opening_house(&runtime.simulation));
-                if let Some(house) = opening {
+                    .and_then(|runtime| {
+                        let sim = &runtime.simulation;
+                        (!replaying)
+                            .then(|| dropship_opening_house(sim))
+                            .flatten()
+                            .map(|house| (house, false))
+                            .or_else(|| {
+                                dropship_spectated_house(sim, replaying).map(|house| (house, true))
+                            })
+                    });
+                if let Some((house, spectating)) = opening {
                     let screen = state.match_state.sim_runtime.runtime().map(|runtime| {
                         // `DropshipType=Sidebar` draws the side's sidebar art.
                         let sidebar =
@@ -1302,13 +1345,17 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                                     state.match_state.match_presentation.sidebar_layout_spec(),
                                 )
                             });
-                        crate::app::dropship_screen::DropshipScreen::new(
+                        let mut screen = crate::app::dropship_screen::DropshipScreen::new(
                             runtime,
                             house,
                             &state.renderer,
                             state.process_assets.manager(),
                             sidebar,
-                        )
+                        );
+                        if spectating {
+                            screen.spectate(runtime.simulation.dropship_players());
+                        }
+                        screen
                     });
                     // `DropshipTheme` music when set, else the edition's
                     // `LOADING` track; the look is `DropshipStyle`, and
@@ -1551,6 +1598,47 @@ mod game_speed_tests {
             .set_current_house_for_test(Some(owner));
         sim.install_watcher();
         assert_eq!(super::dropship_opening_house(&sim), None);
+    }
+
+    /// Observers, watchers and replays of a lockstep match get a read-only
+    /// view that opens on the first player still choosing; offline games
+    /// and a finished choice do not.
+    #[test]
+    fn a_watching_game_opens_the_spectator_view_on_a_player_still_choosing() {
+        use crate::map::basic::parse_basic_section;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::scenario_session::ScenarioGameMode;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=E1\n[E1]\nCost=200\nTechLevel=1\n",
+        ))
+        .unwrap();
+        let basic = parse_basic_section(&IniFile::from_str("[Basic]\nStartingDropships=1\n"));
+        let mut sim = Simulation::with_seed(7);
+        let player = sim.intern("Player");
+        let observer = sim.intern("Observer");
+        sim.houses_mut_for_test()
+            .register(HouseState::new(player, 0, None, true, 1000, 10));
+        sim.houses_mut_for_test()
+            .register(HouseState::new(observer, 1, None, true, 0, 10));
+        sim.read_map_dropship_loadouts(&basic, &rules);
+        sim.session_mut_for_test()
+            .install_observer_houses_for_test(vec![observer]);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(observer));
+
+        // Offline there is no shared phase to watch.
+        sim.session_mut_for_test().set_game_mode(ScenarioGameMode::Skirmish);
+        assert_eq!(super::dropship_spectated_house(&sim, true), None);
+
+        sim.session_mut_for_test().set_game_mode(ScenarioGameMode::Lan);
+        assert_eq!(super::dropship_spectated_house(&sim, true), Some(player));
+        assert_eq!(super::dropship_spectated_house(&sim, false), Some(player));
+
+        // Nobody left to watch choose.
+        sim.commit_dropship_loadout(player, &[], &rules);
+        assert_eq!(super::dropship_spectated_house(&sim, true), None);
     }
 
     /// Production boundary for every watched match (lobby and external launch

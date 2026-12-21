@@ -1856,23 +1856,25 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 let candidates = self.dropship_candidates(rules, owner);
-                // Positional: entry k is slot k. 255 is an empty slot,
-                // 254 a fixed unit, 200..=253 the House's initial unit
-                // n - 200; an index naming no candidate is empty.
-                use crate::sim::dropship_loadout::SlotPick;
-                let selected: Vec<_> = picks
-                    .iter()
-                    .map(|&index| match index {
-                        255 => SlotPick::Empty,
-                        254 => SlotPick::Fixed,
-                        200..=253 => SlotPick::Initial(index - 200),
-                        index => candidates
-                            .get(usize::from(index))
-                            .cloned()
-                            .map_or(SlotPick::Empty, SlotPick::Bought),
-                    })
-                    .collect();
+                let selected =
+                    crate::sim::dropship_loadout::decode_slot_picks(picks, &candidates);
                 self.commit_dropship_slots(owner, &selected, rules);
+                Ok(())
+            }
+            Command::DropshipDraft { picks } => {
+                let Some(owner) = self.interner.key_id(command_owner) else {
+                    return Err(CommandRefusal::Other);
+                };
+                // Only a player still choosing during the phase previews.
+                if !self.houses.contains_key(&owner)
+                    || !self.dropship_phase_active()
+                    || !self.dropship_players().contains(&owner)
+                    || self.session.dropship_loadouts().has_committed(owner)
+                    || picks.len() > 15
+                {
+                    return Err(CommandRefusal::Other);
+                }
+                self.preview_dropship_draft(owner, picks, rules);
                 Ok(())
             }
             Command::Destruct => {

@@ -677,9 +677,65 @@ pub(crate) struct DropshipScreen {
     remastered_art: Option<RemasteredBackdrop>,
     /// Whole-pixel hangar scale for the cached sidebar window size.
     hangar_scale: i32,
+    /// An observer's, live watcher's or replay's read-only view of the
+    /// players' picks; `house` is the player watched.
+    pub(crate) spectator: Option<Spectator>,
+    /// Online: the draft last sent as a 0x39 preview, and when.
+    sent_draft: Option<(Vec<u8>, u64)>,
+}
+
+/// The read-only view a non-player gets while the players choose.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Spectator {
+    /// The players choosing, in House order.
+    pub(crate) players: Vec<InternedId>,
+    /// The player Tab or the arrow keys asked for; the next frame opens
+    /// the screen for them (their side's look, list and money).
+    pub(crate) view_request: Option<InternedId>,
+}
+
+impl Spectator {
+    /// The player after (or before) `house`, wrapping around.
+    pub(crate) fn next(&self, house: InternedId, forward: bool) -> Option<InternedId> {
+        let count = self.players.len();
+        if count == 0 {
+            return None;
+        }
+        let at = self.players.iter().position(|&p| p == house);
+        let index = match (at, forward) {
+            (None, _) => 0,
+            (Some(i), true) => (i + 1) % count,
+            (Some(i), false) => (i + count - 1) % count,
+        };
+        self.players.get(index).copied()
+    }
 }
 
 impl DropshipScreen {
+    /// Make this a read-only view of `players`' picks: nothing can be
+    /// bought, sold, sent or edited.
+    pub(crate) fn spectate(&mut self, players: Vec<InternedId>) {
+        self.committed = true;
+        self.pressed = None;
+        self.drag = None;
+        self.spectator = Some(Spectator {
+            players,
+            view_request: None,
+        });
+    }
+
+    /// Tab, or Left/Right: watch the next or previous player.
+    pub(crate) fn cycle_view(&mut self, forward: bool) {
+        let house = self.house;
+        if let Some(spectator) = self.spectator.as_mut()
+            && let Some(next) = spectator.next(house, forward)
+            && next != house
+        {
+            spectator.view_request = Some(next);
+            self.sound = Some(crate::app::ui_sound::UiSound::GuiTab);
+        }
+    }
+
     /// Opening music theme: an explicit `DropshipTheme` music value, else
     /// the active edition's `LOADING` track. `DropshipTheme` never chooses
     /// the look; that is `DropshipStyle`.
@@ -868,6 +924,8 @@ impl DropshipScreen {
             save_requested: false,
             edit_status: None,
             edit_status_until_ms: 0,
+            spectator: None,
+            sent_draft: None,
         };
         screen.opened_layout = screen.layout.clone();
         // `DropshipType=Sidebar`, when the side's sidebar art is loaded.
@@ -1549,29 +1607,7 @@ pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchSt
         .interner()
         .resolve(screen.house)
         .to_owned();
-    use crate::sim::dropship_loadout::SlotPick;
-    // 255 empty, 254 fixed, 200 + n the initial unit n, else the
-    // candidate's index (below 200).
-    let mut picks: Vec<u8> = screen
-        .draft
-        .slot_picks()
-        .iter()
-        .map(|pick| match pick {
-            SlotPick::Empty => EMPTY_SLOT,
-            SlotPick::Fixed => 254,
-            SlotPick::Initial(n) => 200u8.saturating_add(*n).min(253),
-            SlotPick::Bought(ty) => screen
-                .candidates
-                .iter()
-                .position(|c| c == ty)
-                .and_then(|index| u8::try_from(index).ok())
-                .filter(|&index| index < 200)
-                .unwrap_or(EMPTY_SLOT),
-        })
-        .collect();
-    while picks.last() == Some(&EMPTY_SLOT) {
-        picks.pop();
-    }
+    let picks = record_picks(screen);
     let issued = match_state
         .try_schedule_command(&owner, Command::DropshipLoadout { picks })
         .is_some();
@@ -1592,6 +1628,176 @@ pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchSt
         screen.committed_at_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     }
     false
+}
+
+/// The draft as a positional loadout record: 255 empty, 254 fixed,
+/// 200 + n the initial unit n, else the candidate's index (below 200).
+/// Trailing empty slots are left off.
+fn record_picks(screen: &DropshipScreen) -> Vec<u8> {
+    use crate::sim::dropship_loadout::SlotPick;
+    let mut picks: Vec<u8> = screen
+        .draft
+        .slot_picks()
+        .iter()
+        .map(|pick| match pick {
+            SlotPick::Empty => EMPTY_SLOT,
+            SlotPick::Fixed => 254,
+            SlotPick::Initial(n) => 200u8.saturating_add(*n).min(253),
+            SlotPick::Bought(ty) => screen
+                .candidates
+                .iter()
+                .position(|c| c == ty)
+                .and_then(|index| u8::try_from(index).ok())
+                .filter(|&index| index < 200)
+                .unwrap_or(EMPTY_SLOT),
+        })
+        .collect();
+    while picks.last() == Some(&EMPTY_SLOT) {
+        picks.pop();
+    }
+    picks
+}
+
+/// How often a changed draft may go out as a 0x39 preview.
+const DRAFT_PREVIEW_MS: u64 = 250;
+
+/// Online, a player still choosing shares a changed draft at most every
+/// [`DRAFT_PREVIEW_MS`], so observers, live watchers and the replay see the
+/// picks as they are made. The first frame only notes the opening draft.
+fn send_draft_preview(
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    now_ms: u64,
+) {
+    if !match_state.session_mode().is_network() {
+        return;
+    }
+    let Some(screen) = match_state.dropship_screen.as_ref() else {
+        return;
+    };
+    if screen.committed || screen.spectator.is_some() || screen.editing_layout() {
+        return;
+    }
+    let picks = record_picks(screen);
+    let send = match &screen.sent_draft {
+        None => false,
+        Some((sent, at)) => *sent != picks && now_ms.saturating_sub(*at) >= DRAFT_PREVIEW_MS,
+    };
+    let first = screen.sent_draft.is_none();
+    if !send && !first {
+        return;
+    }
+    if send {
+        let Some(owner) = match_state
+            .sim_runtime
+            .runtime()
+            .map(|runtime| runtime.simulation.interner().resolve(screen.house).to_owned())
+        else {
+            return;
+        };
+        if match_state
+            .try_schedule_command(&owner, Command::DropshipDraft { picks: picks.clone() })
+            .is_none()
+        {
+            return;
+        }
+    }
+    if let Some(screen) = match_state.dropship_screen.as_mut() {
+        screen.sent_draft = Some((picks, now_ms));
+    }
+}
+
+/// A spectator's screen each frame: a view another player asked for opens
+/// with that player's look, list and money; then the watched player's
+/// latest picks and the player list come from the simulation.
+pub(crate) fn refresh_spectator(state: &mut crate::app::AppState) {
+    let Some(request) = state
+        .match_state
+        .dropship_screen
+        .as_ref()
+        .and_then(|screen| screen.spectator.as_ref())
+        .map(|spectator| spectator.view_request)
+    else {
+        return;
+    };
+    if let Some(house) = request
+        && let Some(runtime) = state.match_state.sim_runtime.runtime()
+    {
+        let sidebar = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            state.match_state.presentation_view(),
+            Some(&runtime.resources.rules),
+        )
+        .map(|atlas| {
+            (
+                atlas,
+                state.match_state.match_presentation.sidebar_layout_spec(),
+            )
+        });
+        let mut next = DropshipScreen::new(
+            runtime,
+            house,
+            &state.renderer,
+            state.process_assets.manager(),
+            sidebar,
+        );
+        next.spectate(runtime.simulation.dropship_players());
+        if let Some(old) = state.match_state.dropship_screen.as_ref() {
+            next.cursor = old.cursor;
+            next.sound = old.sound;
+        }
+        state.match_state.dropship_screen = Some(next);
+    }
+    let Some(runtime) = state.match_state.sim_runtime.runtime() else {
+        return;
+    };
+    let Some(screen) = state.match_state.dropship_screen.as_mut() else {
+        return;
+    };
+    let sim = &runtime.simulation;
+    screen.draft = sim.dropship_preview(screen.house);
+    if let Some(spectator) = screen.spectator.as_mut() {
+        spectator.players = sim.dropship_players();
+        spectator.view_request = None;
+    }
+}
+
+/// The status line's name for a House.
+fn player_name(sim: &crate::sim::world::Simulation, house: InternedId) -> String {
+    sim.interner().resolve(house).to_owned()
+}
+
+/// A player's row in the ready list; a spectator's watched player has a
+/// `>` before it.
+fn player_line(
+    screen: &DropshipScreen,
+    sim: &crate::sim::world::Simulation,
+    house: InternedId,
+    ready: bool,
+) -> String {
+    let watched = screen.spectator.is_some() && house == screen.house;
+    format!(
+        "{}{} {}",
+        if watched { "> " } else { "" },
+        if ready { "[Ready]" } else { "[ ... ]" },
+        player_name(sim, house)
+    )
+}
+
+/// A spectator's status: whom they watch, the shared wait, and the key
+/// that changes player. `None` for a player's own screen.
+fn spectator_status(
+    screen: &DropshipScreen,
+    runtime: Option<&crate::sim::runtime::SimRuntime>,
+    status: Option<String>,
+) -> Option<String> {
+    let Some(spectator) = screen.spectator.as_ref() else {
+        return status;
+    };
+    let name = runtime.map_or_else(String::new, |runtime| {
+        player_name(&runtime.simulation, screen.house)
+    });
+    let status = status.map_or_else(String::new, |status| format!(" - {status}"));
+    let keys = if spectator.players.len() > 1 { "  (Tab: next player)" } else { "" };
+    Some(format!("Watching {name}{status}{keys}"))
 }
 
 /// What the screen shows of the wait, from the synchronized loadout phase
@@ -1647,7 +1853,8 @@ pub(crate) fn wait(
     let screen = match_state.dropship_screen.as_ref()?;
     let runtime = match_state.sim_runtime.runtime()?;
     let general = &runtime.resources.rules.general;
-    if !match_state.session_mode().is_network() {
+    // A spectator reads the shared phase in a replay too.
+    if !match_state.session_mode().is_network() && screen.spectator.is_none() {
         return Some(offline_wait(screen, general, now_ms));
     }
     let sim = &runtime.simulation;
@@ -1677,7 +1884,13 @@ pub(crate) fn wait(
         .into_iter()
         .filter(|&house| !loadouts.has_committed(house))
         .count();
-    Some(if screen.committed {
+    // A spectator sees the watched player's state.
+    let ready = if screen.spectator.is_some() {
+        loadouts.has_committed(screen.house)
+    } else {
+        screen.committed
+    };
+    Some(if ready {
         Wait::Others {
             pending,
             seconds: deadline,
@@ -1697,6 +1910,7 @@ pub(crate) fn advance(
     now_ms: u64,
 ) -> bool {
     let network = match_state.session_mode().is_network();
+    send_draft_preview(match_state, now_ms);
     match wait(match_state, now_ms) {
         Some(Wait::Choosing(Some(seconds)))
             if (!network && seconds == 0 || network && seconds <= 1)
@@ -1883,6 +2097,7 @@ pub(crate) fn render(
     destination: &wgpu::Texture,
 ) {
     use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
+    refresh_spectator(state);
     let cursor_frame = page_cursor_frame(state);
     let renderer = &state.renderer;
     let size = [
@@ -2242,6 +2457,7 @@ pub(crate) fn render(
             Some(Wait::Starting(seconds)) => Some(format!("Starting in {seconds}")),
             _ => None,
         });
+    let status = spectator_status(screen, runtime, status);
     if let Some(status) = status {
         text(
             &mut texts,
@@ -2252,7 +2468,7 @@ pub(crate) fn render(
             YELLOW,
         );
     }
-    if state.match_state.session_mode().is_network()
+    if (state.match_state.session_mode().is_network() || screen.spectator.is_some())
         && let Some(runtime) = runtime
     {
         let sim = &runtime.simulation;
@@ -2263,11 +2479,7 @@ pub(crate) fn render(
             text(
                 &mut texts,
                 renderer,
-                &format!(
-                    "{} {}",
-                    if ready { "[Ready]" } else { "[ ... ]" },
-                    sim.interner().resolve(*house)
-                ),
+                &player_line(screen, sim, *house, ready),
                 origin[0] + 8,
                 origin[1] + bg[1] - 15 - line * (players.len() - row) as i32,
                 if ready { [0.0, 1.0, 0.0] } else { [1.0; 3] },
@@ -4575,6 +4787,13 @@ fn render_remastered(
             }
             _ => None,
         });
+    let status_parts = match (status_parts, screen.spectator.is_some()) {
+        (Some((text, color, starting)), true) => {
+            spectator_status(screen, runtime, Some(text)).map(|text| (text, color, starting))
+        }
+        (None, true) => spectator_status(screen, runtime, None).map(|text| (text, pal.focus, false)),
+        (parts, false) => parts,
+    };
     if let Some((status, color, starting)) = status_parts {
         let sr = lay.status;
         filled(&mut solids, sr, pal.status_bg, 0.55);
@@ -4645,7 +4864,7 @@ fn render_remastered(
         );
     }
 
-    if state.match_state.session_mode().is_network()
+    if (state.match_state.session_mode().is_network() || screen.spectator.is_some())
         && let Some(runtime) = runtime
     {
         let sim = &runtime.simulation;
@@ -4657,7 +4876,7 @@ fn render_remastered(
         let first = lay.bottom[1] as f32 - line_h * players.len() as f32 - (5.0 * u);
         let max_w = players
             .iter()
-            .map(|house| format!("[Ready] {}", sim.interner().resolve(*house)))
+            .map(|house| player_line(screen, sim, *house, true))
             .map(|line| {
                 renderer
                     .bit_font
@@ -4680,11 +4899,7 @@ fn render_remastered(
         }
         for (row, house) in players.iter().enumerate() {
             let ready = loadouts.has_committed(*house);
-            let line = format!(
-                "{} {}",
-                if ready { "[Ready]" } else { "[ ... ]" },
-                sim.interner().resolve(*house)
-            );
+            let line = player_line(screen, sim, *house, ready);
             let y = (first + line_h * row as f32).round() as i32;
             neo_text_weighted(
                 &mut texts,
@@ -5189,6 +5404,8 @@ mod tests {
             theme: DropshipRemasteredTheme::default(),
             remastered_art: None,
             hangar_scale: 1,
+            spectator: None,
+            sent_draft: None,
         };
         (screen, keys, rules)
     }
@@ -5239,6 +5456,37 @@ mod tests {
         at(&mut s, SLOT_0, Some(false));
         assert_eq!(ids(&s)[0], Some("E1"));
         assert_eq!(s.selected.as_ref().map(|ty| ty.id.as_str()), Some("E1"));
+    }
+
+    #[test]
+    fn a_spectators_view_is_read_only_and_tab_cycles_the_players() {
+        let (mut s, keys, rules) = screen(2000);
+        let one = s.house;
+        let two = InternedId::from_index(2);
+        let three = InternedId::from_index(3);
+        s.spectate(vec![one, two, three]);
+        // Nothing can be bought, sold, sent or laid out.
+        s.pointer(E1, SIZE, Some(true), &keys, &rules);
+        s.pointer(E1, SIZE, Some(false), &keys, &rules);
+        s.right_click(SLOT_0, SIZE, &keys, &rules);
+        s.sell_all(&keys, &rules);
+        assert_eq!(ids(&s)[0], None);
+        assert_eq!(s.draft.money(), 2000);
+        s.toggle_layout_edit();
+        assert!(!s.editing_layout());
+        // Tab and Right go forward, Left back, wrapping around.
+        s.cycle_view(true);
+        assert_eq!(s.spectator.as_ref().unwrap().view_request, Some(two));
+        s.cycle_view(false);
+        assert_eq!(s.spectator.as_ref().unwrap().view_request, Some(three));
+        let spectator = s.spectator.as_ref().unwrap();
+        assert_eq!(spectator.next(three, true), Some(one));
+        assert_eq!(spectator.next(InternedId::from_index(9), true), Some(one));
+        // One player alone: there is no one else to watch.
+        let (mut alone, _, _) = screen(2000);
+        alone.spectate(vec![alone.house]);
+        alone.cycle_view(true);
+        assert_eq!(alone.spectator.as_ref().unwrap().view_request, None);
     }
 
     #[test]

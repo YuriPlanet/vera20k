@@ -126,6 +126,43 @@ pub enum SlotPick {
     Initial(u8),
 }
 
+/// A positional loadout record's entries: entry `k` is slot `k`. 255 is an
+/// empty slot, 254 a fixed unit, 200..=253 the House's initial unit
+/// n - 200; any other index names a candidate, and one naming none is empty.
+pub fn decode_slot_picks(picks: &[u8], candidates: &[LoadoutType]) -> Vec<SlotPick> {
+    picks
+        .iter()
+        .map(|&index| match index {
+            255 => SlotPick::Empty,
+            254 => SlotPick::Fixed,
+            200..=253 => SlotPick::Initial(index - 200),
+            index => candidates
+                .get(usize::from(index))
+                .cloned()
+                .map_or(SlotPick::Empty, SlotPick::Bought),
+        })
+        .collect()
+}
+
+/// Each player's picks as observers, watchers and replays see them during
+/// the loadout phase: the last 0x39 draft, then the accepted loadout.
+/// Presentation only: never saved, compared or hashed, so it cannot move
+/// the sync hash whoever sees it.
+#[derive(Debug, Clone, Default)]
+pub struct DraftPreviews(Vec<(InternedId, LoadoutDraft)>);
+
+impl PartialEq for DraftPreviews {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DraftPreviews {}
+
+impl std::hash::Hash for DraftPreviews {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 /// The scenario's loadout keys and every House's loadouts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadouts {
@@ -148,6 +185,9 @@ pub struct DropshipLoadouts {
     /// The online loadout phase while it runs.
     #[serde(default)]
     phase: Option<LoadoutPhase>,
+    /// What observers see of each player's picks while the phase runs.
+    #[serde(skip)]
+    previews: DraftPreviews,
     /// The closed phase's length in frames; 0 without one.
     #[serde(default)]
     phase_length: u32,
@@ -373,6 +413,7 @@ impl DropshipLoadouts {
             house_settings,
             houses: Vec::new(),
             phase: None,
+            previews: DraftPreviews::default(),
             phase_length: 0,
         }
     }
@@ -563,9 +604,50 @@ impl DropshipLoadouts {
         if settings.starting_dropships == 0 || self.has_committed(house) {
             return 0;
         }
-        // The pre-placed draft, emptied of all but its fixed units (an
-        // initial unit's price comes back), then rebuilt from the record:
-        // an initial unit kept costs nothing, one sold was refunded.
+        let draft = self.rebuild(houses, house, slots, candidates, rules);
+        // What the draft's money moved by: purchases, less refunds of the
+        // initial units sold. Pre-placed units cost nothing.
+        let spent = self.draft(houses, house).money - draft.money;
+        match settings.budget {
+            None if spent > 0 => credit_income::spend_money(houses, house, spent),
+            None if spent < 0 => credit_income::add_credits(houses, house, -spent),
+            // Phobos `AddUnusedMoneyToPlayer`: the unspent budget is the
+            // House's (`DropshipLoadoutClass` on accept in PR 2270).
+            Some(_) if settings.add_unused_money && draft.money > 0 => {
+                credit_income::add_credits(houses, house, draft.money);
+            }
+            _ => {}
+        }
+        let mut loadout = HouseLoadout {
+            house,
+            ..HouseLoadout::default()
+        };
+        for (index, pick) in draft.slots.iter().enumerate() {
+            if let Some(pick) = pick {
+                loadout.ships[index / SLOTS_PER_DROPSHIP].push(pick.clone());
+            }
+        }
+        let kept = draft.picks().count();
+        // Observers keep seeing the accepted slots, with the money left then.
+        if self.phase.is_some() {
+            self.set_preview(house, draft);
+        }
+        self.insert_house(loadout);
+        kept
+    }
+
+    /// `slots` laid on `house`'s fresh draft as [`Self::commit`] accepts
+    /// them: the pre-placed draft, emptied of all but its fixed units (an
+    /// initial unit's price comes back), then rebuilt from the record: an
+    /// initial unit kept costs nothing, one sold was refunded.
+    pub fn rebuild(
+        &self,
+        houses: &Houses,
+        house: InternedId,
+        slots: &[SlotPick],
+        candidates: &[LoadoutType],
+        rules: &RuleSet,
+    ) -> LoadoutDraft {
         let mut draft = self.draft(houses, house);
         let initials: Vec<(LoadoutType, u8)> = (0..draft.slots.len())
             .filter_map(|slot| match draft.origins[slot] {
@@ -595,31 +677,24 @@ impl DropshipLoadouts {
                 _ => {}
             }
         }
-        // What the draft's money moved by: purchases, less refunds of the
-        // initial units sold. Pre-placed units cost nothing.
-        let spent = self.draft(houses, house).money - draft.money;
-        match settings.budget {
-            None if spent > 0 => credit_income::spend_money(houses, house, spent),
-            None if spent < 0 => credit_income::add_credits(houses, house, -spent),
-            // Phobos `AddUnusedMoneyToPlayer`: the unspent budget is the
-            // House's (`DropshipLoadoutClass` on accept in PR 2270).
-            Some(_) if settings.add_unused_money && draft.money > 0 => {
-                credit_income::add_credits(houses, house, draft.money);
-            }
-            _ => {}
+        draft
+    }
+
+    /// The picks observers see for `house` while the phase runs, if it has
+    /// sent any ([`DraftPreviews`]).
+    pub fn preview(&self, house: InternedId) -> Option<&LoadoutDraft> {
+        self.previews
+            .0
+            .iter()
+            .find(|(owner, _)| *owner == house)
+            .map(|(_, draft)| draft)
+    }
+
+    fn set_preview(&mut self, house: InternedId, draft: LoadoutDraft) {
+        match self.previews.0.iter_mut().find(|(owner, _)| *owner == house) {
+            Some(entry) => entry.1 = draft,
+            None => self.previews.0.push((house, draft)),
         }
-        let mut loadout = HouseLoadout {
-            house,
-            ..HouseLoadout::default()
-        };
-        for (index, pick) in draft.slots.iter().enumerate() {
-            if let Some(pick) = pick {
-                loadout.ships[index / SLOTS_PER_DROPSHIP].push(pick.clone());
-            }
-        }
-        let kept = draft.picks().count();
-        self.insert_house(loadout);
-        kept
     }
 
     /// Keep the House loadouts in House order, so the saved and hashed state
@@ -818,6 +893,26 @@ impl crate::sim::world::Simulation {
         }
     }
 
+    /// Show `house`'s draft (positional 0x39 entries, as 0x38 carries them)
+    /// to observers. It moves no money and keeps no loadout.
+    pub(crate) fn preview_dropship_draft(&mut self, house: InternedId, picks: &[u8], rules: &RuleSet) {
+        let candidates = self.dropship_candidates(rules, house);
+        let slots = decode_slot_picks(picks, &candidates);
+        let loadouts = self.session.dropship_loadouts();
+        let draft = loadouts.rebuild(&self.houses, house, &slots, &candidates, rules);
+        self.session.dropship_loadouts_mut().set_preview(house, draft);
+    }
+
+    /// What an observer's screen shows for `house`: its last draft or
+    /// accepted slots, else its fresh draft.
+    pub fn dropship_preview(&self, house: InternedId) -> LoadoutDraft {
+        self.session
+            .dropship_loadouts()
+            .preview(house)
+            .cloned()
+            .unwrap_or_else(|| self.dropship_draft(house))
+    }
+
     /// Whether the loadout phase holds the world this frame.
     pub fn dropship_phase_active(&self) -> bool {
         self.session.dropship_loadouts().phase.is_some()
@@ -869,6 +964,7 @@ impl crate::sim::world::Simulation {
             Some(ready) if phase.frames >= ready + start => {
                 loadouts.phase = None;
                 loadouts.phase_length = phase.frames;
+                loadouts.previews = DraftPreviews::default();
                 // Test only (test/dropship-online).
                 log::info!(
                     "Dropship loadout phase closed: ready at {:?}, {} frames",

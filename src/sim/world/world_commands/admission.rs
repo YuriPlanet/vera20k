@@ -595,7 +595,8 @@ fn resolve_command_subject<'a>(
         | Command::SetLatencyFudge { .. }
         | Command::Cheer
         | Command::ModuleMessage { .. }
-        | Command::DropshipLoadout { .. } => CommandSubject::Primary(PrimaryHouse),
+        | Command::DropshipLoadout { .. }
+        | Command::DropshipDraft { .. } => CommandSubject::Primary(PrimaryHouse),
         Command::SellBuilding { entity_id }
         | Command::ToggleRepair { entity_id }
         | Command::SetBuildingOnLine { entity_id, .. }
@@ -724,8 +725,8 @@ fn resolve_native_command_subject(
         | crate::sim::command::VERA_SILO_SUPER_OPCODE
         | crate::sim::command::VERA_CYCLE_PRODUCER_OPCODE
         | SpecialPlaceRecord::OPCODE => CommandSubject::Primary(FullControl),
-        crate::sim::command::VERA_DROPSHIP_LOADOUT_OPCODE =>
-            CommandSubject::Primary(PrimaryHouse),
+        crate::sim::command::VERA_DROPSHIP_LOADOUT_OPCODE
+        | crate::sim::command::VERA_DROPSHIP_DRAFT_OPCODE => CommandSubject::Primary(PrimaryHouse),
         // Only decoded receivers above may execute synchronized records.
         _ => CommandSubject::Refused,
     }

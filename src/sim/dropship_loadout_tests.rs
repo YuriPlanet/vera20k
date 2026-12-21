@@ -1018,3 +1018,62 @@ fn a_countrys_phobos_keys_override_basic_and_unused_budget_is_paid_out() {
     // 1000 - 350 for the half-price Grizzly goes to the House's 50.
     assert_eq!(credit_income::available_money(&sim.houses, house), 700);
 }
+
+/// A 0x39 draft shows a player's picks to observers while they choose: it
+/// moves no money, keeps no loadout and leaves the sync hash alone. The
+/// accepted picks replace it, and the closing phase drops every preview.
+#[test]
+fn draft_previews_show_picks_without_money_loadouts_or_hash() {
+    let (mut sim, rules, one, two) =
+        phase_world("DropshipCountdown=10\nDropshipStartCountdown=0\n");
+    let draft = |sim: &mut Simulation, house: InternedId, picks: &[u8]| {
+        let record = sim
+            .encode_dropship_draft_record(house, picks)
+            .expect("an encodable draft");
+        assert_eq!(record.opcode(), crate::sim::command::VERA_DROPSHIP_DRAFT_OPCODE);
+        let decoded = crate::sim::command::DropshipLoadoutRecord::decode_draft(&record).unwrap();
+        assert!(crate::sim::command::DropshipLoadoutRecord::decode(&record).is_none());
+        let mut effects = crate::sim::world::FrameEffects::default();
+        sim.apply_command_with_overlays(
+            crate::sim::command::CommandSender::Player(None),
+            house,
+            &Command::DropshipDraft {
+                picks: decoded.picks,
+            },
+            &rules,
+            None,
+            &mut effects,
+        )
+    };
+    let hash = sim.state_hash();
+    assert_eq!(draft(&mut sim, one, &[0, 255, 1]), Ok(()));
+    let shown = sim.dropship_preview(one);
+    assert_eq!(shown.slots()[..3], [Some(e1()), None, Some(mtnk())]);
+    assert_eq!(shown.money(), 100);
+    assert_eq!(credit_income::available_money(&sim.houses, one), 1000);
+    assert!(!sim.session.dropship_loadouts().has_committed(one));
+    assert_eq!(sim.state_hash(), hash, "a preview is outside the hash");
+    // A player who sent nothing shows the fresh draft.
+    assert_eq!(sim.dropship_preview(two), sim.dropship_draft(two));
+
+    // The accepted picks replace the preview, with the money left then.
+    sim.commit_dropship_loadout(one, &[mtnk()], &rules);
+    let shown = sim.dropship_preview(one);
+    assert_eq!(shown.slots()[0], Some(mtnk()));
+    assert_eq!(shown.money(), 300);
+    assert_eq!(
+        draft(&mut sim, one, &[0]),
+        Err(CommandRefusal::Other),
+        "a ready player sends no more drafts"
+    );
+
+    sim.commit_dropship_loadout(two, &[], &rules);
+    sim.step_dropship_phase(&rules);
+    assert!(!sim.dropship_phase_active());
+    assert!(sim.session.dropship_loadouts().preview(one).is_none());
+    assert_eq!(
+        draft(&mut sim, two, &[0]),
+        Err(CommandRefusal::Other),
+        "no drafts once the phase is over"
+    );
+}

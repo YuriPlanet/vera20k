@@ -1103,6 +1103,7 @@ pub fn schedule_command_in_sim(
                 | Command::RemovePlayer { .. }
                 | Command::Ally { .. }
                 | Command::DropshipLoadout { .. }
+                | Command::DropshipDraft { .. }
         )
     {
         return None;
@@ -1147,6 +1148,10 @@ pub fn schedule_command_in_sim(
         }
         Command::DropshipLoadout { picks } => {
             let record = sim.encode_dropship_loadout_record(owner_id, &picks)?;
+            CommandEnvelope::synchronized(record, execute_tick)
+        }
+        Command::DropshipDraft { picks } => {
+            let record = sim.encode_dropship_draft_record(owner_id, &picks)?;
             CommandEnvelope::synchronized(record, execute_tick)
         }
         Command::ExitMatch => {

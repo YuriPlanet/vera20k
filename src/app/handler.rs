@@ -2177,6 +2177,27 @@ impl App {
                     }
                     return;
                 }
+                // VERA: a spectator's Tab, Left and Right change the
+                // player watched.
+                if fresh_press
+                    && matches!(code, KeyCode::Tab | KeyCode::ArrowLeft | KeyCode::ArrowRight)
+                    && state
+                        .match_state
+                        .dropship_screen
+                        .as_ref()
+                        .is_some_and(|screen| screen.spectator.is_some())
+                {
+                    let shift = state.platform.modifiers.live().shift_key();
+                    crate::app::dropship_screen::with_screen(
+                        &mut state.match_state,
+                        &state.process_assets,
+                        &mut state.audio,
+                        |screen, _, _| {
+                            screen.cycle_view(code == KeyCode::ArrowRight || code == KeyCode::Tab && !shift)
+                        },
+                    );
+                    return;
+                }
                 // PR 2270: Esc sells everything, the arrow keys scroll.
                 if fresh_press
                     && matches!(
