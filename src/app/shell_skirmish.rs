@@ -189,8 +189,10 @@ pub fn ensure_skirmish_shell_chrome(
     let yr_original_style = options_profile.plays_yr_original_style();
     // VERA: the wide pages' art comes and goes with `[VERA] WideMainMenu=`.
     let wide = options_profile.wide_main_menu();
+    // Ares' country flags join the atlas when Ares.dll is loaded.
     let extra_flags = process_assets
         .native_rules()
+        .filter(|_| process_assets.reads_ares_way())
         .map(|rules| rules.country_flag_files())
         .unwrap_or_default();
     if shell_art.skirmish_chrome().is_some_and(|atlas| {
