@@ -133,7 +133,7 @@ pub type SkirmishShellChromeEntry = ChromeAtlasEntry;
 
 /// Compare the rules-provided flag names that determine the cached atlas.
 /// Case and duplicate declarations do not change which flag images are packed.
-pub(crate) fn same_country_flag_files(cached: &[String], requested: &[String]) -> bool {
+pub fn same_country_flag_files(cached: &[String], requested: &[String]) -> bool {
     let normalize = |files: &[String]| {
         files
             .iter()
