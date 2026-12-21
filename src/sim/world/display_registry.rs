@@ -195,7 +195,7 @@ impl DrawView<'_> {
     /// a screen row: the smaller Y is farther right and draws first. A
     /// building's shadow falls to the right, so it then darkens its
     /// neighbour's pad instead of rejecting it. A building's slot anims and
-    /// damage fires tie with it and keep their submission order after it.
+    /// damage fires share its place in the row, in submission order.
     fn tiebreak_y(&self, id: u64) -> Option<i32> {
         if let Some(entity) = self.entities.get(id) {
             return Some(entity_tiebreak_y(entity));
@@ -598,11 +598,10 @@ mod tests {
         assert_eq!(sim.ground_draw_order(Some(&rules)), [2, 1]);
     }
 
-    /// A slot anim without an art offset has its building's sort key. It must
-    /// keep drawing after the building, or the body paints over it, also when
-    /// its offset moves only its own coordinate (`offset`) along the row.
+    /// A slot anim that ties with its building keeps its place beside it, also
+    /// when its art offset (`offset`) moves it along the row.
     #[test]
-    fn fix_original_bugs_keeps_slot_anims_after_their_building() {
+    fn fix_original_bugs_keeps_slot_anims_with_their_building() {
         use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
         let mut rules = RuleSet::from_ini(&IniFile::from_str(
             "[BuildingTypes]\n0=POWER\n[POWER]\nStrength=100\n",
@@ -639,7 +638,20 @@ mod tests {
                     y: 5_120 - offset,
                     z: 0,
                 },
-                AnimRuntime::default(),
+                AnimRuntime {
+                    current_frame: 0,
+                    frame_step: 1,
+                    delay_remaining: 0,
+                    rate_reload: 1,
+                    frame_timer: crate::sim::timer::CdTimer::started(0, 1),
+                    loop_remaining: 0,
+                    first_ai_guard: false,
+                    constructor_reverse: false,
+                    inactive: false,
+                    paused: false,
+                    is_veins: false,
+                    temporal_paused: false,
+                },
             );
             anim.set_building_slot_for_test(Some((1, 0)));
             assert!(sim.substrate.anims.insert_for_test(anim).is_none());
