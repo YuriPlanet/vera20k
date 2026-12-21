@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 
 use crate::asset_tools::canvas::{self, Rgba, SheetCell};
 use crate::asset_tools::identify;
+use crate::asset_tools::render_output::{self, render_dir, sheet_png_name, stem_png_name};
 use crate::asset_tools::report::{ErrorReport, PaletteChoice, RenderOutputs, RenderReport};
 use crate::asset_tools::sanitise_name;
 use crate::asset_tools::verb_render::RenderOptions;
@@ -51,10 +52,6 @@ const KIND_PAL: &str = "pal";
 /// `RenderReport::mode` values owned by this module.
 const MODE_IMAGE: &str = "image";
 const MODE_SWATCH: &str = "swatch";
-
-/// Subdirectory under the output root, shared with the SHP render path so one
-/// asset's output always lands in `<out>/render/<sanitised-name>/`.
-const RENDER_SUBDIR: &str = "render";
 
 /// Directory name used when the asset name sanitises to nothing.
 const FALLBACK_DIR_NAME: &str = "asset";
@@ -947,7 +944,7 @@ fn prepare_output_dir(out: &Path, sanitised: &str) -> Result<PathBuf, ErrorRepor
         error: format!("could not create {}: {err}", dir.display()),
         hint: Some("pass a writable `--out` root".to_string()),
     })?;
-    clear_stale_outputs(&dir, sanitised);
+    render_output::clear_stale_outputs(&dir, sanitised, is_generated_output);
     Ok(dir)
 }
 
@@ -958,58 +955,29 @@ fn save(path: &Path, image: &Rgba) -> Result<(), ErrorReport> {
     })
 }
 
-/// `<out>/render/<sanitised>/`, absolutised so the reported paths do not depend
-/// on the reader's working directory.
-fn render_dir(out: &Path, sanitised: &str) -> PathBuf {
-    let root = std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf());
-    root.join(RENDER_SUBDIR).join(sanitised)
-}
-
 fn still_png_name(sanitised: &str) -> String {
     format!("{sanitised}.png")
 }
 
 fn grid_png_name(sanitised: &str) -> String {
-    format!("{sanitised}.pal.png")
+    stem_png_name(sanitised, "pal")
 }
 
 fn house_grid_png_name(sanitised: &str, house: u8) -> String {
     format!("{sanitised}.house-{house:03}.png")
 }
 
-fn sheet_png_name(sanitised: &str) -> String {
-    format!("{sanitised}.sheet.png")
-}
-
 /// True for a file this module itself wrote for `sanitised`, so a regeneration
 /// clears only its own previous output.
 fn is_generated_output(file_name: &str, sanitised: &str) -> bool {
-    let Some(rest) = file_name.strip_prefix(sanitised) else {
+    let Some(stem) = render_output::png_stem(file_name, sanitised) else {
         return false;
     };
-    if matches!(rest, ".png" | ".pal.png" | ".sheet.png") {
-        return true;
-    }
-    rest.strip_prefix(".house-")
-        .and_then(|rest| rest.strip_suffix(".png"))
-        .is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
-}
-
-/// Remove the previous run's PNGs. Failures are ignored: a stale file is a
-/// nuisance, a hard error here would block an otherwise good render.
-fn clear_stale_outputs(dir: &Path, sanitised: &str) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(file_name) = file_name.to_str() else {
-            continue;
-        };
-        if is_generated_output(file_name, sanitised) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
+    matches!(stem, "" | "pal")
+        || stem == render_output::SHEET_STEM
+        || stem
+            .strip_prefix("house-")
+            .is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Wording for a flag that belongs to another format's render path. Saying so
