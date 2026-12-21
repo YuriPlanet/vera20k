@@ -793,7 +793,7 @@ pub(crate) fn tech_site(
         Some((rank, points, site)) => {
             log::debug!(
                 "{} sites {} at ({}, {}): {points} points, best open of {} sites ({rank} better ones refused)",
-                test.interner.resolve(test.owner),
+                test.houses.display_name(test.owner, test.interner),
                 ty.id,
                 site.0,
                 site.1,
@@ -804,7 +804,7 @@ pub(crate) fn tech_site(
         None => {
             log::debug!(
                 "{} finds no open site for {} within {SITE_REACH} cells",
-                test.interner.resolve(test.owner),
+                test.houses.display_name(test.owner, test.interner),
                 ty.id
             );
             None

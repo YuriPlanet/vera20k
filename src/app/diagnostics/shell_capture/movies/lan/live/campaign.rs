@@ -118,7 +118,7 @@ impl LiveLanCapture {
             .economy()
             .credits();
         self.map_admission = Some(json!({"player":me,"source":local,"map":stage.map_name,
-            "house":name,"house_index":house,"primary_houses":stage.primary_houses,
+            "house":name,"house_index":house,
             "starting_credits":credits,"map_sha256":room.map_sha256(),
             "effective_digest":stage.map_effective_digest}));
         eprintln!("LAN campaign startup {}", json!(self.map_admission));
