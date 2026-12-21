@@ -4,8 +4,8 @@
 
 //! VERA20k multiplayer lockstep transport (`vera20k-net`).
 //!
-//! Sits above `vera20k-sim-command`, `vera20k-skirmish-launch`, `vera20k-util`,
-//! and `vera20k-relay-protocol`; its tests drive the whole simulation
+//! Sits above `vera20k-sim-command`, `vera20k-util`, and
+//! `vera20k-relay-protocol`; its tests drive the whole simulation
 //! (`vera20k-sim-runtime`).
 
 #![cfg_attr(
@@ -35,13 +35,14 @@ compile_error!("browser builds require --features wasm");
 use vera20k_sim_command::sim;
 #[cfg(test)]
 use vera20k_sim_runtime::sim;
-use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 
 #[cfg(test)]
 use vera20k_map::{map, rules};
 #[cfg(test)]
 use vera20k_rules::test_fixture;
+
+use vera20k_sim_command::sim::NETWORK_PLAYER_SLOT_COUNT;
 
 #[path = "mod.rs"]
 pub mod net;

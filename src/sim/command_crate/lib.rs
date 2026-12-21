@@ -5,10 +5,10 @@
 //! Shared command vocabulary, command queues and the network queue contract
 //! (`vera20k-sim-command`).
 //!
-//! Sits above `vera20k-sim-base` and below `vera20k-sim-world`, which
-//! re-exports every module at its old `sim::...` path. The network transport
-//! depends on this crate alone for command records, queue timing and the
-//! `NetworkQueues` trait; it does not pull in the ECS world or asset layers.
+//! Sits below `vera20k-rules`, `vera20k-map`, `vera20k-sim-base`, the
+//! simulation crates and `vera20k-net`. Command records carry only plain
+//! values and constants owned here; the rules, map, simulation and ABI crates
+//! re-export them at their old paths.
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),
@@ -30,33 +30,59 @@
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", not(feature = "wasm")))]
 compile_error!("browser builds require --features wasm");
 
-// Lower crates at the exact `crate::...` paths the simulation expects.
-use vera20k_map::map;
-use vera20k_rules::rules;
-use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 
 #[cfg(any(test, feature = "test-support"))]
-use vera20k_rules::test_fixture;
+use vera20k_util::test_fixture;
+
+mod game_options;
+mod intern_id;
+mod mission_type;
+mod production_types;
 
 #[path = ".."]
 pub mod sim {
-    pub use vera20k_sim_base::sim::*;
-
     pub mod command;
     pub mod command_queue;
 
+    pub mod intern {
+        pub use crate::intern_id::InternedId;
+    }
+
     pub mod mission {
-        pub use crate::rules::mission_data::MissionType;
+        pub use crate::mission_type::{MISSION_COUNT, MissionType};
+    }
+
+    pub mod game_options {
+        pub use crate::game_options::*;
     }
 
     pub mod production {
-        pub use vera20k_sim_base::sim::production_types::*;
+        pub use crate::production_types::{BuildTypeId, ProductionCategory};
     }
 
-    pub mod superweapon {
-        pub use vera20k_sim_base::sim::paid_super_weapon_selection::PaidSuperWeaponSelection;
+    pub mod production_types {
+        pub use crate::production_types::{BuildTypeId, ObjectCategory, ProductionCategory};
     }
+
+    pub mod combat {
+        pub mod target_kind;
+
+        pub use target_kind::{NativeCellIdentity, TargetKind, TargetTerrain};
+    }
+
+    pub mod paid_super_weapon_selection;
+
+    pub mod superweapon {
+        pub use crate::sim::paid_super_weapon_selection::PaidSuperWeaponSelection;
+    }
+
+    /// Capacity supported by this engine's cell addressing.
+    pub const MAX_CELL_SIDE: u16 = 1024;
+    /// VERA seats up to thirty players in a network room.
+    pub const NETWORK_PLAYER_SLOT_COUNT: usize = 30;
+    /// Largest client message (RFC 15.4, `client_send_message`).
+    pub const MAX_MESSAGE_BYTES: usize = 96;
 
     pub mod multiplayer_checksum {
         pub mod retail;

@@ -22,14 +22,15 @@ path = "lib.rs"
 skirmish-launch = ["skirmish_launch"]
 
 [features]
-wasm = ["vera20k-util/wasm", "vera20k-rules/wasm", "vera20k-map/wasm", "vera20k-sim-base/wasm"]
-test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-map/test-support", "vera20k-sim-base/test-support"]
+wasm = ["vera20k-util/wasm", "vera20k-rules/wasm", "vera20k-map/wasm", "vera20k-sim-base/wasm", "vera20k-sim-command/wasm"]
+test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-map/test-support", "vera20k-sim-base/test-support", "vera20k-sim-command/test-support"]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-skirmish-launch = []
 
 [dependencies]
 vera20k-util = { path = "../util" }
+vera20k-sim-command = { path = "../sim/command_crate" }
 vera20k-rules = { path = "../rules" }
 vera20k-map = { path = "../map" }
 vera20k-sim-base = { path = "../sim/base" }

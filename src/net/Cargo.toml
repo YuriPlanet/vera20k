@@ -24,7 +24,6 @@ net = ["net"]
 [features]
 wasm = [
     "vera20k-util/wasm",
-    "vera20k-skirmish-launch/wasm",
     "vera20k-sim-command/wasm",
     "dep:web-time",
     "dep:js-sys",
@@ -33,7 +32,6 @@ wasm-net = ["wasm", "vera20k-util/wasm-net", "dep:wasm-bindgen"]
 wasm-lan = ["wasm-net"]
 test-support = [
     "vera20k-util/test-support",
-    "vera20k-skirmish-launch/test-support",
     "vera20k-sim-command/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
@@ -42,7 +40,6 @@ tests-net = []
 
 [dependencies]
 vera20k-util = { path = "../util" }
-vera20k-skirmish-launch = { path = "../skirmish_launch" }
 # The shared command vocabulary, command queues and NetworkQueues trait, not
 # the ECS world, assets, rules or simulation runtime. Tests drive a whole
 # simulation (`vera20k-sim-runtime`, below).

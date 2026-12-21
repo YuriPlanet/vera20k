@@ -68,3 +68,21 @@ impl NavTargetRef {
         }
     }
 }
+
+impl From<crate::sim::combat::TargetKind> for NavTargetRef {
+    fn from(target: crate::sim::combat::TargetKind) -> Self {
+        match target {
+            crate::sim::combat::TargetKind::Entity(id) => Self::Object { id },
+            crate::sim::combat::TargetKind::Cell(rx, ry) => Self::cell(rx, ry),
+        }
+    }
+}
+
+impl From<NavTargetRef> for crate::sim::combat::TargetKind {
+    fn from(target: NavTargetRef) -> Self {
+        match target {
+            NavTargetRef::Cell { rx, ry } => Self::Cell(rx, ry),
+            NavTargetRef::Object { id } => Self::Entity(id),
+        }
+    }
+}

@@ -1892,7 +1892,10 @@ fn assert_manifest_excludes_deps(manifest_rel: &str, forbidden: &[&str]) {
             section = line[1..line.len() - 1].trim().to_string();
             let parts: Vec<&str> = section.split('.').map(str::trim).collect();
             let dep_table = |s: &str| {
-                matches!(s, "dependencies" | "dev-dependencies" | "build-dependencies")
+                matches!(
+                    s,
+                    "dependencies" | "dev-dependencies" | "build-dependencies"
+                )
             };
             in_dep_table = parts.iter().any(|part| dep_table(part));
             // Check dotted dependency subtable name: e.g. `[dependencies.vera20k-core]`
@@ -2041,15 +2044,138 @@ fn assert_manifest_production_excludes_deps(manifest_rel: &str, forbidden: &[&st
     }
 }
 
+/// Production dependencies declared by a manifest, including their `path`
+/// values. Only `[dependencies]` and `[target.<cfg>.dependencies]` count;
+/// dev-dependencies, build-dependencies and target dev-dependencies do not.
+fn manifest_production_path_deps(manifest_path: &std::path::Path) -> Vec<String> {
+    let manifest = std::fs::read_to_string(manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    let mut paths = Vec::new();
+    let mut in_production = false;
+    let mut table_dependency = false;
+    for raw in manifest.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let section = line[1..line.len() - 1].trim();
+            let parts: Vec<&str> = section.split('.').map(str::trim).collect();
+            let dev_or_build = parts
+                .iter()
+                .any(|part| matches!(*part, "dev-dependencies" | "build-dependencies"));
+            in_production = !dev_or_build && parts.iter().any(|part| *part == "dependencies");
+            table_dependency = in_production
+                && parts
+                    .iter()
+                    .position(|part| *part == "dependencies")
+                    .is_some_and(|pos| pos + 1 < parts.len());
+            continue;
+        }
+        if !in_production {
+            continue;
+        }
+        let Some((lhs, rhs)) = line.split_once('=') else {
+            continue;
+        };
+        if table_dependency {
+            if lhs.trim().trim_matches('"').trim_matches('\'') == "path" {
+                paths.push(rhs.trim().trim_matches('"').trim_matches('\'').to_string());
+            }
+            continue;
+        }
+        // Inline table: `name = { path = "...", ... }`.
+        if let Some(pos) = rhs.find("path") {
+            let rest = &rhs[pos + "path".len()..];
+            if let Some(eq) = rest.find('=') {
+                let value = rest[eq + 1..].trim_start();
+                let quote = value.chars().next();
+                if matches!(quote, Some('"') | Some('\''))
+                    && let Some(end) = value[1..].find(quote.unwrap())
+                {
+                    paths.push(value[1..1 + end].to_string());
+                }
+            }
+        }
+    }
+    paths
+}
+
+/// Package name of a manifest, from its `[package]` table.
+fn manifest_package_name(manifest_path: &std::path::Path) -> String {
+    let manifest = std::fs::read_to_string(manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    let mut in_package = false;
+    for raw in manifest.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if in_package
+            && let Some((lhs, rhs)) = line.split_once('=')
+            && lhs.trim() == "name"
+        {
+            return rhs.trim().trim_matches('"').trim_matches('\'').to_string();
+        }
+    }
+    panic!("{} has no [package] name", manifest_path.display());
+}
+
+/// Every workspace crate reachable through production `path` dependencies,
+/// as package name -> manifest path relative to `src/`. External registry
+/// dependencies have no path and are outside this boundary.
+fn production_path_closure(manifest_rel: &str) -> BTreeMap<String, String> {
+    let root = super::src_root()
+        .canonicalize()
+        .expect("the source root exists");
+    let mut closure = BTreeMap::new();
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![manifest_rel.to_string()];
+    while let Some(rel) = stack.pop() {
+        if !visited.insert(rel.clone()) {
+            continue;
+        }
+        let manifest_path = root.join(&rel);
+        let canonical = manifest_path
+            .canonicalize()
+            .unwrap_or_else(|err| panic!("resolve {}: {err}", manifest_path.display()));
+        let package = manifest_package_name(&canonical);
+        let display = canonical
+            .strip_prefix(&root)
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| canonical.to_string_lossy().into_owned());
+        closure.insert(package, display);
+        for dep_path in manifest_production_path_deps(&canonical) {
+            let dep_manifest = canonical
+                .parent()
+                .expect("a manifest has a parent directory")
+                .join(dep_path)
+                .join("Cargo.toml");
+            let dep_canonical = dep_manifest
+                .canonicalize()
+                .unwrap_or_else(|err| panic!("resolve {}: {err}", dep_manifest.display()));
+            let dep_rel = dep_canonical
+                .strip_prefix(&root)
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| dep_canonical.to_string_lossy().into_owned());
+            stack.push(dep_rel);
+        }
+    }
+    closure
+}
+
 /// The transport's production build stays on the narrow command contract.
-/// `vera20k-sim-world` carries the ECS world and pulls in assets, rules, map,
-/// pathfinding, bridges, tracks and the simulation runtime's prerequisites;
-/// only `vera20k-net`'s dev-dependencies may drive a whole simulation.
+/// Its whole production path-dependency closure may only contain `net`,
+/// `sim-command`, `util` and `relay-protocol`; the ECS world, runtime,
+/// snapshot, asset, rules, map, skirmish-launch and ABI layers are all out.
+/// Only `vera20k-net`'s dev-dependencies may drive a whole simulation.
 #[test]
 fn net_manifest_production_uses_only_sim_command() {
     assert_manifest_production_excludes_deps(
         "net/Cargo.toml",
         &[
+            "vera20k-sim-base",
             "vera20k-sim-world",
             "vera20k-sim-runtime",
             "vera20k-sim-snapshot",
@@ -2058,6 +2184,11 @@ fn net_manifest_production_uses_only_sim_command() {
             "vera20k-sim-bridge",
             "vera20k-sim-tracks",
             "vera20k-assets",
+            "vera20k-rules",
+            "vera20k-map",
+            "vera20k-skirmish-launch",
+            "vera20k-wasm-ext-abi",
+            "vera20k-wasm-ext",
             "vera20k-headless",
             "vera20k-headless-scenario",
         ],
@@ -2066,6 +2197,79 @@ fn net_manifest_production_uses_only_sim_command() {
     assert!(
         deps.iter().any(|dep| dep == "vera20k-sim-command"),
         "net/Cargo.toml production dependencies must include `vera20k-sim-command`: {deps:?}",
+    );
+
+    let closure = production_path_closure("net/Cargo.toml");
+    for expected in [
+        "vera20k-net",
+        "vera20k-sim-command",
+        "vera20k-util",
+        "vera20k-relay-protocol",
+    ] {
+        assert!(
+            closure.contains_key(expected),
+            "net production path-dependency closure should contain `{expected}`: {closure:?}"
+        );
+    }
+    let allowed: BTreeSet<&str> = [
+        "vera20k-net",
+        "vera20k-sim-command",
+        "vera20k-util",
+        "vera20k-relay-protocol",
+    ]
+    .into_iter()
+    .collect();
+    let unexpected: Vec<_> = closure
+        .keys()
+        .filter(|name| !allowed.contains(name.as_str()))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "net production path-dependency closure reaches crates outside the low command layer: \
+         {unexpected:?}; full closure: {closure:?}"
+    );
+    for forbidden in [
+        "vera20k-rules",
+        "vera20k-map",
+        "vera20k-skirmish-launch",
+        "vera20k-wasm-ext-abi",
+        "vera20k-sim-base",
+        "vera20k-sim-world",
+        "vera20k-sim-runtime",
+        "vera20k-sim-snapshot",
+        "vera20k-headless",
+        "vera20k-sim-pathfinding",
+        "vera20k-sim-bridge",
+        "vera20k-sim-tracks",
+    ] {
+        assert!(
+            !closure.contains_key(forbidden),
+            "net production path-dependency closure re-introduced `{forbidden}`: {closure:?}"
+        );
+    }
+}
+
+/// `vera20k-sim-command` itself stays a leaf above `util`: it must not pull
+/// the rules, map, skirmish-launch, Wasm ABI, base or simulation layers back
+/// into the network transport.
+#[test]
+fn sim_command_manifest_production_closure_is_self_contained() {
+    let closure = production_path_closure("sim/command_crate/Cargo.toml");
+    assert!(
+        closure.contains_key("vera20k-sim-command") && closure.contains_key("vera20k-util"),
+        "sim-command production path-dependency closure should contain itself and util: {closure:?}"
+    );
+    let allowed: BTreeSet<&str> = ["vera20k-sim-command", "vera20k-util"]
+        .into_iter()
+        .collect();
+    let unexpected: Vec<_> = closure
+        .keys()
+        .filter(|name| !allowed.contains(name.as_str()))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "sim-command production path-dependency closure reaches upper layers: \
+         {unexpected:?}; full closure: {closure:?}"
     );
 }
 

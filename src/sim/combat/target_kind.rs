@@ -1,7 +1,39 @@
 //! Shared attack target enum (`TargetKind`) used by commands, ECS components,
 //! and combat/mission systems.
+//!
+//! Lives in `vera20k-sim-command` so command records carry it without depending
+//! on the map or rules crates. Terrain-specific cell identity queries go
+//! through [`TargetTerrain`], implemented by the map's resolved terrain grid.
 
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
+/// Retained CellClass allocation identity after a fixed-stride lookup. A real
+/// index addresses the loaded terrain storage; Dummy always names the same
+/// process object even when a later failed lookup changes its coordinate.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum NativeCellIdentity {
+    Real(usize),
+    Dummy,
+}
+
+/// The map-side cell storage operations [`TargetKind`] needs without making
+/// the command crate depend on the map crate.
+pub trait TargetTerrain {
+    fn native_fixed_cell_index(&self, x: i16, y: i16) -> Option<usize>;
+    fn shared_cell_dummy_coord(&self) -> (i32, i32);
+}
+
+impl<T: TargetTerrain + ?Sized> TargetTerrain for &T {
+    #[inline]
+    fn native_fixed_cell_index(&self, x: i16, y: i16) -> Option<usize> {
+        <T as TargetTerrain>::native_fixed_cell_index(*self, x, y)
+    }
+
+    #[inline]
+    fn shared_cell_dummy_coord(&self) -> (i32, i32) {
+        <T as TargetTerrain>::shared_cell_dummy_coord(*self)
+    }
+}
 
 /// What a target pointer names: an Object stable ID or a ground cell.
 ///
@@ -26,55 +58,36 @@ impl TargetKind {
     }
 
     /// Recover an already-retained native cell allocation without a map lookup.
-    pub fn cell_identity(
+    pub fn cell_identity<T: TargetTerrain + ?Sized>(
         self,
-        terrain: &ResolvedTerrainGrid,
-    ) -> Option<crate::map::cell_index::NativeCellIdentity> {
+        terrain: &T,
+    ) -> Option<NativeCellIdentity> {
         let Self::Cell(x, y) = self else {
             return None;
         };
-        Some(terrain.native_fixed_cell_index(x as i16, y as i16).map_or(
-            crate::map::cell_index::NativeCellIdentity::Dummy,
-            crate::map::cell_index::NativeCellIdentity::Real,
-        ))
+        Some(
+            terrain
+                .native_fixed_cell_index(x as i16, y as i16)
+                .map_or(NativeCellIdentity::Dummy, NativeCellIdentity::Real),
+        )
     }
 
     /// The cell a cell target centers on, reading the shared fallback cell when
     /// off-map without restamping it. `None` for an Object.
-    pub fn tarcom_cell(self, terrain: Option<&ResolvedTerrainGrid>) -> Option<(u16, u16)> {
+    pub fn tarcom_cell<T: TargetTerrain + ?Sized>(self, terrain: Option<&T>) -> Option<(u16, u16)> {
         let Self::Cell(rx, ry) = self else {
             return None;
         };
         Some(
-            match terrain.filter(|terrain| {
-                self.cell_identity(terrain)
-                    == Some(crate::map::cell_index::NativeCellIdentity::Dummy)
-            }) {
+            match terrain
+                .filter(|terrain| self.cell_identity(*terrain) == Some(NativeCellIdentity::Dummy))
+            {
                 Some(terrain) => {
-                    let (x, y) = terrain.shared_cell_dummy().snapshot().coord;
+                    let (x, y) = terrain.shared_cell_dummy_coord();
                     (x as u16, y as u16)
                 }
                 None => (rx, ry),
             },
         )
-    }
-}
-
-impl From<crate::sim::nav_target_ref::NavTargetRef> for TargetKind {
-    fn from(target: crate::sim::nav_target_ref::NavTargetRef) -> Self {
-        use crate::sim::nav_target_ref::NavTargetRef;
-        match target {
-            NavTargetRef::Cell { rx, ry } => Self::Cell(rx, ry),
-            NavTargetRef::Object { id } => Self::Entity(id),
-        }
-    }
-}
-
-impl From<TargetKind> for crate::sim::nav_target_ref::NavTargetRef {
-    fn from(target: TargetKind) -> Self {
-        match target {
-            TargetKind::Entity(id) => Self::Object { id },
-            TargetKind::Cell(rx, ry) => Self::cell(rx, ry),
-        }
     }
 }

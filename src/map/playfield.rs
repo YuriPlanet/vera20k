@@ -543,4 +543,61 @@ mod tests {
         tall_header.height = 500;
         assert_eq!(PlayfieldBounds::from_map_header(&tall_header), short);
     }
+
+    #[test]
+    fn colossal_orders_cover_the_playable_edge_without_changing_retail_tokens() {
+        use super::{PlayfieldBounds, size_diamond_contains};
+        use vera20k_sim_command::sim::command::{
+            ArchiveRecord, CELL_TARGET_KIND, CommandRecord, EXTENDED_CELL_TARGET_KIND_V1,
+            MegaMissionTarget,
+        };
+
+        let field = PlayfieldBounds::from_raw_local_size(504, 512, [2, 5, 500, 500]);
+        let cell = |x, y| MegaMissionTarget::Cell { x, y };
+        assert_eq!(cell(999, 510).order_token(), Ok((510999, CELL_TARGET_KIND)));
+        assert_eq!(
+            MegaMissionTarget::from_order_token(511000, CELL_TARGET_KIND),
+            Some(cell(0, 511))
+        );
+        let wide = EXTENDED_CELL_TARGET_KIND_V1;
+        assert_eq!(
+            cell(1000, 510).order_token(),
+            Ok(((510 << 16) | 1000, wide))
+        );
+        for (level, expected) in [(0, 72), (4, 110), (8, 156)] {
+            let mut covered = 0;
+            for x in 1000..1024 {
+                for y in 1..1024 {
+                    if size_diamond_contains(504, 512, (x, y))
+                        && field.contains_height_aware_packed(x.into(), y.into(), level, 0)
+                    {
+                        let (value, kind) = cell(x, y).order_token().unwrap();
+                        assert_eq!(kind, wide);
+                        assert_eq!(
+                            MegaMissionTarget::from_order_token(value, kind),
+                            Some(cell(x, y))
+                        );
+                        covered += 1;
+                    }
+                }
+            }
+            assert_eq!(covered, expected);
+        }
+        for (x, y) in [(999, 510), (1000, 0), (1024, 510), (1000, -1), (1000, 1024)] {
+            let value = (i32::from(y) << 16) | i32::from(x);
+            assert_eq!(MegaMissionTarget::from_order_token(value, wide), None);
+            if x >= 1000 {
+                assert!(cell(x, y).order_token().is_err());
+            }
+        }
+        let mut record = CommandRecord::encode(0, 0, 0, &[]).unwrap();
+        let rally = ArchiveRecord {
+            house_id: 1,
+            frame: 1,
+            entity_id: 7,
+            target: cell(1000, 510),
+        };
+        rally.write_into(&mut record).unwrap();
+        assert_eq!(ArchiveRecord::decode(&record), Some(rally));
+    }
 }

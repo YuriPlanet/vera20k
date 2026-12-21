@@ -12,8 +12,8 @@
 //! 4. Each tick processes the same commands in the same order
 //!
 //! ## Dependency rules
-//! - net/ depends on sim/, util/, `skirmish_launch` (the network slot count)
-//!   and the `vera20k_relay_protocol` crate.
+//! - net/ depends on the command vocabulary in sim/, util/ and the
+//!   `vera20k_relay_protocol` crate.
 //! - net/ does not depend on assets/, rules/, map/, render/, ui/ or audio/.
 
 pub mod command_exchange;
@@ -35,5 +35,5 @@ pub mod fault_proxy;
 // where the slot count and the relay meet, so the launch contract below the
 // simulation does not depend on the relay protocol.
 const _: () = assert!(
-    crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT <= vera20k_relay_protocol::MAX_PEERS as usize
+    crate::NETWORK_PLAYER_SLOT_COUNT <= vera20k_relay_protocol::MAX_PEERS as usize
 );
