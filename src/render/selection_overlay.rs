@@ -362,6 +362,54 @@ impl CenteredShapeStrip {
         })
     }
 
+    /// Like [`Self::from_shp_on_device`], but uploads only `frame_index` as a
+    /// single-frame strip (sampled at frame 0). Avoids exceeding
+    /// `max_texture_dimension_2d` on multi-frame SHPs whose combined horizontal
+    /// strip would overflow the device limit (e.g. 8192 on integrated/Android
+    /// GPUs), and returns `None` without panicking if the single frame is empty
+    /// or itself exceeds the device limit.
+    pub fn from_shp_frame_on_device(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        shp: &ShpFile,
+        frame_index: usize,
+        palette: &Palette,
+    ) -> Option<Self> {
+        let frame = shp.frames.get(frame_index)?;
+        let (w, h) = (u32::from(frame.frame_width), u32::from(frame.frame_height));
+        if w == 0 || h == 0 || w.max(h) > device.limits().max_texture_dimension_2d {
+            return None;
+        }
+        let frame_rgba = shp.frame_to_rgba(frame_index, palette).ok()?;
+        let frames = vec![CenteredShapeFrame {
+            x: 0,
+            w,
+            h,
+            offset: (
+                i32::from(frame.frame_x) - i32::from(shp.width / 2),
+                i32::from(frame.frame_y) - i32::from(shp.height / 2),
+            ),
+            raw_offset: (i32::from(frame.frame_x), i32::from(frame.frame_y)),
+        }];
+        Some(Self {
+            native_sheet: true,
+            texture: batch.create_texture_on_device(
+                device,
+                queue,
+                &frame_rgba,
+                w,
+                h,
+                Some(&frame.pixels),
+            ),
+            atlas_w: w as f32,
+            atlas_h: h as f32,
+            shape_w: u32::from(shp.width),
+            shape_h: u32::from(shp.height),
+            frames,
+        })
+    }
+
     /// VERA-only, experimental (docs/en/picture-model-art.md):
     /// [`Self::from_shp_on_device`] for a declared picture's frames,
     /// house-colour pixels in `ramp`. Each frame is its drawn rectangle at the
