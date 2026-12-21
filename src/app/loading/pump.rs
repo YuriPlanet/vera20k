@@ -3019,9 +3019,9 @@ pub(crate) fn ensure_native_loading_atlas(
             presentation.theme,
         );
         if atlas.is_none() && !presentation.background_name.is_empty() {
-            anyhow::bail!(
-                "campaign loading assets unavailable for {}",
-                presentation.background_name
+            log::warn!(
+                "Campaign loading assets unavailable for {}; continuing without loading chrome",
+                presentation.background_name,
             );
         }
         loading.show_campaign_art(presentation, ares_text_rgb, names, atlas);

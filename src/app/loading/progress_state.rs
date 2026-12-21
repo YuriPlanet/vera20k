@@ -146,6 +146,12 @@ pub struct NativeLoadingScreenState {
     pub progress_cadence: NativeLoadingProgressCadence,
 }
 
+/// `DrawLoading552D60` skips a campaign background that is empty or missing;
+/// loading still proceeds, but that frame has no campaign chrome to draw.
+fn campaign_chrome_suppressed(background_name: Option<&str>, atlas_present: bool) -> bool {
+    background_name.is_some_and(|name| name.is_empty() || !atlas_present)
+}
+
 impl NativeLoadingScreenState {
     pub fn standard_skirmish(
         variant: Option<LoadingArtVariant>,
@@ -196,9 +202,12 @@ impl NativeLoadingScreenState {
     }
 
     pub fn suppresses_chrome(&self) -> bool {
-        self.campaign_presentation
-            .as_ref()
-            .is_some_and(|presentation| presentation.background_name.is_empty())
+        campaign_chrome_suppressed(
+            self.campaign_presentation
+                .as_ref()
+                .map(|presentation| presentation.background_name.as_str()),
+            self.atlas.is_some(),
+        )
     }
 
     /// Resolve backing fill, text color, and progress ramp from rules `[Colors]`.
@@ -241,6 +250,19 @@ impl NativeLoadingScreenState {
             }
             row.ramp = *ramps.ramp(row.color_index);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::campaign_chrome_suppressed;
+
+    #[test]
+    fn unusable_campaign_art_suppresses_chrome_without_stopping_loading() {
+        assert!(campaign_chrome_suppressed(Some("LS800A01.SHP"), false));
+        assert!(campaign_chrome_suppressed(Some(""), true));
+        assert!(!campaign_chrome_suppressed(Some("LS800A01.SHP"), true));
+        assert!(!campaign_chrome_suppressed(None, false));
     }
 }
 
