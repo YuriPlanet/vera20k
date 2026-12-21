@@ -526,9 +526,9 @@ const HISTORY: &[Writer] = &[
             Fields("Simulation", &["auto_death_objects"]),
         ],
     },
-    // Phobos' house-wide target force and its team move tuning. Older worlds
-    // leave the team's `OnlyTargetHouseEnemy=` and the rules' `CloseEnough=` in
-    // charge.
+    // Phobos' house-wide target force, its team wait-without-target state and
+    // its team move tuning. Older worlds leave the team's `OnlyTargetHouseEnemy=`
+    // and the rules' `CloseEnough=` in charge, with no parked attack retries.
     Writer {
         layout: 0xE22F_31C7,
         after: &[0x84A0_D500],
@@ -542,7 +542,19 @@ const HISTORY: &[Writer] = &[
             ),
             Fields(
                 "TeamScriptState",
-                &["phobos_move_close_enough", "phobos_move_mission_end_mode"],
+                &[
+                    "phobos_wait_no_target_attempts",
+                    "phobos_wait_no_target_counter",
+                    "phobos_attack_item",
+                    "phobos_last_kill_was_team_target",
+                    "phobos_move_close_enough",
+                    "phobos_move_mission_end_mode",
+                ],
+            ),
+            Filled(
+                "TeamScriptState",
+                "phobos_wait_no_target_timer",
+                UNSTARTED_TIMER,
             ),
         ],
     },
@@ -795,10 +807,23 @@ const HISTORY: &[Writer] = &[
         )],
     },
     // A type's Phobos `DestroyAnim.Random=`; with none, `[General]` answers.
+    // The same writer records what a death anim was made for and, on
+    // vehicles, the facing and turret facing it kept.
     Writer {
         layout: 0xA024_1FB6,
         after: &[0xEF9A_0D92],
-        adds: &[Fields("TechnoTypeReferences", &["destroy_anim_random"])],
+        adds: &[
+            Fields("TechnoTypeReferences", &["destroy_anim_random"]),
+            Fields(
+                "AnimObject",
+                &[
+                    "from_death_unit",
+                    "death_unit_facing",
+                    "death_unit_has_turret",
+                    "death_unit_turret_facing",
+                ],
+            ),
+        ],
     },
     Writer {
         layout: 0xA77B_E06C,

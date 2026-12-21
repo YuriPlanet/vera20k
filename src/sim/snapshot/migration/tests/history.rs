@@ -129,7 +129,7 @@ fn each_layout_is_this_one_without_what_later_writers_added() {
 /// its digest. An entry added at the end of the history leaves it as it is.
 #[test]
 fn what_the_layouts_before_the_proven_ones_lack_stays_as_audited() {
-    const AUDITED: u64 = 0xF070_7602_F267_F74D;
+    const AUDITED: u64 = 0x933A_A55E_79D3_EF4C;
 
     type Named = std::collections::BTreeSet<(&'static str, &'static str)>;
     let named = |previous: &save_codec::PreviousLayout| -> Named {
@@ -210,6 +210,37 @@ fn a_merge_holds_what_both_of_its_branches_added() {
     assert_eq!(
         added_between(PHOBOS_JUMPJET_OVERRIDES, PHOBOS_MIND_CONTROL_THREAT_DELAY),
         ["MindControlLink.controlled_threat_frame"]
+    );
+}
+
+#[test]
+fn phobos_team_wait_and_anim_death_fields_belong_to_their_writers() {
+    assert_eq!(
+        added_between(0x84A0_D500, PHOBOS_TEAM_WAIT_AND_FORCE),
+        [
+            "HouseState.force_only_target_house_enemy",
+            "HouseState.force_only_target_house_enemy_mode",
+            "TeamScriptState.phobos_attack_item",
+            "TeamScriptState.phobos_last_kill_was_team_target",
+            "TeamScriptState.phobos_move_close_enough",
+            "TeamScriptState.phobos_move_mission_end_mode",
+            "TeamScriptState.phobos_wait_no_target_attempts",
+            "TeamScriptState.phobos_wait_no_target_counter",
+            "TeamScriptState.phobos_wait_no_target_timer",
+        ]
+    );
+    assert_eq!(
+        added_between(
+            PHOBOS_PRONE_SPEED_AND_LAND_ONLY,
+            PHOBOS_DESTROY_ANIM_AND_DEATH_FACTS
+        ),
+        [
+            "AnimObject.death_unit_facing",
+            "AnimObject.death_unit_has_turret",
+            "AnimObject.death_unit_turret_facing",
+            "AnimObject.from_death_unit",
+            "TechnoTypeReferences.destroy_anim_random",
+        ]
     );
 }
 
