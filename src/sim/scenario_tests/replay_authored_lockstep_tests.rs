@@ -156,16 +156,10 @@ AllowsManualAlliances=Yes
             + 1
     );
     assert!(!error.hint.is_empty());
-    let duplicate = set_ini_values(&map, "Houses", &[("999", "americans")]);
-    directory.write("Duplicate.map", &duplicate);
-    let duplicate_path = directory.path().join("duplicate.ini");
-    directory.write("duplicate.ini", b"[Stage Opening]\nMap=Duplicate.map");
-    let error = check_campaign_stage(&retail, &duplicate_path, "Opening", 1)
-        .unwrap_err()
-        .downcast::<ManifestError>()
-        .unwrap();
-    assert_eq!((error.key.as_str(), error.line), ("Map", 2));
-    assert!(error.problem.contains("repeats the name"));
+    // A repeated `[Houses]` name is legal in gamemd and loads as its own House
+    // at the next array index (`HouseClass::Read_INI @ 0x005009B0`); the roster
+    // and fresh-campaign regression tests cover its index, ally bits and
+    // first-match name lookup.
 
     let manifest = CampaignManifest::load(&manifest_path).unwrap();
     let report = check_campaign_stage(&retail, &manifest_path, "opening", 3).unwrap();

@@ -56,6 +56,33 @@ enum NativeLangRuleRead {
     SelectionFailed,
 }
 
+/// Consumer-facing reduction of one [`NativeLangRuleRead`]. Only an accepted
+/// read adds a LangRule layer; a rejected or indeterminate digest fails cold
+/// start and suppresses the root `[ColorAdd]`/mode tail of scenario resets.
+struct NativeLangRuleInputs {
+    ini: Option<IniFile>,
+    digest_rejected: bool,
+}
+
+impl NativeLangRuleRead {
+    fn into_inputs(self) -> NativeLangRuleInputs {
+        match self {
+            Self::Accepted(ini) => NativeLangRuleInputs {
+                ini: Some(ini),
+                digest_rejected: false,
+            },
+            Self::DigestRejected | Self::DigestIndeterminate => NativeLangRuleInputs {
+                ini: None,
+                digest_rejected: true,
+            },
+            Self::Absent | Self::SelectionFailed => NativeLangRuleInputs {
+                ini: None,
+                digest_rejected: false,
+            },
+        }
+    }
+}
+
 impl NativeLangRuleSource {
     fn read_for_process(&self) -> NativeLangRuleRead {
         match self {
@@ -142,17 +169,16 @@ impl NativeRulesSourceSnapshot {
     /// Rebuild the cold registry from the same immutable source selection.
     /// Load_Game_Rules52CD70 runs this before any scenario-specific reads.
     fn cold_registry(&self) -> Result<NativeTypeConstructionTrace, RulesError> {
-        let langrule = match self
-            .langrule
-            .as_ref()
-            .map(NativeLangRuleSource::read_for_process)
-        {
-            Some(NativeLangRuleRead::Accepted(ini)) => Some(ini),
-            Some(NativeLangRuleRead::DigestRejected | NativeLangRuleRead::DigestIndeterminate) => {
-                return Err(RulesError::LangRuleDigestRejected);
-            }
-            None | Some(NativeLangRuleRead::Absent | NativeLangRuleRead::SelectionFailed) => None,
-        };
+        let NativeLangRuleInputs {
+            ini: langrule,
+            digest_rejected,
+        } = self.langrule.as_ref().map_or_else(
+            || NativeLangRuleRead::Absent.into_inputs(),
+            |source| source.read_for_process().into_inputs(),
+        );
+        if digest_rejected {
+            return Err(RulesError::LangRuleDigestRejected);
+        }
         process_native_rules_cold_start(
             NativeRulesRegistryState::new(self.ships_ares),
             &self.selected_rules_root,
@@ -281,13 +307,15 @@ impl NativeRulesPhaseReceipt {
 pub struct NativeScenarioRulesReceipt {
     pre_reset: NativeRulesPhaseReceipt,
     post_reset: NativeRulesPhaseReceipt,
-    campaign_countries: BTreeMap<String, crate::rules::ruleset::CountryIdx>,
+    campaign_countries: BTreeMap<usize, crate::rules::ruleset::CountryIdx>,
 }
 
 impl NativeScenarioRulesReceipt {
     /// These constructors interleave with campaign houses and their supers,
     /// after the two rules phases. Each belongs to the house that triggered it.
-    pub fn take_campaign_countries(&mut self) -> BTreeMap<String, crate::rules::ruleset::CountryIdx> {
+    pub fn take_campaign_countries(
+        &mut self,
+    ) -> BTreeMap<usize, crate::rules::ruleset::CountryIdx> {
         std::mem::take(&mut self.campaign_countries)
     }
 
@@ -1032,13 +1060,8 @@ impl NativeRulesProcessOwner {
     /// Build the shell-facing compatibility projection without changing the
     /// one native registry owner.
     pub fn startup_compatibility_projection(&self) -> Result<ProcessedRulesLayers, RulesError> {
-        let langrule = match self.read_langrule_for_process() {
-            NativeLangRuleRead::Accepted(ini) => Some(ini),
-            NativeLangRuleRead::Absent
-            | NativeLangRuleRead::DigestRejected
-            | NativeLangRuleRead::DigestIndeterminate
-            | NativeLangRuleRead::SelectionFailed => None,
-        };
+        let NativeLangRuleInputs { ini: langrule, .. } =
+            self.read_langrule_for_process().into_inputs();
         self.startup_layers(langrule.as_ref())
             .process_with_fixed_art_and_registry_state_recovering(
                 &self.sources.fixed_art,
@@ -1178,18 +1201,10 @@ impl NativeRulesProcessOwner {
         &self,
         mode_rules_override: Option<&IniFile>,
     ) -> (RulesLayerStack, bool) {
-        let langrule = self.read_langrule_for_process();
-        let skip_root_color_add_and_mode = matches!(
-            langrule,
-            NativeLangRuleRead::DigestRejected | NativeLangRuleRead::DigestIndeterminate
-        );
-        let langrule = match langrule {
-            NativeLangRuleRead::Accepted(ini) => Some(ini),
-            NativeLangRuleRead::Absent
-            | NativeLangRuleRead::DigestRejected
-            | NativeLangRuleRead::DigestIndeterminate
-            | NativeLangRuleRead::SelectionFailed => None,
-        };
+        let NativeLangRuleInputs {
+            ini: langrule,
+            digest_rejected: skip_root_color_add_and_mode,
+        } = self.read_langrule_for_process().into_inputs();
         let mut layers = self.startup_layers(langrule.as_ref());
         if !skip_root_color_add_and_mode && let Some(mode) = mode_rules_override {
             layers.push(RulesLayerKind::GameMode, mode.clone());
@@ -1421,18 +1436,10 @@ impl NativeRulesProcessOwner {
         };
         let (pre_reset_events, pre_reset_super_count, pre_reset_state) =
             pre_reset_trace.into_parts();
-        let langrule = self.read_langrule_for_process();
-        let skip_root_color_add_and_mode = matches!(
-            langrule,
-            NativeLangRuleRead::DigestRejected | NativeLangRuleRead::DigestIndeterminate
-        );
-        let langrule = match langrule {
-            NativeLangRuleRead::Accepted(ini) => Some(ini),
-            NativeLangRuleRead::Absent
-            | NativeLangRuleRead::DigestRejected
-            | NativeLangRuleRead::DigestIndeterminate
-            | NativeLangRuleRead::SelectionFailed => None,
-        };
+        let NativeLangRuleInputs {
+            ini: langrule,
+            digest_rejected: skip_root_color_add_and_mode,
+        } = self.read_langrule_for_process().into_inputs();
         let layers = self.scenario_layers(
             mode_rules_override,
             map_rules_overrides,

@@ -160,7 +160,7 @@ impl Simulation {
             .try_for_each(&mut name)?;
         // The SpawnManager, CaptureManager and TemporalClass forwards act on
         // the listener's own expiry and on the ids they hold.
-        if !spawn_managers.records().is_empty()
+        if spawn_managers.records().len() != 0
             && let Some(manager) = spawn_managers.get(listener_id)
         {
             manager.expiry_names().try_for_each(&mut name)?;

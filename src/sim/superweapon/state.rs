@@ -1,17 +1,11 @@
-//! Pure superweapon component and selection state types owned by
-//! `vera20k-sim-world` and shared across commands, entities, and superweapons.
+//! Pure superweapon component state types owned by `vera20k-sim-world` and
+//! shared across commands, entities, and superweapons. The command-owned
+//! `PaidSuperWeaponSelection` is re-exported at its historical path.
 
-use crate::sim::intern::InternedId;
 use crate::sim::sim_geo::DriveCoord;
 use serde::{Deserialize, Serialize};
 
-/// Saved, owner-scoped one-use selection for money-bearing two-click powers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct PaidSuperWeaponSelection {
-    pub source: InternedId,
-    pub destination: InternedId,
-    pub sequence: u64,
-}
+pub use vera20k_sim_command::sim::superweapon::PaidSuperWeaponSelection;
 
 /// Presentation/audio commands emitted by the chronosphere screen effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

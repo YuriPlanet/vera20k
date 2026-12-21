@@ -126,7 +126,7 @@ pub fn prepare(
     }
     lines.push(text("VERA:CampaignRoles"));
     for row in role_rows(sim) {
-        let house = sim.resolve(row.house);
+        let house = sim.house_display_name(row.house);
         let access = text(match row.control {
             ControlScope::OwnFull => "VERA:CampaignOwnHouse",
             ControlScope::FullControl => "VERA:CampaignFullControl",

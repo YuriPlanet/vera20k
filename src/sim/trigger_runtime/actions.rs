@@ -345,13 +345,13 @@ impl Simulation {
         // client with a smaller thread stack aborts before the depth guard.
         if action.entry.kind == ACTION_FORCE_TRIGGER {
             if let Some(DefinitionReference::Trigger(target)) = action.reference {
-                super::dispatch::TriggerDispatch {
-                    world: self,
+                super::dispatch::TriggerDispatch::new(
+                    self,
                     effects,
                     rules,
                     overlay_registry,
                     frame_effects,
-                }
+                )
                 .run_forced_triggers(target, 0);
             }
             return true;

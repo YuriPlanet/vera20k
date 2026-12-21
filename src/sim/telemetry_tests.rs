@@ -74,6 +74,44 @@ fn snapshot_tallies_entities_per_house() {
 }
 
 #[test]
+fn telemetry_names_repeated_houses_by_stored_name_not_internal_key() {
+    let mut sim = Simulation::with_seed(37);
+    let first = sim.interner.intern("GDI");
+    let duplicate = sim.interner.intern("\0HOUSE:1:GDI");
+    sim.houses
+        .register(HouseState::new(first, 0, None, true, 1000, 10));
+    let mut second = HouseState::new(duplicate, 0, None, false, 1000, 10);
+    second.initialize_scenario_name("GDI");
+    sim.houses.register(second);
+
+    assert_eq!(sim.interner.resolve(first), "GDI");
+    assert_eq!(sim.interner.resolve(duplicate), "\0HOUSE:1:GDI");
+    assert_eq!(sim.house_display_name(first), "GDI");
+    assert_eq!(sim.house_display_name(duplicate), "GDI");
+
+    let snapshot = sim.telemetry_snapshot();
+    assert_eq!(
+        snapshot
+            .houses
+            .iter()
+            .map(|house| house.name.as_str())
+            .collect::<Vec<_>>(),
+        ["GDI", "GDI"]
+    );
+    let report = sim.report_point();
+    assert_eq!(
+        report
+            .houses
+            .iter()
+            .map(|house| house.name.as_str())
+            .collect::<Vec<_>>(),
+        ["GDI", "GDI"]
+    );
+    let encoded = serde_json::to_string(&snapshot).unwrap();
+    assert!(!encoded.contains("\\u0000") && !encoded.contains("HOUSE:"));
+}
+
+#[test]
 fn snapshot_and_profiling_switches_leave_hash_and_saved_bytes_unchanged() {
     let rules = vehicle_rules();
     let mut sim = Simulation::with_seed(71);

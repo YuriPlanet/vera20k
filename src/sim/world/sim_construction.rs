@@ -631,6 +631,11 @@ impl Simulation {
         self.interner.resolve(id)
     }
 
+    /// Name for telemetry, logs and diagnostics; see [`Houses::display_name`].
+    pub fn house_display_name(&self, owner: crate::sim::intern::InternedId) -> &str {
+        crate::sim::houses::house_display_name(&self.houses, &self.interner, owner)
+    }
+
     /// Client-crate fixture for a pending radar batch.
     #[cfg(any(test, feature = "test-support"))]
     pub fn mark_radar_terrain_dirty_for_test(

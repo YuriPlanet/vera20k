@@ -2687,6 +2687,19 @@ fn show_menu_bar_and_dock_after_full_screen() {
 }
 
 impl App {
+    /// Whether a menu or dialog covers the match and takes its input.
+    fn modal_or_menu_open(match_state: &MatchState, frontend: &FrontendState) -> bool {
+        match_state.menus.is_open()
+            || match_state.network_wait.dialog_open()
+            || crate::app::match_runtime::network_failure::pending(
+                frontend.chrome.screen(),
+                match_state.control.frame_stopped(),
+                &match_state.sim_runtime,
+            )
+            || Self::house_outcome_wait_pending(&match_state.sim_runtime)
+            || frontend.main_menu.keyboard_dialog().is_some()
+    }
+
     fn accept_initialization_step(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -3333,6 +3346,52 @@ impl ApplicationHandler for App {
                     );
                     state.match_state.input.touch_mapper_mut().set_touch_hud(hud);
                 }
+                #[cfg(target_os = "android")]
+                {
+                    // Camera Stick off ⇒ one-finger pan. Stay on left-button
+                    // Drag for the radar, placement/superweapon aim, and
+                    // whatever covers the match (dialogs, cheat panel, layout edit).
+                    let mut one_finger = in_game && state.settings.touch_one_finger_pan();
+                    if one_finger {
+                        if state.match_state.input.targeting_mode().is_some()
+                            || Self::modal_or_menu_open(&state.match_state, &state.frontend)
+                            || state.match_state.cheat_panel().is_open()
+                            || crate::app::input::layout_edit::active(
+                                &state.match_state.match_presentation,
+                            )
+                        {
+                            one_finger = false;
+                        } else {
+                            let rules = crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
+                                ),
+                                &state.shell_rules,
+                                state.match_state.sim_runtime.rules(),
+                            );
+                            let over_radar =
+                                crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
+                                    &state.platform,
+                                    &state.renderer,
+                                    state.frontend.chrome.screen(),
+                                    &state.match_state.sim_runtime,
+                                    &state.match_state.input,
+                                    &state.match_state.match_presentation,
+                                    rules,
+                                    &state.settings,
+                                );
+                            if over_radar {
+                                one_finger = false;
+                            }
+                        }
+                    }
+                    state
+                        .match_state
+                        .input
+                        .touch_mapper_mut()
+                        .set_one_finger_pan(one_finger);
+                }
                 let output = state.match_state.input.touch_mapper_mut().translate(
                     touch,
                     Instant::now(),
@@ -3574,15 +3633,7 @@ impl ApplicationHandler for App {
                     .runtime()
                     .is_some_and(|rt| rt.simulation.session().replay_observer()));
         let observer_mouse = watching || replay_observer;
-        let modal_or_menu_open = state.match_state.menus.is_open()
-            || state.match_state.network_wait.dialog_open()
-            || crate::app::match_runtime::network_failure::pending(
-                state.frontend.chrome.screen(),
-                state.match_state.control.frame_stopped(),
-                &state.match_state.sim_runtime,
-            )
-            || Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
-            || state.frontend.main_menu.keyboard_dialog().is_some();
+        let modal_or_menu_open = Self::modal_or_menu_open(&state.match_state, &state.frontend);
         if (replay || watching) && !modal_or_menu_open {
             match &event {
                 WindowEvent::CloseRequested if replay && !state.frontend.replays.playing() => {

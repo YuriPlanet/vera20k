@@ -2160,7 +2160,12 @@ A miner row contains `cargo_bales`, `capacity_bales`, `unload_active` and
 contact-slot array, including null holes, and the optional `dock_entered_with`
 stable ID on both the miner and refinery. House rows follow requested-owner order
 and expose the existing economy's `credits`, `spent_credits` and `score`. A
-missing House has null economy; the observer never creates a wallet. The score is
+missing House has null economy; the observer never creates a wallet. Each present
+row carries `house_index`, its zero-based position in the simulation's House
+array, and a missing House carries null. A stored-name selector that matches more
+than one House (for example two Houses both named `GDI`) therefore emits one row
+per matching House in House array order, told apart by `house_index`; legacy
+receipts without the field still validate as one row per requested owner. The score is
 House+0x54E8, fed by refinery deposits (x5 per bale), kills and captures, rather
 than spendable cash. These immutable reads never send
 radio queries, advance timers or change cargo.

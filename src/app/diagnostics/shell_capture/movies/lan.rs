@@ -3446,7 +3446,7 @@ impl LanCapture {
                         "LAN runtime was not admitted"
                     );
                     self.observed_runtime = Some(json!({"mode":"Lan", "tick":sim.session().tick(),
-                        "current_house":sim.session().current_house().map(|id|sim.interner().resolve(id)),
+                        "current_house":sim.session().current_house().map(|id|sim.house_display_name(id)),
                         "map":sim.session().map_name(),"host":owners.match_state.session.host()}));
                 }
                 if self.target.cooperative_continuation() {
@@ -3471,7 +3471,7 @@ impl LanCapture {
                     }
                     let names: Vec<String> = doomed
                         .iter()
-                        .map(|owner| sim.interner().resolve(*owner).to_string())
+                        .map(|owner| sim.house_display_name(*owner).to_string())
                         .collect();
                     self.route.push(json!({"frame":frame,
                         "action":if lose {

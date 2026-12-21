@@ -1075,6 +1075,78 @@ fn ares_own_detach_all_keeps_the_docked_missile() {
     assert!(sim.substrate.entities.is_object_alive(missile));
 }
 
+/// A carrier's aircraft deleted with Health left frees its slot when it leaves
+/// storage. The slot used to keep the missing id: the next recall steered it
+/// and stopped the game, the wing never left Returning, and a save naming it
+/// could not be loaded. Under Ares a cloak keeps the slots while the aircraft
+/// forget their carrier.
+#[test]
+fn a_hornet_removed_at_full_health_frees_its_slot_and_the_wing_recovers() {
+    for ares_cloak in [false, true] {
+        let _ares = ares_cloak.then(|| crate::rules::ares_switch::read_ares_way(true));
+        let rules = make_spawner_rules();
+        let mut sim = flat_sim();
+        let carrier = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .expect("spawn CARRIER");
+        if ares_cloak {
+            sim.detach_all_pointer_expired(carrier, &rules, &mut FrameEffects::default());
+        }
+        let hornet = sim
+            .substrate
+            .update_spawn_manager(carrier, |manager| {
+                manager.set_mode_for_test(SpawnManagerMode::Returning);
+                manager.slots_mut_for_test()[0].set_state_for_test(SpawnSlotState::Attacking);
+                manager.slots()[0].spawn().expect("a docked Hornet")
+            })
+            .expect("carrier manager");
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(hornet)
+                .and_then(|entity| entity.seldom.spawn_owner_id.owner()),
+            (!ares_cloak).then_some(carrier)
+        );
+        let slot = |sim: &Simulation| sim.substrate.spawn_manager(carrier).unwrap().slots()[0];
+        let others = |sim: &Simulation| {
+            sim.substrate.spawn_manager(carrier).unwrap().slots()[1..]
+                .iter()
+                .map(|slot| slot.spawn())
+                .collect::<Vec<_>>()
+        };
+        let wing = others(&sim);
+
+        sim.uninit(hornet);
+        assert_eq!(
+            slot(&sim).spawn(),
+            Some(hornet),
+            "the expiry alone keeps a healthy aircraft's slot"
+        );
+        sim.process_pending_delete();
+
+        assert!(!sim.substrate.entities.contains(hornet));
+        assert_eq!(slot(&sim).spawn(), None);
+        assert_eq!(slot(&sim).state(), SpawnSlotState::Regenerating);
+        let regen = sim.substrate.spawn_manager(carrier).unwrap().regen_rate();
+        assert_eq!(
+            slot(&sim).timer(),
+            CdTimer::started(sim.session.binary_frame() as i32, regen as i32)
+        );
+        assert_eq!(others(&sim), wing, "the rest of the wing is untouched");
+
+        for _ in 0..40 {
+            spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+            let frame = sim.session.binary_frame();
+            sim.session.set_binary_frame_for_test(frame + 1);
+        }
+        assert_eq!(
+            sim.substrate.spawn_manager(carrier).unwrap().mode(),
+            SpawnManagerMode::Idle,
+            "the carrier can launch again (Ares cloak: {ares_cloak})"
+        );
+    }
+}
+
 /// Phobos `BuildingExt::ApplyPoweredKillSpawns` (hook `0x0043FBEF`): a
 /// `Powered.KillSpawns=yes` spawner that is offline clears both targets and
 /// kills only its `Attacking` and `ComingHome` aircraft. The kill is the
@@ -1420,6 +1492,50 @@ fn missile_spawn_attack_cell_can_restore_the_object_destination() {
         NavTargetRef::Object { id: target },
         "Phobos off keeps the original object destination"
     );
+}
+
+#[test]
+fn moving_spawn_targets_use_the_launch_cell_for_aircraft_and_keep_buildings() {
+    let mut rules = make_spawner_rules();
+    rules.general.fix_original_bugs = true;
+    let (destination, _) = launched_missile_destination(&rules, "HORNET");
+    assert_eq!(destination, NavTargetRef::cell(20, 10));
+    let (destination, target) = launched_missile_destination(&rules, "TARGET");
+    assert_eq!(destination, NavTargetRef::Object { id: target });
+}
+
+#[test]
+fn moving_spawn_targets_must_stay_in_the_carriers_range() {
+    let mut rules = make_spawner_rules();
+    rules.general.fix_original_bugs = true;
+    for (distance, retained) in [(6401, true), (6656, false)] {
+        let mut sim = flat_sim();
+        let ship = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let tank = sim
+            .spawn_object("MOBILE", "Yuri", 20, 10, 0, &rules)
+            .unwrap();
+        let target = TargetKind::Entity(tank);
+        sim.substrate.update_spawn_manager(ship, |manager| {
+            manager.set_target(Some(target));
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+        assert_eq!(
+            sim.substrate.spawn_manager(ship).unwrap().current_target(),
+            Some(target)
+        );
+        move_target_to_x_distance(&mut sim, tank, distance);
+        sim.substrate.update_spawn_manager(ship, |manager| {
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+        assert_eq!(
+            sim.substrate.spawn_manager(ship).unwrap().current_target(),
+            retained.then_some(target)
+        );
+    }
 }
 
 /// The rocket deals the damage. An armed AI building hit by a missile

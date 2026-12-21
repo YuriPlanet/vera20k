@@ -1800,6 +1800,12 @@ impl RetailOptionsProfile {
     pub fn touch_camera_stick(&self) -> bool {
         self.touch_camera_stick
     }
+    /// One-finger battlefield pan when the camera stick is off (no separate option;
+    /// keeps the Android Options pages from overflowing).
+    #[cfg(target_os = "android")]
+    pub fn touch_one_finger_pan(&self) -> bool {
+        !self.touch_camera_stick
+    }
     pub fn pinch_zoom(&self) -> bool {
         self.pinch_zoom
     }

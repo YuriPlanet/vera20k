@@ -25,7 +25,7 @@ lang: zh-CN
 
 ### 1.2 模块放在哪一层
 
-各模块位置严格遵守 [architecture_guards.rs](../../src/architecture_guards/mod.rs) 的依赖方向（`rules/` 不依赖 `sim/` 和 `map/`；`map/` 不依赖 `sim/`、`render/` 和 `app/`；`sim/` 不依赖 `render/`、`ui/`、`audio/` 和 `net/`）：
+各模块位置严格遵守 [architecture_guards.rs](../../src/architecture_guards/mod.rs) 的依赖方向（`rules/` 和 `map/` 可使用中性的 Layer-0 `vera20k-values` 词汇，但不依赖 `sim/`；`rules/` 不依赖 `map/`；`map/` 不依赖 `render/` 和 `app/`；`sim/` 不依赖 `render/`、`ui/`、`audio/` 和 `net/`）：
 
 | 所属层次 | 模块位置 | 职责 |
 |---|---|---|

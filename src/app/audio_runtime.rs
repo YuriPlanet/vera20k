@@ -623,6 +623,15 @@ impl AppAudioRuntime {
             ThemeRequest::Name(track) => self.theme.from_name(track),
             ThemeRequest::Index(index) => *index,
         };
+        self.queue_theme_index(index, wall_ms);
+    }
+
+    /// Queue the main menu's song (`ThemeRuntime::menu_theme`).
+    pub fn queue_menu_theme(&mut self, wall_ms: u64) {
+        self.queue_theme_index(self.theme.menu_theme(), wall_ms);
+    }
+
+    fn queue_theme_index(&mut self, index: i32, wall_ms: u64) {
         let gates = self.theme_gates();
         let physical = self.music_output_state();
         let action = self.theme.queue_song(index, gates, physical);

@@ -1015,7 +1015,7 @@ impl OpeningCapture {
         if self.group_orders.is_some() {
             return Ok(());
         }
-        let (tick, owner, ids) = armed_player_units(
+        let (tick, owner, viewer, ids) = armed_player_units(
             &match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -1064,8 +1064,18 @@ impl OpeningCapture {
                 "attack-move input rejected"
             );
         }
-        self.group_orders = Some(json!({"tick": tick, "owner": owner, "ids": ids,
-            "requested_native_group": group, "attack_move_cell": target}));
+        self.group_orders = Some(group_orders_receipt(
+            &match_state
+                .sim_runtime
+                .runtime()
+                .context("campaign runtime")?
+                .simulation,
+            tick,
+            viewer,
+            &ids,
+            group,
+            target,
+        ));
         if group.is_some() {
             let (input, world) = match_state.camera_mut();
             camera::center_camera_on_cell(
@@ -1095,7 +1105,7 @@ impl OpeningCapture {
         use crate::sim::combat::TargetKind;
         use crate::sim::command::Command;
         const PERIOD_TICKS: u64 = 900;
-        let (tick, owner, ids) = armed_player_units(
+        let (tick, owner, _viewer, ids) = armed_player_units(
             &match_state.as_view(),
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -1180,7 +1190,7 @@ impl OpeningCapture {
                     let status = hot.status();
                     json!({
                     "id": id, "type": sim.interner().resolve(entity.type_ref()),
-                    "owner": sim.interner().resolve(entity.owner()), "active": status.is_active(),
+                    "owner": sim.house_display_name(entity.owner()), "active": status.is_active(),
                     "limbo": status.in_limbo(),
                     "cell": [entity.position.rx(), entity.position.ry()],
                     "health": hot.health().current(), "mission": format!("{:?}", hot.mission()),
@@ -1271,7 +1281,7 @@ fn opening_observation(
             // frames; this must never substitute a receiver or recalculate power.
             building_receivers.push(json!({
                 "id": entity.stable_id(), "type": name,
-                "owner": sim.interner().resolve(entity.owner()),
+                "owner": sim.house_display_name(entity.owner()),
                 "cell": [entity.position.rx(), entity.position.ry()],
                 "health": core.health().current(),
                 "estimated_health": sim
@@ -1355,12 +1365,12 @@ fn opening_observation(
             settings,
         ),
         "camera_origin": [match_state.input.camera_x(), match_state.input.camera_y()],
-        "fog_viewer": viewer.map(|viewer| sim.interner().resolve(viewer)),
+        "fog_viewer": viewer.map(|viewer| sim.house_display_name(viewer)),
         "active_types": active_types, "flashing": flashing, "no_effects_anims": markers,
         "building_receivers": building_receivers, "aircraft": aircraft,
         "super_timers": rules.map(|rules|
             crate::sim::superweapon::super_timer_views(sim, rules).into_iter().map(|view|
-                json!({"owner": sim.interner().resolve(view.owner()),
+                json!({"owner": sim.house_display_name(view.owner()),
                     "type": sim.interner().resolve(view.sw_type()),
                     "remaining": view.frames_left(), "held": view.on_hold(),
                     "recharge": view.recharge_frames(), "place": view.place()}))
@@ -1611,12 +1621,29 @@ fn probe_unlocked_mouse_edges(host: &mut dyn ShellCaptureHost) -> Result<Value> 
         "camera_request_committed": false}))
 }
 
+pub(in super::super) fn group_orders_receipt(
+    sim: &crate::sim::world::Simulation,
+    tick: u64,
+    viewer: crate::sim::intern::InternedId,
+    ids: &[u64],
+    group: Option<i32>,
+    target: (u16, u16),
+) -> Value {
+    json!({
+        "tick": tick,
+        "owner": sim.house_display_name(viewer),
+        "ids": ids,
+        "requested_native_group": group,
+        "attack_move_cell": target,
+    })
+}
+
 /// The current tick, the player's House name and the armed, active, on-map
 /// units a player would send: no buildings, harvesters or unarmed units.
 fn armed_player_units(
     match_state: &ShellMatchView<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-) -> Result<(u64, String, Vec<u64>)> {
+) -> Result<(u64, String, crate::sim::intern::InternedId, Vec<u64>)> {
     let sim = &match_state
         .sim_runtime
         .runtime()
@@ -1648,6 +1675,7 @@ fn armed_player_units(
     Ok((
         sim.session().tick(),
         sim.interner().resolve(viewer).to_owned(),
+        viewer,
         ids,
     ))
 }
@@ -1686,7 +1714,7 @@ fn trace_houses(sim_runtime: &SimHost) -> Result<Value> {
             EntityCategory::Aircraft => 3,
         };
         houses
-            .entry(sim.interner().resolve(entity.owner()).to_owned())
+            .entry(sim.house_display_name(entity.owner()).to_owned())
             .or_default()[slot] += 1;
     }
     Ok(json!(
