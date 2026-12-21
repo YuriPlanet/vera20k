@@ -47,16 +47,36 @@ fn src_root() -> &'static Path {
         .expect("src/architecture_guards sits inside src/")
 }
 
+/// `values/` is the neutral Layer-0 crate: it must not name any other source
+/// tree, including the upper layers and their side branches.
+const VALUES_FORBIDDEN_ROOTS: &[&str] = &[
+    "app",
+    "architecture_guards",
+    "asset_tools",
+    "assets",
+    "audio",
+    "bin",
+    "headless_scenario",
+    "i18n",
+    "map",
+    "map_in_core",
+    "net",
+    "play_cli",
+    "render",
+    "rules",
+    "rules_in_core",
+    "sim",
+    "skirmish_launch",
+    "ui",
+    "util",
+    "web",
+];
+
 /// Directory under `src/` -> reference roots its production code must not
 /// name. The simulation direction contract is in AGENTS.md; the remaining
 /// rules preserve the established lower-layer boundaries.
 const LAYER_RULES: &[(&str, &[&str])] = &[
-    (
-        "values",
-        &[
-            "assets", "util", "sim", "rules", "map", "render", "ui", "app", "audio", "net",
-        ],
-    ),
+    ("values", VALUES_FORBIDDEN_ROOTS),
     ("assets", &["sim", "rules", "map", "render", "ui", "app"]),
     ("util", &["sim", "rules", "map", "render", "ui", "app"]),
     ("rules", &["sim", "map"]),
@@ -111,14 +131,50 @@ fn values_layer_rule_forbids_all_upper_layers() {
         .find(|(layer, _)| *layer == "values")
         .expect("LAYER_RULES must scan src/values");
     for root in [
-        "assets", "util", "sim", "rules", "map", "render", "ui", "app", "audio", "net",
+        "app",
+        "architecture_guards",
+        "asset_tools",
+        "assets",
+        "audio",
+        "bin",
+        "headless_scenario",
+        "i18n",
+        "map",
+        "map_in_core",
+        "net",
+        "play_cli",
+        "render",
+        "rules",
+        "rules_in_core",
+        "sim",
+        "skirmish_launch",
+        "ui",
+        "util",
+        "web",
     ] {
         assert!(
             forbidden.contains(&root),
             "values/ must forbid dependency on `{root}`: {forbidden:?}"
         );
     }
-    assert!(src_root().join("values").is_dir());
+    let src = src_root();
+    assert!(src.join("values").is_dir());
+    for entry in fs::read_dir(&src).expect("read src directory") {
+        let entry = entry.expect("read src entry");
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == "values" {
+            continue;
+        }
+        let name: &str = &name;
+        assert!(
+            forbidden.iter().any(|root| *root == name),
+            "values/ must forbid dependency on `{name}`: {forbidden:?}"
+        );
+    }
 }
 
 /// The Phase 1 chains and construction layers read admitted rules and topology.
