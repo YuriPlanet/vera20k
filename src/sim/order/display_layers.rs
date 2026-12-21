@@ -19,8 +19,8 @@ pub struct DisplayLayer(u8);
 /// A picture orders each layer by ground key, optional depth tiebreak,
 /// submission and stable ID. Only draws with a Display registration participate
 /// in picking. `ground_tiebreak` is zero in stock games; with
-/// FixOriginalBugs it holds the ground object's Y coordinate so buildings with
-/// equal GetYSort values draw back to front instead of by submission.
+/// FixOriginalBugs it holds the ground object's Y coordinate, so objects with
+/// equal GetYSort values draw right to left instead of by submission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DrawSlot {
     pub layer: DisplayLayer,
