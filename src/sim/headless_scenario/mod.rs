@@ -525,16 +525,9 @@ fn record_frames(
             crate::sim::world::TickLane::Ordinary,
             &mut crate::sim::world::FrameEffects::empty().with_network_commands(&mut network),
         )?;
-        anyhow::ensure!(
-            frame.tick.frame_committed && frame.tick.state_hash.is_some(),
-            "match stopped before frame {}; reduce the requested frame count or inspect the map's trigger holds",
-            index + 1
-        );
-        log.record_tick(
-            frame.tick.tick,
-            frame.take_admitted_commands(),
-            frame.tick.state_hash,
-        );
+        if log.record_completed_frame(&mut frame)? {
+            break;
+        }
     }
     log.finish(&runtime.simulation);
     Ok(log)
@@ -2738,6 +2731,41 @@ mod retail_construction_tests {
 mod launch_special_flags_tests {
     use super::driverless::{load_session, verify_replay};
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed retail assets"]
+    fn skirmish_checkpoint_records_the_uncommitted_score_frame() {
+        use crate::sim::house_state::HouseOutcomeKind;
+        use crate::sim::replay::ReplayLaunchInput;
+        use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+        let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
+        let map = "XMP03T4.MAP";
+        let launch = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+        let mut scene = load_session(&retail, map, 1, launch.clone()).unwrap();
+        let mut origin =
+            record_authored_match(&mut scene, ReplayLaunchInput::Slots(&launch), 4).unwrap();
+        let rt = &mut scene.runtime;
+        assert!(rt.simulation.flag_player_outcome(
+            HouseOutcomeKind::Defeat,
+            true,
+            &rt.resources.rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        origin.finish(&rt.simulation);
+        let start = origin.checkpoint(&mut rt.simulation).unwrap();
+        let mut recorded = record_frames(rt, start, 300, &[]).unwrap();
+        let score = rt.simulation.terminal_score_snapshot().unwrap();
+        let report = verify_replay(&retail, &recorded, None).unwrap();
+        assert_eq!(report.terminal_score_snapshot.as_ref(), Some(score));
+        assert_eq!(report.final_tick + 1, 4 + report.checked_hashes as u64);
+        assert!(recorded.checkpoint(&mut rt.simulation).is_err());
+        let mut missing = serde_json::to_value(&recorded).unwrap();
+        missing["ending"]["terminal_score_snapshot"] = serde_json::Value::Null;
+        let invalid: crate::sim::replay::ReplayLog = serde_json::from_value(missing).unwrap();
+        assert!(invalid.standalone_startup().is_err());
+        recorded.ticks.last_mut().unwrap().tick += 1;
+        assert!(recorded.standalone_startup().is_err());
+    }
 
     #[test]
     #[ignore = "requires installed retail assets"]

@@ -456,13 +456,18 @@ impl ReplayLog {
             .as_deref()
             .context("diagnostic log has no standalone startup; record a fresh authored match")?;
         startup.validate_header(&self.header)?;
-        self.ending
+        let ending = self
+            .ending
             .as_ref()
             .context("diagnostic replay has no completed endpoint")?;
         if let Some(checkpoint) = &startup.checkpoint {
             for (i, entry) in self.ticks.iter().enumerate() {
+                // Final scoring runs before the native frame counter advances.
+                // Only that last transaction may repeat the previous tick.
+                let scores = i + 1 == self.ticks.len() && ending.terminal_score_snapshot.is_some();
+                let offset = i as u64 + u64::from(!scores);
                 anyhow::ensure!(
-                    checkpoint.tick.checked_add(i as u64 + 1) == Some(entry.tick)
+                    checkpoint.tick.checked_add(offset) == Some(entry.tick)
                         && entry.state_hash.is_some(),
                     "invalid checkpoint tick or missing hash"
                 );
@@ -478,6 +483,10 @@ impl ReplayLog {
         anyhow::ensure!(
             !sim.has_suspended_frame(),
             "cannot checkpoint a suspended frame"
+        );
+        anyhow::ensure!(
+            sim.terminal_score_snapshot().is_none(),
+            "cannot start a continuation after final scoring"
         );
         let bytes = sim.skirmish_checkpoint()?;
         startup.version = CHECKPOINT_VERSION;
@@ -533,6 +542,31 @@ impl ReplayLog {
             );
         }
         Ok(())
+    }
+
+    /// Append one completed simulation transaction. Returns true at final
+    /// scoring, where the host must stop without advancing the clock again.
+    pub fn record_completed_frame(
+        &mut self,
+        frame: &mut crate::sim::world::SimFrameOutput,
+    ) -> Result<bool> {
+        let finished = frame.tick.terminal_score_finalized;
+        anyhow::ensure!(
+            (frame.tick.frame_committed || finished)
+                && frame.tick.state_hash.is_some()
+                && frame.network_failure.is_none()
+                && !frame.network_waiting
+                && !frame.outcome_waiting
+                && !frame.trigger_movie_waiting,
+            "incomplete replay frame at tick {}",
+            frame.tick.tick
+        );
+        self.record_tick(
+            frame.tick.tick,
+            frame.take_admitted_commands(),
+            frame.tick.state_hash,
+        );
+        Ok(finished)
     }
 
     pub fn record_tick(
@@ -993,6 +1027,12 @@ impl ReplayPlayback {
             !output.network_waiting && !output.outcome_waiting,
             "replay frame suspended without a recorded completion"
         );
+        if self.replay.is_checkpoint() && !output.tick.frame_committed {
+            anyhow::ensure!(
+                output.tick.terminal_score_finalized && self.index + 1 == self.replay.ticks.len(),
+                "checkpoint replay stopped before final scoring"
+            );
+        }
         if self.replay.startup.is_some() {
             // Standalone recordings label the completed frame. Legacy
             // diagnostic segments may instead label its pre-frame input;
