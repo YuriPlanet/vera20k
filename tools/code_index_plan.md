@@ -7,7 +7,7 @@ Baseline measured at commit `3e42e10ae1` (`2026-12-20`)
 
 ## 1. Problem & Constraints
 
-VERA20k has grown to **2.53M+ lines of Rust** across **4,079 source files** (`src/`, `crates/`, `services/`, `android/`) organized into **54 workspace crates** (`Cargo.toml`), **35 canonical subsystems** (`tools/code_stats.py`), and **24 GitHub Actions workflows** (`.github/workflows/`).
+VERA20k has grown to **2.53M+ lines of Rust** across **4,079 source files** (`src/`, `crates/`, `services/`, `android/`) organized into **54 workspace crates** (`Cargo.toml`), **35 canonical subsystems** (`tools/code_stats.py`), and **25 GitHub Actions workflows** (`.github/workflows/`, including the advisory sticky-comment workflow).
 
 This plan addresses two coupled bottlenecks under strict budget constraints:
 
@@ -35,14 +35,14 @@ Measured directly on this checkout (`3e42e10ae1`) with single-threaded Python 3 
 | Workspace crates (`Cargo.toml`) | **54** (root `vera20k` + 53 workspace members) |
 | Canonical subsystems (`tools/code_stats.py`) | **35** |
 | Single-threaded raw read of all 4,079 files | **0.08s** (0.03s stat + 0.05s read) |
-| Full cold scan (symbols + `use` + VAs + `sim-scale`) | **1.51s** single-threaded stdlib Python |
+| Full cold scan (symbols + `use` + VAs + `sim-scale`) | **~9.2s** single-threaded stdlib Python |
 | Extracted `pub` / `pub(...)` items | **45,641** |
 | Extracted `use` import statements | **47,050** |
 | Extracted `gamemd.exe` VA citations (`0x004xxxxx`–`0x008xxxxx`) | **37,538** |
 | Extracted `sim-scale deviation` markers | **98** |
 | SQLite FTS5 in stdlib `sqlite3` (macOS & Ubuntu 24.04 Python 3.12+) | **Available natively** |
 
-**Key takeaway**: Pure stdlib Python scans the entire 2.53M LoC workspace cold in **~1.5 seconds** with zero compilation and zero dependencies. That fits directly inside the already-booted `plan` job of `.github/workflows/pr-fast.yml` (`ubuntu-24.04`, Python 3.12) at effectively **$0.00 extra CI cost**.
+**Key takeaway**: Pure stdlib Python scans the entire 2.53M LoC workspace cold in **~9.2 seconds** with zero compilation and zero dependencies. That fits directly inside the already-booted `plan` job of `.github/workflows/pr-fast.yml` (`ubuntu-24.04`, Python 3.12) at effectively **$0.00 extra CI cost**.
 
 ---
 
@@ -50,7 +50,7 @@ Measured directly on this checkout (`3e42e10ae1`) with single-threaded Python 3 
 
 ### Tier 1 (Required Spine — Build First): `tools/code_index.py`
 
-A single stdlib-only Python module (Python ≥ 3.12) backed by a local incremental SQLite + FTS5 cache (`.git/vera-index.sqlite`, ignored by Git, keyed by file size/mtime and git blob SHA; cold build ~2s, incremental refresh <150ms, queries ~10–30ms). In CI, it runs cold in ~1.5s in memory with zero cache fragility and works identically on fork PRs.
+A single stdlib-only Python module (Python ≥ 3.12) backed by a local incremental SQLite + FTS5 cache (`.git/vera-index.sqlite`, ignored by Git, keyed by file size/mtime with a per-file content SHA-1; cold build ~9.2s, incremental refresh <150ms, queries ~10–30ms). In CI, it runs cold in ~9.2s in memory with zero cache fragility and works identically on fork PRs.
 
 #### 3.1 Indexed Graph & Canon Anchors
 
@@ -61,7 +61,7 @@ A single stdlib-only Python module (Python ≥ 3.12) backed by a local increment
 5. **Canon anchors**:
    - `gamemd.exe` virtual addresses (`0x004xxxxx`–`0x008xxxxx`) mapped bidirectionally (`va -> [(file, line, enclosing_item)]`).
    - `sim-scale deviation` markers (`file -> [lines]`).
-   - Static `LAYER_RULES` reverse-dependency check mirroring `src/architecture_guards/mod.rs` (catches upward imports in 1.5s before `cargo` starts).
+   - Static `LAYER_RULES` reverse-dependency check mirroring `src/architecture_guards/mod.rs` (catches upward imports in the ~9.2s cold scan before `cargo` starts).
    - Protected, bridge/ABI, and frozen-save paths (`AGENTS.md`, `Cargo.toml`/`Cargo.lock`, `build.rs`, `.github/`, `src/architecture_guards/`, `android/`, `crates/wasm-ext/abi/`, `services/relay-protocol/`, `tools/save_compatibility/fixtures/`).
 6. **FTS5 BM25 search table** (local cache): Tokenized identifier splits (`CamelCase` / `snake_case`), `pub` signatures, doc comments (`///`, `//!`), module paths, and `gamemd.exe` VAs — excluding pure test files by default (`--include-tests` opt-in).
 
@@ -137,7 +137,7 @@ If later justified, Tier 2 plugs into the exact same CLI and `pr-assess` report 
 
 | Bottleneck | Where Compute Runs | Effect on Cost |
 | --- | --- | --- |
-| Exploratory repo scanning & PR impact discovery | Free public-repo GitHub Actions `ubuntu-24.04` (`pr-fast.yml` `plan` job, ~1.5s) + local SQLite FTS5 (<150ms) | Offloads paid frontier LLM input tokens onto **$0 deterministic CPU** |
+| Exploratory repo scanning & PR impact discovery | Free public-repo GitHub Actions `ubuntu-24.04` (`pr-fast.yml` `plan` job, ~9.2s) + local SQLite FTS5 (<150ms) | Offloads paid frontier LLM input tokens onto **$0 deterministic CPU** |
 | Pre-PR hygiene, layer & duplicate-VA checks | Contributor's local machine (`python -m tools.code_index pr-assess`) | Shifts mechanical fixes left before maintainer review begins |
 | PR review triage | Risk-tiered routing using `pr-assess` tier + `--packet` (~1–2 KB briefing) | `Trivial`/`Low` PRs → fast human skim or cheap/local model; `Medium`+ / canon-flagged PRs → frontier critic + maintainer focus with ~80% fewer exploratory tokens |
 | Optional semantic embeddings (Tier 2) | One-time local seed + incremental free GitHub `ubuntu-24.04` updates on `main` + rolling Release asset | **$0 cloud/server hosting**; zero cold indexing on PRs |
@@ -148,14 +148,14 @@ If later justified, Tier 2 plugs into the exact same CLI and `pr-assess` report 
 
 | Phase | Status | Deliverables & Notes |
 | --- | --- | --- |
-| **P1: Core Indexer & Local Agent CLI** | **Done** | `tools/code_index.py` with workspace crate DAG, `tools.code_stats` integration, incremental SQLite + FTS5 cache (`<git-dir>/vera-index.sqlite`), and `map` / `search` / `symbol` / `va` / `slice` / `impact` commands. Cold single-threaded full scan measures **~9.2s** on the live 2.53M LoC tree (after single-pass stripping; nested block comments and raw strings supported). |
-| **P2: PR Blast-Radius & Canon-Drift Engine** | **Done** | `pr-assess` and `pr-packet` subcommands (base vs. head structural diff, `pub` API churn, transitive crate fan-out, live `LAYER_RULES`, `sim-scale deviation`, competing VA owners, protected/ABI/save-fixture paths, hygiene deltas, ranked Top-5 review targets). Verified on real PR `#6662` (`3e42e10ae1`) and synthetic git-diff fixtures in `tools/tests/test_code_index.py`. |
-| **P3: CI Integration & Sticky PR Comment** | **Done** | Advisory step in the existing `plan` job of `.github/workflows/pr-fast.yml` (`fetch-depth: 2`, `permissions: contents: read`, writes `$GITHUB_STEP_SUMMARY`, uploads `blast-radius-report` artifact) paired with fork-safe `.github/workflows/pr-blast-radius-comment.yml` (`workflow_run`, no PR code checkout, validates positive integer PR number + `state == "open"` + `pr.head.sha == head_sha`, updates one sticky comment). |
+| **P1: Core Indexer & Local Agent CLI** | **Done** | `tools/code_index.py` with workspace crate DAG, `tools.group_tests` (`file_owner`) + `tools.code_stats` integration, incremental SQLite + FTS5 cache (`<git-dir>/vera-index.sqlite`), and `map` / `search` / `symbol` / `va` / `slice` / `impact` commands. Cold single-threaded full scan measures **~11s** on Rust diffs (and **<0.1s** on non-Rust diffs by skipping Rust indexing). |
+| **P2: PR Blast-Radius & Canon-Drift Engine** | **Done** | `pr-assess` and `pr-packet` subcommands (merge-base vs. head structural diff, production-only `pub` API churn, transitive crate fan-out, live `LAYER_RULES`, `sim-scale deviation`, competing VA owners, protected/ABI/save-fixture paths, hygiene deltas, ranked Top-5 review targets). Verified on real PR `#6662` (`3e42e10ae1`), `test/blast-radius-good`, `test/blast-radius-bad`, and synthetic git-diff fixtures in `tools/tests/test_code_index.py`. |
+| **P3: CI Integration & Sticky PR Comment** | **Done** | Advisory step in the existing `plan` job of `.github/workflows/pr-fast.yml` (`fetch-depth: 2`, `permissions: contents: read`, writes `$GITHUB_STEP_SUMMARY`, uploads `blast-radius-report` artifact) paired with fork-safe `.github/workflows/pr-blast-radius-comment.yml` (`workflow_run`, no PR code checkout, validates positive integer PR number + `state == "open"` + `pr.head.sha == head_sha`, renders the sticky comment from validated/sanitized `blast-radius.json`). |
 | **P4: Optional Tier 2 (ColGREP Offload)** | Deferred | Only if P1–P3 leaves measurable blind spots in renamed/copy-pasted duplicate detection: `.colgrepignore`, rolling-release `colgrep-index.yml`, `fetch-semantic-index` helper, and `--semantic-index` flag in `pr-assess`. |
 
 ### Trust Boundary & Known v1 Limitations
 
-- **Advisory trust boundary (fork PRs):** `pr-blast-radius-comment.yml` never checks out or executes PR code inside `workflow_run`, so privileged `pull-requests: write` tokens stay isolated. However, `blast-radius.md` is produced by `pr-fast.yml` running on the PR branch, so a PR that edits `tools/code_index.py` can emit a misleading advisory score or Markdown. Treat the sticky comment strictly as a triage aid, never as a security clearance or merge gate.
-- **Move/refactor noise:** Adding a `gamemd.exe` VA or `LAYER_RULES` edge in file B while removing it from file A during a refactor is not yet cross-checked across the diff.
-- **Non-Rust blind spots:** `pr-assess` flags protected non-Rust paths (e.g. `.github/workflows/*.yml`, `AGENTS.md`, `Cargo.toml`) but does not compute SLOC or fan-out deltas for Python, YAML, docs, or configs.
-- **Follow-ups:** Reuse `tools.group_tests.file_owner` in `crate_of()` for exact `#[path = "..."]` split-crate attribution, and optionally add queue-level PR labels (`blast:<tier>`, `canon-drift`) in `pr-blast-radius-comment.yml`.
+- **Advisory trust boundary (fork PRs):** `pr-blast-radius-comment.yml` never checks out or executes PR code inside `workflow_run`, so privileged `pull-requests: write` tokens stay isolated, and renders the sticky comment from schema-validated, sanitized `blast-radius.json` rather than echoing raw PR-generated Markdown. However, `blast-radius.json` is still produced by `pr-fast.yml` running on the PR branch, so a PR that edits `tools/code_index.py` can still emit a misleading advisory score. Treat the sticky comment strictly as a triage aid, never as a security clearance or merge gate.
+- **Move/refactor noise:** `head_from_git` overlays changed files' VAs so VA moves across edited files do not self-collide, while cross-file `LAYER_RULES` refactors are still checked per file.
+- **Non-Rust blind spots:** `pr-assess` flags protected non-Rust paths (e.g. `.github/workflows/*.yml`, `AGENTS.md`, `Cargo.toml`) without scanning Rust files (<0.1s), and does not compute SLOC or fan-out deltas for Python, YAML, docs, or configs.
+- **Follow-ups:** Optionally add queue-level PR labels (`blast:<tier>`, `canon-drift`) in `pr-blast-radius-comment.yml` and surface `tools.group_tests` test groups in `map`/`slice`/`impact`.

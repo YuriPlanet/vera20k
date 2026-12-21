@@ -38,9 +38,10 @@ import tomllib
 from typing import Any
 
 from tools import code_stats
+from tools import group_tests
 from tools import pr_fast_plan
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Workspace directories containing production/test Rust source files.
 SOURCE_ROOTS = ("src", "crates", "services", "android")
@@ -68,6 +69,7 @@ PROTECTED_EXACT = frozenset({
     "clippy.toml",
     "rust-toolchain.toml",
     "src/Cargo.toml",
+    "tools/code_index.py",
 })
 
 PROTECTED_PREFIXES = (
@@ -109,16 +111,9 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
 _LAYER_RULE_ENTRY_RE = re.compile(r'\(\s*"([a-z_]+)"\s*,\s*&\[([^\]]*)\]\s*\)')
 _LAYER_TARGET_RE = re.compile(r'"([a-z_]+)"')
 _RUST_PATH_REF_RE = re.compile(
-    r"\b(?:crate|super|vera20k(?:_[a-z0-9]+)?)::([a-z_][a-z0-9_]*)"
+    r"\b(?:crate|vera20k(?:_[a-z0-9]+)?)::([a-z_][a-z0-9_]*)"
 )
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_STRIP_COMMENT_STR_RE = re.compile(
-    r"b?'(?:\\x[0-9a-fA-F]{2}|\\u\{[0-9a-fA-F_]+\}|\\.|[^'\\\n])'"
-    r'|b?r(#*)"[\s\S]*?"\1'
-    r'|b?"(?:\\[\s\S]|[^"\\])*"'
-    r"|/\*[\s\S]*?\*/"
-    r"|//[^\n]*"
-)
 _USE_LEAF_CLEAN_RE = re.compile(r"\s+")
 
 
@@ -166,6 +161,8 @@ class ParsedFile:
     sim_scale_lines: tuple[int, ...]
     layer_violations: tuple[str, ...]
     fts_tokens: str
+    prod_digest: str = ""
+    test_digest: str = ""
 
 
 @dataclass
@@ -175,15 +172,36 @@ class WorkspaceGraph:
     reverse_deps: dict[str, tuple[str, ...]]
     dir_to_crate: tuple[tuple[str, str], ...]  # longest manifest_dir prefix first
     layer_rules: dict[str, tuple[str, ...]]
+    group_crates: dict[str, group_tests.Crate] = field(default_factory=dict)
+    explicit_files: dict[str, str] = field(default_factory=dict)
+    _crate_cache: dict[str, str] = field(default_factory=dict, repr=False)
 
     def crate_of(self, rel_path: str) -> str:
         norm = rel_path.replace("\\", "/")
-        for prefix, pkg in self.dir_to_crate:
-            if prefix == ".":
-                continue
-            if norm == prefix or norm.startswith(prefix + "/"):
-                return pkg
-        return "vera20k"
+        cached = self._crate_cache.get(norm)
+        if cached is not None:
+            return cached
+        pkg = self.explicit_files.get(norm)
+        if pkg is None and self.group_crates:
+            owner = group_tests.file_owner(norm, self.group_crates)
+            if owner is not None:
+                pkg = owner.package
+            else:
+                for crate in self.group_crates.values():
+                    if crate.build_script == norm:
+                        pkg = crate.package
+                        break
+        if pkg is None:
+            for prefix, candidate in self.dir_to_crate:
+                if prefix == ".":
+                    continue
+                if norm == prefix or norm.startswith(prefix + "/"):
+                    pkg = candidate
+                    break
+        if pkg is None:
+            pkg = "vera20k"
+        self._crate_cache[norm] = pkg
+        return pkg
 
     def transitive_downstream(self, packages: set[str]) -> list[str]:
         seen: set[str] = set()
@@ -198,7 +216,7 @@ class WorkspaceGraph:
 
 
 def _strip_comments_and_strings(text: str) -> str:
-    """Mask Rust strings, char literals, line comments, and nested block comments.
+    """Mask Rust strings, C/byte/raw strings, char literals, and comments.
 
     Preserves line count so downstream line-number lookups stay exact.
     """
@@ -232,11 +250,16 @@ def _strip_comments_and_strings(text: str) -> str:
                         out.append("\n")
                     i += 1
             continue
-        # Raw string: r#"..."# or br#"..."#
-        if ch == "r" or (ch == "b" and i + 1 < n and text[i + 1] == "r"):
+        # Raw string: r#"..."#, br#"..."#, or cr#"..."#
+        raw_prefix_len = 0
+        if ch == "r":
+            raw_prefix_len = 1
+        elif ch in ("b", "c") and i + 1 < n and text[i + 1] == "r":
+            raw_prefix_len = 2
+        if raw_prefix_len:
             prev_ok = i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
             if prev_ok:
-                j = i + (2 if ch == "b" else 1)
+                j = i + raw_prefix_len
                 hashes = 0
                 while j < n and text[j] == "#":
                     hashes += 1
@@ -252,9 +275,14 @@ def _strip_comments_and_strings(text: str) -> str:
                     out.append('""' + ("\n" * newlines))
                     i = end + len(end_delim)
                     continue
-        # Normal / byte string: "..." or b"..."
-        if ch == '"' or (ch == "b" and i + 1 < n and text[i + 1] == '"'):
-            j = i + (2 if ch == "b" else 1)
+        # Normal / byte / C string: "...", b"...", or c"..."
+        if ch == '"' or (
+            ch in ("b", "c")
+            and i + 1 < n
+            and text[i + 1] == '"'
+            and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_"))
+        ):
+            j = i + (2 if ch in ("b", "c") else 1)
             newlines = 0
             while j < n:
                 c = text[j]
@@ -269,7 +297,12 @@ def _strip_comments_and_strings(text: str) -> str:
                 if c == "\n":
                     newlines += 1
                 j += 1
-            out.append('""' + ("\n" * newlines))
+            # Preserve `"test-support"` so code_stats._cfg_is_test_only matches
+            # `#[cfg(any(test, feature = "test-support"))]`.
+            if ch == '"' and newlines == 0 and text[i:j] == '"test-support"':
+                out.append('"test-support"')
+            else:
+                out.append('""' + ("\n" * newlines))
             i = j
             continue
         # Char / byte literal (avoid confusing Rust lifetimes like &'a T)
@@ -350,10 +383,19 @@ def _collect_deps(manifest: dict[str, Any]) -> set[str]:
     return names
 
 
+def _manifest_rel_path(resolved_root: Path, mdir: Path, raw_path: str) -> str | None:
+    try:
+        return (mdir / raw_path).resolve().relative_to(resolved_root).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
 def load_workspace_graph(root: Path) -> WorkspaceGraph:
+    resolved_root = root.resolve()
     root_manifest_path = root / "Cargo.toml"
     crates: dict[str, CrateInfo] = {}
     raw_deps: dict[str, set[str]] = {}
+    explicit_files: dict[str, str] = {}
     manifest_dirs: list[Path] = [root]
 
     if root_manifest_path.is_file():
@@ -374,12 +416,42 @@ def load_workspace_graph(root: Path) -> WorkspaceGraph:
                 data = tomllib.loads(mpath.read_text(encoding="utf-8"))
             except (OSError, tomllib.TOMLDecodeError):
                 continue
-            pkg = data.get("package", {}).get("name")
+            pkg_table = data.get("package", {})
+            pkg = pkg_table.get("name") if isinstance(pkg_table, dict) else None
             if not isinstance(pkg, str) or not pkg:
                 continue
             rel_dir = mdir.relative_to(root).as_posix() if mdir != root else "."
             raw_deps[pkg] = _collect_deps(data)
             crates[pkg] = CrateInfo(package=pkg, manifest_dir=rel_dir, deps=())
+
+            lib_table = data.get("lib")
+            if isinstance(lib_table, dict) and isinstance(lib_table.get("path"), str):
+                rel_lib = _manifest_rel_path(resolved_root, mdir, lib_table["path"])
+                if rel_lib:
+                    explicit_files[rel_lib] = pkg
+            bins = data.get("bin")
+            if isinstance(bins, list):
+                for entry in bins:
+                    if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                        rel_bin = _manifest_rel_path(resolved_root, mdir, entry["path"])
+                        if rel_bin:
+                            explicit_files[rel_bin] = pkg
+            build_field = pkg_table.get("build") if isinstance(pkg_table, dict) else None
+            if isinstance(build_field, str):
+                rel_build = _manifest_rel_path(resolved_root, mdir, build_field)
+                if rel_build:
+                    explicit_files[rel_build] = pkg
+            elif build_field is not False and (mdir / "build.rs").is_file():
+                rel_build = _manifest_rel_path(resolved_root, mdir, "build.rs")
+                if rel_build:
+                    explicit_files[rel_build] = pkg
+
+    group_crates: dict[str, group_tests.Crate] = {}
+    if root_manifest_path.is_file():
+        try:
+            group_crates = group_tests.load(root)
+        except (OSError, KeyError, tomllib.TOMLDecodeError):
+            group_crates = {}
 
     # Resolve only workspace-internal production dependencies.
     ws_names = set(crates.keys())
@@ -404,6 +476,8 @@ def load_workspace_graph(root: Path) -> WorkspaceGraph:
         reverse_deps=reverse_deps,
         dir_to_crate=dir_to_crate,
         layer_rules=parse_layer_rules(root),
+        group_crates=group_crates,
+        explicit_files=explicit_files,
     )
 
 
@@ -468,6 +542,72 @@ def _line_of_offset(offsets: list[int], idx: int) -> int:
     return hi + 1
 
 
+def _partition_inline_test_blocks(
+    cleaned: str,
+) -> tuple[str, str, list[tuple[int, int]]]:
+    """Split prod/test code and return the 1-based line ranges of inline test mods."""
+    prod_chunks: list[str] = []
+    test_chunks: list[str] = []
+    spans: list[tuple[int, int]] = []
+    last_prod = 0
+    pos = 0
+    n = len(cleaned)
+    while pos < n:
+        m = code_stats._TEST_MOD_DECL_RE.search(cleaned, pos)
+        if not m:
+            break
+        if not code_stats._cfg_is_test_only(m.group(1)):
+            pos = m.end()
+            continue
+        prod_chunks.append(cleaned[last_prod : m.start()])
+        if m.group(2) == ";":
+            end = m.end()
+        else:
+            depth = 1
+            idx = m.end()
+            while idx < n and depth > 0:
+                ch = cleaned[idx]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                idx += 1
+            end = idx
+        test_chunks.append(cleaned[m.start() : end])
+        spans.append((m.start(), end))
+        last_prod = pos = end
+    if not test_chunks:
+        return cleaned, "", []
+    prod_chunks.append(cleaned[last_prod:])
+    prod_code = "".join(prod_chunks)
+    test_code = "\n".join(test_chunks)
+    offsets = _line_offsets(cleaned)
+    line_ranges = [
+        (_line_of_offset(offsets, start), _line_of_offset(offsets, max(start, end - 1)))
+        for start, end in spans
+    ]
+    return prod_code, test_code, line_ranges
+
+
+def _line_in_ranges(line: int, ranges: list[tuple[int, int]]) -> bool:
+    return any(start <= line <= end for start, end in ranges)
+
+
+def _block_digests(text: str, test_line_ranges: list[tuple[int, int]]) -> tuple[str, str]:
+    test_lines: set[int] = set()
+    for start, end in test_line_ranges:
+        test_lines.update(range(start, end + 1))
+    lines = text.split("\n")
+    prod_text = "\n".join(
+        ln for idx, ln in enumerate(lines, 1) if idx not in test_lines and ln.strip()
+    )
+    test_text = "\n".join(ln for idx, ln in enumerate(lines, 1) if idx in test_lines)
+    return (
+        hashlib.sha1(prod_text.encode("utf-8")).hexdigest(),
+        hashlib.sha1(test_text.encode("utf-8")).hexdigest(),
+    )
+
+
 def _find_layer_violations(
     rel_path: str,
     prod_code: str,
@@ -500,6 +640,8 @@ def parse_rust_bytes(
     *,
     size: int | None = None,
     mtime_ns: int = 0,
+    compute_digests: bool = False,
+    build_fts: bool = True,
 ) -> ParsedFile:
     norm = rel_path.replace("\\", "/")
     text = data.replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
@@ -509,11 +651,19 @@ def parse_rust_bytes(
     subsystem = code_stats.subsystem_of(norm)
 
     cleaned = _strip_comments_and_strings(text)
+    prod_digest = ""
+    test_digest = ""
     if is_test:
         prod_code = ""
         test_code = cleaned
+        test_line_ranges: list[tuple[int, int]] = []
+        if compute_digests:
+            prod_digest = hashlib.sha1(b"").hexdigest()
+            test_digest = hashlib.sha1(text.encode("utf-8")).hexdigest()
     else:
-        prod_code, test_code = code_stats._split_inline_test_blocks(cleaned)
+        prod_code, test_code, test_line_ranges = _partition_inline_test_blocks(cleaned)
+        if compute_digests:
+            prod_digest, test_digest = _block_digests(text, test_line_ranges)
 
     prod_sloc = sum(1 for ln in prod_code.splitlines() if ln.strip()) if prod_code else 0
     test_sloc = sum(1 for ln in test_code.splitlines() if ln.strip()) if test_code else 0
@@ -527,8 +677,10 @@ def parse_rust_bytes(
     symbols: list[SymbolEntry] = []
     symbol_lines: list[tuple[int, str]] = []
     for match in _PUB_ITEM_RE.finditer(cleaned):
-        vis, kind, name = match.group(1), match.group(2), match.group(3)
         line = _line_of_offset(clean_offsets, match.start())
+        if test_line_ranges and _line_in_ranges(line, test_line_ranges):
+            continue
+        vis, kind, name = match.group(1), match.group(2), match.group(3)
         sig = _normalize_sig(cleaned, match.start())
         sig_hash = hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12]
         symbols.append(SymbolEntry(name=name, kind=kind, vis=vis, line=line, sig=sig, sig_hash=sig_hash))
@@ -536,6 +688,10 @@ def parse_rust_bytes(
 
     uses_set: set[str] = set()
     for match in _USE_RE.finditer(cleaned):
+        if test_line_ranges:
+            line = _line_of_offset(clean_offsets, match.start())
+            if _line_in_ranges(line, test_line_ranges):
+                continue
         for target in _expand_use_targets(match.group(1)):
             uses_set.add(target)
 
@@ -543,8 +699,10 @@ def parse_rust_bytes(
     if "0x00" in text or "0X00" in text:
         sym_idx = 0
         for match in _VA_RE.finditer(text):
-            va_norm = "0x" + match.group(1)[2:].upper()
             line = _line_of_offset(offsets, match.start())
+            if test_line_ranges and _line_in_ranges(line, test_line_ranges):
+                continue
+            va_norm = "0x" + match.group(1)[2:].upper()
             while sym_idx + 1 < len(symbol_lines) and symbol_lines[sym_idx + 1][0] <= line:
                 sym_idx += 1
             if symbol_lines and symbol_lines[sym_idx][0] <= line:
@@ -564,20 +722,32 @@ def parse_rust_bytes(
     sim_scale_lines: list[int] = []
     if "sim-scale" in text.lower():
         for match in _SIM_SCALE_RE.finditer(text):
-            sim_scale_lines.append(_line_of_offset(offsets, match.start()))
+            line = _line_of_offset(offsets, match.start())
+            if test_line_ranges and _line_in_ranges(line, test_line_ranges):
+                continue
+            sim_scale_lines.append(line)
 
     layer_violations = _find_layer_violations(norm, prod_code, is_test, graph.layer_rules)
 
-    doc_chunks = [m.group(1) for m in _DOC_LINE_RE.finditer(text)]
-    fts_source = " ".join([
-        norm.replace("/", " ").replace(".", " "),
-        crate_pkg,
-        subsystem,
-        " ".join(s.name for s in symbols),
-        " ".join(v.va for v in vas),
-        " ".join(doc_chunks[:120]),
-    ])
-    fts_tokens = _split_ident_tokens(fts_source)
+    if build_fts:
+        doc_chunks: list[str] = []
+        for match in _DOC_LINE_RE.finditer(text):
+            if test_line_ranges:
+                line = _line_of_offset(offsets, match.start())
+                if _line_in_ranges(line, test_line_ranges):
+                    continue
+            doc_chunks.append(match.group(1))
+        fts_source = " ".join([
+            norm.replace("/", " ").replace(".", " "),
+            crate_pkg,
+            subsystem,
+            " ".join(s.name for s in symbols),
+            " ".join(v.va for v in vas),
+            " ".join(doc_chunks[:120]),
+        ])
+        fts_tokens = _split_ident_tokens(fts_source)
+    else:
+        fts_tokens = ""
 
     return ParsedFile(
         rel_path=norm,
@@ -598,6 +768,8 @@ def parse_rust_bytes(
         sim_scale_lines=tuple(sim_scale_lines),
         layer_violations=layer_violations,
         fts_tokens=fts_tokens,
+        prod_digest=prod_digest,
+        test_digest=test_digest,
     )
 
 
@@ -702,10 +874,16 @@ def _init_db(con: sqlite3.Connection) -> None:
         con.commit()
 
 
-def _upsert_parsed_file(con: sqlite3.Connection, pf: ParsedFile) -> None:
+def _upsert_parsed_file(
+    con: sqlite3.Connection,
+    pf: ParsedFile,
+    *,
+    build_fts: bool = True,
+) -> None:
     con.execute("DELETE FROM symbols WHERE rel_path = ?", (pf.rel_path,))
     con.execute("DELETE FROM vas WHERE rel_path = ?", (pf.rel_path,))
-    con.execute("DELETE FROM docs_fts WHERE rel_path = ?", (pf.rel_path,))
+    if build_fts:
+        con.execute("DELETE FROM docs_fts WHERE rel_path = ?", (pf.rel_path,))
     con.execute(
         """
         INSERT OR REPLACE INTO files (
@@ -742,10 +920,11 @@ def _upsert_parsed_file(con: sqlite3.Connection, pf: ParsedFile) -> None:
             "INSERT INTO vas(va, rel_path, line, item_name) VALUES (?, ?, ?, ?)",
             [(v.va, pf.rel_path, v.line, v.item_name) for v in pf.vas],
         )
-    con.execute(
-        "INSERT INTO docs_fts(rel_path, crate_pkg, subsystem, is_test, tokens) VALUES (?, ?, ?, ?, ?)",
-        (pf.rel_path, pf.crate_pkg, pf.subsystem, "1" if pf.is_test else "0", pf.fts_tokens),
-    )
+    if build_fts:
+        con.execute(
+            "INSERT INTO docs_fts(rel_path, crate_pkg, subsystem, is_test, tokens) VALUES (?, ?, ?, ?, ?)",
+            (pf.rel_path, pf.crate_pkg, pf.subsystem, "1" if pf.is_test else "0", pf.fts_tokens),
+        )
 
 
 def open_and_sync_index(
@@ -753,6 +932,7 @@ def open_and_sync_index(
     graph: WorkspaceGraph,
     *,
     use_cache: bool = True,
+    build_fts: bool = True,
 ) -> tuple[sqlite3.Connection, int]:
     """Open SQLite index (persistent under git dir or in-memory) and sync diffs."""
     db_path: str | Path = ":memory:"
@@ -760,6 +940,8 @@ def open_and_sync_index(
         cache = default_cache_path(root)
         if cache is not None:
             db_path = cache
+    # Always populate FTS5 in persistent caches so subsequent `search` queries work.
+    effective_fts = True if use_cache else build_fts
     con = sqlite3.connect(str(db_path))
     con.row_factory = sqlite3.Row
     _init_db(con)
@@ -785,8 +967,15 @@ def open_and_sync_index(
             data = path.read_bytes()
         except OSError:
             continue
-        pf = parse_rust_bytes(rel, data, graph, size=st.st_size, mtime_ns=st.st_mtime_ns)
-        _upsert_parsed_file(con, pf)
+        pf = parse_rust_bytes(
+            rel,
+            data,
+            graph,
+            size=st.st_size,
+            mtime_ns=st.st_mtime_ns,
+            build_fts=effective_fts,
+        )
+        _upsert_parsed_file(con, pf, build_fts=effective_fts)
         updated += 1
 
     removed = set(existing.keys()) - seen
@@ -868,7 +1057,12 @@ def find_reverse_importers(con: sqlite3.Connection, target_paths: list[str]) -> 
         uses = json.loads(row["uses_json"])
         for u in uses:
             for needle in needles:
-                if u == needle or u.endswith("::" + needle) or (needle + "::") in u:
+                if (
+                    u == needle
+                    or u.startswith(needle + "::")
+                    or u.endswith("::" + needle)
+                    or ("::" + needle + "::") in u
+                ):
                     importers.add(rel)
                     break
             else:
@@ -895,6 +1089,32 @@ def _is_protected_path(rel_path: str) -> bool:
     return norm in PROTECTED_EXACT or norm.startswith(PROTECTED_PREFIXES)
 
 
+def _git_merge_base(root: Path, base: str, head: str) -> str:
+    """Resolve three-dot merge-base so branch diffs ignore newer commits on base."""
+    if not base or not head or head == "WORKTREE":
+        return base
+    mb = subprocess.run(
+        ["git", "-C", str(root), "merge-base", base, head],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if mb.returncode != 0:
+        return base
+    mb_sha = mb.stdout.strip()
+    if not mb_sha:
+        return base
+    head_rev = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", f"{head}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if head_rev.returncode == 0 and head_rev.stdout.strip() == mb_sha:
+        return base
+    return mb_sha
+
+
 def _git_show_bytes(root: Path, ref: str, rel_path: str) -> bytes | None:
     proc = subprocess.run(
         ["git", "-C", str(root), "show", f"{ref}:{rel_path}"],
@@ -908,8 +1128,9 @@ def _git_show_bytes(root: Path, ref: str, rel_path: str) -> bytes | None:
 
 def _git_diff_hunks(root: Path, base: str, head: str, rel_path: str) -> list[tuple[int, int]]:
     """Return (old_start, old_end_exclusive) ranges modified in ``base..head``."""
+    diff_args = [base] if head == "WORKTREE" else [base, head]
     proc = subprocess.run(
-        ["git", "-C", str(root), "diff", "-U0", base, head, "--", rel_path],
+        ["git", "-C", str(root), "diff", "-U0", *diff_args, "--", rel_path],
         capture_output=True,
         text=True,
         check=False,
@@ -995,6 +1216,18 @@ def _score_to_tier(score: int, has_layer_violation: bool) -> str:
     return "TRIVIAL"
 
 
+def _index_symbols(symbols: tuple[SymbolEntry, ...]) -> dict[tuple[str, str, int], SymbolEntry]:
+    """Key symbols by (kind, name, occurrence) so duplicate impl methods don't collide."""
+    counts: dict[tuple[str, str], int] = {}
+    indexed: dict[tuple[str, str, int], SymbolEntry] = {}
+    for sym in symbols:
+        base = (sym.kind, sym.name)
+        ordinal = counts.get(base, 0)
+        counts[base] = ordinal + 1
+        indexed[(sym.kind, sym.name, ordinal)] = sym
+    return indexed
+
+
 def assess_changes(
     root: Path,
     changed_paths: list[str],
@@ -1004,14 +1237,20 @@ def assess_changes(
     use_cache: bool = True,
     head_from_git: bool = False,
 ) -> Assessment:
+    norm_paths = sorted({p.replace("\\", "/") for p in changed_paths if p.strip()})
+    protected = [p for p in norm_paths if _is_protected_path(p)]
+    rust_paths = [p for p in norm_paths if p.endswith(".rs")]
+
     graph = load_workspace_graph(root)
-    con, _ = open_and_sync_index(root, graph, use_cache=use_cache)
+    con: sqlite3.Connection | None = None
+    if rust_paths:
+        con, _ = open_and_sync_index(root, graph, use_cache=use_cache, build_fts=False)
     try:
-        norm_paths = sorted({p.replace("\\", "/") for p in changed_paths if p.strip()})
-        protected = [p for p in norm_paths if _is_protected_path(p)]
-        rust_paths = [p for p in norm_paths if p.endswith(".rs")]
+        diff_base = _git_merge_base(root, base_ref, head_ref) if head_from_git else base_ref
 
         touched_crates: set[str] = set()
+        prod_crates: set[str] = set()
+        prod_paths: list[str] = []
         touched_subsystems: set[str] = set()
         prod_files = 0
         test_files = 0
@@ -1031,25 +1270,46 @@ def assess_changes(
         sim_or_rules_prod_edited = False
         any_test_change = False
 
-        # Existing VA ownership across production files (excluding edited file itself).
-        va_owners: dict[str, list[tuple[str, int, str]]] = {}
-        for row in con.execute(
-            "SELECT v.va, v.rel_path, v.line, v.item_name FROM vas v "
-            "JOIN files f ON f.rel_path = v.rel_path WHERE f.is_test = 0"
-        ):
-            va_owners.setdefault(row["va"], []).append((row["rel_path"], row["line"], row["item_name"]))
-
+        parsed_pairs: list[tuple[str, ParsedFile | None, ParsedFile | None]] = []
         for rel in rust_paths:
-            base_bytes = _git_show_bytes(root, base_ref, rel) if base_ref else None
+            base_bytes = _git_show_bytes(root, diff_base, rel) if diff_base else None
             if head_from_git:
                 head_bytes = _git_show_bytes(root, head_ref, rel)
             else:
                 fp = root / rel
                 head_bytes = fp.read_bytes() if fp.is_file() else None
 
-            base_pf = parse_rust_bytes(rel, base_bytes, graph) if base_bytes is not None else None
-            head_pf = parse_rust_bytes(rel, head_bytes, graph) if head_bytes is not None else None
+            base_pf = (
+                parse_rust_bytes(rel, base_bytes, graph, compute_digests=True, build_fts=False)
+                if base_bytes is not None
+                else None
+            )
+            head_pf = (
+                parse_rust_bytes(rel, head_bytes, graph, compute_digests=True, build_fts=False)
+                if head_bytes is not None
+                else None
+            )
+            parsed_pairs.append((rel, base_pf, head_pf))
 
+        # Existing VA ownership across production files, overlaid with head_pf
+        # for changed files so moves/replays reflect head_ref accurately.
+        va_owners: dict[str, list[tuple[str, int, str]]] = {}
+        if con is not None:
+            changed_rust_set = set(rust_paths)
+            for row in con.execute(
+                "SELECT v.va, v.rel_path, v.line, v.item_name FROM vas v "
+                "JOIN files f ON f.rel_path = v.rel_path WHERE f.is_test = 0"
+            ):
+                if head_from_git and row["rel_path"] in changed_rust_set:
+                    continue
+                va_owners.setdefault(row["va"], []).append((row["rel_path"], row["line"], row["item_name"]))
+            if head_from_git:
+                for rel, _, head_pf in parsed_pairs:
+                    if head_pf and not head_pf.is_test:
+                        for v in head_pf.vas:
+                            va_owners.setdefault(v.va, []).append((rel, v.line, v.item_name))
+
+        for rel, base_pf, head_pf in parsed_pairs:
             ref_pf = head_pf or base_pf
             if ref_pf is None:
                 continue
@@ -1061,11 +1321,25 @@ def assess_changes(
             anchors: list[str] = []
             fscore = 0
 
+            if base_pf is not None and head_pf is not None:
+                if base_pf.test_digest != head_pf.test_digest:
+                    any_test_change = True
             if ref_pf.is_test:
+                test_files += 1
+                any_test_change = True
+            elif (
+                base_pf is not None
+                and head_pf is not None
+                and base_pf.prod_digest == head_pf.prod_digest
+                and base_pf.test_digest != head_pf.test_digest
+            ):
+                # Only an inline #[cfg(test)] block changed in a production file.
                 test_files += 1
                 any_test_change = True
             else:
                 prod_files += 1
+                prod_crates.add(ref_pf.crate_pkg)
+                prod_paths.append(rel)
                 if rel.startswith(("src/sim/", "src/rules/")):
                     sim_or_rules_prod_edited = True
 
@@ -1103,32 +1377,30 @@ def assess_changes(
                 fscore += 4
                 reasons.append(f"monolith ({head_pf.prod_sloc} prod SLOC)")
 
-            # Public API diff
-            base_syms = {(s.kind, s.name): s for s in (base_pf.symbols if base_pf else ())}
-            head_syms = {(s.kind, s.name): s for s in (head_pf.symbols if head_pf else ())}
-            for key, sym in sorted(head_syms.items()):
-                if key not in base_syms:
-                    pub_added.append({"file": rel, "crate": ref_pf.crate_pkg, "kind": sym.kind, "name": sym.name, "line": sym.line})
-                    if not ref_pf.is_test:
+            # Public API diff (production files only; inline #[cfg(test)] already excluded)
+            if not ref_pf.is_test:
+                base_syms = _index_symbols(base_pf.symbols if base_pf else ())
+                head_syms = _index_symbols(head_pf.symbols if head_pf else ())
+                for key, sym in sorted(head_syms.items()):
+                    if key not in base_syms:
+                        pub_added.append({"file": rel, "crate": ref_pf.crate_pkg, "kind": sym.kind, "name": sym.name, "line": sym.line})
                         fscore += 3
-                elif base_syms[key].sig_hash != sym.sig_hash:
-                    pub_changed.append({
-                        "file": rel,
-                        "crate": ref_pf.crate_pkg,
-                        "kind": sym.kind,
-                        "name": sym.name,
-                        "line": sym.line,
-                        "before": base_syms[key].sig,
-                        "after": sym.sig,
-                    })
-                    if not ref_pf.is_test:
+                    elif base_syms[key].sig_hash != sym.sig_hash:
+                        pub_changed.append({
+                            "file": rel,
+                            "crate": ref_pf.crate_pkg,
+                            "kind": sym.kind,
+                            "name": sym.name,
+                            "line": sym.line,
+                            "before": base_syms[key].sig,
+                            "after": sym.sig,
+                        })
                         fscore += 10
                         anchors.append(f"`pub {sym.kind} {sym.name}`")
                         reasons.append(f"pub signature changed: `{sym.name}`")
-            for key, sym in sorted(base_syms.items()):
-                if key not in head_syms:
-                    pub_removed.append({"file": rel, "crate": ref_pf.crate_pkg, "kind": sym.kind, "name": sym.name, "line": sym.line})
-                    if not ref_pf.is_test:
+                for key, sym in sorted(base_syms.items()):
+                    if key not in head_syms:
+                        pub_removed.append({"file": rel, "crate": ref_pf.crate_pkg, "kind": sym.kind, "name": sym.name, "line": sym.line})
                         fscore += 12
                         anchors.append(f"removed `pub {sym.kind} {sym.name}`")
                         reasons.append(f"pub removed: `{sym.name}`")
@@ -1151,7 +1423,7 @@ def assess_changes(
             # sim-scale deviation marker checks
             if base_pf and base_pf.sim_scale_lines and not ref_pf.is_test:
                 removed_marker = len(head_pf.sim_scale_lines if head_pf else ()) < len(base_pf.sim_scale_lines)
-                hunks = _git_diff_hunks(root, base_ref, head_ref, rel) if base_ref else []
+                hunks = _git_diff_hunks(root, diff_base, head_ref, rel) if diff_base else []
                 touched_lines = [
                     ln for ln in base_pf.sim_scale_lines
                     if any(start - 2 <= ln <= end + 2 for start, end in hunks)
@@ -1218,22 +1490,27 @@ def assess_changes(
                 "message": f"Touches {len(protected)} protected/bridge/ABI/fixture path(s): {', '.join(f'`{p}`' for p in protected[:4])}.",
             })
 
-        downstream = graph.transitive_downstream(touched_crates)
-        direct_importers = find_reverse_importers(con, rust_paths) if rust_paths else []
+        downstream = graph.transitive_downstream(prod_crates)
+        direct_importers = (
+            find_reverse_importers(con, prod_paths)
+            if con is not None and prod_paths
+            else []
+        )
 
         # Transparent additive score
         score = 0
         if prod_files > 0:
             score += min(12, prod_files * 2)
         score += min(10, abs(prod_sloc_delta) // 80)
-        if touched_crates & CORE_CRATES and prod_files > 0:
+        if prod_crates & CORE_CRATES and prod_files > 0:
             score += 8
         if pub_changed or pub_removed:
             score += min(20, len(pub_changed) * 6 + len(pub_removed) * 8)
             score += min(16, len(downstream))
-        else:
+        elif prod_files > 0:
             score += min(6, len(downstream) // 3)
-        score += min(10, len(direct_importers) // 3)
+        if prod_files > 0:
+            score += min(10, len(direct_importers) // 3)
         if protected:
             score += 18
         if unsafe_delta > 0:
@@ -1301,7 +1578,8 @@ def assess_changes(
             clean_checks=clean_checks,
         )
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def format_assessment_markdown(a: Assessment, *, packet: bool = False) -> str:
@@ -1355,11 +1633,19 @@ def format_assessment_markdown(a: Assessment, *, packet: bool = False) -> str:
         lines.append("<details>")
         lines.append("<summary>Public API diff & downstream fan-out</summary>")
         lines.append("")
-        for item in (a.pub_changed + a.pub_removed)[:20]:
+        api_diff = a.pub_changed + a.pub_removed
+        for item in api_diff[:20]:
             label = "removed" if item in a.pub_removed else "changed"
             lines.append(f"- **{label}** `{item['crate']}`: `pub {item['kind']} {item['name']}` (`{item['file']}:{item['line']}`)")
+        if len(api_diff) > 20:
+            lines.append(f"- *(+{len(api_diff) - 20} more API changes)*")
         if a.downstream_crates:
-            lines.append(f"- **Downstream crates:** {', '.join(f'`{c}`' for c in a.downstream_crates[:20])}")
+            shown_downstream = a.downstream_crates[:20]
+            more_downstream = len(a.downstream_crates) - len(shown_downstream)
+            more_note = f" (+{more_downstream} more)" if more_downstream > 0 else ""
+            lines.append(
+                f"- **Downstream crates:** {', '.join(f'`{c}`' for c in shown_downstream)}{more_note}"
+            )
         lines.append("")
         lines.append("</details>")
         lines.append("")
@@ -1433,7 +1719,8 @@ def _cmd_map(args: argparse.Namespace) -> int:
             print(f"| `{s['subsystem']}` | {s['files']} | {s['prod_sloc']:,} | {s['test_sloc']:,} |")
         return 0
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def _cmd_search(args: argparse.Namespace) -> int:
@@ -1471,7 +1758,8 @@ def _cmd_search(args: argparse.Namespace) -> int:
             print(f"{idx}. `{r['rel_path']}` ({r['crate_pkg']} · {r['subsystem']})")
         return 0
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def _cmd_symbol(args: argparse.Namespace) -> int:
@@ -1506,7 +1794,8 @@ def _cmd_symbol(args: argparse.Namespace) -> int:
                 print(f"- `{imp}`")
         return 0
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def _cmd_va(args: argparse.Namespace) -> int:
@@ -1540,7 +1829,8 @@ def _cmd_va(args: argparse.Namespace) -> int:
             print(f"- `{r['rel_path']}:{r['line']}`{item} ({r['crate_pkg']} · {r['subsystem']})")
         return 0
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def _cmd_slice(args: argparse.Namespace) -> int:
@@ -1601,7 +1891,8 @@ def _cmd_slice(args: argparse.Namespace) -> int:
                 print(f"  - L{s['line']}: `{s['sig']}`")
         return 0
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def _cmd_impact(args: argparse.Namespace) -> int:
@@ -1630,7 +1921,8 @@ def _cmd_impact(args: argparse.Namespace) -> int:
             print(f"  - `{imp}`")
         return 0
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def _cmd_pr_assess(args: argparse.Namespace, *, force_packet: bool = False) -> int:

@@ -48,12 +48,224 @@ jobs:
           import json
           import os
           from pathlib import Path
+          import re
           import sys
           import urllib.error
           import urllib.request
 
           MARKER = "<!-- vera20k-blast-radius -->"
+          MAX_JSON_BYTES = 1_000_000
           MAX_BODY_BYTES = 60_000
+
+          VALID_TIERS = frozenset({"TRIVIAL", "LOW", "MEDIUM", "HIGH", "CRITICAL"})
+          VALID_PUB_KINDS = frozenset({"fn", "struct", "enum", "trait", "type", "const", "static", "mod"})
+          VALID_ALERT_KINDS = frozenset({
+              "layer-rule",
+              "sim-scale",
+              "competing-va",
+              "protected-path",
+              "unsafe",
+              "missing-tests",
+          })
+          SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
+          SAFE_IDENT_RE = re.compile(r"^[A-Za-z0-9_./:-]+$")
+          URL_SCHEME_RE = re.compile(r"(?i)\b(?:https?|ftp|mailto|javascript|data):\S*|\bwww\.\S*")
+          HTML_TAG_RE = re.compile(r"<[^>]*>|<")
+          UNSAFE_MD_CHARS_RE = re.compile(r"[\[\]|!~@\\]+|`{2,}")
+
+          def as_int(val, lo: int = -10_000_000, hi: int = 10_000_000) -> int:
+              if type(val) is not int:
+                  return 0
+              return max(lo, min(hi, val))
+
+          def safe_path(val) -> str | None:
+              if not isinstance(val, str):
+                  return None
+              s = val.strip()
+              if not s or len(s) > 200 or s.startswith("/") or ".." in s.split("/"):
+                  return None
+              return s if SAFE_PATH_RE.match(s) else None
+
+          def safe_ident(val) -> str | None:
+              if not isinstance(val, str):
+                  return None
+              s = val.strip()
+              if not s or len(s) > 120:
+                  return None
+              return s if SAFE_IDENT_RE.match(s) else None
+
+          def safe_plain(val, max_len: int = 320) -> str:
+              if not isinstance(val, str):
+                  return ""
+              s = " ".join(val.split())
+              s = URL_SCHEME_RE.sub("", s)
+              s = HTML_TAG_RE.sub("", s)
+              s = UNSAFE_MD_CHARS_RE.sub(" ", s)
+              s = " ".join(s.split()).lstrip("#> ")
+              if s.count("`") % 2 != 0:
+                  s = s.replace("`", "")
+              if len(s) > max_len:
+                  s = s[: max_len - 1].rstrip() + "…"
+              return s
+
+          def safe_list(raw, validator, limit: int = 500) -> list[str]:
+              if not isinstance(raw, list):
+                  return []
+              out: list[str] = []
+              for item in raw[:limit]:
+                  cleaned = validator(item)
+                  if cleaned is not None:
+                      out.append(cleaned)
+              return out
+
+          def render_trusted_markdown(data: dict) -> str | None:
+              tier = data.get("tier")
+              if tier not in VALID_TIERS:
+                  return None
+              score = as_int(data.get("score"), 0, 10_000)
+              files_touched = as_int(data.get("files_touched"), 0, 100_000)
+              prod_files = as_int(data.get("prod_files"), 0, 100_000)
+              test_files = as_int(data.get("test_files"), 0, 100_000)
+              prod_sloc_delta = as_int(data.get("prod_sloc_delta"))
+              test_sloc_delta = as_int(data.get("test_sloc_delta"))
+              unsafe_delta = as_int(data.get("unsafe_delta"))
+              unwrap_delta = as_int(data.get("unwrap_delta"))
+              clone_delta = as_int(data.get("clone_delta"))
+
+              touched_crates = safe_list(data.get("touched_crates"), safe_ident, 200)
+              downstream_crates = safe_list(data.get("downstream_crates"), safe_ident, 200)
+              touched_subsystems = safe_list(data.get("touched_subsystems"), safe_ident, 200)
+              direct_importers = safe_list(data.get("direct_importers"), safe_path, 5_000)
+
+              monoliths_raw = data.get("monoliths_touched")
+              monolith_count = len(monoliths_raw) if isinstance(monoliths_raw, list) else 0
+
+              def parse_pub_items(raw) -> list[dict]:
+                  if not isinstance(raw, list):
+                      return []
+                  items = []
+                  for entry in raw[:5_000]:
+                      if not isinstance(entry, dict):
+                          continue
+                      crate = safe_ident(entry.get("crate"))
+                      kind = entry.get("kind")
+                      name = safe_ident(entry.get("name"))
+                      fpath = safe_path(entry.get("file"))
+                      line = as_int(entry.get("line"), 0, 1_000_000)
+                      if crate and kind in VALID_PUB_KINDS and name and fpath:
+                          items.append({
+                              "crate": crate,
+                              "kind": kind,
+                              "name": name,
+                              "file": fpath,
+                              "line": line,
+                          })
+                  return items
+
+              pub_added = parse_pub_items(data.get("pub_added"))
+              pub_changed = parse_pub_items(data.get("pub_changed"))
+              pub_removed = parse_pub_items(data.get("pub_removed"))
+
+              alerts: list[tuple[str, str]] = []
+              raw_alerts = data.get("alerts")
+              if isinstance(raw_alerts, list):
+                  for entry in raw_alerts[:30]:
+                      if not isinstance(entry, dict):
+                          continue
+                      kind = entry.get("kind")
+                      if kind not in VALID_ALERT_KINDS:
+                          continue
+                      msg = safe_plain(entry.get("message"), 400)
+                      if msg:
+                          alerts.append((kind, msg))
+
+              if tier in ("TRIVIAL", "LOW") and not alerts:
+                  crates = ", ".join(f"`{c}`" for c in touched_crates) or "none"
+                  return (
+                      f"### VERA20k Blast Radius & Canon Drift — **{tier}** (score: {score})\n\n"
+                      f"**{files_touched} file(s)** (`{prod_files}` prod, `{test_files}` test · "
+                      f"`{prod_sloc_delta:+d}` prod SLOC) · **crate(s):** {crates} · "
+                      f"**{len(pub_changed) + len(pub_removed)} `pub` break(s)** · **0 canon-drift alerts**\n"
+                      f"*(Suitable for fast skim / lightweight review)*"
+                  )
+
+              lines = [
+                  f"### VERA20k Blast Radius & Canon Drift — **{tier}** (score: {score})",
+                  "",
+                  "| Metric | Value |",
+                  "| --- | --- |",
+                  f"| **Files touched** | {files_touched} (`{prod_files}` prod, `{test_files}` test) |",
+                  f"| **SLOC delta** | `{prod_sloc_delta:+d}` prod · `{test_sloc_delta:+d}` test |",
+                  f"| **Touched crates ({len(touched_crates)})** | " + (", ".join(f"`{c}`" for c in touched_crates[:8]) or "none") + " |",
+                  f"| **Transitive downstream crates** | **{len(downstream_crates)}** |",
+                  f"| **Subsystems ({len(touched_subsystems)})** | " + (", ".join(f"`{s}`" for s in touched_subsystems[:8]) or "none") + " |",
+                  f"| **Public API churn** | `{len(pub_changed)}` changed · `{len(pub_added)}` added · `{len(pub_removed)}` removed |",
+                  f"| **Direct reverse-importers** | **{len(direct_importers)} file(s)** |",
+                  f"| **Prod hygiene delta** | `unsafe`: `{unsafe_delta:+d}` · `unwrap/expect`: `{unwrap_delta:+d}` · `clone`: `{clone_delta:+d}` · monoliths: `{monolith_count}` |",
+                  "",
+              ]
+
+              if alerts:
+                  lines.append(f"#### Canon-Drift Alerts ({len(alerts)})")
+                  for kind, msg in alerts:
+                      lines.append(f"- **[{kind}]** {msg}")
+                  lines.append("")
+
+              raw_clean = data.get("clean_checks")
+              if isinstance(raw_clean, list):
+                  clean = [safe_plain(c, 80) for c in raw_clean[:10]]
+                  clean = [c for c in clean if c]
+                  if clean:
+                      lines.append(f"*(Clean checks: {' · '.join(clean)})*")
+                      lines.append("")
+
+              raw_targets = data.get("top_targets")
+              if isinstance(raw_targets, list):
+                  targets = []
+                  for entry in raw_targets[:5]:
+                      if not isinstance(entry, dict):
+                          continue
+                      fpath = safe_path(entry.get("file"))
+                      if not fpath:
+                          continue
+                      reasons_raw = entry.get("reasons")
+                      reasons = [safe_plain(r, 160) for r in (reasons_raw[:3] if isinstance(reasons_raw, list) else [])]
+                      reasons = [r for r in reasons if r]
+                      anchors_raw = entry.get("anchors")
+                      anchors = [safe_plain(a, 120) for a in (anchors_raw[:3] if isinstance(anchors_raw, list) else [])]
+                      anchors = [a for a in anchors if a]
+                      targets.append((fpath, "; ".join(reasons) or "prod SLOC change", " · ".join(anchors) or "—"))
+                  if targets:
+                      lines.append("#### Top Review Targets")
+                      lines.append("| # | File | Why Inspect First | Anchors |")
+                      lines.append("| --- | --- | --- | --- |")
+                      for idx, (fpath, why, anc) in enumerate(targets, start=1):
+                          lines.append(f"| {idx} | `{fpath}` | {why} | {anc} |")
+                      lines.append("")
+
+              if pub_changed or pub_removed or downstream_crates:
+                  lines.append("<details>")
+                  lines.append("<summary>Public API diff & downstream fan-out</summary>")
+                  lines.append("")
+                  api_diff = [("changed", item) for item in pub_changed] + [("removed", item) for item in pub_removed]
+                  for label, item in api_diff[:20]:
+                      lines.append(
+                          f"- **{label}** `{item['crate']}`: `pub {item['kind']} {item['name']}` "
+                          f"(`{item['file']}:{item['line']}`)"
+                      )
+                  if len(api_diff) > 20:
+                      lines.append(f"- *(+{len(api_diff) - 20} more API changes)*")
+                  if downstream_crates:
+                      shown_downstream = downstream_crates[:20]
+                      more_downstream = len(downstream_crates) - len(shown_downstream)
+                      more_note = f" (+{more_downstream} more)" if more_downstream > 0 else ""
+                      lines.append(
+                          f"- **Downstream crates:** {', '.join(f'`{c}`' for c in shown_downstream)}{more_note}"
+                      )
+                  lines.append("")
+                  lines.append("</details>")
+
+              return "\n".join(lines).strip()
 
           token = os.environ["GH_TOKEN"]
           repo = os.environ["REPO"]
@@ -62,16 +274,33 @@ jobs:
           report_dir = Path(os.environ["REPORT_DIR"])
 
           pr_file = report_dir / "pr-number.txt"
-          md_file = report_dir / "blast-radius.md"
-          if not pr_file.is_file() or not md_file.is_file():
+          json_file = report_dir / "blast-radius.json"
+          if not pr_file.is_file() or not json_file.is_file():
               print("Blast radius artifact incomplete; skipping comment.")
               sys.exit(0)
 
           pr_raw = pr_file.read_text(encoding="utf-8", errors="replace").strip()
-          if not pr_raw.isdigit() or int(pr_raw) <= 0:
+          if not (pr_raw.isascii() and pr_raw.isdigit()) or int(pr_raw) <= 0:
               print(f"Invalid PR number in artifact: {pr_raw!r}")
               sys.exit(0)
           pr_number = int(pr_raw)
+
+          if json_file.stat().st_size > MAX_JSON_BYTES:
+              print("blast-radius.json exceeds size cap; skipping comment.")
+              sys.exit(0)
+          try:
+              report_data = json.loads(json_file.read_text(encoding="utf-8", errors="replace"))
+          except json.JSONDecodeError as err:
+              print(f"Invalid blast-radius.json: {err}")
+              sys.exit(0)
+          if not isinstance(report_data, dict):
+              print("blast-radius.json root is not an object; skipping comment.")
+              sys.exit(0)
+
+          md_text = render_trusted_markdown(report_data)
+          if not md_text:
+              print("Invalid or empty blast-radius.json payload; skipping comment.")
+              sys.exit(0)
 
           def api(method: str, path: str, payload=None):
               url = f"https://api.github.com{path}"
@@ -111,10 +340,6 @@ jobs:
               )
               sys.exit(0)
 
-          md_text = md_file.read_text(encoding="utf-8", errors="replace").strip()
-          if not md_text:
-              print("Empty blast-radius.md; skipping comment.")
-              sys.exit(0)
           if len(md_text.encode("utf-8")) > MAX_BODY_BYTES:
               md_text = md_text.encode("utf-8")[:MAX_BODY_BYTES].decode("utf-8", errors="ignore") + "\n\n*(truncated)*"
 
@@ -125,17 +350,38 @@ jobs:
           )
 
           existing_id = None
-          comments = api("GET", f"/repos/{repo}/issues/{pr_number}/comments?per_page=100")
-          if isinstance(comments, list):
+          page = 1
+          while existing_id is None:
+              try:
+                  comments = api(
+                      "GET",
+                      f"/repos/{repo}/issues/{pr_number}/comments?per_page=100&page={page}",
+                  )
+              except urllib.error.HTTPError as err:
+                  print(f"Could not list comments on PR #{pr_number}: HTTP {err.code}")
+                  sys.exit(0)
+              if not isinstance(comments, list) or not comments:
+                  break
               for c in comments:
                   if MARKER in (c.get("body") or "") and (c.get("user") or {}).get("login") == "github-actions[bot]":
                       existing_id = c.get("id")
                       break
+              if len(comments) < 100:
+                  break
+              page += 1
 
           if existing_id is not None:
-              api("PATCH", f"/repos/{repo}/issues/comments/{existing_id}", {"body": body})
+              try:
+                  api("PATCH", f"/repos/{repo}/issues/comments/{existing_id}", {"body": body})
+              except urllib.error.HTTPError as err:
+                  print(f"Could not update comment {existing_id} on PR #{pr_number}: HTTP {err.code}")
+                  sys.exit(0)
               print(f"Updated blast-radius comment {existing_id} on PR #{pr_number}.")
           else:
-              created = api("POST", f"/repos/{repo}/issues/{pr_number}/comments", {"body": body})
+              try:
+                  created = api("POST", f"/repos/{repo}/issues/{pr_number}/comments", {"body": body})
+              except urllib.error.HTTPError as err:
+                  print(f"Could not create comment on PR #{pr_number}: HTTP {err.code}")
+                  sys.exit(0)
               print(f"Created blast-radius comment {(created or {}).get('id')} on PR #{pr_number}.")
           PY
