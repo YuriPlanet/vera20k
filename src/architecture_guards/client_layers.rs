@@ -2218,7 +2218,7 @@ fn parse_toml_assignment(line: &str) -> Option<(Vec<String>, String)> {
     Some((split_dotted_key(lhs), rhs.trim().to_string()))
 }
 
-fn parse_inline_table_fields(raw: &str) -> Vec<(String, String)> {
+fn parse_inline_table_entries(raw: &str) -> Vec<(Vec<String>, String)> {
     let text = raw.trim();
     let Some(inner) = text
         .strip_prefix('{')
@@ -2230,9 +2230,38 @@ fn parse_inline_table_fields(raw: &str) -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|field| {
             let (lhs, rhs) = split_toml_assignment(field)?;
-            Some((split_dotted_key(lhs).join("."), rhs.trim().to_string()))
+            let key_path = split_dotted_key(lhs);
+            (!key_path.is_empty()).then(|| (key_path, rhs.trim().to_string()))
         })
         .collect()
+}
+
+fn parse_inline_table_fields(raw: &str) -> Vec<(String, String)> {
+    parse_inline_table_entries(raw)
+        .into_iter()
+        .map(|(key_path, value)| (key_path.join("."), value))
+        .collect()
+}
+
+/// Flatten an inline table value into leaf assignments, combining each
+/// nested field with the assignment's full TOML path. An empty inline table
+/// stays a leaf so an empty dependency entry is still seen by the guard.
+fn flatten_inline_table_assignment(full_path: &[String], rhs: &str) -> Vec<(Vec<String>, String)> {
+    let entries = parse_inline_table_entries(rhs);
+    if entries.is_empty() {
+        return vec![(full_path.to_vec(), rhs.trim().to_string())];
+    }
+    let mut flat = Vec::new();
+    for (key_path, value) in entries {
+        let mut child = full_path.to_vec();
+        child.extend(key_path);
+        if parse_inline_table_entries(&value).is_empty() {
+            flat.push((child, value));
+        } else {
+            flat.extend(flatten_inline_table_assignment(&child, &value));
+        }
+    }
+    flat
 }
 
 fn apply_dependency_field(dep: &mut ProductionDependency, field: &str, raw: &str) {
@@ -2376,7 +2405,9 @@ fn parse_dependencies(manifest: &str) -> Vec<ProductionDependency> {
         };
         let mut full_path = section.clone();
         full_path.extend(key_path);
-        apply_dependency_assignment(&mut deps, &full_path, &rhs);
+        for (path, value) in flatten_inline_table_assignment(&full_path, &rhs) {
+            apply_dependency_assignment(&mut deps, &path, &value);
+        }
     }
     deps.into_values().collect()
 }
@@ -2466,7 +2497,9 @@ fn parse_workspace_dependencies(
         };
         let mut full_path = section.clone();
         full_path.extend(key_path);
-        apply_workspace_dependency_assignment(&mut entries, &full_path, &rhs);
+        for (path, value) in flatten_inline_table_assignment(&full_path, &rhs) {
+            apply_workspace_dependency_assignment(&mut entries, &path, &value);
+        }
     }
     entries
 }
@@ -2620,17 +2653,13 @@ fn assert_manifest_production_excludes_deps(manifest_rel: &str, forbidden: &[&st
     }
 }
 
-fn package_field_matches(section: &[String], key_path: &[String], field: &str) -> bool {
-    match section {
-        [] => key_path.len() == 2 && key_path[0] == "package" && key_path[1] == field,
-        [package] if package == "package" => key_path.len() == 1 && key_path[0] == field,
-        _ => false,
-    }
+fn package_field_path_matches(full_path: &[String], field: &str) -> bool {
+    matches!(full_path, [package, name] if package == "package" && name == field)
 }
 
-/// `package.workspace = "..."` or `[package] workspace = "..."`, when the
-/// manifest explicitly points at its workspace root instead of inheriting the
-/// nearest ancestor workspace.
+/// `package.workspace = "..."`, `[package] workspace = "..."` or an inline
+/// `package = { workspace = "..." }`, when the manifest explicitly points at
+/// its workspace root instead of inheriting the nearest ancestor workspace.
 fn manifest_package_workspace(manifest: &str) -> Option<String> {
     let mut section: Vec<String> = Vec::new();
     let mut in_array_table = false;
@@ -2646,8 +2675,12 @@ fn manifest_package_workspace(manifest: &str) -> Option<String> {
         let Some((key_path, rhs)) = parse_toml_assignment(&statement) else {
             continue;
         };
-        if package_field_matches(&section, &key_path, "workspace") {
-            return toml_string_value(&rhs);
+        let mut full_path = section.clone();
+        full_path.extend(key_path);
+        for (path, value) in flatten_inline_table_assignment(&full_path, &rhs) {
+            if package_field_path_matches(&path, "workspace") {
+                return toml_string_value(&value);
+            }
         }
     }
     None
@@ -2748,14 +2781,17 @@ fn manifest_production_path_deps(manifest_path: &std::path::Path) -> Vec<std::pa
     resolve_production_path_dependencies(&manifest, &workspace_paths, manifest_dir, workspace_dir)
 }
 
-/// Package name of a manifest, from `package.name = "..."` or its `[package]`
-/// table form.
-fn manifest_package_name(manifest_path: &std::path::Path) -> String {
-    let manifest = std::fs::read_to_string(manifest_path)
-        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+/// Package name of a manifest, from `package.name = "..."`, `[package]
+/// name = "..."` or an inline `package = { name = "..." }` table.
+pub(super) fn manifest_package_name_optional(manifest_path: &std::path::Path) -> Option<String> {
+    let manifest = std::fs::read_to_string(manifest_path).ok()?;
+    manifest_package_name_in(&manifest)
+}
+
+fn manifest_package_name_in(manifest: &str) -> Option<String> {
     let mut section: Vec<String> = Vec::new();
     let mut in_array_table = false;
-    for statement in logical_manifest_lines(&manifest) {
+    for statement in logical_manifest_lines(manifest) {
         if let Some(parts) = parse_toml_table_header(&statement) {
             in_array_table = statement.trim_start().starts_with("[[");
             section = parts;
@@ -2767,11 +2803,22 @@ fn manifest_package_name(manifest_path: &std::path::Path) -> String {
         let Some((key_path, rhs)) = parse_toml_assignment(&statement) else {
             continue;
         };
-        if package_field_matches(&section, &key_path, "name") {
-            return toml_string_value(&rhs).unwrap_or(rhs);
+        let mut full_path = section.clone();
+        full_path.extend(key_path);
+        for (path, value) in flatten_inline_table_assignment(&full_path, &rhs) {
+            if package_field_path_matches(&path, "name") {
+                return Some(toml_string_value(&value).unwrap_or(value));
+            }
         }
     }
-    panic!("{} has no package name", manifest_path.display());
+    None
+}
+
+fn manifest_package_name(manifest_path: &std::path::Path) -> String {
+    let manifest = std::fs::read_to_string(manifest_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+    manifest_package_name_in(&manifest)
+        .unwrap_or_else(|| panic!("{} has no package name", manifest_path.display()))
 }
 
 /// Every workspace crate reachable through production path dependencies,
@@ -3108,6 +3155,31 @@ dev_alias = { workspace = true }
         "workspace aliases must resolve package names and paths; only an inherited path \
          satisfies the internal dependency requirement: {deps:?}"
     );
+
+    let deep_inline = r#"
+package = { name = "vera20k-rules", version = "0.1.0" }
+target = { 'cfg(unix)' = { dependencies = { vera20k-sim-command = "0.1" }, dev-dependencies = { dev_internal = { package = "vera20k-sim-world", path = "../sim/ecs_world" } } } }
+"#;
+    let deep_dependencies = parse_production_dependencies(deep_inline);
+    assert_eq!(
+        internal_production_dependency_violations(&deep_dependencies, RULES_PRODUCTION_ALLOWED),
+        vec!["vera20k-sim-command".to_string()],
+        "deep inline target production dependencies must be guarded: {deep_dependencies:?}"
+    );
+    let deep_workspace = r#"
+workspace = { members = ["member"], dependencies = { internal_alias = { package = "vera20k-sim-command", version = "0.1" }, values_path_alias = { package = "vera20k-values", path = "../values" } } }
+"#;
+    let deep_member = r#"
+package = { name = "vera20k-rules", version = "0.1.0" }
+dependencies = { internal_alias = { workspace = true }, values_path_alias = { workspace = true } }
+"#;
+    let mut deep_deps = parse_production_dependencies(deep_member);
+    resolve_workspace_dependency_fields(&mut deep_deps, deep_workspace);
+    assert_eq!(
+        internal_production_dependency_violations(&deep_deps, RULES_PRODUCTION_ALLOWED),
+        vec!["vera20k-sim-command".to_string()],
+        "deep inline workspace aliases must resolve before the guard (inherited values path passes): {deep_deps:?}"
+    );
 }
 
 #[test]
@@ -3341,6 +3413,62 @@ dev-dependencies = { wasmer_alias = { workspace = true } }
         forbidden_dependency_violations(&member_deps, wasm_ext_abi_forbidden_dev_build_dependency),
         vec!["wasmer".to_string()],
         "whole-table inline workspace dependencies must resolve before the guard: {member_deps:?}"
+    );
+
+    let deep_inline_target = r#"
+package = { name = "sample", version = "0.1.0" }
+target = {
+    'cfg(unix)' = {
+        dev-dependencies = { wasmer = "4", sim_alias = { package = "vera20k-sim-command", version = "0.1" } },
+        build-dependencies = { cranelift-codegen = "0.1" },
+    },
+    'cfg(windows)' = {
+        build-dependencies = { wasmparser_alias = { package = "wasmparser", version = "0.245" } },
+    },
+}
+"#;
+    let deep_target_deps = parse_non_production_dependencies(deep_inline_target);
+    assert_eq!(
+        forbidden_dependency_violations(
+            &deep_target_deps,
+            wasm_ext_abi_forbidden_dev_build_dependency
+        ),
+        vec![
+            "cranelift-codegen".to_string(),
+            "vera20k-sim-command".to_string(),
+            "wasmer".to_string(),
+            "wasmparser".to_string(),
+        ],
+        "deep inline target dev/build maps must hit the ABI guard: {deep_target_deps:?}"
+    );
+    assert!(
+        parse_production_dependencies(deep_inline_target).is_empty(),
+        "deep inline dev/build-only target maps must leave production dependencies empty"
+    );
+
+    let deep_inline_workspace = r#"
+workspace = {
+    members = ["member"],
+    resolver = "3",
+    dependencies = {
+        wasmer_alias = { package = "wasmer", version = "4" },
+        values_alias = { package = "vera20k-values", version = "0.1" },
+    },
+}
+"#;
+    let deep_inline_member = r#"
+package = { name = "member", version = "0.1.0" }
+dev-dependencies = { wasmer_alias = { workspace = true }, values_alias = { workspace = true } }
+"#;
+    let mut deep_member_deps = parse_non_production_dependencies(deep_inline_member);
+    resolve_workspace_dependency_fields(&mut deep_member_deps, deep_inline_workspace);
+    assert_eq!(
+        forbidden_dependency_violations(
+            &deep_member_deps,
+            wasm_ext_abi_forbidden_dev_build_dependency
+        ),
+        vec!["wasmer".to_string()],
+        "deep inline workspace aliases must resolve and keep neutral values allowed: {deep_member_deps:?}"
     );
 }
 
@@ -3583,6 +3711,80 @@ dependencies.cfg_windows = { path = "../cfg_windows" }
     assert_eq!(cfg_build.target.as_deref(), Some("cfg(unix)"));
     assert_eq!(cfg_build.path.as_deref(), Some("../cfg_build"));
 
+    // Deeper inline parent tables (`target = { 'cfg(...)' = { ... } }`),
+    // verified with `cargo metadata --no-deps` on a temporary manifest.
+    let deep_inline_manifest = r#"
+package = { name = "sample", version = "0.1.0", edition = "2024" }
+target = {
+    'cfg(unix)' = {
+        dependencies = { cfg_direct = { path = "../cfg_direct" } },
+        dev-dependencies = { cfg_dev = { path = "../cfg_dev" } },
+        build-dependencies = { cfg_build = { path = "../cfg_build" } },
+    },
+    'cfg(windows)' = {
+        dependencies = { cfg_windows = { package = "vera20k-sim-command", version = "0.1" } },
+        dev-dependencies = { cfg_windows_dev = { path = "../cfg_windows_dev" } },
+    },
+}
+"#;
+    let deep_production = parse_production_dependencies(deep_inline_manifest);
+    let deep_production_map: BTreeMap<(Option<&str>, &str), (&str, &str)> = deep_production
+        .iter()
+        .map(|dep| {
+            (
+                (dep.target.as_deref(), dep.key.as_str()),
+                (
+                    dep.package.as_deref().unwrap_or(""),
+                    dep.path.as_deref().unwrap_or(""),
+                ),
+            )
+        })
+        .collect();
+    assert_eq!(
+        deep_production_map,
+        BTreeMap::from([
+            ((Some("cfg(unix)"), "cfg_direct"), ("", "../cfg_direct")),
+            (
+                (Some("cfg(windows)"), "cfg_windows"),
+                ("vera20k-sim-command", "")
+            ),
+        ]),
+        "deep inline target production dependencies: {deep_production:?}"
+    );
+    let deep_nonproduction = parse_non_production_dependencies(deep_inline_manifest);
+    let deep_nonproduction_keys: BTreeSet<(&str, &str)> = deep_nonproduction
+        .iter()
+        .map(|dep| (dep.target.as_deref().unwrap_or(""), dep.key.as_str()))
+        .collect();
+    assert_eq!(
+        deep_nonproduction_keys,
+        BTreeSet::from([
+            ("cfg(unix)", "cfg_dev"),
+            ("cfg(unix)", "cfg_build"),
+            ("cfg(windows)", "cfg_windows_dev"),
+        ]),
+        "deep inline target dev/build dependencies: {deep_nonproduction:?}"
+    );
+    let mixed = parse_dependencies(
+        "target = { 'cfg(unix)' = { dependencies = { shared = { path = \"../unix\" } }, dev-dependencies = { shared = { path = \"../dev\" } } } }",
+    );
+    assert_eq!(mixed.len(), 2, "{mixed:?}");
+    assert!(
+        mixed
+            .iter()
+            .all(|dep| dep.target.as_deref() == Some("cfg(unix)"))
+    );
+    assert!(
+        mixed
+            .iter()
+            .any(|dep| dep.kind == DependencyKind::Production && dep.key == "shared")
+    );
+    assert!(
+        mixed
+            .iter()
+            .any(|dep| dep.kind == DependencyKind::Development && dep.key == "shared")
+    );
+
     let dotted_workspace = r#"
 [workspace]
 members = ["member"]
@@ -3597,10 +3799,14 @@ workspace.dependencies = { values_alias = { package = "vera20k-values", path = "
 members = ["member"]
 dependencies = { values_alias = { package = "vera20k-values", path = "src/values" } }
 "#;
+    let deep_inline_workspace = r#"
+workspace = { members = ["member"], resolver = "3", dependencies = { values_alias = { package = "vera20k-values", path = "src/values" } } }
+"#;
     for (name, workspace) in [
         ("nested dotted", dotted_workspace),
         ("root dotted inline", inline_workspace),
         ("table inline", workspace_table_inline),
+        ("deep inline workspace", deep_inline_workspace),
     ] {
         assert!(
             manifest_declares_workspace(workspace),
@@ -4074,6 +4280,45 @@ dependencies = { values_alias = { workspace = true } }
         Some("nested-workspace/src/values/Cargo.toml")
     );
     assert_eq!(closure.len(), 2, "{closure:?}");
+
+    write(
+        "deep-inline-workspace/Cargo.toml",
+        r#"
+workspace = { members = ["src/values"], resolver = "3", dependencies = { values_alias = { package = "vera20k-values", path = "src/values" } } }
+"#,
+    );
+    write(
+        "deep-inline-workspace/src/values/Cargo.toml",
+        "package = { name = \"vera20k-values\", version = \"0.1.0\" }\n",
+    );
+    write(
+        "deep-inline-member/Cargo.toml",
+        r#"
+package = { name = "vera20k-rules-deep-inline", version = "0.1.0", workspace = "../deep-inline-workspace" }
+dependencies = { values_alias = { workspace = true } }
+"#,
+    );
+    let deep_member_manifest = root_path.join("deep-inline-member/Cargo.toml");
+    let expected_deep_workspace = root_path
+        .join("deep-inline-workspace/Cargo.toml")
+        .canonicalize()
+        .expect("deep inline workspace manifest canonicalizes");
+    assert_eq!(
+        workspace_root_manifest(&deep_member_manifest),
+        expected_deep_workspace,
+        "inline package.workspace must select the inline workspace root"
+    );
+    assert_eq!(
+        manifest_production_path_deps(&deep_member_manifest),
+        vec![root_canonical.join("deep-inline-workspace/src/values")],
+        "deep inline workspace dependencies and member dependencies must inherit paths"
+    );
+    let deep_closure = production_path_closure_in(&root, "deep-inline-member/Cargo.toml");
+    assert_eq!(
+        deep_closure.get("vera20k-values").map(String::as_str),
+        Some("deep-inline-workspace/src/values/Cargo.toml")
+    );
+    assert_eq!(deep_closure.len(), 2, "{deep_closure:?}");
 }
 
 #[test]

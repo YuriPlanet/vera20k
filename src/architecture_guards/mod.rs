@@ -68,6 +68,7 @@ const VALUES_FORBIDDEN_ROOTS: &[&str] = &[
     "assets_build",
     "audio",
     "bin",
+    "core",
     "core_lib",
     "entry",
     "headless_scenario",
@@ -166,6 +167,7 @@ fn values_layer_rule_forbids_all_upper_layers() {
         "assets",
         "audio",
         "bin",
+        "core",
         "headless_scenario",
         "i18n",
         "map",
@@ -228,6 +230,7 @@ fn values_layer_guard_rejects_cross_crate_paths_to_forbidden_layers() {
         ("use vera20k_sim_command::Command;", "sim"),
         ("use vera20k_app_leaf::Leaf;", "app"),
         ("use vera20k_arch_guards::guard;", "architecture_guards"),
+        ("use vera20k_core::core_lib;", "core"),
         ("crate::i18n::LocalizedText", "i18n"),
     ] {
         assert!(
@@ -242,6 +245,9 @@ fn values_layer_guard_rejects_cross_crate_paths_to_forbidden_layers() {
         ("fn values_only() {}", "i18n"),
         ("use vera20k_values::Value;", "i18n"),
         ("use vera20k_util::util;", "i18n"),
+        ("use vera20k_gui::App;", "i18n"),
+        ("use vera20k_values::Value;", "headless_scenario"),
+        ("use vera20k_headless::Outcome;", "sim"),
     ] {
         assert!(
             !contains_crate_ref(text, root)
@@ -250,6 +256,104 @@ fn values_layer_guard_rejects_cross_crate_paths_to_forbidden_layers() {
             "`{text}` must not look like a forbidden `{root}` dependency"
         );
     }
+}
+
+/// The cross-crate identifier map is built from each crate manifest, so a
+/// directory whose package name shortens or renames it still belongs to the
+/// right source root, and no manifest-backed root escapes the values guard.
+#[test]
+fn cross_crate_mapping_is_derived_from_crate_manifests() {
+    let map = internal_crate_identifiers();
+    for (root, ident) in [
+        ("core", "vera20k_core"),
+        ("app", "vera20k_app_leaf"),
+        ("app", "vera20k_app_frontend"),
+        ("architecture_guards", "vera20k_arch_guards"),
+        ("asset_tools", "vera20k_asset_tools"),
+        ("headless_scenario", "vera20k_headless"),
+        ("i18n", "vera20k_i18n"),
+        ("render", "vera20k_render_voxel"),
+        ("sim", "vera20k_sim_command"),
+        ("sim", "vera20k_sim_world"),
+        ("sim", "vera20k_sim_teams"),
+        ("skirmish_launch", "vera20k_skirmish_launch"),
+        ("values", "vera20k_values"),
+    ] {
+        assert!(
+            map.get(root).is_some_and(|idents| idents.contains(ident)),
+            "manifest-derived mapping must assign `{ident}` to `{root}`: {map:?}"
+        );
+    }
+    assert!(
+        contains_cross_crate_ref("use vera20k_headless::Outcome;", "headless_scenario"),
+        "headless_scenario must resolve to the vera20k-headless package"
+    );
+    assert!(
+        contains_cross_crate_ref("vera20k_sim_command::Command::new()", "sim"),
+        "sim must resolve to its vera20k-sim-* subcrates"
+    );
+    for root in map.keys() {
+        if root == "values" {
+            continue;
+        }
+        assert!(
+            VALUES_FORBIDDEN_ROOTS.contains(&root.as_str()),
+            "manifest-backed root `{root}` must be forbidden for values/: \
+             {VALUES_FORBIDDEN_ROOTS:?}"
+        );
+    }
+
+    let temp_root = std::env::temp_dir().join(format!(
+        "vera20k-arch-guards-cross-crate-map-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_root);
+    let write = |rel: &str, text: &str| {
+        let path = temp_root.join(rel);
+        fs::create_dir_all(path.parent().expect("manifest parent")).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[package]\nname = \"sample-core\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        "new_layer/Cargo.toml",
+        "[package]\nname = \"sample-new-layer\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        "renamed_dir/Cargo.toml",
+        "package = { name = \"sample-totally-different\", version = \"0.1.0\" }\n",
+    );
+    let synthetic = cross_crate_identifiers_by_root(&temp_root);
+    let _ = fs::remove_dir_all(&temp_root);
+    for (root, ident) in [
+        ("core", "sample_core"),
+        ("new_layer", "sample_new_layer"),
+        ("renamed_dir", "sample_totally_different"),
+    ] {
+        assert!(
+            synthetic
+                .get(root)
+                .is_some_and(|idents| idents.contains(ident)),
+            "new or renamed crate manifest must map `{root}` -> `{ident}`: {synthetic:?}"
+        );
+    }
+    assert!(contains_cross_crate_ref_in(
+        "sample_new_layer::Value::new()",
+        "new_layer",
+        &synthetic
+    ));
+    assert!(contains_cross_crate_ref_in(
+        "use sample_totally_different::Thing;",
+        "renamed_dir",
+        &synthetic
+    ));
+    assert!(!contains_cross_crate_ref_in(
+        "sample_core::Thing",
+        "new_layer",
+        &synthetic
+    ));
 }
 
 /// The Phase 1 chains and construction layers read admitted rules and topology.
@@ -1783,42 +1887,88 @@ fn group_contains_root(text: &str, root: &str) -> bool {
     false
 }
 
+/// Map every source-tree root under `src/` to the Rust identifiers of the
+/// workspace crates whose manifests live in that tree. Each package's
+/// `Cargo.toml` is the authority for its crate name, so directory/package
+/// aliases (`headless_scenario` -> `vera20k-headless`,
+/// `architecture_guards` -> `vera20k-arch-guards`) and renamed or newly added
+/// crates are picked up without maintaining a hand-written table. The
+/// manifest at `src/Cargo.toml` belongs to the `core` pseudo-root.
+fn cross_crate_identifiers_by_root(src_root: &Path) -> BTreeMap<String, BTreeSet<String>> {
+    fn collect_manifests(dir: &Path, manifests: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|name| name == "target") {
+                    continue;
+                }
+                collect_manifests(&path, manifests);
+            } else if path.file_name().is_some_and(|name| name == "Cargo.toml") {
+                manifests.push(path);
+            }
+        }
+    }
+
+    let mut manifests = Vec::new();
+    collect_manifests(src_root, &mut manifests);
+    let mut by_root: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for manifest in manifests {
+        let Some(package) = client_layers::manifest_package_name_optional(&manifest) else {
+            continue;
+        };
+        let Ok(rel) = manifest.strip_prefix(src_root) else {
+            continue;
+        };
+        let root = if rel == Path::new("Cargo.toml") {
+            "core".to_string()
+        } else {
+            let Some(first) = rel.components().next() else {
+                continue;
+            };
+            first.as_os_str().to_string_lossy().into_owned()
+        };
+        by_root
+            .entry(root)
+            .or_default()
+            .insert(package.replace('-', "_"));
+    }
+    by_root
+}
+
+fn internal_crate_identifiers() -> &'static BTreeMap<String, BTreeSet<String>> {
+    static IDENTIFIERS: OnceLock<BTreeMap<String, BTreeSet<String>>> = OnceLock::new();
+    IDENTIFIERS.get_or_init(|| cross_crate_identifiers_by_root(&src_root()))
+}
+
 /// Cross-crate references to another in-tree crate, such as
 /// `use vera20k_i18n::...` or `vera20k_sim_command::...`, which never contain
-/// a `crate::<root>` path. Directory names map to package stems
-/// (`asset_tools` -> `vera20k_asset_tools`), with aliases for the crates
-/// whose package names shorten a directory (`headless_scenario` ->
-/// `vera20k_headless`, `architecture_guards` -> `vera20k_arch_guards`), and
-/// subcrate directories own their `vera20k_<root>_*` family (`sim` ->
-/// `vera20k_sim_*`, `app` -> `vera20k_app_*`).
+/// a `crate::<root>` path. The identifier-to-root ownership comes from the
+/// crate manifests rather than a hand-maintained table.
 fn contains_cross_crate_ref(text: &str, root: &str) -> bool {
+    contains_cross_crate_ref_in(text, root, internal_crate_identifiers())
+}
+
+fn contains_cross_crate_ref_in(
+    text: &str,
+    root: &str,
+    identifiers_by_root: &BTreeMap<String, BTreeSet<String>>,
+) -> bool {
+    let Some(identifiers) = identifiers_by_root.get(root) else {
+        return false;
+    };
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
             let start = i;
             i += 1;
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
-            let Some(rest) = text[start..i].strip_prefix("vera20k_") else {
-                continue;
-            };
-            let matches_family = |stem: &str| {
-                rest == stem
-                    || rest
-                        .strip_prefix(stem)
-                        .is_some_and(|suffix| suffix.starts_with('_'))
-            };
-            if matches_family(root) {
-                return true;
-            }
-            let alias = match root {
-                "headless_scenario" => "headless",
-                "architecture_guards" => "arch_guards",
-                _ => continue,
-            };
-            if matches_family(alias) {
+            if identifiers.contains(&text[start..i]) {
                 return true;
             }
         } else {
