@@ -1800,9 +1800,9 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed reduces this count.
 /// Review growth separately from the per-function ownership checks.
-const KNOT_COUNT: usize = 442;
+const KNOT_COUNT: usize = 455;
 /// Reference count for the less frequent operations in COLD_WORLD_ORCHESTRATORS.
-const COLD_KNOT_COUNT: usize = 131;
+const COLD_KNOT_COUNT: usize = 132;
 
 /// A function in the production sim sources that takes the world: `&self` or
 /// `&mut self` of `Simulation`, a `Simulation` parameter, or a method of a
@@ -3666,6 +3666,16 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/storage/dense_id_map.rs",
             "values_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
+        ),
+        (
+            "sim/side_records.rs",
+            "get_mut",
+            "generic sorted per-object container; every `SideRecords` is a private field of its owning store (`MinerStore`, `SpawnManagerStore`, `SlaveManagerStore`)",
+        ),
+        (
+            "sim/side_records.rs",
+            "values_mut",
+            "generic sorted per-object container; every `SideRecords` is a private field of its owning store (`MinerStore`, `SpawnManagerStore`, `SlaveManagerStore`)",
         ),
         ("util/sparse.rs", "deref_mut", SPARSE),
         ("util/sparse.rs", "stored_mut", SPARSE),
