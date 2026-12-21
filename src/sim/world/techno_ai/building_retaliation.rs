@@ -31,12 +31,10 @@
 //! Evidence: `tools/spatial_oracle/building_retaliation.json` runs the block
 //! natively, with Set_Desired, Is_Rotating, SetTarget, GetWeapon and the RNG;
 //! the tests replay its rows through [`Simulation::building_hit_response`]
-//! and one sourced hit through the production receiver.
+//! and sourced hits through the production receiver, including the zero-fuse
+//! `Explodes=` and Selling killing blows that outlive the hit at Health 0.
 //!
 //! RESIDUALS:
-//! - The killing blow of a Selling or `Explodes=` building, which keeps
-//!   IsAlive and runs the block natively: the residual at the call in
-//!   `combat::world_receiver::commit_receiver`.
 //! - A heal with a source and a non-zero result runs the block natively; the
 //!   receiver's healing arm returns before it. Trigger, reachability not
 //!   traced: a repair IFV's RepairBullet (`[Mechanical]`, `Damage=-50`, 100%
