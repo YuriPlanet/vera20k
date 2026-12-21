@@ -112,6 +112,7 @@ pub mod scenario_session; // app->sim launch descriptor (per-match seed pipeline
 pub mod score;
 pub(crate) mod secret_lab;
 pub mod sensor_lifecycle;
+pub(crate) mod side_records;
 pub mod spy_infiltration; // BuildingClass::Infiltrate (a spy's effects on the building it enters)
 #[cfg(feature = "telemetry")]
 pub mod telemetry;

@@ -3665,6 +3665,16 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "values_mut",
             "generic dense ascending-ID container; owning stores (`ProjectileStore`, `AnimStore`) wrap it with touch logs",
         ),
+        (
+            "sim/side_records.rs",
+            "get_mut",
+            "generic sorted per-object container; every `SideRecords` is a private field of its owning store (`MinerStore`, `SpawnManagerStore`, `SlaveManagerStore`)",
+        ),
+        (
+            "sim/side_records.rs",
+            "values_mut",
+            "generic sorted per-object container; every `SideRecords` is a private field of its owning store (`MinerStore`, `SpawnManagerStore`, `SlaveManagerStore`)",
+        ),
         ("util/sparse.rs", "deref_mut", SPARSE),
         ("util/sparse.rs", "stored_mut", SPARSE),
         (
