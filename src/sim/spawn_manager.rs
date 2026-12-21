@@ -128,7 +128,7 @@ const CMISL_LAUNCH_OFFSET_LEPTONS: [i32; 2] = [40, 40];
 /// table is the only owner; the entity carries no copy.
 #[derive(Debug, Clone, Default)]
 pub struct SpawnManagerStore {
-    records: BTreeMap<u64, SpawnManagerState>,
+    records: crate::sim::side_records::SideRecords<SpawnManagerState>,
 }
 
 /// Native `0x006B7D80` over `manager`'s slots: an in-flight child counts
@@ -156,16 +156,16 @@ impl SpawnManagerStore {
         }
     }
 
-    pub(crate) fn records(&self) -> &BTreeMap<u64, SpawnManagerState> {
-        &self.records
+    pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = (u64, &SpawnManagerState)> {
+        self.records.iter()
     }
 
     pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SpawnManagerState>) {
-        self.records = records;
+        self.records.replace_from_btree(records);
     }
 
     pub fn get(&self, owner: u64) -> Option<&SpawnManagerState> {
-        self.records.get(&owner)
+        self.records.get(owner)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -175,7 +175,7 @@ impl SpawnManagerStore {
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn get_mut_for_test(&mut self, owner: u64) -> Option<&mut SpawnManagerState> {
-        self.records.get_mut(&owner)
+        self.records.get_mut(owner)
     }
 
     /// Install the constructor's manager ([`init_spawn_manager`]) for `owner`.
@@ -188,11 +188,11 @@ impl SpawnManagerStore {
         owner: u64,
         update: impl FnOnce(&mut SpawnManagerState) -> T,
     ) -> Option<T> {
-        self.records.get_mut(&owner).map(update)
+        self.records.get_mut(owner).map(update)
     }
 
     fn remove(&mut self, owner: u64) {
-        self.records.remove(&owner);
+        self.records.remove(owner);
     }
 }
 
@@ -235,7 +235,7 @@ impl ObjectSubstrate {
     fn opened_spawn_manager(&self, owner: u64) -> &SpawnManagerState {
         self.spawn_managers
             .records
-            .get(&owner)
+            .get(owner)
             .expect("a spawn manager keeps its owner for the call")
     }
 
@@ -248,7 +248,7 @@ impl ObjectSubstrate {
         }
         self.spawn_managers
             .records
-            .get_mut(&owner)
+            .get_mut(owner)
             .expect("a spawn manager keeps its owner for the call")
     }
 
@@ -277,7 +277,7 @@ impl ObjectSubstrate {
         };
         let owner = match entity.seldom.spawn_owner_id.owner() {
             Some(owner) => Some(owner).filter(holds),
-            None => self.spawn_managers.records().keys().copied().find(holds),
+            None => self.spawn_managers.records.keys().find(holds),
         };
         if let Some(owner) = owner {
             self.update_spawn_manager(owner, |manager| manager.release_child(child, frame));
@@ -290,7 +290,7 @@ impl ObjectSubstrate {
 
     #[cfg(debug_assertions)]
     pub(crate) fn debug_assert_spawn_managers(&self) {
-        for &owner in self.spawn_managers.records.keys() {
+        for owner in self.spawn_managers.records.keys() {
             debug_assert!(
                 self.entities.get(owner).is_some(),
                 "spawn manager table contains a missing owner"

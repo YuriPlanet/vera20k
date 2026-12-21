@@ -165,7 +165,7 @@ fn terrain_has_cliff_elevation(terrain: Option<&ResolvedTerrainGrid>) -> bool {
 /// conversion.
 #[derive(Debug, Clone, Default)]
 pub struct SlaveManagerStore {
-    records: BTreeMap<u64, SlaveManager>,
+    records: crate::sim::side_records::SideRecords<SlaveManager>,
 }
 
 impl SlaveManagerStore {
@@ -182,22 +182,22 @@ impl SlaveManagerStore {
         self.records.insert(master, manager);
     }
 
-    pub(crate) fn records(&self) -> &BTreeMap<u64, SlaveManager> {
-        &self.records
+    pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = (u64, &SlaveManager)> {
+        self.records.iter()
     }
 
     /// The record of `master`, if this world holds one.
     pub(crate) fn get(&self, master: u64) -> Option<&SlaveManager> {
-        self.records.get(&master)
+        self.records.get(master)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn get_mut(&mut self, master: u64) -> Option<&mut SlaveManager> {
-        self.records.get_mut(&master)
+        self.records.get_mut(master)
     }
 
     pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SlaveManager>) {
-        self.records = records;
+        self.records.replace_from_btree(records);
     }
 }
 
@@ -2977,7 +2977,7 @@ impl crate::sim::world::ObjectSubstrate {
         master: u64,
         update: impl FnOnce(&mut SlaveManager),
     ) -> Option<()> {
-        update(self.slave_managers.records.get_mut(&master)?);
+        update(self.slave_managers.records.get_mut(master)?);
         Some(())
     }
 
@@ -2992,13 +2992,13 @@ impl crate::sim::world::ObjectSubstrate {
     }
 
     pub(crate) fn take_slave_manager_record(&mut self, master: u64) -> Option<SlaveManager> {
-        let manager = self.slave_managers.records.remove(&master)?;
+        let manager = self.slave_managers.records.remove(master)?;
         self.entities.wake(master);
         Some(manager)
     }
 
     pub(crate) fn remove_slave_manager(&mut self, master: u64) {
-        if self.slave_managers.records.remove(&master).is_some() {
+        if self.slave_managers.records.remove(master).is_some() {
             self.entities.wake(master);
         }
     }

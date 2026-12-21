@@ -131,6 +131,18 @@ const COOP_SETUP_PALETTE: &str = "MnScrnLCoopGameSetup.PAL";
 
 pub type SkirmishShellChromeEntry = ChromeAtlasEntry;
 
+/// Compare the rules-provided flag names that determine the cached atlas.
+/// Case and duplicate declarations do not change which flag images are packed.
+pub fn same_country_flag_files(cached: &[String], requested: &[String]) -> bool {
+    let normalize = |files: &[String]| {
+        files
+            .iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    normalize(cached) == normalize(requested)
+}
+
 pub struct SkirmishShellChromeAtlas {
     pub texture: BatchTexture,
     /// VERA: the player's own pictures, behind the wide pages in place of
@@ -248,6 +260,8 @@ pub struct SkirmishShellChromeAtlas {
     pub white_pixel: Option<SkirmishShellChromeEntry>,
     pub start_marker: Option<SkirmishShellChromeEntry>,
     pub random_map_progress: Option<SkirmishShellChromeEntry>,
+    /// Rules-provided country flag names included when this atlas was built.
+    pub country_flag_files: Vec<String>,
     pub flags: Vec<(String, SkirmishShellChromeEntry)>,
 }
 
@@ -837,6 +851,7 @@ pub fn build_skirmish_shell_chrome_atlas(
         white_pixel: get("skirmish_white_pixel"),
         start_marker: first("startbut.shp"),
         random_map_progress: first("progbar2.shp"),
+        country_flag_files: extra_flags.to_vec(),
         flags: flag_names
             .into_iter()
             .filter_map(|name| Some((name.to_string(), get(&name.to_ascii_lowercase())?)))
@@ -1242,7 +1257,7 @@ mod tests {
     use super::{
         AssetManager, ChromePiece, PRIMITIVE_BEVEL_COLOR_A_RGB, PRIMITIVE_BEVEL_COLOR_B_RGB,
         TRACKBAR_FRAME_BORDER, draw_axis_line_inclusive_clipped, render_primitive_bevel_entry,
-        rgba_color, trackbar_frame_rgba,
+        rgba_color, same_country_flag_files, trackbar_frame_rgba,
     };
     use crate::assets::asset_manager::MediaArchiveMode;
     use crate::render::chrome_atlas::{load_palette as load_named_palette, shp_file_piece};
@@ -1288,6 +1303,18 @@ mod tests {
             "dbak6440.pcx" | "dlgsysa.pcx" | "dlgsysi.pcx" => ShellAssetRole::ResearchCandidate,
             _ => ShellAssetRole::Other,
         }
+    }
+
+    #[test]
+    fn skirmish_chrome_cache_identity_tracks_mod_country_flags() {
+        assert!(same_country_flag_files(
+            &["flag.pcx".to_owned(), "other.pcx".to_owned()],
+            &["OTHER.PCX".to_owned(), "FLAG.PCX".to_owned(), "flag.pcx".to_owned()],
+        ));
+        assert!(!same_country_flag_files(
+            &["flag.pcx".to_owned()],
+            &["custom.pcx".to_owned()],
+        ));
     }
 
     fn render_shp_entry(

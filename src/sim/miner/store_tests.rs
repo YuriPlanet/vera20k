@@ -69,3 +69,37 @@ fn removing_the_record_leaves_no_trace() {
     assert_eq!(sim.substrate.miner_record_count_for_test(), 0);
     assert!(sim.substrate.miner(id).is_none());
 }
+
+#[test]
+fn records_stay_in_stable_id_order_across_edits() {
+    let mut sim = Simulation::new();
+    for id in [9, 2, 7] {
+        stored_harvester(
+            &mut sim,
+            id,
+            Miner::new(MinerKind::War, &MinerConfig::default(), 40),
+        );
+    }
+    sim.substrate.remove_miner(7);
+    stored_harvester(
+        &mut sim,
+        4,
+        Miner::new(MinerKind::War, &MinerConfig::default(), 40),
+    );
+
+    let ids: Vec<u64> = sim.substrate.miners.records().map(|(id, _)| id).collect();
+    assert_eq!(ids, [2, 4, 9]);
+    assert!(
+        sim.substrate
+            .update_miner(4, |miner| miner.set_unload_active_for_test(true))
+            .is_some()
+    );
+    assert_eq!(
+        sim.substrate
+            .miners
+            .records()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>(),
+        [2, 4, 9]
+    );
+}
