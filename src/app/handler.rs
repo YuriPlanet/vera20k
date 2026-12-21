@@ -2177,6 +2177,39 @@ impl App {
                     }
                     return;
                 }
+                // VERA: Esc hides a spectator's view; the world, the
+                // replay and the watcher's own keys carry on without it.
+                if is_escape
+                    && state
+                        .match_state
+                        .dropship_screen
+                        .as_ref()
+                        .is_some_and(|screen| screen.spectator.is_some())
+                {
+                    let source = crate::app::shell_rules::RulesSource::of(
+                        state.frontend.chrome.shell_route(),
+                        state.frontend.chrome.screen(),
+                    );
+                    Self::enter_in_game_menu_state(
+                        &mut state.platform,
+                        &state.config,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &mut state.match_state,
+                        source,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.audio,
+                        &state.persistence,
+                        &mut state.settings,
+                        InGameMenuState::Closed,
+                    );
+                    return;
+                }
                 // VERA: a spectator's Tab, Left and Right change the
                 // player watched.
                 if fresh_press
@@ -2193,7 +2226,9 @@ impl App {
                         &state.process_assets,
                         &mut state.audio,
                         |screen, _, _| {
-                            screen.cycle_view(code == KeyCode::ArrowRight || code == KeyCode::Tab && !shift)
+                            screen.cycle_view(
+                                code == KeyCode::ArrowRight || (code == KeyCode::Tab && !shift),
+                            )
                         },
                     );
                     return;

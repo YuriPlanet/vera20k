@@ -390,8 +390,8 @@ sidebar hangar is shown scaled. The hint line uses
   they get a read-only loadout screen that follows one player's picks as they
   are made, with that player's look, units and money, the ready list and the
   shared countdown. **Tab** or **Right** watches the next player, **Left**
-  the previous one. Nothing can be bought, sold or sent there, and the
-  screen closes when the battle begins. A replay of an online match shows
+  the previous one, and **Esc** hides the view. Nothing can be bought, sold
+  or sent there, and the screen closes when the battle begins. A replay of an online match shows
   the same screen. Observer Mode and Tab follower views work unchanged once
   the battle begins.
 - Online, the match is frozen while players choose: nothing moves and no

@@ -1756,7 +1756,11 @@ pub(crate) fn refresh_spectator(state: &mut crate::app::AppState) {
     screen.draft = sim.dropship_preview(screen.house);
     if let Some(spectator) = screen.spectator.as_mut() {
         spectator.players = sim.dropship_players();
-        spectator.view_request = None;
+        // The watched player left: the next frame watches the first one
+        // still in the match.
+        spectator.view_request = (!spectator.players.contains(&screen.house))
+            .then(|| spectator.players.first().copied())
+            .flatten();
     }
 }
 
@@ -1782,22 +1786,39 @@ fn player_line(
     )
 }
 
-/// A spectator's status: whom they watch, the shared wait, and the key
-/// that changes player. `None` for a player's own screen.
+/// A spectator's status: whom they watch and where the shared wait
+/// stands, in words for an onlooker rather than the player's own prompts.
 fn spectator_status(
     screen: &DropshipScreen,
     runtime: Option<&crate::sim::runtime::SimRuntime>,
-    status: Option<String>,
-) -> Option<String> {
-    let Some(spectator) = screen.spectator.as_ref() else {
-        return status;
-    };
+    wait: Option<Wait>,
+) -> String {
     let name = runtime.map_or_else(String::new, |runtime| {
         player_name(&runtime.simulation, screen.house)
     });
-    let status = status.map_or_else(String::new, |status| format!(" - {status}"));
-    let keys = if spectator.players.len() > 1 { "  (Tab: next player)" } else { "" };
-    Some(format!("Watching {name}{status}{keys}"))
+    let state = match wait {
+        Some(Wait::Choosing(Some(seconds))) if seconds > 0 => format!(": choosing, {seconds}"),
+        Some(Wait::Choosing(_)) => ": choosing".to_owned(),
+        Some(Wait::Others { pending, seconds }) => match seconds {
+            Some(seconds) => format!(": ready, {pending} still choosing, {seconds}"),
+            None => format!(": ready, {pending} still choosing"),
+        },
+        Some(Wait::Starting(seconds)) => format!(" - starting in {seconds}"),
+        Some(Wait::Over) | None => String::new(),
+    };
+    format!("Watching {name}{state}")
+}
+
+/// The hint under the hangar: a player continues with Space; a spectator
+/// changes player with Tab and hides the view with Esc.
+fn hint_text(screen: &DropshipScreen, strings: &crate::app::strings::Strings) -> String {
+    match &screen.spectator {
+        Some(spectator) if spectator.players.len() > 1 => {
+            "Tab: next player   Esc: hide".to_owned()
+        }
+        Some(_) => "Esc: hide".to_owned(),
+        None => dropship_text(strings, "TXT_DROPSHIP_START_MISSION", "Press SPACE to continue"),
+    }
 }
 
 /// What the screen shows of the wait, from the synchronized loadout phase
@@ -2406,11 +2427,7 @@ pub(crate) fn render(
             YELLOW,
         );
     }
-    let hint = dropship_text(
-        &state.strings,
-        "TXT_DROPSHIP_START_MISSION",
-        "Press SPACE to continue",
-    );
+    let hint = hint_text(screen, &state.strings);
     let hint_width = renderer.bit_font.text_width(&hint) as i32;
     text(
         &mut texts,
@@ -2457,7 +2474,11 @@ pub(crate) fn render(
             Some(Wait::Starting(seconds)) => Some(format!("Starting in {seconds}")),
             _ => None,
         });
-    let status = spectator_status(screen, runtime, status);
+    let status = if screen.spectator.is_some() {
+        Some(spectator_status(screen, runtime, wait(&state.match_state, now)))
+    } else {
+        status
+    };
     if let Some(status) = status {
         text(
             &mut texts,
@@ -4739,11 +4760,7 @@ fn render_remastered(
         TextWeight::Bold,
     );
 
-    let hint = dropship_text(
-        strings,
-        "TXT_DROPSHIP_START_MISSION",
-        "Press SPACE to continue",
-    );
+    let hint = hint_text(screen, strings);
     let hint_scale = neo_fit_scale(renderer, &hint, 1.0 * u, lay.hint[2], TextWeight::Regular);
     let hint_y = lay.hint[1]
         + (lay.hint[3] - (renderer.bit_font.cell_height() * hint_scale).round() as i32) / 2;
@@ -4787,12 +4804,15 @@ fn render_remastered(
             }
             _ => None,
         });
-    let status_parts = match (status_parts, screen.spectator.is_some()) {
-        (Some((text, color, starting)), true) => {
-            spectator_status(screen, runtime, Some(text)).map(|text| (text, color, starting))
-        }
-        (None, true) => spectator_status(screen, runtime, None).map(|text| (text, pal.focus, false)),
-        (parts, false) => parts,
+    let status_parts = if screen.spectator.is_some() {
+        let starting = matches!(wait_now, Some(Wait::Starting(_)));
+        Some((
+            spectator_status(screen, runtime, wait_now.clone()),
+            if starting { pal.accent_hi } else { pal.focus },
+            starting,
+        ))
+    } else {
+        status_parts
     };
     if let Some((status, color, starting)) = status_parts {
         let sr = lay.status;

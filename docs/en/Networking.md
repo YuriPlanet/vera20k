@@ -1588,7 +1588,7 @@ command stream above is an intentional adaptation.
   255 an empty slot, 254 the map's fixed unit kept in that slot, 200 + n the
   dropship's initial unit n, and any value below 200 a candidate index. Record
   0x39 has the same body and carries a player's picks while they still choose,
-  for observers, live watchers and replays only. The 0x33 body is a native House slot byte, an
+  as a preview that every peer keeps outside the game state. The 0x33 body is a native House slot byte, an
   inner economic opcode byte, and 21 bytes of inner payload with zero padding.
   The event header still authenticates the issuing source. The simulation
   requires FullControl over the target. Ordinary production, placement and
