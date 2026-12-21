@@ -45,8 +45,10 @@ struct Instance {
     @location(2) uv_origin: vec2f,
     @location(3) uv_size: vec2f,
     @location(4) depth: f32,
-    @location(5) tint: vec3f,
-    @location(6) alpha: f32,
+    // tint in rgb, alpha in a (one attribute, `SpriteInstance::tint` + `alpha`).
+    @location(5) tint_alpha: vec4f,
+    // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
+    @location(6) affine: vec4f,
     @location(11) z_adjust: f32,
     @location(14) palette_light: vec4u,
 };
@@ -84,7 +86,7 @@ fn vs_main(
     let origin_rel: vec2f = floor(instance.position - camera.camera_pos + vec2f(0.5, 0.5));
     let corner_rel: vec2f = floor(instance.position + instance.size - camera.camera_pos
         + vec2f(0.5, 0.5));
-    let pixel_pos: vec2f = world_block_corner(instance.position + local * instance.size
+    let pixel_pos: vec2f = world_block_corner(instance.position + sprite_affine(local * instance.size, instance.affine)
         - camera.camera_pos);
 
     let clip_x: f32 = (pixel_pos.x / camera.screen_size.x) * 2.0 - 1.0;
@@ -94,7 +96,7 @@ fn vs_main(
     // Set position.z to 0.5 (midpoint) — frag_depth overrides the actual depth.
     output.position = vec4f(clip_x, clip_y, 0.5, 1.0);
     output.uv = instance.uv_origin + quad_uv[idx] * instance.uv_size;
-    output.tint = instance.tint;
+    output.tint = instance.tint_alpha.rgb;
     output.canvas_top = instance.position.y;
     output.z_adjust = instance.z_adjust;
     output.uv_origin = instance.uv_origin;
@@ -170,17 +172,30 @@ fn fs_main(input: VertexOutput) -> FragOutput {
 
     var color: vec4f;
     if (page_size.x > depth_size.x) {
-        // The HD twin, at the level whose texels match the target's pixels
-        // (log2 of the twin texels a target pixel spans, clamped by the
-        // sampler to its last level, one texel per tile pixel); less than
-        // half covered is outside the tile.
-        let dims = vec2f(page_size);
-        let span = max(length(uv_dx * dims), length(uv_dy * dims));
-        let lod = max(log2(max(span, 1e-6)), 0.0);
-        let twin = textureSampleLevel(t_sprite, s_sprite, input.uv, lod);
-        if (twin.a < 0.5) {
+        // The HD twin. Its cutout is the 1x page's: the level-0 texel under
+        // the tile pixel, whose coverage is that pixel's. A filtered coverage
+        // falls below half for every tile that meets at a corner, and leaves
+        // a hole there.
+        let twin_scale = vec2f(page_size / depth_size);
+        let base = textureLoad(t_sprite, depth_texel * vec2i(twin_scale), 0);
+        if (base.a < 0.5) {
             discard;
         }
+        // The colour, at the level whose texels match the target's pixels
+        // (log2 of the twin texels a target pixel spans, clamped to its last
+        // level, one texel per tile pixel), kept off the neighbouring slots.
+        let dims = vec2f(page_size);
+        let span = max(length(uv_dx * dims), length(uv_dy * dims));
+        let lod = clamp(log2(max(span, 1e-6)), 0.0, log2(twin_scale.x));
+        let uv = clamp_tile_uv(
+            input.uv,
+            tile_origin_px * twin_scale,
+            tile_size_px * twin_scale,
+            dims,
+            ceil(lod),
+        );
+        let filtered = textureSampleLevel(t_sprite, s_sprite, uv, lod);
+        let twin = select(base, filtered, filtered.a >= 0.01);
         color = vec4f(min(twin.rgb / twin.a, vec3f(1.0)), 1.0);
     } else {
         // Level-0 texel owns both the pixel-exact 100%/zoomed-in colour and
@@ -215,6 +230,19 @@ fn fs_main(input: VertexOutput) -> FragOutput {
                 lin = mix(lin, lin1, blend);
             }
             color = vec4f(srgb_encode(lin), base.a);
+        } else if (max_lod > 0.0 && is_one_to_one && is_fractional_zoom_in(camera.zoom)) {
+            // Fractional zoom-in (e.g. 119%-195%): sharp-bilinear sample level-0
+            // dilated sRGB `t_mip` in linear light so texel interiors stay crisp
+            // while 1-screen-pixel texel seams avoid uneven pixel widths/crawl.
+            let sharp_uv = sharp_bilinear_uv(
+                tile_origin_px + local_world,
+                vec2f(camera.zoom),
+                tile_min_px,
+                tile_max_px,
+                depth_dims,
+            );
+            let lin = textureSampleLevel(t_mip, s_sprite, sharp_uv, 0.0).rgb;
+            color = vec4f(srgb_encode(lin), base.a);
         } else {
             color = base;
         }
@@ -231,7 +259,19 @@ fn fs_main(input: VertexOutput) -> FragOutput {
         - i32(round(ground_row)));
 
     var output: FragOutput;
-    output.color = vec4f(resolve_palette(color.rgb, input.tint, opaque_palette(input.palette_light, color.a, 0u), 1u, tactical_a_at(input.position.xy)), color.a);
+    output.color = vec4f(
+        resolve_world_palette(
+            color.rgb,
+            vec3f(0.0),
+            -1.0,
+            input.tint,
+            opaque_palette(input.palette_light, color.a, 0u),
+            1u,
+            input.position.xy,
+            ground_row - 0.5,
+        ),
+        color.a,
+    );
     output.depth = frag_depth;
     if (camera.pad1 > 0.5) {
         output.color = debug_depth_color(frag_depth);

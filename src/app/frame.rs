@@ -2601,6 +2601,7 @@ impl App {
         }
         use crate::app::diagnostics::shell_capture::PresentedShell;
         let mut presented_shell = PresentedShell::Other;
+        let mut menu_waiting = false;
 
         let mut shell_capture_current_frame = match shell_capture.as_deref_mut() {
             Some(session) => {
@@ -3391,6 +3392,7 @@ impl App {
                             state.frontend.network_setup_protocol.as_ref(),
                             &state.external_launch,
                         );
+                        menu_waiting = update_check_holds || external_wait.is_some();
                         match main_menu_shell_render::render_main_menu_shell(
                             &mut state.platform,
                             &state.renderer,
@@ -4260,6 +4262,44 @@ impl App {
             .encode_color_vision(&mut encoder, &output.texture);
         let submission = state.renderer.gpu.hand_off_frame(encoder, output);
         let presented_at = Instant::now();
+        // Startup is logged before the window exists. For update diagnostics,
+        // distinguish that from presenting the first usable main menu.
+        if presented_shell == PresentedShell::MainMenu
+            && cfg!(any(
+                target_os = "macos",
+                target_os = "windows",
+                target_os = "linux"
+            ))
+            && !menu_waiting
+            && hidden_run.is_none()
+            && shell_capture.is_none()
+            && !state.platform.focus.window_hidden()
+        {
+            state
+                .diag
+                .log_main_menu_ready(state.platform.client_version(), || {
+                    let at_rest = crate::app::state::main_menu_at_rest(
+                        &state.platform,
+                        &state.renderer,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.movie_player,
+                        &state.movies,
+                        &state.match_state,
+                        crate::app::shell_rules::active_rules(
+                            state.frontend.chrome.rules_source(),
+                            &state.shell_rules,
+                            state.match_state.sim_runtime.rules(),
+                        ),
+                        &state.settings,
+                        &state.saved_games,
+                        &state.startup,
+                        &state.exit,
+                    );
+                    // The handoff thread must finish presenting this frame.
+                    at_rest && submission.index().is_some()
+                });
+        }
         #[cfg(feature = "perf")]
         let picture_cpu = picture_cpu.elapsed();
         state

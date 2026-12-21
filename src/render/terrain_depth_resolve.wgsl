@@ -27,7 +27,8 @@ fn fs_main(@builtin(position) position: vec4f) -> @location(0) vec4f {
     // Preserve untouched attachment bytes, including colors outside RGB565.
     if shadows == 0u { discard; }
     var word = textureLoad(old_words, p, 0).r;
-    // Every native RGB565 word reaches zero after six original half operations.
-    for (var i = 0u; i < min(shadows, 6u); i += 1u) { word = native_half_word(word); }
-    return vec4f(retail_linear(word), 1.0);
+    // Every native RGB565 word reaches zero after six original half operations,
+    // and every smooth RGB888 word reaches zero after eight.
+    for (var i = 0u; i < min(shadows, 8u); i += 1u) { word = half_word(word); }
+    return vec4f(word_linear(word), 1.0);
 }

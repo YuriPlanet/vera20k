@@ -43,6 +43,44 @@ pub(super) fn decoder_engine() -> &'static Engine {
     })
 }
 
+/// Compiling a module can succeed even when macOS will kill the process on
+/// the first instruction it generates. Check the signature once, before
+/// trying native code. Fall back to Pulley if the flags are unavailable.
+#[cfg(target_os = "macos")]
+fn hardened_runtime() -> Option<bool> {
+    use core_foundation::base::{CFType, CFTypeRef, TCFType};
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::{CFString, CFStringRef};
+    use security_framework::os::macos::code_signing::{Flags, SecCode};
+
+    const SIGNATURE_RUNTIME: i64 = 0x10000; // kSecCodeSignatureRuntime
+    unsafe extern "C" {
+        static kSecCodeInfoFlags: CFStringRef;
+        fn SecCodeCopySigningInformation(
+            code: CFTypeRef,
+            flags: u32,
+            info: *mut CFDictionaryRef,
+        ) -> i32;
+    }
+
+    let code = SecCode::for_self(Flags::NONE).ok()?;
+    let mut info = std::ptr::null();
+    // SAFETY: the API accepts a live SecCode, writes a retained dictionary
+    // on success and exposes kSecCodeInfoFlags as a borrowed string key.
+    unsafe {
+        if SecCodeCopySigningInformation(code.as_CFTypeRef(), 0, &mut info) != 0 || info.is_null() {
+            return None;
+        }
+        let info = CFDictionary::<CFString, CFType>::wrap_under_create_rule(info);
+        let flags = info
+            .find(kSecCodeInfoFlags)?
+            .downcast::<CFNumber>()?
+            .to_i64()?;
+        Some(flags & SIGNATURE_RUNTIME != 0)
+    }
+}
+
 /// An engine of machine code where [`decoder_engine`] interprets (macOS): a
 /// content decoder ([`crate::DecoderModuleOn`]) decrypts every block a game
 /// reads, ten times as fast compiled. A process under the hardened runtime may
@@ -51,7 +89,12 @@ pub(super) fn decoder_machine_code_engine() -> Option<&'static Engine> {
     #[cfg(target_os = "macos")]
     {
         DECODER_MACHINE_CODE_ENGINE
-            .get_or_init(|| Engine::new(&decoder_config()).ok())
+            .get_or_init(|| {
+                if hardened_runtime()? {
+                    return None;
+                }
+                Engine::new(&decoder_config()).ok()
+            })
             .as_ref()
     }
     #[cfg(not(target_os = "macos"))]

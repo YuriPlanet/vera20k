@@ -5,6 +5,7 @@ use super::*;
 use crate::app::input::context_order::OrderModifier;
 use crate::app::types::OrderMode;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 fn scene() -> Option<(Simulation, RuleSet)> {

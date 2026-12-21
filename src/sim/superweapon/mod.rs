@@ -3409,6 +3409,23 @@ pub(crate) fn step_owned_supers_walk(
             SuperHold::Unchanged => continue,
             SuperHold::Deactivate => {
                 instance.deactivate();
+                if rules.fixes_original_bugs()
+                    && sw.kind == crate::rules::superweapon_type::SuperWeaponKind::ChronoSphere
+                    && sw.pre_click
+                {
+                    instance.one_time = false;
+                    // The cursor has moved to the destination. Paid selections
+                    // already release their animation and notify it below.
+                    if walk.paid_before.is_none_or(|ticket| ticket.source != type_id) {
+                        Simulation::release_super_anim(substrate, super_weapons, walk.owner, type_id);
+                        for sw_type in paired_post_click_destinations(interner, rules, type_id, sw) {
+                            sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
+                                owner: walk.owner,
+                                sw_type,
+                            });
+                        }
+                    }
+                }
                 true
             }
             SuperHold::Suspend(on) => {

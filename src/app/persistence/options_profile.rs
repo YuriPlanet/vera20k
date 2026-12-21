@@ -496,12 +496,6 @@ pub struct RetailOptionsProfile {
     /// scenarios read it as `[General] BuildingProductionQueue=yes`; network
     /// rooms play without it. Off by default, so gamemd play is unchanged.
     building_production_queue: bool,
-    /// `[VERA] OriginalAI=`: computer houses play the original game's AI in
-    /// place of VERA AI (docs/en/vera-ai.md). A rule switch
-    /// (`rules::personal_rules`): offline scenarios read it as `[General]
-    /// VeraAI=no`; network rooms and a launcher's network matches play VERA
-    /// AI. Off by default, so computers play VERA AI.
-    original_ai: bool,
     /// `[VERA] CompactSuperTimers=`: the battlefield's super weapon timer
     /// list shows at most six lines, the player's own first, with an arrow
     /// that opens and scrolls the rest
@@ -702,7 +696,6 @@ impl Default for RetailOptionsProfile {
             detailed_eva_text: false,
             convenience_help: false,
             building_production_queue: false,
-            original_ai: false,
             compact_super_timers: false,
             grouped_super_timers: false,
             superweapon_building_timers: false,
@@ -734,7 +727,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 88 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 87 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1095,7 +1088,6 @@ impl RetailOptionsProfile {
             self.convenience_help = vera.read_bool("ConvenienceHelp", self.convenience_help);
             self.building_production_queue =
                 vera.read_bool("BuildingProductionQueue", self.building_production_queue);
-            self.original_ai = vera.read_bool("OriginalAI", self.original_ai);
             self.compact_super_timers =
                 vera.read_bool("CompactSuperTimers", self.compact_super_timers);
             self.grouped_super_timers =
@@ -1425,7 +1417,6 @@ impl RetailOptionsProfile {
                     "BuildingProductionQueue",
                     format_bool(self.building_production_queue).to_string(),
                 ),
-                ("OriginalAI", format_bool(self.original_ai).to_string()),
                 (
                     "CompactSuperTimers",
                     format_bool(self.compact_super_timers).to_string(),
@@ -1574,6 +1565,7 @@ impl RetailOptionsProfile {
             &[
                 "MenuLevel",
                 "RA2Look",
+                "SmoothLighting",
                 "SoundDefaultsApplied",
                 "SkipStartupLogo",
                 "WindowX",
@@ -1907,7 +1899,6 @@ impl RetailOptionsProfile {
         rules.set_production_queue_limit(self.production_queue_limit());
         rules.set_retail_pathfinding(self.retail_pathfinding());
         rules.set_building_production_queue(self.building_production_queue());
-        rules.set_original_ai(self.original_ai());
         rules.set_per_factory_queues(self.effective_per_factory_queues());
         rules.set_wasm_budget(self.wasm_budget());
         rules.set_automation_allowed(self.automation_allowed());
@@ -2066,9 +2057,6 @@ impl RetailOptionsProfile {
     pub fn building_production_queue(&self) -> bool {
         self.building_production_queue
     }
-    pub fn original_ai(&self) -> bool {
-        self.original_ai
-    }
     pub fn compact_super_timers(&self) -> bool {
         self.compact_super_timers
     }
@@ -2154,13 +2142,7 @@ impl RetailOptionsProfile {
     }
 
     /// Update the extra skirmish rule toggles exposed in Skirmish Game Options.
-    pub fn set_skirmish_rule_switches(
-        &mut self,
-        original_ai: bool,
-        building_production_queue: bool,
-        auto_repair: bool,
-    ) {
-        self.original_ai = original_ai;
+    pub fn set_skirmish_rule_switches(&mut self, building_production_queue: bool, auto_repair: bool) {
         self.building_production_queue = building_production_queue;
         self.auto_repair = auto_repair;
     }
@@ -2272,7 +2254,6 @@ macro_rules! stored_box {
             C::DetailedEvaText => $($borrow)+ $profile.detailed_eva_text,
             C::ConvenienceHelp => $($borrow)+ $profile.convenience_help,
             C::BuildingProductionQueue => $($borrow)+ $profile.building_production_queue,
-            C::OriginalAi => $($borrow)+ $profile.original_ai,
             C::AutomationAllowed => $($borrow)+ $profile.automation_allowed,
             C::CompactSuperTimers => $($borrow)+ $profile.compact_super_timers,
             C::GroupedSuperTimers => $($borrow)+ $profile.grouped_super_timers,
@@ -3723,7 +3704,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         );
         for style in [false, true] {
             let input = format!(
-                "[VERA]\nYROriginalStyle={}\nRenderInterpolation={}\nRA2Look=yes\nWolTestService=yes\nUnowned=keep\n",
+                "[VERA]\nYROriginalStyle={}\nRenderInterpolation={}\nRA2Look=yes\nSmoothLighting=no\nWolTestService=yes\nUnowned=keep\n",
                 format_bool(style),
                 format_bool(!style),
             );
@@ -3732,6 +3713,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             let written = profile.transform_settings(input.as_bytes());
             let text = String::from_utf8_lossy(&written);
             assert!(!text.contains("RA2Look="));
+            assert!(!text.contains("SmoothLighting="));
             assert_eq!(profile.render_interpolation, !style);
             assert!(!text.contains("WolTestService="), "{text}");
             assert!(text.contains("Unowned=keep"));

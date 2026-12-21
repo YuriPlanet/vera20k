@@ -12,20 +12,12 @@ use crate::render::terrain_draw::{
     PackedCompositePiece, PackedSpriteKind, StageTileGrid, TerrainDrawRenderer,
 };
 
-/// Wheel zoom has no stock YR equivalent. Zoomed health strips draw after the
-/// world, on the frame's pixel lattice: mobile strips grow by whole steps and
-/// keep their pixel size for the rest, their middle where the world puts it
-/// (`ui_overlays::unit_strip_pixel_zoom`); building strips follow the
-/// projected roof. Keep retained parent order and
-/// one upload; removing these ranges also suppresses the initial Building
-/// Extras visit. At wheel zoom 1 the original interleaved Display replay
-/// stays authoritative (an Options zoom scales it with the world camera).
-/// The strips are placed on the frame's lattice here, which the world
-/// blitters' whole-world-pixel snap would undo, so they draw through
-/// `vs_frame` with a camera at the world camera's zoom
-/// (`docs/en/zoom-one-pass.md`).
-pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2], zoom: f32) {
-    if zoom == 1.0 {
+/// Draw zoomed bars above the battlefield. Align one origin per strip
+/// to the physical pixel grid and keep all offsets and extents in world
+/// pixels. The frame shader samples the art at the exact camera scale.
+pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, world: CameraUniform, wheel: f32) {
+    // Native wheel zoom keeps the original interleaved draw order.
+    if wheel == 1.0 || !world.zoom.is_finite() || world.zoom <= 0.0 {
         return;
     }
     for run in &mut layer.extras_runs {
@@ -38,21 +30,25 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2
         else {
             continue;
         };
-        if background.is_none() && shield_background.is_none() && fills.start == fills.end {
+        let first = if fills.start < fills.end {
+            fills.start
+        } else if let Some(border) = background.or(*shield_background) {
+            border
+        } else {
             continue;
-        }
+        };
         let health = FrameHealthBar {
             background: background.take(),
             shield_background: shield_background.take(),
             fills: std::mem::replace(fills, fills.start..fills.start),
         };
-        let first = health
-            .background
-            .or(health.shield_background)
-            .unwrap_or(health.fills.start);
+        // Align the first pip so that a two-pixel row at half zoom
+        // covers a single row of pixels, even with a large UI scale.
         let origin = layer.extras_instances[first as usize].position;
-        let frame_origin: [f32; 2] =
-            std::array::from_fn(|axis| ((origin[axis] - camera[axis]) * zoom + 0.5).floor());
+        let shift = [0, 1].map(|axis| {
+            let offset = origin[axis] - world.camera_pos[axis];
+            (offset * world.zoom + 0.5).floor() / world.zoom - offset
+        });
         for index in health
             .background
             .into_iter()
@@ -60,20 +56,44 @@ pub(super) fn defer_health_to_frame(layer: &mut ObjectLayerPass, camera: [f32; 2
             .chain(health.fills.clone())
         {
             let instance = &mut layer.extras_instances[index as usize];
-            // The producer keeps mobile pips at their pixels times a whole
-            // step and zoomed-out building health at its pixels; other
-            // building rows retain world dimensions.
-            // Snap on the FINAL lattice, never on the native world target.
-            // Quantize one common origin and the integer local offsets:
-            // independently rounding large world coordinates at a half-pixel
-            // tie gives adjacent pips different results after f32 cancellation.
-            for axis in 0..2 {
-                let offset = ((instance.position[axis] - origin[axis]) * zoom).round();
-                instance.position[axis] = camera[axis] + (frame_origin[axis] + offset) / zoom;
-                instance.size[axis] = (instance.size[axis] * zoom).round() / zoom;
-            }
+            instance.position[0] += shift[0];
+            instance.position[1] += shift[1];
         }
         layer.frame_health.push(health);
+    }
+}
+
+/// Draw each contiguous row of identical native pips as one tiled quad.
+/// Two neighbouring half-covered quads would otherwise let a quarter of
+/// the terrain colour through their shared pixel. Keep the original UVs
+/// for one tile. Diagonal, spaced and overlapping pieces stay independent.
+pub(super) fn tile_health_pips(layer: &mut ObjectLayerPass) {
+    for bar in &mut layer.frame_health {
+        let pieces = &mut layer.extras_instances[bar.fills.start as usize..bar.fills.end as usize];
+        let mut count = 0usize;
+        for i in 0..pieces.len() {
+            let pip = pieces[i];
+            if count > 0 {
+                let row = &mut pieces[count - 1];
+                if row.position[1] == pip.position[1]
+                    && (row.position[0] + row.size[0] - pip.position[0]).abs() < 0.001
+                    && row.uv_origin == pip.uv_origin
+                    && row.uv_size == pip.uv_size
+                    && row.size[1] == pip.size[1]
+                    && row.palette_light == pip.palette_light
+                    && row.source_palette == pip.source_palette
+                    && row.draw_state == pip.draw_state
+                    && row.tint == pip.tint
+                    && row.alpha == pip.alpha
+                {
+                    row.size[0] += pip.size[0];
+                    continue;
+                }
+            }
+            pieces[count] = pip;
+            count += 1;
+        }
+        bar.fills.end = bar.fills.start + count as u32;
     }
 }
 

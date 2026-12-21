@@ -1,6 +1,6 @@
 //! Conversions of every older player-save layout, by what they cover.
 
-use super::history::{can_hold, layouts};
+use super::history::{can_hold, ends, layouts};
 use super::*;
 use crate::sim::world::Simulation;
 
@@ -41,6 +41,8 @@ const PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE: u32 = 0x84E5_8A65;
 const PHOBOS_TEAM_CONSIDERED_AS: u32 = 0xE803_4946;
 const PHOBOS_TIMER_BLINK_COLOR: u32 = 0xC63F_75CC;
 const PHOBOS_PRONE_SPEED_AND_LAND_ONLY: u32 = 0xEF9A_0D92;
+const PHOBOS_DESTROY_ANIM_AND_DEATH_FACTS: u32 = 0xA024_1FB6;
+const PHOBOS_TEAM_WAIT_AND_FORCE: u32 = 0xE22F_31C7;
 const PHOBOS_DEPLOY_DIRECTION: u32 = 0x834E_7BFD;
 const ASTAR_CORRIDOR: u32 = 0xCC11_C32D;
 const MOVE_TOGETHER: u32 = 0xBDCF_5E7F;

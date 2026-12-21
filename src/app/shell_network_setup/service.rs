@@ -308,6 +308,11 @@ pub fn service_event(
                 .and_then(|launch| launch.humans.get(index))
                 .map(|human| human.name.clone());
             session.remove_network_participant(index)?;
+            if let Some(name) = name.as_deref()
+                && let Some(chooser) = skirmish_shell_state.choose_map_modal_mut()
+            {
+                chooser.guest_left(name);
+            }
             // Online the part sink tells it, as it knows a kick
             // (super::wol::user_left).
             if !dialog.wol()

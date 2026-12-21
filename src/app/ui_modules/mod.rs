@@ -248,7 +248,7 @@ fn status_sections(ini: &IniFile) -> Option<IniFile> {
 }
 
 /// `VeraUI` or `VeraUI.<part>`, case as the INI reader keeps it.
-fn is_map_layout_section(name: &str) -> bool {
+pub fn is_map_layout_section(name: &str) -> bool {
     name.split_at_checked(MAP_LAYOUT_PREFIX.len())
         .is_some_and(|(prefix, rest)| {
             prefix.eq_ignore_ascii_case(MAP_LAYOUT_PREFIX)
@@ -1438,6 +1438,7 @@ pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputSt
 #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
+    use crate::sim::vision_fixtures::FogStateFixtures;
     #[test]
     fn map_layout_sections_are_veraui_and_its_parts() {
         assert!(is_map_layout_section("VeraUI"));

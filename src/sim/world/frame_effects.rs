@@ -327,6 +327,7 @@ pub struct FrameEffects<'a> {
         ),
     >,
     production_factories: &'a [crate::sim::production::ProductionFactoryVisit],
+    production_sidebar: Option<&'a crate::sim::production::ProductionSidebar>,
     production_request_cleared: Option<&'a mut dyn FnMut(crate::sim::production::BuildTypeId)>,
     client: Option<&'a mut dyn FrameClient>,
 }
@@ -356,6 +357,7 @@ impl<'a> FrameEffects<'a> {
             bounty_text: None,
             damage_text: None,
             production_factories: &[],
+            production_sidebar: None,
             production_request_cleared: None,
             client: None,
         }
@@ -377,6 +379,7 @@ impl<'a> FrameEffects<'a> {
             bounty_text: self.bounty_text.as_deref_mut().map(|f| f as _),
             damage_text: self.damage_text.as_deref_mut().map(|f| f as _),
             production_factories: self.production_factories,
+            production_sidebar: self.production_sidebar,
             production_request_cleared: self
                 .production_request_cleared
                 .as_deref_mut()
@@ -627,8 +630,29 @@ impl<'a> FrameEffects<'a> {
     ) -> Self {
         Self {
             production_factories: visits,
+            production_sidebar: None,
             ..self
         }
+    }
+
+    /// A local player supplies all retained buttons for cancellation and
+    /// only the linked ones for completion. Receivers use the issued events.
+    pub fn with_production_sidebar(
+        self,
+        sidebar: Option<&'a crate::sim::production::ProductionSidebar>,
+    ) -> Self {
+        Self {
+            production_factories: sidebar.map_or(&[], |strip| strip.links.as_slice()),
+            production_sidebar: sidebar,
+            ..self
+        }
+    }
+
+    pub(crate) fn production_sidebar(
+        &self,
+        owner: InternedId,
+    ) -> Option<&'a crate::sim::production::ProductionSidebar> {
+        self.production_sidebar.filter(|strip| strip.owner == owner)
     }
 
     /// Clear the same strip entry's request synchronously at6A8F42, even if

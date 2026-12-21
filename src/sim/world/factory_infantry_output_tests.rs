@@ -43,6 +43,7 @@ use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use serde_json::{Value, json};
 
+use crate::sim::vision_fixtures::FogStateFixtures;
 const TICK_MS: u32 = 67;
 
 fn ground_command_corpus() -> &'static Value {

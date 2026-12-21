@@ -256,6 +256,7 @@ pub fn load_replay_start(
         None,
         None,
         Some(startup.tiberium_flags()),
+        startup.smudge_placement(),
     )
     .map_err(anyhow::Error::from)
 }
@@ -674,6 +675,7 @@ pub fn load_with_mod_module(
         None,
         Some(module),
         None,
+        crate::sim::smudge_grid::MapSmudgePlacement::Authored,
     )
     .map_err(|error| error.to_string())
 }
@@ -735,6 +737,7 @@ fn load_with_assets(
         process_rules,
         None,
         None,
+        crate::sim::smudge_grid::MapSmudgePlacement::Authored,
     )
 }
 
@@ -752,6 +755,7 @@ fn load_with_inputs(
     process_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
     mod_module: Option<&[u8]>,
     recorded_tiberium: Option<TiberiumFlags>,
+    smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
         HeadlessLaunch::Slots(launch) => (Some(launch), None, None, None, None),
@@ -1099,7 +1103,8 @@ fn load_with_inputs(
     };
     let signed_new_ini_format = map.basic.new_ini_format.unwrap_or(0);
     let cliff_back_impassability = rules.general.cliff_back_impassability;
-    let resolved_terrain = crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+    crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+        crate::sim::runtime::ScenarioPurpose::Play,
         &mut sim,
         &mut map,
         terrain_fill,
@@ -1115,6 +1120,7 @@ fn load_with_inputs(
         &descriptor.theater,
         bridge_mode,
         &descriptor,
+        smudge_placement,
         |sim, rules| {
             if let Some(launch) = slot_launch {
                 crate::sim::scenario_bootstrap::initialize_skirmish_launch_houses(
@@ -1138,7 +1144,7 @@ fn load_with_inputs(
             &map,
             &house_roster,
             &rules,
-            &resolved_terrain,
+            None,
             launch,
             projection,
         );
@@ -2763,6 +2769,7 @@ mod launch_special_flags_tests {
             None,
             None,
             Some(TiberiumFlags::NETWORK_PREGAME),
+            crate::sim::smudge_grid::MapSmudgePlacement::Authored,
         )
         .unwrap();
         let log =

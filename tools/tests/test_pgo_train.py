@@ -46,6 +46,19 @@ class TrainingTests(unittest.TestCase):
                 self.assertIn(crt, flags)
                 self.assertEqual('--cfg=vera20k_pgo_train' in flags, flag.startswith('-Cprofile-generate='))
 
+    def test_both_linux_arm64_passes_link_with_lld(self):
+        driver = Path(__file__).resolve().parents[2] / '.github/release/pgo.py'
+        build = runpy.run_path(str(driver))['build']
+        arm = 'aarch64-unknown-linux-gnu'
+        with patch.dict('os.environ', {}, clear=True), patch('subprocess.run') as run, patch('builtins.print'):
+            for target in (arm, 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin'):
+                for flag in ('-Cprofile-generate=raw', '-Cprofile-use=merged'):
+                    with self.subTest(target=target, flag=flag):
+                        build(target, Path('target'), flag)
+                        flags = run.call_args.kwargs['env']['CARGO_ENCODED_RUSTFLAGS'].split('\x1f')
+                        self.assertIn(flag, flags)
+                        self.assertEqual('-Clink-arg=-fuse-ld=lld' in flags, target == arm)
+
     def test_each_workload_must_write_its_own_nonempty_profile(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

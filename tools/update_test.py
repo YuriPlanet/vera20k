@@ -9,7 +9,8 @@ release's own package, or with --installed an older release's, with an older
 test build of the program in place of its own, and starts it. Each scenario
 passes when the game's log shows:
 
-- update: the release starting, with game directory, saves and replays unchanged;
+- update: the release starting (or reaching an interactive main menu with
+  --require-menu), with game directory, saves and replays unchanged;
 - manifest: a latest.json changed after signing refused, the program unchanged;
 - installer: an installer changed after signing refused, the program unchanged;
 - rekey: the release published after a key change, signed by the new key its
@@ -26,7 +27,7 @@ as it asks players.
 
     python -m tools.update_test key DIR
     python -m tools.update_test run --key DIR/signing-key.pem --release INSTALLER \\
-        --version X.Y.Z --program OLD_PROGRAM [--installed OLD_INSTALLER] [--game FOLDER] \\
+        --version X.Y.Z --program OLD_PROGRAM [--installed OLD_INSTALLER] [--game FOLDER [--require-menu]] \\
         [--attended [--quarantine]] [--rate BYTES_PER_SECOND] [--scenario manifest installer rekey update]
     python -m tools.update_test fixture DIR
 
@@ -186,6 +187,8 @@ class Game:
     env: dict[str, str] = field(default_factory=dict)
     # Left behind only while an update is unfinished.
     staging: Path | None = None
+    started_ns: int = field(init=False, default=0)
+    original_hash: str | None = field(init=False, default=None)
 
     @property
     def log(self) -> Path:
@@ -353,15 +356,20 @@ def wait_for(game: Game, mark: tuple[bytes, int], outcomes: dict[str, str], time
                 if match := re.search(pattern, text):
                     return outcome, match.group(0)
         time.sleep(0.5)
-    raise SystemExit(f"no outcome within {timeout:.0f} s; the log since starting:\n{text[-4000:]}")
+    # A busy startup can push these clues out of the last 4000 characters.
+    milestones = re.findall(r"VERA20k [\d.]+ (?:starting|main menu ready)|Window (?:de)?activated"
+                            r"|Updater: restarting into VERA20k [\d.]+|Initialization complete", text)
+    raise SystemExit(f"no outcome within {timeout:.0f} s; recent milestones: {milestones[-12:]}\n"
+                     f"the log since starting:\n{text[-4000:]}")
 
 
-def play(game: Game, scenario: str, version: str, attended: bool) -> None:
+def play(game: Game, scenario: str, version: str, attended: bool, require_menu: bool = False) -> None:
     """Start the installed game and check what the updater did."""
-    before = sha256(game.program)
+    before = game.original_hash = sha256(game.program)
     kept = game.files()
     mark = log_mark(game.log)
     started = time.monotonic()
+    game.started_ns = time.time_ns()
     # On Windows the game would hand the step's output to the setup it starts
     # and the game that setup restarts, and the step can wait for whichever of
     # them still holds it, past its own timeout, however the test ended.
@@ -387,11 +395,19 @@ def play(game: Game, scenario: str, version: str, attended: bool) -> None:
             print("Answer Update on the main menu's offer; it fails with the game's message box.", flush=True)
         outcomes = {"refused": rf"Updater: updating to {re.escape(version)} failed:[^\n]*SHA-256[^\n]*",
                     "other failure": failed, "updated": rf"VERA20k {re.escape(version)} starting"}
-    outcome, line = wait_for(game, mark, outcomes, 900 if attended else 300)
+    timeout = 900 if attended else 300
+    outcome, line = wait_for(game, mark, outcomes, timeout)
     print(f"{scenario}: {outcome} after {time.monotonic() - started:.0f} s: {line}", flush=True)
     expected = {"update": "updated", "rekey": "pointed"}.get(scenario, "refused")
     if outcome != expected:
         raise SystemExit(f"{scenario}: expected {expected}, not {outcome}")
+    if scenario == "update" and require_menu:
+        # The new game's own check can say "no newer release" while its
+        # menu slides in. Only the old game's check decides the update.
+        remaining = max(1, timeout - (time.monotonic() - started))
+        ready = {"ready": rf"VERA20k {re.escape(version)} main menu ready"}
+        _, line = wait_for(game, mark, ready, remaining)
+        print(f"update: {line} after {time.monotonic() - started:.1f} s", flush=True)
     if attended and scenario == "rekey":
         input("Answer Later on the main menu's offer of a download from GitHub, then press Enter. ")
     if scenario != "update":
@@ -426,6 +442,51 @@ def tamper(objects: Path, scenario: str, version: str) -> None:
         path.write_bytes(bytes(data))
 
 
+def mac_launch_events(text: str) -> list[str]:
+    """One timestamp per open PID and launch errors naming the game.
+    Other apps may also use open. Never dump their paths or event contents."""
+    events = []
+    seen = set()
+    for line in text.splitlines():
+        stamp = re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?", line)
+        if not stamp:
+            continue
+        if opened := re.search(r" open\[(\d+):", line):
+            pid = opened[1]
+            if pid not in seen:
+                seen.add(pid)
+                events.append(f"{stamp[0]} open pid={pid}")
+        elif "vera20k" in line.lower() and (error := re.search(r"NSOSStatusErrorDomain Code=(-?\d+)", line)):
+            event = "reopen" if "'rapp'" in line else "launch"
+            events.append(f"{stamp[0]} VERA20K {event} NSOSStatusErrorDomain Code={error[1]}")
+    return events
+
+
+def mac_handoff(game: Game) -> None:
+    """Show how far this scenario got, even when the old game had no trace."""
+    if not game.started_ns:
+        return
+    program = ("missing" if not game.program.is_file() else
+               "unchanged" if sha256(game.program) == game.original_hash else "replaced")
+    print(f"--- macOS restart: program {program}, staging present={bool(game.staging and game.staging.exists())}")
+    trace = game.log.with_name("update-restart.log")
+    # Only the helper's own milestones. Launcher stderr can include private paths.
+    if trace.is_file() and trace.stat().st_mtime_ns >= game.started_ns:
+        for line in trace.read_text("utf-8", "replace").splitlines():
+            if re.fullmatch(r"restart: (bundle replaced, parent=\d+|waiting, helper=\d+|parent pipe closed"
+                            r"|cleanup status=\d+|invoking open|open status=\d+)", line):
+                print(line)
+    else:
+        print("No restart trace for this scenario.")
+    start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(game.started_ns / 1e9))
+    predicate = ('process == "open" OR ((process == "CoreServicesUIAgent" OR '
+                 'subsystem == "com.apple.launchservices") AND eventMessage CONTAINS[c] "VERA20K")')
+    opened = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--start", start,
+                             "--predicate", predicate], capture_output=True, text=True, timeout=120)
+    print(f"--- open processes and VERA20K launch errors since {start} (log show exit {opened.returncode})")
+    print("\n".join(mac_launch_events(opened.stdout)) or "No matching records.", flush=True)
+
+
 def report(work: Path, game: Game | None) -> None:
     """What a failed run leaves to explain it: the setup and game logs (the
     Windows ones are all under `work`) and the processes still running. On
@@ -433,11 +494,13 @@ def report(work: Path, game: Game | None) -> None:
     helper an update starts (src/app/updater/install.rs), which waits for the
     game to exit and then starts the new version with `open`: all of them name
     the app. The stacks of each game process show where it is stuck, and the
-    system log whether `open` ran."""
+    system log can show a rejected reopen even if `open` returned success."""
     logs = set(work.rglob("*.log"))
     if game and game.log.exists():
         logs.add(game.log)
     for log in sorted(logs):
+        if log.name == "update-restart.log":
+            continue  # Only mac_handoff prints the filtered restart trace.
         print(f"--- {log}, last 4000 characters:\n{log.read_text('utf-8', 'replace')[-4000:]}", flush=True)
     if platform() == "windows":
         listing = subprocess.run(["tasklist", "/V", "/FI", "IMAGENAME eq vera20k*"], capture_output=True,
@@ -452,17 +515,24 @@ def report(work: Path, game: Game | None) -> None:
     print("--- processes naming the app:\n" + "\n".join([header, *rows]) + f"\n{listing.stderr}", flush=True)
     if game is None:
         return
+    # A hung game may exit while the system log is being collected.
+    # Capture its live stacks first and keep the two diagnostics independent.
     for pid, *_, args in (row.split(None, 5) for row in rows):
         if args.startswith(str(game.program)):
             stacks = work / f"sample-{pid}.txt"
-            sampled = subprocess.run(["sample", pid, "1", "-file", stacks], capture_output=True, text=True,
-                                     timeout=120)
-            text = stacks.read_text("utf-8", "replace") if stacks.exists() else sampled.stdout + sampled.stderr
+            try:
+                sampled = subprocess.run(["sample", pid, "1", "-file", stacks], capture_output=True, text=True,
+                                         timeout=120)
+                text = stacks.read_text("utf-8", "replace") if stacks.exists() else sampled.stdout + sampled.stderr
+            except (OSError, subprocess.TimeoutExpired) as error:
+                print(f"Could not sample process {pid} ({type(error).__name__})", flush=True)
+                continue
             graph = text[max(text.find("Call graph:"), 0):].split("Binary Images:")[0]
             print(f"--- process {pid}'s stacks, first 8000 characters:\n{graph[:8000]}", flush=True)
-    opened = subprocess.run(["log", "show", "--style", "compact", "--last", "20m", "--predicate",
-                             'process == "open"'], capture_output=True, text=True, timeout=120)
-    print(f"--- open in the system log, last 20 minutes:\n{opened.stdout[-4000:]}{opened.stderr}", flush=True)
+    try:
+        mac_handoff(game)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"Could not finish macOS restart report ({type(error).__name__})", flush=True)
 
 
 def command_run(args) -> None:
@@ -493,7 +563,7 @@ def command_run(args) -> None:
                     shutil.rmtree(objects)
                     shutil.copytree(rekeyed if scenario == "rekey" else pristine, objects)
                     tamper(objects, scenario, args.version)
-                    play(game, scenario, args.version, args.attended)
+                    play(game, scenario, args.version, args.attended, args.require_menu)
             except BaseException:
                 try:
                     report(work, game)
@@ -561,6 +631,8 @@ def main(argv: list[str] | None = None) -> None:
     test.add_argument("--installed", type=absolute,
                       help="the installer the older build came with; default: --release")
     test.add_argument("--game", type=absolute, help="a game folder; default: the installer's stand-in")
+    test.add_argument("--require-menu", action="store_true",
+                      help="require the updated game's main menu ready log entry (needs real game data)")
     test.add_argument("--attended", action="store_true", help="a person answers the offer")
     test.add_argument("--quarantine", action="store_true",
                       help="with --attended on macOS: mark the copy as a browser download")
@@ -570,6 +642,8 @@ def main(argv: list[str] | None = None) -> None:
     fixture = commands.add_parser("fixture", help="write the Rust updater tests' signed manifest")
     fixture.add_argument("directory", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "run" and args.require_menu and args.game is None:
+        parser.error("--require-menu needs --game with real game data")
     if args.command == "run" and args.quarantine and not (args.attended and platform() == "macos"):
         parser.error("--quarantine needs --attended on macOS: a person allows the first start")
     if args.command == "key":

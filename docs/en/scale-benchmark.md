@@ -212,10 +212,10 @@ recorded beside its code as a sim-scale deviation (AGENTS.md) and listed here.
   leave the object's damage-smoke slot (`TechnoClass+0x310`) empty. A smoke
   still stops when its owner dies, crashes, sinks or cloaks, as a shared one
   does. Later objects' unique ids and draws and the state hash so differ from
-  gamemd's. A player sees the same sparks and smoke, except after a load: a
-  hit makes smoke only as it makes the object yellow or red, so a damaged
-  object then has none until a hit makes it red, or yellow again after a
-  repair.
+  gamemd's. A player sees the same sparks and smoke; after a player load,
+  presentation smoke is rebuilt for loaded objects at or below
+  `ConditionYellow` that have no saved shared smoke, so it shows again without
+  another hit.
 - **Teams update on their own turns**
   ([team_ai.rs](../../src/sim/team_script_vm/team_ai.rs), `team_ai_pass`).
   The original updates every team every frame. Here a team updates one frame

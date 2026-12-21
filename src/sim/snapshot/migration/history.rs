@@ -49,6 +49,9 @@ enum Change {
     /// Fields that this writer left out although the layouts in `after` store
     /// them. The layouts that follow it lack them too.
     LeavesOut(&'static str, &'static [&'static str]),
+    /// A field whose element type widened from `u8` to `u16`; older saves
+    /// store the same list with one byte per element.
+    Widened(&'static str, &'static str),
 }
 
 /// Values that joined the saves without changing their bytes.
@@ -60,7 +63,7 @@ pub(super) enum NewValue {
     DerelictPower,
 }
 
-use Change::{Fields, Filled, LeavesOut, Value, Variant};
+use Change::{Fields, Filled, LeavesOut, Value, Variant, Widened};
 
 /// Where the six manager records were before [`Change::ManagerStores`].
 const ENTITY_MANAGER_CACHES: &[(&str, &[&str])] = &[(
@@ -523,9 +526,9 @@ const HISTORY: &[Writer] = &[
             Fields("Simulation", &["auto_death_objects"]),
         ],
     },
-    // Phobos' house-wide target force and its team move tuning. Older worlds
-    // leave the team's `OnlyTargetHouseEnemy=` and the rules' `CloseEnough=` in
-    // charge.
+    // Phobos' house-wide target force, its team wait-without-target state and
+    // its team move tuning. Older worlds leave the team's `OnlyTargetHouseEnemy=`
+    // and the rules' `CloseEnough=` in charge, with no parked attack retries.
     Writer {
         layout: 0xE22F_31C7,
         after: &[0x84A0_D500],
@@ -539,7 +542,19 @@ const HISTORY: &[Writer] = &[
             ),
             Fields(
                 "TeamScriptState",
-                &["phobos_move_close_enough", "phobos_move_mission_end_mode"],
+                &[
+                    "phobos_wait_no_target_attempts",
+                    "phobos_wait_no_target_counter",
+                    "phobos_attack_item",
+                    "phobos_last_kill_was_team_target",
+                    "phobos_move_close_enough",
+                    "phobos_move_mission_end_mode",
+                ],
+            ),
+            Filled(
+                "TeamScriptState",
+                "phobos_wait_no_target_timer",
+                UNSTARTED_TIMER,
             ),
         ],
     },
@@ -792,10 +807,23 @@ const HISTORY: &[Writer] = &[
         )],
     },
     // A type's Phobos `DestroyAnim.Random=`; with none, `[General]` answers.
+    // The same writer records what a death anim was made for and, on
+    // vehicles, the facing and turret facing it kept.
     Writer {
         layout: 0xA024_1FB6,
         after: &[0xEF9A_0D92],
-        adds: &[Fields("TechnoTypeReferences", &["destroy_anim_random"])],
+        adds: &[
+            Fields("TechnoTypeReferences", &["destroy_anim_random"]),
+            Fields(
+                "AnimObject",
+                &[
+                    "from_death_unit",
+                    "death_unit_facing",
+                    "death_unit_has_turret",
+                    "death_unit_turret_facing",
+                ],
+            ),
+        ],
     },
     Writer {
         layout: 0xA77B_E06C,
@@ -954,10 +982,15 @@ const HISTORY: &[Writer] = &[
         ],
     },
     // Overlay ids above 254: a high byte beside the low one older cells stored.
+    // The same writer follows the widening of `GeneralBuildingTypes::overlay_walls`
+    // from bytes to words in the adjacent-wall work.
     Writer {
         layout: 0x8552_7908,
         after: &[0x954F_3458],
-        adds: &[Fields("OverlayCell", &["overlay_id_high"])],
+        adds: &[
+            Fields("OverlayCell", &["overlay_id_high"]),
+            Widened("GeneralBuildingTypes", "overlay_walls"),
+        ],
     },
     // The routines that Wasm modules attach to their actors.
     Writer {
@@ -1110,6 +1143,32 @@ const HISTORY: &[Writer] = &[
         after: &[0xECAC_4C4A],
         adds: &[Fields("GameEntity", &["kratos_aircraft_attitude"])],
     },
+    // Actor selection priority. Older saves retain the final-damage rule.
+    Writer {
+        layout: 0xFA17_197B,
+        after: &[0xE752_322A],
+        adds: &[Fields("WeaponSlots", &["select_at_front"])],
+    },
+    // Older bombs retain their first 64 sight bits. Further houses get
+    // their first reading on the next sight refresh.
+    Writer {
+        layout: 0x951D_508B,
+        after: &[0xFA17_197B],
+        adds: &[Fields("Bomb", &["seen_by_extra"])],
+    },
+    // Older games only tracked planning charges for the first 32 houses.
+    // Preserve those counters and start later rows at zero.
+    Writer {
+        layout: 0x89D3_E5C3,
+        after: &[0x951D_508B],
+        adds: &[Fields("StoredPlanningState", &["extra_house_charges"])],
+    },
+    // Older pending selections retain their snapshot and payload order.
+    Writer {
+        layout: 0xE6BC_4DF9,
+        after: &[0x89D3_E5C3],
+        adds: &[Variant("Command", "SelectGesture")],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
@@ -1191,12 +1250,14 @@ fn derive(at: usize) -> PreviousLayout {
         .collect();
     let mut absent_fills = Vec::new();
     let mut absent_variants = Vec::new();
+    let mut widened_fields = Vec::new();
     let mut removed_fields: &[_] = &[];
     for change in changes(false) {
         match *change {
             Filled(owner, field, _) if held.contains(&(owner, std::slice::from_ref(&field))) => {}
             Filled(owner, field, bytes) => absent_fills.push((owner, field, bytes)),
             Variant(owner, variant) => absent_variants.push((owner, variant)),
+            Widened(owner, field) => widened_fields.push((owner, field)),
             Change::ManagerStores => removed_fields = ENTITY_MANAGER_CACHES,
             Fields(..) | Value(_) | LeavesOut(..) => {}
         }
@@ -1208,12 +1269,15 @@ fn derive(at: usize) -> PreviousLayout {
             _ => {}
         }
     }
+    widened_fields.sort_unstable();
+    widened_fields.dedup();
     PreviousLayout {
         absent_fields: absent_fields.leak(),
         common_absent_fields: &[],
         always_absent_fields: &[],
         absent_fills: absent_fills.leak(),
         removed_fields,
+        widened_fields: widened_fields.leak(),
         absent_variants: absent_variants.leak(),
     }
 }
@@ -1235,6 +1299,24 @@ pub(in crate::sim::snapshot) fn lacking(source: u32) -> Option<PreviousLayout> {
 #[cfg(test)]
 pub(in crate::sim::snapshot) fn layouts() -> impl Iterator<Item = u32> {
     HISTORY.iter().map(|writer| writer.layout)
+}
+
+/// The layouts that no later one follows: the last entry's alone, or the last of
+/// each branch while their merge has no entry. The column writers' branch ended
+/// unmerged and does not count.
+#[cfg(all(test, tests_sim_snapshot))]
+pub(super) fn ends() -> Vec<u32> {
+    use crate::sim::snapshot::early_columns::LAYOUTS;
+
+    let merged = || {
+        HISTORY
+            .iter()
+            .filter(|writer| !LAYOUTS.contains(&writer.layout))
+    };
+    merged()
+        .map(|writer| writer.layout)
+        .filter(|layout| !merged().any(|later| later.after.contains(layout)))
+        .collect()
 }
 
 /// Whether a save with layout `source` can hold `value`.

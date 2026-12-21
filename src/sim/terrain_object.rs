@@ -18,6 +18,7 @@ use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::occupancy::{RawCellKey, RawCellOccupationGrid};
 use crate::sim::terrain_spawn::TerrainAnimationState;
 use crate::sim::timer::CdTimer;
+use vera20k_sim_world::sim::terrain_object_state::TerrainObjectIds;
 
 #[cfg(all(test, tests_sim_t_z))]
 #[path = "terrain_coordinate_tests.rs"]
@@ -674,6 +675,12 @@ pub struct TerrainObjectStore {
     /// when a surviving cell head has the same occupation mask.
     #[serde(skip)]
     membership_epoch: u64,
+}
+
+impl TerrainObjectIds for TerrainObjectStore {
+    fn contains_terrain_object(&self, stable_id: u64) -> bool {
+        self.objects.contains_key(&stable_id)
+    }
 }
 
 impl Default for TerrainObjectStore {

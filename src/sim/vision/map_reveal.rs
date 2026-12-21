@@ -8,7 +8,7 @@ use super::{SightAdmission, gap_footprint};
 
 /// The three native bulk writers have different counter semantics.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MapTransition {
+pub enum MapTransition {
     Reveal,
     ResetShroud,
     Reshroud,
@@ -23,89 +23,43 @@ impl FogState {
 
     /// `MapClass::RevealEntireMap`'s one-time House+240 test and set
     /// (`0x00577F9A..0x00577FAD`): false when the map is already revealed.
-    pub(crate) fn admit_whole_map_reveal(&mut self, owner: InternedId) -> bool {
+    pub fn admit_whole_map_reveal(&mut self, owner: InternedId) -> bool {
         self.note_map(owner);
         self.whole_map_revealed_owners.insert(owner)
     }
 
     /// Successful native6FB170 gap re-admission invalidates House+240,
     /// including a friendly generator whose footprint leaves no hostile gap.
-    pub(crate) fn invalidate_whole_map_reveal_for_owner(&mut self, owner: InternedId) {
+    pub fn invalidate_whole_map_reveal_for_owner(&mut self, owner: InternedId) {
         self.note_map(owner);
         self.whole_map_revealed_owners.remove(&owner);
     }
 
-    pub(crate) fn hash_whole_map_reveal_state(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn hash_whole_map_reveal_state(&self, hasher: &mut impl std::hash::Hasher) {
         std::hash::Hash::hash(&self.whole_map_revealed_owners, hasher);
     }
 
+    /// The sight each of `owner`'s own latched sources holds, for the fog-only
+    /// whole-map fixtures: synthetic and map-bootstrap callers have no live
+    /// object registry, so only own-viewer admitted sources belong to their
+    /// represented callback set.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn transition_whole_map_for_owner(
-        &mut self,
+    pub fn own_latched_sources_for_test(
+        &self,
         owner: InternedId,
-        cells: Vec<(u16, u16)>,
-        reset: bool,
-        old_spy_sat_active: bool,
-    ) {
-        // Synthetic/map-bootstrap callers have no live object registry. Only
-        // own-viewer admitted sources belong to their represented callback set.
-        let source_ids = self
-            .sight_admissions
+    ) -> std::collections::BTreeMap<u64, Option<SightAdmission>> {
+        self.sight_admissions
             .iter()
-            .filter_map(|(&(id, viewer), source)| {
-                (viewer == owner && source.owner == owner && source.latched).then_some(id)
+            .filter(|&(&(_, viewer), source)| {
+                viewer == owner && source.owner == owner && source.latched
             })
-            .collect();
-        self.transition_whole_map_with_sources(
-            owner,
-            cells,
-            reset,
-            old_spy_sat_active,
-            &source_ids,
-        );
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn transition_whole_map_with_sources(
-        &mut self,
-        owner: InternedId,
-        cells: Vec<(u16, u16)>,
-        reset: bool,
-        old_spy_sat_active: bool,
-        source_ids: &std::collections::BTreeSet<u64>,
-    ) {
-        // Each source is re-admitted with the footprint it holds.
-        let sources = source_ids
-            .iter()
-            .map(|&id| (id, self.sight_admissions.get(&(id, owner)).cloned()))
-            .collect();
-        let mut world = crate::sim::world::Simulation::default();
-        world.fog = std::mem::take(self);
-        world.transition_whole_map_with_gap_reentry(
-            owner,
-            cells,
-            if reset {
-                MapTransition::ResetShroud
-            } else {
-                MapTransition::Reveal
-            },
-            old_spy_sat_active,
-            &sources,
-            None,
-            &std::collections::BTreeMap::new(),
-            &super::VisionConfig::default(),
-            crate::sim::world::UninitContext::default(),
-        );
-        *self = world.fog;
+            .map(|(&(id, _), source)| (id, Some(source.clone())))
+            .collect()
     }
 
     /// Map577D90's entry240 guard, before the shared live callbacks. The
     /// reset writers577AB0/577C90 always enter. Source: original gamemd.
-    pub(crate) fn begin_map_transition(
-        &mut self,
-        owner: InternedId,
-        transition: MapTransition,
-    ) -> bool {
+    pub fn begin_map_transition(&mut self, owner: InternedId, transition: MapTransition) -> bool {
         if transition == MapTransition::Reveal && self.whole_map_revealed_owners.contains(&owner) {
             return false;
         }
@@ -129,7 +83,7 @@ impl FogState {
     /// ([`OwnerVisibility::store_cleared_map_cell`] on each of `cells`).
     /// Unlike the [`MapTransition`]s it releases no sight or gap; its caller
     /// clears House+240 afterwards.
-    pub(crate) fn store_cleared_map(&mut self, owner: InternedId, cells: Vec<(u16, u16)>) {
+    pub fn store_cleared_map(&mut self, owner: InternedId, cells: Vec<(u16, u16)>) {
         if !self.begin_whole_map_store(owner) {
             return;
         }
@@ -143,7 +97,7 @@ impl FogState {
     /// Explicit footprint-only fixture inputs; no live source admission or
     /// native House/Techno decision is implemented here.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn prepare_map_transition(
+    pub fn prepare_map_transition(
         &mut self,
         owner: InternedId,
         transition: MapTransition,
@@ -191,7 +145,7 @@ impl FogState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn remove_map_transition_gap(
+    pub fn remove_map_transition_gap(
         &mut self,
         owner: InternedId,
         gap: super::GapGeneratorSource,
@@ -206,7 +160,7 @@ impl FogState {
         }
     }
 
-    pub(crate) fn store_map_transition(
+    pub fn store_map_transition(
         &mut self,
         owner: InternedId,
         cells: impl IntoIterator<Item = (u16, u16)>,
@@ -231,7 +185,7 @@ impl FogState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn reenter_map_transition_gap(
+    pub fn reenter_map_transition_gap(
         &mut self,
         owner: InternedId,
         gap: super::GapGeneratorSource,
@@ -250,7 +204,7 @@ impl FogState {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) struct MapTransitionPlan {
+pub struct MapTransitionPlan {
     pub held: std::collections::BTreeSet<u64>,
     #[cfg(any(test, feature = "test-support"))]
     pub gaps: std::collections::BTreeMap<u64, Vec<super::GapGeneratorSource>>,

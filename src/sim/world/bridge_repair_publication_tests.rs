@@ -1,4 +1,5 @@
 use super::*;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::{command::Command, pathfinding::PathGrid};
 use std::collections::BTreeMap;
 use std::sync::Arc;

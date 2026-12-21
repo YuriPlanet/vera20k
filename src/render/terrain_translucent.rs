@@ -743,7 +743,7 @@ impl TerrainDrawRenderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                pass.set_pipeline(&self.snapshot_pipeline);
+                pass.set_pipeline(self.tactical_snapshot_pipeline());
                 pass.set_bind_group(0, &targets.source, &[]);
                 pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
                 pass.draw(0..6, rect_range);
@@ -875,7 +875,7 @@ impl TerrainDrawRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.snapshot_pipeline);
+            pass.set_pipeline(self.tactical_snapshot_pipeline());
             pass.set_bind_group(0, &targets.source, &[]);
             pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
             pass.draw(0..6, rect_range);

@@ -654,7 +654,10 @@ fn reload_due_restores_actual_and_estimated_health_from_child_type() {
             &mut crate::sim::world::FrameEffects::default(),
         );
 
-        assert_eq!(sim.substrate.entities.health(child).unwrap().current(), strength);
+        assert_eq!(
+            sim.substrate.entities.health(child).unwrap().current(),
+            strength
+        );
         assert_eq!(
             sim.substrate
                 .entities
@@ -1072,6 +1075,78 @@ fn ares_own_detach_all_keeps_the_docked_missile() {
     assert!(sim.substrate.entities.is_object_alive(missile));
 }
 
+/// A carrier's aircraft deleted with Health left frees its slot when it leaves
+/// storage. The slot used to keep the missing id: the next recall steered it
+/// and stopped the game, the wing never left Returning, and a save naming it
+/// could not be loaded. Under Ares a cloak keeps the slots while the aircraft
+/// forget their carrier.
+#[test]
+fn a_hornet_removed_at_full_health_frees_its_slot_and_the_wing_recovers() {
+    for ares_cloak in [false, true] {
+        let _ares = ares_cloak.then(|| crate::rules::ares_switch::read_ares_way(true));
+        let rules = make_spawner_rules();
+        let mut sim = flat_sim();
+        let carrier = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .expect("spawn CARRIER");
+        if ares_cloak {
+            sim.detach_all_pointer_expired(carrier, &rules, &mut FrameEffects::default());
+        }
+        let hornet = sim
+            .substrate
+            .update_spawn_manager(carrier, |manager| {
+                manager.set_mode_for_test(SpawnManagerMode::Returning);
+                manager.slots_mut_for_test()[0].set_state_for_test(SpawnSlotState::Attacking);
+                manager.slots()[0].spawn().expect("a docked Hornet")
+            })
+            .expect("carrier manager");
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(hornet)
+                .and_then(|entity| entity.seldom.spawn_owner_id.owner()),
+            (!ares_cloak).then_some(carrier)
+        );
+        let slot = |sim: &Simulation| sim.substrate.spawn_manager(carrier).unwrap().slots()[0];
+        let others = |sim: &Simulation| {
+            sim.substrate.spawn_manager(carrier).unwrap().slots()[1..]
+                .iter()
+                .map(|slot| slot.spawn())
+                .collect::<Vec<_>>()
+        };
+        let wing = others(&sim);
+
+        sim.uninit(hornet);
+        assert_eq!(
+            slot(&sim).spawn(),
+            Some(hornet),
+            "the expiry alone keeps a healthy aircraft's slot"
+        );
+        sim.process_pending_delete();
+
+        assert!(!sim.substrate.entities.contains(hornet));
+        assert_eq!(slot(&sim).spawn(), None);
+        assert_eq!(slot(&sim).state(), SpawnSlotState::Regenerating);
+        let regen = sim.substrate.spawn_manager(carrier).unwrap().regen_rate();
+        assert_eq!(
+            slot(&sim).timer(),
+            CdTimer::started(sim.session.binary_frame() as i32, regen as i32)
+        );
+        assert_eq!(others(&sim), wing, "the rest of the wing is untouched");
+
+        for _ in 0..40 {
+            spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+            let frame = sim.session.binary_frame();
+            sim.session.set_binary_frame_for_test(frame + 1);
+        }
+        assert_eq!(
+            sim.substrate.spawn_manager(carrier).unwrap().mode(),
+            SpawnManagerMode::Idle,
+            "the carrier can launch again (Ares cloak: {ares_cloak})"
+        );
+    }
+}
+
 /// Phobos `BuildingExt::ApplyPoweredKillSpawns` (hook `0x0043FBEF`): a
 /// `Powered.KillSpawns=yes` spawner that is offline clears both targets and
 /// kills only its `Attacking` and `ComingHome` aircraft. The kill is the
@@ -1416,5 +1491,160 @@ fn missile_spawn_attack_cell_can_restore_the_object_destination() {
         destination,
         NavTargetRef::Object { id: target },
         "Phobos off keeps the original object destination"
+    );
+}
+
+#[test]
+fn moving_spawn_targets_use_the_launch_cell_for_aircraft_and_keep_buildings() {
+    let mut rules = make_spawner_rules();
+    rules.general.fix_original_bugs = true;
+    let (destination, _) = launched_missile_destination(&rules, "HORNET");
+    assert_eq!(destination, NavTargetRef::cell(20, 10));
+    let (destination, target) = launched_missile_destination(&rules, "TARGET");
+    assert_eq!(destination, NavTargetRef::Object { id: target });
+}
+
+#[test]
+fn moving_spawn_targets_must_stay_in_the_carriers_range() {
+    let mut rules = make_spawner_rules();
+    rules.general.fix_original_bugs = true;
+    for (distance, retained) in [(6401, true), (6656, false)] {
+        let mut sim = flat_sim();
+        let ship = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let tank = sim
+            .spawn_object("MOBILE", "Yuri", 20, 10, 0, &rules)
+            .unwrap();
+        let target = TargetKind::Entity(tank);
+        sim.substrate.update_spawn_manager(ship, |manager| {
+            manager.set_target(Some(target));
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+        assert_eq!(
+            sim.substrate.spawn_manager(ship).unwrap().current_target(),
+            Some(target)
+        );
+        move_target_to_x_distance(&mut sim, tank, distance);
+        sim.substrate.update_spawn_manager(ship, |manager| {
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+        assert_eq!(
+            sim.substrate.spawn_manager(ship).unwrap().current_target(),
+            retained.then_some(target)
+        );
+    }
+}
+
+/// The rocket deals the damage. An armed AI building hit by a missile
+/// turns its turret using one scenario draw. If the launcher caused the hit,
+/// the building would try to target it and make no draw at this distance.
+#[test]
+fn v3_missile_hit_turns_armed_ai_building_and_draws_one_scenario_direction() {
+    let text = spawner_rules_text()
+        .replace(
+            "[BuildingTypes]\n0=TARGET\n1=FRAGILE\n",
+            "[BuildingTypes]\n0=TARGET\n1=FRAGILE\n2=DEF\n",
+        )
+        .replace(
+            "[MOBILE]\n",
+            "[DEF]\nStrength=1000\nArmor=heavy\nFoundation=1x1\nPrimary=Gun\nTurret=yes\nROT=10\n\n\
+             [Gun]\nDamage=10\nROF=20\nRange=6\nProjectile=Shell\nWarhead=Special\n\n\
+             [Shell]\nAG=yes\n\n[MOBILE]\n",
+        );
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text))
+        .expect("armed building rules");
+    let mut sim = missile_sim();
+    for house in ["Americans", "Russians"] {
+        let id = sim.interner.intern(house);
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                id,
+                0,
+                Some(id),
+                false,
+                5000,
+                10,
+            ));
+    }
+    // The launcher is 10 cells from a Range=6 building, so the launcher
+    // itself is outside the building's weapon range.
+    let building = sim
+        .spawn_object("DEF", "Americans", 20, 10, 0, &rules)
+        .expect("spawn armed building");
+    let v3 = sim
+        .spawn_object("V3", "Russians", 10, 10, 0, &rules)
+        .expect("spawn V3");
+    sim.resolve_type_handles(&rules);
+    let missile = sim
+        .substrate
+        .spawn_manager(v3)
+        .and_then(|m| m.slots()[0].spawn())
+        .expect("missile child");
+    sim.session.set_binary_frame_for_test(1);
+    sim.scenario_rng = crate::sim::rng::SimRng::new(1);
+    for _ in 0..4 {
+        sim.substrate.update_spawn_manager(v3, |manager| {
+            manager.set_target(Some(TargetKind::Entity(building)));
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, v3, &mut FrameEffects::default());
+    }
+    let _ = sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
+    assert!(
+        !sim.substrate.entities.in_limbo(missile),
+        "missile launched"
+    );
+    assert_eq!(
+        sim.substrate.entities.health(building).map(|h| h.current()),
+        Some(1000)
+    );
+    let facing_before = sim
+        .substrate
+        .entities
+        .body_facing(building)
+        .expect("building facing")
+        .destination();
+    let rng_before = sim.scenario_rng.clone();
+    let mut expected_rng = rng_before.clone();
+    let draw = expected_rng.next_u32();
+    let expected_direction = ((draw & 0xFF) as u16) << 8;
+    let mut detonated = None;
+    for frame in 0..512u32 {
+        sim.session.set_binary_frame_for_test(100 + frame);
+        let mut fx = FrameEffects::default();
+        sim.process_rocket(missile, &rules, &mut fx);
+        let _ = sim.apply_call_follow_ups(&rules, &mut fx);
+        if !sim.substrate.entities.is_object_alive(missile) {
+            detonated = Some(frame);
+            break;
+        }
+    }
+    assert!(detonated.is_some(), "the missile detonated");
+    assert_eq!(
+        sim.substrate.entities.health(building).map(|h| h.current()),
+        Some(800),
+        "the rocket damaged the building without destroying it"
+    );
+    assert!(
+        sim.substrate.entities.is_object_alive(building),
+        "the building survives to run its hit response"
+    );
+    assert_eq!(
+        sim.scenario_rng.logical_state(),
+        expected_rng.logical_state(),
+        "the hit drew exactly one Scenario direction"
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_facing(building)
+            .expect("building facing")
+            .destination(),
+        expected_direction,
+        "the missile's Aircraft source turned the turret to the drawn direction \
+         (before: {facing_before:#06x}, draw: {draw:#010x})"
     );
 }

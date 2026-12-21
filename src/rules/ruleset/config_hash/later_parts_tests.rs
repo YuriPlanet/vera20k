@@ -94,7 +94,52 @@ fn later_part_tags_are_unique_and_versioned() {
 
 /// Keys an extension reader asks for that change only what the game shows or
 /// plays as sound, so no digest part folds them. Name a new such key here.
-const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[];
+const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
+    // Ares uses these frames and hotspots for the allowed and blocked cursors.
+    "Cursor.Frame",
+    "Cursor.Count",
+    "Cursor.Interval",
+    "Cursor.MiniFrame",
+    "Cursor.MiniCount",
+    "Cursor.HotSpot",
+    "NoCursor.Frame",
+    "NoCursor.Count",
+    "NoCursor.Interval",
+    "NoCursor.MiniFrame",
+    "NoCursor.MiniCount",
+    "NoCursor.HotSpot",
+];
+
+#[test]
+fn ares_superweapon_cursor_layouts_do_not_change_processed_simulation_rules() {
+    use crate::rules::native_processing::RulesLayerStack;
+
+    let load = |layout: &str| {
+        let ini = IniFile::from_str(&format!(
+            "[SuperWeaponTypes]\n0=Scan\n[Scan]\nType=SpyPlane\nAction=Custom\n{layout}"
+        ));
+        RuleSet::from_rules_layers(&RulesLayerStack::new(ini).with_ares_mix(true)).unwrap()
+    };
+    let stock = load("");
+    let mut custom = load(
+        "Cursor.Frame=77\nCursor.Count=6\nCursor.Interval=3\n\
+         Cursor.MiniFrame=171\nCursor.MiniCount=4\nCursor.HotSpot=Right,Top\n\
+         NoCursor.Frame=88\nNoCursor.Count=2\nNoCursor.Interval=7\n\
+         NoCursor.MiniFrame=-1\nNoCursor.MiniCount=-1\nNoCursor.HotSpot=Left,Bottom\n",
+    );
+    let pair = custom.ares_super_weapon_cursors("Scan").unwrap();
+    let cursors = custom.ares_mouse_cursors();
+    assert_eq!(cursors.get(pair.cursor).unwrap().frame, 77);
+    assert_eq!(cursors.get(pair.no_cursor).unwrap().frame, 88);
+
+    // The source fingerprint still covers the complete INI. Isolate the processed rules.
+    assert_ne!(stock.source_ini_hash(), custom.source_ini_hash());
+    custom.source_ini_hash = stock.source_ini_hash;
+    assert_eq!(
+        stock.simulation_config_hash(),
+        custom.simulation_config_hash()
+    );
+}
 
 /// One type of each family and the global sections the readers read, each
 /// with a placeholder entry (a section without entries is dropped), so each

@@ -542,6 +542,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "net/web_socket.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
+                // Only the local launcher's reconnect offer uses this file's
+                // heartbeat and expiry. Neither enters simulation or checksums.
+                "util/match_rejoin.rs",
                 // The browser file system's modification times.
                 "util/file_system.rs",
                 // A mod append checks directory modification times to detect
@@ -663,6 +666,9 @@ fn engine_per_client_reads_have_pinned_callers() {
             "current_house",
             &[
                 ("sim/anim_class/spawn.rs", 1),
+                // Campaign clock and Engineer cursor only. Network games
+                // always read the requested house's own last sight sample.
+                ("sim/bomb.rs", 1),
                 ("sim/campaign_carry_over.rs", 2),
                 ("sim/cheats.rs", 1),
                 ("sim/cloak_disguise.rs", 2),
@@ -680,6 +686,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/production/per_factory.rs", 1),
                 ("sim/production/production_placement.rs", 4),
                 ("sim/production/production_tech.rs", 1),
+                // Local player house for sprite-atlas IsVeins palette key
+                // selection (presentation only).
+                ("sim/render_view.rs", 1),
                 ("sim/scenario_bootstrap.rs", 3),
                 ("sim/scenario_bootstrap/launch_houses.rs", 2),
                 // Local identity owner, legacy restoration, accessor, and
@@ -709,6 +718,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/temporal.rs", 1),
                 ("sim/trigger_runtime/events.rs", 1),
                 ("sim/world/aircraft_fire_location.rs", 1),
+                // AtlasWorld adapter exposing the local player house for
+                // presentation-only IsVeins palette key selection.
+                ("sim/world/atlas_world.rs", 2),
                 ("sim/world/camera_home.rs", 2),
                 ("sim/world/command_schedule.rs", 2),
                 ("sim/world/fog_objects.rs", 1),
@@ -3714,12 +3726,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "set_building_production_queue",
             "VERA's own switch with no native member: the Options page's Building Production \
              Queue box, which the app passes in for the rules the next scenario reads",
-        ),
-        (
-            "rules/personal_rules.rs",
-            "set_original_ai",
-            "VERA's own switch with no native member: the Options page's Original AI box, which \
-             the app passes in for the rules the next offline scenario reads",
         ),
         (
             "rules/personal_rules.rs",

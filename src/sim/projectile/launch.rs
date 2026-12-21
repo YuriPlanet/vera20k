@@ -13,7 +13,8 @@ use crate::util::retail_trig::{AcosTable, TrigTable};
 use super::native_math::{
     PI_HALF, apply_pitch, atan, d, f, int, less, round, sqrt, square, store, turn_xy,
 };
-use super::{ProjectileCoord, ProjectileVelocity};
+use crate::sim::projectile::coord::ProjectileCoord;
+use crate::sim::projectile_state::ProjectileVelocity;
 use crate::sim::rng::SimRng;
 use crate::util::direction_tables::{facing16_from_angle, radians_from_facing16};
 use crate::util::native_random::RANDOM_RANGED_UNIT_SCALE;
@@ -119,7 +120,7 @@ fn fireat_arc_pitch(
 /// the DirStruct pitch of a shell at `speed` leptons/frame to a point
 /// `height` leptons above and `range` leptons away under `gravity`, `None`
 /// where no arc reaches it.
-pub(crate) fn solve_launch_direction(
+pub fn solve_launch_direction(
     range: i32,
     height: i32,
     speed: i32,
@@ -139,7 +140,7 @@ pub(crate) fn solve_launch_direction(
 /// The heading of an EMP cannon's shot (`0x0044D017..0x0044D065`): the
 /// DirStruct of `atan2(flh.y - centre.y, centre.x - flh.x)`, each delta
 /// formed by FILD/FISUB.
-pub(crate) fn emp_cannon_heading(flh: ProjectileCoord, centre: (i32, i32)) -> u16 {
+pub fn emp_cannon_heading(flh: ProjectileCoord, centre: (i32, i32)) -> u16 {
     facing16_from_angle(atan(
         round(X::sub(X::load_i32(flh.y), X::load_i32(centre.1))),
         round(X::sub(X::load_i32(centre.0), X::load_i32(flh.x))),
@@ -151,11 +152,7 @@ pub(crate) fn emp_cannon_heading(flh: ProjectileCoord, centre: (i32, i32)) -> u1
 /// `heading` at its 2-D length (`Sqrt_Approx(10000)`), seeded again if zero,
 /// scaled to `speed` over its length `(x·x + z·z) + y·y`, then pitched to
 /// `pitch` over its length `(y·y + z·z) + x·x` (the inline pitch change).
-pub(crate) fn emp_cannon_launch_velocity(
-    heading: u16,
-    speed: i32,
-    pitch: u16,
-) -> ProjectileVelocity {
+pub fn emp_cannon_launch_velocity(heading: u16, speed: i32, pitch: u16) -> ProjectileVelocity {
     let trig = TrigTable::embedded();
     let seed = turn_xy(ProjectileVelocity::new(100, 0, 0), heading, trig);
     let scaled = scale_to_speed(seed.native().map(d), speed, |[x, y, z]| {
@@ -275,7 +272,7 @@ pub fn fireat_launch_distance(
 /// so no lead.
 ///
 /// Native execution: `tools/projectile_oracle/fireat_speed.py` (`aim`).
-pub(crate) fn lead_aim(
+pub fn lead_aim(
     aim: ProjectileCoord,
     target_facing: u16,
     distance: i32,
@@ -365,7 +362,7 @@ pub fn high_arc_root(
 /// length over the weapon's range (vt+0x168, `0x007012C0`); the plain arm
 /// draws the magnitude itself ([`fireat_scatter_bounds`]). A zero range
 /// faults natively; here it scatters by zero.
-pub(crate) fn fireat_launch_scatter(
+pub fn fireat_launch_scatter(
     delta: ProjectileCoord,
     bounds: (i32, i32),
     weapon_range: i32,
@@ -388,7 +385,7 @@ pub(crate) fn fireat_launch_scatter(
 /// for the plain arm (`0x006FE815..0x006FE81C`: the halving is CDQ/SUB/SAR,
 /// toward zero). An Ares game takes the projectile's `BallisticScatter.Min`
 /// and `.Max` over these (`rules::ares_bullet_type`).
-pub(crate) fn fireat_scatter_bounds(flak: bool, ballistic_scatter: i32) -> (i32, i32) {
+pub fn fireat_scatter_bounds(flak: bool, ballistic_scatter: i32) -> (i32, i32) {
     if flak {
         (0, ballistic_scatter)
     } else {
@@ -423,7 +420,7 @@ fn launch_scatter_with(
 /// `Range=` (`+0x130`, `+0xB4`), not GetWeaponRange. Stock has two Scenario
 /// draws, magnitude then angle; Z is unchanged. A zero range faults natively;
 /// here it scatters by zero.
-pub(crate) fn bullet_fire_flak_placement(
+pub fn bullet_fire_flak_placement(
     launch: ProjectileCoord,
     target: ProjectileCoord,
     ballistic_scatter_min: i32,
@@ -450,7 +447,7 @@ pub(crate) fn bullet_fire_flak_placement(
 /// `(float)((mult * draw) / Range)`, where `mult` is the truncated-to-f32
 /// distance at `0x004687C5`. The angle draw at `0x00468802` follows, so the
 /// Phobos path consumes three Scenario draws (the first discarded).
-pub(crate) fn bullet_fire_flak_placement_phobos(
+pub fn bullet_fire_flak_placement_phobos(
     launch: ProjectileCoord,
     target: ProjectileCoord,
     ballistic_scatter_min: i32,
@@ -601,7 +598,7 @@ const MISSILE_PITCH: NativeF64Bits = NativeF64Bits::from_bits(0x3ff9_21c9_0fe8_f
 /// (`0x006E3511..0x006E35D0`, `scale` -100 at `0x007EDA88`). With the sine and cosine of
 /// the one pitch from the table (`0x004CACB0`, `0x004CAD00`): X = cos·cos,
 /// Y = cos·sin, Z = sin, each times `scale` and stored as a double.
-pub(crate) fn missile_launch_velocity(scale: NativeF64Bits) -> ProjectileVelocity {
+pub fn missile_launch_velocity(scale: NativeF64Bits) -> ProjectileVelocity {
     let trig = TrigTable::embedded();
     let (sine, cosine) = (
         trig.sin_from_table(d(MISSILE_PITCH)),
@@ -619,7 +616,7 @@ pub(crate) fn missile_launch_velocity(scale: NativeF64Bits) -> ProjectileVelocit
 /// one Scenario RandomRanged(0,32), then the original sine/cosine table.
 /// Tiny horizontal components are retained: the literal pitch is near3π/2,
 /// not exactly a vertical vector. Native execution: projectile_oracle/airburst.
-pub(crate) fn airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> ProjectileVelocity {
+pub fn airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> ProjectileVelocity {
     const PITCH: NativeF64Bits = NativeF64Bits::from_bits(0x4012_d989_1049_ee22);
     const TURN: NativeF64Bits = NativeF64Bits::from_bits(0xbf19_222d_989f_5e57);
     let draw = rng.next_range_i32_inclusive(0, 32) as u8;
@@ -644,7 +641,7 @@ pub(crate) fn airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> Projecti
 /// -(2π / 65535)`, the game's sine and cosine (YRpp `Math::sin`/`cos`), then
 /// `(cos, sin) * Speed * cos(1.5π * 1.00001)` (the literal
 /// `-2.44921270764e-16`) and `-Speed`, which `MoveTo` takes.
-pub(crate) fn ares_airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> ProjectileVelocity {
+pub fn ares_airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> ProjectileVelocity {
     const TURN: NativeF64Bits = NativeF64Bits::from_bits(0xbf19_2214_7658_a371);
     const ALMOST_DOWN: NativeF64Bits = NativeF64Bits::from_bits(0xbcb1_a5ff_ffff_da55);
     let draw = rng.next_range_i32_inclusive(0, 31);
@@ -667,7 +664,7 @@ pub(crate) fn ares_airburst_launch_velocity(speed: i32, rng: &mut SimRng) -> Pro
 /// aimed at a hostile object (`0x0046A5D2..0x0046A86D`) is scaled to the child
 /// weapon's `Speed=` last; a child aimed at a random cell (`0x0046AA9D..
 /// 0x0046AD1D`) is scaled first, so the pitch acts on a Speed-long vector.
-pub(crate) fn shrapnel_launch_velocity(
+pub fn shrapnel_launch_velocity(
     origin: ProjectileCoord,
     target: ProjectileCoord,
     speed: i32,
@@ -760,7 +757,7 @@ fn scale_to_speed(
 /// Shared by FireAt and direct launches. The squared order is (z²+y²)+x²;
 /// Sqrt_Approx is not host sqrt. Original Execute96's fixed vector becomes
 /// [3CA1A5FFFFFFFFFF,3FEFFFFFFFFFFFFE,0] in a native tail execution.
-pub(crate) fn bullet_fire_homing_velocity(velocity: ProjectileVelocity) -> ProjectileVelocity {
+pub fn bullet_fire_homing_velocity(velocity: ProjectileVelocity) -> ProjectileVelocity {
     ProjectileVelocity::from_native(
         scale_to_speed(velocity.native().map(d), 1, |[x, y, z]| {
             X::add(X::add(square(z), square(y)), square(x))
@@ -772,7 +769,7 @@ pub(crate) fn bullet_fire_homing_velocity(velocity: ProjectileVelocity) -> Proje
 /// The course `AircraftClass::Fire_At @ 0x00415EE0` sets on the bullet
 /// TechnoClass::FireAt answered, by the bullet type's `ROT=` (`+0x2DC`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AircraftBulletCourse {
+pub enum AircraftBulletCourse {
     /// ROT 0 (`0x00415F39..0x004160B5`): the velocity scaled to the
     /// locomotor's Apparent_Speed, its pitch set to DirStruct `0x4000`
     /// (pushed as its radians, whose table sine is 0: level), then turned to
@@ -793,7 +790,7 @@ pub(crate) enum AircraftBulletCourse {
 /// scaled by speed over the 3-D length), `0x0041C2E0` with the inline pitch
 /// change ([`apply_pitch`]) and `0x0041C460`/`0x0041C430` (a zero XY seeds X
 /// 100.0, then the XY turns to a heading at its 2-D length).
-pub(crate) fn aircraft_bullet_velocity(
+pub fn aircraft_bullet_velocity(
     velocity: ProjectileVelocity,
     course: AircraftBulletCourse,
 ) -> ProjectileVelocity {
@@ -969,7 +966,7 @@ pub fn fireat_launch(input: FireAtLaunch) -> Option<FireAtLaunchResult> {
     })
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use serde_json::Value;
