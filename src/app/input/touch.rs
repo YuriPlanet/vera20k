@@ -57,6 +57,8 @@ pub mod classic;
 /// A pending touch held this long without leaving its origin becomes a right
 /// click immediately.
 const LONG_PRESS: Duration = Duration::from_millis(400);
+/// A stationary two-finger tap is the game's context action.
+const TWO_FINGER_TAP: Duration = Duration::from_millis(300);
 /// Movement beyond this many logical pixels from the touch origin upgrades a
 /// pending touch into a drag — Rusted Warfare's touch threshold. Multiplied
 /// by the window scale factor so the hand travel stays the same on every
@@ -149,6 +151,8 @@ enum Gesture {
         spread: f64,
         landed: f64,
         zooming: bool,
+        started: Instant,
+        moved: bool,
     },
     /// The touch HUD's long press, waiting for the caller: it shows what is
     /// under the finger, or turns the press into the select box.
@@ -471,6 +475,8 @@ impl TouchMouseMapper {
                 spread,
                 landed: spread,
                 zooming: false,
+                started: now,
+                moved: false,
             };
             [
                 release,
@@ -541,9 +547,14 @@ impl TouchMouseMapper {
                 spread,
                 landed,
                 zooming,
+                started,
+                moved: was_moved,
             } => {
                 let centroid = self.centroid();
                 let new_spread = self.spread();
+                let moved = was_moved
+                    || distance(last, centroid) > 1.0
+                    || (new_spread - spread).abs() > 1.0;
                 // Fingers this close together give no usable ratio. A window
                 // scale below 1 never shrinks the minimum.
                 let minimum = MIN_PINCH_SPREAD * scale.max(1.0);
@@ -565,6 +576,8 @@ impl TouchMouseMapper {
                     spread: new_spread,
                     landed,
                     zooming,
+                    started,
+                    moved,
                 };
                 TouchOutput {
                     events: [Some(Self::cursor_at(touch.device_id, centroid)), None, None],
@@ -657,8 +670,43 @@ impl TouchMouseMapper {
                     None,
                 ]
             }
-            Gesture::Pan { .. } if remaining == 0 => {
+            Gesture::Pan {
+                started, moved, ..
+            } if remaining == 0 => {
                 self.gesture = Gesture::Done;
+                if !moved
+                    && touch.phase == TouchPhase::Ended
+                    && now.duration_since(started) <= TWO_FINGER_TAP
+                {
+                    Self::click_at(touch, MouseButton::Right)
+                } else {
+                    none()
+                }
+            }
+            Gesture::Pan {
+                origin,
+                last,
+                spread,
+                landed,
+                zooming,
+                started,
+                moved: false,
+            } if remaining > 0 => {
+                if touch.phase != TouchPhase::Ended {
+                    self.gesture = Gesture::Done;
+                    return none();
+                }
+                // Keep the gesture alive until the last finger lifts so a
+                // two-finger tap produces one context click in either order.
+                self.gesture = Gesture::Pan {
+                    origin,
+                    last,
+                    spread,
+                    landed,
+                    zooming,
+                    started,
+                    moved: false,
+                };
                 none()
             }
             Gesture::Pan { .. } => {
@@ -1002,6 +1050,67 @@ mod tests {
         ));
 
         assert!(last_lift.is_empty());
+    }
+
+    #[test]
+    fn a_stationary_two_finger_tap_context_clicks_once_on_the_last_lift() {
+        let mut mapper = TouchMouseMapper::new();
+        let now = Instant::now();
+        let _ = mapper.translate(&touch(1, TouchPhase::Started, 100.0, 100.0), now, true, 1.0);
+        let _ = mapper.translate(&touch(2, TouchPhase::Started, 200.0, 100.0), now, true, 1.0);
+
+        assert!(names(mapper.translate(
+            &touch(2, TouchPhase::Ended, 200.0, 100.0),
+            now + Duration::from_millis(100),
+            true,
+            1.0,
+        ))
+        .is_empty());
+        assert_eq!(
+            names(mapper.translate(
+                &touch(1, TouchPhase::Ended, 100.0, 100.0),
+                now + Duration::from_millis(110),
+                true,
+                1.0,
+            )),
+            vec![
+                "move".to_owned(),
+                "Pressed Right".to_owned(),
+                "Released Right".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn moving_or_cancelling_a_two_finger_gesture_never_context_clicks() {
+        let mut moved = TouchMouseMapper::new();
+        let now = Instant::now();
+        let _ = moved.translate(&touch(1, TouchPhase::Started, 100.0, 100.0), now, true, 1.0);
+        let _ = moved.translate(&touch(2, TouchPhase::Started, 200.0, 100.0), now, true, 1.0);
+        let _ = moved.translate(
+            &touch(2, TouchPhase::Moved, 202.0, 100.0),
+            now + Duration::from_millis(50),
+            true,
+            1.0,
+        );
+        let lift = names(moved.translate(
+            &touch(1, TouchPhase::Ended, 100.0, 100.0),
+            now + Duration::from_millis(80),
+            true,
+            1.0,
+        ));
+        assert!(lift.is_empty());
+
+        let mut cancelled = TouchMouseMapper::new();
+        let _ = cancelled.translate(&touch(1, TouchPhase::Started, 100.0, 100.0), now, true, 1.0);
+        let _ = cancelled.translate(&touch(2, TouchPhase::Started, 200.0, 100.0), now, true, 1.0);
+        let cancel = names(cancelled.translate(
+            &touch(2, TouchPhase::Cancelled, 200.0, 100.0),
+            now + Duration::from_millis(80),
+            true,
+            1.0,
+        ));
+        assert!(cancel.is_empty());
     }
 
     #[test]
