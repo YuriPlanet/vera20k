@@ -556,6 +556,9 @@ pub struct RetailOptionsProfile {
     /// `[VERA] BuildPerimeter=`: draw the build area perimeter when placing a
     /// building. Client presentation only.
     build_perimeter: bool,
+    /// `[VERA] PlacementPreview=`: draw a translucent preview of the selected
+    /// building when placing buildings. Client presentation only; default off.
+    placement_preview: bool,
     /// `[VERA] UpgradeSymbols=`: symbols of a unit's upgrade crate levels
     /// under it and a pop-up when it gains one. Client presentation only.
     /// Default on.
@@ -708,6 +711,7 @@ impl Default for RetailOptionsProfile {
             left_support_power_scale: LeftSupportPowerScale::default(),
             left_support_power_numbers: false,
             build_perimeter: true,
+            placement_preview: false,
             upgrade_symbols: true,
             active_profile: String::new(),
         }
@@ -727,7 +731,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 87 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 88 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1116,6 +1120,7 @@ impl RetailOptionsProfile {
             // The retired Always value and unknown values read as off.
             self.build_perimeter =
                 vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
+            self.placement_preview = vera.read_bool("PlacementPreview", self.placement_preview);
             self.upgrade_symbols = vera.read_bool("UpgradeSymbols", self.upgrade_symbols);
             let active_profile = vera.read_string("ActiveProfile", &self.active_profile, 64);
             self.set_active_profile_id(&active_profile);
@@ -1464,6 +1469,10 @@ impl RetailOptionsProfile {
                 (
                     "BuildPerimeter",
                     i32::from(self.build_perimeter).to_string(),
+                ),
+                (
+                    "PlacementPreview",
+                    format_bool(self.placement_preview).to_string(),
                 ),
                 (
                     "UpgradeSymbols",
@@ -2104,6 +2113,16 @@ impl RetailOptionsProfile {
         self.experimental_master && self.build_perimeter
     }
 
+    pub fn placement_preview(&self) -> bool {
+        self.placement_preview
+    }
+
+    /// Whether the experimental building placement preview draws while its
+    /// master switch and its own tick are both on.
+    pub fn effective_placement_preview(&self) -> bool {
+        self.experimental_master && self.placement_preview
+    }
+
     /// `[VERA] UpgradeSymbols=`: upgrade crate symbols under units.
     pub fn upgrade_symbols(&self) -> bool {
         self.upgrade_symbols
@@ -2259,6 +2278,7 @@ macro_rules! stored_box {
             C::LeftSupportPowerBar => $($borrow)+ $profile.left_support_power_bar,
             C::LeftSupportPowerNumbers => $($borrow)+ $profile.left_support_power_numbers,
             C::BuildPerimeter => $($borrow)+ $profile.build_perimeter,
+            C::PlacementPreview => $($borrow)+ $profile.placement_preview,
             C::AllowCheats => $($borrow)+ $profile.skirmish_cheats,
         })
     }};
@@ -4196,5 +4216,32 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
         let bad_ini = read(b"[VERA]\nCopilot=../escape.wasm\n");
         assert!(bad_ini.copilot().is_empty());
+    }
+
+    #[test]
+    fn placement_preview_defaults_off_and_requires_experimental_master() {
+        let mut profile = RetailOptionsProfile::default();
+        assert!(!profile.placement_preview());
+        assert!(!profile.effective_placement_preview());
+        profile.tick_box(LauncherCheckboxId::PlacementPreview, true);
+        assert!(profile.placement_preview());
+        assert!(!profile.effective_placement_preview());
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(profile.effective_placement_preview());
+        profile.tick_box(LauncherCheckboxId::PlacementPreview, false);
+        assert!(!profile.effective_placement_preview());
+    }
+
+    #[test]
+    fn placement_preview_tick_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(!read(b"").placement_preview());
+        for on in [false, true] {
+            let mut profile = read(b"");
+            profile.tick_box(LauncherCheckboxId::PlacementPreview, on);
+            let reloaded = read(&profile.transform_settings(b""));
+            assert_eq!(reloaded.placement_preview(), on);
+        }
     }
 }

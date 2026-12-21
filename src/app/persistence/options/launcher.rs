@@ -203,6 +203,20 @@ mod tests {
         }
     }
 
+    /// The Placement Preview box starts on the retained profile's tick, so the
+    /// page matches the preview behavior the battle uses.
+    #[test]
+    fn placement_preview_tick_reaches_the_dialog_from_the_profile() {
+        for on in [false, true] {
+            let mut profile = RetailOptionsProfile::default();
+            profile.tick_box(C::PlacementPreview, on);
+            assert_eq!(
+                launcher_values_from_profile(&profile)[C::PlacementPreview],
+                on
+            );
+        }
+    }
+
     /// The Extensions page starts on the retained profile's Phobos value, so
     /// opening Options never shows Auto for a game whose next start reads On
     /// or Off.

@@ -1303,6 +1303,9 @@ pub enum LauncherCheckboxId {
     /// Experimental: draw the local player's build area perimeter while
     /// placing a building (`[VERA] BuildPerimeter=`), default on.
     BuildPerimeter,
+    /// Experimental: draw a translucent preview of the selected building while
+    /// placing (`[VERA] PlacementPreview=`), default off.
+    PlacementPreview,
     /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
@@ -1329,6 +1332,7 @@ impl LauncherCheckboxId {
                 | Self::LeftSupportPowerBar
                 | Self::LeftSupportPowerNumbers
                 | Self::BuildPerimeter
+                | Self::PlacementPreview
         )
     }
 
@@ -1587,6 +1591,7 @@ pub const ROWS: &[Row] = {
             "ExperimentalMaster"
         ),
         row!(Experimental, Checkbox(BuildPerimeter), "BuildPerimeter"),
+        row!(Experimental, Checkbox(PlacementPreview), "PlacementPreview"),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
         row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]

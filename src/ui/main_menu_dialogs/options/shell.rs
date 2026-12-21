@@ -3443,6 +3443,65 @@ mod tests {
         }
     }
 
+    fn assert_placement_preview_layout(layout: &LauncherOptionsLayout) {
+        let preview = layout
+            .checkbox_rect(LauncherCheckboxId::PlacementPreview)
+            .unwrap();
+        let perimeter = layout
+            .checkbox_rect(LauncherCheckboxId::BuildPerimeter)
+            .unwrap();
+        let numbers = layout
+            .checkbox_rect(LauncherCheckboxId::LeftSupportPowerNumbers)
+            .unwrap();
+        let left_layout = layout
+            .combo_rect(LauncherComboId::LeftSupportPowerLayout)
+            .unwrap();
+        let left_scale = layout
+            .combo_rect(LauncherComboId::LeftSupportPowerScale)
+            .unwrap();
+        for (a, b) in [
+            (preview, perimeter),
+            (preview, numbers),
+            (preview, left_layout),
+            (preview, left_scale),
+        ] {
+            assert!(disjoint(a, b), "{a:?} overlaps {b:?}");
+        }
+        assert!(preview.y + preview.h <= layout.status_help.y);
+
+        let mut dialog = state();
+        dialog.select_category(Category::Experimental);
+        assert!(!dialog.shell_checkbox_checked(LauncherCheckboxId::PlacementPreview));
+        assert!(!dialog.checkbox_enabled(LauncherCheckboxId::PlacementPreview));
+        dialog.set_checkbox(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(dialog.checkbox_enabled(LauncherCheckboxId::PlacementPreview));
+        dialog.shell_mouse_down(preview.x + 5, preview.y + preview.h / 2, layout);
+        dialog.shell_mouse_up(preview.x + 5, preview.y + preview.h / 2, layout);
+        assert!(dialog.shell_checkbox_checked(LauncherCheckboxId::PlacementPreview));
+        assert!(
+            dialog
+                .drain_output()
+                .events
+                .contains(&LauncherOptionsEvent::Toggled(
+                    LauncherCheckboxId::PlacementPreview,
+                    true,
+                ))
+        );
+        assert!(dialog.shell_popup(layout).is_none());
+    }
+
+    #[test]
+    fn placement_preview_controls_fit_without_text_overlap() {
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+            in_game((1920, 1080), Category::Experimental, false),
+        ] {
+            assert_placement_preview_layout(&layout);
+        }
+    }
+
     #[test]
     fn launcher_main_slide_column_matches_top_button_count() {
         let layout = LauncherOptionsLayout::responsive(800, 600, Category::LauncherMain);
@@ -4126,6 +4185,17 @@ mod tests {
             in_game((640, 480), Category::Experimental, false),
         ] {
             assert_build_perimeter_layout(&layout);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    #[test]
+    fn android_placement_preview_controls_fit_without_text_overlap() {
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+        ] {
+            assert_placement_preview_layout(&layout);
         }
     }
 }
