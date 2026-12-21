@@ -828,6 +828,13 @@ impl ThemeRuntime {
         self.play_song(selected, gates, physical, &mut prepare)
     }
 
+    /// The song the main menu plays: `INTRO`, or a mod's stand-in for one it
+    /// cannot play.
+    pub fn menu_theme(&self) -> i32 {
+        self.menu_theme_index
+            .unwrap_or_else(|| self.from_name(MENU_THEME_SECTION))
+    }
+
     /// `Main__PrepareSession @ 0x0052D9A0`: `Play(From_Name("INTRO"))`.
     pub fn play_menu_theme(
         &mut self,
@@ -836,9 +843,7 @@ impl ThemeRuntime {
         physical: MusicOutputState,
     ) -> ThemeAction {
         self.initialize_catalog(assets, gates);
-        let index = self
-            .menu_theme_index
-            .unwrap_or_else(|| self.from_name(MENU_THEME_SECTION));
+        let index = self.menu_theme();
         let opus = self.opus_sounds();
         let mut prepare = |stem: &str| prepare_track(stem, assets, &opus);
         self.play_song(index, gates, physical, &mut prepare)
@@ -909,10 +914,9 @@ impl ThemeRuntime {
         // Lobby randomization shares the AUTO outlet; keep it on the retail
         // playlist even when a match's custom music was active.
         self.custom_music_in_match = false;
-        let intro = self.from_name(MENU_THEME_SECTION);
         let mut action = ThemeAction::default();
         let mut physical = physical;
-        if self.current_song() == intro {
+        if self.current_song() == self.menu_theme() {
             let queued = self.queue_song(THEME_HOLD, gates, physical);
             physical = physical.after(&queued);
             action = action.then(queued);
@@ -935,11 +939,10 @@ impl ThemeRuntime {
     ) -> ThemeAction {
         let mut action = ThemeAction::default();
         if lobby_music {
-            let intro = self.from_name(MENU_THEME_SECTION);
             let (playing, settled) = self.still_playing(physical);
             let physical = physical.after(&settled);
             action = action.then(settled);
-            if !playing || self.current_song() == intro {
+            if !playing || self.current_song() == self.menu_theme() {
                 let stopped = self.stop(gates, false, physical);
                 let physical = physical.after(&stopped);
                 action = action.then(stopped);
@@ -1524,6 +1527,17 @@ mod tests {
         // No stream plays: Stop(0), then Queue(-2).
         let action = theme.wol_lobby_music_rule(true, gates(true), MusicOutputState::Idle);
         assert!(action.stop_output);
+        assert_eq!(theme.slots().pending, THEME_AUTO);
+    }
+
+    #[test]
+    fn lobby_music_replaces_a_mods_stand_in_menu_song_like_intro() {
+        let mut theme = stock_runtime();
+        theme.menu_theme_index = Some(1);
+        let mut ok = |stem: &str| prepared(stem);
+        theme.play_song(1, gates(true), MusicOutputState::Idle, &mut ok);
+        let action = theme.wol_lobby_music_rule(true, gates(true), MusicOutputState::Playing);
+        assert!(action.stop_output, "the menu song gives way to lobby music");
         assert_eq!(theme.slots().pending, THEME_AUTO);
     }
 
