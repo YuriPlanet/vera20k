@@ -111,6 +111,7 @@ pub(super) struct DebugInstances {
 }
 
 /// In-game UI overlays: health bars, placement preview, cursor.
+#[derive(Default)]
 pub(super) struct UiInstances {
     pub software_cursor: Vec<SpriteInstance>,
     /// The frame `software_cursor` was built from, whose texture draws it.
@@ -143,6 +144,7 @@ pub(super) struct UiInstances {
 }
 
 /// Sidebar chrome, cameos, text, minimap, and radar animation.
+#[derive(Default)]
 pub(super) struct SidebarInstances {
     /// The sidebar surface's layers, in layout space (`ui::sidebar::frame`).
     pub chrome: Vec<SpriteInstance>,
@@ -1250,7 +1252,7 @@ fn build_pixel_fx_sparkle_instances(
     };
     let sim = &runtime.simulation;
     let (Some(resolved_terrain), Some(overlays), Some(map_size)) = (
-        runtime.resources.terrain_template.as_ref(),
+        runtime.presentation_terrain(),
         sim.overlay_grid(),
         sim.map_size_diamond(),
     ) else {

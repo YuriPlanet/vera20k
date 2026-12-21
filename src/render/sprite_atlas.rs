@@ -70,7 +70,7 @@ const INFANTRY_AIR_SHADOW_FRAME: u16 = 1;
 pub const HARVEST_OVERLAY_IMAGE: &str = "OREGATH";
 
 fn register_effect_anim_frames(
-    needed: &mut HashSet<ShpSpriteKey>,
+    needed: Option<&mut HashSet<ShpSpriteKey>>,
     frame_counts: &mut HashMap<String, u16>,
     anim_type: &str,
     raw_count: u16,
@@ -81,14 +81,16 @@ fn register_effect_anim_frames(
     let count = available_effect_anim_frame_count(raw_count, scheduler_owned, shadow);
     // DrawIt selects the shadow from the physical second half of the SHP.
     // Residency includes that companion without extending animation timing.
-    for frame in 0..raw_count {
-        needed.insert(ShpSpriteKey {
-            palette_context,
-            type_id: anim_type.into(),
-            facing: 0,
-            frame,
-            house_color: HouseColorIndex(0),
-        });
+    if let Some(needed) = needed {
+        for frame in 0..raw_count {
+            needed.insert(ShpSpriteKey {
+                palette_context,
+                type_id: anim_type.into(),
+                facing: 0,
+                frame,
+                house_color: HouseColorIndex(0),
+            });
+        }
     }
     if palette_context != ShpPaletteContext::Particle {
         frame_counts.insert(anim_type.to_ascii_uppercase(), count);
@@ -1959,6 +1961,15 @@ pub struct EntityAtlasCoverage<'r> {
     pub anim_demand: crate::render::sprite_atlas_demand::AnimDemand,
 }
 
+/// Collect the world animations that can appear without advancing the
+/// scenario. Keep every frame of a live type, including shadow companions.
+/// Cell animations and remapped variants have their own coverage below.
+pub fn static_animation_types(sim: &impl AtlasWorld) -> HashSet<String> {
+    sim.anims()
+        .map(|anim| sim.interner().resolve(anim.type_id()).to_ascii_uppercase())
+        .collect()
+}
+
 impl<'r> EntityAtlasCoverage<'r> {
     pub fn collect(
         sim: &impl AtlasWorld,
@@ -3537,6 +3548,7 @@ pub fn build_sprite_atlas(
         cell_palette,
         existing.as_ref(),
         interner,
+        None,
         // A build with no match leaves nothing to growth.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         &crate::render::sprite_atlas_demand::AnimDemand::default(),

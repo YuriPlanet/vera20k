@@ -4,6 +4,34 @@ use super::*;
 use crate::assets::asset_manager::MediaArchiveMode;
 use crate::util::save_codec;
 
+#[test]
+fn static_preview_keeps_animation_timing_and_live_shadow_frames() {
+    let mut needed = HashSet::new();
+    let mut counts = HashMap::new();
+    for (name, live) in [("unused", false), ("live", true)] {
+        register_effect_anim_frames(
+            live.then_some(&mut needed),
+            &mut counts,
+            name,
+            8,
+            false,
+            true,
+            ShpPaletteContext::GlobalAnim,
+        );
+        assert_eq!(counts[&name.to_ascii_uppercase()], 4);
+    }
+    assert_eq!(needed.len(), 8);
+    for frame in 0..8 {
+        assert!(needed.contains(&ShpSpriteKey {
+            type_id: "live".into(),
+            frame,
+            facing: 0,
+            palette_context: ShpPaletteContext::GlobalAnim,
+            house_color: HouseColorIndex(0),
+        }));
+    }
+}
+
 /// Whether `atlas` covers every live anim's colour remap, asked as the atlas
 /// check asks it of the anims whose look changed.
 fn atlas_covers_anim_remaps(
@@ -687,6 +715,7 @@ fn phobos_active_anim_keeps_all_frames_and_follows_next_in_the_building_scheme()
         None,
         None,
         None,
+        None,
     );
     let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
         panic!("the building must produce an atlas raster");
@@ -981,6 +1010,52 @@ fn spawn_free_anim_fixture(
     (sim, rules, id)
 }
 
+#[test]
+fn static_preview_keeps_the_ore_effect_added_at_scenario_start() {
+    // The post-map pass adds a free animation. No unit, building or
+    // cell-drawer key would otherwise make this effect resident.
+    let (mut sim, rules, _) =
+        spawn_free_anim_fixture("OREGLOW", "Shadow=no\n", "OreTwinkle=OREGLOW\n");
+    sim.freeze_picture_terrain();
+    let live = static_animation_types(&sim);
+    let name = rules.general.ore_twinkle.as_deref().unwrap();
+    assert!(live.contains(name));
+
+    let dir = StoredFrameTestDirectory::new();
+    std::fs::write(dir.0.join("OREGLOW.SHP"), raw_shp(&[([2, 2], 16); 20])).unwrap();
+    let prepared = prepare_sprite_atlas(
+        8192,
+        sim.entities(),
+        false,
+        &AssetManager::from_loose_root_for_test(&dir.0),
+        &Palette::from_rgb(|i| [i, i, i]),
+        "tem",
+        "TEMPERATE",
+        Some(&rules),
+        Some(rules.art()),
+        &HouseColorMap::new(),
+        &[],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        None,
+        None,
+        Some(sim.interner()),
+        Some(&live),
+    );
+    let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
+        panic!("expected the ore effect in the preview atlas");
+    };
+    let (sprites, _, _) = upload.drawn(work.render()).unwrap();
+    for frame in 0..20 {
+        assert!(sprites.iter().any(|sprite| {
+            sprite.key.type_id == name
+                && sprite.key.palette_context == ShpPaletteContext::GlobalAnim
+                && sprite.key.frame == frame
+        }));
+    }
+}
+
 /// A free `IsVeins` animation uses the same player scheme as a building
 /// slot, except that a tiled draw never needs a scheme variant.
 #[test]
@@ -1241,6 +1316,7 @@ fn custom_effects_sharing_an_image_keep_their_own_palette_on_every_frame() {
         None,
         None,
         None,
+        None,
     );
     let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
         panic!("expected a raster job for the three effects");
@@ -1346,6 +1422,7 @@ fn prepare_sprite_atlas_registers_free_anim_is_veins_player_scheme() {
         None,
         None,
         Some(sim.interner()),
+        None,
     );
     let PreparedSpriteAtlas::Raster(work, upload) = prepared else {
         panic!("synthetic free IsVeins animation must produce an atlas raster");
@@ -1542,6 +1619,7 @@ fn prepare_sprite_atlas_registers_building_slot_alt_palette_default_scheme() {
         &Default::default(),
         &Default::default(),
         &Default::default(),
+        None,
         None,
         None,
         None,
@@ -2236,6 +2314,7 @@ fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
             None,
             old,
             None,
+            None,
         )
     };
     // No GPU pages are needed to exercise the metadata publication owner.
@@ -2333,6 +2412,7 @@ fn a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution() {
         &Default::default(),
         &Default::default(),
         &Default::default(),
+        None,
         None,
         None,
         None,

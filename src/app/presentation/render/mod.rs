@@ -692,59 +692,69 @@ pub fn render_game<S>(
         );
     }
 
-    // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
-    build_instances::prepare_minimap(
-        state.platform,
-        state.renderer,
-        state.frontend.screen,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.settings,
-    );
-    let ui = build_instances::build_ui_instances(
-        state.platform,
-        state.config,
-        state.renderer,
-        state.software_cursor_active,
-        state.frontend.screen,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.process_assets,
-        state.settings,
-        clock_ms as u32,
-        &cursor_targets,
-    );
-    let after_ui = render_started.map(|_| Instant::now());
+    let world_only_preview = state.platform.capture.world_only_preview();
+    let (ui, sidebar, after_ui) = if world_only_preview {
+        (
+            Default::default(),
+            Default::default(),
+            render_started.map(|_| Instant::now()),
+        )
+    } else {
+        // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
+        build_instances::prepare_minimap(
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            &mut state.match_state,
+            rules_source,
+            state.shell_rules,
+            state.settings,
+        );
+        let ui = build_instances::build_ui_instances(
+            state.platform,
+            state.config,
+            state.renderer,
+            state.software_cursor_active,
+            state.frontend.screen,
+            &mut state.match_state,
+            rules_source,
+            state.shell_rules,
+            state.process_assets,
+            state.settings,
+            clock_ms as u32,
+            &cursor_targets,
+        );
+        let after_ui = render_started.map(|_| Instant::now());
 
-    // Phase 5: Build sidebar instances, once the smooth sidebar's copies
-    // follow this frame's draw scale.
-    crate::app::presentation::sidebar_render::prepare_smooth_sidebar(
-        state.platform,
-        state.renderer,
-        state.frontend,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.settings,
-    );
-    let sidebar = build_instances::build_sidebar_instances(
-        state.platform,
-        state.renderer,
-        state.frontend.screen,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.strings,
-        state.settings,
-    );
-    build_instances::update_minimap(
-        state.config,
-        state.renderer,
-        &mut state.match_state,
-        local_owner.as_deref(),
-    );
+        // Phase 5: Build sidebar instances, once the smooth sidebar's copies
+        // follow this frame's draw scale.
+        crate::app::presentation::sidebar_render::prepare_smooth_sidebar(
+            state.platform,
+            state.renderer,
+            state.frontend,
+            &mut state.match_state,
+            rules_source,
+            state.shell_rules,
+            state.settings,
+        );
+        let sidebar = build_instances::build_sidebar_instances(
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            &mut state.match_state,
+            rules_source,
+            state.shell_rules,
+            state.strings,
+            state.settings,
+        );
+        build_instances::update_minimap(
+            state.config,
+            state.renderer,
+            &mut state.match_state,
+            local_owner.as_deref(),
+        );
+        (ui, sidebar, after_ui)
+    };
     let after_sidebar = render_started.map(|_| Instant::now());
 
     // Phase 6: Upload all instances to GPU buffer pool.
@@ -787,31 +797,33 @@ pub fn render_game<S>(
     );
     let after_lights = render_started.map(|_| Instant::now());
     let composition_view = state.renderer.combat_light_renderer.composition_view();
-    // The sidebar and its bar draw into their own surfaces at the Sidebar
-    // size.
-    let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
-        state.platform,
-        state.settings,
-        state.renderer,
-        state.frontend.screen,
-        state.match_state.match_presentation.sidebar_layout_spec(),
-    );
-    let renderer = &mut state.renderer;
-    let gpu = &renderer.gpu;
-    if let Some(surface) = renderer.sidebar_surface.as_mut() {
-        surface.set_frame(gpu.device(), gpu.queue(), sidebar_frame);
+    if !world_only_preview {
+        // The sidebar and its bar draw into their own surfaces at the Sidebar
+        // size.
+        let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
+            state.platform,
+            state.settings,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.match_presentation.sidebar_layout_spec(),
+        );
+        let renderer = &mut state.renderer;
+        let gpu = &renderer.gpu;
+        if let Some(surface) = renderer.sidebar_surface.as_mut() {
+            surface.set_frame(gpu.device(), gpu.queue(), sidebar_frame);
+        }
+        let surface = renderer.sidebar_surface.get_or_insert_with(|| {
+            crate::app::presentation::sidebar_surface::SidebarSurface::new(
+                gpu.device(),
+                gpu.queue(),
+                gpu.surface_format(),
+                &renderer.batch_renderer,
+                sidebar_frame,
+            )
+        });
+        surface.write_cameras(gpu.queue(), renderer.batch_renderer.ui_camera_uniform());
+        surface.prepare_packed(gpu.device(), &renderer.terrain_draw_renderer);
     }
-    let surface = renderer.sidebar_surface.get_or_insert_with(|| {
-        crate::app::presentation::sidebar_surface::SidebarSurface::new(
-            gpu.device(),
-            gpu.queue(),
-            gpu.surface_format(),
-            &renderer.batch_renderer,
-            sidebar_frame,
-        )
-    });
-    surface.write_cameras(gpu.queue(), renderer.batch_renderer.ui_camera_uniform());
-    surface.prepare_packed(gpu.device(), &renderer.terrain_draw_renderer);
     state.renderer.terrain_draw_renderer.prepare(
         state.renderer.gpu.device(),
         state.renderer.combat_light_renderer.composition_texture(),
