@@ -75,6 +75,7 @@ fn previous_radiation_layout() -> crate::util::save_codec::PreviousLayout {
         always_absent_fields: &[],
         absent_fills: &[],
         removed_fields: &[],
+        widened_fields: &[],
         absent_variants: &[],
     }
 }

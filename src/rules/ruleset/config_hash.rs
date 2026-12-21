@@ -725,7 +725,6 @@ impl RuleSet {
             self.radiation.duration_multiple.hash(&mut hasher);
             self.radiation.application_delay.hash(&mut hasher);
             self.radiation.application_delay_building.hash(&mut hasher);
-            self.radiation.building_damage_max_count.hash(&mut hasher);
             self.radiation.level_max.hash(&mut hasher);
             self.radiation.level_delay.hash(&mut hasher);
             self.radiation.light_delay.hash(&mut hasher);

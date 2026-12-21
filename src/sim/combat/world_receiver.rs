@@ -2512,6 +2512,11 @@ fn commit_entity(
                 world.apply_call_follow_ups(rules, run.effects());
             }
         }
+        // The result switch's `0x00442905` re-test reads IsAlive (`+0x90`),
+        // not Health. A normal killing blow already UnInit-ed above and
+        // cleared it; a zero-fuse `Explodes=` or dying-while-Selling building
+        // outlives the blow (`building_outlives_blow`) and stays alive at
+        // Health 0, so it still enters the block.
         if receive_state != damage::DamageState::AlreadyDead
             && world.substrate.entities.category_of(target_id) == Some(EntityCategory::Structure)
             && world.substrate.entities.is_object_alive(target_id)
