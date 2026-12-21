@@ -97,21 +97,21 @@ fn an_unknown_site_warhead_resolves_to_the_reserved_default() {
 }
 
 #[test]
-fn the_inert_building_damage_max_count_does_not_hash() {
+fn building_damage_max_count_hashes() {
     use std::hash::{Hash, Hasher};
     let plain = RadiationTypeCatalog::default();
     let mut counted = plain.clone();
     counted.types[0].building_damage_max_count = Some(7);
-    assert_ne!(plain, counted, "the retained value still differs");
+    assert_ne!(plain, counted, "the retained value differs");
     let hash = |catalog: &RadiationTypeCatalog| {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         catalog.hash(&mut hasher);
         hasher.finish()
     };
-    assert_eq!(
+    assert_ne!(
         hash(&plain),
         hash(&counted),
-        "Phobos never increments the counter, so the key cannot change play"
+        "the key changes play and must enter the rules digest"
     );
 }
 

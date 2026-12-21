@@ -93,9 +93,7 @@ impl std::hash::Hash for RadiationType {
         self.duration_multiple.hash(state);
         self.application_delay.hash(state);
         self.application_delay_building.hash(state);
-        // `RadBuildingDamageMaxCount` is retained but not hashed: Phobos
-        // reads the per-site counter and never increments it, so the value
-        // cannot change play and must not refuse a multiplayer start.
+        self.building_damage_max_count.hash(state);
         self.level_max.hash(state);
         self.level_delay.hash(state);
         self.light_delay.hash(state);
