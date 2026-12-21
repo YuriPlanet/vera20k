@@ -121,7 +121,6 @@ const OTHER_SOURCES: &[&str] = &[
     "test_group_cfgs.rs",
     "test_groups_build.rs",
     "util_build.rs",
-    "values/",
 ];
 
 /// (path from `src/`, production text) of the client's production files.

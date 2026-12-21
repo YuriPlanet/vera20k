@@ -5,8 +5,9 @@
 //! VERA20k multiplayer lockstep transport (`vera20k-net`).
 //!
 //! Sits above `vera20k-sim-command`, `vera20k-util`, and
-//! `vera20k-relay-protocol`; its tests drive the whole simulation
-//! (`vera20k-sim-runtime`).
+//! `vera20k-relay-protocol`, and reaches the neutral `vera20k-values`
+//! vocabulary through `vera20k-sim-command`; its tests drive the whole
+//! simulation (`vera20k-sim-runtime`).
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),

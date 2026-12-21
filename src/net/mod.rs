@@ -12,8 +12,9 @@
 //! 4. Each tick processes the same commands in the same order
 //!
 //! ## Dependency rules
-//! - net/ depends on the command vocabulary in sim/, util/ and the
-//!   `vera20k_relay_protocol` crate.
+//! - net/ depends on the command vocabulary in sim/, util/, and
+//!   `vera20k_relay_protocol`, plus the neutral `vera20k-values` vocabulary
+//!   reached through the command crate.
 //! - net/ does not depend on assets/, rules/, map/, render/, ui/ or audio/.
 
 pub mod command_exchange;

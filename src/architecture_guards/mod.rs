@@ -413,7 +413,8 @@ fn command_input_and_radar_do_not_read_raw_house_permissions() {
 }
 
 /// The engine's modules (vera20k-core and the crates split from it: util,
-/// assets, rules and map), whose results every peer and platform must share.
+/// values, assets, rules and map), whose results every peer and platform must
+/// share.
 const ENGINE: &[&str] = &[
     "assets/",
     "headless_scenario/",
@@ -423,6 +424,7 @@ const ENGINE: &[&str] = &[
     "sim/",
     "skirmish_launch/",
     "util/",
+    "values/",
     "core_lib.rs",
     "rng_continuation.rs",
     "skirmish_modes.rs",
@@ -444,6 +446,31 @@ fn production_files_in(roots: &[&str]) -> Vec<(&'static str, &'static str)> {
         .filter(|file| !gated.contains(&file.rel))
         .filter_map(|file| Some((file.rel.as_str(), file.production.as_deref()?)))
         .collect()
+}
+
+#[test]
+fn engine_production_scans_include_the_values_crate() {
+    let files: BTreeSet<&str> = engine_production_files()
+        .into_iter()
+        .map(|(file, _)| file)
+        .collect();
+    for expected in [
+        "values/mod.rs",
+        "values/target_kind.rs",
+        "values/mission_type.rs",
+        "values/production_types.rs",
+        "values/game_options.rs",
+        "values/intern_id.rs",
+    ] {
+        assert!(
+            files.contains(expected),
+            "engine production scans must include `{expected}`: {files:?}"
+        );
+    }
+    assert!(
+        !files.contains("values/tests.rs"),
+        "gated values tests must stay out of engine production scans"
+    );
 }
 
 /// Float functions whose last bits differ by platform, since Rust calls the
@@ -3486,7 +3513,7 @@ fn cfg_test_items(code: &str) -> Vec<(usize, usize)> {
 /// `set_*` method; a single store under a rule's name is an operation.
 #[test]
 fn mutable_handouts_and_setters_are_owner_operations() {
-    const ENGINE: &[&str] = &["sim/", "map/", "net/", "rules/", "util/"];
+    const ENGINE: &[&str] = &["sim/", "map/", "net/", "rules/", "util/", "values/"];
     // (file, function, reason): mutable access to something other than an
     // owner struct.
     const RMG: &str =
