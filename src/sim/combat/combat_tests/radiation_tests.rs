@@ -453,6 +453,30 @@ fn phobos_building_damage_max_count_limits_each_site_per_pass() {
 }
 
 #[test]
+fn phobos_building_damage_max_count_counts_each_site_alone() {
+    let mut rules = phobos_radiation_rules();
+    rules.radiation.building_damage_max_count = 1;
+    let lost = |centers: &[(u16, u16)]| {
+        let mut sim = radiation_scene(&rules);
+        let building = sim
+            .spawn_object("WIDEBLDG", "Americans", 4, 4, 0, &rules)
+            .expect("building spawns");
+        for &center in centers {
+            irradiate_bound(&mut sim, &rules, center, 100, 2, Some("CountedField"));
+        }
+        rad_frame(&mut sim, &rules, 16);
+        5000 - sim.substrate.entities.health(building).unwrap().current()
+    };
+    let (first, second) = (lost(&[(4, 4)]), lost(&[(5, 5)]));
+    assert!(first > 0 && second > 0);
+    assert_eq!(
+        lost(&[(4, 4), (5, 5)]),
+        first + second,
+        "one site's hit leaves the other site its own"
+    );
+}
+
+#[test]
 fn phobos_cell_sites_act_in_site_creation_order() {
     let rules = phobos_radiation_rules();
     let mut sim = radiation_scene(&rules);
