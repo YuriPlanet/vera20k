@@ -32,17 +32,18 @@ Gedankeneffekt immun, und ein gegen Psionik immunes Ziel wird weiter abgelehnt.
 Die Ziel-Flags des Warheads gelten weiter: `AffectsAllies=no` lehnt verbündete
 Ziele weiterhin ab; der Schalter erlaubt Berserk auf Verbündete also nur bei
 Warheads, die verbündete Treffer ohnehin zulassen. Sind Phobos und Ares
-gleichzeitig aktiv, wird für `Psychedelic=yes`-Warheads die
-Ares-Hauszielprüfung (`CanTargetHouse`) übersprungen, wie in Phobos'
-Ares-Kompatibilitäts-Hook; ohne Ares gibt es diese Prüfung nicht.
+gleichzeitig aktiv, läuft Ares' `CanTargetHouse`-Prüfung (`AffectsOwner`,
+`AffectsAllies` und `AffectsEnemies`) weiterhin zuerst; Phobos entfernt nur die
+spätere Psychedelic-Verbündetenprüfung von Ares, und danach entscheidet Phobos'
+eigenes Verbündeten-/Berserk-Gate über das Ziel.
+
+Der Schalter betrifft nur das Berserk-Gate für `Psychedelic=yes`: Er lässt
+andere Mind-Control-Warheads nicht auf Verbündete wirken, und Psionik-Immunität
+sowie Gebäudeimmunität lehnen das Ziel weiterhin ab. Sind Phobos und Ares
+gleichzeitig aktiv, lehnt Ares' `AffectsOwner=no` ein Ziel desselben Hauses
+weiterhin ab, bevor das Berserk-Gate läuft.
 
 Der Schlüssel ist ein Boolean mit Standardwert `false`. Mit ausgeschaltetem
 Phobos oder beim Standardwert bleibt die ursprüngliche Ablehnung verbündeter
 Ziele bestehen. Sein von der Vorgabe abweichender Wert geht in den
 Mehrspieler-Regel-Digest ein.
-
-## Restabweichungen
-
-Der Schalter betrifft nur das Berserk-Gate für `Psychedelic=yes`; er lässt andere
-Mind-Control-Warheads nicht auf Verbündete wirken und umgeht weder
-`AffectsAllies`, `AffectsOwn`, Psionik-Immunität noch Gebäudeimmunität.
