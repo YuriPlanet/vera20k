@@ -260,6 +260,8 @@ impl PlacementPreviewArt {
 
 pub(crate) use crate::app::presentation::placement_geometry::preview_screen_point;
 
+/// The frame drawn from art with `frame_count` frames: `ShapeFrame=` where the
+/// type sets it, held inside the art. `None` when the art has no frames.
 fn select_preview_frame(
     frame_count: usize,
     default_frame: usize,
@@ -318,18 +320,40 @@ fn load_single_frame(
         let Ok(shp) = ShpFile::from_bytes(bytes) else {
             continue;
         };
-        let Some(frame) = select_preview_frame(
-            shp.frames.len(),
-            default_frame_for(shp.frames.len()),
-            explicit_frame,
-        ) else {
-            continue;
-        };
-        if let Some(strip) =
-            CenteredShapeStrip::from_shp_frame_on_device(device, queue, batch, &shp, frame, palette)
-        {
+        let count = shp.frames.len();
+        // The first shape that loads is the preview, even where its frame is
+        // empty or it has none: then nothing is drawn.
+        let frames = select_preview_frame(count, default_frame_for(count), explicit_frame)
+            .map_or(0..0, |frame| frame..frame + 1);
+        if let Some(strip) = CenteredShapeStrip::from_shp_frames_on_device(
+            device, queue, batch, &shp, frames, palette,
+        ) {
             return Some(strip);
         }
     }
     None
+}
+
+#[cfg(all(test, tests_app_presentation))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_configured_preview_frame_stays_inside_the_art() {
+        for (count, default, configured, frame) in [
+            (0, 0, None, None),
+            (0, 0, Some(3), None),
+            (1, 0, None, Some(0)),
+            (50, 24, None, Some(24)),
+            (50, 24, Some(3), Some(3)),
+            (50, 24, Some(-1), Some(0)),
+            (50, 24, Some(50), Some(49)),
+        ] {
+            assert_eq!(
+                select_preview_frame(count, default, configured),
+                frame,
+                "{count} {default} {configured:?}"
+            );
+        }
+    }
 }
