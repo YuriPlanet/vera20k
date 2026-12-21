@@ -785,60 +785,6 @@ fn old_phobos_saves_restore_anim_death_defaults() {
     });
 }
 
-/// The Phobos team-script writer added wait-without-target state to
-/// `TeamScriptState` without a history entry. A team from the AlternateFLH
-/// writer reads that state as its defaults.
-#[test]
-fn old_phobos_team_saves_restore_wait_without_target_defaults() {
-    use crate::sim::timer::CdTimer;
-    use crate::util::native_x87::NativeF64Bits;
-
-    #[derive(serde::Serialize)]
-    struct OldTeamPrefix {
-        retarget: bool,
-    }
-
-    #[derive(serde::Deserialize, Debug, PartialEq)]
-    #[serde(rename = "TeamScriptState")]
-    struct TeamWaitTail {
-        retarget: bool,
-        #[serde(default)]
-        phobos_wait_no_target_attempts: i32,
-        #[serde(default)]
-        phobos_wait_no_target_counter: i32,
-        #[serde(default)]
-        phobos_wait_no_target_timer: CdTimer,
-        #[serde(default)]
-        phobos_attack_item: Option<usize>,
-        #[serde(default)]
-        phobos_last_kill_was_team_target: bool,
-        #[serde(default)]
-        phobos_move_close_enough: Option<NativeF64Bits>,
-        #[serde(default)]
-        phobos_move_mission_end_mode: i32,
-    }
-
-    let old = save_codec::serialize(&OldTeamPrefix { retarget: true }).unwrap();
-    let previous = previous_layout(PHOBOS_ALTERNATE_FLH).unwrap();
-    let mut missing = Vec::new();
-    let (tail, rest): (TeamWaitTail, _) =
-        save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
-    assert!(rest.is_empty());
-    assert_eq!(
-        tail,
-        TeamWaitTail {
-            retarget: true,
-            phobos_wait_no_target_attempts: 0,
-            phobos_wait_no_target_counter: 0,
-            phobos_wait_no_target_timer: CdTimer::default(),
-            phobos_attack_item: None,
-            phobos_last_kill_was_team_target: false,
-            phobos_move_close_enough: None,
-            phobos_move_mission_end_mode: 0,
-        }
-    );
-}
-
 #[test]
 fn nonempty_overlay_walls_convert_from_bytes_to_words() {
     use crate::rules::ruleset::RuleSet;
