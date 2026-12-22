@@ -4252,10 +4252,14 @@ fn foot_type_takes_cadence_band(
     if attacker.category() == EntityCategory::Infantry && object.close_range {
         return true;
     }
-    // `Primary`, the base record of slot 0, through its resolved handle.
-    let Some(primary) = crate::sim::combat::combat_weapon::weapon_for_index(object, 0, 0)
-        .and_then(|record| record.weapon(rules))
-    else {
+    // `Primary`, the base record of slot 0, through its resolved handle; a
+    // module's `PrimaryWeapon` in its place.
+    let Some(primary) = (if attacker.module_weapon(0).is_some() {
+        crate::sim::combat::combat_weapon::own_primary(attacker, object, rules)
+    } else {
+        crate::sim::combat::combat_weapon::weapon_for_index(object, 0, 0)
+            .and_then(|record| record.weapon(rules))
+    }) else {
         return false;
     };
     i64::from(primary.range_leptons) < close_primary_range_leptons

@@ -662,7 +662,7 @@ left is listed under residuals. Small follow-ups found by the playtest mods:
 
 Before version 1 (RFC "Process"): phase 3 (a real mission with
 modules, external modders, freeze), and the later items (peer calls,
-`TargetChanged`'s decision form, `MissionChanged`).
+`MissionChanged`).
 
 ## Done (control points, preview, RFC 0.0.23)
 
@@ -1058,6 +1058,27 @@ each other while people watch.
   a client can find the text through `client_name_of(String, id)`, as for every string
   the shared table holds.
 
+## Done (combat control, RFC 0.6.14)
+
+- Events `HitByWarhead` (1001), `HitTarget` (1007) and `ProjectileIncoming` (1009); the
+  decision form of `TargetChanged` (1008), asked in `apply_target`
+  (`src/sim/mission/concrete_effects.rs`) through `target_changed_ask`
+  (`src/sim/ext_state/control.rs`).
+- Actions `CreateProjectile`, `DetonateProjectile`, `RemoveProjectile` (1027..1029), `find`
+  scope 9 `Projectiles`, a writable projectile `Target`.
+- Modifiers `PrimaryWeapon`, `SecondaryWeapon` (every per-object weapon read goes through
+  `combat_weapon::own_weapon`), `DisableTargeting`, `Selectable`, `IgnoreOrders`
+  (`obeying_actors`, refusal `IgnoresOrders`), `Targetable`, and the new
+  `TurretIdleFacing` (248) and `TurretTurnLimit` (249); `TurretFacing` writes.
+- Still open: a replacement weapon creates no manager (mind control, chrono erasure,
+  parasite, spawner, airstrike), so without its own the object does nothing with it; the
+  later legs of a running planned path ignore `IgnoreOrders`, as do clearing a rally
+  point and Ares' trench redirect; the type-immune EMP test and Ares' Prism Forwarding
+  read the type's weapons; the engine's bare target
+  writes and the parallel scan do not ask `TargetChanged`; damage without a projectile
+  raises no `HitTarget`.
+- Tests: `ext_modules_combat_api_tests.rs`.
+
 ## Residuals
 
 - `Deployed` and `DeployAllowed` on an MCV and `Birth` for its yard and for building
@@ -1069,8 +1090,7 @@ each other while people watch.
 - The stopped-module notice is translated (`VERA:ModuleStopped`), but the fault
   reason inside it is English only.
 - Events not raised: stock 0, 24, 33, 51, 53, 54, 59, Ares 87, 88; 4.3
-  `HitByWarhead`, `SpawnFire`, `HitTarget`, `ProjectileIncoming`, `HouseTransfer`,
-  `ProductionCancelled`, `MissionChanged` (reasons in `events.rs` and `control.rs`).
+  `SpawnFire`, `HouseTransfer`, `ProductionCancelled`, `MissionChanged` (reasons in `events.rs` and `control.rs`).
   `Birth` misses paradrops, spawned aircraft, crate units and starting objects;
   non-departure cargo removal and Ares' trench traverse raise no passenger events;
   `TargetChanged` misses a new object's initial target; `DeployAllowed`/`Deployed`
@@ -1099,7 +1119,7 @@ each other while people watch.
   a modifier change while carried. `Push` does not launch into the air. `PathFound` answers the
   route's first window only, is not asked for a train's queued extension or a
   route with a tube step, and is asked while the Foot is lifted (Mark0).
-- Actions unsupported: `RemovePassenger`, team and projectile actions;
+- Actions unsupported: `RemovePassenger`, team actions;
   house modifiers (`PowerOutage`); stock actions that
   need a live trigger (3, 6, 9, 13, 36..38, 52, 74, 75, 81, 91, 111, 113, 119..124,
   126, 130, Ares 146, 147), sound IDs (19, 98, 99), 40, 15, 39, 49, 50.
@@ -1125,8 +1145,7 @@ each other while people watch.
 - Rules stage: `random` writes 0 with `Ok`; `set` on a type reference in `on_rules`
   answers `Unsupported`; the merged rules text is saved with every module save;
   `MapUI` is not saved; the lobby compares neither `on_rules` results nor `Api=`.
-- Orders: `IgnoreOrders` is not honoured (no `IgnoresOrders` refusal) and no receiver
-  refuses for credits (no `CannotAfford`); `EjectBunker` answers `Unsupported`;
+- Orders: no receiver refuses for credits (no `CannotAfford`); `EjectBunker` answers `Unsupported`;
   `Enter` skips the entry click's What_Action rows (they read the local player's
   control view); classic native AI gives missions without commands, so its units raise
   no `Commanded`, whereas the VERA AI commander issues house orders that raise

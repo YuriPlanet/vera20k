@@ -529,9 +529,7 @@ pub(super) fn manual_cameo_refusal(
     unstoppable: bool,
 ) -> Option<super::AresCameoRefusal> {
     use super::AresCameoRefusal as R;
-    let manual_disabled = rules
-        .super_weapon_target_policy(&sw.id)
-        .is_some_and(|policy| policy.auto_fire() && !policy.manual_fire());
+    let manual_disabled = manual_fire_disabled(rules, sw);
     if !native_can_fire && !manual_disabled {
         Some(R::NotReady)
     } else if !can_afford {
@@ -543,6 +541,15 @@ pub(super) fn manual_cameo_refusal(
     } else {
         unstoppable.then_some(R::Unstoppable)
     }
+}
+
+pub(super) fn manual_fire_disabled(
+    rules: &RuleSet,
+    sw: &crate::rules::superweapon_type::SuperWeaponType,
+) -> bool {
+    rules
+        .super_weapon_target_policy(&sw.id)
+        .is_some_and(|policy| policy.auto_fire() && !policy.manual_fire())
 }
 
 /// Shared automatic launch100382D0 for House AI and SPECIAL_PLACE. Target
@@ -563,6 +570,35 @@ pub(super) fn fire_extension_automatic(
     let Some(policy) = rules.super_weapon_target_policy(&sw.id) else {
         return false;
     };
+    // Keep the sidebar's manual constraints, but a stop needs no new
+    // target search or funds. House AI never schedules a periodic stop.
+    if sim
+        .super_weapons
+        .get(&owner)
+        .and_then(|supers| supers.get(&sw_id))
+        .is_some_and(|inst| inst.draining_paid_battery(sw))
+    {
+        if manual
+            && !sim.houses.get(&owner).is_some_and(|house| {
+                policy
+                    .constraints()
+                    .allows_manual_fire(house.target_constraints_observations())
+            })
+        {
+            return false;
+        }
+        return sim.fire_super_weapon_selected(
+            rules,
+            owner,
+            sw_id,
+            preferred_building,
+            (0, 0),
+            registry,
+            effects,
+            super::SuperWeaponTargetSource::SelectedAutomatic,
+            None,
+        );
+    }
     if !super::money::can_afford(&sim.houses, owner, sw) {
         return false;
     }
@@ -635,7 +671,7 @@ pub(super) fn fire_extension_automatic(
     );
     // AutoFire10038373..10038386 returns Fire_SW's AL via bridge100385A0.
     // Native Fire_SW4FAE50 returns1 even when ClickFire declines; the Rust
-    // transaction above instead reports whether it called Launch. A selected
+    // launch path above reports whether it called Launch. A selected
     // but now-unready event is handled, not a CannotFire selector refusal.
     true
 }

@@ -53,11 +53,7 @@ pub(crate) fn fly_speed_facts(
             .zip(object)
             .is_some_and(|((rules, _), object)| {
                 object.fighter
-                    || crate::sim::combat::combat_weapon::aircraft_strafes(
-                        rules,
-                        object,
-                        entity.veterancy.rank(),
-                    )
+                    || crate::sim::combat::combat_weapon::aircraft_strafes(rules, object, entity)
             });
     FlySpeedFacts {
         health: health.current(),

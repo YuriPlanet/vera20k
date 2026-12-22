@@ -23,7 +23,16 @@ pub(super) fn scene() -> Option<(Simulation, RuleSet, PathGrid)> {
 /// extended random-map distances.
 pub(super) fn scene_with_size(size: u16) -> Option<(Simulation, RuleSet, PathGrid)> {
     let rules = crate::rules::retail_ini_fixture::retail_battle_rules()?.rules;
-    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x0073_681D, size);
+    scene_with_rules(rules, 0x0073_681D, size)
+}
+
+/// The rival arena on `rules` and `seed`, shared by scenes that patch rules.
+pub(super) fn scene_with_rules(
+    rules: RuleSet,
+    seed: u64,
+    size: u16,
+) -> Option<(Simulation, RuleSet, PathGrid)> {
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, seed, size);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.session

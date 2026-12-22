@@ -382,6 +382,9 @@ impl Simulation {
             &mut emit,
             &mut pings,
         );
+        // A plain bullet's shot commits nothing of its own, so what it left
+        // for the world (a Wasm module's `ProjectileIncoming`) applies here.
+        self.apply_call_follow_ups(rules, run.effects());
         let crate::sim::combat::CombatEmit {
             effects,
             fire_events,
@@ -407,7 +410,7 @@ impl Simulation {
     /// present (the caller retires it only after this transaction returns), or
     /// the shots an attached effect, a shield or a crit fires. Returns whether
     /// a bridge changed.
-    pub(crate) fn commit_projectile_detonations(
+    pub fn commit_projectile_detonations(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -419,6 +422,9 @@ impl Simulation {
         }
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);
+        // One visit's detonations are one bullet's.
+        self.projectiles
+            .begin_detonation(detonations[0].projectile_id);
         let commit = crate::sim::combat::world_receiver::commit_projectiles(
             self,
             &mut run,
@@ -426,6 +432,7 @@ impl Simulation {
             rules,
             overlay_registry,
         );
+        self.projectiles.end_detonation();
         let terrain_navigation_changed_cells = run.finish();
 
         #[cfg(any(test, feature = "test-support"))]
@@ -1250,14 +1257,11 @@ fn wave_cell_hit<'r>(
     let weapon_name = if let Some(weapon) = request.ares_weapon {
         Some(interner.resolve(weapon))
     } else if let Some(index) = emitting() {
-        crate::sim::combat::combat_weapon::weapon_for_index(
-            object_type,
-            firer.veterancy.rank(),
-            index,
-        )
-        .and_then(|record| record.weapon_id)
+        crate::sim::combat::combat_weapon::own_weapon(firer, object_type, index, rules)
+            .and_then(|record| record.weapon_id)
     } else {
-        crate::sim::combat::combat_weapon::primary_for_tier(object_type, firer.veterancy.rank())
+        crate::sim::combat::combat_weapon::own_weapon(firer, object_type, 0, rules)
+            .and_then(|record| record.weapon_id)
     };
     let weapon = rules.weapon(weapon_name?)?;
     // Phobos `WaveClass_DamageAI_AmbientDamageWarhead` (0x75F39D):

@@ -373,6 +373,7 @@ pub(super) fn visible_hostile_in_radius<'a>(
         .interner()
         .object_type(candidate.type_ref(), ctx.rules)?;
     if !obj.legal_target
+        || !candidate.module_targetable()
         || (candidate.category() == EntityCategory::Structure && obj.invisible_in_game)
         || (obj.insignificant && !candidate.seldom.mind_control.is_mind_controlled())
     {

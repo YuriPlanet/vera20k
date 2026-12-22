@@ -315,6 +315,10 @@ pub(crate) fn should_retaliate(
     };
     let house = houses.get(&victim.owner());
     let human = house.is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
+    // VERA: a Wasm module's `DisableTargeting` (`ext_state::modifiers`).
+    if victim.module_targeting_disabled() {
+        return false;
+    }
     // `0x007087DD` CanRetaliate; `0x007087EB` a slave (SlaveOwner `+0x2DC`);
     // `0x007087F9` a slaver (SlaveManager `+0x2D8`). A slave freed by its
     // master's death (`0x006B0B73`) retaliates again.
