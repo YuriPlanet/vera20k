@@ -1746,8 +1746,14 @@ fn verify_replay_seeks(args: &Args, input: &std::path::Path) -> anyhow::Result<(
         player.cache_stats()
     );
     if len > 3 {
-        player.request_seek(len / 2)?;
-        let _ = player.pump_seek(&runtime, 1)?;
+        // More than one step from a minute, so that one step cannot finish it.
+        let middle = len / 2;
+        let middle = middle - if middle % interval < 2 { 2 } else { 0 };
+        player.request_seek(middle)?;
+        anyhow::ensure!(
+            player.pump_seek(&runtime, 1)?.is_none(),
+            "the seek to cancel had already finished"
+        );
         player.cancel_seek();
         anyhow::ensure!(
             player.position() == len
