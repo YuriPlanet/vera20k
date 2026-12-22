@@ -16,8 +16,8 @@ from frozen per-frame facts.
   hard-of-hearing players, gated by its own `Detailed EVA Text` option.
 - **EVA Notification Compensation** — under Options → Enhancements/Interface,
   throttles EVA and paired alert audio (Off, Low 4/10s, Medium 2/10s, High
-  1/10s) and effectively turns on Detailed EVA text so every notification
-  remains readable.
+  1/10s) and effectively turns on Detailed EVA text, so a skipped line that has
+  a text row can still be read.
 - **Repair and reload countdowns / 维修与装填倒计时** — time-to-ready for
   friendly units under repair and for buildings reloading their weapon.
 

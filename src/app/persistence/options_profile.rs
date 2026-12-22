@@ -738,7 +738,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 88 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 89 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {

@@ -104,11 +104,11 @@ impl<'a> MessageEnv<'a> {
     }
 }
 
-/// Borrowed context for posting and updating in-match messages (`Layer::Messages`).
 fn detailed_eva_text_from_settings(settings: &RetailOptionsProfile) -> bool {
     settings.effective_detailed_eva_text()
 }
 
+/// Borrowed context for posting and updating in-match messages (`Layer::Messages`).
 pub struct MessageCtx<'a> {
     pub messages: &'a mut MatchMessagesState,
     pub bit_font: &'a crate::render::bit_font::BitFont,
