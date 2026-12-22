@@ -426,8 +426,13 @@ impl Simulation {
         // Phobos `FootExt::UpdateTypeData` runs once Ares' conversion is
         // done; Ares alone leaves the slaves, the spawn pool and the Phobos
         // AttachEffects the old type gave. The effects come last here: an
-        // expire weapon they fire can destroy the object.
-        if rules.phobos() && !std::ptr::eq(source, destination) {
+        // expire weapon they fire can destroy the object. One that an earlier
+        // conversion's weapon killed stays stored until the frame's deletes
+        // and takes nothing from its new type.
+        if rules.phobos()
+            && !std::ptr::eq(source, destination)
+            && self.substrate.entities.is_object_alive(id)
+        {
             self.convert_slave_manager(id, destination, rules, effects);
             convert_spawn_manager(self, id, destination, rules, effects);
             self.convert_phobos_attach_effects(id, source, destination, rules, effects);

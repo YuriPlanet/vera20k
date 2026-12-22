@@ -2170,3 +2170,36 @@ fn a_type_conversion_applies_the_new_effects_at_once() {
     sim.update_phobos_attach_effects(unit, &rules);
     assert_eq!(reload(&mut sim), 40, "the first frame does not scale it again");
 }
+
+/// A unit killed by an expire weapon stays stored for the rest of the frame,
+/// so a group conversion can still reach it: the dead unit takes no effects
+/// from its new type and its old ones fire nothing more.
+#[test]
+fn a_type_conversion_gives_a_dead_unit_nothing() {
+    let text = format!(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=A\n1=B\n2=NEAR\n\
+         [A]\nStrength=100\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=OWN\n\
+         [B]\nStrength=100\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=FRESH\n\
+         [NEAR]\nStrength=5000\nSpeed=6\nArmor=none\n\
+         [HIT]\nCellSpread=2\nPercentAtMax=1\n{ALL_HIT}\
+         [EXPW]\nDamage=500\nRange=1\nWarhead=HIT\n\
+         [AttachEffectTypes]\n0=OWN\n1=FRESH\n\
+         [OWN]\nDuration=-1\nExpireWeapon=EXPW\nExpireWeapon.TriggerOn=expire\n\
+         [FRESH]\nDuration=-1\nExpireWeapon=EXPW\nExpireWeapon.TriggerOn=expire\n"
+    );
+    let (mut sim, rules) = arena_scene(&text, 17);
+    let unit = spawn(&mut sim, &rules, "A", "Americans", 20, 20);
+    let near = spawn(&mut sim, &rules, "NEAR", "Americans", 21, 20);
+    sim.update_phobos_attach_effects(unit, &rules);
+
+    convert(&mut sim, &rules, unit, "B");
+    assert!(!sim.substrate.entities.is_object_alive(unit));
+    let after_first = health(&sim, near);
+    assert!(after_first < 5000, "OWN's expire weapon reached the neighbour");
+
+    let held = convert(&mut sim, &rules, unit, "A");
+    assert!(!held.contains(&"OWN".to_owned()), "{held:?}");
+    assert_eq!(health(&sim, near), after_first, "no second blast");
+}
