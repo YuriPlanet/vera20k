@@ -10,12 +10,13 @@ bitmap font (`GAME.FNT` plus its bundled fallback faces for Hangul, Hanzi and
 Thai). The text is measured and wrapped to a 640×255 band centred at the
 bottom of the movie, then copied to the frame through a scissor rectangle —
 the same path gamemd's `0x006C9D40`/`0x00433270` uses. Cues are read in order:
-the interface language's `vera20k.<code>.subtitles.txt`, then the installation's
-`subtitlemd.txt` (`subtitle.txt` in RA2 Mode), then the selected mod's copy,
+the interface language's `vera20k.<code>.subtitles.txt`, then the selected mod's
+`subtitlemd.txt` (`subtitle.txt` in RA2 Mode), then the installation's copy,
 then VERA's built-in English cues (see
 [the i18n README](../../src/i18n/README.md)). Each source is consulted per
 movie: one that does not name a movie never hides a lower source, so a mod
-that leaves a movie out simply falls through.
+that leaves a movie out simply falls through. The built-in cues are the retail
+movies' lines, so a movie the mod brings itself never gets them.
 
 ## Built-in English cues
 
