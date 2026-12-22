@@ -101,6 +101,27 @@ fn a_module_lightning_strike_takes_a_plain_cell() {
         sim.session.waypoint_cell(StockActionCall::CELL_WAYPOINT),
         None
     );
+
+    // A light flash (66) reads the value operand, and run inside another
+    // action it gives that action its cell back.
+    sim.session.set_action_cell(Some((30, 31)));
+    let call = StockActionCall {
+        kind: 66,
+        value: Some(StockActionCall::CELL_WAYPOINT),
+        cell: Some((20, 24)),
+        ..StockActionCall::default()
+    };
+    assert!(sim.run_stock_action(call, &rules, None, &mut FrameEffects::default()));
+    let flashes = sim.combat_light_requests.as_slice();
+    let Some(crate::sim::combat::CombatLightRequest::Impact { coord, damage, .. }) = flashes.last()
+    else {
+        panic!("one flash: {flashes:?}");
+    };
+    assert_eq!((coord.x / 256, coord.y / 256, *damage), (20, 24, 300));
+    assert_eq!(
+        sim.session.waypoint_cell(StockActionCall::CELL_WAYPOINT),
+        Some((30, 31))
+    );
 }
 
 #[test]

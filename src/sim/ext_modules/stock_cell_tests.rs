@@ -4,6 +4,11 @@
 use super::{ActionContext, run_action};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ext_modules::{ModuleSource, REF_KIND_SHIFT, REF_WAYPOINT, cell_ref, house_ref};
+use crate::sim::projectile::{
+    ProjectileCollisionPolicy, ProjectileCoord, ProjectilePayload, ProjectileSpawn,
+    ProjectileTarget, ProjectileTrajectory, ProjectileVelocity, ProjectileVisualState,
+    TargetExpiryPolicy,
+};
 use crate::sim::world::{FrameEffects, Simulation, intern_rule_type_ids};
 use vera20k_wasm_ext::{ActionParams, Status, action_kind_id};
 
@@ -35,11 +40,11 @@ fn scene() -> (Simulation, RuleSet) {
 }
 
 fn run(sim: &mut Simulation, rules: &RuleSet, kind: &str, target: i64, cell: i64) -> Status {
+    let mut effects = FrameEffects::default();
     let params = ActionParams {
         cell,
         ..ActionParams::default()
     };
-    let mut effects = FrameEffects::default();
     let (_, status) = run_action(
         sim,
         action_kind_id(kind).expect("known action"),
@@ -80,6 +85,69 @@ fn a_house_action_takes_a_cell_an_object_or_a_waypoint() {
             expected
         );
     }
+}
+
+/// LightFlashLarge (66) keeps its waypoint in the value operand; it answers
+/// `Unsupported` when that names no cell.
+#[test]
+fn a_value_operand_action_takes_the_plain_cell() {
+    let (mut sim, rules) = scene();
+    assert_eq!(
+        run(&mut sim, &rules, "LightFlashLarge", cell_ref(12, 13), 0),
+        Status::Ok
+    );
+}
+
+/// A projectile in flight stands for the cell it is over.
+#[test]
+fn a_projectile_target_gives_its_cell() {
+    let (mut sim, rules) = scene();
+    let house = sim.houses().order()[0];
+    let warhead = sim.interner_mut_for_test().intern("BLAST");
+    let origin = ProjectileCoord::new(12 * 256 + 128, 13 * 256 + 128, 300);
+    let shot = 9_000;
+    sim.projectiles_mut_for_test().spawn(
+        shot,
+        ProjectileSpawn {
+            native_unique_id: 0,
+            line_trail: None,
+            flat: false,
+            source_id: 0,
+            origin,
+            target: ProjectileTarget::Cell { rx: 20, ry: 20 },
+            initial_target_position: ProjectileCoord::new(20 * 256, 20 * 256, 0),
+            payload: ProjectilePayload::new(30, warhead, None, false),
+            speed_leptons_per_frame: 64,
+            velocity: ProjectileVelocity::new(64, 0, 0),
+            trajectory: ProjectileTrajectory::Straight,
+            guidance: None,
+            visual: ProjectileVisualState::new(0, 0, 0),
+            arm_frames: 0,
+            fuse_frames: None,
+            ranged_fuse: false,
+            tracks_target: false,
+            target_expiry: TargetExpiryPolicy::DetonateAtLastKnown,
+            collision: ProjectileCollisionPolicy::NONE,
+        },
+    );
+    assert_eq!(
+        run(
+            &mut sim,
+            &rules,
+            "SetAlternateBase",
+            house_ref(0),
+            shot as i64
+        ),
+        Status::Ok
+    );
+    assert_eq!(
+        sim.houses().get(&house).unwrap().alternate_base_center(),
+        (12, 13)
+    );
+    assert_eq!(
+        run(&mut sim, &rules, "SetAlternateBase", house_ref(0), 9_001),
+        Status::Gone
+    );
 }
 
 /// DetonateWeaponAt (42) reads its waypoint operand from the target.

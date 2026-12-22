@@ -525,7 +525,8 @@ impl Run<'_, '_, '_, '_> {
         }
     }
 
-    /// A cell: a cell reference, a waypoint's cell or an object's cell.
+    /// A cell: a cell reference, a waypoint's cell or the cell of an object,
+    /// a projectile in flight included.
     fn cell(&self, reference: i64) -> Act<(u16, u16)> {
         match decode(reference)? {
             Target::Cell(x, y) => Ok((x, y)),
@@ -535,7 +536,19 @@ impl Run<'_, '_, '_, '_> {
             },
             Target::Object(id) => match self.sim.entities().get(id) {
                 Some(entity) => Ok((entity.position.rx(), entity.position.ry())),
-                None => status(Status::Gone),
+                None => {
+                    let Some(projectile) = self.sim.projectiles().get(id) else {
+                        return status(Status::Gone);
+                    };
+                    let position = projectile.position();
+                    match (
+                        u16::try_from(position.x.div_euclid(256)),
+                        u16::try_from(position.y.div_euclid(256)),
+                    ) {
+                        (Ok(x), Ok(y)) => Ok((x, y)),
+                        _ => status(Status::NotFound),
+                    }
+                }
             },
             Target::None => invalid("an action needs a cell".into()),
             other => invalid(format!("{other:?} is not a cell")),
@@ -1662,8 +1675,12 @@ impl Run<'_, '_, '_, '_> {
                 }
                 call.value = Some(self.value_i32("value")?);
             }
-            Operands::Waypoint => call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32),
-            Operands::WaypointValue => call.value = Some(self.waypoint(self.place(target), &mut call)?),
+            Operands::Waypoint => {
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
+            }
+            Operands::WaypointValue => {
+                call.value = Some(self.waypoint(self.place(target), &mut call)?);
+            }
             Operands::WaypointId { house } => {
                 call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 call.value = Some(params.id);
