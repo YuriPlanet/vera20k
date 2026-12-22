@@ -1319,9 +1319,18 @@ impl Run<'_, '_, '_, '_> {
     }
 
     /// DetonateWeapon: a full detonation of the weapon at a cell, crediting
-    /// the source.
+    /// the source. An object target on the map is the warhead's target too.
     fn detonate_weapon(&mut self, target: i64) -> Act<i64> {
         let cell = self.map_cell(target)?;
+        let object = match decode(target)? {
+            Target::Object(id) => self
+                .sim
+                .entities()
+                .get_with_status(id)
+                .filter(|(_, status)| status.is_object_alive() && !status.in_limbo())
+                .map(|_| id),
+            _ => None,
+        };
         let rules = self.ctx.rules;
         let Some(weapon) = u32::try_from(self.params.id)
             .ok()
@@ -1336,6 +1345,7 @@ impl Run<'_, '_, '_, '_> {
             self.ctx.overlay_registry,
             weapon,
             cell,
+            object,
             source,
             self.ctx.frame_effects,
         ) {
@@ -1796,3 +1806,7 @@ impl Run<'_, '_, '_, '_> {
 #[cfg(all(test, tests_sim_ext))]
 #[path = "routine_tests.rs"]
 mod routine_tests;
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "detonate_weapon_tests.rs"]
+mod detonate_weapon_tests;

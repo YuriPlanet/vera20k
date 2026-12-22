@@ -11,7 +11,12 @@ const CELL: (u16, u16) = (20, 20);
 fn scene() -> (Simulation, RuleSet, u64) {
     let verses = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
     let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
-        "[VehicleTypes]\n0=TARGET\n[TARGET]\nStrength=1000\nArmor=none\nSpeed=4\nPrimary=BOMB\nSecondary=SHARD\n\
+        "[VehicleTypes]\n0=TARGET\n1=DRONE\n2=YURI\n\
+         [DRONE]\nStrength=100\nArmor=none\nSpeed=4\nPrimary=BITE\n\
+         [YURI]\nStrength=100\nArmor=none\nSpeed=4\nPrimary=MIND\n\
+         [BITE]\nDamage=50\nRange=2\nWarhead=PARA\nLimboLaunch=yes\n[PARA]\nParasite=yes\n{verses}\
+         [MIND]\nDamage=1\nRange=5\nWarhead=CONTROL\n[CONTROL]\nMindControl=yes\n{verses}\
+         [TARGET]\nStrength=1000\nArmor=none\nSpeed=4\nPrimary=BOMB\nSecondary=SHARD\n\
          [Weapons]\n0=BOMB\n1=SHARD\n\
          [BOMB]\nDamage=100\nRange=5\nProjectile=BOMBPROJ\nWarhead=BLAST\nRadLevel=500\n\
          [SHARD]\nDamage=1\nRange=5\nSpeed=20\nProjectile=SHARDPROJ\nWarhead=BLAST\n\
@@ -46,6 +51,7 @@ fn a_module_weapon_detonation_leaves_radiation_and_shrapnel() {
         None,
         weapon,
         (CELL.0 as i16, CELL.1 as i16),
+        None,
         Some(source),
         &mut FrameEffects::default(),
     ));
@@ -69,6 +75,7 @@ fn a_module_weapon_detonation_needs_no_source() {
         None,
         weapon,
         (CELL.0 as i16, CELL.1 as i16),
+        None,
         None,
         &mut FrameEffects::default(),
     ));
@@ -116,4 +123,47 @@ fn trigger_action_42_stays_area_damage_only() {
     assert_eq!(health(&sim, target), 900);
     assert!(sim.radiation.is_empty());
     assert_eq!(sim.projectiles.iter().count(), 0);
+}
+
+/// The Parasite arm releases its owner from limbo, or removes it: a source
+/// that stands on the map must not reach it.
+#[test]
+fn a_parasite_weapon_leaves_its_source_on_the_map() {
+    let (mut sim, rules, target) = scene();
+    let drone = sim
+        .spawn_object("DRONE", "Americans", 24, 24, 0, &rules)
+        .expect("spawn drone");
+    let weapon = rules.weapon("BITE").expect("weapon");
+    for at in [None, Some(target)] {
+        assert!(sim.detonate_weapon_at_cell(
+            &rules,
+            None,
+            weapon,
+            (CELL.0 as i16, CELL.1 as i16),
+            at,
+            Some(drone),
+            &mut FrameEffects::default(),
+        ));
+        assert!(sim.substrate.entities.is_object_alive(drone));
+        assert!(!sim.substrate.entities.in_limbo(drone));
+    }
+}
+
+#[test]
+fn a_mind_control_weapon_captures_its_object_target() {
+    let (mut sim, rules, target) = scene();
+    let yuri = sim
+        .spawn_object("YURI", "Americans", 24, 24, 0, &rules)
+        .expect("spawn controller");
+    assert!(sim.detonate_weapon_at_cell(
+        &rules,
+        None,
+        rules.weapon("MIND").expect("weapon"),
+        (CELL.0 as i16, CELL.1 as i16),
+        Some(target),
+        Some(yuri),
+        &mut FrameEffects::default(),
+    ));
+    let owner = sim.substrate.entities.get(target).expect("target").owner();
+    assert_eq!(sim.interner.resolve(owner), "Americans");
 }

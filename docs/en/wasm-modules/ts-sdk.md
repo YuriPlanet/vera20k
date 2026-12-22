@@ -407,7 +407,7 @@ Invalid parameters stop the module; a game refusal is `Refused`.
 | `addPassenger(transport, passenger)` | Boards at once if the transport would load it | v1 |
 | `setProperty(target, prop, value)` | The action form of `set` | v1 |
 | `modify(target, prop, op, value, frames, group): Modifier`, `removeModifiers(target, group, prop = -1)` | Action forms of modifiers; `prop` −1 removes the group's modifiers of every property | v1 |
-| `detonateWeapon(at, weapon: TypeRef, source)` | Fully detonates a weapon at a cell or object without a flight: damage, radiation, shrapnel and warhead effects | v1 |
+| `detonateWeapon(at, weapon: TypeRef, source)` | Fully detonates a weapon at a cell or object without a flight, as a fired round would: damage, radiation, shrapnel, or the warhead's own effect on an object | v1 |
 | `detonateWarhead(at, warhead: TypeRef, damage)` | A warhead's area damage | v1 |
 | `fireWeapon(shooter, slot, at = NO_HANDLE, cell = 0)` | Fires weapon slot 0 or 1 now at its target, object `at` or cell `cell`; `Refused` when it cannot fire | v1 |
 | `launchSuperWeapon(house, kind: TypeRef, at: Ref)` | Launches the house's superweapon | v1 |

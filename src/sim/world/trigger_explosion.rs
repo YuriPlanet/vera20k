@@ -24,6 +24,10 @@ use crate::sim::projectile::ProjectileDetonationReason;
 use crate::sim::projectile::ProjectilePayload;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::ProjectileTarget;
+use crate::sim::projectile::SpecialDetonationAction;
+use crate::sim::projectile::SpecialDetonationFlags;
+use crate::sim::projectile::SpecialDetonationTarget;
+use crate::sim::projectile::projectile_special_detonation_action;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
@@ -159,9 +163,16 @@ impl super::Simulation {
     /// once, as Phobos `WeaponTypeExt::DetonateAt` does. Unlike the trigger
     /// action above it goes through the Bullet receiver chain, so the
     /// weapon's radiation, its projectile's shrapnel and its warhead's
-    /// effects apply too. `source` and its house get the credit. A bridge it
-    /// breaks publishes `BridgeStateChanged`, as a trigger action's damage
-    /// does. `false` when the cell has no coordinate.
+    /// effects apply too; a warhead whose arm claims the impact (mind
+    /// control, Temporal and so on) deals no area damage, as when fired.
+    /// The bullet's target is `target`, an object standing in the cell, or
+    /// the cell. `source` and its house get the credit. A bridge it breaks
+    /// publishes `BridgeStateChanged`, as a trigger action's damage does.
+    /// `false` when the cell has no coordinate.
+    ///
+    /// A `Parasite=` warhead has no source here: its arm takes the owner to
+    /// be in limbo on its way to the victim (LimboLaunch) and puts it back
+    /// on the map or removes it, which would lose a source that never left.
     ///
     /// RESIDUAL: an `Airburst=` projectile does not split here; its children
     /// need the live bullet, which no shot detonated in place has in VERA.
@@ -171,6 +182,7 @@ impl super::Simulation {
         overlay_registry: Option<&OverlayTypeRegistry>,
         weapon: &WeaponType,
         cell: (i16, i16),
+        target: Option<u64>,
         source: Option<u64>,
         frame_effects: &mut super::FrameEffects<'_>,
     ) -> bool {
@@ -181,7 +193,11 @@ impl super::Simulation {
             return true;
         };
         let source_house = source.and_then(|id| self.substrate.entities.get(id).map(|e| e.owner()));
-        let source_id = source.unwrap_or(RAD_NO_ATTACKER);
+        let parasite = projectile_special_detonation_action(
+            SpecialDetonationFlags::of(warhead),
+            SpecialDetonationTarget::default(),
+        ) == SpecialDetonationAction::Parasite;
+        let source_id = source.filter(|_| !parasite).unwrap_or(RAD_NO_ATTACKER);
         let payload = ProjectilePayload::new(
             weapon.damage,
             self.interner.intern(&warhead.id),
@@ -194,16 +210,23 @@ impl super::Simulation {
         .with_installed_weapon(Some(self.interner.intern(&weapon.id)))
         .with_source_house(source_house);
         let detonation = ProjectileDetonation {
-            projectile_id: source_id,
+            // No bullet flies: like the other shots exploded in place, it
+            // stands at its target, or nowhere for a cell.
+            projectile_id: target.unwrap_or(0),
             source_id,
-            target: ProjectileTarget::looked_up_cell(
-                self.map.resolved_terrain.as_ref(),
-                cell.0 as u16,
-                cell.1 as u16,
+            target: target.map_or_else(
+                || {
+                    ProjectileTarget::looked_up_cell(
+                        self.map.resolved_terrain.as_ref(),
+                        cell.0 as u16,
+                        cell.1 as u16,
+                    )
+                },
+                ProjectileTarget::Entity,
             ),
             impact: ProjectileCoord::new(x, y, z),
             payload,
-            reason: ProjectileDetonationReason::AttachEffectShot,
+            reason: ProjectileDetonationReason::ModuleWeapon,
         };
         let bridge_changed = self.commit_projectile_detonations(
             rules,
