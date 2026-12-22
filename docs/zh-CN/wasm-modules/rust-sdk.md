@@ -291,7 +291,7 @@ for house in &page[..count] {
 
 **原版动作**（地图触发器动作，附录 5.2）的函数按作用命名：`reveal_all`、`play_speech("EVA...")`、`show_text(csf)`、`play_anim_at(waypoint, anim)`、`create_team(team)`、`reinforce_at(team, waypoint)`、`nuke_strike(waypoint)`、`lightning_storm_strike(waypoint, house)`、`create_building_at(waypoint, kind, house)`、`set_tech_level(kind, level)`、`super_weapon_set_charge(house, kind, percent)`、`change_house(target, house)`、`sell_building(target)`、`timer_set(seconds)`、`set_global(n)`、`force_trigger(id)`，还有大约 70 个；每个函数的文档注释写着它对应的原版动作编号。TeamType 用 `TypeRef::new(NameKind::TeamType, lookup(NameKind::TeamType, name)?)` 得到。
 
-`Action::run(kind, target, &params)` 和 `Action::run_text(kind, target, text)` 可以用原始的 `sys::ActionParams` 执行任意编号的动作；`Action::FIRE_WEAPON` ... `Action::SET_FACING` 是原子动作的编号。
+`Action::run(kind, target, &params)` 和 `Action::run_text(kind, target, text)` 可以用原始的 `sys::ActionParams` 执行任意编号的动作；`Action::FIRE_WEAPON` ... `Action::SET_FACING` 是原子动作的编号。上面的原版动作函数只接受 `Waypoint`；从 RFC 0.6.13 起，引擎在这个位置也接受地格或对象：在 SDK 的函数支持之前，请把该引用传给 `Action::run`，例如对一个地格执行动作 90（`LightningStrike`）。
 
 ## 任务与所属方指令
 

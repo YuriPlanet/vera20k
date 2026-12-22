@@ -755,7 +755,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 ### 5.2 Originalaktionen 0..145
 
-Parameter sind Felder von `ActionParams`. Wenn Retail-aktionen einen Wegpunkt annehmen, akzeptiert die API eine Zell- oder Wegpunktreferenz in `cell`.
+Parameter sind Felder von `ActionParams`. Wenn Retail-Aktionen einen Wegpunkt annehmen, akzeptiert die API eine Wegpunktreferenz, eine Zellreferenz oder ein Objekt (dessen Zelle) als Ziel oder, bei einem `House`-Ziel, in `cell`. Eine einfache Zelle funktioniert ab 0.6.13, zuvor kam `Unsupported`. Eine Zelle außerhalb der Karte ergibt `NotFound`.
 
 Siehe [section 9](#9-version-1-inventory) für Version 1-Stufen.
 

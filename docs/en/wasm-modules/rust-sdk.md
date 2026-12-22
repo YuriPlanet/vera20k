@@ -363,7 +363,9 @@ comes from `TypeRef::new(NameKind::TeamType, lookup(NameKind::TeamType, name)?)`
 
 `Action::run(kind, target, &params)` and `Action::run_text(kind, target, text)` run any
 action number with raw `sys::ActionParams`; `Action::FIRE_WEAPON` ... `Action::SET_FACING`
-are the atomic numbers.
+are the atomic numbers. The stock functions above take a `Waypoint` only. From RFC 0.6.13
+the engine also takes a cell or an object there: until the SDK's functions do, pass that
+reference to `Action::run`, for example action 90 (`LightningStrike`) on a cell.
 
 ## Missions and house orders
 
