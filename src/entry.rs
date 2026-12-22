@@ -149,6 +149,7 @@ pub fn run(app_bundle: bool) -> Result<RunEnd> {
 }
 
 pub fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> Result<RunEnd> {
+    crate::app::startup_timing::begin();
     let (mod_switch, args) = crate::app::mods::take_switch(args.into_iter().collect())?;
     let launch_mode = parse_launch_args(args)?;
 
@@ -216,6 +217,7 @@ pub fn run_with_loop(
     app_bundle: bool,
     event_loop: EventLoop<()>,
 ) -> Result<i32> {
+    crate::app::startup_timing::begin();
     run_with(launch_mode, app_bundle, event_loop, None).map(|end| end.status)
 }
 
@@ -227,6 +229,7 @@ pub fn run_with_loop_and_entry(
     event_loop: EventLoop<()>,
     entry: Option<&str>,
 ) -> Result<i32> {
+    crate::app::startup_timing::begin();
     let mod_switch = entry.and_then(crate::app::mods::launch_entry_switch);
     run_with(launch_mode, app_bundle, event_loop, mod_switch).map(|end| end.status)
 }
@@ -237,9 +240,11 @@ fn run_with(
     event_loop: EventLoop<()>,
     mut mod_switch: Option<crate::app::mods::ModSwitch>,
 ) -> Result<RunEnd> {
+    crate::app::startup_timing::mark("event loop ready");
     // Android reaches here without `main`; on the desktop `main` started it.
     #[cfg(not(target_arch = "wasm32"))]
     crate::sim::parallel::start_worker_pool();
+    crate::app::startup_timing::mark("worker pool ready");
     // A player started this launch and may have no console: a failure that
     // ends it shows a message box. Spawn, replay and capture launches come
     // from other programs and scripts, which must never wait on a click.
@@ -285,6 +290,7 @@ fn run_with(
         }
         _ => None,
     };
+    crate::app::startup_timing::mark("single instance ready");
 
     // Create the app and hand control to the event loop.
     // This blocks until the window is closed.
@@ -324,6 +330,7 @@ fn run_with(
     };
     app.set_mod_switch(mod_switch);
     app.set_sim_wake(event_loop.create_proxy());
+    crate::app::startup_timing::mark("app ready");
     // A panic skips `exiting`, where the match replay is saved. winit stops
     // its loop and hands the panic back here (macOS and Windows catch it in
     // their callbacks; elsewhere it unwinds straight out), with `app` intact.

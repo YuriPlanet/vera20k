@@ -272,6 +272,48 @@ pub struct MultiplayerShellRuntime {
 }
 
 impl MultiplayerShellRuntime {
+    /// An unhydrated runtime for the first startup frames. Startup replaces
+    /// it with [`Self::initialize`] once the splash hold is on screen.
+    pub fn pending_startup(seed: u32) -> Self {
+        let defaults =
+            skirmish_global_defaults(&crate::ui::skirmish_shell::SkirmishShellState::default());
+        let (
+            snapshot,
+            [lan_snapshot, wol_snapshot],
+            local_preferences,
+            lan_observer_mode,
+            settings_ini,
+        ) = load_persistence(None, defaults);
+        Self {
+            snapshot,
+            lan_snapshot,
+            wol_snapshot,
+            local_preferences,
+            settings_ini,
+            lan_observer_mode,
+            lan_name_opened: Vec::new(),
+            taunt_clock: Default::default(),
+            scenario_rng: SimRng::new(u64::from(seed)),
+            random_map_options: crate::map::rmg::RmgOptions::default(),
+            urban_areas_read: false,
+            ini_path: None,
+            last_setup: None,
+            named_setups: Vec::new(),
+            cooperative_registry: CooperativeRegistry::default(),
+            cooperative_progress: CooperativeProgressState::default(),
+            cooperative_country_roster: Vec::new(),
+            country_roster_ares: false,
+            country_roster_playable_countries: 0,
+            country_roster_npatch: false,
+            cooperative_difficulty: 0,
+            scenario_index: 0,
+            scenario_start_header: crate::map::preview::ScenarioStartHeader::default(),
+            scenario_start_staging: Default::default(),
+            gameplay_scenario_return_pending: false,
+            lobby_colors: Default::default(),
+        }
+    }
+
     pub fn set_lobby_colors(
         &mut self,
         colors: crate::rules::skirmish_colors::SkirmishColorMode,

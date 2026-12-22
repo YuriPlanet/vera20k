@@ -583,6 +583,7 @@ impl DiagnosticsState {
         if !self.main_menu_logged && ready() {
             self.main_menu_logged = true;
             log::info!("VERA20k {version} main menu ready");
+            crate::app::startup_timing::mark("main menu ready");
         }
     }
 

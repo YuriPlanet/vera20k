@@ -2139,6 +2139,7 @@ impl App {
                     crate::util::time::Duration::ZERO,
                 );
                 state.startup.mark_splash_presented(Instant::now());
+                crate::app::startup_timing::mark_once("startup splash presented");
             } else {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.chrome.shell_route(),
@@ -2165,6 +2166,9 @@ impl App {
             });
         }
         if !startup_movie_playing {
+            if state.startup.shows_splash() {
+                crate::app::startup_timing::mark_once("startup splash hold ended");
+            }
             state.startup.end_splash();
             // `0x0052CB50` (from `0x0052CA65`) plays the first-run intro after
             // the splash and before the shell's first paint.
@@ -2661,10 +2665,14 @@ impl App {
         }
         // The main menu's chrome, dropped for the match: back before a shell
         // screen (the menu pages, the score page) draws or hit-tests with it.
-        if matches!(
-            state.frontend.chrome.screen(),
-            GameScreen::MainMenu | GameScreen::MissionResult { .. }
-        ) {
+        // While a fullscreen movie owns the screen, a deferred startup has not
+        // built it yet and the movie does not draw it.
+        if !state.movie_player.is_playing()
+            && matches!(
+                state.frontend.chrome.screen(),
+                GameScreen::MainMenu | GameScreen::MissionResult { .. }
+            )
+        {
             super::shell_main_menu::ensure_main_menu_shell_chrome(
                 &state.renderer,
                 &mut state.shell_art,
@@ -4261,6 +4269,7 @@ impl App {
             .gpu
             .encode_color_vision(&mut encoder, &output.texture);
         let submission = state.renderer.gpu.hand_off_frame(encoder, output);
+        crate::app::startup_timing::first_frame_submitted();
         let presented_at = Instant::now();
         // Startup is logged before the window exists. For update diagnostics,
         // distinguish that from presenting the first usable main menu.

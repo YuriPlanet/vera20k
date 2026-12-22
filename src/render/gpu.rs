@@ -418,6 +418,7 @@ impl GpuContext {
         // The instance over the APIs this start asks for, the surface it
         // draws to and the adapter that can; `choose_adapter` says how the
         // APIs and DirectX 12's shader compilers are chosen.
+        let phase_timer = crate::util::time::Instant::now();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let ChosenAdapter {
             instance,
@@ -426,6 +427,10 @@ impl GpuContext {
             backend_options: chosen_backend_options,
             fxc_after_dxc,
         } = choose_adapter(&window, display, backends).await?;
+        log::info!(
+            "GPU startup phase: adapter selected at {:?}",
+            phase_timer.elapsed()
+        );
         // Browsers without a usable WebGPU adapter fall back to WebGL2. A
         // surface-less probe with the adapter options used below decides
         // first: a canvas given a WebGPU context can no longer create WebGL2.
@@ -550,6 +555,10 @@ impl GpuContext {
         // falls back to (`gl_compatibility`).
         let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
         let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
+        log::info!(
+            "GPU startup phase: device ready at {:?}",
+            phase_timer.elapsed()
+        );
         // A device whose shader compiler refuses storage arrays, which only
         // the native renderers read, is asked for again as OpenGL's is, and
         // the fallback draws on it. Only the device kept is watched: what the
@@ -576,6 +585,11 @@ impl GpuContext {
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let fallback = gl_fallback;
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        log::info!(
+            "GPU startup phase: storage probe done at {:?}",
+            phase_timer.elapsed()
+        );
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         watch_device_loss(&device);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -688,6 +702,10 @@ impl GpuContext {
             config.present_mode
         );
         surface.configure(&device, &config);
+        log::info!(
+            "GPU startup phase: surface configured at {:?}",
+            phase_timer.elapsed()
+        );
         let web_present = present_offscreen
             .then(|| Arc::new(web_present::WebPresent::new(&device, &queue, &config)));
         let surface_format = if present_offscreen {
@@ -1627,14 +1645,55 @@ async fn choose_adapter(
     display: OwnedDisplayHandle,
     backends: wgpu::Backends,
 ) -> Result<ChosenAdapter> {
+    let phase_timer = crate::util::time::Instant::now();
     let backends = backends.with_env();
+    let first_backends = first_adapter_backends(
+        backends,
+        cfg!(target_os = "windows"),
+        wgpu::Backends::from_env().is_some(),
+    );
+    let split_vulkan_probe = first_backends != backends;
     let base_options = env_backend_options();
-    let instance = instance_with(backends, &display, base_options.clone());
+    let instance = instance_with(first_backends, &display, base_options.clone());
     let surface = instance
         .create_surface(window.clone())
         .context("Failed to create wgpu surface from window")?;
+    log::info!(
+        "GPU startup phase: instance and surface at {:?}",
+        phase_timer.elapsed()
+    );
     let first = instance.request_adapter(&adapter_options(&surface)).await;
+    log::info!(
+        "GPU startup phase: adapter requested at {:?}",
+        phase_timer.elapsed()
+    );
     let found = first.as_ref().ok().map(wgpu::Adapter::get_info);
+    if cfg!(target_os = "windows")
+        && split_vulkan_probe
+        && !first.as_ref().is_ok_and(graphics_card)
+        && let Some((dx12, dx12_surface, card)) =
+            dx12_card(window, &display, base_options.clone()).await
+    {
+        let card_info = card.get_info();
+        let vulkan = match &found {
+            Some(info) => format!("{} ({:?})", info.name, info.device_type),
+            None => "no adapter".to_owned(),
+        };
+        log::warn!(
+            "Vulkan offered {vulkan}; DirectX 12 offers {} (driver {} {}), so the game draws through DirectX 12",
+            card_info.name,
+            card_info.driver,
+            card_info.driver_info
+        );
+        log_adapters(&dx12, wgpu::Backends::DX12).await;
+        return Ok(ChosenAdapter {
+            instance: dx12,
+            surface: dx12_surface,
+            adapter: card,
+            backend_options: base_options,
+            fxc_after_dxc: false,
+        });
+    }
     if cfg!(target_os = "windows")
         && let Some(info) = &found
         && prefer_dx12_for(info.backend, info.vendor, backends)
@@ -1724,8 +1783,20 @@ async fn choose_adapter(
             fxc_after_dxc: false,
         });
     }
-    let adapter = first.context("No suitable GPU adapter found — is a GPU available?")?;
-    log_adapters(&instance, backends).await;
+    let adapter = match first {
+        Ok(adapter) => adapter,
+        Err(error) => {
+            log_adapters(&instance, backends).await;
+            return Err(error).context("No suitable GPU adapter found — is a GPU available?");
+        }
+    };
+    // The chosen adapter is logged by the caller. Offering the complete list
+    // costs an extra adapter enumeration on every start, so it is kept for a
+    // software fallback or a failed request, where knowing what else the
+    // machine offered is what the log is for.
+    if !graphics_card(&adapter) {
+        log_adapters(&instance, backends).await;
+    }
     Ok(ChosenAdapter {
         instance,
         surface,
@@ -1733,6 +1804,24 @@ async fn choose_adapter(
         backend_options: base_options,
         fxc_after_dxc: false,
     })
+}
+
+/// On Windows, wgpu's primary set creates both Vulkan and DirectX 12
+/// instances before choosing. Vulkan is what wgpu chooses for a non-Intel
+/// card anyway, so the common start probes Vulkan alone first; DirectX 12 is
+/// built only when Vulkan finds no graphics card or the card is Intel
+/// (`choose_adapter`). A caller-chosen API and `WGPU_BACKEND` keep their
+/// exact backend set.
+fn first_adapter_backends(
+    backends: wgpu::Backends,
+    windows: bool,
+    env_override: bool,
+) -> wgpu::Backends {
+    if windows && !env_override && backends == wgpu::Backends::PRIMARY {
+        wgpu::Backends::VULKAN
+    } else {
+        backends
+    }
 }
 
 /// Whether `adapter` is a graphics card rather than the processor's software
@@ -2132,6 +2221,27 @@ mod tests {
             INTEL_VENDOR,
             wgpu::Backends::VULKAN
         ));
+    }
+
+    #[test]
+    fn default_windows_starts_probe_vulkan_before_building_dx12() {
+        use super::first_adapter_backends;
+        assert_eq!(
+            first_adapter_backends(wgpu::Backends::PRIMARY, true, false),
+            wgpu::Backends::VULKAN
+        );
+        assert_eq!(
+            first_adapter_backends(wgpu::Backends::DX12, true, false),
+            wgpu::Backends::DX12
+        );
+        assert_eq!(
+            first_adapter_backends(wgpu::Backends::PRIMARY, true, true),
+            wgpu::Backends::PRIMARY
+        );
+        assert_eq!(
+            first_adapter_backends(wgpu::Backends::PRIMARY, false, false),
+            wgpu::Backends::PRIMARY
+        );
     }
 
     /// Run one acquisition over `results`, the acquire answers in call order;

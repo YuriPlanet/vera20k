@@ -244,6 +244,11 @@ impl Startup {
         self.splash.is_some()
     }
 
+    /// The splash reached the screen, so its minimum hold is counting down.
+    pub fn splash_hold_armed(&self) -> bool {
+        self.splash.as_ref().is_some_and(|splash| splash.hold_armed())
+    }
+
     /// The active splash reached the screen at `now`; its hold counts from
     /// here.
     pub fn mark_splash_presented(&mut self, now: Instant) {

@@ -2710,7 +2710,7 @@ impl App {
                 self.pending_initialization = Some(job);
                 event_loop.set_control_flow(ControlFlow::Poll);
             }
-            Ok(super::initialize::InitializationStep::Ready(state, events)) => {
+            Ok(super::initialize::InitializationStep::Ready(state, events, deferred)) => {
                 let mut state = *state;
                 self.canonical_dummy_guard = Some(
                     state
@@ -2828,6 +2828,7 @@ impl App {
                 // default). A focus regain re-applies it if the OS dropped it.
                 let window_id = state.platform.window.id();
                 self.state = Some(state);
+                self.startup_preparation = deferred;
                 for event in events {
                     self.window_event(event_loop, window_id, event);
                 }
@@ -2847,6 +2848,7 @@ impl App {
                     Self::finish_browser_external_launch(state, Some(&error));
                 }
                 log::info!("Initialization complete");
+                crate::app::startup_timing::mark("initialization complete");
             }
             Err(err) => {
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -4644,6 +4646,28 @@ impl ApplicationHandler for App {
             // One completed startup slice per event-loop pass, including the
             // final admission. Ordinary input starts only with the full state.
             return;
+        }
+        if self.startup_preparation.is_some()
+            && crate::app::startup_timing::has_submitted_first_frame()
+        {
+            // Run the deferred shell work once the first frame is on screen
+            // and the splash hold is anchored. The splash is static, and
+            // native runs its rules initialization inside the same hold.
+            let startup_ready = match self.state.as_ref() {
+                Some(state) => {
+                    !state.movie_player.is_playing()
+                        && (!state.startup.shows_splash() || state.startup.splash_hold_armed())
+                }
+                None => false,
+            };
+            if startup_ready
+                && let Some(startup_preparation) = self.startup_preparation.take()
+                && let Some(state) = self.state.as_mut()
+            {
+                startup_preparation.finish(state);
+                state.platform.window.request_redraw();
+                event_loop.set_control_flow(ControlFlow::Poll);
+            }
         }
         // For the performance panel's Ticks row.
         if let Some(state) = self.state.as_mut() {

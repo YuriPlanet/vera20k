@@ -327,25 +327,56 @@ pub struct RendererParts {
     pub shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
 }
 
-impl RendererParts {
-    pub fn new(gpu: &GpuContext) -> anyhow::Result<Self> {
-        let batch_renderer: BatchRenderer = BatchRenderer::new(gpu);
-        let status_screen_fill = batch_renderer.create_texture(gpu, &[255; 4], 1, 1);
-        let status_card_glow = build_button_glow(gpu, &batch_renderer);
-        let mut terrain_draw_renderer = crate::render::terrain_draw::TerrainDrawRenderer::new(
-            gpu.device(),
-            gpu.queue(),
-            gpu.surface_format(),
-            &batch_renderer,
-        );
-        terrain_draw_renderer.generate_ion_blast_frames(gpu.device(), gpu.queue());
+/// Renderer parts whose terrain pipelines are still building on a worker
+/// thread. Interactive startup builds the shell while those pipelines compile
+/// and finishes the terrain renderer just before assembling the state.
+pub struct PendingRendererParts {
+    pub batch_renderer: BatchRenderer,
+    pub status_screen_fill: BatchTexture,
+    pub status_card_glow: BatchTexture,
+    pub terrain_build: crate::render::terrain_draw::TerrainRendererBuild,
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
+    pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
+    pub performance_overlay:
+        crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub window_ui: crate::app::window_ui_surface::WindowUi,
+    pub depth_view: wgpu::TextureView,
+    pub shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
+}
+
+impl PendingRendererParts {
+    /// Wait for the terrain pipeline worker and finish the terrain renderer.
+    pub fn finish_terrain(
+        terrain_build: crate::render::terrain_draw::TerrainRendererBuild,
+        gpu: &GpuContext,
+    ) -> crate::render::terrain_draw::TerrainDrawRenderer {
+        let mut terrain_draw_renderer = terrain_build.finish();
         terrain_draw_renderer.set_gpu_timer(gpu.timer().clone());
         if gpu.shared_memory_graphics() {
             terrain_draw_renderer.set_passes_per_submission(
                 crate::render::terrain_draw::SHARED_MEMORY_PASSES_PER_SUBMISSION,
             );
         }
+        terrain_draw_renderer
+    }
+}
+
+impl RendererParts {
+    pub fn begin(gpu: &GpuContext) -> anyhow::Result<PendingRendererParts> {
+        let batch_renderer: BatchRenderer = BatchRenderer::new(gpu);
+        let status_screen_fill = batch_renderer.create_texture(gpu, &[255; 4], 1, 1);
+        let status_card_glow = build_button_glow(gpu, &batch_renderer);
+        crate::app::startup_timing::mark("batch renderer ready");
+        let terrain_build = crate::render::terrain_draw::TerrainRendererBuild::spawn(
+            crate::render::terrain_draw::TerrainRenderDependencies::new(
+                gpu.device(),
+                gpu.queue(),
+                gpu.surface_format(),
+                &batch_renderer,
+            ),
+        );
         let combat_light_renderer = crate::render::combat_light::CombatLightRenderer::new(gpu);
+        crate::app::startup_timing::mark("combat light renderer ready");
         let smooth_lightmap =
             crate::render::smooth_lightmap::SmoothLightmap::new(gpu.device(), gpu.queue());
         let performance_overlay =
@@ -358,6 +389,35 @@ impl RendererParts {
         let depth_view: wgpu::TextureView = gpu.create_depth_texture();
         let shell_surface_presenter =
             crate::render::shell_surface_present::ShellSurfacePresenter::new(gpu)?;
+        crate::app::startup_timing::mark("renderers ready");
+        Ok(PendingRendererParts {
+            batch_renderer,
+            status_screen_fill,
+            status_card_glow,
+            terrain_build,
+            smooth_lightmap,
+            combat_light_renderer,
+            performance_overlay,
+            window_ui,
+            depth_view,
+            shell_surface_presenter,
+        })
+    }
+
+    pub fn new(gpu: &GpuContext) -> anyhow::Result<Self> {
+        let PendingRendererParts {
+            batch_renderer,
+            status_screen_fill,
+            status_card_glow,
+            terrain_build,
+            smooth_lightmap,
+            combat_light_renderer,
+            performance_overlay,
+            window_ui,
+            depth_view,
+            shell_surface_presenter,
+        } = Self::begin(gpu)?;
+        let terrain_draw_renderer = PendingRendererParts::finish_terrain(terrain_build, gpu);
         Ok(Self {
             batch_renderer,
             status_screen_fill,
