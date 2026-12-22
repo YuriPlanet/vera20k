@@ -102,6 +102,7 @@ pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
     NetworkQueuePass, NetworkQueues,
 };
+pub(crate) use type_tech_levels::set_object_type_tech_level;
 pub use type_tech_levels::TypeTechLevels;
 // The sound target the audio reads, kept in `vera20k-sim-world` so the audio
 // does not depend on this crate.

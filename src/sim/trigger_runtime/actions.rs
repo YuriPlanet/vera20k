@@ -142,6 +142,28 @@ pub(super) fn live_action_house(
     }
 }
 
+/// Resolves the live Trigger's numeric House selector (`6E45E0`) for a live
+/// Trigger index already admitted by the caller.
+fn selected_action_house(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    context: TriggerActionContext,
+    value: Option<i32>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<crate::sim::intern::InternedId> {
+    live_action_house(
+        interner,
+        session,
+        houses,
+        triggers,
+        context.live_index?,
+        value?,
+        rules,
+    )
+}
+
 /// Result of one stock action-family match: `Some(result)` is the arm's
 /// explicit early return; `None` is an arm that completed and reaches
 /// Execute's trailing `true`.
@@ -158,6 +180,26 @@ struct TriggerActionInput<'a> {
     sound: Option<&'a crate::rules::sound_ini::SoundReference>,
     rules: &'a crate::rules::ruleset::RuleSet,
     overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
+}
+
+/// Owners the scenario-action family reads or writes, so the handler does not
+/// take the whole simulation.
+struct ScenarioActionOwners<'a> {
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    session: &'a mut ScenarioSession,
+    fog: &'a FogState,
+    house_alliances: &'a crate::sim::house_diplomacy::HouseAlliances,
+    trigger_effects: &'a mut FrameChannel<TriggerEffect>,
+    sound_events: &'a mut FrameChannel<SimSoundEvent>,
+    houses: &'a mut Houses,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    super_weapons: &'a crate::sim::superweapon::SuperWeapons,
+    ore_growth_config: &'a mut crate::sim::ore_growth::OreGrowthConfig,
+    type_tech_levels: &'a mut crate::sim::world::TypeTechLevels,
+    lighting_sources: &'a mut crate::sim::light_sources::LightingSources,
+    lightning_storm: &'a mut crate::sim::superweapon::lightning_storm::LightningStorm,
+    psychic_dominator: &'a mut crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
 }
 
 impl Simulation {
@@ -410,8 +452,25 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if let Some(handled) =
-            self.execute_ares_trigger_action(action, context, effects, rules, overlay_registry)
+        // Ares 3.0 TActionExt::Execute (100396C0, hook 0x6DD8D7) answers its
+        // own kinds before the stock switch.
+        if rules.ares_form()
+            && let Some(handled) = ares_execute_action(
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.map,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                action,
+                context,
+                effects,
+                rules,
+                overlay_registry,
+            )
         {
             return handled;
         }
@@ -522,7 +581,28 @@ impl Simulation {
             | 2
             | ACTION_ANNOUNCE_WIN
             | ACTION_ANNOUNCE_LOSE
-            | ACTION_END_SCENARIO => self.execute_scenario_action(input, effects, frame_effects),
+            | ACTION_END_SCENARIO => Self::execute_scenario_action(
+                ScenarioActionOwners {
+                    entities: &self.substrate.entities,
+                    interner: &self.interner,
+                    session: &mut self.session,
+                    fog: &self.fog,
+                    house_alliances: &self.house_alliances,
+                    trigger_effects: &mut self.trigger_effects,
+                    sound_events: &mut self.sound_events,
+                    houses: &mut self.houses,
+                    terrain: self.map.resolved_terrain.as_ref(),
+                    super_weapons: &self.super_weapons,
+                    ore_growth_config: &mut self.ore_growth_config,
+                    type_tech_levels: &mut self.type_tech_levels,
+                    lighting_sources: &mut self.lighting_sources,
+                    lightning_storm: &mut self.lightning_storm,
+                    psychic_dominator: &mut self.psychic_dominator,
+                },
+                input,
+                effects,
+                frame_effects,
+            ),
             139
             | 33
             | 34
@@ -549,68 +629,6 @@ impl Simulation {
         outcome.unwrap_or(true)
     }
 
-    /// Ares 3.0 TActionExt::Execute (100396C0, hook 0x6DD8D7) answers its
-    /// own kinds before the stock switch.
-    fn execute_ares_trigger_action(
-        &mut self,
-        action: &RuntimeAction,
-        context: TriggerActionContext,
-        effects: &mut Vec<TriggerEffect>,
-        rules: &crate::rules::ruleset::RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ) -> Option<bool> {
-        if rules.ares_form()
-            && let Some(handled) = ares_execute_action(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.interner,
-                &self.session,
-                &self.houses,
-                &self.map,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                action,
-                context,
-                effects,
-                rules,
-                overlay_registry,
-            )
-        {
-            return Some(handled);
-        }
-        None
-    }
-
-    /// Resolves the live Trigger's numeric House selector (`6E45E0`) for a
-    /// live Trigger index already admitted by the caller.
-    fn selected_action_house_for_live(
-        &self,
-        live: usize,
-        value: Option<i32>,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<crate::sim::intern::InternedId> {
-        live_action_house(
-            &self.interner,
-            &self.session,
-            &self.houses,
-            &self.trigger_runtime,
-            live,
-            value?,
-            rules,
-        )
-    }
-
-    /// Resolves the live Trigger's numeric House selector (`6E45E0`).
-    fn selected_action_house(
-        &self,
-        context: TriggerActionContext,
-        value: Option<i32>,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Option<crate::sim::intern::InternedId> {
-        self.selected_action_house_for_live(context.live_index?, value, rules)
-    }
-
     /// Stock Execute arms that resolve a House through the live Trigger
     /// selector (`6E45E0`): house AI, diplomacy, ownership, sell/blowup/restore
     /// and scripted flags.
@@ -634,7 +652,15 @@ impl Simulation {
                 // shared6E45E0 selects the House, then IHouse vt+38 is
                 // AllToHunt501400. A NULL Trigger/House is rejected.
                 // Native evidence: trigger_action_values --all-to-hunt.
-                let Some(owner) = self.selected_action_house(context, value, rules) else {
+                let Some(owner) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
                     return Some(false);
                 };
                 crate::sim::house_strategy::all_to_hunt(
@@ -650,10 +676,16 @@ impl Simulation {
                 // then only House+1F2=1/0 at6DF2FA/6DF339. No immediate
                 // timer, Team, sibling-latch or RNG change belongs here.
                 // Native actions/consumer streams: --ai-activation corpus.
-                let Some(house) = self
-                    .selected_action_house(context, value, rules)
-                    .and_then(|owner| self.houses.get_mut(&owner))
-                else {
+                let Some(house) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                )
+                .and_then(|owner| self.houses.get_mut(&owner)) else {
                     return Some(false);
                 };
                 house.set_ai_triggers_active(action.kind == 74);
@@ -664,10 +696,16 @@ impl Simulation {
                 // no strategy timer reset. Those remain with house_strategy.
                 // The shared6E45E0 selector rejects a null Trigger.
                 // Steam gamemd, --no-factories-events Action9 controls.
-                let Some(house) = self
-                    .selected_action_house(context, value, rules)
-                    .and_then(|owner| self.houses.get_mut(&owner))
-                else {
+                let Some(house) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                )
+                .and_then(|owner| self.houses.get_mut(&owner)) else {
                     return Some(false);
                 };
                 house.strategy_emergency_mut().set_state_four();
@@ -679,7 +717,15 @@ impl Simulation {
                 let Some(source) = context.incoming_house else {
                     return Some(false);
                 };
-                let Some(target) = self.selected_action_house(context, value, rules) else {
+                let Some(target) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
                     return Some(false);
                 };
                 make_enemy(
@@ -739,7 +785,15 @@ impl Simulation {
                 //3:6DEA97 ->6E45E0 writes only selected House+1EE;
                 //13:6DEB18 ->same selector writes only +1EF at6DEB41.
                 //The retained live selector owns8997 and Country/Player lookup.
-                let Some(owner) = self.selected_action_house(context, value, rules) else {
+                let Some(owner) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
                     return Some(false);
                 };
                 if let Some(house) = self.houses.get_mut(&owner) {
@@ -755,7 +809,15 @@ impl Simulation {
                 //then House50C8C0 captures the initial Techno count and visits
                 //the live array forward. No alive/limbo/health gate precedes
                 //virtual388(0); the Infantry owner decides CanCheer.
-                let Some(owner) = self.selected_action_house(context, value, rules) else {
+                let Some(owner) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
                     return Some(false);
                 };
                 house_cheer(
@@ -791,7 +853,15 @@ impl Simulation {
                 //126/6E30C0 and130/6E3120 use the same live-trigger
                 // country selector as119..122;50D440/50D320 consume the
                 // existing House history, with different restoration modes.
-                let owner = self.selected_action_house(context, value, rules);
+                let owner = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                );
                 let Some(owner) = owner else {
                     return Some(false);
                 };
@@ -807,7 +877,15 @@ impl Simulation {
                 //6E3180/31E0/3240/32A0 require a live Trigger context.
                 //8997 resolves its retained House via726910; other values
                 //use the existing510F60/510ED0/502D30 selector owner.
-                let owner = self.selected_action_house(context, value, rules);
+                let owner = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                );
                 let Some(owner) = owner else {
                     return Some(false);
                 };
@@ -829,7 +907,15 @@ impl Simulation {
                 let Some(owner) = context.incoming_house else {
                     return Some(false);
                 };
-                let Some(selected) = self.selected_action_house(context, value, rules) else {
+                let Some(selected) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
                     return Some(false);
                 };
                 // 0x006DE168/0x006DE171 push EBP, null here: no announcement.
@@ -858,7 +944,15 @@ impl Simulation {
                 let Some(owner) = context.incoming_house else {
                     return Some(false);
                 };
-                let Some(selected) = self.selected_action_house(context, value, rules) else {
+                let Some(selected) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
                     return Some(false);
                 };
                 // 50D290/50D2D0 walk the source House's buildings backwards:
@@ -886,7 +980,15 @@ impl Simulation {
                 let Some(owner) = context.incoming_house else {
                     return Some(false);
                 };
-                let Some(target) = self.selected_action_house(context, value, rules) else {
+                let Some(target) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
                     return Some(false);
                 };
                 return Some(self.trigger_change_all_house_objects(
@@ -903,8 +1005,15 @@ impl Simulation {
                 let Some(live_index) = context.live_index else {
                     return Some(false);
                 };
-                let Some(target) = self.selected_action_house_for_live(live_index, value, rules)
-                else {
+                let Some(target) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live_index,
+                    value?,
+                    rules,
+                ) else {
                     return Some(false);
                 };
                 let mut found = false;
@@ -2504,11 +2613,28 @@ impl Simulation {
     /// Stock Execute arms over scenario timers, lighting, input lock, rules
     /// flags and scenario outcome.
     fn execute_scenario_action(
-        &mut self,
+        owners: ScenarioActionOwners<'_>,
         input: TriggerActionInput<'_>,
         effects: &mut Vec<TriggerEffect>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> TriggerActionOutcome {
+        let ScenarioActionOwners {
+            entities,
+            interner,
+            session,
+            fog,
+            house_alliances,
+            trigger_effects,
+            sound_events,
+            houses,
+            terrain,
+            super_weapons,
+            ore_growth_config,
+            type_tech_levels,
+            lighting_sources,
+            lightning_storm,
+            psychic_dominator,
+        } = owners;
         let TriggerActionInput {
             entry: action,
             value,
@@ -2519,7 +2645,7 @@ impl Simulation {
             23..=27 => {
                 use crate::sim::scenario_session::ScenarioTimerAction;
                 let seconds = value.unwrap_or(0);
-                self.session.change_scenario_timer(match action.kind {
+                session.change_scenario_timer(match action.kind {
                     23 => ScenarioTimerAction::Start,
                     24 => ScenarioTimerAction::Stop,
                     25 => ScenarioTimerAction::Extend(seconds),
@@ -2534,10 +2660,10 @@ impl Simulation {
             }
             85 => {
                 // Execute6DDB94/6E0250 stores the literal low byte in34A7.
-                self.session.set_vein_growth(value.unwrap_or(0));
+                session.set_vein_growth(value.unwrap_or(0));
             }
             110 => {
-                effects.extend(Vec::from(self.session.pause_scenario(value.unwrap_or(0))));
+                effects.extend(Vec::from(session.pause_scenario(value.unwrap_or(0))));
                 // ScenarioPause684060 pauses elapsed time and Vox inline,
                 // before a following result action or House's Vox poll.
                 if let Some(mut consumed) = frame_effects.prefix_effects_consumer() {
@@ -2550,18 +2676,18 @@ impl Simulation {
                 let Some(value) = value else {
                     return Some(false);
                 };
-                self.session.set_ice_growth(value);
+                session.set_ice_growth(value);
             }
             97 => {
                 // Execute6DD8EE..6DD910: SETE of current Scenario+34A5;
                 // no Rules, actor, House, waypoint or numeric-value gate.
-                self.session.toggle_train_crate();
+                session.toggle_train_crate();
             }
             86 => {
                 let Some(value) = value else {
                     return Some(false);
                 };
-                self.ore_growth_config.set_enabled_from_trigger(value);
+                ore_growth_config.set_enabled_from_trigger(value);
             }
             46 | 47 => {
                 let locked = action.kind == 46;
@@ -2574,9 +2700,9 @@ impl Simulation {
                     effects.push(TriggerEffect::CancelPlacementModes);
                 }
                 let was_locked = if locked {
-                    self.session.lock_input()
+                    session.lock_input()
                 } else {
-                    self.session.unlock_input()
+                    session.unlock_input()
                 };
                 effects.push(TriggerEffect::InputLockChanged { locked, was_locked });
             }
@@ -2589,15 +2715,14 @@ impl Simulation {
                 // the raw normal component is stored. The published snapshot
                 // includes that store: Cell refresh reads ambient/Ground/Level,
                 // not RGB, and the explicit palette operation preserves order.
-                let rgb = self
-                    .session
+                let rgb = session
                     .lighting_mut()
                     .retint_normal_component((action.kind - 142) as usize, value);
                 publish_global_lighting(
-                    &self.session,
-                    &mut self.lighting_sources,
-                    &self.lightning_storm,
-                    &self.psychic_dominator,
+                    session,
+                    lighting_sources,
+                    lightning_storm,
+                    psychic_dominator,
                     crate::sim::light_sources::PaletteUpdate::Normal(rgb),
                 );
             }
@@ -2605,14 +2730,14 @@ impl Simulation {
                 let Some(value) = value else {
                     return Some(false);
                 };
-                let storm = crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm);
-                self.session.lighting_mut().set_ambient_light(value, storm);
+                let storm = crate::sim::superweapon::lightning_storm::raging(lightning_storm);
+                session.lighting_mut().set_ambient_light(value, storm);
             }
             71 | 72 => {
                 let Some(bits) = value else {
                     return Some(false);
                 };
-                self.session
+                session
                     .lighting_mut()
                     .set_ambient_change_input(action.kind == 72, bits);
             }
@@ -2622,7 +2747,13 @@ impl Simulation {
                 let Some(value) = value else {
                     return Some(false);
                 };
-                self.set_object_type_tech_level(action.inline_type_name(), value, rules);
+                crate::sim::world::set_object_type_tech_level(
+                    type_tech_levels,
+                    houses,
+                    action.inline_type_name(),
+                    value,
+                    rules,
+                );
             }
             1 | 2 | ACTION_ANNOUNCE_WIN | ACTION_ANNOUNCE_LOSE | ACTION_END_SCENARIO => {
                 //6DEA37/6DEA67 and6DDD77/6DDD93/6DDDAF use PlayerPtr, not the
@@ -2647,16 +2778,16 @@ impl Simulation {
                     _ => unreachable!("matched native outcome action"),
                 };
                 return Some(request_player_outcome(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &mut self.session,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.trigger_effects,
-                    &mut self.sound_events,
-                    &mut self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    &self.super_weapons,
+                    entities,
+                    interner,
+                    session,
+                    fog,
+                    house_alliances,
+                    trigger_effects,
+                    sound_events,
+                    houses,
+                    terrain,
+                    super_weapons,
                     request,
                     rules,
                     frame_effects,
