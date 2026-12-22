@@ -115,7 +115,8 @@ pub(crate) enum PointerExpiryControl {
 
 /// What one synchronous receiver lifecycle tree carries, including nested
 /// survivor Reveal as well as UnInit: the match's rules, a reveal's requested
-/// facing and the frame's effects handle, held by value and lent for this tree with
+/// facing, the game-active flag UnInit gives a building's Limbo, and the
+/// frame's effects handle, held by value and lent for this tree with
 /// [`FrameEffects::reborrow`]; a nested call takes [`Self::reborrow`].
 pub struct UninitContext<'a> {
     rules: &'a RuleSet,

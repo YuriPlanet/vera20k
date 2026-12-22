@@ -2870,11 +2870,11 @@ fn regrow_fog_at_cell(
     if !in_bounds(cell) {
         return;
     }
-    let begin = |fog: &mut FogState, resolved_terrain: Option<&ResolvedTerrainGrid>, cell| {
+    let begin = |fog: &mut FogState, cell| {
         let cells = resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         fog.begin_fog_regrowth_cell(viewer, cell, cells.as_ref())
     };
-    let mut stack = vec![(cell, 0usize, begin(fog, resolved_terrain, cell))];
+    let mut stack = vec![(cell, 0usize, begin(fog, cell))];
     while let Some((current, ordinal, _)) = stack.last_mut() {
         if *ordinal == 8 {
             let (current, _, was_known) = stack.pop().unwrap();
@@ -2917,7 +2917,7 @@ fn regrow_fog_at_cell(
             },
         );
         if recurse && in_bounds {
-            stack.push((next, 0, begin(fog, resolved_terrain, next)));
+            stack.push((next, 0, begin(fog, next)));
         }
     }
 }
