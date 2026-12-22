@@ -913,6 +913,7 @@ impl SimTeamReinforcements for Simulation {
             self.close_object_placement_scope(bracket);
             if !placed {
                 //65F016 decrements A8E7AC before the scalar deleting destructor.
+                log::warn!("Chrono reinforcement: no room for a unit near {origin:?}");
                 self.discard_constructed_limbo(member, rules, effects);
                 continue;
             }

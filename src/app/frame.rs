@@ -3725,6 +3725,7 @@ impl App {
                         renderer.game_frame_texture(),
                         &output.texture,
                     );
+                    draw_loadout_overlay(state, hide_ui, &mut encoder, &output.texture);
                     if !hide_ui {
                         let cheat_overlay = (!state.match_state.menus.is_open()
                             && state.match_state.cheat_panel().admitted()
@@ -3794,6 +3795,7 @@ impl App {
                         state
                             .renderer
                             .copy_game_frame_to(&mut encoder, &output.texture);
+                        draw_loadout_overlay(state, hide_ui, &mut encoder, &output.texture);
                         if !hide_ui
                             && !state.match_state.menus.is_open()
                             && state.match_state.cheat_panel().admitted()
@@ -4015,47 +4017,6 @@ impl App {
                 }
             }
         }
-        // What the players pick while they choose their dropship loadouts,
-        // for an observer, a live watcher or a replay.
-        #[cfg(feature = "video")]
-        let (hide_loadouts, hide_cursor) = (
-            state.renderer.video.hides_ui(),
-            state.renderer.video.hides_cursor(),
-        );
-        #[cfg(not(feature = "video"))]
-        let (hide_loadouts, hide_cursor) = (false, false);
-        let loadout_placement = battlefield_panel_placement(
-            &state.platform,
-            &state.renderer,
-            state.frontend.chrome.screen(),
-            &state.match_state,
-            &state.settings,
-        )
-        .filter(|_| !hide_loadouts && !state.match_state.menus.is_open());
-        let overlay_top = loadout_placement.and_then(|placement| {
-            crate::app::dropship_overlay::draw(
-                &state.renderer,
-                &state.match_state,
-                &state.strings,
-                placement,
-                &mut encoder,
-                &output.texture,
-            )
-        });
-        if overlay_top.is_some() && !hide_cursor {
-            // The software cursor stays over the overlay.
-            render::draw_software_cursor(
-                &state.renderer,
-                state.frontend.chrome.screen(),
-                &state.match_state.match_presentation,
-                &mut encoder,
-                &view,
-                game_render_output
-                    .as_ref()
-                    .and_then(|output| output.software_cursor),
-            );
-        }
-        state.renderer.loadout_overlay_message_top = overlay_top.unwrap_or(0);
         let overlay_now = crate::util::time::Instant::now();
         let (match_panel, sim_cpu) = if state.renderer.performance_overlay.is_visible() {
             let collect_sample = state.renderer.performance_overlay.sample_due(overlay_now);
@@ -4784,6 +4745,36 @@ fn performance_match_sample(
         profile: host.runtime()?.simulation.frame_profile().totals_ns(),
         loop_counts,
     })
+}
+
+/// What the players pick while they choose their dropship loadouts, for an
+/// observer, a live watcher or a replay: over the finished battlefield, under
+/// the match's window text and software cursor.
+fn draw_loadout_overlay(
+    state: &mut AppState,
+    hidden: bool,
+    encoder: &mut wgpu::CommandEncoder,
+    destination: &wgpu::Texture,
+) {
+    let placement = battlefield_panel_placement(
+        &state.platform,
+        &state.renderer,
+        state.frontend.chrome.screen(),
+        &state.match_state,
+        &state.settings,
+    )
+    .filter(|_| !hidden && !state.match_state.menus.is_open());
+    let message_top = placement.and_then(|placement| {
+        crate::app::dropship_overlay::draw(
+            &state.renderer,
+            &state.match_state,
+            &state.strings,
+            placement,
+            encoder,
+            destination,
+        )
+    });
+    state.renderer.loadout_overlay_message_top = message_top.unwrap_or(0);
 }
 
 #[cfg_attr(target_os = "android", allow(unused_variables))]

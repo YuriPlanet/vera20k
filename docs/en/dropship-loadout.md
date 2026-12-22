@@ -78,7 +78,9 @@ chooses it (a VERA20K key; it needs neither Ares nor Phobos):
 | `Chrono` | Every unit warps in around the player's start, as a Chrono reinforcement does (`[General] ChronoReinfDelay=`). |
 
 `Paradrop` and `Chrono` deliver every loadout on the battle's first frame and
-need no aircraft, team or trigger on the map. The start is the player's start
+need no aircraft, team or trigger on the map. The screen then offers no ships,
+which could not land there, and `DropshipOpenAtStart=no` delivers nothing. A
+unit that finds no room to land is lost. The start is the player's start
 position; in a campaign it is the house's base centre, else waypoint 98.
 Unknown values count as `Default`.
 

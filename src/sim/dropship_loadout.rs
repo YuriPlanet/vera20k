@@ -494,8 +494,14 @@ impl DropshipLoadouts {
         let country_mask = rules
             .country_index(interner.resolve(state.house_type_id()))
             .map_or(0, |index| 1u32.checked_shl(u32::from(index.0)).unwrap_or(0));
+        // A ship cannot land at a start: no plane drops it, no warp fits it.
+        let at_start = matches!(
+            rules.general.dropship_delivery,
+            DropshipDeliveryMode::Paradrop | DropshipDeliveryMode::Chrono
+        );
         let owned = |object: &ObjectType| {
             object.owner_mask(rules) & country_mask != 0
+                && !(at_start && object.naval)
                 && house_requirements_met(object, rules, state, country_mask)
         };
         let (allowable, maximums) = self.lists(house);

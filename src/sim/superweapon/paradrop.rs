@@ -649,6 +649,8 @@ pub(crate) enum Payload<'a> {
     Infantry(&'a str, u32),
     /// Ares SendPDPlane: each type its count times.
     Ares(&'a [TechnoTypeReference], &'a [i32]),
+    /// VERA: a dropship loadout's units. Otherwise as SendParadropPlanes.
+    Loadout(&'a [crate::sim::dropship_loadout::LoadoutType]),
 }
 
 impl Payload<'_> {
@@ -832,6 +834,12 @@ pub(crate) fn send_planes(
             count,
             frame_effects,
         ),
+        Payload::Loadout(units) => {
+            for unit in units {
+                let (category, id) = (unit.category, unit.id.as_str());
+                board_passengers(sim, rules, plane, owner, category, id, 1, frame_effects);
+            }
+        }
         // 100742B8..: only InfantryTypes and UnitTypes board.
         Payload::Ares(types, counts) => {
             for (ty, &count) in types.iter().zip(counts) {
@@ -888,14 +896,6 @@ pub(crate) fn drop_loadout(
     ) else {
         return false;
     };
-    let types: Vec<_> = cargo
-        .iter()
-        .map(|unit| TechnoTypeReference {
-            category: unit.category,
-            id: unit.id.clone(),
-        })
-        .collect();
-    let counts = vec![1; types.len()];
     let plane = house_paradrop_plane(&sim.interner, &sim.houses, rules, owner);
     let flown = send_planes(
         sim,
@@ -904,7 +904,7 @@ pub(crate) fn drop_loadout(
         plane,
         MissionType::ParadropApproach,
         target,
-        Payload::Ares(&types, &counts),
+        Payload::Loadout(cargo),
         frame_effects,
     );
     sim.apply_call_follow_ups(rules, frame_effects);

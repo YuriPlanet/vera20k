@@ -1282,8 +1282,6 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             );
             // Start_Scenario -> Dropship_Screen (0x004B6C30), before the first
             // simulation frame. The picks enter the synchronized command path.
-            // Observers, live watchers and replays get a read-only view of
-            // the players' picks while the shared phase runs.
             {
                 let replaying = state.frontend.replays.playing();
                 let opening = state

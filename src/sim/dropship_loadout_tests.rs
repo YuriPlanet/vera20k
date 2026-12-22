@@ -1108,3 +1108,16 @@ fn the_delivery_key_reads_each_mode_and_unknown_values_as_the_default() {
     let rules = RuleSet::from_ini(&IniFile::from_str(RULES)).unwrap();
     assert_eq!(rules.general.dropship_delivery, Mode::Default);
 }
+
+#[test]
+fn ships_are_not_offered_when_the_loadout_lands_at_the_start() {
+    for (delivery, offered) in [("Default", true), ("Paradrop", false), ("Chrono", false)] {
+        let ini = format!("{RULES}[General]\nDropshipDelivery={delivery}\n")
+            .replace("[MTNK]\n", "[MTNK]\nNaval=yes\n");
+        let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
+        let (sim, _, house) = world("StartingDropships=1\n", 1000);
+        let candidates = sim.dropship_candidates(&rules, house);
+        assert!(candidates.contains(&e1()), "{delivery}");
+        assert_eq!(candidates.contains(&mtnk()), offered, "{delivery}");
+    }
+}
