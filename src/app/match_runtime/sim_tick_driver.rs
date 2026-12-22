@@ -1819,7 +1819,7 @@ pub(crate) fn service_beside_tick<R>(
         #[cfg(target_os = "horizon")]
         let stick_blocked = match_state.paused()
             || match_state.network_wait.dialog_open()
-            || frontend.chrome.shell_exit().is_some();
+            || frontend.shell_exit.is_some();
         let (input, world) = match_state.camera_mut();
         let sampled = crate::app::input::camera::sample_mouse_scroll(
             platform,

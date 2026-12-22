@@ -2030,8 +2030,10 @@ impl App {
         let locally_paused_at_event = in_game && state.match_state.local_paused();
         let modifiers = state.platform.modifiers.live();
         // A shared pause must be resumable without a simulation tick,
-        // including while the local Options dialog is open.
+        // including while the local Options dialog is open. On Switch, Pause
+        // is the controller's Deploy button; the menu pauses there.
         if in_game
+            && !cfg!(target_os = "horizon")
             && code == KeyCode::Pause
             && !(modifiers.shift_key()
                 || modifiers.control_key()
@@ -4729,52 +4731,7 @@ impl ApplicationHandler for App {
                     &state.settings,
                     &state.exit,
                 );
-                // Switch command rows: pad chords dispatch the same hotkey
-                // commands as keys. Paused or locked sessions drop the edge
-                // just like a keyboard hotkey would.
-                let actions = state.platform.window.horizon_take_pad_actions();
-                if !actions.is_empty()
-                    && *state.frontend.chrome.screen() == GameScreen::InGame
-                    && !state.match_state.local_paused()
-                    && !crate::app::input::campaign_input::is_locked(
-                        &state.match_state.sim_runtime,
-                        state.match_state.session_mode(),
-                    )
-                {
-                    for id in actions {
-                        let Some(metadata) =
-                            crate::app::input::hotkeys::catalog::registered_commands()
-                                .iter()
-                                .find(|metadata| metadata.ini_name == id)
-                        else {
-                            continue;
-                        };
-                        crate::app::in_game_dispatch::hotkeys::handle_hotkey_pressed(
-                            &mut state.platform,
-                            &state.config,
-                            &mut state.renderer,
-                            &mut state.diag,
-                            &mut state.shell_art,
-                            &mut state.frontend,
-                            &mut state.dialogs,
-                            &state.shell_layout,
-                            &mut state.maps,
-                            &mut state.match_state,
-                            &state.shell_rules,
-                            &state.process_assets,
-                            &mut state.strings,
-                            &mut state.audio,
-                            &mut state.persistence,
-                            &mut state.settings,
-                            crate::app::input::hotkeys::HotkeyResolution::Command(
-                                metadata.command,
-                            ),
-                            // The key only reaches developer chords, which pad
-                            // rows never target; match the HUD's placeholder.
-                            winit::keyboard::KeyCode::F24,
-                        );
-                    }
-                }
+                crate::app::input_driver::run_pad_commands(state);
             }
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while
