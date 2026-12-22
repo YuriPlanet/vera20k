@@ -1193,8 +1193,8 @@ impl Simulation {
             Command::DeployMcv { entity_id } => {
                 // Phobos `DeployCommandClass_Execute` (hook 0x730B09): a
                 // BuildingType with DeployFire enters the Unload mission.
-                // Factory, GapGenerator, passengers and every other Unload
-                // arm keep their priority inside Mission_Unload.
+                // Factory, GapGenerator, a loaded absorber and every other
+                // Unload arm keep their priority inside Mission_Unload.
                 let building_deploy = rules.phobos()
                     && self
                         .substrate

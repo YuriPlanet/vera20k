@@ -563,11 +563,7 @@ fn mission_construction(
 /// (`0x0044D89C`). Native admits the shared absorber scan when either
 /// `UnitAbsorb=` (`Type+0x16AE`) or `InfantryAbsorb=` (`+0x16AF`) is set
 /// (`0x0044D8A7..0x0044D8DF`); the later success tail independently checks
-/// `InfantryAbsorb` (`0x0044DBA9..0x0044DBB7`). VERA runs that scan for
-/// `InfantryAbsorb=` only.
-///
-/// Residual: a loaded `UnitAbsorb=`-only building stops here without running
-/// the scan, so its vehicles stay inside. No retail type sets `UnitAbsorb=`.
+/// `InfantryAbsorb` (`0x0044DBA9..0x0044DBB7`).
 ///
 /// A `WeaponsFactory=` (`+0x16BD`)
 /// then takes its own arm; the factory arm below uses the shared Techno Door,
