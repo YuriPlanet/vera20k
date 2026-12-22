@@ -57,7 +57,9 @@ const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 19] = [
 /// Insert, Pause, Scroll Lock or Num Lock, so each of these means exactly one
 /// command whether or not the player has assigned that command a key of his own
 /// — which is what a fixed controller layout needs, and why they stay out of
-/// the keyboard file and out of Options.
+/// the keyboard file and out of Options. Only the console has them: a desktop
+/// keyboard's Insert, Pause, Scroll Lock and Num Lock stay the player's to bind.
+#[cfg(any(target_os = "horizon", all(test, tests_app_leaf)))]
 const PAD_CHORD_KEYS: [(u16, HotkeyCommand); 16] = [
     (0x7c, HotkeyCommand::ToggleSell),
     (0x7d, HotkeyCommand::ToggleRepair),
@@ -78,6 +80,7 @@ const PAD_CHORD_KEYS: [(u16, HotkeyCommand); 16] = [
     (0x90, HotkeyCommand::PlanningMode), // Num Lock holds Planning Mode.
 ];
 
+#[cfg(any(target_os = "horizon", all(test, tests_app_leaf)))]
 fn pad_chord_command(virtual_key: u16) -> Option<HotkeyCommand> {
     PAD_CHORD_KEYS
         .iter()
@@ -595,6 +598,7 @@ impl HotkeyBindings {
         // The console pad's own keys answer before the profile's bindings: they
         // are not part of the keyboard file, and a held shoulder must not turn
         // a chord into something else.
+        #[cfg(target_os = "horizon")]
         if let Some(command) = pad_chord_command(virtual_key) {
             return HotkeyResolution::Command(command);
         }
@@ -1095,6 +1099,7 @@ fn named_virtual_key(key: NamedKey) -> Option<u16> {
         NamedKey::NumLock => 0x90,
         // The D-pad's Guard: retail binds Scroll Lock to nothing, and no
         // other key here can carry it.
+        #[cfg(target_os = "horizon")]
         NamedKey::ScrollLock => 0x91,
         _ => return None,
     })
@@ -1425,6 +1430,39 @@ mod tests {
                 "0x{key:02x} belongs to the pad, not to the profile"
             );
         }
+    }
+
+    /// The pad's keys are the console's alone: a desktop keyboard's own
+    /// Num Lock, Pause and Insert run nothing until the player binds them.
+    #[cfg(not(target_os = "horizon"))]
+    #[test]
+    fn a_desktop_keyboard_keeps_the_keys_the_controller_chords_use() {
+        let press = |bindings: &HotkeyBindings, key| {
+            bindings.resolve_event(
+                &Key::Named(key),
+                KeyLocation::Standard,
+                ModifiersState::empty(),
+            )
+        };
+        let mut bindings = HotkeyBindings::default();
+        for key in [
+            NamedKey::NumLock,
+            NamedKey::Pause,
+            NamedKey::Insert,
+            NamedKey::ScrollLock,
+            NamedKey::F13,
+        ] {
+            assert_eq!(
+                press(&bindings, key),
+                HotkeyResolution::Unhandled,
+                "{key:?}"
+            );
+        }
+        bindings.assign(HotkeyCommand::StopObject, 0x2d).unwrap();
+        assert_eq!(
+            press(&bindings, NamedKey::Insert),
+            HotkeyResolution::Command(HotkeyCommand::StopObject)
+        );
     }
 }
 
