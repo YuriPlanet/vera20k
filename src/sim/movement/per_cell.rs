@@ -1407,6 +1407,25 @@ impl Simulation {
             return;
         };
         if object.harvester || object.weeder {
+            // VERA fix for #6778. Hover's Path_And_Arrival (0x00516575,
+            // 0x005166CC) stops it and invokes Set_Destination(NULL) while
+            // contact 0 is still the War Factory. The factory arm
+            // (0x00742D46..0x00742E37, `unit_factory_exit_arm`) keeps that
+            // arrived NavCom and clears the navigation list. RequestClearance
+            // above now clears the contact, leaving NavCom pointing at the
+            // Unit's own cell; Search_For_Tiberium (`0x004DCFE7`) then skips
+            // every scan and Mission_Harvest treats it as driving forever.
+            // A retail product takes the exit track with no NavCom, so only a
+            // non-Drive product that reached the exit cell through NavCom
+            // reaches this. Clear the arrived destination now that the
+            // factory no longer owns it; the building Scatter tail below and
+            // the existing Harvest scan then continue normally.
+            if contact.is_some_and(|contact| self.is_weapons_factory(contact, rules))
+                && nav_com == Some(NavTargetRef::cell(cell.0, cell.1))
+                && let Some(unit) = self.substrate.entities.get_mut(id)
+            {
+                unit.navigation.stop_moving();
+            }
             // Type+E0E/E0F at73A9AE/73A9C2 select73AAE6. PUSH1/PUSH0xA
             // at73AAE9/73AAEB calls Queue_Mission(+1E8) at73AAEF, after
             // radio8's reciprocal cleanup and before the later Ready call.
