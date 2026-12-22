@@ -96,6 +96,17 @@ pub fn can_attach_effect(
             return false;
         }
     }
+    effect_admits_type(category, object, effect)
+}
+
+/// `AffectsTarget`, `AffectTypes` and `IgnoreTypes` against a techno's class
+/// and type. A conversion re-checks a held effect with these alone
+/// (`TechnoExt::UpdateSelfOwnedAttachEffects`).
+fn effect_admits_type(
+    category: crate::rules::object_type::ObjectCategory,
+    object: &crate::rules::object_type::ObjectType,
+    effect: &AttachEffectType,
+) -> bool {
     if !effect.affects_target.allows(category) {
         return false;
     }

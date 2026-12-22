@@ -1896,3 +1896,138 @@ fn phobos_attach_effects_tick_and_expire_on_idle_objects_during_advance_tick() {
         "idle building's Phobos AttachEffect must expire during normal advance_tick"
     );
 }
+
+fn convert(
+    sim: &mut Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    id: u64,
+    to: &str,
+) -> Vec<String> {
+    let target = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: to.to_owned(),
+    };
+    assert!(sim.convert_techno_type(
+        id,
+        &target,
+        rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    held_effects(sim, rules, id)
+}
+
+fn held_effects(sim: &Simulation, rules: &crate::rules::ruleset::RuleSet, id: u64) -> Vec<String> {
+    let types = rules.attach_effect_types();
+    [
+        "OWN", "KEPT", "SHARED", "FRESH", "COUNTRY", "OUTSIDE", "PICKY",
+    ]
+    .into_iter()
+    .filter(|name| {
+        let index = types.index_of(name);
+        sim.entities()
+            .get(id)
+            .expect("live entity")
+            .phobos_attach_effects()
+            .instances()
+            .iter()
+            .any(|instance| Some(instance.type_index()) == index)
+    })
+    .map(str::to_owned)
+    .collect()
+}
+
+fn conversion_text() -> String {
+    format!(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=A\n1=B\n\
+         [Americans]\nAttachEffect.AttachTypes=COUNTRY\n\
+         [A]\nStrength=1000\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=OWN,KEPT,SHARED\n\
+         [B]\nStrength=1000\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=SHARED,FRESH\n\
+         [HIT]\n{ALL_HIT}\
+         [EXPW]\nDamage=5\nRange=1\nWarhead=HIT\n\
+         [AttachEffectTypes]\n0=OWN\n1=KEPT\n2=SHARED\n3=FRESH\n4=COUNTRY\n\
+         5=OUTSIDE\n6=PICKY\n\
+         [OWN]\nDuration=-1\nFirepowerMultiplier=2\nExpireWeapon=EXPW\n\
+         ExpireWeapon.TriggerOn=expire\n\
+         [KEPT]\nDuration=-1\nAllowTransfer.Convert=yes\n\
+         [SHARED]\nDuration=-1\n\
+         [FRESH]\nDuration=-1\nFirepowerMultiplier=3\n\
+         [COUNTRY]\nDuration=-1\n\
+         [OUTSIDE]\nDuration=-1\n\
+         [PICKY]\nDuration=-1\nAffectTypes=A\n"
+    )
+}
+
+/// Phobos `TechnoExt::UpdateSelfOwnedAttachEffects`: the old type's own
+/// effects leave unless the new type attaches them or
+/// `AllowTransfer.Convert=yes`, effects from the country or from outside
+/// stay when they admit the new type, and the new type's own list attaches.
+#[test]
+fn a_type_conversion_swaps_the_types_own_effects() {
+    let (mut sim, rules) = arena_scene(&conversion_text(), 17);
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .get_mut(&owner)
+        .expect("arena house")
+        .set_country_for_test(Some(owner));
+    let unit = spawn(&mut sim, &rules, "A", "Americans", 20, 20);
+    for name in ["OUTSIDE", "PICKY"] {
+        let index = rules.attach_effect_types().index_of(name).unwrap();
+        let mut list = sim
+            .substrate
+            .entities
+            .get_mut(unit)
+            .unwrap()
+            .take_phobos_attach_effects();
+        list.attach(
+            index,
+            AttachEffectParams::default(),
+            &rules.attach_effect_types().types()[index],
+            AttachPolicy::default(),
+            Some(AttachSource {
+                invoker: None,
+                source: Some(1),
+                invoker_house: None,
+            }),
+            &[],
+            AttachEffectDurationFactors::default(),
+        );
+        sim.substrate
+            .entities
+            .get_mut(unit)
+            .unwrap()
+            .set_phobos_attach_effects(list);
+    }
+    sim.update_phobos_attach_effects(unit, &rules);
+    let firepower = |sim: &Simulation| {
+        sim.entities()
+            .get(unit)
+            .unwrap()
+            .phobos_stat_multipliers()
+            .firepower
+    };
+    assert_eq!(firepower(&sim), 2.0);
+    assert_eq!(
+        held_effects(&sim, &rules, unit),
+        ["OWN", "KEPT", "SHARED", "COUNTRY", "OUTSIDE", "PICKY"]
+    );
+
+    assert_eq!(
+        convert(&mut sim, &rules, unit, "B"),
+        ["KEPT", "SHARED", "FRESH", "COUNTRY", "OUTSIDE"]
+    );
+    assert_eq!(
+        attach_count(&sim.substrate.entities, unit),
+        5,
+        "the shared effect is refreshed, not added again"
+    );
+    assert_eq!(health(&sim, unit), 995, "OWN's expire weapon went off");
+    sim.update_phobos_attach_effects(unit, &rules);
+    assert_eq!(firepower(&sim), 3.0, "the new type's effect works");
+
+    assert_eq!(
+        convert(&mut sim, &rules, unit, "A"),
+        ["OWN", "KEPT", "SHARED", "COUNTRY", "OUTSIDE"]
+    );
+}
