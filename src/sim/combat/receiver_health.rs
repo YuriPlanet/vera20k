@@ -5,7 +5,7 @@
 use super::object_health::{HealthCallback, HitFacts, LiveObject, ObjectHit};
 use super::receiver_call::ReceiverDamage;
 use super::*;
-use crate::sim::ext_modules::{DecideAsk, ModuleEvent};
+use crate::sim::ext_modules::{DecideAsk, ModuleEvent, ModuleShot};
 use crate::sim::houses::Houses;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -142,6 +142,29 @@ fn take_damage_ask(
             Some(answer.clamp(0, i64::from(i32::MAX)))
         })
     })
+}
+
+/// Raises a Wasm module's `HitByWarhead` and `HitTarget` for `event`, which
+/// left `damage` on its object ([`ModuleEvent::hits`]).
+fn raise_hits(
+    world: &mut Simulation,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+    event: &EntityDamageEvent,
+    shot: Option<ModuleShot>,
+    damage: i32,
+) {
+    let hits = ModuleEvent::hits(
+        &world.trigger_runtime,
+        &world.interner,
+        rules,
+        event,
+        shot,
+        damage,
+    );
+    for hit in hits.into_iter().flatten() {
+        world.raise_module_event(rules, effects, hit);
+    }
 }
 
 /// Ares ObjectClass_ReceiveDamage_Culling (10053A10): whether a positive
@@ -472,12 +495,13 @@ pub(super) fn commit_receiver_health(
     receiver_outcome: Option<ResolvedReceiveDamage>,
     psychedelic_transition: Option<PsychedelicTransition>,
     effects: &mut FrameEffects<'_>,
+    shot: Option<ModuleShot>,
     execute_world_callbacks: bool,
 ) -> Option<ReceiverHealthCommit> {
     let target_id = event.target_id;
     let receive_outcome = receiver_outcome?.outcome;
     if let Some(value) = receive_outcome.psychedelic_value {
-        return commit_psychedelic(
+        let commit = commit_psychedelic(
             &mut world.substrate.entities,
             &world.house_alliances,
             &world.interner,
@@ -485,6 +509,14 @@ pub(super) fn commit_receiver_health(
             value,
             psychedelic_transition,
         );
+        if commit.is_some() && execute_world_callbacks {
+            raise_hits(world, rules, effects, event, shot, value);
+        }
+        return commit;
+    }
+    if execute_world_callbacks && receive_outcome.accepted && !receive_outcome.apply_object_damage {
+        // An accepted packet of zero: Object's body below never sees it.
+        raise_hits(world, rules, effects, event, shot, 0);
     }
     let source_owner = live_source_owner(&world.substrate.entities, event);
     let (target, building_entry_frame) = {
@@ -593,6 +625,9 @@ pub(super) fn commit_receiver_health(
             if damaged && world.trigger_runtime.module_listens(EVENT_TAKE_DAMAGE) {
                 let taken = take_damage_event(&world.interner, rules, event, packet);
                 world.raise_module_event(rules, effects, taken);
+            }
+            if execute_world_callbacks {
+                raise_hits(world, rules, effects, event, shot, packet);
             }
             if damaged
                 && world.trigger_runtime.module_listens(EVENT_FATAL_DAMAGE)

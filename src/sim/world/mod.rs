@@ -315,7 +315,7 @@ pub use object_entry::{EntryReadContext, FootEntryReceiver, entry_reads};
 pub use substrate::DeferredDeleteQueue;
 pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
-pub(crate) use vera20k_sim_order::sim::logic_vector::LogicVector;
+pub use vera20k_sim_order::sim::logic_vector::LogicVector;
 pub use world_map::WorldMap;
 pub(crate) use world_spawn::MoverFacts;
 pub use world_spawn::TypeFacts;

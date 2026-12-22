@@ -58,6 +58,7 @@ pub(crate) use decide::{
     module_grants_production, module_refuses_production, production_queued_ask,
 };
 pub use decide::{DecideAsk, Decided};
+pub(crate) use event_types::ModuleShot;
 pub use event_types::{ModuleEvent, ModuleOffer};
 pub(crate) use event_types::{
     module_bridge_offers, raise_module_global_stock_event, raise_module_line_events,

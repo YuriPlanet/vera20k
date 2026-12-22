@@ -419,6 +419,9 @@ impl Simulation {
         }
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);
+        // One visit's detonations are one bullet's.
+        self.projectiles
+            .begin_detonation(detonations[0].projectile_id);
         let commit = crate::sim::combat::world_receiver::commit_projectiles(
             self,
             &mut run,
@@ -426,6 +429,7 @@ impl Simulation {
             rules,
             overlay_registry,
         );
+        self.projectiles.end_detonation();
         let terrain_navigation_changed_cells = run.finish();
 
         #[cfg(any(test, feature = "test-support"))]

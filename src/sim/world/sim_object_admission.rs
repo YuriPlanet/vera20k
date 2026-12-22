@@ -131,6 +131,29 @@ pub(crate) fn construct_projectile(
 }
 
 impl Simulation {
+    /// Leaves a Wasm module's `ProjectileIncoming` (RFC 0001 appendix 4.3)
+    /// for the world caller: bullet `id` of `source` was admitted at `target`.
+    pub(crate) fn announce_incoming(
+        &mut self,
+        id: u64,
+        target: crate::sim::projectile::ProjectileTarget,
+        source: u64,
+    ) {
+        if let crate::sim::projectile::ProjectileTarget::Entity(target) = target
+            && self
+                .trigger_runtime
+                .module_listens(vera20k_wasm_ext_abi::triggers::EVENT_PROJECTILE_INCOMING)
+        {
+            self.substrate.call_follow_ups.push(
+                crate::sim::world::CallFollowUp::ProjectileIncoming {
+                    projectile: id,
+                    target,
+                    source,
+                },
+            );
+        }
+    }
+
     pub fn admit_projectile(
         &mut self,
         stable_id: u64,
@@ -272,6 +295,7 @@ impl Simulation {
                 stable_id,
                 projectile,
             );
+            self.announce_incoming(stable_id, projectile.target, projectile.source_id);
             unlimbo_alpha_shape(
                 &self.substrate.entities,
                 &self.substrate.anims,
