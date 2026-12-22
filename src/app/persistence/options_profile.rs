@@ -484,6 +484,11 @@ pub struct RetailOptionsProfile {
     /// voice never names it. Client presentation only: no sim, audio, state
     /// hash or network protocol reads it. Off by default.
     detailed_eva_text: bool,
+    /// `[VERA] EvaNotificationCompensation=`: accessibility audio throttle
+    /// level (`0` = Off, `1` = Low, `2` = Medium, `3` = High). Client
+    /// presentation only: gates only EVA audio feedback while radar pings and
+    /// text notifications remain intact. Off by default.
+    eva_notification_compensation: u8,
     /// `[VERA] ConvenienceHelp=`: VERA's umbrella switch for the quick status
     /// rows drawn as extra world tags — building repair and ammo reload today,
     /// more convenience lines later. Client presentation only: no sim, audio,
@@ -556,6 +561,9 @@ pub struct RetailOptionsProfile {
     /// `[VERA] BuildPerimeter=`: draw the build area perimeter when placing a
     /// building. Client presentation only.
     build_perimeter: bool,
+    /// `[VERA] PlacementPreview=`: draw a translucent preview of the selected
+    /// building when placing buildings. Client presentation only; default off.
+    placement_preview: bool,
     /// `[VERA] UpgradeSymbols=`: symbols of a unit's upgrade crate levels
     /// under it and a pop-up when it gains one. Client presentation only.
     /// Default on.
@@ -694,6 +702,8 @@ impl Default for RetailOptionsProfile {
             display: crate::ui::main_menu_dialogs::options::DisplayTarget::Auto,
             audio_output: String::new(),
             detailed_eva_text: false,
+            eva_notification_compensation:
+                crate::ui::main_menu_dialogs::options::EVA_NOTIFICATION_COMPENSATION_DEFAULT,
             convenience_help: false,
             building_production_queue: false,
             compact_super_timers: false,
@@ -708,6 +718,7 @@ impl Default for RetailOptionsProfile {
             left_support_power_scale: LeftSupportPowerScale::default(),
             left_support_power_numbers: false,
             build_perimeter: true,
+            placement_preview: false,
             upgrade_symbols: true,
             active_profile: String::new(),
         }
@@ -727,7 +738,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 87 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 89 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1085,6 +1096,13 @@ impl RetailOptionsProfile {
             self.custom_end_game_movie =
                 vera.read_bool("CustomEndGameMovie", self.custom_end_game_movie);
             self.detailed_eva_text = vera.read_bool("DetailedEvaText", self.detailed_eva_text);
+            self.eva_notification_compensation =
+                crate::ui::main_menu_dialogs::options::clamp_eva_notification_compensation(
+                    vera.read_int(
+                        "EvaNotificationCompensation",
+                        i32::from(self.eva_notification_compensation),
+                    ),
+                );
             self.convenience_help = vera.read_bool("ConvenienceHelp", self.convenience_help);
             self.building_production_queue =
                 vera.read_bool("BuildingProductionQueue", self.building_production_queue);
@@ -1116,6 +1134,7 @@ impl RetailOptionsProfile {
             // The retired Always value and unknown values read as off.
             self.build_perimeter =
                 vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
+            self.placement_preview = vera.read_bool("PlacementPreview", self.placement_preview);
             self.upgrade_symbols = vera.read_bool("UpgradeSymbols", self.upgrade_symbols);
             let active_profile = vera.read_string("ActiveProfile", &self.active_profile, 64);
             self.set_active_profile_id(&active_profile);
@@ -1410,6 +1429,10 @@ impl RetailOptionsProfile {
                     format_bool(self.detailed_eva_text).to_string(),
                 ),
                 (
+                    "EvaNotificationCompensation",
+                    self.eva_notification_compensation.to_string(),
+                ),
+                (
                     "ConvenienceHelp",
                     format_bool(self.convenience_help).to_string(),
                 ),
@@ -1464,6 +1487,10 @@ impl RetailOptionsProfile {
                 (
                     "BuildPerimeter",
                     i32::from(self.build_perimeter).to_string(),
+                ),
+                (
+                    "PlacementPreview",
+                    format_bool(self.placement_preview).to_string(),
                 ),
                 (
                     "UpgradeSymbols",
@@ -2051,6 +2078,14 @@ impl RetailOptionsProfile {
     pub fn detailed_eva_text(&self) -> bool {
         self.detailed_eva_text
     }
+    pub fn eva_notification_compensation(&self) -> u8 {
+        self.eva_notification_compensation
+    }
+    /// Whether detailed EVA text is active: either explicitly enabled or
+    /// auto-enabled while EVA Notification Compensation throttles audio.
+    pub fn effective_detailed_eva_text(&self) -> bool {
+        self.detailed_eva_text || self.eva_notification_compensation > 0
+    }
     pub fn convenience_help(&self) -> bool {
         self.convenience_help
     }
@@ -2108,6 +2143,16 @@ impl RetailOptionsProfile {
     /// switch and its own tick are both on.
     pub fn effective_build_perimeter(&self) -> bool {
         self.experimental_master && self.build_perimeter
+    }
+
+    pub fn placement_preview(&self) -> bool {
+        self.placement_preview
+    }
+
+    /// Whether the experimental building placement preview draws while its
+    /// master switch and its own tick are both on.
+    pub fn effective_placement_preview(&self) -> bool {
+        self.experimental_master && self.placement_preview
     }
 
     /// `[VERA] UpgradeSymbols=`: upgrade crate symbols under units.
@@ -2265,6 +2310,7 @@ macro_rules! stored_box {
             C::LeftSupportPowerBar => $($borrow)+ $profile.left_support_power_bar,
             C::LeftSupportPowerNumbers => $($borrow)+ $profile.left_support_power_numbers,
             C::BuildPerimeter => $($borrow)+ $profile.build_perimeter,
+            C::PlacementPreview => $($borrow)+ $profile.placement_preview,
             C::AllowCheats => $($borrow)+ $profile.skirmish_cheats,
         })
     }};
@@ -2370,6 +2416,14 @@ impl RetailOptionsProfile {
         self.wheel_zoom_smoothness =
             crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_smoothness(i32::from(
                 smoothness,
+            ));
+    }
+
+    /// The Options page's EVA Notification Compensation slider (`0..=3`).
+    pub fn choose_eva_notification_compensation(&mut self, level: u8) {
+        self.eva_notification_compensation =
+            crate::ui::main_menu_dialogs::options::clamp_eva_notification_compensation(i32::from(
+                level,
             ));
     }
 
@@ -3865,6 +3919,42 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
     }
 
+    #[test]
+    fn eva_notification_compensation_defaults_off_clamps_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+
+        let default_profile = read(b"");
+        assert_eq!(default_profile.eva_notification_compensation(), 0);
+        assert!(!default_profile.effective_detailed_eva_text());
+
+        let input = b"[VERA]\nEvaNotificationCompensation=2\nUnowned=keep\n";
+        let mut profile = read(input);
+        assert_eq!(profile.eva_notification_compensation(), 2);
+        assert!(!profile.detailed_eva_text());
+        assert!(profile.effective_detailed_eva_text());
+
+        let written = profile.transform_settings(input);
+        let reloaded = read(&written);
+        assert_eq!(reloaded.eva_notification_compensation(), 2);
+        assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+
+        assert_eq!(
+            read(b"[VERA]\nEvaNotificationCompensation=-5\n").eva_notification_compensation(),
+            0
+        );
+        assert_eq!(
+            read(b"[VERA]\nEvaNotificationCompensation=99\n").eva_notification_compensation(),
+            3
+        );
+
+        profile.choose_eva_notification_compensation(99);
+        assert_eq!(profile.eva_notification_compensation(), 3);
+        profile.choose_eva_notification_compensation(0);
+        assert_eq!(profile.eva_notification_compensation(), 0);
+        assert!(!profile.effective_detailed_eva_text());
+    }
+
     /// The build queue is a player option, off by default, with no ruleset
     /// presence: it round-trips through VERA.INI like the other VERA boxes.
     #[test]
@@ -4202,5 +4292,32 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
         let bad_ini = read(b"[VERA]\nCopilot=../escape.wasm\n");
         assert!(bad_ini.copilot().is_empty());
+    }
+
+    #[test]
+    fn placement_preview_defaults_off_and_requires_experimental_master() {
+        let mut profile = RetailOptionsProfile::default();
+        assert!(!profile.placement_preview());
+        assert!(!profile.effective_placement_preview());
+        profile.tick_box(LauncherCheckboxId::PlacementPreview, true);
+        assert!(profile.placement_preview());
+        assert!(!profile.effective_placement_preview());
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(profile.effective_placement_preview());
+        profile.tick_box(LauncherCheckboxId::PlacementPreview, false);
+        assert!(!profile.effective_placement_preview());
+    }
+
+    #[test]
+    fn placement_preview_tick_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(!read(b"").placement_preview());
+        for on in [false, true] {
+            let mut profile = read(b"");
+            profile.tick_box(LauncherCheckboxId::PlacementPreview, on);
+            let reloaded = read(&profile.transform_settings(b""));
+            assert_eq!(reloaded.placement_preview(), on);
+        }
     }
 }

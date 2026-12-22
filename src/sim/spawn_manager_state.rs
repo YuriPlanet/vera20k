@@ -326,6 +326,29 @@ impl SpawnManagerState {
         }
     }
 
+    /// Empty slot `index`, which regenerates its child, and answer the slot
+    /// as it was.
+    pub fn vacate_slot(&mut self, index: usize, frame: i32) -> SpawnSlot {
+        let slot = self.slots[index];
+        self.regenerate_slot(index, frame);
+        self.slots[index].is_missile_spawn = false;
+        slot
+    }
+
+    /// `count` more slots, each to get its first child `regen_rate` frames
+    /// after `frame`.
+    pub fn add_regenerating_slots(&mut self, count: usize, frame: i32, regen_rate: u32) {
+        self.slots.extend((0..count).map(|_| SpawnSlot {
+            timer: CdTimer::started(frame, regen_rate as i32),
+            ..SpawnSlot::regenerating(frame, false)
+        }));
+    }
+
+    /// Take the last slot off the pool.
+    pub fn pop_slot(&mut self) -> Option<SpawnSlot> {
+        self.slots.pop()
+    }
+
     /// The ManagerMode (`+0x70`).
     pub fn mode(&self) -> SpawnManagerMode {
         self.mode

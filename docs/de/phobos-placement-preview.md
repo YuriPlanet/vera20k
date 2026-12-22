@@ -40,6 +40,12 @@ PlacementPreview.Translucency=          ; 0|25|50|75; unset inherits the global
 
 Die oben genannten b36-Namen ersetzen die älteren `BuildingPlacementGrid.TranslucentLevel`, `BuildingPlacementPreview.DefaultTranslucentLevel`, `PlacementPreview.Show` und `PlacementPreview.TranslucentLevel`. Es werden nur die b36-Schlüssel gelesen. `ShowBuildingPlacementPreview` wird ebenfalls durch `ShowPlacementPreview` ersetzt.
 
+## Die Vorschau ohne Phobos
+
+Ein Spieler kann die Vorschau für jedes Spiel einschalten, auch für das Original: in den Optionen unter **Experimentell → Gebäude-Platzierungsvorschau**, mit **Experimentelle Funktionen aktivieren (Hauptschalter)** (`[VERA] ExperimentalMaster=yes` und `[VERA] PlacementPreview=yes` in `VERA.INI`). Sie ist standardmäßig aus und ändert nur, was dieser Spieler sieht.
+
+Sie zeichnet dasselbe Bild wie unten beschrieben, mit 50 % Deckkraft, sofern der Typ oder eine aktive Phobos-Vorschau nichts anderes festlegt, und färbt es rot, wo das Gebäude nicht platziert werden kann. Ein Typ mit `PlacementPreview=no` zeigt weiterhin keine. Eine Mauer ohne eigene Grafik nimmt die Grafik ihres `ToOverlay=`-Overlays. Wo auch Phobos seine Vorschau zeichnet, gibt es nur einen Geist, mit der Rotfärbung.
+
 ## Testszenario
 
 `tests/maps/phobos-placement-preview.map` ist eine interaktive Szene mit einem menschlichen MCV und einer `GAPOWR`-Ausnahme `PlacementPreview.Translucency=25`. MCV entfalten, dann einen `GAPOWR` platzieren: Der Geist hat 75 % Deckkraft (global 50 %), und das Raster hat bei aktivem Client-Schalter 75 % Deckkraft. Die Karte stammt aus der Tint-Szene und wird nicht von `tools.scale_map` erzeugt; siehe `tests/maps/phobos-placement-preview.md`.
@@ -56,7 +62,7 @@ Die Vorschau wird auf `Cell2Coord(cell, floor + Offset.Z)` zentriert, auf den Bi
 
 `PlacementGrid.Translucency` gilt, während ein Gebäude platziert wird. `PlacementGrid.TranslucencyWithPreview` ersetzt es, wenn sowohl `PlacementPreview` als auch `ShowPlacementPreview` aktiviert sind, auch wenn das aktuelle Gebäude `PlacementPreview=no` festlegt (der native Grid-Hook konsultiert den Typ nicht). Die Werte verwenden die native Zuordnung 0/25/50/75 (0 = undurchsichtig, 25 = 75 % Deckkraft, 50 = 50 %, 75 = 25 %).
 
-Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhandene alpha-gemischte Oberflächenmaterial übermittelt. Der Strip-Cache ist pro Spiel und nach Typ, erstellter Form/Palette und Platzierungshausfarbe codiert.
+Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhandene alpha-gemischte Oberflächenmaterial übermittelt. Von einer SHP wird nur das gezeichnete Einzelbild hochgeladen. Es bleibt pro Spiel erhalten, nach Typ, gesetztem Shape/ShapeFrame/Palette und Farbe des platzierenden Hauses.
 
 ## Wo VERA20K es besitzt
 
@@ -75,4 +81,4 @@ Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhande
 - Der Geist zeichnet nur das Rumpf-/Aufbaubild; Startnummern, Aufbauanimationen, Schatten und eingebettete Schatten sind nicht Teil der Platzierungsvorschau.
 - Der Client-Switch folgt standardmäßig der Quelle (`yes`); im UI-Dokument steht `no`. Die globalen Regeln sind weiterhin standardmäßig auf `no` eingestellt, daher müssen beide aktiviert sein.
 - gamemd zeichnet die automatischen Wandfüllmarkierungen (`0x6D5730`/`0x6D59D0`/`0x6D5C50`) nach dem `0x6D528A`-Hook; VERA zeichnet die Vorschau nach jeder PLACE-Zelle, die sich nur beim Platzieren von Wänden unterscheidet.
-- Noch gibt es keinen Test, der die Vorschaubild-, Frame- oder Palettenauswahl mit Retail-Ressourcen oder nativer Ausgabe vergleicht.
+- Noch gibt es keinen Test, der die Vorschaubild-, Frame- oder Palettenauswahl mit nativer Ausgabe vergleicht. Ein Test über die Retail-Dateien prüft, dass jedes Gebäude, das ein Spieler bauen kann, auf jedem Schauplatz eine Vorschau hat.

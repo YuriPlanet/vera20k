@@ -544,6 +544,78 @@ pub(crate) fn kill_all_spawns_with_context(
     }
 }
 
+/// Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:342..464`): the pool
+/// of object `owner_id`, just converted into `destination`.
+///
+/// - Another `Spawns=` type, or no manager yet: the old pool dies
+///   (`KillNodes`, [`kill_all_spawns`]) and the constructor's full pool
+///   replaces it.
+/// - The same type with another `SpawnsNumber=`: missing slots are added and
+///   get their child after the new type's `SpawnRegenRate`; excess ones
+///   leave from the end with their child ([`WorldSpawn::retire_child`]). The
+///   manager keeps its own rates and targets, as Phobos leaves them.
+/// - No `Spawns=`: the manager stays with its docked children, its target
+///   is cleared and the children that are out are retired.
+pub(crate) fn convert_spawn_manager(
+    sim: &mut Simulation,
+    owner_id: u64,
+    destination: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    let frame = sim.session.binary_frame();
+    let constructed = init_spawn_manager(destination, rules, &mut sim.interner, frame);
+    let held = sim
+        .substrate
+        .spawn_manager(owner_id)
+        .map(SpawnManagerState::spawn_type);
+    let mut context = UninitContext::new(rules).with_effects(frame_effects);
+    let Some(constructed) = constructed else {
+        if let Some(mut host) = WorldSpawn::new(sim, owner_id, context) {
+            clear_all_targets(&mut host);
+            host.retire_launched_children();
+        }
+        return;
+    };
+    if held == Some(constructed.spawn_type()) {
+        let Some(mut host) = WorldSpawn::new(sim, owner_id, context) else {
+            return;
+        };
+        let count = constructed.slots().len();
+        let missing = count.saturating_sub(host.manager_ref().slots().len());
+        if missing > 0 {
+            host.manager().add_regenerating_slots(
+                missing,
+                frame as i32,
+                destination.spawn_regen_rate,
+            );
+        }
+        while host.manager_ref().slots().len() > count {
+            let slot = host.manager().pop_slot();
+            if let Some(slot) = slot {
+                host.retire_child(slot);
+            }
+        }
+        return;
+    }
+    if held.is_some() {
+        kill_all_spawns_with_context(sim, owner_id, context.reborrow());
+    }
+    if sim.substrate.entities.get(owner_id).is_none() {
+        return;
+    }
+    // A slot's child is a name the pointer-expiry index reads.
+    if let Some(entity) = sim.substrate.entities.get_mut(owner_id) {
+        let _ = entity.note_names();
+    }
+    sim.substrate.spawn_managers.install(owner_id, *constructed);
+    if let Some(mut host) = WorldSpawn::new(sim, owner_id, context) {
+        for index in 0..host.manager_ref().slots().len() {
+            fill_slot(&mut host, index);
+        }
+    }
+}
+
 /// The world behind [`SpawnHost`]: the owner's manager and its children.
 struct WorldSpawn<'a, 'c> {
     sim: &'a mut Simulation,
@@ -585,6 +657,61 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
             .collect();
         for child in children {
             self.destroy_spawn_child(child);
+        }
+    }
+
+    /// The Phobos type conversion's end of a child whose slot is gone
+    /// (`Ext/Foot/Body.cpp:384..410`): it forgets its owner, then a docked
+    /// one, or a missile still on its launcher, which leaves the kamikaze
+    /// tracker, UnInits; a launched missile takes its own Health through
+    /// `C4Warhead`; an aircraft crashes.
+    fn retire_child(&mut self, slot: SpawnSlot) {
+        let Some(child) = slot.spawn() else {
+            return;
+        };
+        let Some((entity, status)) = self.sim.substrate.entities.get_mut_with_status(child) else {
+            return;
+        };
+        let docked = status.in_limbo()
+            || matches!(
+                slot.state(),
+                SpawnSlotState::ReadyDocked
+                    | SpawnSlotState::Reloading
+                    | SpawnSlotState::KamikazeWait
+            );
+        let _ = entity.note_names();
+        entity.seldom.spawn_owner_id.forget();
+        if docked {
+            if slot.state() == SpawnSlotState::KamikazeWait {
+                self.kamikaze_remove(child);
+            }
+            self.uninit(child);
+        } else if slot.is_missile_spawn() {
+            self.destroy_spawn_child(child);
+        } else {
+            let rules = self.context.rules();
+            self.sim
+                .foot_crash(child, None, rules, self.context.effects());
+        }
+    }
+
+    /// The pool of a type without `Spawns=` (`Ext/Foot/Body.cpp:428..463`):
+    /// every child that is out is retired and its slot regenerates.
+    fn retire_launched_children(&mut self) {
+        let frame = self.frame();
+        for index in 0..self.manager_ref().slots().len() {
+            let slot = self.manager_ref().slots()[index];
+            if slot.spawn().is_some()
+                && !matches!(
+                    slot.state(),
+                    SpawnSlotState::ReadyDocked
+                        | SpawnSlotState::Reloading
+                        | SpawnSlotState::Regenerating
+                )
+            {
+                let slot = self.manager().vacate_slot(index, frame);
+                self.retire_child(slot);
+            }
         }
     }
 

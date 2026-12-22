@@ -284,11 +284,13 @@ pub(super) fn controls(
                 bottom = bottom.max(y);
             }
             check_with_width(&mut row, Check::MixEditionPlaylists, x, bottom, 420);
+            let mut next_y = bottom + 26;
             if preference_visible(plan, Check::MouseWheelZoom) {
-                let zoom_y = bottom + 26;
-                slider(&mut row, Slider::WheelZoomStep, x, zoom_y, width);
-                slider(&mut row, Slider::WheelZoomSmoothness, right, zoom_y, width);
+                slider(&mut row, Slider::WheelZoomStep, x, next_y, width);
+                slider(&mut row, Slider::WheelZoomSmoothness, right, next_y, width);
+                next_y += 50;
             }
+            slider(&mut row, Slider::EvaNotificationCompensation, x, next_y, width);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.
@@ -347,6 +349,7 @@ pub(super) fn controls(
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);
             check_with_width(&mut row, Check::LeftSupportPowerNumbers, x, next_y + 90, 420);
             check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 420);
+            check_with_width(&mut row, Check::PlacementPreview, x, next_y + 144, 420);
         }
         Category::Extensions => {
             let upper = 50;
@@ -605,6 +608,20 @@ pub(super) fn shows_value(id: Slider) -> bool {
 
 fn slider(row: &mut impl FnMut(Control, RectPx), id: Slider, x: i32, y: i32, width: i32) {
     let setting = Setting::Slider(id);
+    if id == Slider::EvaNotificationCompensation {
+        // Place the caption above the track and the rate value label directly
+        // below the track, left-aligned, while keeping the authored 181x22 art.
+        row(
+            Control::Label(PageLabel::Caption(setting)),
+            RectPx::new(x, y, 200, 17),
+        );
+        row(Control::Setting(setting), RectPx::new(x, y + 21, width, 22));
+        row(
+            Control::Label(PageLabel::Step(id)),
+            RectPx::new(x, y + 46, width, 17),
+        );
+        return;
+    }
     let label_w = if shows_value(id) { width } else { width - 62 };
     row(
         Control::Label(PageLabel::Caption(setting)),

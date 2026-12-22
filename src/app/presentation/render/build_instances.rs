@@ -1905,8 +1905,8 @@ struct PlacementPreviewInstances {
 /// The current and pending PLACE cells. Tactical6D5030 suppresses the
 /// building ghost outside the map editor; Cell47EC90 supplies frame0, slope+2
 /// or the pending frame1. Keep one ordered stream rather than regrouping
-/// overlapping cells by admitted color. `process_assets` serves the Phobos
-/// ghost only, and `high_terrain` places it.
+/// overlapping cells by admitted color. `process_assets` serves the ghost
+/// only, and `high_terrain` places it.
 fn build_placement_preview(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -2027,6 +2027,7 @@ fn build_placement_preview(
             process_assets,
             preview,
             high_terrain,
+            settings.effective_placement_preview(),
         );
     }
     out
@@ -2047,10 +2048,66 @@ fn placement_grid_alpha(
     }
 }
 
+/// The live armed building type that owns the placement ghost.
+/// Product pointer expiry leaves an orphan type in the input state (matching
+/// `build_area_lines::active_building_target`), so only a placement with a
+/// live issuer may draw a ghost.
+fn active_placement_ghost_type(input: &crate::app::input::state::MatchInputState) -> Option<&str> {
+    input.building_placement_issuer()?;
+    input.armed_building_type()
+}
+
+const NEUTRAL_PLACEMENT_GHOST_TINT: [f32; 3] = [1.0, 1.0, 1.0];
+const INVALID_PLACEMENT_GHOST_TINT: [f32; 3] = [1.0, 0.45, 0.45];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PlacementGhostStyle {
+    alpha: f32,
+    tint: [f32; 3],
+}
+
+/// Whether and how the building ghost draws. Phobos draws it where the rules
+/// global, the client switch and the per-game Phobos switch admit it, and the
+/// player's `[VERA] PlacementPreview=` option draws it in every game. A type's
+/// own `PlacementPreview=no` and `PlacementPreview.Translucency=` hold for
+/// both. Only the option tints the ghost, red where the building can't be
+/// placed, so Phobos' own preview keeps its look.
+fn resolve_placement_ghost_style(
+    rules: &crate::rules::ruleset::RuleSet,
+    object: &crate::rules::object_type::ObjectType,
+    phobos_client_switch: bool,
+    vera_enabled: bool,
+    valid: bool,
+) -> Option<PlacementGhostStyle> {
+    let globals = rules.placement_preview_globals();
+    let phobos_active = rules.phobos() && globals.enabled && phobos_client_switch;
+    if !phobos_active && !vera_enabled {
+        return None;
+    }
+    if !object.placement_preview() {
+        return None;
+    }
+    let alpha = object
+        .placement_preview_translucency()
+        .map(crate::rules::phobos_placement_preview::Translucency::opacity)
+        .unwrap_or_else(|| {
+            if phobos_active {
+                globals.translucency.opacity()
+            } else {
+                crate::rules::phobos_placement_preview::Translucency::T50.opacity()
+            }
+        });
+    let tint = if vera_enabled && !valid {
+        INVALID_PLACEMENT_GHOST_TINT
+    } else {
+        NEUTRAL_PLACEMENT_GHOST_TINT
+    };
+    Some(PlacementGhostStyle { alpha, tint })
+}
+
 /// Phobos `TacticalClass_DrawPlacement_PlacementPreview 0x6D528A`: the
-/// per-type preview image at the current placement cell. The rules global,
-/// the client switch and the type's own `PlacementPreview=` must all admit it;
-/// the per-game Phobos switch also has to be on.
+/// per-type preview image at the current placement cell, where
+/// [`resolve_placement_ghost_style`] admits it.
 fn build_placement_ghost(
     renderer: &RendererState,
     sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
@@ -2060,26 +2117,26 @@ fn build_placement_ghost(
     process_assets: &ProcessAssets,
     preview: &crate::sim::production::BuildingPlacementPreview,
     high_terrain: crate::render::locomotor_visual::HighTerrainLift,
+    vera_enabled: bool,
 ) -> Vec<SpriteInstance> {
     let Some(rules) = rules else {
         return Vec::new();
     };
-    if !rules.phobos() {
-        return Vec::new();
-    }
-    let globals = rules.placement_preview_globals();
-    if !globals.enabled || !match_presentation.toggles().show_placement_preview() {
-        return Vec::new();
-    }
-    let Some(type_id) = input.armed_building_type() else {
+    let Some(type_id) = active_placement_ghost_type(input) else {
         return Vec::new();
     };
     let Some(object) = rules.object(type_id) else {
         return Vec::new();
     };
-    if !object.placement_preview() {
+    let Some(style) = resolve_placement_ghost_style(
+        rules,
+        object,
+        match_presentation.toggles().show_placement_preview(),
+        vera_enabled,
+        preview.valid,
+    ) else {
         return Vec::new();
-    }
+    };
     let Some(point) = crate::app::presentation::placement_preview::preview_screen_point(
         preview,
         object.placement_preview_offset(),
@@ -2101,9 +2158,6 @@ fn build_placement_ghost(
                 .get(owner)
         })
         .copied();
-    let translucency = object
-        .placement_preview_translucency()
-        .unwrap_or(globals.translucency);
     let (art, map_view) = match_presentation.placement_preview_build_parts_mut();
     art.build_instance(
         renderer.gpu.device(),
@@ -2117,7 +2171,9 @@ fn build_placement_ghost(
         map_view.theater_ext(),
         remap_house,
         point,
-        translucency.opacity(),
+        style.alpha,
+        style.tint,
+        vera_enabled,
     )
     .into_iter()
     .collect()
@@ -3024,5 +3080,130 @@ mod tests {
             .expect("enabled rules");
         assert_eq!(placement_grid_alpha(Some(&enabled), false), 0.25);
         assert_eq!(placement_grid_alpha(Some(&enabled), true), 0.75);
+    }
+
+    #[test]
+    fn placement_ghost_type_drops_on_cancel_and_pointer_expiry() {
+        let mut interner = crate::sim::intern::StringInterner::new();
+        let owner = interner.intern("Americans");
+        let mut input = crate::app::input::state::MatchInputState::new(Default::default());
+        assert_eq!(active_placement_ghost_type(&input), None);
+        assert!(input.begin_building_placement("GAPOWR", 7, owner));
+        assert_eq!(active_placement_ghost_type(&input), Some("GAPOWR"));
+
+        // ObjectPointerExpired clears product_id while leaving the orphan type
+        // in targeting_mode; the placement ghost must drop immediately.
+        input.building_placement_pointer_expired(7);
+        assert_eq!(active_placement_ghost_type(&input), None);
+
+        // Normal cancellation also drops the ghost immediately.
+        assert!(input.clear_building_placement());
+        assert!(input.begin_building_placement("GAPOWR", 8, owner));
+        assert_eq!(active_placement_ghost_type(&input), Some("GAPOWR"));
+        assert!(input.cancel_building_placement());
+        assert_eq!(active_placement_ghost_type(&input), None);
+    }
+
+    #[test]
+    fn placement_ghost_style_keeps_stock_off_and_pure_phobos_unchanged() {
+        let stock =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[BuildingTypes]\n0=GAPOWR\n1=GAWALL\n\
+                 [GAPOWR]\nStrength=750\n\
+                 [GAWALL]\nWall=yes\n",
+            ))
+            .expect("stock rules");
+        let gapowr = stock.object("GAPOWR").expect("GAPOWR");
+        let gawall = stock.object("GAWALL").expect("GAWALL");
+
+        // Switch off: stock produces no preview, matching baseline.
+        assert_eq!(
+            resolve_placement_ghost_style(&stock, gapowr, true, false, true),
+            None
+        );
+        assert_eq!(
+            resolve_placement_ghost_style(&stock, gawall, true, false, false),
+            None
+        );
+
+        // Switch on in stock YR: ~50% translucent; invalid cells tinted red.
+        assert_eq!(
+            resolve_placement_ghost_style(&stock, gapowr, true, true, true),
+            Some(PlacementGhostStyle {
+                alpha: 0.5,
+                tint: NEUTRAL_PLACEMENT_GHOST_TINT,
+            })
+        );
+        assert_eq!(
+            resolve_placement_ghost_style(&stock, gapowr, true, true, false),
+            Some(PlacementGhostStyle {
+                alpha: 0.5,
+                tint: INVALID_PLACEMENT_GHOST_TINT,
+            })
+        );
+        assert_eq!(
+            resolve_placement_ghost_style(&stock, gawall, false, true, true),
+            Some(PlacementGhostStyle {
+                alpha: 0.5,
+                tint: NEUTRAL_PLACEMENT_GHOST_TINT,
+            })
+        );
+        assert_eq!(
+            resolve_placement_ghost_style(&stock, gawall, false, true, false),
+            Some(PlacementGhostStyle {
+                alpha: 0.5,
+                tint: INVALID_PLACEMENT_GHOST_TINT,
+            })
+        );
+
+        // Pure Phobos path (VERA switch off) keeps exact Phobos alpha & neutral tint.
+        let phobos =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[AudioVisual]\nPlacementPreview=yes\nPlacementPreview.Translucency=75\n\
+                 [BuildingTypes]\n0=GAPOWR\n1=CUSTOM\n2=HIDDEN\n\
+                 [GAPOWR]\nStrength=750\n\
+                 [CUSTOM]\nPlacementPreview.Translucency=25\n\
+                 [HIDDEN]\nPlacementPreview=no\n",
+            ))
+            .expect("phobos rules");
+        let p_gapowr = phobos.object("GAPOWR").expect("GAPOWR");
+        let p_custom = phobos.object("CUSTOM").expect("CUSTOM");
+        let p_hidden = phobos.object("HIDDEN").expect("HIDDEN");
+
+        assert_eq!(
+            resolve_placement_ghost_style(&phobos, p_gapowr, false, false, true),
+            None
+        );
+        assert_eq!(
+            resolve_placement_ghost_style(&phobos, p_gapowr, true, false, false),
+            Some(PlacementGhostStyle {
+                alpha: 0.25,
+                tint: NEUTRAL_PLACEMENT_GHOST_TINT,
+            })
+        );
+        assert_eq!(
+            resolve_placement_ghost_style(&phobos, p_custom, true, false, false),
+            Some(PlacementGhostStyle {
+                alpha: 0.75,
+                tint: NEUTRAL_PLACEMENT_GHOST_TINT,
+            })
+        );
+        assert_eq!(
+            resolve_placement_ghost_style(&phobos, p_hidden, true, false, true),
+            None
+        );
+
+        // VERA switch on still respects per-building PlacementPreview=no and Translucency=.
+        assert_eq!(
+            resolve_placement_ghost_style(&phobos, p_hidden, true, true, true),
+            None
+        );
+        assert_eq!(
+            resolve_placement_ghost_style(&phobos, p_custom, false, true, false),
+            Some(PlacementGhostStyle {
+                alpha: 0.75,
+                tint: INVALID_PLACEMENT_GHOST_TINT,
+            })
+        );
     }
 }
