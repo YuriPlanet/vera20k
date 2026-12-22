@@ -278,7 +278,7 @@ fn load_named_palette(assets: &AssetManager, name: &str) -> Option<Palette> {
 
 /// `PlacementPreview.Shape=`. `None` where it is unset, missing or unreadable:
 /// the building's own art then draws, as Phobos' null TheaterSpecificSHP does.
-fn custom_preview_shp(
+pub(crate) fn custom_preview_shp(
     assets: &AssetManager,
     object: &ObjectType,
     theater_ext: &str,

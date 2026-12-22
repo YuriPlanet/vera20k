@@ -1,6 +1,6 @@
 //! Which shape and frame a building's placement preview draws.
 
-use super::placement_preview::building_preview_shp;
+use super::placement_preview::{building_preview_shp, custom_preview_shp};
 use crate::assets::asset_manager::AssetManager;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
@@ -124,7 +124,7 @@ fn a_preview_is_the_last_buildup_frame_or_else_the_body() {
 
     // One frame is drawn of a buildup whose frames side by side (10,000
     // pixels) pass the texture limit of many devices.
-    let body: (&str, &[(u16, u16)]) = ("GAWIDE.SHP", &[(70, 40); 2]);
+    let body: (&str, &[(u16, u16)]) = ("GGWIDE.SHP", &[(70, 40); 2]);
     assert_eq!(
         preview_of(
             "buildup",
@@ -160,6 +160,45 @@ fn a_preview_is_the_last_buildup_frame_or_else_the_body() {
         ),
         Some((0..0, None))
     );
+}
+
+/// The building's own art draws where this is `None`.
+#[test]
+fn a_custom_shape_that_does_not_load_leaves_the_buildings_own_art() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[BuildingTypes]\n0=LOADS\n1=BLANK\n2=BROKEN\n3=MISSING\n4=UNSET\n\
+         [LOADS]\nPlacementPreview.Shape=pv~~~\nPlacementPreview.ShapeFrame=1\n\
+         [BLANK]\nPlacementPreview.Shape=blank.shp\n\
+         [BROKEN]\nPlacementPreview.Shape=broken\n\
+         [MISSING]\nPlacementPreview.Shape=missing\n\
+         [UNSET]\nStrength=100\n",
+    ))
+    .expect("building rules");
+    let dir = std::env::temp_dir().join(format!(
+        "vera20k-placement-preview-custom-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    for (name, bytes) in [
+        ("PVTEM.SHP", synthetic_shp((100, 60), &[(10, 10); 3])),
+        ("BLANK.SHP", synthetic_shp((100, 60), &[])),
+        ("BROKEN.SHP", vec![0u8; 3]),
+    ] {
+        std::fs::write(dir.join(name), bytes).expect("write shp");
+    }
+    let assets = AssetManager::from_loose_root_for_test(&dir);
+    for (type_id, frames) in [
+        ("LOADS", Some(1..2)),
+        ("BLANK", Some(0..0)),
+        ("BROKEN", None),
+        ("MISSING", None),
+        ("UNSET", None),
+    ] {
+        let object = rules.object(type_id).expect("building type");
+        let preview = custom_preview_shp(&assets, object, "TEM");
+        assert_eq!(preview.map(|preview| preview.frames), frames, "{type_id}");
+    }
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
 }
 
 fn player_buildable_buildings(rules: &RuleSet) -> Vec<&crate::rules::object_type::ObjectType> {
