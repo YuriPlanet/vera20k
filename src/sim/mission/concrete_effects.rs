@@ -422,7 +422,33 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                             target,
                             false,
                         );
-                        Some(if matches!(code, FireError::Illegal | FireError::Cant) {
+                        // The infiltration arm below sends the receiver to
+                        // the building: [`Self::preflight`] asked this for
+                        // the native target only.
+                        let unreachable = infiltrator_target_building(
+                            &sim.substrate.entities,
+                            &sim.interner,
+                            &sim.house_alliances,
+                            prepared.receiver,
+                            Some(target),
+                            self.rules,
+                        )
+                        .is_some_and(|building| {
+                            !self.destination_available(
+                                &sim.substrate.entities,
+                                &sim.substrate.voxel_anims,
+                                &sim.interner,
+                                &sim.terrain_objects,
+                                &sim.session,
+                                &sim.houses,
+                                sim.map.resolved_terrain.as_ref(),
+                                sim.map.overlay_grid.as_ref(),
+                                prepared.receiver,
+                                Some(NavTargetRef::object(building)),
+                            )
+                        });
+                        let refused = matches!(code, FireError::Illegal | FireError::Cant);
+                        Some(if refused || unreachable {
                             native
                         } else {
                             target

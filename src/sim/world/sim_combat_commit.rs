@@ -382,6 +382,9 @@ impl Simulation {
             &mut emit,
             &mut pings,
         );
+        // A plain bullet's shot commits nothing of its own, so what it left
+        // for the world (a Wasm module's `ProjectileIncoming`) applies here.
+        self.apply_call_follow_ups(rules, run.effects());
         let crate::sim::combat::CombatEmit {
             effects,
             fire_events,
