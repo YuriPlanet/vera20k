@@ -118,7 +118,7 @@ Sun). Give it room for five passengers:
 
 [VDROP]
 Name=Dropship
-Image=BEAG
+Image=SHAD        ; the Nighthawk Transport's model
 Strength=600
 Armor=heavy
 Speed=14

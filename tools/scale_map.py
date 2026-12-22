@@ -819,7 +819,7 @@ NumberStartingPoints=2
 
 [VDROP]
 Name=Dropship
-Image=BEAG
+Image=SHAD
 Strength=600
 Armor=heavy
 Speed=14

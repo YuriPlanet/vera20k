@@ -29,7 +29,7 @@ timed arrivals; see [the style guide](../../docs/en/dropship-loadout.md#modern-s
 | `AllowableUnits` | `E1,E2,GGI,MTNK,HTNK,FV` |
 | `AllowableUnitMaximums` | `3,3,2`: GI and Conscript 3, Guardian GI 2, the rest unlimited (padded) |
 | `DropshipLoadout.Money` | `6000`, a budget separate from the house's money |
-| `VDROP` | `IsDropship=yes`, `Passengers=5`, Black Eagle art |
+| `VDROP` | `IsDropship=yes`, `Passengers=5`, Nighthawk art (`SHAD`) |
 | `TTDS`, `TTDB` | `<Player @ A>`'s and `<Player @ B>`'s teams: one `VDROP` each, from waypoint 10, script move to waypoint 8 (A) or 9 (B) then unload |
 | `RDS1`, `RDS2` | elapsed 3 s and 40 s: action 7, reinforce `TTDS` and `TTDB` |
 | `AMCV` | the human player's, six cells left of start 0 |
