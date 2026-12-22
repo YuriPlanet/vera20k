@@ -15,6 +15,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::AiProfile;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
 use crate::sim::command::Command;
+use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseDifficulty;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
@@ -423,19 +424,47 @@ fn assert_factory_exit_harvests(scene: &mut Scene, miner: u64) {
     assert_eq!(scene.mission(miner), Some(MissionType::Harvest));
 }
 
+/// The scene of a Hover HARV, with Fix Original Gameplay Bugs on or off.
+fn hover_factory_scene(fix: bool) -> Option<Scene> {
+    let mut scene = factory_scene_with(AiProfile::Vera, true, Some(HOVER_HARVESTER_PATCH))?;
+    scene.rules.general.fix_original_bugs = fix;
+    Some(scene)
+}
+
 /// #6778: without a rally point, a Hover harvester reaches the War Factory
-/// exit through the Unit destination setter; the factory arm and null
-/// destination keep NavCom at the exit cell through clearance's Queued reply,
-/// so Harvest never scans. Clearing that arrived destination lets it harvest.
+/// exit through the Unit destination setter; the factory arm keeps NavCom at
+/// the exit cell through clearance's Queued reply, so Harvest never scans.
+/// The switch clears that arrived destination and the harvester harvests.
 #[test]
-fn a_hover_harvester_leaves_a_war_factory_without_a_rally_point_and_harvests() {
-    let Some(mut scene) = factory_scene_with(AiProfile::Vera, true, Some(HOVER_HARVESTER_PATCH))
-    else {
+fn fix_original_bugs_sends_a_hover_harvester_from_its_war_factory_to_the_ore() {
+    let Some(mut scene) = hover_factory_scene(true) else {
         return;
     };
     let miner = scene.place_harvester();
     assert_eq!(scene.active_locomotor(miner), LocomotorKind::Hover);
     assert_factory_exit_harvests(&mut scene, miner);
+}
+
+/// Without the switch the same harvester stays parked on the exit cell, its
+/// NavCom naming the cell it stands on, as in the original.
+#[test]
+fn a_hover_harvester_stays_parked_at_its_war_factory_without_the_fix() {
+    let Some(mut scene) = hover_factory_scene(false) else {
+        return;
+    };
+    let miner = scene.place_harvester();
+    for _ in 0..1500 {
+        scene.frame();
+    }
+    let cell = scene.cell(miner);
+    let unit = scene.sim.substrate.entities.get(miner).unwrap();
+    assert!(!scene.leaving_factory(miner), "the factory let it go");
+    assert_eq!(
+        unit.navigation.nav_com(),
+        Some(NavTargetRef::cell(cell.0, cell.1))
+    );
+    assert_eq!(scene.mission(miner), Some(MissionType::Harvest));
+    assert_eq!(scene.ore_left(), 33, "it never looks for ore");
 }
 
 /// A factory rally point is the producer's ArchiveTarget, set here through
@@ -444,8 +473,7 @@ fn a_hover_harvester_leaves_a_war_factory_without_a_rally_point_and_harvests() {
 #[test]
 fn a_hover_harvester_with_a_rally_point_still_reaches_the_rally_before_harvesting() {
     let rally = (26, 17);
-    let Some(mut scene) = factory_scene_with(AiProfile::Vera, true, Some(HOVER_HARVESTER_PATCH))
-    else {
+    let Some(mut scene) = hover_factory_scene(true) else {
         return;
     };
     scene.set_rally(rally.0, rally.1);
