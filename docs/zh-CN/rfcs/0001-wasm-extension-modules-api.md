@@ -817,7 +817,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 | 39 | — | — | — | 不开放 |
 | 40 | `SetVisibleMapArea` | 格子（左上角） | `value` 宽，`value2` 高 | |
 | 41 | `PlayAnimAt` | 格子 | `id` 动画 | Ares `MakeInfantry=` 所属规则 |
-| 42 | `DetonateWeaponAt` | 格子 | `id` 武器 | 同 `DetonateWeapon`，无来源 |
+| 42 | `DetonateWeaponAt` | 格子 | `id` 武器 | 原版触发动作：只有范围伤害、爆炸动画和闪光，没有辐射和碎片，无来源。完整引爆用 `DetonateWeapon` |
 | 43 | `PlayVoxelAnimAt` | 格子 | `id` 体素动画 | |
 | 44 | `IonStormStart` | — | `value` 持续时间 | 风暴进行中为 `Refused` |
 | 45 | `IonStormStop` | — | — | 无风暴为 `Refused` |
@@ -962,7 +962,7 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 | 1022 | `Modify` | 对象或 `House` | `id` 属性，`arg` 运算（`ModifierOp`），`arg2` 组，`value` 值，`value2` 帧数；`other` 来源（可选） | 加修饰器，同 `modify`；返回修饰器 | none | v1 |
 | 1023 | `RemoveModifiers` | 对象或 `House` | `arg2` 组；`id` 非 −1 时只限该属性 | 移除本模块来源在该组的修饰器 | none | v1 |
 | 1024 | `SetVar` | 对象、`House` 或 — | `id` 变量，`value` 值 | 写变量：对象作用域取目标对象，所属方作用域取 `House` 目标（为 0 时同 `ActionParams.house`），全局作用域忽略目标；同 `var_set` | none | v1 |
-| 1025 | `DetonateWeapon` | 格子 | `id` 武器；`other` 来源（可选） | 在格子中心直接引爆武器，不生成抛射体 | native | v1 |
+| 1025 | `DetonateWeapon` | 格子 | `id` 武器；`other` 来源（可选） | 在格子中心直接引爆一发该武器，没有飞行过程。从 0.6.12 起为完整引爆：范围伤害、辐射（`RadLevel`）和抛射体的 `ShrapnelWeapon`，条件与正常开火命中相同。目标是对象时，它就是弹头的目标：`MindControl`、`Temporal` 等自带效果的弹头作用于该对象，不再造成范围伤害，目标是普通格子时则不起作用。`Parasite` 不会寄生，`Airburst` 和 `Cluster` 不会增加弹数。只要范围伤害时用 `DetonateWarhead` | native | v1 |
 | 1026 | `DetonateWarhead` | 格子 | `id` 弹头，`value` 伤害；`other` 来源（可选） | 弹头范围伤害 | native | v1 |
 | 1027 | `CreateProjectile` | 对象或格子（起点） | `extra` 一个 `ProjectileSpec`；`other` 来源（击杀和经验归属，可为 0） | 从 `origin` 给出的位置创建抛射体，失败为 0；仅代码；返回抛射体 | native | later |
 | 1028 | `DetonateProjectile` | `Projectile` | — | 立即引爆 | native | later |

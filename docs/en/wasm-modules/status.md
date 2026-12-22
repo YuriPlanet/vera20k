@@ -313,7 +313,7 @@ module (merge timers into one function).
   `trigger_create`'s path, bound to the tagged types, saved with the registry. A
   mistake refuses the match with the section and key named.
 - More atomic actions through their owners: `Heal`, `SetMission` (the player's
-  MEGAMISSION order), `SpawnAnim`/`DetonateWeapon` at a cell (stock 41/42 owners),
+  MEGAMISSION order), `SpawnAnim` (stock 41's owner) and `DetonateWeapon` (a full detonation) at a cell,
   `AddExperience`, `AddAmmo`, `Teleport`, `ClearDisguise`, `ClearMindControl`,
   `Convert`, `SetScore`, `AddScore`; `SetProperty`, `Modify`, `RemoveModifiers` route
   to the `set` and modifier owners. Writes `Mission`, `Ammo`, `Online`. Trigger

@@ -275,7 +275,7 @@ for house in &page[..count] {
 | `add_passenger(transport, passenger)` | 只要运输工具肯装，立刻登上 | v1 |
 | `set_property(target, prop, value)` | `set` 的动作形式 | v1 |
 | `modify(target, prop, op, value, frames, group) -> Modifier`、`remove_modifiers(target, group, prop)` | 修饰器的动作形式 | v1 |
-| `detonate_weapon(at, weapon, source)` | 在地格或对象上直接引爆一个武器，不产生抛射体 | v1 |
+| `detonate_weapon(at, weapon, source)` | 在地格或对象上直接完整引爆一个武器（伤害、辐射、碎片和弹头效果），没有飞行过程 | v1 |
 | `detonate_warhead(at, warhead, damage)` | 弹头的范围伤害 | v1 |
 | `fire_weapon(shooter, slot)`、`fire_weapon_at(shooter, slot, at)`、`fire_weapon_at_cell(shooter, slot, at)` | 让 0 号或 1 号武器立刻开火；不能开火时（装填中、超出射程）为 `Refused` | v1 |
 | `launch_super_weapon(house, kind, at)` | 发射该所属方的超级武器 | v1 |
