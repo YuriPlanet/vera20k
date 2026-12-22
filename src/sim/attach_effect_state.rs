@@ -266,7 +266,8 @@ impl AttachEffectInstance {
     /// `RefreshDuration` (`AttachEffectClass.cpp:528..555`): a nonzero
     /// `duration_override` from the reapply wins over the instance's stored
     /// override, which wins over the type's `Duration`; a positive duration
-    /// then takes the invoker's firepower and the target's armor factors.
+    /// then takes the invoker's firepower and the target's armor factors,
+    /// each floored at zero. A negative duration stays: the effect is permanent.
     pub fn refresh(
         &mut self,
         effect: &AttachEffectType,
@@ -280,17 +281,16 @@ impl AttachEffectInstance {
         } else {
             effect.duration
         };
-        if duration > 0 {
-            if effect.duration_apply_firepower_mult
-                && self.source.and_then(|source| source.invoker).is_some()
-            {
-                duration = scale_i32(duration, factors.firepower);
-            }
-            if effect.duration_apply_armor_mult_on_target {
-                duration = divide_i32(duration, factors.armor);
-            }
+        if effect.duration_apply_firepower_mult
+            && duration > 0
+            && self.source.and_then(|source| source.invoker).is_some()
+        {
+            duration = scale_i32(duration, factors.firepower).max(0);
         }
-        self.remaining = duration.max(0);
+        if effect.duration_apply_armor_mult_on_target && duration > 0 {
+            duration = divide_i32(duration, factors.armor).max(0);
+        }
+        self.remaining = duration;
     }
 
     pub fn is_online(&self) -> bool {
@@ -307,7 +307,9 @@ impl AttachEffectInstance {
     }
 
     /// `IsActiveIgnorePowered()`: a re-creating or self-owned effect waits for
-    /// its delays to clear; a terminal one is active while its duration runs.
+    /// its delays to clear; a terminal one is active past its initial delay
+    /// while its duration runs, and a negative duration never ends. Residual:
+    /// Phobos waits for `HasInitialized`, one frame after the delay runs out.
     pub fn active_ignoring_power(&self, self_owned: bool) -> bool {
         if self_owned || self.delay >= 0 {
             self.initial_delay <= 0
@@ -315,7 +317,7 @@ impl AttachEffectInstance {
                 && self.has_initialized
                 && !self.should_refresh
         } else {
-            self.remaining > 0
+            self.initial_delay <= 0 && self.remaining != 0
         }
     }
 
@@ -1248,11 +1250,6 @@ impl AttachEffectInstance {
     /// Whether an event discarded the instance.
     pub fn should_be_discarded(&self) -> bool {
         self.should_be_discarded
-    }
-
-    /// Install a fixture's frames left.
-    pub fn set_remaining_for_test(&mut self, remaining: i32) {
-        self.remaining = remaining;
     }
 
     /// Install a fixture's discard counters.
