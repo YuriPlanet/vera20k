@@ -691,6 +691,8 @@ pub fn effective_network_map_digest(ini: &IniFile, seed: bool, ares: bool) -> St
     }
     let mut checked = ini.clone();
     checked.remove_digest_for_checked_load();
+    // A loaded map (`MapFile::from_ini`) already has the engine's dropship.
+    crate::map::default_dropship::add(&mut checked);
     checked.multiplayer_digest()
 }
 

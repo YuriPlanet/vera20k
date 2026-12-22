@@ -164,6 +164,21 @@ mod tests {
         assert_eq!(map.content_hash(), once);
     }
 
+    /// A network start compares the map as admitted with the map as loaded.
+    #[test]
+    fn a_loaded_map_keeps_its_network_digest() {
+        let raw = IniFile::from_str(
+            "[Map]\nTheater=TEMPERATE\nSize=0,0,40,40\nLocalSize=2,4,36,32\n\
+             [Basic]\nStartingDropships=1\n[Waypoints]\n0=1000\n",
+        );
+        let digest =
+            |ini: &IniFile| crate::map::source::effective_network_map_digest(ini, false, false);
+        let mut loaded = raw.clone();
+        add(&mut loaded);
+        assert_ne!(raw.multiplayer_digest(), loaded.multiplayer_digest());
+        assert_eq!(digest(&raw), digest(&loaded));
+    }
+
     #[test]
     fn a_campaign_player_lands_at_the_home_waypoint() {
         let mut map = IniFile::from_str(

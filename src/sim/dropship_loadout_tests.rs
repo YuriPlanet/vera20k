@@ -1111,7 +1111,13 @@ fn the_delivery_key_reads_each_mode_and_unknown_values_as_the_default() {
 
 #[test]
 fn ships_are_not_offered_when_the_loadout_lands_at_the_start() {
-    for (delivery, offered) in [("Default", true), ("Paradrop", false), ("Chrono", false)] {
+    // `Default` without a dropship team is the engine's own dropship.
+    for (delivery, offered) in [
+        ("Trigger", true),
+        ("Default", false),
+        ("Paradrop", false),
+        ("Chrono", false),
+    ] {
         let ini = format!("{RULES}[General]\nDropshipDelivery={delivery}\n")
             .replace("[MTNK]\n", "[MTNK]\nNaval=yes\n");
         let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();

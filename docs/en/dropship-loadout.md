@@ -107,7 +107,10 @@ the map is one lone dropship, the engine sends its own: a dropship in the
 Nighthawk Transport's look flies in from the player's edge, lands at the
 player's start, unloads and leaves. The first comes as the battle starts, the
 next ones 600 frames apart. In a campaign it lands at waypoint 98, for the
-`[Basic] Player=` house.
+`[Basic] Player=` house. Where there is no such landing, or only the rules turn
+the loadout on, cargo planes drop it as `Paradrop` does. The screen offers no
+ships, `DropshipCarriers` still chooses the aircraft, and
+`DropshipOpenAtStart=no` delivers nothing.
 
 The aircraft is `VERADROP`. A map may change it in that section, for example
 its look or its strength; a key the map leaves out keeps the engine's value:

@@ -497,14 +497,8 @@ impl DropshipLoadouts {
         let country_mask = rules
             .country_index(interner.resolve(state.house_type_id()))
             .map_or(0, |index| 1u32.checked_shl(u32::from(index.0)).unwrap_or(0));
-        // A ship cannot land at a start: no plane drops it, no warp fits it.
-        let at_start = matches!(
-            rules.general.dropship_delivery,
-            DropshipDeliveryMode::Paradrop | DropshipDeliveryMode::Chrono
-        );
         let owned = |object: &ObjectType| {
             object.owner_mask(rules) & country_mask != 0
-                && !(at_start && object.naval)
                 && house_requirements_met(object, rules, state, country_mask)
         };
         let (allowable, maximums) = self.lists(house);
@@ -810,6 +804,14 @@ impl DropshipLoadouts {
     }
 }
 
+/// Tiberian Sun's dropship is `DSHP`; VERA also takes any aircraft with
+/// `IsDropship=yes`, as YR's rules have no `DSHP`.
+pub fn is_dropship_type(id: &str, rules: &RuleSet) -> bool {
+    rules
+        .object_in_category(crate::rules::object_type::ObjectCategory::Aircraft, id)
+        .is_some_and(|object| object.id.eq_ignore_ascii_case("DSHP") || object.is_dropship())
+}
+
 impl crate::sim::world::Simulation {
     /// The next dropship's delivery for `house`
     /// ([`DropshipLoadouts::take_next`]), for the team scripts' reinforcements.
@@ -851,11 +853,47 @@ impl crate::sim::world::Simulation {
     }
 
     /// The types the loadout screen offers `house`
-    /// ([`DropshipLoadouts::candidates`]).
+    /// ([`DropshipLoadouts::candidates`]), less ships when the loadout lands
+    /// at the player's start: they cannot leave a dropship, a parachute or a
+    /// warp there.
     pub fn dropship_candidates(&self, rules: &RuleSet, house: InternedId) -> Vec<LoadoutType> {
-        self.session
-            .dropship_loadouts()
-            .candidates(rules, &self.interner, &self.houses, house)
+        let mut types = self.session.dropship_loadouts().candidates(
+            rules,
+            &self.interner,
+            &self.houses,
+            house,
+        );
+        let lands_at_start = match rules.general.dropship_delivery {
+            DropshipDeliveryMode::Default => self.uses_default_dropship(rules),
+            DropshipDeliveryMode::Trigger => false,
+            DropshipDeliveryMode::Paradrop | DropshipDeliveryMode::Chrono => true,
+        };
+        if lands_at_start {
+            types.retain(|ty| ty.object(rules).is_none_or(|object| !object.naval));
+        }
+        types
+    }
+
+    /// Whether the engine's own dropship ([`crate::map::default_dropship`])
+    /// brings the loadouts: `DropshipDelivery=Default`, and no other team is
+    /// one lone dropship.
+    pub fn uses_default_dropship(&self, rules: &RuleSet) -> bool {
+        use crate::map::default_dropship::is_team_type;
+        use crate::rules::object_type::ObjectCategory;
+
+        let definitions = self.team_script_vm.definitions();
+        rules.general.dropship_delivery == DropshipDeliveryMode::Default
+            && !definitions.team_types().any(|team| {
+                !is_team_type(self.interner.resolve(team.id))
+                    && definitions
+                        .task_force(team.task_force_id)
+                        .is_some_and(|force| match force.entries.as_slice() {
+                            [entry] if entry.member_type.category == ObjectCategory::Aircraft => {
+                                is_dropship_type(self.interner.resolve(entry.member_type.id), rules)
+                            }
+                            _ => false,
+                        })
+            })
     }
 
     /// A fresh pick list for `house`'s loadout screen.
@@ -1083,7 +1121,10 @@ impl crate::sim::world::Simulation {
             return false;
         };
         let ship = (frame / DEFAULT_DROPSHIP_INTERVAL) as usize;
-        if frame % DEFAULT_DROPSHIP_INTERVAL != 0 || ship >= MAX_DROPSHIPS {
+        if frame % DEFAULT_DROPSHIP_INTERVAL != 0
+            || ship >= MAX_DROPSHIPS
+            || !self.uses_default_dropship(rules)
+        {
             return false;
         }
         let mut delivered = false;
@@ -1100,12 +1141,33 @@ impl crate::sim::world::Simulation {
                 .iter()
                 .find_map(|(&slot, &owner)| (owner == house).then_some(slot));
             let team = crate::map::default_dropship::team_type(slot);
-            // Only a loadout map has these teams.
-            let Some(team) = self.interner.get(&team) else {
-                continue;
-            };
-            self.dropship_transport(team, ship as i32, false, None, rules, registry, effects);
-            delivered |= !loaded(self);
+            let team = self
+                .interner
+                .get(&team)
+                .filter(|&id| self.team_script_vm.definitions().team_type(id).is_some());
+            if let Some(team) = team {
+                self.dropship_transport(team, ship as i32, false, None, rules, registry, effects);
+            } else if let Some(cell) = self.dropship_start_cell(house) {
+                // The map text turned no loadout on (the count came from the
+                // rules), or a campaign names no landing: planes drop it.
+                let cargo = self.session.dropship_loadouts().loadout(house, ship).to_vec();
+                if crate::sim::superweapon::paradrop::drop_loadout(
+                    self, rules, house, &cargo, cell, effects,
+                ) {
+                    self.session
+                        .dropship_loadouts_mut()
+                        .take_ship(house, ship, false);
+                }
+            }
+            if loaded(self) {
+                log::warn!(
+                    "Dropship delivery: {}'s dropship {} could not arrive",
+                    self.interner.resolve(house),
+                    ship + 1
+                );
+            } else {
+                delivered = true;
+            }
         }
         delivered
     }

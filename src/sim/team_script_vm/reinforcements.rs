@@ -80,20 +80,19 @@ fn team_type_house(
 }
 
 /// Tiberian Sun's dropship test in `Do_Reinforcements`: the TaskForce's one
-/// class is `DSHP`. VERA also takes any aircraft with `IsDropship=yes`, as
-/// YR's rules have no `DSHP`.
+/// class is a dropship ([`is_dropship_type`]).
+///
+/// [`is_dropship_type`]: crate::sim::dropship_loadout::is_dropship_type
 fn is_loadout_dropship(
     entry: crate::sim::team_script_vm::TeamTaskForceEntry,
     interner: &StringInterner,
     rules: &RuleSet,
 ) -> bool {
     entry.member_type.category == crate::rules::object_type::ObjectCategory::Aircraft
-        && rules
-            .object_in_category(
-                entry.member_type.category,
-                interner.resolve(entry.member_type.id),
-            )
-            .is_some_and(|object| object.id.eq_ignore_ascii_case("DSHP") || object.is_dropship())
+        && crate::sim::dropship_loadout::is_dropship_type(
+            interner.resolve(entry.member_type.id),
+            rules,
+        )
 }
 
 /// Ares 3.0 TeamTypeClass_ValidateHouse (1005D170, hooks 0x65D8FB and
@@ -241,13 +240,11 @@ pub(crate) trait SimTeamReinforcements {
         effects: &mut FrameEffects<'_>,
     ) -> bool;
 
-    fn map_has_dropship_team(&self, rules: &RuleSet) -> bool;
-
     fn spawn_team_reinforcements_with(
         &mut self,
         team_type: InternedId,
         waypoint_override: i32,
-        forced_cargo: Option<(Vec<LoadoutType>, Option<InternedId>)>,
+        forced_cargo: Option<(Vec<LoadoutType>, Option<InternedId>, Option<String>)>,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
@@ -382,7 +379,7 @@ impl SimTeamReinforcements for Simulation {
         let default_dropship = crate::map::default_dropship::is_team_type(
             self.interner().resolve(team_type),
         );
-        if default_dropship && self.map_has_dropship_team(rules) {
+        if default_dropship && !self.uses_default_dropship(rules) {
             return true;
         }
         let by_trigger = rules.general.dropship_delivery == DropshipDeliveryMode::Trigger;
@@ -438,10 +435,15 @@ impl SimTeamReinforcements for Simulation {
         else {
             return true;
         };
+        // The screen held this dropship to its `DropshipCarriers` aircraft.
+        let carrier = default_dropship
+            .then(|| self.session().dropship_loadouts().carrier(owner, ship))
+            .flatten()
+            .map(str::to_owned);
         self.spawn_team_reinforcements_with(
             team_type,
             -1,
-            Some((cargo, carrier_owner)),
+            Some((cargo, carrier_owner, carrier)),
             rules,
             registry,
             effects,
@@ -449,26 +451,11 @@ impl SimTeamReinforcements for Simulation {
         true
     }
 
-    /// Whether the map or its rules author a team of one lone dropship, so
-    /// the engine's own ([`crate::map::default_dropship`]) stays away.
-    fn map_has_dropship_team(&self, rules: &RuleSet) -> bool {
-        let definitions = &self.team_script_vm().vm().definitions;
-        definitions.team_types().any(|team| {
-            !crate::map::default_dropship::is_team_type(self.interner().resolve(team.id))
-                && definitions
-                    .task_force(team.task_force_id)
-                    .is_some_and(|task_force| match task_force.entries.as_slice() {
-                        [entry] => is_loadout_dropship(*entry, self.interner(), rules),
-                        _ => false,
-                    })
-        })
-    }
-
     fn spawn_team_reinforcements_with(
         &mut self,
         team_type: InternedId,
         waypoint_override: i32,
-        forced_cargo: Option<(Vec<LoadoutType>, Option<InternedId>)>,
+        forced_cargo: Option<(Vec<LoadoutType>, Option<InternedId>, Option<String>)>,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
@@ -518,9 +505,10 @@ impl SimTeamReinforcements for Simulation {
         let mut carrier_owner = None;
         // VERA `DropshipCarriers`: the aircraft that brings this dropship.
         let mut carrier: Option<String> = None;
-        if let Some((cargo, owner)) = forced_cargo {
+        if let Some((cargo, owner, aircraft)) = forced_cargo {
             dropship_cargo = cargo;
             carrier_owner = owner;
+            carrier = aircraft;
         } else if self.session().dropship_loadouts().enabled()
             && let Some(entry) = lone_entry
             && is_loadout_dropship(entry, self.interner(), rules)
