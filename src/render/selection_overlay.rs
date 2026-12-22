@@ -298,14 +298,30 @@ impl CenteredShapeStrip {
         shp: &ShpFile,
         palette: &Palette,
     ) -> Option<Self> {
-        let atlas_w: u32 = shp
-            .frames
+        Self::from_shp_frames_on_device(device, queue, batch, shp, 0..shp.frames.len(), palette)
+    }
+
+    /// [`Self::from_shp_on_device`] for some of the SHP's frames, which the
+    /// strip numbers from 0. The frames lie side by side in one texture, so a
+    /// long animation can pass the device's `max_texture_dimension_2d` (8192
+    /// on many phones and integrated chips) where the frame to draw fits.
+    /// `None` when they don't fit or the SHP has no such frames; an empty
+    /// frame draws nothing.
+    pub fn from_shp_frames_on_device(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        shp: &ShpFile,
+        range: std::ops::Range<usize>,
+        palette: &Palette,
+    ) -> Option<Self> {
+        let shp_frames = shp.frames.get(range.clone())?;
+        let atlas_w: u32 = shp_frames
             .iter()
             .map(|f| u32::from(f.frame_width))
             .sum::<u32>()
             .max(1);
-        let atlas_h: u32 = shp
-            .frames
+        let atlas_h: u32 = shp_frames
             .iter()
             .map(|f| u32::from(f.frame_height))
             .max()
@@ -319,9 +335,9 @@ impl CenteredShapeStrip {
         // resolver. Raw-color icon consumers keep their default PaletteLight;
         // placement supplies its native plain Convert instead.
         let mut indices = vec![0u8; (atlas_w * atlas_h) as usize];
-        let mut frames = Vec::with_capacity(shp.frames.len());
+        let mut frames = Vec::with_capacity(shp_frames.len());
         let mut x = 0;
-        for (frame_index, frame) in shp.frames.iter().enumerate() {
+        for (frame_index, frame) in range.zip(shp_frames) {
             let (w, h) = (u32::from(frame.frame_width), u32::from(frame.frame_height));
             let frame_rgba = shp.frame_to_rgba(frame_index, palette).ok()?;
             let row = w as usize;
@@ -1262,6 +1278,65 @@ mod tests {
             "palette.pal"
         );
         assert_eq!(digital_display_palette(&assets, "digits.pal"), "digits.pal");
+    }
+
+    /// 100x60 frames, each one pixel further right on a 1000x80 canvas. The
+    /// second is empty.
+    fn wide_shape(count: u16) -> ShpFile {
+        ShpFile {
+            width: 1000,
+            height: 80,
+            frames: (0..count)
+                .map(|index| {
+                    let [w, h] = if index == 1 { [0, 0] } else { [100, 60] };
+                    crate::assets::shp_file::ShpFrame {
+                        frame_x: index,
+                        frame_y: 5,
+                        frame_width: w,
+                        frame_height: h,
+                        format: 0,
+                        radar_color: [0; 3],
+                        pixels: vec![1; usize::from(w * h)],
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn one_frame_draws_as_in_its_strip_and_needs_no_room_for_the_others() {
+        let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+        let palette = Palette::from_bytes(&[0; 768]).unwrap();
+        let (device, queue) = (&gpu.device, &gpu.queue);
+        let frames = |shp: &ShpFile, range| {
+            CenteredShapeStrip::from_shp_frames_on_device(
+                device, queue, &batch, shp, range, &palette,
+            )
+        };
+        let placed = |strip: &CenteredShapeStrip, frame| {
+            strip
+                .instance(frame, (400.0, 300.0), 0.0)
+                .map(|instance| (instance.position, instance.size))
+        };
+
+        let shape = wide_shape(4);
+        let strip = frames(&shape, 0..4).unwrap();
+        for frame in 0..4 {
+            let single = frames(&shape, frame..frame + 1).unwrap();
+            assert_eq!(placed(&single, 0), placed(&strip, frame), "{frame}");
+            assert_eq!(placed(&single, 0).is_none(), frame == 1, "{frame}");
+        }
+        assert!(frames(&shape, 4..5).is_none(), "no such frame");
+        assert_eq!(frames(&wide_shape(0), 0..0).unwrap().frame_count(), 0);
+
+        // Side by side the frames pass the device's texture limit.
+        let count = device.limits().max_texture_dimension_2d as usize / 100 + 2;
+        let shape = wide_shape(count as u16);
+        assert!(frames(&shape, 0..count).is_none());
+        assert_eq!(frames(&shape, 40..41).unwrap().frame_count(), 1);
     }
 
     fn grid(cells: &[(u16, u16, bool)]) -> BuildingPlacementPreview {

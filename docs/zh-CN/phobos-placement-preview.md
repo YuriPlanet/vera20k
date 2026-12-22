@@ -54,7 +54,7 @@ PlacementPreview.Translucency=          ; 0|25|50|75；未设置继承全局
 
 `PlacementGrid.Translucency` 在放置建筑时生效。当 `PlacementPreview` 与 `ShowPlacementPreview` 都打开时，`PlacementGrid.TranslucencyWithPreview` 会取代它——即使当前建筑设了 `PlacementPreview=no`（原生网格钩子不查类型）。取值沿用原生 0/25/50/75 映射（0 = 不透明，25 = 75% 不透明度，50 = 50%，75 = 25%）。
 
-残影在放置趟中于 PLACE 单元格之后，经现有的 alpha 混合表面材质提交。条带缓存按对局维护，键为类型、作者指定的 Shape/Palette 与放置阵营颜色。
+残影在放置趟中于 PLACE 单元格之后，经现有的 alpha 混合表面材质提交。对 SHP 只上传实际绘制的那一帧，并按对局缓存，键为类型、作者指定的 Shape/ShapeFrame/Palette 与放置阵营颜色。
 
 ## VERA20K 的归属
 
