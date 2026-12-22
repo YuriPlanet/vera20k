@@ -965,7 +965,7 @@ impl Simulation {
             //70E120 uses the SprayAttack selector70DD70, not GetCurrentWeapon
             //70E1A0. The shared owner forwards it through GetWeapon70E140.
             let actor = self.substrate.entities.get(id).expect("same Unload actor");
-            let (_, deployed_weapon) = combat_weapon::deploy_weapon(object, actor.veterancy.rank());
+            let (_, deployed_weapon) = combat_weapon::deploy_weapon(actor, object, rules);
             let area_fire = deployed_weapon
                 .and_then(|(weapon, _)| rules.weapon(weapon))
                 .is_some_and(|weapon| weapon.area_fire);

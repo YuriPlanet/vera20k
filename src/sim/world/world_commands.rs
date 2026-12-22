@@ -591,20 +591,26 @@ impl Simulation {
         }
         // VERA extension, a Wasm module's `IgnoreOrders` modifier
         // (`ext_state::modifiers`): the actors that hold it drop out of the
-        // order, a player's or a module's.
+        // order, a player's or a module's. The legs of a path it already
+        // follows are no new order.
         let obeying;
-        let cmd = match crate::sim::ext_modules::obeying_actors(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &self.interner,
-            &self.session,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            &self.substrate.entities,
-            self.ext_modules.modifiers(),
-            rules,
-            cmd,
-        ) {
+        let admission = if planned {
+            crate::sim::ext_modules::CommandAdmission::Allowed
+        } else {
+            crate::sim::ext_modules::obeying_actors(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.interner,
+                &self.session,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.substrate.entities,
+                self.ext_modules.modifiers(),
+                rules,
+                cmd,
+            )
+        };
+        let cmd = match admission {
             crate::sim::ext_modules::CommandAdmission::Allowed => cmd,
             crate::sim::ext_modules::CommandAdmission::Refused => {
                 return Err(CommandRefusal::IgnoresOrders);

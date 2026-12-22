@@ -257,7 +257,6 @@ impl ModifierStore {
             .map(|(handle, _)| *handle)
     }
 
-    /// Every modifier with its handle, in insertion order.
     /// Whether any object holds a modifier on `stat`.
     pub fn holds(&self, stat: Stat) -> bool {
         self.modifiers
@@ -265,6 +264,7 @@ impl ModifierStore {
             .any(|modifier| modifier.stat == stat)
     }
 
+    /// Every modifier with its handle, in insertion order.
     pub(super) fn iter(&self) -> impl Iterator<Item = (u64, &Modifier)> + '_ {
         self.modifiers.iter().map(|(handle, m)| (*handle, m))
     }
@@ -711,18 +711,8 @@ impl Simulation {
                 house,
             );
         }
-        if stat == Stat::Selectable
-            && self
-                .substrate
-                .entities
-                .get(target)
-                .is_some_and(|entity| !entity.module_selectable())
-        {
-            crate::sim::world::object_deselect(
-                &mut self.substrate.entities,
-                &mut self.lifecycle_outputs,
-                target,
-            );
+        if stat == Stat::Selectable {
+            self.deselect_unselectable(target);
         }
         self.end_module_modifiers(rules, frame_effects, &replaced);
         if let Some((modifier, start)) =
@@ -835,8 +825,26 @@ impl Simulation {
             rules,
             removed,
         );
+        // An older modifier may apply again.
+        for (_, modifier) in removed {
+            if modifier.stat == Stat::Selectable {
+                self.deselect_unselectable(modifier.target);
+            }
+        }
         for event in ModuleEvent::modifiers_expired(removed) {
             self.raise_module_event(rules, frame_effects, event);
+        }
+    }
+
+    /// Takes `target` out of the selection when its modifiers make it
+    /// unselectable.
+    fn deselect_unselectable(&mut self, target: u64) {
+        let entities = &mut self.substrate.entities;
+        if entities
+            .get(target)
+            .is_some_and(|entity| !entity.module_selectable())
+        {
+            crate::sim::world::object_deselect(entities, &mut self.lifecycle_outputs, target);
         }
     }
 }

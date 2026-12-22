@@ -648,7 +648,7 @@ bytes: u32,               // 投递区的字节数
 | 1006 | `SpawnFire` | `other` 子机，`value` 武器槽位，`projectile`；目标在 `cell` 或子机的 `Target` 属性 | 子机射击后 | 对象 | — | later |
 | 1007 | `HitTarget` | 0.6.11：`other` 目标，`value` 伤害，`id` 武器，`projectile` | 伤害提交后，在开火者上。不经抛射体的伤害（轨道炮线、光束、波、辐射）不引发 | 对象+武器 | — | preview |
 | 1008 | `TargetChanged` | `other` 新目标对象（清除或格子目标为 0），`cell` 其格子（清除时为 0） | 目标设定函数改变了目标后，或引擎直接写目标后（新对象的初始目标除外） | 对象 | 0.6.11：目标设定函数写入与当前不同的目标之前；清除目标不询问，引擎直接写目标和并行的索敌预答也不询问；索敌每次提出对象当前没有的目标时都会再问。`value` 为原生目标的引用 → 选中的目标引用，对象或格子（0 不选）；已消失的对象、地图外的格子、对象根本不能攻击的目标（不看射程）用原生结果；候选用 `find` 读 | v1 |
-| 1009 | `ProjectileIncoming` | 0.6.11：`projectile`，`other` 发射者（可为 0） | 抛射体被接纳后，在目标对象上；包括普通射击、射击方案和 `CreateProjectile` | 对象 | — | preview |
+| 1009 | `ProjectileIncoming` | 0.6.11：`projectile`，`other` 发射者（可为 0） | 抛射体被接纳后，在目标对象上；包括普通射击、射击方案、破片、空爆子弹和 `CreateProjectile` | 对象 | — | preview |
 | 1010 | `Detonated` | 在来源上（`subject` 和 `other`，可为 0）。`projectile`（投递时读出为不存在），`cell`，`id` 弹头，`x`、`y`、`z` 引爆点（lepton） | 发射出的抛射体整个引爆（含集束）后；死亡武器、动画武器等没有抛射体的引爆不引发 | 对象+武器 | — | v1 |
 | 1011 | `Birth` | `other` 生产者或来源（可为 0），`value` 生产时间（−1 无） | 对象放置后（生产、增援、生成、部署或收起、幸存者、乘员和飞行员；`other` 为它们来自的建筑或载具） | 对象 | — | v1 |
 | 1012 | `TransportEntered` | 在乘客（`subject`）上；`other` 载具或建筑，`value` 已占空间，`value2` 1 驻军 / 0 载员 | 进入完成后 | 对象 | — | v1 |
@@ -1217,7 +1217,7 @@ AI 文档的读写层次见 [RFC 6d](0001-wasm-extension-modules.md#6d-ai)。运
 | `IgnoreOrders` | bool | 0 | 覆盖 | 0.6.11：无视玩家和模块的指令。指令中属于它的部分以 `IgnoresOrders` 拒绝，其余单位照常执行。已在执行的计划路径，其后续各段不受影响 | — | preview |
 | `Targetable` | bool | 1 | 覆盖 | 0.6.11：为 0 时不会被索敌选中，也不能被指令攻击或开火；已在飞行的抛射体和范围伤害仍会命中 | — | preview |
 | `TurretIdleFacing` | int 0..255 | −1（无） | 覆盖 | 0.6.11：单位炮塔的静止方向，从车体朝向顺时针计，刻度同 `Facing`。没有修饰器时读到 −1，炮塔按原生行为回正（朝目的地，否则朝车体） | — | preview |
-| `TurretTurnLimit` | int 0..128 | 128 | 覆盖 | 0.6.11：单位炮塔与车体向两侧的最大夹角，刻度同 `Facing`；128 不限制，0 把炮塔固定在前方。静止的单位会转动车体，使目标进入限位；车体转动时带着炮塔走。建筑没有车体，不受影响 | — | preview |
+| `TurretTurnLimit` | int 0..128 | 128 | 覆盖 | 0.6.11：单位炮塔与车体向两侧的最大夹角，刻度同 `Facing`；128 不限制，0 把炮塔固定在前方。静止的单位会转动车体，使目标进入限位；车体转动时带着炮塔走。坦克碉堡里的单位、已部署的单位和车体固定的类型不转动车体。建筑没有车体，不受影响 | — | preview |
 | `PenetratesForceShield` | bool | 0 | 覆盖 | 穿透力场护盾 | `PenetratesForceShield` | later |
 | `ImmunityFlags` | mask | 类型的免疫（`ImmuneToPsionics=`、`ImmuneToRadiation=`、`ImmuneToPoison=`、`ImmuneToPsionicWeapons=`、`Warpable=no`；有 Ares 时加上等级能力、`ImmuneToEMP=` 及其默认值和 `ImmuneToBerserk=`；无 Ares 时狂暴随 `ImmuneToPsionics=`） | 仅覆盖，位 0..6；其他操作或其他位返回 `Refused` | 免疫位：0 心灵控制、1 辐射、2 毒素、3 心灵、4 超时空、5 EMP、6 狂暴。覆盖逐位取代各处判定算出的免疫，因此也能去掉免疫：0 心灵控制的夺取、心灵控制器（超武）、Ares 永久心控和绑架后的所属方；1、2、3 辐射、毒素、心灵弹头的受伤判定，1 也包括辐射场伤害；4 超时空军团兵的抹除和超时空传送的 `Warpable=` 判定；5 Ares EMP；6 Psychedelic（狂暴）判定和毒气的开火判定 | —（`ArmorMultiplier.AllowWarheads` 倍率为 0 可覆盖一部分） | preview |
 | `TintColor` | int（`0xRRGGBB`） | 0 | 只能覆盖，其他操作或多余的位返回 `Refused` | 染色，所有观看者一样；客户端为 `seen`。它的 RGB565 字和 Phobos 护盾、AttachEffect 的染色按位或 | `Tint.Color` | preview |

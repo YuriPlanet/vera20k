@@ -1615,7 +1615,7 @@ impl Run<'_, '_, '_, '_> {
         Ok(placed as i64)
     }
 
-    /// DetonateWarhead: Apply_area_damage at the cell center.
+    /// CreateProjectile (0.6.11): a bullet of the spec at the anchor.
     fn create_projectile(&mut self, origin: i64, spec: &ProjectileSpec) -> Act<i64> {
         let rules = self.ctx.rules;
         let anchor = match decode(origin)? {
@@ -1655,6 +1655,7 @@ impl Run<'_, '_, '_, '_> {
         }
     }
 
+    /// DetonateWarhead: Apply_area_damage at the cell center.
     fn detonate_warhead(&mut self, target: i64) -> Act<i64> {
         let cell = self.cell(target)?;
         let rules = self.ctx.rules;

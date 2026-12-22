@@ -267,7 +267,7 @@ RFC 0001 第 6j 节：每个电脑座位可以放一个机器人模块，不同�
 - 事件 `HitByWarhead`（1001）、`HitTarget`（1007）、`ProjectileIncoming`（1009）；`TargetChanged`（1008）的决策形式，在 `apply_target`（`src/sim/mission/concrete_effects.rs`）中经 `target_changed_ask`（`src/sim/ext_state/control.rs`）询问。
 - 动作 `CreateProjectile`、`DetonateProjectile`、`RemoveProjectile`（1027..1029），`find` 范围 9 `Projectiles`，抛射体的 `Target` 可写。
 - 修饰器 `PrimaryWeapon`、`SecondaryWeapon`（每个按对象读取武器的地方都经过 `combat_weapon::own_weapon`）、`DisableTargeting`、`Selectable`、`IgnoreOrders`（`obeying_actors`，拒绝原因 `IgnoresOrders`）、`Targetable`，以及新增的 `TurretIdleFacing`（248）和 `TurretTurnLimit`（249）；`TurretFacing` 可写。
-- 仍未解决：替换的武器不会创建管理器（心灵控制、超时空抹除、寄生、子机、空袭），对象自己没有时该功能不起作用；正在执行的计划路径的后续各段不理会 `IgnoreOrders`；引擎直接写目标和并行索敌不询问 `TargetChanged`；不经抛射体的伤害不引发 `HitTarget`。
+- 仍未解决：替换的武器不会创建管理器（心灵控制、超时空抹除、寄生、子机、空袭），对象自己没有时该功能不起作用；正在执行的计划路径的后续各段、清除集结点和 Ares 的战壕转移不理会 `IgnoreOrders`；同类免疫的 EMP 判断和 Ares 的光棱转发读类型的武器；引擎直接写目标和并行索敌不询问 `TargetChanged`；不经抛射体的伤害不引发 `HitTarget`。
 - 测试：`ext_modules_combat_api_tests.rs`。
 
 ## 残留

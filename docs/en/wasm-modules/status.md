@@ -1064,7 +1064,9 @@ each other while people watch.
   `TurretIdleFacing` (248) and `TurretTurnLimit` (249); `TurretFacing` writes.
 - Still open: a replacement weapon creates no manager (mind control, chrono erasure,
   parasite, spawner, airstrike), so without its own the object does nothing with it; the
-  later legs of a running planned path ignore `IgnoreOrders`; the engine's bare target
+  later legs of a running planned path ignore `IgnoreOrders`, as do clearing a rally
+  point and Ares' trench redirect; the type-immune EMP test and Ares' Prism Forwarding
+  read the type's weapons; the engine's bare target
   writes and the parallel scan do not ask `TargetChanged`; damage without a projectile
   raises no `HitTarget`.
 - Tests: `ext_modules_combat_api_tests.rs`.

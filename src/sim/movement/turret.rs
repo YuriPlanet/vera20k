@@ -284,8 +284,11 @@ fn facing_update_with_hot(
                     (Some(held), Some(barrel)) => {
                         let hull = body_facing.current(binary_frame);
                         // VERA: a standing unit turns its hull until the
-                        // target is inside the turret's limit.
+                        // target is inside the turret's limit, unless a tank
+                        // bunker or its deployment holds the hull.
                         if held.within(hull, tgt) != tgt
+                            && entity.bunker.link().installed_in().is_none()
+                            && !entity.is_fully_deployed()
                             && entity.navigation.nav_com().is_none()
                             && super::motion_query::is_moving(entity) != Some(true)
                         {

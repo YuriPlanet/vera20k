@@ -4327,11 +4327,8 @@ pub(crate) fn commit_projectiles(
                         rules,
                         &live_tail,
                     );
-                    world.apply_call_follow_ups(
-                        rules,
-                        &mut crate::sim::world::FrameEffects::empty(),
-                    );
                 }
+                world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
             }
             if cluster_draws {
                 let (scatter_min, scatter_max) =

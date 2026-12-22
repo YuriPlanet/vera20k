@@ -393,13 +393,20 @@ fn a_replaced_primary_weapon_fires_and_survives_a_save() {
         (0, Status::NotFound)
     );
     let handle = modified(&mut scene, attacker, "PrimaryWeapon", other);
+    let flag = modified(&mut scene, target, "Targetable", 0);
+    let limit = modified(&mut scene, target, "TurretTurnLimit", 32);
     let mut resumed = saved_and_loaded(&scene);
     for scene in [&mut scene, &mut resumed] {
         assert_eq!(
             read(scene, attacker as i64, "PrimaryWeapon"),
             (other, Status::Ok)
         );
+        let target = target as i64;
+        assert_eq!(read(scene, target, "Targetable"), (0, Status::Ok));
+        assert_eq!(read(scene, target, "TurretTurnLimit"), (32, Status::Ok));
     }
+    unmodify(&mut scene, flag);
+    unmodify(&mut scene, limit);
     let mut fired = listening(scene, EVENT_HIT_TARGET, attacker);
     first_hit(&mut fired, attacker, target, |_| {});
     fired.tick();
@@ -408,11 +415,9 @@ fn a_replaced_primary_weapon_fires_and_survives_a_save() {
     assert_eq!(read(&mut fired, attacker as i64, "PrimaryWeapon"), own);
 }
 
-/// Every weapon of the rules in a GI's hands, special ones that need a
-/// manager the GI lacks among them, leaves the game running.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn any_weapon_can_replace_a_primary() {
+/// Every weapon of the rules in both slots of a `shooter`, special ones that
+/// need a manager it lacks among them, leaves the game running.
+fn every_weapon_in(shooter: &str) {
     let Some((mut scene, attacker, _)) = gi_duel() else {
         return;
     };
@@ -423,7 +428,8 @@ fn any_weapon_can_replace_a_primary() {
         .count();
     assert!(weapons > 100);
     let mut spawned: Vec<u64> = Vec::new();
-    for weapon in 0..weapons {
+    let mut fought = 0;
+    for weapon in 0..weapons as i64 {
         let runtime = &mut scene.runtime;
         let (sim, rules) = (&mut runtime.simulation, &runtime.resources.rules);
         for id in spawned.drain(..) {
@@ -431,20 +437,35 @@ fn any_weapon_can_replace_a_primary() {
                 sim.uninit_with_rules(id, rules);
             }
         }
-        let shooter = sim.spawn_object("E1", "Americans", x, y + 1, 0, rules);
+        let from = sim.spawn_object(shooter, "Americans", x, y + 1, 0, rules);
         let victim = sim.spawn_object("E1", "Russians", x + 2, y + 1, 0, rules);
         sim.resolve_type_handles(rules);
-        let (Some(shooter), Some(victim)) = (shooter, victim) else {
+        spawned.extend(from.iter().chain(&victim));
+        let (Some(from), Some(victim)) = (from, victim) else {
             continue;
         };
-        spawned.extend([shooter, victim]);
-        modified(&mut scene, shooter, "PrimaryWeapon", weapon as i64);
+        fought += 1;
+        modified(&mut scene, from, "PrimaryWeapon", weapon);
+        modified(&mut scene, from, "SecondaryWeapon", weapon);
         modified(&mut scene, victim, "DisableTargeting", 1);
-        assign(&mut scene, shooter, TargetKind::Entity(victim));
+        assign(&mut scene, from, TargetKind::Entity(victim));
         for _ in 0..12 {
             scene.tick();
         }
     }
+    assert!(fought > 100, "{fought} of {weapons} weapons were tried");
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn any_weapon_can_replace_an_infantryman_s() {
+    every_weapon_in("E1");
+}
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn any_weapon_can_replace_a_tank_s() {
+    every_weapon_in("MTNK");
 }
 
 /// `victim` takes a scratch from `attacker`, to which it may return fire.
@@ -513,6 +534,14 @@ fn an_unselectable_object_drops_out_of_the_selection() {
     assert_eq!(read(&mut scene, attacker as i64, "Selected").0, 0);
     let rules = &scene.runtime.resources.rules;
     assert!(!scene.sim().can_select_object(attacker, rules));
+    // A newer modifier lets it be selected; the older one applies again.
+    let newer = modified(&mut scene, attacker, "Selectable", 1);
+    let rules = &scene.runtime.resources.rules;
+    assert!(scene.sim().can_select_object(attacker, rules));
+    let entities = scene.runtime.simulation.entities_mut_for_test();
+    entities.set_selected_for_test(attacker, true);
+    unmodify(&mut scene, newer);
+    assert_eq!(read(&mut scene, attacker as i64, "Selected").0, 0);
     unmodify(&mut scene, handle);
     let rules = &scene.runtime.resources.rules;
     assert!(scene.sim().can_select_object(attacker, rules));
@@ -644,6 +673,25 @@ fn a_turret_turns_rests_and_stays_within_its_limit() {
         scene.tick();
         assert!(off(&mut scene, tank).abs() <= 32);
     }
+    // From one edge to the other the short way is through the rear, which
+    // the limit bars.
+    let wide = modified(&mut scene, tank, "TurretTurnLimit", 100);
+    for edge in [100, -100] {
+        let facing = (hull + edge).rem_euclid(256);
+        let mut reached = false;
+        for _ in 0..80 {
+            let off = off(&mut scene, tank);
+            assert!(off.abs() <= 100);
+            reached |= off == edge;
+            if reached {
+                break;
+            }
+            assert_eq!(write(&mut scene, tank, facing).expect("ok"), Status::Ok);
+            scene.tick();
+        }
+        assert!(reached, "the turret reached {edge}");
+    }
+    unmodify(&mut scene, wide);
     unmodify(&mut scene, rest);
     unmodify(&mut scene, limit);
     for _ in 0..80 {

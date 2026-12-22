@@ -1192,8 +1192,14 @@ fn compute_pure_unit(
                         // turretless ordinary arm writes body and secondary
                         // only while stationary with no destination.
                         if obj.has_turret {
-                            if entity.barrel_facing.is_some() {
-                                pre_barrel_dest = Some(dir);
+                            if let Some(barrel) = &entity.barrel_facing {
+                                // A Wasm module's turret limit holds here too.
+                                let held = entity.module_turret().unwrap_or_default();
+                                pre_barrel_dest = Some(held.aim(
+                                    world.entities.body_facing_at(slot).current(binary_frame),
+                                    barrel.current(binary_frame),
+                                    dir,
+                                ));
                             }
                         } else {
                             let phase = entity

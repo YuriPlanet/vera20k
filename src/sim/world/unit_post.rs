@@ -169,7 +169,7 @@ fn apply_steps(
         let current = barrel.current(next);
         let bound = held.within(hull.current(next), current);
         if bound != current {
-            barrel.snap(bound, binary_frame);
+            barrel.hold(bound, binary_frame);
         }
     }
     latch

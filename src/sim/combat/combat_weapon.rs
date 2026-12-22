@@ -575,9 +575,13 @@ pub fn is_not_spray_attack(obj: &ObjectType) -> bool {
 /// is `SprayAttack`, then forward that index through the sole `GetWeapon`
 /// owner above. The index remains available when the selected WeaponStruct's
 /// WeaponType pointer is null, as it is in native's fixed slot array.
-pub fn deploy_weapon(obj: &ObjectType, veterancy: u16) -> (i32, Option<(&str, WeaponSlot)>) {
+pub fn deploy_weapon<'r>(
+    entity: &GameEntity,
+    obj: &'r ObjectType,
+    rules: &'r RuleSet,
+) -> (i32, Option<(&'r str, WeaponSlot)>) {
     let index = if is_not_spray_attack(obj) { 1 } else { 0 };
-    let weapon = weapon_for_index(obj, veterancy, index)
+    let weapon = own_weapon(entity, obj, index, rules)
         .and_then(|record| record.weapon_id)
         .map(|id| {
             (
@@ -1961,13 +1965,24 @@ pub fn half_foundation(obj: &ObjectType) -> i32 {
 /// range with it shifted to leptons (`0x006F7288..0x006F729F`), and
 /// Greatest_Threat walks one ring beyond it (`0x006F9189..0x006F91A3`).
 pub fn occupied_reach_cells(obj: &ObjectType, rules: &RuleSet) -> i32 {
+    occupied_reach_cells_with(None, obj, rules)
+}
+
+/// [`occupied_reach_cells`] with the weapon a module modifier puts in the
+/// building's slot 0, when `building` holds one.
+fn occupied_reach_cells_with(
+    building: Option<&GameEntity>,
+    obj: &ObjectType,
+    rules: &RuleSet,
+) -> i32 {
     if rules.ra2() {
         // Original RA2 has no [CombatDamage] OccupyWeaponRange override: the
         // garrison gun keeps its own WeaponType Range (AlliedOccupyW /
         // SovietOccupyW are Range=7). Use the building's Primary slot range in
         // cells, matching the gun `get_weapon_record` resolves for index 0.
-        if let Some(id) = obj.weapon_at(0)
-            && let Some(weapon) = rules.weapon(id)
+        if let Some(weapon) = building
+            .and_then(|building| module_weapon(building, 0, rules))
+            .or_else(|| rules.weapon(obj.weapon_at(0)?))
         {
             return weapon.range_leptons.wrapping_shr(8);
         }
@@ -2001,7 +2016,7 @@ pub fn occupied_reach_leptons_upgraded(
     rules: &RuleSet,
     entities: Option<&EntityStore>,
 ) -> i32 {
-    let leptons = occupied_reach_cells(obj, rules).wrapping_shl(8);
+    let leptons = occupied_reach_cells_with(Some(building), obj, rules).wrapping_shl(8);
     let factor = occupied_range_crate_factor(building, entities);
     if leptons > 0 && factor > 1.0 {
         (f64::from(leptons) * factor).min(f64::from(i32::MAX / 2)) as i32
@@ -2019,7 +2034,7 @@ pub fn occupied_reach_cells_upgraded(
     rules: &RuleSet,
     entities: Option<&EntityStore>,
 ) -> i32 {
-    let reach = occupied_reach_cells(obj, rules);
+    let reach = occupied_reach_cells_with(Some(building), obj, rules);
     if occupied_range_crate_factor(building, entities) > 1.0 {
         crate::util::lepton::lepton_to_cell(occupied_reach_leptons_upgraded(
             building, obj, rules, entities,

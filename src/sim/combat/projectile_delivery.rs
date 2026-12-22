@@ -552,7 +552,12 @@ pub(crate) fn admit_fired_bullet(
             .projectiles
             .fire_inviso(bullet_id, placement, on_bridge);
     }
-    world.announce_incoming(bullet_id, bullet.target, bullet.source_id);
+    // An Ares firestorm wall may have taken the bullet as its target.
+    let target = world
+        .projectiles
+        .get(bullet_id)
+        .map_or(bullet.target, |live| live.target());
+    world.announce_incoming(bullet_id, target, bullet.source_id);
     true
 }
 
