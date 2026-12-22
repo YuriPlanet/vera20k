@@ -13,6 +13,9 @@ mod bridge_tests;
 #[path = "ext_modules_claim_tests.rs"]
 mod claim_tests;
 #[cfg(all(test, tests_sim_ext_modules))]
+#[path = "ext_modules_combat_api_tests.rs"]
+mod combat_api_tests;
+#[cfg(all(test, tests_sim_ext_modules))]
 #[path = "ext_modules_control_tests.rs"]
 mod control_tests;
 #[cfg(all(test, tests_sim_ext_modules))]

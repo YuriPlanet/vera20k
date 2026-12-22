@@ -51,13 +51,14 @@ pub use client_outbox::{ClientNotify, ClientOutbox, ClientSimEvent};
 pub(crate) use control::{
     crush_allowed_ask, deploy_allowed_ask, destination_set_answer, destination_set_ask,
     fire_allowed_ask, harvest_cell_answer, harvest_cell_ask, module_decides_deploy,
-    module_target_before, retaliate_ask,
+    module_target_before, retaliate_ask, target_changed_answer, target_changed_ask,
 };
 pub(crate) use decide::{
     CommandAdmission, command_admission, command_allowed_asks, defeat_ask,
-    module_grants_production, module_refuses_production, production_queued_ask,
+    module_grants_production, module_refuses_production, obeying_actors, production_queued_ask,
 };
 pub use decide::{DecideAsk, Decided};
+pub(crate) use event_types::ModuleShot;
 pub use event_types::{ModuleEvent, ModuleOffer};
 pub(crate) use event_types::{
     module_bridge_offers, raise_module_global_stock_event, raise_module_line_events,
@@ -1204,6 +1205,23 @@ impl Simulation {
             Some(vtable) => (vtable.decide)(self, rules, ask),
             None => Decided::default(),
         }
+    }
+
+    /// A module's write to a bullet's `Target`
+    /// ([`module_projectile::retarget`]).
+    ///
+    /// [`module_projectile::retarget`]: crate::sim::combat::module_projectile::retarget
+    pub fn retarget_module_projectile(&mut self, id: u64, reference: i64) -> bool {
+        crate::sim::combat::module_projectile::retarget(
+            &mut self.projectiles,
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            id,
+            reference,
+        )
     }
 
     /// Raise an object event for bound module triggers and client forwarding.

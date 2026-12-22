@@ -1082,11 +1082,7 @@ fn fly_horizontal_step(
     let aircraft = entity.category() == EntityCategory::Aircraft;
     let strafe = aircraft
         && object.is_some_and(|object| {
-            crate::sim::combat::combat_weapon::aircraft_strafes(
-                rules,
-                object,
-                entity.veterancy.rank(),
-            )
+            crate::sim::combat::combat_weapon::aircraft_strafes(rules, object, entity)
         });
     let locked = aircraft
         && entity

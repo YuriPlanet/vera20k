@@ -130,7 +130,70 @@ pub(crate) fn construct_projectile(
     id
 }
 
+/// Leaves a Wasm module's `ProjectileIncoming` (RFC 0001 appendix 4.3)
+/// for the world caller: bullet `id` of `source` was admitted at `target`.
+pub(crate) fn announce_incoming(
+    call_follow_ups: &mut crate::sim::world::CallFollowUps,
+    trigger_runtime: &crate::sim::trigger_runtime::TriggerRuntime,
+    id: u64,
+    target: crate::sim::projectile::ProjectileTarget,
+    source: u64,
+) {
+    if let crate::sim::projectile::ProjectileTarget::Entity(target) = target
+        && trigger_runtime.module_listens(vera20k_wasm_ext_abi::triggers::EVENT_PROJECTILE_INCOMING)
+    {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::ProjectileIncoming {
+            projectile: id,
+            target,
+            source,
+        });
+    }
+}
+
 impl Simulation {
+    /// A Wasm module's `CreateProjectile` ([`module_projectile::launch`]):
+    /// admits the bullet and returns its ID. `None` when nothing launches or
+    /// Ares's firestorm burnt the bullet.
+    ///
+    /// [`module_projectile::launch`]: crate::sim::combat::module_projectile::launch
+    pub fn admit_module_projectile(
+        &mut self,
+        rules: &RuleSet,
+        anchor: crate::sim::combat::module_projectile::ProjectileAnchor,
+        spec: &vera20k_wasm_ext_abi::decide::ProjectileSpec,
+        source: Option<u64>,
+        speed: i32,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> Option<u64> {
+        use crate::sim::ext_modules::projectiles as module_data;
+        let (bullet, range) = crate::sim::combat::module_projectile::launch(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            &mut self.native_unique_ids,
+            rules,
+            anchor,
+            spec,
+            source,
+            speed,
+        )?;
+        let id = self.substrate.allocate_stable_id();
+        let now = self.session.binary_frame();
+        module_data::module_projectile_data(&mut self.ext_modules, now, id, spec.data);
+        let admitted =
+            crate::sim::combat::admit_fired_bullet(self, rules, range, id, bullet, false);
+        self.apply_call_follow_ups(rules, frame_effects);
+        if admitted && self.projectiles.get(id).is_some() {
+            Some(id)
+        } else {
+            module_data::forget_module_projectile(&mut self.ext_modules, id);
+            None
+        }
+    }
+
     pub fn admit_projectile(
         &mut self,
         stable_id: u64,
@@ -271,6 +334,13 @@ impl Simulation {
                 self.session.binary_frame(),
                 stable_id,
                 projectile,
+            );
+            announce_incoming(
+                &mut self.substrate.call_follow_ups,
+                &self.trigger_runtime,
+                stable_id,
+                projectile.target,
+                projectile.source_id,
             );
             unlimbo_alpha_shape(
                 &self.substrate.entities,

@@ -1460,6 +1460,28 @@ fn suppress_key_during_chrono_screen(
     true
 }
 
+/// Whether a command bound to a Switch controller button runs now, as a key
+/// press would run its hotkey: the player is in the match, on the
+/// battlefield, with nothing paused, locked or being typed.
+#[cfg(target_os = "horizon")]
+pub(crate) fn pad_command_admitted(
+    match_state: &MatchState,
+    layer: crate::app::input::precedence::InputLayer,
+) -> bool {
+    use crate::app::input::precedence::{InputLayer, ScreenPage};
+    layer == InputLayer::Screen(ScreenPage::Battlefield)
+        && !match_state.paused()
+        && !match_state.is_input_locked()
+        && !match_state.is_watching()
+        && !match_state.match_diagnostics.is_replay_playback()
+        && !match_state.messages.editing()
+        && !match_state.cheat_panel().is_typing()
+        && !match_state
+            .sim_runtime
+            .runtime()
+            .is_some_and(|rt| rt.simulation.session().chrono_screen_active())
+}
+
 pub(crate) fn in_game_key_edge(
     state: &mut AppState,
     edge: InGameKeyEdge<'_>,

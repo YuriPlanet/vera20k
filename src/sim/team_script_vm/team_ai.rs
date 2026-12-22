@@ -189,11 +189,9 @@ pub(super) fn center_of(
 fn first_weapon_armed(interner: &StringInterner, entity: &GameEntity, rules: &RuleSet) -> bool {
     interner
         .object_type(entity.type_ref(), rules)
-        .and_then(|object| {
-            crate::sim::combat::combat_weapon::weapon_for_index(object, entity.veterancy.rank(), 0)
-                .and_then(|record| record.weapon_id)
+        .is_some_and(|object| {
+            crate::sim::combat::combat_weapon::own_primary_named(entity, object, rules)
         })
-        .is_some()
 }
 
 /// Whether the join-up step ([`Simulation::team_member_join_up`]) has

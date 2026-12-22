@@ -1945,7 +1945,7 @@ pub fn no_selection_refuses_select(
 /// map border). Only next/previous-object cycling checks playfield membership
 /// (see [`is_local_player_selectable_object`]).
 fn static_selection_gate(
-    _entity: &crate::sim::game_entity::GameEntity,
+    entity: &crate::sim::game_entity::GameEntity,
     core: crate::sim::entity_store::HotCore,
     entity_type: &str,
     rules: Option<&RuleSet>,
@@ -1955,6 +1955,7 @@ fn static_selection_gate(
         && core.is_alive()
         && !status.in_limbo()
         && !status.is_warped_out()
+        && entity.module_selectable()
         && type_is_selectable(entity_type, rules)
 }
 

@@ -1514,7 +1514,16 @@ fn ares_warp_weapon<'r>(
             .is_some_and(|warhead| warhead.temporal)
     };
     let slot = (0..count)
-        .find(|&slot| temporal(object.weapon_at(slot)) || temporal(object.elite_weapon_at(slot)))
+        .find(|&slot| {
+            // A Wasm module's replacement stands for both ranks' weapons.
+            match entity
+                .module_weapon(slot as i32)
+                .and_then(|weapon| rules.weapon_at(weapon))
+            {
+                Some(weapon) => temporal(Some(&weapon.id)),
+                None => temporal(object.weapon_at(slot)) || temporal(object.elite_weapon_at(slot)),
+            }
+        })
         .unwrap_or(0);
     crate::sim::combat::combat_weapon::get_weapon(
         entity,

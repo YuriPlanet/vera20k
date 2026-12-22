@@ -175,7 +175,14 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
             continue;
         };
         let bullet_id = child.bullet_id;
-        admit_fired_bullet(world, rules, context.weapon, bullet_id, child.bullet, false);
+        admit_fired_bullet(
+            world,
+            rules,
+            context.weapon.range_leptons,
+            bullet_id,
+            child.bullet,
+            false,
+        );
         // `SimulatedFiringUnlimbo` sets `BulletExt::FirerHouse = pHouse` for
         // every child, so a later split keeps the house after the source dies.
         world

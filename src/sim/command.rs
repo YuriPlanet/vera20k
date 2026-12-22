@@ -1793,14 +1793,15 @@ pub enum CommandSender {
 /// module's `OrderRefused` carries (`RefuseReason`, RFC 0001 appendix 8.3
 /// enum 26; the discriminants are its values). gamemd's receiver
 /// (`EventClass::Execute @ 0x004C6CB0`) refuses silently; the reason changes
-/// nothing the receiver does. `IgnoresOrders` and `CannotAfford` have no
-/// refusal here yet (no unit keeps `IgnoreOrders`, and no receiver refuses
-/// for credits: a short wallet stalls a build instead).
+/// nothing the receiver does. `CannotAfford` has no refusal here: no receiver
+/// refuses for credits, a short wallet stalls a build instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandRefusal {
     Other = 0,
     /// The acting object is gone, dead or in limbo.
     Gone = 1,
+    /// The acting object holds a module's `IgnoreOrders` modifier.
+    IgnoresOrders = 2,
     /// The target object is gone, dead or in limbo.
     IllegalTarget = 3,
     /// No factory may build the type, or the house lacks its prerequisites
@@ -2335,6 +2336,22 @@ impl Command {
             Self::UnloadPassengers { transport_id } => Some(*transport_id),
             Self::CaptureBuilding { engineer_id, .. } => Some(*engineer_id),
             _ => None,
+        }
+    }
+
+    /// The one object the command orders, if it orders one: a rally point
+    /// names a list, a record is decoded first.
+    pub fn ordered_object(&self) -> Option<u64> {
+        match self {
+            Self::Stop { entity_id }
+            | Self::Scatter { entity_id }
+            | Self::DeployMcv { entity_id }
+            | Self::UndeployBuilding { entity_id }
+            | Self::ToggleRepair { entity_id }
+            | Self::SellBuilding { entity_id }
+            | Self::SetBuildingOnLine { entity_id, .. }
+            | Self::ArchiveObject { entity_id, .. } => Some(*entity_id),
+            _ => self.megamission_actor(),
         }
     }
 }

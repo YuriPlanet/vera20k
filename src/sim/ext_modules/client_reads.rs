@@ -63,9 +63,9 @@ use std::collections::HashSet;
 use vera20k_wasm_ext::client::{client_action, client_event, node_kind};
 use vera20k_wasm_ext::{
     Clause, ClauseSubject, FindPage, Invalid, NAME_ACTION_KIND, NAME_KINDS, NAME_PROPERTY,
-    NAME_TECHNO_TYPE, NAME_VARIABLE, Op, Query, SCOPE_MODIFIERS, SCOPE_OBJECTS, Status,
-    TABLE_NAME_KIND, TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name, property_id,
-    property_name,
+    NAME_TECHNO_TYPE, NAME_VARIABLE, Op, Query, SCOPE_MODIFIERS, SCOPE_OBJECTS, SCOPE_PROJECTILES,
+    Status, TABLE_NAME_KIND, TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name,
+    property_id, property_name,
 };
 
 use super::vars::FIRST_DECLARED_VAR;
@@ -99,8 +99,8 @@ use crate::sim::world::object_seen_by;
 /// simulation's declared notify table, `Hotkey` to the module's own.
 use vera20k_wasm_ext::{NAME_HOTKEY, NAME_NOTIFY};
 /// `find` scopes that are the simulation's only (appendix 8.2): `Teams`,
-/// `Triggers`, `Tags` and `Modifiers`.
-const SIM_SCOPES: [i32; 4] = [4, 5, 6, SCOPE_MODIFIERS];
+/// `Triggers`, `Tags`, `Modifiers` and `Projectiles`.
+const SIM_SCOPES: [i32; 5] = [4, 5, 6, SCOPE_MODIFIERS, SCOPE_PROJECTILES];
 /// `has_kind` tables the client adds (appendix 8.3 `Table`).
 const TABLE_NODE_KIND: i32 = 5;
 const TABLE_CLIENT_EVENT: i32 = 6;
@@ -422,6 +422,7 @@ impl ClientView<'_> {
             fog: self.runtime.simulation.fog(),
             alliances: self.runtime.simulation.house_alliances(),
             projectiles: self.runtime.simulation.projectiles(),
+            logic: self.runtime.simulation.logic(),
             active_wave_links: self.runtime.simulation.active_wave_links(),
             teams: self.runtime.simulation.team_script_vm(),
             houses: self.runtime.simulation.houses(),

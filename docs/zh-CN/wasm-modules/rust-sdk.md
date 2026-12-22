@@ -411,7 +411,8 @@ fn start() {
 | 原版事件 1..61（`ENTERED_BY`、`DESTROYED_BY_ANY_HOUSE`、`CREDITS_EXCEED`、`ELAPSED_TIME`、`COMES_NEAR_WAYPOINT`……） | `StockEvent`：`subject`、`other`、`house`、`bound_cell` | v1 |
 | Ares 事件 62..88 | `StockEvent` | 只在启用 Ares 时 |
 | `MISSION_CHANGED` | `MissionChangedEvent` | later：不会触发（`has_kind` 为 0） |
-| `HIT_BY_WARHEAD`、`SPAWN_FIRE`、`HIT_TARGET`、`PROJECTILE_INCOMING`、`HOUSE_TRANSFER`、`PRODUCTION_CANCELLED` | — | later：不会触发 |
+| `HIT_BY_WARHEAD`、`HIT_TARGET`、`PROJECTILE_INCOMING` | `&EventRecord`（[附录 4.3](../rfcs/0001-wasm-extension-modules-api.md)） | preview，RFC 0.6.14 |
+| `SPAWN_FIRE`、`HOUSE_TRANSFER`、`PRODUCTION_CANCELLED` | — | later：不会触发 |
 
 只来自 INI 的记录 `INI_ENTRY` 和 `INI_KEY` 不经过触发器投递（[INI 注册](#ini-注册)）。
 

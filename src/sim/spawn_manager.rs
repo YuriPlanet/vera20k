@@ -875,12 +875,8 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     fn owner_weapon_burst(&self) -> Option<i32> {
         let rules = self.context.rules();
         let owner = self.sim.substrate.entities.get(self.owner_id)?;
-        crate::sim::combat::combat_weapon::primary_for_tier(
-            self.owner_type()?,
-            owner.veterancy.rank(),
-        )
-        .and_then(|id| rules.weapon(id))
-        .map(|weapon| weapon.burst)
+        crate::sim::combat::combat_weapon::own_primary(owner, self.owner_type()?, rules)
+            .map(|weapon| weapon.burst)
     }
 
     fn owner_health(&self) -> i32 {
@@ -1570,8 +1566,7 @@ fn launch_coordinate(
     let owner_body_facing = entities.body_facing(owner_id)?;
     let owner_attack_target = entities.attack_target_of(owner_id);
     let obj = interner.object_type(owner.type_ref(), rules)?;
-    let weapon = crate::sim::combat::combat_weapon::primary_for_tier(obj, owner.veterancy.rank())
-        .and_then(|id| rules.weapon(id));
+    let weapon = crate::sim::combat::combat_weapon::own_primary(owner, obj, rules);
     let burst = burst_parity.unwrap_or_else(|| owner.seldom.weapon_burst.index());
     let base = if burst == 0 {
         Default::default()

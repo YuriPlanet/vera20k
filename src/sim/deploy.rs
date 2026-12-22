@@ -181,6 +181,18 @@ pub(crate) fn own_map_cell(
     packed_map_cell(terrain, coord.x, coord.y)
 }
 
+/// A Building's own cell: BuildingClass::GetCell reads its Location directly
+/// (a building has no Foot locomotor), then MapClass::Get_CellClass
+/// (`0x005657A0`) resolves the cell through [`packed_map_cell`]. None without
+/// terrain.
+pub(crate) fn building_own_map_cell(
+    entity: &crate::sim::game_entity::GameEntity,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<(u16, u16)> {
+    let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+    packed_map_cell(terrain, x, y)
+}
+
 /// `MapClass::Get_CellClass @ 0x005657A0` for world XY divided by 256
 /// toward zero and packed to 16 bits: the real cell, or the stamped shared
 /// Dummy. `None` only without terrain.
@@ -965,7 +977,7 @@ impl Simulation {
             //70E120 uses the SprayAttack selector70DD70, not GetCurrentWeapon
             //70E1A0. The shared owner forwards it through GetWeapon70E140.
             let actor = self.substrate.entities.get(id).expect("same Unload actor");
-            let (_, deployed_weapon) = combat_weapon::deploy_weapon(object, actor.veterancy.rank());
+            let (_, deployed_weapon) = combat_weapon::deploy_weapon(actor, object, rules);
             let area_fire = deployed_weapon
                 .and_then(|(weapon, _)| rules.weapon(weapon))
                 .is_some_and(|weapon| weapon.area_fire);

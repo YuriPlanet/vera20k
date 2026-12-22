@@ -112,8 +112,7 @@ fn aircraft_guard_facts(
         team: teams.team_of(id).is_some(),
         nav_com: entity.navigation.nav_com().is_some(),
         weapon: object.is_some_and(|object| {
-            crate::sim::combat::combat_weapon::primary_for_tier(object, entity.veterancy.rank())
-                .is_some()
+            crate::sim::combat::combat_weapon::own_primary_named(entity, object, rules)
         }),
         armed: object.is_some_and(|object| {
             crate::sim::combat::combat_weapon::is_armed(entity, object, entities, rules, interner)

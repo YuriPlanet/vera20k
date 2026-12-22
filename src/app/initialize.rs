@@ -690,6 +690,12 @@ impl App {
         // `show_os_cursor_only_without_game_cursor` owns the cursor.
         if let Some(window) = &window {
             window.set_cursor_visible(false);
+            #[cfg(target_os = "horizon")]
+            if let Some(config) = &game_config {
+                window.horizon_set_pad_settings(crate::app::persistence::controller::load(
+                    config.paths.settings_dir(),
+                ));
+            }
             #[cfg(windows)]
             if show_when_placed {
                 black_window_background(window, true);
