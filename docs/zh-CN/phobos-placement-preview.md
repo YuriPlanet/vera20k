@@ -38,6 +38,12 @@ PlacementPreview.Translucency=          ; 0|25|50|75；未设置继承全局
 
 上面的 b36 名称取代了旧的 `BuildingPlacementGrid.TranslucentLevel`、`BuildingPlacementPreview.DefaultTranslucentLevel`、`PlacementPreview.Show` 与 `PlacementPreview.TranslucentLevel`。只读取 b36 键。`ShowBuildingPlacementPreview` 同样被 `ShowPlacementPreview` 取代。
 
+## 不依赖 Phobos 的预览
+
+玩家可以为任何游戏（包括原版）打开此预览：在选项的 **实验性 → 建筑放置半透明预览** 中勾选，并启用 **启用实验性玩法与界面（总开关）**（`VERA.INI` 中的 `[VERA] ExperimentalMaster=yes` 与 `[VERA] PlacementPreview=yes`）。它默认关闭，且只改变该玩家自己看到的画面。
+
+它绘制与下文相同的图像，不透明度为 50%，除非该类型或正在生效的 Phobos 预览另有设定；建筑无法放置时图像会变红。设为 `PlacementPreview=no` 的类型仍不显示预览。没有自身美术的围墙使用其 `ToOverlay=` 覆盖物的美术。若 Phobos 也绘制其预览，则只有一个虚影，并带红色提示。
+
 ## 测试场景
 
 `tests/maps/phobos-placement-preview.map` 是一张交互场景地图：玩家有 MCV，`GAPOWR` 通过 `PlacementPreview.Translucency=25` 覆盖全局值。展开 MCV 后放置 `GAPOWR`，应看到 75% 不透明度的建筑虚影（全局为 50%），客户端开关打开时网格为 75% 不透明度。地图由 tint 场景派生，不由 `tools.scale_map` 生成；详见 `tests/maps/phobos-placement-preview.md`。
@@ -54,7 +60,7 @@ PlacementPreview.Translucency=          ; 0|25|50|75；未设置继承全局
 
 `PlacementGrid.Translucency` 在放置建筑时生效。当 `PlacementPreview` 与 `ShowPlacementPreview` 都打开时，`PlacementGrid.TranslucencyWithPreview` 会取代它——即使当前建筑设了 `PlacementPreview=no`（原生网格钩子不查类型）。取值沿用原生 0/25/50/75 映射（0 = 不透明，25 = 75% 不透明度，50 = 50%，75 = 25%）。
 
-残影在放置趟中于 PLACE 单元格之后，经现有的 alpha 混合表面材质提交。条带缓存按对局维护，键为类型、作者指定的 Shape/Palette 与放置阵营颜色。
+残影在放置趟中于 PLACE 单元格之后，经现有的 alpha 混合表面材质提交。对 SHP 只上传实际绘制的那一帧，并按对局缓存，键为类型、作者指定的 Shape/ShapeFrame/Palette 与放置阵营颜色。
 
 ## VERA20K 的归属
 
@@ -73,4 +79,4 @@ PlacementPreview.Translucency=          ; 0|25|50|75；未设置继承全局
 - 残影只绘制主体/建造动画图像；围兜、建筑动画、阴影与内嵌阴影都不属于放置预览。
 - 客户端开关默认跟随源码（`yes`）；UI 文档写的是 `no`。规则全局仍默认 `no`，所以两者都要打开。
 - gamemd 在 `0x6D528A` 钩子之后才绘制墙体自动填充标记（`0x6D5730`/`0x6D59D0`/`0x6D5C50`）；VERA 在每个 PLACE 单元格之后绘制预览，只有放置墙体时才有差异。
-- 目前还没有测试用零售资产或原生输出校验预览图像、帧或调色板选择。
+- 目前还没有测试用原生输出校验预览图像、帧或调色板选择。有一项基于零售文件的测试检查玩家可建造的每座建筑在每种地形中都有预览。

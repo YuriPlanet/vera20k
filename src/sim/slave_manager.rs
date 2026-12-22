@@ -2868,6 +2868,127 @@ impl Simulation {
         }
     }
 
+    /// Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:269..340`): the
+    /// slaves of object `master`, just converted into `destination`.
+    ///
+    /// Another `Enslaves=` type, or none, frees the held slaves (`Killed`,
+    /// [`Self::free_slaves`]); a new type then gets the constructor's
+    /// manager. The same type with another `SlavesNumber=` gains nodes that
+    /// grow their slave after the new `SlaveRegenRate`, or loses its last
+    /// ones: a slave inside is recorded as the master's kill and UnInits,
+    /// one outside takes its own Health through `C4Warhead`.
+    pub(crate) fn convert_slave_manager(
+        &mut self,
+        master: u64,
+        destination: &ObjectType,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let registry = Some(rules.overlay_registry());
+        let wanted = destination
+            .enslaves
+            .as_deref()
+            .filter(|_| destination.slaves_number > 0)
+            .and_then(|name| {
+                rules.object_in_category(crate::rules::object_type::ObjectCategory::Infantry, name)
+            })
+            .map(|slave| self.interner.intern(&slave.id));
+        let held = self
+            .substrate
+            .slave_manager(master)
+            .map(|manager| (manager.slave_type(), manager.nodes().len()));
+        if let (Some(wanted), Some((slave_type, nodes))) = (wanted, held)
+            && wanted == slave_type
+        {
+            let count = destination.slaves_number as usize;
+            if nodes < count {
+                let now = Self::now_frame(&self.session);
+                self.substrate.update_slave_manager(master, |manager| {
+                    manager.add_dead_nodes(count - nodes, now, destination.slave_regen_rate);
+                });
+            }
+            for _ in count..nodes {
+                let mut node = None;
+                self.substrate
+                    .update_slave_manager(master, |manager| node = manager.pop_node());
+                if let Some(slave) = node.and_then(|node| node.slave()) {
+                    self.retire_excess_slave(master, slave, rules, registry, frame_effects);
+                }
+            }
+            return;
+        }
+        if held.is_some() {
+            self.free_slaves(master, None, None, rules, registry, frame_effects);
+        }
+        if wanted.is_none() {
+            return;
+        }
+        let Some(mut plan) = slave_manager_plan(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            master,
+            rules,
+        ) else {
+            return;
+        };
+        for _ in 0..plan.count {
+            let slave = self.construct_resolved_object_limbo_at_height(
+                plan.slave_type,
+                plan.owner,
+                plan.cell.0,
+                plan.cell.1,
+                plan.facing,
+                plan.z,
+                rules,
+                frame_effects,
+            );
+            plan.add_slave(&mut self.substrate.entities, slave);
+        }
+        plan.install(&mut self.substrate, &mut self.interner, &self.session);
+    }
+
+    /// The end of a slave whose node a type conversion took away.
+    fn retire_excess_slave(
+        &mut self,
+        master: u64,
+        slave: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let Some((entity, status)) = self.substrate.entities.get_mut_with_status(slave) else {
+            return;
+        };
+        entity.set_slave_owner(None);
+        if status.in_limbo() {
+            self.slave_dies_inside(slave, Some(master), rules, frame_effects);
+            return;
+        }
+        let Some(health) = self
+            .substrate
+            .entities
+            .health(slave)
+            .map(|health| health.current())
+        else {
+            return;
+        };
+        let c4 = self.interner.intern(&rules.bridge_warheads.c4_name);
+        let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
+            slave,
+            health,
+            0,
+            crate::sim::combat::RAD_NO_ATTACKER,
+            None,
+            c4,
+            crate::sim::combat::ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: false,
+            },
+        );
+        self.commit_direct_damage_receiver(rules, registry, event, frame_effects);
+    }
+
     /// `vt+0xE0` (TechnoClass::RecordKill) for `killer`, then `vt+0xF8`
     /// (FootClass::UnInit).
     fn slave_dies_inside(
@@ -3116,6 +3237,75 @@ mod tests {
         );
         assert_eq!(sim.scenario_rng.logical_state(), before);
         assert!(!sim.object_placement_scope_active());
+    }
+
+    /// Phobos `FootExt::UpdateTypeData`: a master converted into a type with
+    /// more slaves of the same kind gains nodes that grow one, with fewer
+    /// loses the last ones, with another kind gets a full new set, and with
+    /// none loses its manager.
+    #[test]
+    fn a_type_conversion_follows_the_new_types_slaves() {
+        let text = "[General]\nPhobos=yes\n[InfantryTypes]\n0=SLAV\n1=OTHER\n\
+             [VehicleTypes]\n0=TWO\n1=THREE\n2=OTHERS\n3=PLAIN\n\
+             [SLAV]\nStrength=50\nSpeed=4\n[OTHER]\nStrength=50\nSpeed=4\n\
+             [TWO]\nStrength=500\nSpeed=4\nEnslaves=SLAV\nSlavesNumber=2\n\
+             [THREE]\nStrength=500\nSpeed=4\nEnslaves=SLAV\nSlavesNumber=3\nSlaveRegenRate=9\n\
+             [OTHERS]\nStrength=500\nSpeed=4\nEnslaves=OTHER\nSlavesNumber=2\n\
+             [PLAIN]\nStrength=500\nSpeed=4\n";
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(text)).unwrap();
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 5);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let master = sim
+            .spawn_object("TWO", "Americans", 20, 20, 0, &rules)
+            .unwrap();
+        let slaves = |sim: &Simulation| -> Vec<Option<u64>> {
+            sim.substrate
+                .slave_manager(master)
+                .map(|manager| manager.nodes().iter().map(|node| node.slave()).collect())
+                .unwrap_or_default()
+        };
+        let convert = |sim: &mut Simulation, to: &str| {
+            let target = crate::rules::superweapon_type::DeliveryType {
+                category: crate::rules::object_type::ObjectCategory::Vehicle,
+                id: to.to_owned(),
+            };
+            assert!(sim.convert_techno_type(
+                master,
+                &target,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default()
+            ));
+        };
+        let first = slaves(&sim);
+        assert!(first.len() == 2 && first.iter().all(Option::is_some));
+
+        convert(&mut sim, "THREE");
+        assert_eq!(slaves(&sim), [first[0], first[1], None]);
+        let node = sim.substrate.slave_manager(master).unwrap().nodes()[2];
+        assert_eq!(node.state(), SlaveState::Dead);
+        assert_eq!(node.timer().duration(), 9);
+
+        convert(&mut sim, "TWO");
+        assert_eq!(slaves(&sim), first);
+
+        convert(&mut sim, "OTHERS");
+        let others = slaves(&sim);
+        assert!(others.len() == 2 && others.iter().all(Option::is_some));
+        for slave in first.into_iter().flatten() {
+            assert!(!sim.substrate.entities.is_object_alive(slave));
+        }
+        for slave in others.iter().flatten() {
+            let slave = sim.substrate.entities.get(*slave).unwrap();
+            assert_eq!(sim.interner.resolve(slave.type_ref()), "OTHER");
+            assert_eq!(slave.seldom.slave.owner(), Some(master));
+        }
+
+        convert(&mut sim, "PLAIN");
+        assert!(sim.substrate.slave_manager(master).is_none());
+        for slave in others.into_iter().flatten() {
+            assert!(!sim.substrate.entities.is_object_alive(slave));
+        }
     }
 
     /// `InfantryClass::Unlimbo @ 0x0051DFF0` and the Foot, Techno and Object

@@ -306,7 +306,7 @@ function nextWave(): void {
 | `addPassenger(transport, passenger)` | 运输工具会装载时立即上车 | v1 |
 | `setProperty(target, prop, value)` | `set` 的动作形式 | v1 |
 | `modify(target, prop, op, value, frames, group): Modifier`、`removeModifiers(target, group, prop = -1)` | 修饰器的动作形式；`prop` 为 −1 时移除这一组所有属性的修饰器 | v1 |
-| `detonateWeapon(at, weapon: TypeRef, source)` | 不发射抛射体，直接在地格或对象处引爆武器 | v1 |
+| `detonateWeapon(at, weapon: TypeRef, source)` | 在地格或对象处直接完整引爆武器（伤害、辐射、碎片和弹头效果），没有飞行过程 | v1 |
 | `detonateWarhead(at, warhead: TypeRef, damage)` | 弹头的范围伤害 | v1 |
 | `fireWeapon(shooter, slot, at = NO_HANDLE, cell = 0)` | 立即用 0 或 1 号武器向它的目标、对象 `at` 或地格 `cell` 开火；不能开火时返回 `Refused` | v1 |
 | `launchSuperWeapon(house, kind: TypeRef, at: Ref)` | 发射这一方的超级武器 | v1 |
