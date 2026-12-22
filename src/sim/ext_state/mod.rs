@@ -407,6 +407,8 @@ pub trait ExtRuntimeBackend: Send + Sync {
     fn slot_checksum_digests(&self) -> Vec<u32>;
     fn hash_slots(&self, hasher: &mut dyn Hasher);
     fn hash_bot_orders(&self, hasher: &mut dyn Hasher);
+    /// Every waiting order, in the order [`Self::hash_bot_orders`] reads them.
+    fn waiting_orders(&self) -> Vec<order_types::PendingOrder>;
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }

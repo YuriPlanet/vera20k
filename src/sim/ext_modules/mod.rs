@@ -368,6 +368,13 @@ impl ExtRuntimeBackend for ExtRuntime {
         }
     }
 
+    fn waiting_orders(&self) -> Vec<orders::PendingOrder> {
+        self.slots
+            .iter()
+            .flat_map(|slot| slot.orders.iter().cloned())
+            .collect()
+    }
+
     fn hash_slots(&self, hasher: &mut dyn Hasher) {
         let mut h = DynHasher(hasher);
         for slot in &self.slots {

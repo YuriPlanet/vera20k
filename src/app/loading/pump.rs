@@ -266,6 +266,7 @@ impl LoadingRequest {
                 native_id_prefix,
                 smudge_placement: startup.smudge_placement(),
                 seed,
+                saved_loads: startup.saved_loads(),
             }
         };
         Ok(Self {

@@ -36,10 +36,26 @@ impl ReplayLog {
     fn packable_startup(&self) -> Result<&ReplayStartup> {
         let startup = self.standalone_startup()?;
         ensure!(
-            self.carries_actions() && self.minute_records().is_some(),
-            "a packed recording must carry its controllers' actions"
+            startup.session().is_battle() && self.minute_records().is_some(),
+            "only a whole battle can be packed"
         );
         Ok(startup)
+    }
+
+    /// Check that this recording, once it ends, and its `map` go into one
+    /// `.vrep` file.
+    pub fn check_packs(&self, map: &[u8]) -> Result<()> {
+        let startup = self.valid_startup()?;
+        ensure!(
+            startup.session().is_battle() && self.minute_records().is_some(),
+            "only a whole battle can be packed"
+        );
+        check_name(startup.map_name())?;
+        ensure!(
+            map.len() <= MAX_MAP && sha256_hex(map) == startup.map_sha256(),
+            "recording map identity differs"
+        );
+        Ok(())
     }
 
     /// The records of one minute.
@@ -126,7 +142,8 @@ struct Directory {
     interval: usize,
     journal: Part,
     map: Part,
-    minutes: Vec<Minute>,
+    /// The world after each whole minute; `None` where none could be stored.
+    minutes: Vec<Option<Minute>>,
 }
 
 /// The world after a frame and any pause or cheat recorded with it.
@@ -177,7 +194,7 @@ impl Directory {
         let mut offset = (PREFIX + len) as u64;
         header.journal.locate(&mut offset, MAX_JOURNAL, end)?;
         header.map.locate(&mut offset, MAX_MAP, end)?;
-        for minute in &mut header.minutes {
+        for minute in header.minutes.iter_mut().flatten() {
             minute.world.locate(&mut offset, MAX_POINT, end)?;
         }
         ensure!(offset == end, "trailing recording data");
@@ -267,13 +284,15 @@ impl ReplayArchive for Container {
 }
 
 impl ReplayMinutes for Minutes {
-    fn count(&self) -> usize {
+    fn stored(&self) -> Vec<usize> {
         // Another layout can still replay the input journal normally.
-        if self.directory.layout == crate::sim::snapshot::snapshot_layout() {
-            self.directory.minutes.len()
-        } else {
-            0
+        if self.directory.layout != crate::sim::snapshot::snapshot_layout() {
+            return Vec::new();
         }
+        let minutes = (1..).zip(&self.directory.minutes);
+        minutes
+            .filter_map(|(n, minute)| minute.is_some().then_some(n))
+            .collect()
     }
 
     fn restore(
@@ -284,10 +303,15 @@ impl ReplayMinutes for Minutes {
     ) -> Result<(SimRuntime, FrameChecksumState)> {
         let n = record / self.directory.interval;
         ensure!(
-            n > 0 && n <= self.count() && record.is_multiple_of(self.directory.interval),
+            self.stored().contains(&n) && record.is_multiple_of(self.directory.interval),
             "unknown replay boundary"
         );
-        let minute = &self.directory.minutes[n - 1];
+        // The first stored minute is the others' dictionary.
+        let mut stored = self.directory.minutes.iter().flatten();
+        let first = stored.next().context("no stored minute")?;
+        let minute = self.directory.minutes[n - 1]
+            .as_ref()
+            .context("unknown replay boundary")?;
         ensure!(
             !entry.scenario_services.is_empty()
                 || entry
@@ -296,10 +320,10 @@ impl ReplayMinutes for Minutes {
             "replay boundary and journal disagree"
         );
         if self.first.is_empty() {
-            self.first = self.directory.minutes[0].world.read(&mut self.file, &[])?;
+            self.first = first.world.read(&mut self.file, &[])?;
         }
         let raw;
-        let bytes = if n == 1 {
+        let bytes = if std::ptr::eq(minute, first) {
             &self.first
         } else {
             raw = minute.world.read(&mut self.file, &self.first)?;
@@ -343,11 +367,10 @@ fn split_boundary(bytes: &[u8]) -> Result<(&[u8], &[u8], FrameChecksumState)> {
     Ok((&body[..world], &body[world..], checksum))
 }
 
-fn boundary(player: &ReplayPlayback, runtime: &mut SimRuntime) -> Result<Vec<u8>> {
-    let (world, extras) = runtime.simulation.replay_payload()?;
+fn pack_boundary(world: &[u8], extras: &[u8], checksum: &FrameChecksumState) -> Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(world.len() + extras.len() + 4 * CHECKSUM_HISTORY_LEN + 13);
     bytes.extend_from_slice(&u32::try_from(world.len())?.to_le_bytes());
-    let (values, gate) = player.network.checksum.replay_ring();
+    let (values, gate) = checksum.replay_ring();
     for &item in values {
         bytes.extend_from_slice(&item.to_le_bytes());
     }
@@ -355,10 +378,163 @@ fn boundary(player: &ReplayPlayback, runtime: &mut SimRuntime) -> Result<Vec<u8>
     let (start, left) = gate.unwrap_or_default();
     bytes.extend_from_slice(&start.to_le_bytes());
     bytes.extend_from_slice(&left.to_le_bytes());
-    bytes.extend_from_slice(&world);
-    bytes.extend_from_slice(&extras);
+    bytes.extend_from_slice(world);
+    bytes.extend_from_slice(extras);
     split_boundary(&bytes)?;
     Ok(bytes)
+}
+
+/// The minutes of one recording, compressed as they come. The first one is
+/// the others' dictionary.
+#[derive(Default)]
+struct MinuteStore {
+    first: Vec<u8>,
+    stored: Vec<(usize, Minute, Vec<u8>)>,
+}
+
+impl MinuteStore {
+    fn add(&mut self, record: usize, state_hash: u64, bytes: Vec<u8>) -> Result<()> {
+        let mut data = Vec::new();
+        let world = Part::append(&mut data, &bytes, &self.first, MAX_POINT)?;
+        self.stored
+            .push((record, Minute { state_hash, world }, data));
+        if self.first.is_empty() {
+            self.first = bytes;
+        }
+        Ok(())
+    }
+}
+
+/// Takes the restorable minutes of a match while it is played. Only the copy
+/// of the world is made between two frames; a thread compresses it.
+pub struct LiveMinutes {
+    sender: Option<std::sync::mpsc::Sender<(usize, u64, Vec<u8>)>>,
+    worker: Option<std::thread::JoinHandle<MinuteStore>>,
+    last: usize,
+}
+
+impl LiveMinutes {
+    pub fn start() -> Result<Self> {
+        let (sender, jobs) = std::sync::mpsc::channel::<(usize, u64, Vec<u8>)>();
+        let worker = std::thread::Builder::new()
+            .name("replay-minutes".into())
+            .spawn(move || {
+                let mut store = MinuteStore::default();
+                for (record, state_hash, bytes) in jobs {
+                    if let Err(error) = store.add(record, state_hash, bytes) {
+                        log::warn!("The replay cannot jump to record {record}: {error:#}");
+                    }
+                }
+                store
+            })?;
+        Ok(Self {
+            sender: Some(sender),
+            worker: Some(worker),
+            last: 0,
+        })
+    }
+
+    /// Call before each frame, when nothing more can join the last record.
+    /// A minute that cannot be stored only makes a jump there slower.
+    pub fn before_frame(
+        &mut self,
+        log: &ReplayLog,
+        sim: &mut Simulation,
+        checksum: &FrameChecksumState,
+    ) {
+        let record = log.ticks.len();
+        let due = log
+            .minute_records()
+            .is_some_and(|interval| record > 0 && record.is_multiple_of(interval));
+        if !due || record == self.last || !log.carries_actions() {
+            return;
+        }
+        self.last = record;
+        let taken = sim.recording_boundary().and_then(|boundary| {
+            let bytes = pack_boundary(&boundary.world, &boundary.extras, checksum)?;
+            if let Some(sender) = &self.sender {
+                sender.send((record, boundary.hash, bytes))?;
+            }
+            Ok(())
+        });
+        if let Err(error) = taken {
+            log::warn!("The replay cannot jump to record {record}: {error:#}");
+        }
+    }
+
+    fn finish(mut self) -> MinuteStore {
+        drop(self.sender.take());
+        self.worker
+            .take()
+            .and_then(|worker| worker.join().ok())
+            .unwrap_or_default()
+    }
+}
+
+impl ReplayLog {
+    /// Write a finished recording with its map and the minutes taken while it
+    /// was played. The file appears complete or not at all, and never
+    /// replaces another.
+    pub fn write_match(
+        &self,
+        map: &[u8],
+        minutes: Option<LiveMinutes>,
+        output: &Path,
+    ) -> Result<()> {
+        ensure!(matches(output), "a packed recording is a .vrep file");
+        let minutes = minutes.map(LiveMinutes::finish).unwrap_or_default();
+        self.write_archive(map, minutes, output).map(drop)
+    }
+
+    fn write_archive(&self, map: &[u8], store: MinuteStore, output: &Path) -> Result<usize> {
+        self.check_packs(map)?;
+        let startup = self.packable_startup()?;
+        let interval = self.minute_records().context("invalid tick rate")?;
+        let records = self.ticks.len();
+        ensure!(
+            records > 0 && (records - 1) / interval <= MAX_MINUTES,
+            "recording too long"
+        );
+        let mut data = Vec::new();
+        let mut json = Vec::new();
+        self.write_json(&mut json)?;
+        let journal = Part::append(&mut data, &json, &[], MAX_JOURNAL)?;
+        drop(json);
+        let map = Part::append(&mut data, map, &[], MAX_MAP)?;
+        let mut minutes: Vec<Option<Minute>> = Vec::new();
+        minutes.resize_with((records - 1) / interval, || None);
+        let mut stored = 0;
+        for (record, minute, bytes) in store.stored {
+            // A minute at the very end of the recording has nothing after it.
+            if let Some(slot) = minutes.get_mut(record / interval - 1) {
+                *slot = Some(minute);
+                data.extend_from_slice(&bytes);
+                stored += 1;
+            }
+        }
+        let header = serde_json::to_vec(&Directory {
+            map_name: startup.map_name().to_owned(),
+            mode: startup.recorded_game_mode(),
+            layout: crate::sim::snapshot::snapshot_layout(),
+            records,
+            interval,
+            journal,
+            map,
+            minutes,
+        })?;
+        ensure!(
+            header.len() <= MAX_INDEX && data.len() + header.len() + PREFIX <= MAX_FILE,
+            "recording too large"
+        );
+        let mut file = Vec::with_capacity(PREFIX + header.len() + data.len());
+        file.extend_from_slice(SIGNATURE);
+        file.extend_from_slice(&u32::try_from(header.len())?.to_le_bytes());
+        file.extend_from_slice(&sha256_bytes(&header));
+        file.extend_from_slice(&header);
+        file.extend_from_slice(&data);
+        file_system::write_new(output, &file)?;
+        Ok(stored)
+    }
 }
 
 impl ReplayPlayback {
@@ -376,35 +552,9 @@ impl ReplayPlayback {
             "packing requires a fresh playback and a .vrep destination"
         );
         let log = self.replay.clone();
-        let startup = log.packable_startup()?;
-        check_name(startup.map_name())?;
-        ensure!(
-            map.len() <= MAX_MAP && sha256_hex(map) == startup.map_sha256(),
-            "recording map identity differs"
-        );
+        log.packable_startup()?;
         let interval = log.minute_records().context("invalid tick rate")?;
-        let records = self.duration_frames();
-        ensure!(
-            records > 0 && (records - 1) / interval <= MAX_MINUTES,
-            "recording too long"
-        );
-        let mut data = Vec::new();
-        let mut json = Vec::new();
-        log.write_json(&mut json)?;
-        let journal = Part::append(&mut data, &json, &[], MAX_JOURNAL)?;
-        drop(json);
-        let map = Part::append(&mut data, map, &[], MAX_MAP)?;
-        let mut directory = Directory {
-            map_name: startup.map_name().to_owned(),
-            mode: startup.recorded_game_mode(),
-            layout: crate::sim::snapshot::snapshot_layout(),
-            records,
-            interval,
-            journal,
-            map,
-            minutes: Vec::new(),
-        };
-        let mut first = Vec::new();
+        let mut minutes = MinuteStore::default();
         while self.can_advance() {
             self.advance(runtime, &mut FrameEffects::empty())?
                 .context("early end of recording")?;
@@ -414,38 +564,22 @@ impl ReplayPlayback {
             }
             let entry = &log.ticks[record - 1];
             let state_hash = runtime.simulation.state_hash();
-            let bytes = boundary(self, runtime)?;
+            let (world, extras) = runtime.simulation.replay_payload()?;
+            let bytes = pack_boundary(&world, &extras, &self.network.checksum)?;
             // A minute that does not restore must not be published.
             let (world, extras, _) = split_boundary(&bytes)?;
             runtime
                 .restore_replay_payload(world, extras, entry.tick, state_hash)
                 .with_context(|| format!("tick {} cannot be restored", entry.tick))?;
-            directory.minutes.push(Minute {
-                state_hash,
-                world: Part::append(&mut data, &bytes, &first, MAX_POINT)?,
-            });
-            if first.is_empty() {
-                first = bytes;
-            }
+            minutes.add(record, state_hash, bytes)?;
         }
         self.verification(runtime)?;
+        let count = minutes.stored.len();
         ensure!(
-            directory.minutes.len() == (records - 1) / interval,
+            log.write_archive(map, minutes, output)? == count,
             "incomplete recording"
         );
-        let header = serde_json::to_vec(&directory)?;
-        ensure!(
-            header.len() <= MAX_INDEX && data.len() + header.len() + PREFIX <= MAX_FILE,
-            "recording too large"
-        );
-        let mut file = Vec::with_capacity(PREFIX + header.len() + data.len());
-        file.extend_from_slice(SIGNATURE);
-        file.extend_from_slice(&u32::try_from(header.len())?.to_le_bytes());
-        file.extend_from_slice(&sha256_bytes(&header));
-        file.extend_from_slice(&header);
-        file.extend_from_slice(&data);
-        file_system::write_new(output, &file)?;
-        Ok(directory.minutes.len())
+        Ok(count)
     }
 }
 
@@ -465,10 +599,10 @@ mod tests {
             interval: 900,
             journal: Part::append(&mut body, b"journal", &[], MAX_JOURNAL).unwrap(),
             map: Part::append(&mut body, b"map", &[], MAX_MAP).unwrap(),
-            minutes: vec![Minute {
+            minutes: vec![Some(Minute {
                 state_hash: 7,
                 world: Part::append(&mut body, b"point", &[], MAX_POINT).unwrap(),
-            }],
+            })],
         };
         let encode = |header: &[u8]| {
             let mut bytes = SIGNATURE.to_vec();
@@ -495,7 +629,7 @@ mod tests {
         index.records = 900;
         assert!(!valid(&encode(&serde_json::to_vec(&index).unwrap())));
         index.records = 901;
-        index.minutes[0].world.raw = MAX_POINT + 1;
+        index.minutes[0].as_mut().unwrap().world.raw = MAX_POINT + 1;
         assert!(!valid(&encode(&serde_json::to_vec(&index).unwrap())));
     }
 

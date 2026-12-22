@@ -96,8 +96,15 @@ pub fn prepare_replay_recording(
     if startup.offline_launch().is_some() && match_diagnostics.replay_startup_needed() {
         record_offline_actions(sim_runtime);
     }
+    if match_diagnostics.resumes_replay()
+        && let Some(rt) = sim_runtime.write_sim(super::sim_host::SimWrite::Lifecycle)
+    {
+        match_diagnostics.resume_replay(rt, every_frame_network);
+    }
     if let Some(rt) = sim_runtime.runtime() {
         let _ = match_diagnostics.get_or_begin_replay(rt);
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        match_diagnostics.begin_match_file(loaded_map_source, process_assets.manager());
         if !match_diagnostics.replay_startup_needed() {
             return;
         }
@@ -130,6 +137,8 @@ pub fn prepare_replay_recording(
             },
             session,
         );
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        match_diagnostics.begin_match_file(loaded_map_source, process_assets.manager());
     }
 }
 

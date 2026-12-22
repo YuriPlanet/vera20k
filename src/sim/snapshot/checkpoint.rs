@@ -25,13 +25,21 @@ pub struct ReplayPoint {
     hash: u64,
 }
 
+/// One committed frame as a recording stores it.
+pub struct ReplayBoundary {
+    pub world: Vec<u8>,
+    pub extras: Vec<u8>,
+    pub tick: u64,
+    pub hash: u64,
+}
+
 /// The ordinary save codec deliberately resets these on a player load.
 /// Cache them separately to preserve the player save layout.
 #[derive(Serialize, Deserialize)]
 struct ViewerExtras {
     reports: Vec<u64>,
     trailers: Vec<(u64, CdTimer)>,
-    tilesets: Option<Vec<Option<u16>>>,
+    cells: Option<crate::map::resolved_terrain::ReplayCells>,
     orders: Vec<PendingOrder>,
     bot_seats: Vec<u8>,
     stopped_bots: Vec<u8>,
@@ -109,6 +117,25 @@ impl Simulation {
         })
     }
 
+    /// The boundary of a match that is being recorded, as its playback will
+    /// reach it, with the hash that playback has there.
+    pub fn recording_boundary(&mut self) -> Result<ReplayBoundary> {
+        let hash = self.action_world_hash();
+        let (payload, restored) =
+            self.as_playback(|world| (world.replay_payload(), world.state_hash()))?;
+        ensure!(
+            restored == hash,
+            "the recorded world differs from the match"
+        );
+        let (world, extras) = payload?;
+        Ok(ReplayBoundary {
+            world,
+            extras,
+            tick: self.session.tick(),
+            hash,
+        })
+    }
+
     /// The same boundary is used by a local rewind and by the indexed
     /// recording writer. This does not change the player save codec.
     pub fn replay_payload(&mut self) -> Result<(Vec<u8>, Vec<u8>)> {
@@ -131,11 +158,11 @@ impl Simulation {
         let extra = ViewerExtras {
             reports,
             trailers,
-            tilesets: self
+            cells: self
                 .map
                 .resolved_terrain
                 .as_ref()
-                .map(|grid| grid.cells().iter().map(|c| c.tileset_index).collect()),
+                .map(|grid| grid.replay_cells()),
             orders: self.ext_modules.recorded_bots().waiting_orders().to_vec(),
             bot_seats: self.ext_modules.recorded_bots().seats().to_vec(),
             stopped_bots: self.ext_modules.recorded_bots().stopped().to_vec(),
@@ -313,13 +340,13 @@ impl SimRuntime {
             restored
                 .commander_profiles_mut()
                 .restore_replay_trips(extra.trips);
-            if let Some(groups) = &extra.tilesets {
+            if let Some(cells) = &extra.cells {
                 ensure!(
                     restored
                         .map
                         .resolved_terrain
                         .as_mut()
-                        .is_some_and(|g| g.resume_replay_tilesets(groups)),
+                        .is_some_and(|grid| grid.resume_replay_cells(cells)),
                     "replay terrain differs"
                 );
             }

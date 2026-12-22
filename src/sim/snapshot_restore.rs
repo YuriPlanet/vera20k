@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 #[path = "snapshot/checkpoint.rs"]
 mod checkpoint;
-pub use checkpoint::ReplayPoint;
+pub use checkpoint::{ReplayBoundary, ReplayPoint};
 #[path = "snapshot/manager_stores.rs"]
 pub mod manager_stores;
 #[path = "snapshot/object_references.rs"]

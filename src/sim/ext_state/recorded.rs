@@ -183,7 +183,8 @@ impl ExtModules {
     /// Bots can be recorded, since they act only through the host. A mod's or
     /// map's module also changes rules and answers inside the simulation, so
     /// a match with one cannot be played back without it.
-    pub(crate) fn begin_bot_capture(&mut self) -> anyhow::Result<()> {
+    /// `resumed` is a match from a save, where a bot may have stopped before.
+    pub(crate) fn begin_bot_capture(&mut self, resumed: bool) -> anyhow::Result<()> {
         let status = self.status();
         anyhow::ensure!(
             !self.recorded.playing(),
@@ -192,11 +193,36 @@ impl ExtModules {
         anyhow::ensure!(
             status
                 .iter()
-                .all(|(source, stopped)| source.is_bot() && stopped.is_none()),
+                .all(|(source, stopped)| source.is_bot() && (resumed || stopped.is_none())),
             "the match runs a mod or map module, or a bot that did not start"
         );
         self.recorded.capturing = !status.is_empty();
         Ok(())
+    }
+
+    /// Hands over the live bots and leaves the seats a playback has instead.
+    pub(crate) fn lend_bots(&mut self) -> (super::ExtRuntimeSlot, RecordedBots) {
+        let mut stand_in = RecordedBots::default();
+        for (source, stopped) in self.status() {
+            if let ModuleSource::Bot(seat) = source {
+                stand_in.seats.push(seat);
+                if stopped.is_some() {
+                    stand_in.stopped.push(seat);
+                }
+            }
+        }
+        if let Some(runtime) = self.runtime.get() {
+            stand_in.orders = runtime.waiting_orders();
+        }
+        (
+            std::mem::take(&mut self.runtime),
+            std::mem::replace(&mut self.recorded, stand_in),
+        )
+    }
+
+    /// Takes back what [`Self::lend_bots`] handed over.
+    pub(crate) fn return_bots(&mut self, live: (super::ExtRuntimeSlot, RecordedBots)) {
+        (self.runtime, self.recorded) = live;
     }
 
     /// Only for recordings without mod or map modules. Bot-private trigger

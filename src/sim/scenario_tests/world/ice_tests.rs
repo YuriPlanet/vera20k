@@ -395,12 +395,19 @@ fn post_user_load_ice_break_preserves_ocean_water_zones_and_naval_routing() {
     let saved_zones =
         serde_json::to_string(sim.test_parts_mut().map.zone_grid.as_ref().unwrap()).expect("serialize ZoneGrid");
     *sim.test_parts_mut().map.zone_grid = Some(serde_json::from_str(&saved_zones).expect("deserialize ZoneGrid"));
+    let mut rebuilt = sim.test_parts().map.resolved_terrain.as_ref().unwrap().clone();
     sim.test_parts_mut().map
         .resolved_terrain
         .as_mut()
         .unwrap()
         .restore_user_loaded_land(&saved_land)
         .expect("restore user loaded land");
+    // A replay of the loaded match rebuilds its terrain from the map.
+    let loaded = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
+    assert_ne!(rebuilt.cells().to_vec(), loaded.cells().to_vec());
+    assert!(rebuilt.resume_replay_cells(&loaded.replay_cells()));
+    assert_eq!(rebuilt.cells().to_vec(), loaded.cells().to_vec());
+    assert!(rebuilt.zone_types_cleared_by_user_load());
     assert_eq!(
         sim.test_parts().map
             .resolved_terrain

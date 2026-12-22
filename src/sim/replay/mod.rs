@@ -13,6 +13,8 @@ mod player;
 pub use player::*;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod archive;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use archive::LiveMinutes;
 
 impl ReplayLog {
     pub fn load(path: &Path) -> Result<Self> {

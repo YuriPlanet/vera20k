@@ -1832,6 +1832,28 @@ impl HouseState {
         self.recorded_commander = Some(last_stand);
     }
 
+    /// Hands over the live commander and leaves its recorded stand-in.
+    pub(crate) fn lend_commander(
+        &mut self,
+    ) -> Option<Box<crate::sim::commander_state::CommanderState>> {
+        if !self.plays_commander() {
+            return None;
+        }
+        let last_stand = self.commander_last_stand();
+        let live = self.vera_commander.take()?;
+        self.recorded_commander = Some(last_stand);
+        Some(live)
+    }
+
+    /// Takes back what [`Self::lend_commander`] handed over.
+    pub(crate) fn return_commander(
+        &mut self,
+        live: Box<crate::sim::commander_state::CommanderState>,
+    ) {
+        self.vera_commander = Some(live);
+        self.recorded_commander = None;
+    }
+
     pub(crate) fn commander_last_stand(&self) -> bool {
         if let Some(active) = self.recorded_commander {
             return !self.is_human && active;

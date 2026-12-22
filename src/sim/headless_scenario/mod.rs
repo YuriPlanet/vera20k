@@ -243,7 +243,14 @@ pub fn load_replay_start(
     if let Some(recorded) = &startup.room_inis {
         assets.room_inis = Some(std::sync::Arc::new(recorded.bind(&assets)?));
     }
-    load_with_inputs(
+    let audio_definitions = crate::rules::audio_sources::AudioDefinitions::select(&assets);
+    let mut rules_owner = crate::rules::retail_sources::load_startup_rules(
+        &assets,
+        std::sync::Arc::clone(audio_definitions.sounds()),
+        std::sync::Arc::clone(audio_definitions.eva()),
+    )
+    .ok_or_else(|| anyhow::anyhow!("load native startup rules"))?;
+    let mut scene = load_with_inputs(
         plugins,
         retail_dir,
         map,
@@ -252,12 +259,26 @@ pub fn load_replay_start(
         &mut assets,
         mode,
         Some(startup.native_id_prefix()?),
-        None,
+        Some(&mut rules_owner),
         None,
         Some(startup.tiberium_flags()),
         startup.smudge_placement(),
     )
-    .map_err(anyhow::Error::from)
+    .map_err(anyhow::Error::from)?;
+    if startup.saved_loads() > 0 {
+        let runtime = &mut scene.runtime;
+        let rules = crate::sim::snapshot::player_restore::rules_after_loads(
+            &rules_owner,
+            &runtime.resources.rules,
+            startup.saved_loads(),
+            &assets,
+            runtime.simulation.session().theater(),
+        )?;
+        std::sync::Arc::get_mut(&mut runtime.resources)
+            .ok_or_else(|| anyhow::anyhow!("the replay's rules are already in use"))?
+            .rules = rules;
+    }
+    Ok(scene)
 }
 
 /// Load a lockstep campaign from the map's own Houses and the accepted role
@@ -472,15 +493,18 @@ pub fn pack_replay(
     map_beside: Option<&str>,
     output: &Path,
 ) -> anyhow::Result<crate::sim::replay::ReplayVerification> {
-    use crate::map::source::TransferMapSource;
     use crate::sim::replay::{ReplayLog, ReplayPlayback};
     use anyhow::Context;
 
     anyhow::ensure!(
-        replay.embedded_map().is_none(),
-        "this recording is already packed"
+        replay.embedded_map().is_none() || !replay.carries_actions(),
+        "this recording already plays without its bots"
     );
-    let map = map_beside.unwrap_or(&replay.header.map_name).to_owned();
+    let map = replay
+        .embedded_map()
+        .or(map_beside)
+        .unwrap_or(&replay.header.map_name)
+        .to_owned();
     let fresh = |log: &ReplayLog| {
         let startup = log.standalone_startup()?;
         let mut scene = load_replay_start(plugins, retail_dir, &map, startup)?;
@@ -506,10 +530,7 @@ pub fn pack_replay(
     };
     let mut scene = fresh(&log)?;
     let assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
-    let bytes = match crate::map::source::prepare_transfer_map_source(&scene.source, &assets)? {
-        TransferMapSource::Loose { path, .. } => crate::util::file_system::read(path)?,
-        TransferMapSource::Memory(bytes) => bytes,
-    };
+    let bytes = crate::map::source::map_bytes(&scene.source, &assets)?;
     let mut playback = ReplayPlayback::prepare(
         &mut scene.runtime,
         std::sync::Arc::new(log),
@@ -572,9 +593,25 @@ pub fn record_checkpoint(
 /// Continue `log` for `frames` frames, or up to the final score.
 pub fn record_frames(
     runtime: &mut crate::sim::runtime::SimRuntime,
+    log: crate::sim::replay::ReplayLog,
+    frames: u32,
+    opening: &[crate::sim::command::CommandEnvelope],
+) -> anyhow::Result<crate::sim::replay::ReplayLog> {
+    record_match(runtime, log, frames, opening, |_, _, _| {})
+}
+
+/// [`record_frames`], calling `before_frame` with the world about to run each
+/// frame, as the client does to keep the minutes a viewer can jump to.
+pub fn record_match(
+    runtime: &mut crate::sim::runtime::SimRuntime,
     mut log: crate::sim::replay::ReplayLog,
     frames: u32,
     opening: &[crate::sim::command::CommandEnvelope],
+    mut before_frame: impl FnMut(
+        &crate::sim::replay::ReplayLog,
+        &mut crate::sim::world::Simulation,
+        &crate::sim::command_queue::FrameChecksumState,
+    ),
 ) -> anyhow::Result<crate::sim::replay::ReplayLog> {
     let tick_ms = SIM_TICK_MS;
     let mut network = crate::sim::replay::ReplayNetworkBoundary {
@@ -582,6 +619,7 @@ pub fn record_frames(
         every_frame_network: true,
     };
     for index in 0..frames {
+        before_frame(&log, &mut runtime.simulation, &network.checksum);
         let mut frame = runtime.advance_frame(
             if index == 0 { opening } else { &[] },
             tick_ms,

@@ -108,7 +108,9 @@ impl ReplayLog {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ReplayEnding {
-    state_hash: u64,
+    /// None when the match was left inside a frame, such as the wait after a
+    /// victory. That frame is not part of the recording.
+    state_hash: Option<u64>,
     terminal_score_snapshot: Option<crate::sim::score::TerminalScoreSnapshot>,
 }
 
@@ -127,9 +129,51 @@ struct ReplayCheckpoint {
     hash: u64,
     sha256: String,
     data: String,
+    /// What a world whose controllers play from the recording needs besides
+    /// its save data; a checkpoint with live controllers has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    extras: Option<String>,
 }
 
 impl ReplayCheckpoint {
+    /// The start of a recording that carries its controllers' actions.
+    fn with_actions(boundary: crate::sim::snapshot_restore::ReplayBoundary) -> Result<Self> {
+        let pack = |bytes: &[u8]| -> Result<String> {
+            Ok(crate::util::base64::base64_encode(
+                &crate::util::gzip::pack(bytes)?,
+            ))
+        };
+        Ok(Self {
+            layout: crate::sim::snapshot::snapshot_layout(),
+            tick: boundary.tick,
+            hash: boundary.hash,
+            sha256: crate::util::sha256::sha256_hex(&boundary.world),
+            data: pack(&boundary.world)?,
+            extras: Some(pack(&boundary.extras)?),
+        })
+    }
+
+    /// The world and extras of [`Self::with_actions`].
+    fn decode_with_actions(&self) -> Result<(Vec<u8>, Vec<u8>)> {
+        let unpack = |text: &str| -> Result<Vec<u8>> {
+            let packed = crate::util::base64::base64_decode(text).map_err(anyhow::Error::msg)?;
+            Ok(crate::util::gzip::unpack(
+                &packed,
+                Simulation::MAX_CHECKPOINT_BYTES,
+            )?)
+        };
+        let world = unpack(&self.data)?;
+        anyhow::ensure!(
+            crate::util::sha256::sha256_hex(&world) == self.sha256,
+            "the recorded start is damaged"
+        );
+        let extras = self
+            .extras
+            .as_deref()
+            .context("the recorded start is incomplete")?;
+        Ok((world, unpack(extras)?))
+    }
+
     fn valid_size(len: usize) -> bool {
         len != 0 && len <= Simulation::MAX_CHECKPOINT_BYTES.div_ceil(3) * 4
     }
@@ -158,6 +202,7 @@ fn checkpoint_rejects_invalid_size_encoding_and_digest() {
         hash: 0,
         sha256: crate::util::sha256::sha256_hex(b"a"),
         data: "YQ==".to_owned(),
+        extras: None,
     };
     assert_eq!(checkpoint.decode().unwrap(), b"a");
     for bad in ["Yg==", "YQ==!", "YQ== ", "!!!"] {
@@ -217,9 +262,29 @@ pub struct ReplayStartup {
     mapgen_rng: crate::sim::rng::SimRng,
     initial_hash: u64,
     every_frame_network: bool,
+    /// How often the match had been saved and loaded before this recording.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    saved_loads: u32,
+    /// The random seed the loaded world went on with. A load does not bring
+    /// back the one its match began with, which the world is rebuilt from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    loaded_seed: Option<u64>,
+}
+
+/// Far more loads than a match sees, so that a damaged file cannot stall.
+const MAX_SAVED_LOADS: u32 = 1000;
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 impl ReplayStartup {
+    /// How often the recorded match had been loaded from a save, each of
+    /// which its playback repeats on the rules (`rules_after_loads`).
+    pub fn saved_loads(&self) -> u32 {
+        self.saved_loads
+    }
+
     fn recorded_bots(&self) -> bool {
         self.version == ACTION_VERSION && !self.blueprint.recorded_seats().is_empty()
     }
@@ -417,19 +482,63 @@ impl ReplayStartup {
             mapgen_rng: sim.mapgen_rng().clone(),
             initial_hash: sim.recording_hash(),
             every_frame_network,
+            saved_loads: 0,
+            loaded_seed: None,
         })
+    }
+
+    /// What a save keeps of its match's start, so that the match can still be
+    /// recorded when it goes on. `None` for a match whose replay needs its
+    /// bots, which a save does not carry on.
+    pub fn for_save(&self) -> Option<Vec<u8>> {
+        if self.version != ACTION_VERSION {
+            return None;
+        }
+        let start = Self {
+            checkpoint: None,
+            loaded_seed: None,
+            ..self.clone()
+        };
+        serde_json::to_vec(&start)
+            .inspect_err(|error| log::warn!("The save holds no replay start: {error}"))
+            .ok()
+    }
+
+    /// The start of the recording of a match loaded from a save: the match as
+    /// it began, from [`Self::for_save`], and `sim`, the world just loaded.
+    pub fn resume(saved: &[u8], sim: &mut Simulation, every_frame_network: bool) -> Result<Self> {
+        let mut start: Self = serde_json::from_slice(saved).context("the save's replay start")?;
+        check_replay_version(start.version, ACTION_VERSION, "saved replay start")?;
+        anyhow::ensure!(
+            sim.replay_presentation_enabled(),
+            "the loaded match does not run as a normal match"
+        );
+        sim.resume_action_recording()?;
+        start.checkpoint = Some(ReplayCheckpoint::with_actions(sim.recording_boundary()?)?);
+        start.every_frame_network = every_frame_network;
+        start.saved_loads += 1;
+        start.loaded_seed = Some(sim.session().seed());
+        Ok(start)
     }
 
     pub fn validate_header(&self, header: &ReplayHeader) -> Result<()> {
         check_replay_version(header.version, REPLAY_VERSION, "diagnostic replay")?;
         if let Some(checkpoint) = &self.checkpoint {
-            check_replay_version(self.version, CHECKPOINT_VERSION, "checkpoint startup")?;
+            anyhow::ensure!(
+                checkpoint.layout == crate::sim::snapshot::snapshot_layout(),
+                "this replay continues a saved game of another version of the game, \
+                 which this version cannot open"
+            );
+            let live = self.version != ACTION_VERSION;
+            if live {
+                check_replay_version(self.version, CHECKPOINT_VERSION, "checkpoint startup")?;
+            }
             anyhow::ensure!(
                 self.session().is_offline_skirmish()
                     && self.authored_campaign().is_none()
                     && self.room_inis.is_none()
-                    && self.every_frame_network
-                    && checkpoint.layout == crate::sim::snapshot::snapshot_layout()
+                    && (self.every_frame_network || !live)
+                    && checkpoint.extras.is_none() == live
                     && ReplayCheckpoint::valid_size(checkpoint.data.len())
                     && crate::map::source::valid_source_sha256(&checkpoint.sha256),
                 "invalid or unsupported skirmish checkpoint"
@@ -444,6 +553,13 @@ impl ReplayStartup {
         }
         self.native_id_prefix()?;
         anyhow::ensure!(
+            self.saved_loads <= MAX_SAVED_LOADS
+                && (self.saved_loads == 0) == self.loaded_seed.is_none()
+                && (self.saved_loads == 0)
+                    == !(self.checkpoint.is_some() && self.version == ACTION_VERSION),
+            "invalid count of saved games in the replay"
+        );
+        anyhow::ensure!(
             self.tick_ms != 0
                 && self.tick_ms <= 1000
                 && header.tick_hz != 0
@@ -451,7 +567,8 @@ impl ReplayStartup {
             "replay tick duration/header disagree"
         );
         anyhow::ensure!(
-            header.seed == self.session().seed() && header.seed <= u64::from(u32::MAX),
+            header.seed == self.loaded_seed.unwrap_or(self.session().seed())
+                && header.seed <= u64::from(u32::MAX),
             "replay seed/header disagree"
         );
         anyhow::ensure!(
@@ -488,11 +605,7 @@ impl ReplayLog {
     /// Validate the immutable startup before a CLI or rendered loader opens
     /// assets. Diagnostic-only segments cannot silently become new matches.
     pub fn standalone_startup(&self) -> Result<&ReplayStartup> {
-        let startup = self
-            .startup
-            .as_deref()
-            .context("diagnostic log has no standalone startup; record a fresh authored match")?;
-        startup.validate_header(&self.header)?;
+        let startup = self.valid_startup()?;
         let ending = self
             .ending
             .as_ref()
@@ -509,7 +622,9 @@ impl ReplayLog {
             }),
             "the recording carries actions its startup does not declare"
         );
-        if let Some(checkpoint) = &startup.checkpoint {
+        if let Some(checkpoint) = &startup.checkpoint
+            && startup.version == CHECKPOINT_VERSION
+        {
             for (i, entry) in self.ticks.iter().enumerate() {
                 // Final scoring runs before the native frame counter advances.
                 // Only that last transaction may repeat the previous tick.
@@ -522,6 +637,16 @@ impl ReplayLog {
                 );
             }
         }
+        Ok(startup)
+    }
+
+    /// The startup of a recording that may still be running.
+    pub(super) fn valid_startup(&self) -> Result<&ReplayStartup> {
+        let startup = self
+            .startup
+            .as_deref()
+            .context("diagnostic log has no standalone startup; record a fresh authored match")?;
+        startup.validate_header(&self.header)?;
         Ok(startup)
     }
 
@@ -583,7 +708,7 @@ impl ReplayLog {
         }
         original.verification(runtime)?;
         copy.ending.as_mut().context("missing endpoint")?.state_hash =
-            runtime.simulation.action_world_hash();
+            Some(runtime.simulation.action_world_hash());
         copy.standalone_startup()?;
         Ok(copy)
     }
@@ -608,6 +733,7 @@ impl ReplayLog {
             hash: sim.state_hash(),
             sha256: crate::util::sha256::sha256_hex(&bytes),
             data: crate::util::base64::base64_encode(&bytes),
+            extras: None,
         });
         startup.validate_header(&self.header)?;
         let mut log = Self::new(self.header.clone());
@@ -634,20 +760,21 @@ impl ReplayLog {
     }
 
     pub fn finish(&mut self, sim: &Simulation) {
-        self.ending =
-            (self.startup.is_some() && !sim.has_suspended_frame()).then(|| ReplayEnding {
-                state_hash: sim.recording_hash(),
-                terminal_score_snapshot: sim.terminal_score_snapshot().cloned(),
-            });
+        let whole = !sim.has_suspended_frame();
+        self.ending = self.startup.is_some().then(|| ReplayEnding {
+            state_hash: whole.then(|| sim.recording_hash()),
+            terminal_score_snapshot: sim.terminal_score_snapshot().filter(|_| whole).cloned(),
+        });
     }
 
     fn validate_ending(&self, sim: &Simulation) -> Result<()> {
-        if let Some(ending) = &self.ending {
+        if let Some(ending) = &self.ending
+            && let Some(recorded) = ending.state_hash
+        {
             let state_hash = sim.state_hash();
             anyhow::ensure!(
-                state_hash == ending.state_hash,
-                "replay final state hash mismatch: recorded {:#018x}, replayed {state_hash:#018x}",
-                ending.state_hash
+                state_hash == recorded,
+                "replay final state hash mismatch: recorded {recorded:#018x}, replayed {state_hash:#018x}",
             );
             anyhow::ensure!(
                 sim.terminal_score_snapshot() == ending.terminal_score_snapshot.as_ref(),
@@ -932,8 +1059,8 @@ pub(super) trait ReplayArchive: Send + Sync + std::fmt::Debug {
 }
 
 pub(super) trait ReplayMinutes: Send + Sync {
-    /// The number of minutes this build can restore.
-    fn count(&self) -> usize;
+    /// The minutes this build can restore, ascending from 1.
+    fn stored(&self) -> Vec<usize>;
     fn restore(
         &mut self,
         current: &crate::sim::runtime::SimRuntime,
@@ -962,11 +1089,19 @@ impl ReplayPlayback {
     ) -> Result<Self> {
         let startup = Self::prepare_origin(runtime, &replay, source, map_hash)?;
         if let Some(checkpoint) = &startup.checkpoint {
-            *runtime = runtime.restore_skirmish_checkpoint(
-                &checkpoint.decode()?,
-                checkpoint.tick,
-                checkpoint.hash,
-            )?;
+            if let Some(seed) = startup.loaded_seed {
+                runtime.simulation.resume_loaded_seed(seed);
+            }
+            *runtime = if startup.version == ACTION_VERSION {
+                let (world, extras) = checkpoint.decode_with_actions()?;
+                runtime.restore_replay_payload(&world, &extras, checkpoint.tick, checkpoint.hash)?
+            } else {
+                runtime.restore_skirmish_checkpoint(
+                    &checkpoint.decode()?,
+                    checkpoint.tick,
+                    checkpoint.hash,
+                )?
+            };
         }
         let tick_ms = startup.tick_ms;
         Self::from_runtime(runtime, replay, tick_ms)
@@ -1023,18 +1158,18 @@ impl ReplayPlayback {
             startup.mapgen_rng.clone(),
         )
         .map_err(anyhow::Error::msg)?;
-        if startup.checkpoint.is_some() {
-            anyhow::ensure!(
-                sim.state_hash() == startup.initial_hash,
-                "authored checkpoint origin differs"
-            );
-        }
         if startup.version == ACTION_VERSION {
             anyhow::ensure!(
                 sim.ext_modules().status().is_empty(),
                 "live extension in computer replay"
             );
             sim.play_computer_inputs()?;
+        }
+        if startup.checkpoint.is_some() {
+            anyhow::ensure!(
+                sim.state_hash() == startup.initial_hash,
+                "authored checkpoint origin differs"
+            );
         }
         Ok(startup)
     }
@@ -1139,7 +1274,7 @@ impl ReplayPlayback {
         self.replay
             .ending
             .as_ref()
-            .map(|ending| ending.state_hash)
+            .and_then(|ending| ending.state_hash)
             .or_else(|| self.replay.ticks.last().and_then(|tick| tick.state_hash))
     }
 

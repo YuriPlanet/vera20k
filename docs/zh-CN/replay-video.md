@@ -16,7 +16,7 @@ INI 键或网络消息。渲染器只在 `video` 特性下编译，因此默认�
 ```sh
 cargo build --features video --bin vera20k
 vera20k --replay-video \
-  --replay replays/replay_tick20000_1795269539.json \
+  --replay replays/replay_tick20000_1795269539.vrep \
   --ra2-dir /path/to/ra2 \
   --out /path/to/match.mp4
 ```

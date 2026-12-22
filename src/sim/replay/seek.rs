@@ -152,13 +152,15 @@ impl ReplayPlayback {
             }
             None => None,
         };
-        let count = minutes.as_ref().map_or(0, |minutes| minutes.count());
+        let stored = minutes
+            .as_ref()
+            .map_or_else(Vec::new, |minutes| minutes.stored());
         let mut cache = Box::new(ViewerCache {
             points: BTreeMap::new(),
-            indexed: (1..=count).map(|n| n * hz * 60).collect(),
+            indexed: stored.iter().map(|n| n * hz * 60).collect(),
             stats: ReplayCacheStats {
                 interval: hz * 60,
-                indexed: count,
+                indexed: stored.len(),
                 ..Default::default()
             },
             target: None,

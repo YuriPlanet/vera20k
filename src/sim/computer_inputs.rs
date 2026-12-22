@@ -196,7 +196,7 @@ impl ComputerInputs {
 impl Simulation {
     /// Capture every controller's actions while an older recording plays.
     pub fn begin_action_capture(&mut self) -> Result<()> {
-        self.begin_actions(Mode::Capture)
+        self.begin_actions(Mode::Capture, false)
     }
 
     /// Record a match from its first frame, so that its replay needs neither
@@ -209,15 +209,27 @@ impl Simulation {
             self.session.tick() == 0 && self.session.is_battle(),
             "only a new skirmish or network match records its actions"
         );
-        self.begin_actions(Mode::Record)
+        self.begin_actions(Mode::Record, false)
     }
 
-    fn begin_actions(&mut self, mode: Mode) -> Result<()> {
+    /// Record a match that continues from a save, whose recording starts with
+    /// the loaded world instead of a new one.
+    pub fn resume_action_recording(&mut self) -> Result<()> {
+        ensure!(
+            self.session.is_offline_skirmish()
+                && self.session.started()
+                && !self.has_suspended_frame(),
+            "only a loaded offline skirmish resumes its recording"
+        );
+        self.begin_actions(Mode::Record, true)
+    }
+
+    fn begin_actions(&mut self, mode: Mode, resumed: bool) -> Result<()> {
         ensure!(
             self.computer_inputs.mode == Mode::Live,
             "controller already bound"
         );
-        self.ext_modules.begin_bot_capture()?;
+        self.ext_modules.begin_bot_capture(resumed)?;
         self.computer_inputs.mode = mode;
         Ok(())
     }
@@ -234,6 +246,50 @@ impl Simulation {
         } else {
             self.state_hash()
         }
+    }
+
+    /// Runs `read` on the world a playback of this recording holds now: the
+    /// bots and commanders are away, and their recorded seats stand in. The
+    /// match goes on with them afterwards, unchanged.
+    pub(crate) fn as_playback<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> Result<T> {
+        ensure!(self.records_actions(), "this match records no actions");
+        self.computer_inputs.check()?;
+        ensure!(
+            self.computer_inputs.pending.is_empty(),
+            "a computer decision waits to be recorded"
+        );
+        self.ext_modules.recorded_bots().check()?;
+        let mut commanders = Vec::new();
+        for owner in self.houses.order().to_vec() {
+            if let Some(live) = self
+                .houses
+                .get_mut(&owner)
+                .and_then(|house| house.lend_commander())
+            {
+                commanders.push((owner, live));
+            }
+        }
+        let bots = self.ext_modules.lend_bots();
+        // Every module of a match that records its actions is a bot, and a
+        // bot's triggers only call the bot.
+        let triggers = std::mem::take(self.trigger_runtime.module_triggers_mut());
+        let recorder = std::mem::replace(
+            &mut self.computer_inputs,
+            ComputerInputs {
+                mode: Mode::Playback,
+                ..ComputerInputs::default()
+            },
+        );
+        let result = read(self);
+        self.computer_inputs = recorder;
+        *self.trigger_runtime.module_triggers_mut() = triggers;
+        self.ext_modules.return_bots(bots);
+        for (owner, live) in commanders {
+            if let Some(house) = self.houses.get_mut(&owner) {
+                house.return_commander(live);
+            }
+        }
+        Ok(result)
     }
 
     /// The actions of the frame that just completed.
@@ -995,6 +1051,31 @@ mod tests {
         next.resume_computers(&sim, &[Some(true)]).unwrap();
         assert!(next.houses[&owner].commander_last_stand());
         assert!(next.houses[&owner].vera_commander().is_none());
+    }
+
+    #[test]
+    fn a_match_goes_on_with_its_controllers_after_a_minute_is_taken() {
+        let (mut sim, _, owner) = scene();
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .return_commander(Default::default());
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.begin_action_recording().unwrap();
+        sim.module_triggers_mut().bind_cell(1, (3, 4));
+        let triggers = sim.trigger_runtime.module_triggers().clone();
+        let hash = sim.state_hash();
+        sim.as_playback(|world| {
+            assert!(world.houses[&owner].plays_commander());
+            assert!(world.houses[&owner].vera_commander().is_none());
+            assert_eq!(*world.trigger_runtime.module_triggers(), Default::default());
+        })
+        .unwrap();
+        assert!(sim.houses[&owner].vera_commander().is_some());
+        assert_eq!(*sim.trigger_runtime.module_triggers(), triggers);
+        assert!(sim.records_actions());
+        assert_eq!(sim.state_hash(), hash);
     }
 
     #[test]

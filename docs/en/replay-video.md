@@ -15,7 +15,7 @@ and shipping game binaries carry none of it:
 ```sh
 cargo build --features video --bin vera20k
 vera20k --replay-video \
-  --replay replays/replay_tick20000_1795269539.json \
+  --replay replays/replay_tick20000_1795269539.vrep \
   --ra2-dir /path/to/ra2 \
   --out /path/to/match.mp4
 ```

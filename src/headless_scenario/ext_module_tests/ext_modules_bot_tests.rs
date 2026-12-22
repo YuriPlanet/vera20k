@@ -340,6 +340,7 @@ fn checkpoint_preserves_released_domains_without_changing_bot_seats() {
 /// A bot, a bot that traps in frame 40, and a native computer.
 fn controllers_launch(
     dir: &std::path::Path,
+    traps: [i32; 2],
 ) -> (crate::skirmish_launch::SkirmishLaunchSession, [Vec<u8>; 2]) {
     let mut launch = crate::headless_scenario::battle_session(
         MAP,
@@ -349,7 +350,7 @@ fn controllers_launch(
             (LaunchCountry::Libya, AiDifficulty::Hard),
         ],
     );
-    let codes = [bot(-1), bot(40)];
+    let codes = traps.map(bot);
     let seats = ["alpha.wasm", "beta.wasm"].iter().zip(&codes).zip(1..);
     let seats = seats.map(|((file, code), raw_slot_index)| {
         std::fs::write(dir.join(file), code).unwrap();
@@ -382,7 +383,7 @@ fn check_conversion() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().unwrap();
     crate::bot_files::set_bots_dir(Some(dir.path().to_owned()));
-    let (launch, _) = controllers_launch(dir.path());
+    let (launch, _) = controllers_launch(dir.path(), [-1, 40]);
     let mut scene = headless::load_session(&retail, MAP, SEED, launch.clone()).unwrap();
     let mut log =
         headless::record_authored_match(&mut scene, ReplayLaunchInput::Slots(&launch), 900)
@@ -414,7 +415,19 @@ fn check_conversion() {
     assert!(format!("{error:#}").contains("tick 600"), "{error:#}");
     assert!(!packed.exists());
 
-    headless::pack_replay(&retail, ReplayLog::load(&source).unwrap(), None, &packed).unwrap();
+    // The game writes a match that needs its bots as one file with its map
+    // too. That file converts as the bare log does.
+    let assets = crate::assets::asset_manager::AssetManager::new(
+        &retail,
+        crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+    )
+    .unwrap();
+    let map = crate::map::source::map_bytes(&scene.source, &assets).unwrap();
+    let ordinary = dir.path().join("ordinary.vrep");
+    log.write_match(&map, None, &ordinary).unwrap();
+    let ordinary = ReplayLog::load(&ordinary).unwrap();
+    assert!(!ordinary.carries_actions() && ordinary.embedded_map().is_some());
+    headless::pack_replay(&retail, ordinary, None, &packed).unwrap();
     assert_eq!(std::fs::read(&source).unwrap(), original);
 
     // Neither bot is there any more.
@@ -459,6 +472,171 @@ fn check_conversion() {
     crate::bot_files::set_bots_dir(None);
 }
 
+/// A match that goes on from a save writes its replay as a new match does:
+/// one file, which plays without the bots and can jump. One bot stops before
+/// the save, the other after it.
+#[test]
+#[ignore = "requires RA2_DIR"]
+fn a_loaded_match_writes_a_replay_like_a_new_one() {
+    crate::test_fixture::on_game_stack(check_loaded_match);
+}
+/// The voice line after a victory, which never ends.
+struct AlwaysSpeaking;
+
+impl crate::sim::world::OutcomeWaitBoundary for AlwaysSpeaking {
+    fn wait_complete(
+        &mut self,
+        _owner: crate::sim::intern::InternedId,
+        _kind: crate::sim::house_state::HouseOutcomeKind,
+    ) -> bool {
+        false
+    }
+}
+
+fn check_loaded_match() {
+    use crate::headless_scenario as headless;
+    use crate::sim::replay::{
+        LiveMinutes, ReplayLaunchInput, ReplayLog, ReplayPlayback, ReplayStartup,
+    };
+    use crate::sim::world::FrameEffects;
+    let (retail, _) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
+    let _folder = BOTS_FOLDER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().unwrap();
+    crate::bot_files::set_bots_dir(Some(dir.path().to_owned()));
+    let (launch, codes) = controllers_launch(dir.path(), [40, 150]);
+    let mut scene = headless::load_session(&retail, MAP, SEED, launch.clone()).unwrap();
+    scene.runtime.simulation.begin_action_recording().unwrap();
+    let before =
+        headless::record_authored_match(&mut scene, ReplayLaunchInput::Slots(&launch), 100)
+            .unwrap();
+    let start = before.startup.as_ref().unwrap().for_save().unwrap();
+
+    // A load changes the rules the match runs on, as the player's does.
+    let mut probe = saved_and_loaded(&scene);
+    probe.runtime.simulation.publish_scenario_started();
+    crate::sim::replay::prepare_authored_replay_world(&mut probe.runtime.simulation);
+    let once = ReplayStartup::resume(&start, &mut probe.runtime.simulation, true).unwrap();
+    let resources = headless::load_replay_start(&retail, MAP, &once)
+        .unwrap()
+        .runtime
+        .resources;
+    let mut header = before.header.clone();
+    header.rules_hash = resources.rules.simulation_config_hash();
+    header.seed = 4321;
+    assert_ne!(header.rules_hash, before.header.rules_hash);
+
+    // The same save goes on twice, once without a recording.
+    let resumed = || {
+        let mut loaded = saved_and_loaded(&scene);
+        loaded.runtime.resources = resources.clone();
+        let sim = &mut loaded.runtime.simulation;
+        // Loading from the menu draws new random streams.
+        sim.initialize_random_number_system(4321);
+        sim.publish_scenario_started();
+        crate::sim::replay::prepare_authored_replay_world(sim);
+        sim.hash_state_every(std::num::NonZeroU64::MIN);
+        loaded
+    };
+    let (mut loaded, mut plain) = (resumed(), resumed());
+    let mut log = ReplayLog::new(header.clone());
+    let startup = ReplayStartup::resume(&start, &mut loaded.runtime.simulation, true).unwrap();
+    log.startup = Some(Box::new(startup));
+    let assets = crate::assets::asset_manager::AssetManager::new(
+        &retail,
+        crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+    )
+    .unwrap();
+    let map = crate::map::source::map_bytes(&scene.source, &assets).unwrap();
+    log.check_packs(&map).expect("known before the first frame");
+    let mut minutes = LiveMinutes::start().unwrap();
+    let log =
+        headless::record_match(&mut loaded.runtime, log, 1000, &[], |log, sim, checksums| {
+            minutes.before_frame(log, sim, checksums)
+        })
+        .unwrap();
+    let unrecorded = ReplayLog::new(header);
+    headless::record_frames(&mut plain.runtime, unrecorded, 1000, &[]).unwrap();
+    assert_eq!(
+        loaded.sim().state_hash(),
+        plain.sim().state_hash(),
+        "recording changed the match"
+    );
+    assert!(log.ticks.iter().any(|tick| !tick.computer_inputs.is_empty()));
+    assert!(log.ticks.iter().any(|tick| !tick.bot_inputs.is_empty()));
+
+    let packed = dir.path().join("match.vrep");
+    // A recording without an end is no replay.
+    let mut cut = log.clone();
+    cut.record_tick(1101, Vec::new(), None);
+    assert!(cut.write_match(&map, None, &packed).is_err());
+    assert!(!packed.exists());
+    // Closing the game while the victory is announced leaves that frame out.
+    let mut left = log.clone();
+    let sim = &mut loaded.runtime.simulation;
+    let frame = sim.session().binary_frame() as i32;
+    let player = *sim
+        .houses()
+        .order()
+        .iter()
+        .find(|owner| sim.houses()[*owner].is_human())
+        .unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&player).unwrap();
+    assert!(house.accept_win_result(frame, 0, false));
+    let output = loaded
+        .runtime
+        .advance_frame(
+            &[],
+            1000 / log.header.tick_hz,
+            crate::sim::world::TickLane::Ordinary,
+            &mut FrameEffects::empty().with_outcome_wait(&mut AlwaysSpeaking),
+        )
+        .unwrap();
+    assert!(output.outcome_waiting);
+    left.finish(loaded.sim());
+    let waiting = dir.path().join("waiting.vrep");
+    left.write_match(&map, None, &waiting).unwrap();
+    log.write_match(&map, Some(minutes), &packed).unwrap();
+    println!("replay of 1000 frames: {} bytes", std::fs::metadata(&packed).unwrap().len());
+
+    // Neither bot plays as it did any more.
+    for (file, code) in ["alpha.wasm", "beta.wasm"].iter().zip(&codes) {
+        let changed = [code.as_slice(), &[0, 1, 0]].concat();
+        std::fs::write(dir.path().join(file), changed).unwrap();
+    }
+    let replay = ReplayLog::load(&packed).unwrap();
+    let map = replay.embedded_map().unwrap().to_owned();
+    let end = headless::verify_replay(&retail, &replay, Some(&map)).unwrap();
+    assert_eq!((end.final_tick, end.checked_hashes), (1100, 1000));
+    let left = ReplayLog::load(&waiting).unwrap();
+    assert_eq!(headless::verify_replay(&retail, &left, Some(&map)).unwrap(), end);
+
+    // The minute taken during the match leads to the same end.
+    let startup = replay.standalone_startup().unwrap();
+    let mut fresh = headless::load_replay_start(&retail, &map, startup).unwrap();
+    crate::sim::replay::prepare_authored_replay_world(&mut fresh.runtime.simulation);
+    let mut player = ReplayPlayback::prepare(
+        &mut fresh.runtime,
+        std::sync::Arc::new(replay),
+        &fresh.source,
+        fresh.map.ini.content_hash(),
+    )
+    .unwrap();
+    player.enable_seeking(&mut fresh.runtime).unwrap();
+    player.request_seek(930).unwrap();
+    let mut runtime = player.pump_seek(&fresh.runtime, 960).unwrap().unwrap();
+    let stats = player.cache_stats().unwrap();
+    assert_eq!((stats.disk_restores, stats.steps, stats.rejected), (1, 30, 0));
+    while player.can_advance() {
+        player
+            .advance(&mut runtime, &mut FrameEffects::empty())
+            .unwrap();
+    }
+    assert_eq!(player.verification(&runtime).unwrap(), end);
+    crate::bot_files::set_bots_dir(None);
+}
+
 /// A match that records from its first frame needs no conversion, also when a
 /// bot stops halfway and the native AI plays on for it.
 #[test]
@@ -474,7 +652,7 @@ fn a_recorded_match_plays_after_its_bots_changed() {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().unwrap();
         crate::bot_files::set_bots_dir(Some(dir.path().to_owned()));
-        let (launch, codes) = controllers_launch(dir.path());
+        let (launch, codes) = controllers_launch(dir.path(), [-1, 40]);
         let mut scene = headless::load_session(&retail, MAP, SEED, launch.clone()).unwrap();
         let mut plain = headless::load_session(&retail, MAP, SEED, launch.clone()).unwrap();
         scene

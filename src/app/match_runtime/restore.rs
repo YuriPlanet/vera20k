@@ -573,5 +573,30 @@ pub(crate) fn commit_prepared_load(
             .cursor_visibility_mut()
             .reconcile_for_loaded_scenario(locked);
     }
+    let game = &mut state.match_state;
+    if from_menu {
+        let runtime = game
+            .sim_runtime
+            .write_sim(SimWrite::Lifecycle)
+            .expect("saved world committed");
+        crate::app::persistence::commands::resume_menu_saved_game_rng(
+            &mut runtime.simulation,
+            &mut crate::app::match_bootstrap::OrdinaryMatchSeedClock,
+        );
+    }
+    // The loaded match records from here on, as a new one does from its start.
+    // Nothing after this may change the world outside a recorded input.
+    game.match_diagnostics
+        .resume_from_save(committed.map.replay_start());
+    super::sim_tick::prepare_replay_recording(
+        &mut game.sim_runtime,
+        &game.session,
+        &game.startup,
+        &mut game.match_diagnostics,
+        game.map_meta.source(),
+        game.map_meta.hash(),
+        false,
+        &state.process_assets,
+    );
     log::info!("Load: restored simulation from {}", path.display());
 }

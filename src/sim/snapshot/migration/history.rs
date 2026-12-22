@@ -1225,6 +1225,13 @@ const HISTORY: &[Writer] = &[
             Variant("Stat", "TurretTurnLimit"),
         ],
     },
+    // How the match began, for the replay of a loaded match. A match from an
+    // older save records none.
+    Writer {
+        layout: 0xC2CB_A698,
+        after: &[0xE780_DEA0],
+        adds: &[Fields("SavedMapMetadata", &["replay_start"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
