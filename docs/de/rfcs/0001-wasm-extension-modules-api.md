@@ -636,20 +636,20 @@ Nur mit `rules.ares_form()` verfügbar. Andernfalls gibt `trigger_create` 0 zur�
 
 Modifikatorereignisse werden nach Ziel gebunden. Bindet für ein Objekt dieses Objekt. Für ein Haus ist das Ereignis global und setzt `house`.
 
-Diese Ereignisse werden an sicheren Punkten ausgelöst. **Objekt + Waffe** ermöglicht auch die Bindung an Waffen-, Sprengkopf- oder Projektiltypen ([RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions)). Die Stufe gilt für das gelieferte Formular. Von den Entscheidungsformularen ist nur `TakeDamage` `v1`; die von `Fire` und `FatalDamage` sind Vorschau, die von `TargetChanged` später. 1037 und 1038 sind reserviert (`OnBehavior`, `OnBehaviorExpire`). 1044 bis 1065 teilen sich die Nummerierung mit den Aktionen in 4.5. Die Datensätze, die nur beim Szenariostart zugestellt werden, stehen in 4.7.
+Diese Ereignisse werden an sicheren Punkten ausgelöst. **Objekt + Waffe** ermöglicht auch die Bindung an Waffen-, Sprengkopf- oder Projektiltypen ([RFC 6a](0001-wasm-extension-modules.md#6a-triggers-events-filter-clauses-and-actions)). Die Stufe gilt für das gelieferte Formular. Von den Entscheidungsformularen ist nur `TakeDamage` `v1`; die von `Fire`, `FatalDamage` und `TargetChanged` sind Vorschau. 1037 und 1038 sind reserviert (`OnBehavior`, `OnBehaviorExpire`). 1044 bis 1065 teilen sich die Nummerierung mit den Aktionen in 4.5. Die Datensätze, die nur beim Szenariostart zugestellt werden, stehen in 4.7.
 
 | # | Ereignis | Felder | Wenn angehoben | Bindung | Entscheidungspunkt → Ergebnis (— bedeutet keine Entscheidung) | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1000 | `TakeDamage` | `other` Quelle (kann 0 sein), `value` positiver Schaden, nach Rüstungsmultiplikatoren, Immunitäten, Abfall, den Versen der betroffenen Rüstung, der Obergrenze, dem Gebäudeminimum und Ares-Keulung. Zugestellte Aufzeichnungen halten es vor dem Treffer gesund, Entscheidungen sehen es entfesselt. `id` Sprengkopf, `x`, `y`, `z` Subjektposition in Leptonen | Nach Schadensersatz | Objekt | Bevor Schaden entsteht, nur wenn dieser Wert über 0 liegt → endgültiger Schaden vor der Gesundheitsbegrenzung (begrenzt auf 0..2^31−1). Nullschaden und Heilung sind nicht gefragt. | v1 |
-| 1001 | `HitByWarhead` | `id` Sprengkopf, `value` Endschaden, `other` Quelle, `x`, `y`, `z` Subjektposition in Leptonen | Nachdem der Schaden akzeptiert wurde, ausgenommen Immuntreffer | Objekt | — | später |
+| 1001 | `HitByWarhead` | 0.6.14: `id` Sprengkopf, `value` Endschaden (negativ bei Heilung), `other` Quelle, `x`, `y`, `z` Subjektposition in Leptonen | Nachdem der Schaden akzeptiert wurde, ausgenommen Immuntreffer. Ein `Webby=`-Treffer, der Infanterie einspinnt, und ein Flächensprengkopf mit `Damage=0`, der keine Objekte sucht, lösen keines aus | Objekt + Waffe | — | Vorschau |
 | 1002 | `AttackedBy` | `other` Angreifer, `value` Waffenslot (−1 für keine), `projectile` (kann 0 sein) | Am Ziel nach Schussschritt | Objekt | — | v1 |
 | 1003 | `FatalDamage` | `other` Angreifer (kann 0 sein), `value` Schaden, `id` Sprengkopf, `x`, `y`, `z` Subjektposition in Leptonen | Nach der Übernahme tödlichen Schadens, vor der Todesverarbeitung, die erneut prüft. Ein Tod ohne Schadensübernahme (Überrollen, Chrono-Löschung, Absturz, sterbende Passagiere und Sklaven im Inneren, Abwürfe) löst es aus, bevor der Abschuss vermerkt wird, `value` die verbleibende Gesundheit und `id` −1. Ein Verkauf ist kein Tod | Objekt | Am Eintritt des Todesarms des Schadenspfads, vor dessen Wirkungen → Todesplan (Bits in der Tabelle unten). Tode außerhalb des Schadenspfads werden nicht gefragt | v1 |
 | 1004 | `Killed` | `other` Killer (kann 0 sein), `id` tödlicher Sprengkopf (−1 für keinen), `x`, `y`, `z` Todesposition in Leptonen | Nach der Aufnahme töten | Objekt | — | v1 |
 | 1005 | `Fire` | `other` Ziel (kann 0 sein), `cell` Zielzelle (immer gesetzt), `value` Waffenslot, `id` Waffe, `projectile` (kann 0 sein) | Nach Abschluss des Schusses | Objekt + Waffe | Vor dem Feuern, sobald der Start eine Lösung und die Kugelnutzlast gebaut hat → Zahl der Einträge im Schussplan (0..16). Der Ergebnisbereich enthält ein `ProjectileSpec`-Array; das erste Glied erhält den nativen Schuss als einen Eintrag ([RFC 9](0001-wasm-extension-modules.md#9-example-projectile-trajectories)). | v1 |
 | 1006 | `SpawnFire` | `other` erzeugte Flugzeuge, `value` Waffenplatz, `projectile`. Ziel in `cell` oder der `Target`-Eigenschaft des erzeugten Flugzeugs | Nach ausgelösten Flugzeugbränden | Objekt | — | später |
-| 1007 | `HitTarget` | `other` target, `value` damage, `id` weapon, `projectile` | Auf Schütze nach Schadensersatz | Objekt + Waffe | — | später |
-| 1008 | `TargetChanged` | `other` neues Zielobjekt (0 bei Löschung oder einer Zelle), `cell` dessen Zelle (0 bei Löschung) | Nachdem der Zielsetzer das Ziel geändert hat, oder bei einem direkten Zielschreibvorgang der Engine (nicht das Anfangsziel eines neuen Objekts) | Objekt | Vor dem Setzen des Ziels im Zug des Objekts. Paralleles spekulatives Zielen löst kein Ereignis aus → gewählte Zielreferenz (0 für keine). Ein nicht angreifbares Ziel fällt auf das native Ergebnis zurück. Für Kandidaten `find` nutzen. | v1 |
-| 1009 | `ProjectileIncoming` | `projectile`, `other` Feuerer (kann 0 sein) | Nach Projektilaufnahme | Objekt | — | später |
+| 1007 | `HitTarget` | 0.6.14: `other` Ziel, `value` Schaden, `id` Waffe, `projectile` | Am Schützen, nachdem der Schaden angewendet wurde. Schaden ohne Projektil (Railgun-Linien, Strahlen, Wellen, Strahlung) löst keines aus | Objekt + Waffe | — | Vorschau |
+| 1008 | `TargetChanged` | `other` neues Zielobjekt (0 bei Löschung oder einer Zelle), `cell` dessen Zelle (0 bei Löschung) | Nachdem der Zielsetzer das Ziel geändert hat, oder bei einem direkten Zielschreibvorgang der Engine (nicht das Anfangsziel eines neuen Objekts) | Objekt | 0.6.14: im Zielsetzer, bevor ein anderes als das gehaltene Ziel gespeichert wird; beim Löschen wird nicht gefragt. Ebenso wenig bei direkten Zielschreibvorgängen der Engine und beim parallelen spekulativen Zielen; eine Zielsuche fragt jedes Mal erneut, wenn sie ein Ziel vorschlägt, das das Objekt nicht hält. `value`: die Referenz des nativen Ziels → gewählte Zielreferenz, ein Objekt oder eine Zelle (0 für keine). Ein totes Objekt, eine Zelle außerhalb der Karte oder ein Ziel, das das Objekt nie angreifen kann (Reichweite ausgenommen), behält das native Ergebnis. Für Kandidaten `find` nutzen. | v1 |
+| 1009 | `ProjectileIncoming` | 0.6.14: `projectile`, `other` Feuerer (kann 0 sein) | Am Zielobjekt nach der Projektilaufnahme, bei Schüssen, Schussplänen, Streuung, Airburst und `CreateProjectile` | Objekt | — | Vorschau |
 | 1010 | `Detonated` | Am Ursprung (`subject` und `other`, kann 0 sein). `projectile` (bei Zustellung bereits verschwunden), `cell`, `id` Gefechtskopf, `x`, `y`, `z` Detonationsposition in Leptonen | Nach der ganzen Detonation eines abgefeuerten Projektils (Streuung eingeschlossen). Todeswaffen, Animationswaffen und andere Detonationen ohne Projektil lösen keine aus | Objekt + Waffe | — | v1 |
 | 1011 | `Birth` | `other` Produzent (kann 0 sein), `value` Produktionszeit (−1 für keine) | Nach der Objektplatzierung (Produktion, Verstärkung, Spawnen) | Objekt | — | v1 |
 | 1012 | `TransportEntered` | Auf Beifahrer (`subject`). `other` Transport oder Gebäude, `value` besetzter Raum, `value2` 1 Garnison / 0 Transportpassagier | Nach Abschluss der Eingabe | Objekt | — | v1 |
@@ -924,7 +924,7 @@ Nummern dienen der Identität und werden nur angehängt. 1041 und 1044 sind rese
 | # | Name | Ziel | Parameter | Wirkung und Ergebnis ungleich Null | RNG | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1000 | `FireWeapon` | Objekt (Schütze) | `id` weapon, or −1 to use slot `value` (default 0, primary). Aim at `cell`, then `other`, then the current target in that order. No target gives `Gone` | Wird ausgelöst oder gibt `Refused` zurück, wenn es jetzt nicht ausgelöst werden kann | nativ | v1 |
-| 1001 | `LaunchSuperWeapon` | `House` | `id` Superwaffentyp, `cell` (erforderlich, Auslassung ist ein ungültiges Argument) | Startet die Superwaffe dieses Hauses | nativ | v1 |
+| 1001 | `LaunchSuperWeapon` | `House` | `id` Superwaffentyp, `cell` (erforderlich, Auslassung ist ein ungültiges Argument) | Startet die Superwaffe dieses Hauses. Bei einem laufenden `Type=Battery` mit `Money.Amount` schaltet es die Wirkung ab und gelingt; mit `SW.Unstoppable=yes` ergibt es `Refused` | nativ | v1 |
 | 1002 | `SpawnAnim` | Zelle | `id` Animation | Erstellt eine Animation | nativ | v1 |
 | 1003 | `AttachAnim` | Objekt | `id` Animation, `value2` Frames (0 ein Durchlauf; positiv hält sie so viele Frames in Schleife; negativ bis `DetachAnim`) | Hängt die Animation an das Objekt (wie Teamskriptaktion 51). Eine gehaltene Animation läuft in Schleife wie die eines Phobos-AttachEffect, folgt dem Objekt, wird abgenommen, solange das Objekt in einem Transporter oder vollständig getarnt ist, und danach wieder angelegt, und sie geht, wenn das Objekt das Spiel verlässt. Bei 65.536 gehaltenen Animationen im Match geben weitere Holds `Refused` zurück | nativ | Vorschau |
 | 1004 | `Remove` | Objekt | — | Entfernt ohne Todes-, Überlebens- oder Tötungsgutschrift | keine | v1 |
@@ -950,9 +950,9 @@ Nummern dienen der Identität und werden nur angehängt. 1041 und 1044 sind rese
 | 1024 | `SetVar` | Objekt, `House` oder – | `id` Variable, `value` neuer Wert | Schreibt wie in `var_set`. Der Objektbereich verwendet das Zielobjekt. Der Hausbereich verwendet das Ziel `House` (0 wird wie bei `ActionParams.house` aufgelöst). Der globale Bereich ignoriert das Ziel | keine | v1 |
 | 1025 | `DetonateWeapon` | Zelle | `id` Waffe, `other` optionale Quelle | Lässt ein Geschoss der Waffe ohne Flug in der Zellenmitte explodieren. Ab 0.6.12 eine vollständige Detonation: Flächenschaden, Strahlung (`RadLevel`) und `ShrapnelWeapon` des Projektils, unter den Bedingungen eines abgefeuerten Geschosses. Ein Objektziel ist das Ziel des Gefechtskopfs: Einer mit eigenem Effekt, etwa `MindControl` oder `Temporal`, wirkt darauf statt Flächenschaden zu verursachen und bleibt bei einer einfachen Zelle wirkungslos. `Parasite` befällt hier nie; `Airburst` und `Cluster` vervielfachen das Geschoss nicht. Nur für Flächenschaden dient `DetonateWarhead` | nativ | v1 |
 | 1026 | `DetonateWarhead` | Zelle | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Verursacht Flächenschaden durch Sprengköpfe | nativ | v1 |
-| 1027 | `CreateProjectile` | Objekt oder Zelle (Ursprung) | `extra` eine `ProjectileSpec`, `other` Quelle für Tötungs- und Erfahrungspunkte (kann 0 sein) | Erstellt ein Projektil und gibt es an der durch `origin` angegebenen Position zurück, oder 0 bei Fehler. Nur Code | nativ | später |
-| 1028 | `DetonateProjectile` | `Projectile` | — | Detoniert sofort | nativ | später |
-| 1029 | `RemoveProjectile` | `Projectile` | — | Entfernt ohne zu explodieren | keine | später |
+| 1027 | `CreateProjectile` | Objekt oder Zelle (Ursprung) | 0.6.14: `extra` eine `ProjectileSpec`, `other` Quelle für Tötungs- und Erfahrungspunkte (kann 0 sein), `value` Startgeschwindigkeit in Leptonen pro Frame (0 für die der Waffe) | Erstellt ein Projektil und gibt es an der durch `origin` angegebenen Position zurück, oder 0 bei Fehler. Ohne Waffe (−1) braucht es ein `value`, richtet keinen Schaden an und löst trotzdem `Detonated` aus. Nur Code | nativ | Vorschau |
+| 1028 | `DetonateProjectile` | `Projectile` | — | 0.6.14: detoniert sofort an seiner Position | nativ | Vorschau |
+| 1029 | `RemoveProjectile` | `Projectile` | — | 0.6.14: entfernt, ohne zu explodieren | keine | Vorschau |
 | 1030 | `EndFor` | `House` | `arg` Ergebnis (`Outcome`) | Lässt dieses Haus gewinnen oder verlieren | keine | v1 |
 | 1031 | `SetScore` | `House` | `value` Partitur | Legt die Punktzahl fest | keine | v1 |
 | 1032 | `AddScore` | `House` | `value` Partitur | Fügt der Partitur hinzu | keine | v1 |
@@ -1120,7 +1120,7 @@ Eigenschaften eines `Techno`. Nur die letzte Zeile unterstützt Modifikatoren.
 | `Cloaked` | bool | R | own | later |  |
 | `Moving` | bool | R | own | v1 |  |
 | `Facing` | int 0..255 | R | besitzen | v1 | Rumpfausrichtung, in den gleichen Einheiten wie Karteneinheitenausrichtung und die `ForceFacing` Skriptaktion |
-| `TurretFacing` | int 0..255 | R | besitzen | v1 | Turmausrichtung in `Facing` Einheiten. `Unsupported` ohne Turm |
+| `TurretFacing` | int 0..255 | W | besitzen | v1 | Turmausrichtung in `Facing` Einheiten. `Unsupported` ohne Turm. Ein Schreibvorgang (0.6.14, Vorschau) startet die Drehung dorthin mit der Drehrate des Turms, innerhalb von `TurretTurnLimit`; das nächste Zielen oder die Rückkehr in die Ruhelage übernimmt. Der Schreibvorgang eines Bots ist `Refused` |
 | `Armor` | id (`Armor`) | R | own | later |  |
 | `Online` | bool | W | besitzen | v1 | Gebäude, äquivalent zu den Originalaktionen 61 und 62 |
 | `Selected` | bool | R | Nur Client | v1 (Phase 2) | Lokale Auswahl. `Unsupported` in der Simulation |
@@ -1162,15 +1162,17 @@ Basiswerte stammen vom Typ oder einem Standardwert. Modifikatoren bestimmen den 
 | `DamageReceivedExtra` | int | 0 | Addieren, multiplizieren, überschreiben | Flache Anpassung des eingehenden Schadens | — | später |
 | `ReflectDamagePercent` | behoben | 0 | Hinzufügen | Reflektierter Schaden | `ReflectDamage`, `ReflectDamage.*` | später |
 | `RevengeWeapon` | id (Waffe) | −1 | Überschreiben | Rachewaffe | `RevengeWeapon`, `RevengeWeapon.*` | später |
-| `PrimaryWeapon`, `SecondaryWeapon` | id (Waffe) | Waffe des Typs | Überschreiben | Ersatzwaffe | — | später |
+| `PrimaryWeapon`, `SecondaryWeapon` | id (Waffe) | Waffe des Typs | Überschreiben; eine ID, die die Regeln nicht kennen, ergibt `NotFound` | 0.6.14: ersetzt die Waffe im eigenen Platz des Objekts auf jedem Rang, für Waffenwahl, Reichweite, Feuern und Salven; der Platz behält die Mündungsposition des Typs. Lesen liefert die verwendete Waffe, −1 für keine. Garnisons-, Schützen- (`WeaponCount=`) und Ladeplätze außer 0 und 1 bleiben. Eine Waffe, die einen dem Objekt fehlenden Manager braucht (Gedankenkontrolle, Chrono-Auslöschung, Parasit, Spawner, Luftschlag), bewirkt damit nichts | — | Vorschau |
 | `Unkillable` | bool | 0 | Überschreiben | Verhindert den Tod | `Unkillable` | später |
 | `Cloakable` | bool | Typ ist `Cloakable` | Überschreiben | Tarnung | `Cloakable` | v1 |
 | `ForceDecloak` | bool | 0 | Überschreiben | Tarnung | `ForceDecloak` | v1 |
 | `DisableWeapons` | bool | 0 | Überschreiben | Deaktiviert das Feuern | `DisableWeapons` | v1 |
-| `DisableTargeting` | bool | 0 | Überschreiben | Stoppt die Zielerfassung | — | später |
-| `Selectable` | bool | 1 | Überschreiben | 0 verhindert Auswahl | — | später |
-| `IgnoreOrders` | bool | 0 | Überschreiben | Ignoriert Spielerbefehle | — | später |
-| `Targetable` | bool | 1 | Überschreiben | 0 verhindert Targeting | — | später |
+| `DisableTargeting` | bool | 0 | Überschreiben | 0.6.14: Das Objekt wählt kein Ziel und erwidert kein Feuer. Sein gehaltenes Ziel und Angriffsbefehle bleiben | — | Vorschau |
+| `Selectable` | bool | 1 | Überschreiben | 0.6.14: 0 hebt die Auswahl des Objekts auf und verhindert sie | — | Vorschau |
+| `IgnoreOrders` | bool | 0 | Überschreiben | 0.6.14: ignoriert Spieler- und Modulbefehle. Sein Teil eines Befehls wird mit `IgnoresOrders` abgelehnt; die anderen Einheiten des Befehls gehorchen. Spätere Abschnitte eines schon laufenden geplanten Pfads werden nicht abgelehnt | — | Vorschau |
+| `Targetable` | bool | 1 | Überschreiben | 0.6.14: 0 verhindert, dass es als Ziel gewählt, befohlen oder beschossen wird. Schüsse im Flug und Flächenschaden treffen weiterhin | — | Vorschau |
+| `TurretIdleFacing` | int 0..255 | −1 (keine) | Überschreiben | 0.6.14: Ruhelage des Turms einer Einheit, in `Facing` Einheiten im Uhrzeigersinn vom Rumpf aus. Ohne Modifikator liest es −1, und der Turm ruht nativ (zum Bewegungsziel hin, sonst in Rumpfrichtung) | — | Vorschau |
+| `TurretTurnLimit` | int 0..128 | 128 | Überschreiben | 0.6.14: größter Winkel zwischen Turm und Rumpf einer Einheit, in `Facing` Einheiten, zu beiden Seiten; 128 ist frei, 0 stellt den Turm nach vorn fest. Eine stehende Einheit dreht den Rumpf, um ihr Ziel in den Bereich zu bringen; ein drehender Rumpf nimmt den Turm mit. Eine Einheit im Panzerbunker, eine aufgestellte und ein Typ mit festem Rumpf halten den Rumpf still. Gebäude haben keinen Rumpf und ignorieren es | — | Vorschau |
 | `PenetratesForceShield` | bool | 0 | Überschreiben | Durchdringt Kraftschilde | `PenetratesForceShield` | später |
 | `ImmunityFlags` | Maske | Immunitäten des Typs | Überschreiben | Immunitätsbits: 0 Gedankenkontrolle, 1 Strahlung, 2 Gift, 3 Hellseher, 4 Chrono, 5 EMP, 6 Berserker | — (Ein Nullmultiplikator mit `ArmorMultiplier.AllowWarheads` deckt einige Fälle ab) | später |
 | `TintColor` | int (RGB) | 0 | Überschreiben | Tint, Clientzugriff `seen` | `Tint.Color` | später |
@@ -1216,7 +1218,7 @@ Das von `modify` zurückgegebene Handle läuft bei Entfernung oder Ablauf ab. Al
 
 ### 7.4 Projektile
 
-Alle sind `later`.
+Alle sind Vorschau. Eine Projektilreferenz ist ein Objekt-Handle (Art 0), das sich die Erstellungsseriennummer mit den Einheiten teilt. `find` listet sie über den Bereich `Projectiles` auf (0.6.14, [8.2](#82-search-scopes-find)).
 
 | Eigenschaft | Wert | Zugriff | Client |
 | --- | --- | --- | --- |
@@ -1225,7 +1227,7 @@ Alle sind `later`.
 | `X`, `Y`, `Z` | Lepton | R | gesehen |
 | `VX`, `VY`, `VZ` | feste Geschwindigkeit mit 16 Bruchbits, in Leptonen pro Frame | R | besitzen |
 | `Source` | ref | R | besitzen |
-| `Target` | ref | R | besitzen |
+| `Target` | ref. Ein Schreibvorgang (0.6.14) nimmt ein Objekt oder eine Zelle; 0 ist `Refused` | W | besitzen |
 | `Data0`, `Data1` | int, 16 Byte Moduldaten. `Data0` enthält die Bytes 0..7 und `Data1` die Bytes 8..15, Little-Endian. Gespeichert und in den Hash aufgenommen | W | sim |
 
 ### 7,5 Häuser
@@ -1482,7 +1484,7 @@ Referenzen nur für Clients, beschreibbar mit `client_set` und `client_set_bytes
 
 | # | Geltungsbereich | Ergebnis | Bestellen | Client |
 | --- | --- | --- | --- | --- |
-| 0 | `Objects` | Einheiten-, Gebäude- und Projektilgriffe | Erstellungssequenz | gesehen |
+| 0 | `Objects` | Einheiten- und Gebäudegriffe (Projektile haben Bereich 9) | Erstellungssequenz | gesehen |
 | 1 | `Houses` | Hausgriffe | Befehl der Hausanordnung | alle |
 | 2 | `Cells` | Zellverweise | Zellindex (zuerst y, dann x) | Für den lokalen Player sichtbare Zellen |
 | 3 | `Types` | Ein Platzhalter `type` gibt jede Typreferenz dieser Namensart zurück. Ein bestimmter Typ gibt nur diesen Typ zurück. Null ist ein ungültiges Argument. Verwendet eine `Buildable=1`-Klausel, um baubare Typen aufzulisten, oder eine `Category`-Klausel, um Infanterie, Fahrzeuge, Flugzeuge oder Gebäude auszuwählen | Typ-ID | alle |
@@ -1491,6 +1493,7 @@ Referenzen nur für Clients, beschreibbar mit `client_set` und `client_set_bytes
 | 6 | `Tags` | Tag-Griffe | Erstellungssequenz | sim |
 | 7 | `Modifiers` | Modifikatorgriffe | Anzeigenauftrag | sim |
 | 8 | `SuperWeapons` | Superwaffengriffe | Erstellungssequenz | besitzen |
+| 9 | `Projectiles` | 0.6.14: Projektilgriffe; `type` ist ein Projektiltyp, `owner` das Haus der Quelle | Erstellungssequenz | sim |
 
 ### 8.3 Aufzählungen <a id="83-enums"></a>
 

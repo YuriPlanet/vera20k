@@ -510,7 +510,8 @@ Event kinds are constants of `Event`. Delivered events reach `on_events` as an
 | Stock events 1..61 (`ENTERED_BY`, `DESTROYED_BY_ANY_HOUSE`, `CREDITS_EXCEED`, `ELAPSED_TIME`, `COMES_NEAR_WAYPOINT`, ...) | `StockEvent`: `subject`, `other`, `house`, `bound_cell` | v1 |
 | Ares events 62..88 | `StockEvent` | only when Ares is on |
 | `MISSION_CHANGED` | `MissionChangedEvent` | later: not raised (`has_kind` 0) |
-| `HIT_BY_WARHEAD`, `SPAWN_FIRE`, `HIT_TARGET`, `PROJECTILE_INCOMING`, `HOUSE_TRANSFER`, `PRODUCTION_CANCELLED` | — | later: not raised |
+| `HIT_BY_WARHEAD`, `HIT_TARGET`, `PROJECTILE_INCOMING` | `&EventRecord` ([appendix 4.3](../rfcs/0001-wasm-extension-modules-api.md#43-new-delivered-events)) | preview, RFC 0.6.14 |
+| `SPAWN_FIRE`, `HOUSE_TRANSFER`, `PRODUCTION_CANCELLED` | — | later: not raised |
 
 The INI-only records `INI_ENTRY` and `INI_KEY` are delivered without a trigger
 ([INI registration](#ini-registration)).

@@ -586,6 +586,14 @@ impl RuleSet {
         self.weapon_handle(id).map(|handle| handle.0)
     }
 
+    /// Weapon `id` as this set resolves it, for [`Self::resolved_weapon`].
+    pub fn resolve_weapon(&self, id: &str) -> ResolvedWeapon {
+        ResolvedWeapon {
+            rules_serial: self.serial,
+            handle: self.weapon_handle(id),
+        }
+    }
+
     /// The weapon at [`Self::weapon_index`] `index`.
     #[inline]
     pub fn weapon_at(&self, index: u32) -> Option<&WeaponType> {

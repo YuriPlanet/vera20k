@@ -100,6 +100,11 @@ pub(super) trait ScanHost {
     fn clear_spawn_targets(&mut self);
     /// Assign_Target (vt+0x3C8).
     fn assign_target(&mut self, target: Option<TargetKind>);
+    /// The scan's `pick` once assigned: another target, or none, where a Wasm
+    /// module's `TargetChanged` decision may replace it.
+    fn settled_pick(&self, pick: TargetKind) -> Option<TargetKind> {
+        Some(pick)
+    }
     /// Greatest_Threat (vt+0x3C4) with this mask around the scan anchor.
     fn greatest_threat(&mut self, mask: ScanMission) -> Option<TargetKind>;
     /// The type's `DistributedFire=` (`+0x6B0`, through vt+0x84).
@@ -160,7 +165,9 @@ pub(super) fn retaliate_and_scan<H: ScanHost>(host: &mut H, mask: ScanMission) -
             host.assign_target(pick);
         }
         let weapon_index = host.select_weapon(host.target());
-        let techno_pick = pick.filter(|pick| host.is_techno(*pick));
+        let techno_pick = pick
+            .and_then(|pick| host.settled_pick(pick))
+            .filter(|pick| host.is_techno(*pick));
         let weapon = host.weapon(weapon_index);
         if let (Some(pick), Some(weapon)) = (techno_pick, weapon)
             && !host.inaccurate(weapon)
@@ -667,7 +674,7 @@ fn passive_acquire_gate(
     if mission != MissionType::Guard {
         return false;
     }
-    let (slot, _) = combat_weapon::deploy_weapon(obj, entity.veterancy.rank());
+    let (slot, _) = combat_weapon::deploy_weapon(entity, obj, rules);
     let area_fire =
         combat_weapon::get_weapon_against(entity, obj, slot, entities, rules, interner, target)
             .is_some_and(|weapon| weapon.area_fire);
@@ -1486,6 +1493,14 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             weapon,
             true,
         )
+    }
+
+    fn settled_pick(&self, pick: TargetKind) -> Option<TargetKind> {
+        let decided = self
+            .sim
+            .trigger_runtime
+            .module_decides(vera20k_wasm_ext_abi::triggers::EVENT_TARGET_CHANGED);
+        if decided { self.target() } else { Some(pick) }
     }
 
     /// The SpawnManager `+0x2D0` that `Retaliate_And_Scan @ 0x00709820` tests.
