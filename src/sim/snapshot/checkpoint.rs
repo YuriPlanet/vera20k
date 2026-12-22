@@ -1,7 +1,7 @@
 //! Exact offline continuation. Player saves deliberately reset process state.
 
 use super::*;
-use crate::sim::{rng::SimRng, runtime::SimRuntime, scenario_session::ScenarioGameMode};
+use crate::sim::{rng::SimRng, runtime::SimRuntime};
 use crate::util::save_codec;
 use anyhow::{Result, ensure};
 
@@ -18,7 +18,7 @@ impl Simulation {
 
     fn check_offline_checkpoint(&self) -> Result<()> {
         ensure!(
-            self.session.game_mode() == ScenarioGameMode::Skirmish
+            self.session.is_offline_skirmish()
                 && self.session.started()
                 && !self.has_suspended_frame()
                 && self.ext_modules.valid_saved_projectile_paths()
@@ -37,14 +37,14 @@ impl Simulation {
     /// Capture only simulation data, without player save metadata or resources.
     pub fn skirmish_checkpoint(&mut self) -> Result<Vec<u8>> {
         self.check_offline_checkpoint()?;
-        self.ext_modules.checkpoint_encoding = true;
+        self.ext_modules.begin_checkpoint_encoding();
         let encoded = save_codec::serialize(&(
             &*self,
             &self.main_rng,
             ManagerStoresRef::capture(self),
             self.checkpoint_continuation(),
         ));
-        self.ext_modules.checkpoint_encoding = false;
+        self.ext_modules.end_checkpoint_encoding();
         let bytes = encoded?;
         ensure!(
             bytes.len() <= Simulation::MAX_CHECKPOINT_BYTES,

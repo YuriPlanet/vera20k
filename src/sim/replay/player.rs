@@ -393,7 +393,7 @@ impl ReplayStartup {
         if let Some(checkpoint) = &self.checkpoint {
             check_replay_version(self.version, CHECKPOINT_VERSION, "checkpoint startup")?;
             anyhow::ensure!(
-                self.game_mode() == crate::sim::scenario_session::ScenarioGameMode::Skirmish
+                self.session().is_offline_skirmish()
                     && self.authored_campaign().is_none()
                     && self.room_inis.is_none()
                     && self.every_frame_network

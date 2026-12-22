@@ -540,7 +540,7 @@ impl ExtDriverSlot {
 #[derive(Default)]
 pub struct ExtModules {
     // Scoped to checkpoint encoding. Ordinary player saves retain their modules.
-    pub(crate) checkpoint_encoding: bool,
+    checkpoint_encoding: bool,
     /// The live modules (`vera20k-sim-ext`'s runtime behind
     /// [`ExtRuntimeBackend`]); empty until a module is installed.
     runtime: ExtRuntimeSlot,
@@ -688,6 +688,18 @@ impl ExtModules {
         self.runtime
             .get()
             .map_or_else(Vec::new, ExtRuntimeBackend::snapshot_slots)
+    }
+
+    /// Until [`Self::end_checkpoint_encoding`], serializing writes module
+    /// digests in place of module code and leaves out the merged rules, both
+    /// of which the restoring launch supplies.
+    pub(crate) fn begin_checkpoint_encoding(&mut self) {
+        self.checkpoint_encoding = true;
+    }
+
+    /// Back to the encoding player saves use.
+    pub(crate) fn end_checkpoint_encoding(&mut self) {
+        self.checkpoint_encoding = false;
     }
 
     /// Only the trusted local launch supplies executable code. Check every
