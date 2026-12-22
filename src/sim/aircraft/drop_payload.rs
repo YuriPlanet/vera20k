@@ -74,6 +74,7 @@
 use crate::map::bridge_facts::{BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
+use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::cell_passability_map;
@@ -83,6 +84,9 @@ use crate::sim::cell_rect::{
 use crate::sim::components::DriveCoord;
 #[cfg(all(test, tests_sim_a_b))]
 use crate::sim::entity_store::EntityStore;
+use crate::sim::find_nearby_cell::{
+    NearbyArgs, NearbyFootprint, PassabilityArgs, nearby_passable_cell,
+};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -596,26 +600,8 @@ fn paradrop(
         return Err(DepartureFailure::Placement);
     }
 
-    let (speed_type, movement_zone) = {
-        let rider = entities
-            .get(passenger)
-            .ok_or(DepartureFailure::MissingPassenger)?;
-        let object_type = interner.object_type(rider.type_ref(), rules);
-        (
-            rider
-                .locomotor
-                .as_ref()
-                .map(|locomotor| locomotor.speed_type())
-                .or_else(|| object_type.map(|object_type| object_type.speed_type))
-                .unwrap_or(crate::rules::locomotor_type::SpeedType::Foot),
-            rider
-                .locomotor
-                .as_ref()
-                .map(|locomotor| locomotor.movement_zone())
-                .or_else(|| object_type.map(|object_type| object_type.movement_zone))
-                .unwrap_or(crate::rules::locomotor_type::MovementZone::Normal),
-        )
-    };
+    let (speed_type, movement_zone) = passenger_movement(entities, interner, rules, passenger)
+        .ok_or(DepartureFailure::MissingPassenger)?;
     let admitted = landing_cell.is_some_and(|(terrain, cell)| {
         check_cell_passability(
             &canonical_cell_ref(terrain, cell),
@@ -668,6 +654,91 @@ fn paradrop(
         placement: PlacementEvidence::MarkSucceeded,
         logic_eligible: true,
     })
+}
+
+/// The SpeedType and MovementZone [`paradrop`] tests a landing cell with.
+fn passenger_movement(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    passenger: u64,
+) -> Option<(SpeedType, MovementZone)> {
+    let rider = entities.get(passenger)?;
+    let locomotor = rider.locomotor.as_ref();
+    let object_type = interner.object_type(rider.type_ref(), rules);
+    Some((
+        locomotor
+            .map(|locomotor| locomotor.speed_type())
+            .or_else(|| object_type.map(|object_type| object_type.speed_type))
+            .unwrap_or(SpeedType::Foot),
+        locomotor
+            .map(|locomotor| locomotor.movement_zone())
+            .or_else(|| object_type.map(|object_type| object_type.movement_zone))
+            .unwrap_or(MovementZone::Normal),
+    ))
+}
+
+/// VERA ([`RuleSet::paradrops_beside_crowd`]): the cell nearest `target` with
+/// room for `plane`'s next passenger. A clear three by three block comes first,
+/// as the plane drops half a cell to the side of its course, then a single
+/// cell; ground connected to the target comes before ground that is not. The
+/// search is [`nearby_passable_cell`], whose cell test is the one [`paradrop`]
+/// makes, and draws no random number.
+pub(super) fn open_ground_near(
+    sim: &Simulation,
+    plane: u64,
+    target: (i32, i32),
+    rules: &RuleSet,
+) -> Option<(u16, u16)> {
+    let entities = &sim.substrate.entities;
+    let cargo = entities.get(plane)?.passenger_role().cargo()?;
+    let passenger = *cargo.passengers().first()?;
+    let (speed_type, movement_zone) =
+        passenger_movement(entities, &sim.interner, rules, passenger)?;
+    let terrain = sim.map.resolved_terrain.as_ref()?;
+    let zone = sim.map.zone_grid.as_ref().and_then(|zones| {
+        zones.get_zone_id_native(
+            terrain,
+            (target.0 as u16, target.1 as u16),
+            movement_zone,
+            false,
+        )
+    });
+    let search = |required_zone_id, size: i32| {
+        // The search anchors a block at its corner; this centres it.
+        let half = size / 2;
+        nearby_passable_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &sim.substrate.raw_cell_occupation,
+            entities,
+            &sim.terrain_objects,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            Some(terrain),
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            (target.0 - half, target.1 - half),
+            NearbyArgs {
+                allow_bridge_cells: false,
+                ..NearbyArgs::plain(
+                    PassabilityArgs {
+                        speed_type,
+                        required_zone_id,
+                        movement_zone,
+                        bridge_aware_zone: false,
+                    },
+                    NearbyFootprint::new(size, size),
+                )
+            },
+        )
+        .filter(|&cell| cell != (0, 0))
+        .map(|(x, y)| (x + half as u16, y + half as u16))
+    };
+    zone.and_then(|zone| search(Some(zone), 3).or_else(|| search(Some(zone), 1)))
+        .or_else(|| search(None, 3))
+        .or_else(|| search(None, 1))
 }
 
 /// Drop_Payload's success tail (`0x00415DF6..0x00415EAA`) up to the

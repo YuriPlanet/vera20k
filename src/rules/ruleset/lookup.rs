@@ -1146,6 +1146,19 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether a paradrop plane whose pass dropped no one aims the next at the
+    /// nearest open ground: under [`Self::fixes_original_bugs`] alone, as
+    /// neither Ares nor NPatch fixes it. Natively Drop_Payload
+    /// (`0x00415C60`; RA2 `0x00415510`) boards a passenger again when anything
+    /// stands in the landing cell (`ObjectClass::Paradrop` ignores neither
+    /// infantry nor vehicles, `0x005F5A11..0x005F5A2D`), and the plane tries
+    /// only the cells it crosses within `ParadropRadius=` of the clicked one,
+    /// so over a crowd it circles five times and carries everyone off the map.
+    #[inline]
+    pub fn paradrops_beside_crowd(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a computer house on Original AI also takes VERA AI's two
     /// no-ore fixes (`sim::miner::no_ore_rescan::takes_no_ore_fixes`):
     /// under [`Self::fixes_original_bugs`] alone. Natively a new harvester's

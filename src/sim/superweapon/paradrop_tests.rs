@@ -1096,3 +1096,79 @@ fn a_negative_end_delay_flies_the_empty_plane_off_the_map() {
     plane_state.position.set_ry_for_test(0);
     assert!(!sim.remove_aircraft_off_map_for_test(plane, &rules));
 }
+
+/// One Overfly visit past `ParadropRadius=` of [`TARGET`] by a plane with
+/// `passes` left and two passengers, every cell `taken` answers for holding an
+/// infantryman: the plane's Target afterwards. The plane always turns back.
+fn target_after_a_pass(fix: bool, passes: i8, taken: impl Fn(u16, u16) -> bool) -> (u16, u16) {
+    let mut rules = retail_list_rules(1024);
+    rules.general.fix_original_bugs = fix;
+    let (rules, mut sim, americans) = paradrop_world(rules);
+    for x in 0..64 {
+        for y in 0..64 {
+            if taken(x, y) {
+                sim.substrate
+                    .raw_cell_occupation
+                    .mark_ground_infantry_for_test(x, y, 0x04, americans);
+            }
+        }
+    }
+    let plane = plane_at(&mut sim, &rules, (40, 46), 2);
+    sim.assign_target_represented(
+        plane,
+        Some(TargetKind::Cell(TARGET.0, TARGET.1)),
+        &rules,
+        &mut Default::default(),
+    )
+    .unwrap();
+    sim.substrate
+        .entities
+        .get_mut(plane)
+        .unwrap()
+        .mission_leaf
+        .set_paradrop_passes_for_test(passes);
+    let draws = sim.scenario_rng.logical_state();
+    dispatch_overfly(&mut sim, plane, &rules);
+    assert_eq!(
+        sim.scenario_rng.logical_state(),
+        draws,
+        "the search draws no random number"
+    );
+    assert_eq!(cargo(&sim, plane).len(), 2);
+    let entities = &sim.substrate.entities;
+    assert_eq!(
+        entities.mission(plane).unwrap().queued(),
+        MissionId::from_known(MissionType::ParadropApproach)
+    );
+    let Some(TargetKind::Cell(x, y)) = entities.attack_target_of(plane) else {
+        panic!("the plane keeps a cell to fly at");
+    };
+    if fix && (x, y) != TARGET {
+        assert_eq!(
+            entities.get(plane).unwrap().navigation.nav_com(),
+            Some(crate::sim::components::NavTargetRef::cell(x, y)),
+            "Approach flies at the new Target"
+        );
+    }
+    (x, y)
+}
+
+/// Fix Original Gameplay Bugs: after a pass that dropped no one, the plane
+/// aims beside the crowd; the original aims at the clicked cell every time.
+#[test]
+fn a_pass_without_a_drop_aims_the_next_beside_the_crowd() {
+    let away = |x: u16, y: u16| x.abs_diff(TARGET.0).max(y.abs_diff(TARGET.1));
+    let crowd = |x, y| away(x, y) <= 6;
+    assert_eq!(target_after_a_pass(false, 4, crowd), TARGET);
+    // The nearest three by three block clear of a crowd six cells deep.
+    let (x, y) = target_after_a_pass(true, 4, crowd);
+    assert_eq!(away(x, y), 8, "({x}, {y})");
+    // A drop this pass restored all five: the clicked cell still has room.
+    assert_eq!(target_after_a_pass(true, 5, crowd), TARGET);
+    // No block is clear, but one cell is.
+    assert_eq!(
+        target_after_a_pass(true, 4, |x, y| (x, y) != (45, 40)),
+        (45, 40)
+    );
+    assert_eq!(target_after_a_pass(true, 4, |_, _| true), TARGET);
+}

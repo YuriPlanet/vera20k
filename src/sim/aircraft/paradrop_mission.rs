@@ -25,8 +25,9 @@
 //!   sim/mission, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::TargetKind;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::mission::MissionType;
@@ -113,7 +114,8 @@ pub(super) fn approach(
 /// - No Target, or no first passenger (`+0x118`): [`give_up`].
 /// - Past `ParadropRadius=` of the Target: the latch cleared
 ///   (`0x004159A5`), then Approach queued again while a pass remains (the
-///   signed byte above 0, `0x004159AC`), else [`give_up`].
+///   signed byte above 0, `0x004159AC`), else [`give_up`]. With Fix Original
+///   Gameplay Bugs that Approach may take a new Target ([`aim_beside_crowd`]).
 /// - Within it: one Drop_Payload (`0x004159FB`) while the plane's Location
 ///   (`+0x9C`) is over the playfield (`MapClass::IsCoordInPlayfield @
 ///   0x005785F0`).
@@ -154,6 +156,7 @@ pub(super) fn overfly(
             .as_aircraft()
             .is_some_and(|leaf| leaf.paradrop_passes() > 0);
         if passes_left {
+            aim_beside_crowd(sim, id, target, rules, frame_effects);
             crate::sim::mission::authority::queue_mission(
                 &mut sim.substrate.entities,
                 id,
@@ -188,6 +191,54 @@ pub(super) fn overfly(
         return drop_delay_frames(&sim.substrate.entities, &sim.interner, id, rules);
     }
     OVERFLY_FRAMES
+}
+
+/// VERA ([`RuleSet::paradrops_beside_crowd`]): a plane whose pass dropped no
+/// one aims its next at the nearest ground with room for its passengers. Each
+/// drop restores the pass Approach took ([`super::drop_payload`]), so a plane
+/// that still lacks it dropped no one.
+fn aim_beside_crowd(
+    sim: &mut Simulation,
+    id: u64,
+    target: TargetKind,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    if !rules.paradrops_beside_crowd()
+        || !sim
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|plane| plane.mission_leaf.as_aircraft())
+            .is_some_and(|leaf| leaf.lacks_paradrop_pass())
+    {
+        return;
+    }
+    let cells = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .map(NativeCellQuery::canonical);
+    let Some(center) = crate::sim::movement::ground_pose::target_get_coords(
+        target,
+        &sim.substrate.entities,
+        sim.voxel_anims(),
+        &sim.terrain_objects,
+        cells.as_ref(),
+    ) else {
+        return;
+    };
+    let Some((x, y)) =
+        super::drop_payload::open_ground_near(sim, id, (center.x / 256, center.y / 256), rules)
+    else {
+        return;
+    };
+    let cell = TargetKind::Cell(x, y);
+    if let Err(cause) = sim.assign_target_represented(id, Some(cell), rules, frame_effects) {
+        log::debug!("paradrop plane {id} new target: {cause}");
+        return;
+    }
+    sim.assign_aircraft_destination(id, Some(cell.into()), rules, frame_effects);
 }
 
 /// Phobos `AircraftClass__Mission_ParadropOverfly`: the frames this Overfly
