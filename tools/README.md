@@ -535,7 +535,8 @@ The budgets never clear a profile.
 
 Mach-O inspection reads every N_OSO/N_AST reference directly from every symbol
 table/universal slice, including missing inputs that dsymutil's debug-map output
-omits. ELF embedded DWARF uses GNU `readelf`. PE32/PE32+ images are checked
+omits. An ELF file whose section table lists no debug section depends on nothing;
+any other uses GNU `readelf`. PE32/PE32+ images are checked
 directly. The only supported PE debug directory is the x64 MinGW linker’s
 standalone 53-byte `.buildid` with a single identifier, empty filename and
 embedded DWARF. A named PDB, legacy DBG, other debug directories,
