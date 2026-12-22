@@ -1,7 +1,11 @@
 //! Exact offline continuation. Player saves deliberately reset process state.
 
 use super::*;
+use crate::sim::commander_bridge::ReplayTrips;
+use crate::sim::ext_state::PendingOrder;
+use crate::sim::timer::CdTimer;
 use crate::sim::{rng::SimRng, runtime::SimRuntime};
+use crate::util::gzip::CompressedBuffer;
 use crate::util::save_codec;
 use anyhow::{Result, ensure};
 
@@ -11,6 +15,40 @@ struct Checkpoint {
     main: SimRng,
     managers: ManagerStores,
     continuation: SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>,
+}
+
+/// An in-memory cursor in a replay that is already open.
+pub struct ReplayPoint {
+    data: CompressedBuffer,
+    extras: CompressedBuffer,
+    tick: u64,
+    hash: u64,
+}
+
+/// The ordinary save codec deliberately resets these on a player load.
+/// Cache them separately to preserve the player save layout.
+#[derive(Serialize, Deserialize)]
+struct ViewerExtras {
+    reports: Vec<u64>,
+    trailers: Vec<(u64, CdTimer)>,
+    tilesets: Option<Vec<Option<u16>>>,
+    orders: Vec<PendingOrder>,
+    bot_seats: Vec<u8>,
+    stopped_bots: Vec<u8>,
+    trips: ReplayTrips,
+    /// Each house's recorded last stand, in house order; `None` for a house
+    /// no recorded commander plays.
+    computers: Vec<Option<bool>>,
+}
+
+impl ReplayPoint {
+    pub fn storage(&self) -> usize {
+        self.data.storage().saturating_add(self.extras.storage())
+    }
+
+    pub fn tick(&self) -> u64 {
+        self.tick
+    }
 }
 
 impl Simulation {
@@ -37,6 +75,14 @@ impl Simulation {
     /// Capture only simulation data, without player save metadata or resources.
     pub fn skirmish_checkpoint(&mut self) -> Result<Vec<u8>> {
         self.check_offline_checkpoint()?;
+        ensure!(
+            !self.ext_modules.recorded_bots().playing() && !self.playing_computer_inputs(),
+            "cannot save a viewer as a player checkpoint"
+        );
+        self.encode_checkpoint()
+    }
+
+    fn encode_checkpoint(&mut self) -> Result<Vec<u8>> {
         self.ext_modules.begin_checkpoint_encoding();
         let encoded = save_codec::serialize(&(
             &*self,
@@ -52,6 +98,62 @@ impl Simulation {
         );
         Ok(bytes)
     }
+
+    pub fn replay_point(&mut self) -> Result<ReplayPoint> {
+        let (world, extras) = self.replay_payload()?;
+        Ok(ReplayPoint {
+            data: CompressedBuffer::new(&world)?,
+            extras: CompressedBuffer::new(&extras)?,
+            tick: self.session.tick(),
+            hash: self.state_hash(),
+        })
+    }
+
+    /// The same boundary is used by a local rewind and by the indexed
+    /// recording writer. This does not change the player save codec.
+    pub fn replay_payload(&mut self) -> Result<(Vec<u8>, Vec<u8>)> {
+        ensure!(
+            self.session.is_battle() && !self.has_suspended_frame(),
+            "no replay frame boundary"
+        );
+        self.ext_modules.recorded_bots().check()?;
+        self.check_computer_inputs()?;
+        let mut reports = Vec::new();
+        let mut trailers = Vec::new();
+        for (id, actor, _) in self.entities().iter_with_hot() {
+            if actor.gattling().report_latched() {
+                reports.push(id);
+            }
+            if let Some(rocket) = actor.locomotor.as_ref().and_then(|l| l.rocket_runtime()) {
+                trailers.push((id, rocket.replay_trailer_timer()));
+            }
+        }
+        let extra = ViewerExtras {
+            reports,
+            trailers,
+            tilesets: self
+                .map
+                .resolved_terrain
+                .as_ref()
+                .map(|grid| grid.cells().iter().map(|c| c.tileset_index).collect()),
+            orders: self.ext_modules.recorded_bots().waiting_orders().to_vec(),
+            bot_seats: self.ext_modules.recorded_bots().seats().to_vec(),
+            stopped_bots: self.ext_modules.recorded_bots().stopped().to_vec(),
+            trips: self.commander_profiles_mut().copy_for_replay(),
+            computers: self
+                .houses
+                .order()
+                .iter()
+                .map(|id| self.houses[id].recorded_commander())
+                .collect(),
+        };
+        let extras = save_codec::serialize(&extra)?;
+        ensure!(
+            extras.len() <= Self::MAX_CHECKPOINT_BYTES,
+            "replay extras too large"
+        );
+        Ok((self.encode_checkpoint()?, extras))
+    }
 }
 
 impl SimRuntime {
@@ -60,9 +162,57 @@ impl SimRuntime {
         let fresh = &self.simulation;
         fresh.check_offline_checkpoint()?;
         ensure!(
-            fresh.session.tick() == 0 && bytes.len() <= Simulation::MAX_CHECKPOINT_BYTES,
+            fresh.session.tick() == 0
+                && !fresh.ext_modules.recorded_bots().playing()
+                && !fresh.playing_computer_inputs()
+                && bytes.len() <= Simulation::MAX_CHECKPOINT_BYTES,
             "invalid checkpoint start"
         );
+        self.restore_checkpoint(bytes, tick, hash, None)
+    }
+
+    /// Only accepts an opaque point captured by this process. The caller
+    /// owns the replay cursor, network checksum ring and presentation reset.
+    pub fn restore_replay_point(&self, point: &ReplayPoint) -> Result<Self> {
+        self.restore_replay_payload(
+            &point.data.decode()?,
+            &point.extras.decode()?,
+            point.tick,
+            point.hash,
+        )
+    }
+
+    /// A minute is admitted against a prepared viewer. Only the original
+    /// runtime supplies module code, drivers, rules and terrain.
+    pub fn restore_replay_payload(
+        &self,
+        world: &[u8],
+        extra: &[u8],
+        tick: u64,
+        hash: u64,
+    ) -> Result<Self> {
+        ensure!(
+            world.len() <= Simulation::MAX_CHECKPOINT_BYTES
+                && extra.len() <= Simulation::MAX_CHECKPOINT_BYTES,
+            "replay boundary too large"
+        );
+        let (state, rest): (ViewerExtras, _) = save_codec::deserialize_with_remainder(extra)?;
+        ensure!(rest.is_empty(), "trailing replay cache data");
+        ensure!(
+            state.bot_seats == self.simulation.ext_modules.recorded_bots().seats(),
+            "replay cache bot seats differ"
+        );
+        self.restore_checkpoint(world, tick, hash, Some(state))
+    }
+
+    fn restore_checkpoint(
+        &self,
+        bytes: &[u8],
+        tick: u64,
+        hash: u64,
+        mut viewer: Option<ViewerExtras>,
+    ) -> Result<Self> {
+        let fresh = &self.simulation;
         let (
             Checkpoint {
                 mut sim,
@@ -75,7 +225,24 @@ impl SimRuntime {
         ensure!(tail.is_empty(), "trailing checkpoint data");
         sim.main_rng = main;
         sim.session.publish_started();
-        sim.check_offline_checkpoint()?;
+        if let Some(extra) = &viewer {
+            ensure!(
+                sim.session.is_battle()
+                    && sim.session.execution_topology() == fresh.session.execution_topology()
+                    && !sim.has_suspended_frame()
+                    && sim.ext_modules.valid_saved_projectile_paths()
+                    && sim.scenario_rng.valid_checkpoint()
+                    && sim.main_rng.valid_checkpoint()
+                    && sim.mapgen_rng.valid_checkpoint()
+                    && extra
+                        .trips
+                        .keys()
+                        .all(|house| sim.houses().order().contains(house)),
+                "invalid replay checkpoint"
+            );
+        } else {
+            sim.check_offline_checkpoint()?;
+        }
         ensure!(
             sim.session.tick() == tick
                 && sim.session.seed() == fresh.session.seed()
@@ -98,6 +265,36 @@ impl SimRuntime {
         sim.ext_driver = fresh.ext_driver;
         saved_ids::check_saved_interned_ids(&managers, sim.interner().len())?;
         sim.bind_checkpoint_drivers(fresh)?;
+        if let Some(extra) = &mut viewer {
+            if fresh.playing_computer_inputs() {
+                sim.resume_computers(fresh, &extra.computers)?;
+            }
+            sim.ext_modules.recorded_bots_mut().resume(
+                fresh.ext_modules.recorded_bots(),
+                std::mem::take(&mut extra.stopped_bots),
+                std::mem::take(&mut extra.orders),
+            );
+            for &(id, timer) in &extra.trailers {
+                let rocket = sim
+                    .substrate
+                    .entities
+                    .get_mut(id)
+                    .and_then(|e| e.locomotor.as_mut())
+                    .and_then(|l| l.rocket_runtime_mut())
+                    .ok_or_else(|| anyhow::anyhow!("missing replay rocket {id}"))?;
+                rocket.resume_replay_trailer(timer);
+            }
+            for &id in &extra.reports {
+                let actor = sim
+                    .substrate
+                    .entities
+                    .get_mut(id)
+                    .ok_or_else(|| anyhow::anyhow!("missing replay actor {id}"))?;
+                let mut gun = *actor.gattling();
+                gun.resume_report_loop();
+                actor.set_gattling(gun);
+            }
+        }
         managers.install_decoded(&mut sim);
         let terrain = self
             .presentation_terrain()
@@ -112,6 +309,21 @@ impl SimRuntime {
             *fresh.terrain_speed_config(),
         )?;
         restored.prepare_authored_replay_world();
+        if let Some(extra) = viewer {
+            restored
+                .commander_profiles_mut()
+                .restore_replay_trips(extra.trips);
+            if let Some(groups) = &extra.tilesets {
+                ensure!(
+                    restored
+                        .map
+                        .resolved_terrain
+                        .as_mut()
+                        .is_some_and(|g| g.resume_replay_tilesets(groups)),
+                    "replay terrain differs"
+                );
+            }
+        }
         ensure!(
             restored.state_hash() == hash,
             "checkpoint hash differs: expected {hash:#018x}, restored {:#018x}",
@@ -121,5 +333,75 @@ impl SimRuntime {
             simulation: restored,
             resources: self.resources.clone(),
         })
+    }
+}
+
+#[cfg(all(test, tests_sim_p_s))]
+mod tests {
+    use super::*;
+    use crate::sim::house_state::HouseState;
+
+    #[test]
+    fn recorded_computer_checkpoint_preserves_the_seat_and_never_becomes_a_player_save() {
+        let mut sim = Simulation::with_seed(197);
+        let owner = sim.intern("Commander");
+        sim.houses
+            .register(HouseState::new(owner, 0, Some(owner), false, 1000, 10));
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.session.publish_started();
+        let player = sim.skirmish_checkpoint().unwrap();
+        let player_hash = sim.state_hash();
+        sim.play_computer_inputs().unwrap();
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .use_recorded_commander(true);
+        assert!(!sim.ext_modules.recorded_bots().playing());
+        assert!(
+            sim.skirmish_checkpoint()
+                .unwrap_err()
+                .to_string()
+                .contains("viewer")
+        );
+        let tick = sim.session.tick();
+        let hash = sim.state_hash();
+        let (world, extras) = sim.replay_payload().unwrap();
+        let viewer = SimRuntime::from_simulation(sim);
+        assert!(
+            viewer
+                .restore_skirmish_checkpoint(&player, tick, player_hash)
+                .is_err()
+        );
+
+        let (mut data, tail): (ViewerExtras, _) =
+            save_codec::deserialize_with_remainder(&extras).unwrap();
+        assert!(tail.is_empty());
+        assert_eq!(data.computers, [Some(true)]);
+        assert!(data.trips.is_empty());
+        assert!(data.bot_seats.is_empty());
+        for (changed, reason) in [
+            (Vec::<Option<bool>>::new(), "computer seat count differs"),
+            (vec![None], "computer identity differs"),
+        ] {
+            data.computers = changed;
+            let bad = save_codec::serialize(&data).unwrap();
+            let err = viewer
+                .restore_replay_payload(&world, &bad, tick, hash)
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains(reason), "{err}");
+        }
+
+        // The ordinary game hash still covers a recorded stance. Mutating
+        // that bit must invalidate the boundary even with no bot modules.
+        let mut altered = viewer.simulation.clone();
+        altered
+            .houses
+            .get_mut(&owner)
+            .unwrap()
+            .use_recorded_commander(false);
+        assert_ne!(altered.state_hash(), hash);
+        assert_eq!(viewer.simulation.state_hash(), hash);
     }
 }

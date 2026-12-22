@@ -408,6 +408,7 @@ pub struct TickResult {
 pub(crate) struct MasterFrameOutput {
     tick: TickResult,
     admitted_commands: Vec<CommandEnvelope>,
+    actions: crate::sim::computer_inputs::FrameActions,
     network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
     network_waiting: bool,
     outcome_waiting: bool,
@@ -522,6 +523,7 @@ pub struct SimFrameOutput {
     /// acknowledge the client modal, then resume the remaining frame tail once.
     pub network_failure: Option<crate::sim::command_queue::ChecksumMismatch>,
     admitted_commands: Vec<CommandEnvelope>,
+    actions: crate::sim::computer_inputs::FrameActions,
     pub tick: TickResult,
     pub trigger_effects: Vec<TriggerEffect>,
     pub lifecycle_outputs: Vec<LifecycleOutput>,
@@ -561,6 +563,11 @@ pub struct FrameSyncChecksum {
 impl SimFrameOutput {
     pub fn take_admitted_commands(&mut self) -> Vec<CommandEnvelope> {
         std::mem::take(&mut self.admitted_commands)
+    }
+
+    /// Empty unless the world captures its controllers' actions.
+    pub fn take_actions(&mut self) -> crate::sim::computer_inputs::FrameActions {
+        std::mem::take(&mut self.actions)
     }
 }
 
@@ -1255,6 +1262,9 @@ pub struct Simulation {
     /// serialized or hashed.
     #[serde(skip)]
     commander_driver: crate::sim::commander_bridge::CommanderDriverSlot,
+    /// Offline replay input source. Never installed in a match or a save.
+    #[serde(skip)]
+    pub(crate) computer_inputs: crate::sim::computer_inputs::ComputerInputs,
     /// Attached team scripts, never serialized or hashed.
     #[serde(skip)]
     team_driver: Option<&'static crate::sim::drivers::TeamDriver>,
@@ -2104,6 +2114,9 @@ impl Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
+        if self.computer_inputs.playing() {
+            return self.play_commander_inputs(rules, effects);
+        }
         match self.commander_driver.tick_fn() {
             Some(tick) => tick(self, rules, effects),
             None => {

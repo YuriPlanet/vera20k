@@ -63,6 +63,12 @@ impl RecordedServiceInput {
 pub struct ReplayTick {
     pub tick: u64,
     pub commands: Vec<CommandEnvelope>,
+    /// What the bots did in the module phase, before this frame's hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bot_inputs: Vec<crate::sim::ext_state::recorded::RecordedBotInput>,
+    /// What the computer players decided, in the order they decided it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub computer_inputs: Vec<crate::sim::computer_inputs::RecordedComputerInput>,
     /// The state hash after this tick, on the ticks that hashed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_hash: Option<u64>,
@@ -74,6 +80,10 @@ pub struct ReplayTick {
 /// Rich Rust-only command/hash log used by tests and diagnostics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayLog {
+    /// Reader-owned data. Neither an untrusted JSON field nor part of the
+    /// identity of the command stream.
+    #[serde(skip)]
+    pub(super) archive: Option<std::sync::Arc<dyn ReplayArchive>>,
     pub header: ReplayHeader,
     /// Present only for a self-contained, freshly constructed authored match.
     /// Diagnostic segments without a fresh launch record commands and hashes.
@@ -106,6 +116,9 @@ struct ReplayEnding {
 const REPLAY_STARTUP_VERSION: u32 = 6;
 /// Older clients must refuse a checkpoint instead of starting at tick zero.
 const CHECKPOINT_VERSION: u32 = 7;
+/// The recording carries what its bots and computer players did, so playing
+/// it back runs neither. Pre-release builds wrote an incomplete version 8.
+const ACTION_VERSION: u32 = 9;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ReplayCheckpoint {
@@ -155,7 +168,10 @@ fn checkpoint_rejects_invalid_size_encoding_and_digest() {
 
 #[path = "blueprint.rs"]
 mod blueprint;
+#[path = "seek.rs"]
+mod seek;
 pub use blueprint::{MatchStartBlueprint, ReplayLaunch, ReplayLaunchInput};
+pub use seek::{ReplayCacheStats, ReplaySeekProgress};
 
 /// Accepted inputs needed in addition to the authored setup and frame-zero world.
 #[derive(Debug, Default)]
@@ -204,6 +220,10 @@ pub struct ReplayStartup {
 }
 
 impl ReplayStartup {
+    fn recorded_bots(&self) -> bool {
+        self.version == ACTION_VERSION && !self.blueprint.recorded_seats().is_empty()
+    }
+
     pub fn map_sha256(&self) -> &str {
         &self.map_sha256
     }
@@ -214,6 +234,10 @@ impl ReplayStartup {
 
     pub fn blueprint(&self) -> &MatchStartBlueprint {
         &self.blueprint
+    }
+
+    pub fn controller_names(&self) -> Vec<(String, String)> {
+        self.blueprint.controller_names(&self.vera_commander_slots)
     }
 
     pub fn session(&self) -> &crate::sim::scenario_session::ScenarioSession {
@@ -276,9 +300,13 @@ impl ReplayStartup {
         &self,
         map_file: &str,
     ) -> Result<crate::sim::scenario_bootstrap::MatchLaunchDescriptor> {
-        let launch = self
-            .blueprint
-            .launch_descriptor(map_file, &self.vera_commander_slots)?;
+        let launch = if self.recorded_bots() {
+            self.blueprint
+                .launch_for_playback(map_file, &self.vera_commander_slots, true)?
+        } else {
+            self.blueprint
+                .launch_descriptor(map_file, &self.vera_commander_slots)?
+        };
         Ok(if self.per_house_starting_armies {
             launch
         } else {
@@ -348,7 +376,11 @@ impl ReplayStartup {
         let phobos_setting = options.phobos_setting;
         let blueprint = MatchStartBlueprint::capture(launch, sim.session(), options)?;
         Ok(Self {
-            version: REPLAY_STARTUP_VERSION,
+            version: if sim.records_actions() {
+                ACTION_VERSION
+            } else {
+                REPLAY_STARTUP_VERSION
+            },
             checkpoint: None,
             per_house_starting_armies: true,
             direct_map_smudges: true,
@@ -383,7 +415,7 @@ impl ReplayStartup {
             scenario_rng: sim.scenario_rng().clone(),
             main_rng: sim.main_rng().clone(),
             mapgen_rng: sim.mapgen_rng().clone(),
-            initial_hash: sim.state_hash(),
+            initial_hash: sim.recording_hash(),
             every_frame_network,
         })
     }
@@ -401,6 +433,11 @@ impl ReplayStartup {
                     && ReplayCheckpoint::valid_size(checkpoint.data.len())
                     && crate::map::source::valid_source_sha256(&checkpoint.sha256),
                 "invalid or unsupported skirmish checkpoint"
+            );
+        } else if self.version == ACTION_VERSION {
+            anyhow::ensure!(
+                self.session().is_battle() && self.authored_campaign().is_none(),
+                "only a battle records its controllers' actions"
             );
         } else {
             check_replay_version(self.version, REPLAY_STARTUP_VERSION, "replay startup")?;
@@ -460,6 +497,18 @@ impl ReplayLog {
             .ending
             .as_ref()
             .context("diagnostic replay has no completed endpoint")?;
+        let seats = startup.blueprint.recorded_seats();
+        anyhow::ensure!(
+            self.ticks.iter().all(|entry| {
+                entry.bot_inputs.is_empty() && entry.computer_inputs.is_empty()
+                    || startup.version == ACTION_VERSION
+                        && entry
+                            .bot_inputs
+                            .iter()
+                            .all(|input| seats.iter().any(|seat| seat.raw_slot_index == input.seat))
+            }),
+            "the recording carries actions its startup does not declare"
+        );
         if let Some(checkpoint) = &startup.checkpoint {
             for (i, entry) in self.ticks.iter().enumerate() {
                 // Final scoring runs before the native frame counter advances.
@@ -474,6 +523,69 @@ impl ReplayLog {
             }
         }
         Ok(startup)
+    }
+
+    /// Whether playback runs without the bots and computer players.
+    pub fn carries_actions(&self) -> bool {
+        self.startup
+            .as_deref()
+            .is_some_and(|startup| startup.version == ACTION_VERSION)
+    }
+
+    /// A battle recorded before its controllers' actions were, which playing
+    /// it once with those controllers can add.
+    pub fn convertible_startup(&self) -> Result<&ReplayStartup> {
+        let startup = self.standalone_startup()?;
+        anyhow::ensure!(
+            startup.version == REPLAY_STARTUP_VERSION
+                && startup.session().is_battle()
+                && startup.authored_campaign().is_none(),
+            "only a whole skirmish or network match can be converted, not a campaign \
+             mission or a recording that starts at a checkpoint"
+        );
+        Ok(startup)
+    }
+
+    /// Play this recording with its original controllers, check every hash it
+    /// has, and return it with their actions added. `runtime` is the freshly
+    /// loaded match. The caller plays the result on another fresh match before
+    /// it replaces anything.
+    pub fn with_actions(
+        &self,
+        runtime: &mut crate::sim::runtime::SimRuntime,
+        source: &crate::map::source::LoadedMapSource,
+        map_hash: u64,
+    ) -> Result<Self> {
+        self.convertible_startup()?;
+        let mut original =
+            ReplayPlayback::prepare(runtime, std::sync::Arc::new(self.clone()), source, map_hash)?;
+        runtime.simulation.begin_action_capture()?;
+        let mut copy = self.clone();
+        let startup = copy.startup.as_mut().context("no startup")?;
+        startup.version = ACTION_VERSION;
+        startup.initial_hash = runtime.simulation.action_world_hash();
+        for entry in &mut copy.ticks {
+            let mut output = original
+                .advance(runtime, &mut crate::sim::world::FrameEffects::empty())?
+                .context("the recording ended early")?;
+            let actions = output.take_actions();
+            if let Some(error) = actions.error {
+                anyhow::bail!("tick {}: {error}", entry.tick);
+            }
+            entry.bot_inputs = actions.bots;
+            entry.computer_inputs = actions.computers;
+            // A service after the frame has already changed this world, so
+            // only a frame without one can be hashed here.
+            entry.state_hash = (entry.scenario_services.is_empty()
+                && (entry.state_hash.is_some()
+                    || entry.tick.is_multiple_of(super::PLAY_HASH_INTERVAL.get())))
+            .then(|| runtime.simulation.action_world_hash());
+        }
+        original.verification(runtime)?;
+        copy.ending.as_mut().context("missing endpoint")?.state_hash =
+            runtime.simulation.action_world_hash();
+        copy.standalone_startup()?;
+        Ok(copy)
     }
 
     /// Start a new standalone segment at a committed offline frame.
@@ -512,6 +624,7 @@ impl ReplayLog {
 
     pub fn new(header: ReplayHeader) -> Self {
         Self {
+            archive: None,
             header,
             startup: None,
             ticks: Vec::new(),
@@ -523,7 +636,7 @@ impl ReplayLog {
     pub fn finish(&mut self, sim: &Simulation) {
         self.ending =
             (self.startup.is_some() && !sim.has_suspended_frame()).then(|| ReplayEnding {
-                state_hash: sim.state_hash(),
+                state_hash: sim.recording_hash(),
                 terminal_score_snapshot: sim.terminal_score_snapshot().cloned(),
             });
     }
@@ -561,11 +674,7 @@ impl ReplayLog {
             "incomplete replay frame at tick {}",
             frame.tick.tick
         );
-        self.record_tick(
-            frame.tick.tick,
-            frame.take_admitted_commands(),
-            frame.tick.state_hash,
-        );
+        self.record_frame(frame);
         Ok(finished)
     }
 
@@ -579,9 +688,33 @@ impl ReplayLog {
         self.ticks.push(ReplayTick {
             tick,
             commands,
+            bot_inputs: Vec::new(),
+            computer_inputs: Vec::new(),
             state_hash,
             scenario_services: Vec::new(),
         });
+    }
+
+    /// Record one completed frame of a running match.
+    pub fn record_frame(&mut self, output: &mut crate::sim::world::SimFrameOutput) {
+        self.record_tick(
+            output.tick.tick,
+            output.take_admitted_commands(),
+            output.tick.state_hash,
+        );
+        let actions = output.take_actions();
+        if let Some(error) = actions.error {
+            // Keep the commands and hashes for a diagnosis. Without its
+            // startup the log no longer offers itself for playback.
+            log::error!(
+                "This match cannot be replayed from tick {}: {error}",
+                output.tick.tick
+            );
+            self.startup = None;
+        } else if let Some(entry) = self.ticks.last_mut() {
+            entry.bot_inputs = actions.bots;
+            entry.computer_inputs = actions.computers;
+        }
     }
 
     /// Apply and record at one boundary so live service cannot omit its input.
@@ -660,17 +793,15 @@ impl ReplayLog {
             serde_json::from_slice(bytes).context("Failed to read diagnostic JSON versions")?;
         check_replay_version(versions.header.version, REPLAY_VERSION, "diagnostic replay")?;
         if let Some(startup) = versions.startup {
-            if startup.version != CHECKPOINT_VERSION {
+            if !matches!(startup.version, CHECKPOINT_VERSION | ACTION_VERSION) {
                 check_replay_version(startup.version, REPLAY_STARTUP_VERSION, "replay startup")?;
             }
         }
         let replay: Self = serde_json::from_slice(bytes)
             .context("Failed to parse deterministic diagnostic JSON")?;
-        if replay
-            .startup
-            .as_ref()
-            .is_some_and(|s| s.version == CHECKPOINT_VERSION || s.checkpoint.is_some())
-        {
+        if replay.startup.as_ref().is_some_and(|s| {
+            matches!(s.version, CHECKPOINT_VERSION | ACTION_VERSION) || s.checkpoint.is_some()
+        }) {
             replay.standalone_startup()?;
         }
         Ok(replay)
@@ -680,7 +811,7 @@ impl ReplayLog {
 /// Headless runner for the Rust-only deterministic diagnostic log.
 pub struct ReplayRunner;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ReplayVerification {
     pub ticks: usize,
     pub checked_hashes: usize,
@@ -692,6 +823,7 @@ pub struct ReplayVerification {
 /// Only the queue-exchange decision differs from native diagnostic playback:
 /// canonical records already contain their accepted frame and source order.
 /// The existing checksum owner and simulation dispatcher remain shared.
+#[derive(Clone)]
 pub struct ReplayNetworkBoundary {
     pub checksum: crate::sim::command_queue::FrameChecksumState,
     pub every_frame_network: bool,
@@ -781,12 +913,41 @@ impl SkirmishCheckpoint {
 /// Recorded admissions enter the sole SimRuntime transaction; rendering uses
 /// that transaction's output, without another Logic or command queue.
 pub struct ReplayPlayback {
-    replay: std::sync::Arc<ReplayLog>,
+    // Only a rendered viewer or an explicit seek verification builds a cache.
+    seek: Option<Box<seek::ViewerCache>>,
+    pub(super) replay: std::sync::Arc<ReplayLog>,
     index: usize,
     tick_ms: u32,
-    network: ReplayNetworkBoundary,
+    pub(super) network: ReplayNetworkBoundary,
     initial_effects: Vec<crate::sim::trigger_runtime::TriggerEffect>,
     failure: Option<String>,
+}
+
+/// The player has no filesystem dependency. A container lends the viewer its
+/// map and, through a reader of their own, its minute boundaries.
+pub(super) trait ReplayArchive: Send + Sync + std::fmt::Debug {
+    fn map_file(&self) -> &str;
+    fn open_minutes(&self) -> Result<Box<dyn ReplayMinutes>>;
+}
+
+pub(super) trait ReplayMinutes: Send + Sync {
+    /// The number of minutes this build can restore.
+    fn count(&self) -> usize;
+    fn restore(
+        &mut self,
+        current: &crate::sim::runtime::SimRuntime,
+        record: usize,
+        entry: &ReplayTick,
+    ) -> Result<(
+        crate::sim::runtime::SimRuntime,
+        crate::sim::command_queue::FrameChecksumState,
+    )>;
+}
+
+impl ReplayLog {
+    pub fn embedded_map(&self) -> Option<&str> {
+        self.archive.as_ref().map(|data| data.map_file())
+    }
 }
 
 impl ReplayPlayback {
@@ -867,6 +1028,13 @@ impl ReplayPlayback {
                 "authored checkpoint origin differs"
             );
         }
+        if startup.version == ACTION_VERSION {
+            anyhow::ensure!(
+                sim.ext_modules().status().is_empty(),
+                "live extension in computer replay"
+            );
+            sim.play_computer_inputs()?;
+        }
         Ok(startup)
     }
 
@@ -903,6 +1071,13 @@ impl ReplayPlayback {
         );
         if let Some(startup) = replay.startup.as_deref() {
             startup.validate_header(&replay.header)?;
+            anyhow::ensure!(
+                runtime.simulation.ext_modules().recorded_bots().playing()
+                    == startup.recorded_bots()
+                    && runtime.simulation.playing_computer_inputs()
+                        == (startup.version == ACTION_VERSION),
+                "replay controller mode differs from the authored startup"
+            );
             let expected = startup
                 .checkpoint
                 .as_ref()
@@ -932,6 +1107,7 @@ impl ReplayPlayback {
         Ok(Self {
             replay,
             index: 0,
+            seek: None,
             tick_ms,
             initial_effects,
             failure: None,
@@ -979,6 +1155,10 @@ impl ReplayPlayback {
         let result = self.advance_inner(runtime, effects);
         if let Err(error) = &result {
             self.failure = Some(format!("{error:#}"));
+        } else if !self.is_finished() {
+            if let Some(cache) = &mut self.seek {
+                cache.remember(runtime, self.index, &self.network);
+            }
         }
         result.map(Some)
     }
@@ -1005,6 +1185,16 @@ impl ReplayPlayback {
             "replay command names an unknown house or type at tick {}",
             entry.tick
         );
+        runtime
+            .simulation
+            .queue_computer_inputs(&entry.computer_inputs)
+            .with_context(|| format!("computer inputs at tick {}", entry.tick))?;
+        let bots = runtime.simulation.ext_modules_mut().recorded_bots_mut();
+        if bots.playing() {
+            bots.queue(&entry.bot_inputs)?;
+        } else {
+            anyhow::ensure!(entry.bot_inputs.is_empty(), "unexpected bot inputs");
+        }
         let commands = runtime
             .simulation
             .take_due_replay_commands(entry.commands.iter().cloned());
@@ -1027,6 +1217,15 @@ impl ReplayPlayback {
             !output.network_waiting && !output.outcome_waiting,
             "replay frame suspended without a recorded completion"
         );
+        runtime
+            .simulation
+            .check_computer_inputs()
+            .with_context(|| format!("computer inputs at tick {}", entry.tick))?;
+        let bots = runtime.simulation.ext_modules().recorded_bots();
+        if bots.playing() {
+            bots.check()
+                .with_context(|| format!("bot inputs at tick {}", entry.tick))?;
+        }
         if self.replay.is_checkpoint() && !output.tick.frame_committed {
             anyhow::ensure!(
                 output.tick.terminal_score_finalized && self.index + 1 == self.replay.ticks.len(),

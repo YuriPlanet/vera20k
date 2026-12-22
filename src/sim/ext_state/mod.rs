@@ -41,6 +41,7 @@ pub mod motion;
 pub mod order_types;
 pub mod paths;
 pub mod projectiles;
+pub mod recorded;
 pub mod routines;
 pub mod unit_ai;
 pub mod vars;
@@ -404,6 +405,7 @@ pub trait ExtRuntimeBackend: Send + Sync {
     fn snapshot_slots(&self) -> Vec<SavedSlot>;
     fn slot_checksum_digests(&self) -> Vec<u32>;
     fn hash_slots(&self, hasher: &mut dyn Hasher);
+    fn hash_bot_orders(&self, hasher: &mut dyn Hasher);
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
@@ -539,6 +541,7 @@ impl ExtDriverSlot {
 /// operations below and the owner stores they hand out.
 #[derive(Default)]
 pub struct ExtModules {
+    recorded: recorded::RecordedBots,
     // Scoped to checkpoint encoding. Ordinary player saves retain their modules.
     checkpoint_encoding: bool,
     /// The live modules (`vera20k-sim-ext`'s runtime behind
@@ -690,6 +693,17 @@ impl ExtModules {
             .map_or_else(Vec::new, ExtRuntimeBackend::snapshot_slots)
     }
 
+    /// What the bots did, while a recording captures or plays it.
+    #[inline]
+    pub fn recorded_bots(&self) -> &recorded::RecordedBots {
+        &self.recorded
+    }
+
+    #[inline]
+    pub fn recorded_bots_mut(&mut self) -> &mut recorded::RecordedBots {
+        &mut self.recorded
+    }
+
     /// Until [`Self::end_checkpoint_encoding`], serializing writes module
     /// digests in place of module code and leaves out the merged rules, both
     /// of which the restoring launch supplies.
@@ -734,7 +748,7 @@ impl ExtModules {
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        !self.runtime.is_active()
+        !self.runtime.is_active() && !self.recorded.playing()
     }
 
     /// The live runtime `vera20k-sim-ext` plugs in.

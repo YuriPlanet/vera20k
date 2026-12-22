@@ -131,6 +131,20 @@ impl Clone for ProfilesCache {
     }
 }
 
+/// The route planner remembers idle times, lost miners and destinations.
+/// Tables, path memos and spatial indexes can be rebuilt from the world.
+fn copy_replay_routes(
+    source: &crate::sim::commander_bridge::CommanderProfilesSlot,
+) -> crate::sim::commander_bridge::ReplayTrips {
+    let mut result = BTreeMap::new();
+    if let Some(previous) = source.downcast_ref::<ProfilesCache>() {
+        for (&house, scratch) in &previous.houses {
+            result.insert(house, scratch.routes.replay_trips());
+        }
+    }
+    result
+}
+
 /// A profile table and what it was built from.
 struct KeptProfiles {
     table: model::Profiles,
@@ -260,6 +274,10 @@ pub fn run_vera_commanders(
         sim.commander_profiles_mut()
             .get_or_insert_with(ProfilesCache::default),
     );
+    for (house, trips) in sim.commander_profiles_mut().take_replay_trips() {
+        cache.houses.entry(house).or_default().routes.resume(trips);
+    }
+    sim.commander_profiles_mut().set_replay_copy(copy_replay_routes);
     let profiles = cache.take(sim.interner(), rules);
     // Phase 1 (serial): apply naval reopen mutations in house order so every
     // house observes the same immutable world state during analysis.
@@ -344,7 +362,7 @@ pub fn run_vera_commanders(
             .table
             .with_settings(tuning.focus_fire, own_fire, enemy_fire);
         // One draw of the match's RNG for the think's choices.
-        let dice = Dice::new(sim.draw_commander_dice_seed());
+        let dice = Dice::new(sim.commander_turn_seed(owner));
         let scratch = std::mem::take(cache.houses.entry(owner).or_default());
         let team_brief = team_briefs.get(&owner).copied();
         let own_count = cache.world_index.owner_entity_count(owner);
@@ -409,7 +427,11 @@ pub fn run_vera_commanders(
             job.state.site_retry_frame = frame.saturating_add(SITE_RETRY_FRAMES);
         }
         if let Some(saved) = sim.vera_commander_mut(job.owner) {
+            use crate::sim::commander_state::Approach;
+            let was = saved.army.strategy.approach == Approach::LastStand;
+            let active = job.state.army.strategy.approach == Approach::LastStand;
             *saved = job.state;
+            sim.record_commander_stance(job.owner, was, active);
         }
         report(sim, job.owner, frame, job.log);
         if job.production && forgive {

@@ -459,6 +459,69 @@ pub fn verify_replay(
     playback.verification(&loaded.runtime)
 }
 
+/// Write `replay` as one new file that holds its map, its players' and
+/// computers' actions, and a restorable world a minute. An older recording is
+/// first played with its original controllers to learn what they did. Every
+/// recorded hash and the final score must match in both passes, or nothing is
+/// written.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn pack_replay(
+    plugins: &dyn ScenarioPlugins,
+    retail_dir: &Path,
+    replay: crate::sim::replay::ReplayLog,
+    map_beside: Option<&str>,
+    output: &Path,
+) -> anyhow::Result<crate::sim::replay::ReplayVerification> {
+    use crate::map::source::TransferMapSource;
+    use crate::sim::replay::{ReplayLog, ReplayPlayback};
+    use anyhow::Context;
+
+    anyhow::ensure!(
+        replay.embedded_map().is_none(),
+        "this recording is already packed"
+    );
+    let map = map_beside.unwrap_or(&replay.header.map_name).to_owned();
+    let fresh = |log: &ReplayLog| {
+        let startup = log.standalone_startup()?;
+        let mut scene = load_replay_start(plugins, retail_dir, &map, startup)?;
+        crate::sim::replay::prepare_authored_replay_world(&mut scene.runtime.simulation);
+        anyhow::Ok(scene)
+    };
+    let log = if replay.carries_actions() {
+        replay
+    } else {
+        replay.convertible_startup()?;
+        let mut scene = fresh(&replay)?;
+        let converted = replay
+            .with_actions(
+                &mut scene.runtime,
+                &scene.source,
+                scene.map.ini.content_hash(),
+            )
+            .context("this version of the game cannot reproduce the recording")?;
+        // Check what a reader will decode, not the values still in memory.
+        let mut json = Vec::new();
+        converted.write_json(&mut json)?;
+        ReplayLog::decode_json(&json)?
+    };
+    let mut scene = fresh(&log)?;
+    let assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
+    let bytes = match crate::map::source::prepare_transfer_map_source(&scene.source, &assets)? {
+        TransferMapSource::Loose { path, .. } => crate::util::file_system::read(path)?,
+        TransferMapSource::Memory(bytes) => bytes,
+    };
+    let mut playback = ReplayPlayback::prepare(
+        &mut scene.runtime,
+        std::sync::Arc::new(log),
+        &scene.source,
+        scene.map.ini.content_hash(),
+    )?;
+    playback
+        .write_indexed_replay(&mut scene.runtime, &bytes, output)
+        .context("the recording does not play back from its actions alone")?;
+    playback.verification(&scene.runtime)
+}
+
 /// Record an authored match from frame zero for the standalone verifier.
 pub fn record_authored_match(
     scene: &mut HeadlessScenario,
@@ -506,7 +569,8 @@ pub fn record_checkpoint(
     Ok((runtime, log))
 }
 
-fn record_frames(
+/// Continue `log` for `frames` frames, or up to the final score.
+pub fn record_frames(
     runtime: &mut crate::sim::runtime::SimRuntime,
     mut log: crate::sim::replay::ReplayLog,
     frames: u32,

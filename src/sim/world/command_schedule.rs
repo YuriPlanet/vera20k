@@ -1687,6 +1687,7 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        self.computer_inputs.record_groups(&groups);
         self.apply_order_groups(CommandSender::HouseOrder, groups, rules, frame_effects)
     }
 

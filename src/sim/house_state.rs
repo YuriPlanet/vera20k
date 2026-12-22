@@ -651,6 +651,10 @@ pub struct HouseState {
     /// An older save has no commander and continues with its original teams.
     #[serde(default)]
     vera_commander: Option<Box<crate::sim::commander_state::CommanderState>>,
+    // In action playback retain the controller's seat rules and its public
+    // last-stand order, with no private model, strategy or route history.
+    #[serde(skip)]
+    recorded_commander: Option<bool>,
     /// VERA improvement, test only: what sim-bench takes from a computer
     /// house in VERA AI's head-to-head runs ([`BenchHandicap`]). Default,
     /// so it changes nothing, in every game a player starts.
@@ -1814,10 +1818,24 @@ impl HouseState {
     /// house's factories build and leads its army, and the house draws none
     /// of the match's global AI triggers.
     pub fn plays_commander(&self) -> bool {
-        !self.is_human && self.vera_commander.is_some()
+        !self.is_human && (self.vera_commander.is_some() || self.recorded_commander.is_some())
+    }
+
+    /// The recorded last stand of a house whose commander's actions play back.
+    pub(crate) fn recorded_commander(&self) -> Option<bool> {
+        self.recorded_commander
+    }
+
+    /// Plays this house's commander from a recording.
+    pub(crate) fn use_recorded_commander(&mut self, last_stand: bool) {
+        self.vera_commander = None;
+        self.recorded_commander = Some(last_stand);
     }
 
     pub(crate) fn commander_last_stand(&self) -> bool {
+        if let Some(active) = self.recorded_commander {
+            return !self.is_human && active;
+        }
         self.plays_commander()
             && self.vera_commander().is_some_and(|commander| {
                 commander.army.strategy.approach == crate::sim::commander_state::Approach::LastStand
@@ -3590,6 +3608,7 @@ impl HouseState {
             personality: None,
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             vera_commander: Default::default(),
+            recorded_commander: None,
             bench_handicap: BenchHandicap::default(),
             bot_seat: false,
             multiplay_passive: false,

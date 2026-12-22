@@ -1445,6 +1445,15 @@ impl ScenarioSession {
         matches!(self.game_mode, ScenarioGameMode::Skirmish)
     }
 
+    /// A match between lobby seats, offline or over a network. Campaign
+    /// missions keep their triggers and teams outside an action recording.
+    pub const fn is_battle(&self) -> bool {
+        matches!(
+            self.game_mode,
+            ScenarioGameMode::Skirmish | ScenarioGameMode::Lan | ScenarioGameMode::Wol
+        )
+    }
+
     /// A fullscreen trigger movie can suspend only the local campaign session.
     pub(crate) const fn can_suspend_for_campaign_movie(&self) -> bool {
         matches!(self.game_mode, ScenarioGameMode::Campaign)

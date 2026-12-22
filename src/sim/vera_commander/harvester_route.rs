@@ -226,17 +226,23 @@ pub(crate) struct Routes {
     losses: Vec<((u16, u16), u32)>,
 }
 
-/// One of its harvesters as it last saw it.
-#[derive(Clone, Copy, Debug)]
-struct Tracked {
-    cell: (u16, u16),
-    /// Since when it has stood idle on `cell`.
-    idle_since: Option<u32>,
-    /// When it was last sent off idle or from a spent field.
-    sent: Option<u32>,
-}
+use crate::sim::commander_bridge::{MinerTrips, TrackedMiner as Tracked};
 
 impl Routes {
+    pub(super) fn replay_trips(&self) -> MinerTrips {
+        MinerTrips {
+            trips: self.trips.clone(),
+            harvesters: self.harvesters.clone(),
+            losses: self.losses.clone(),
+        }
+    }
+
+    pub(super) fn resume(&mut self, record: MinerTrips) {
+        self.trips = record.trips;
+        self.harvesters = record.harvesters;
+        self.losses = record.losses;
+    }
+
     /// The harvesters it has weighed a trip for.
     #[cfg(test)]
     pub(crate) fn trips_for_test(&self) -> &BTreeMap<u64, (u16, u16)> {

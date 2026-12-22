@@ -107,6 +107,14 @@ where
 }
 
 impl RocketRuntime {
+    pub fn replay_trailer_timer(&self) -> CdTimer {
+        self.trailer_timer
+    }
+
+    pub fn resume_replay_trailer(&mut self, timer: CdTimer) {
+        self.trailer_timer = timer;
+    }
+
     /// The constructor (`0x00661EC0`): both timers start now with no length,
     /// the latch is set and every other field is zero.
     pub fn constructed(binary_frame: u32) -> Self {

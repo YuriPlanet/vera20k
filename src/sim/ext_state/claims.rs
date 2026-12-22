@@ -581,10 +581,11 @@ pub fn seat_bot_houses(
     }
     for (seat, name) in seats {
         let number = u16::from(*seat) + 1;
-        let loaded = ext_modules
-            .status()
-            .iter()
-            .any(|(source, _)| *source == ModuleSource::Bot(*seat));
+        let loaded = ext_modules.recorded_bots().seats().contains(seat)
+            || ext_modules
+                .status()
+                .iter()
+                .any(|(source, _)| *source == ModuleSource::Bot(*seat));
         let index = interner
             .get(name)
             .filter(|id| houses_owner.get(id).is_some_and(|house| !house.is_human()))

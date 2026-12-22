@@ -1849,6 +1849,18 @@ impl ResolvedTerrainGrid {
         }
     }
 
+    /// Restore the terrain groups in the same order as `cells` when
+    /// rebuilding an already running viewer on the same map.
+    pub fn resume_replay_tilesets(&mut self, groups: &[Option<u16>]) -> bool {
+        if self.cells.len() != groups.len() {
+            return false;
+        }
+        for (cell, &group) in self.cells.iter_mut().zip(groups) {
+            cell.tileset_index = group;
+        }
+        true
+    }
+
     /// Immutable cells in the grid's established storage order.
     /// Synced in chunks into the presentation copy (see `terrain_cells`).
     #[inline]
