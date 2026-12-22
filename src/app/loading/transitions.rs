@@ -1283,7 +1283,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // Start_Scenario -> Dropship_Screen (0x004B6C30), before the first
             // simulation frame. The picks enter the synchronized command path.
             {
-                let replaying = state.frontend.replays.playing();
+                // Also a replay opened with `--replay` or rendered to video, which
+                // the Replays page did not start.
+                let replaying = state.match_state.match_diagnostics.is_replay_playback()
+                    || state.frontend.replays.playing();
                 let opening = state
                     .match_state
                     .sim_runtime

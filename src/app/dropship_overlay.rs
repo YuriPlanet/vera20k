@@ -261,7 +261,7 @@ fn layout(
             first,
             credits_width,
             &format!("${}", row.credits),
-            YELLOW,
+            WHITE,
         );
         p.text(
             CREDITS_X,
