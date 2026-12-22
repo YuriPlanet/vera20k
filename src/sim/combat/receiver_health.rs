@@ -5,7 +5,7 @@
 use super::object_health::{HealthCallback, HitFacts, LiveObject, ObjectHit};
 use super::receiver_call::ReceiverDamage;
 use super::*;
-use crate::sim::ext_modules::{DecideAsk, ModuleEvent};
+use crate::sim::ext_modules::{DecideAsk, ModuleEvent, ModuleShot};
 use crate::sim::houses::Houses;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -472,12 +472,13 @@ pub(super) fn commit_receiver_health(
     receiver_outcome: Option<ResolvedReceiveDamage>,
     psychedelic_transition: Option<PsychedelicTransition>,
     effects: &mut FrameEffects<'_>,
+    shot: Option<ModuleShot>,
     execute_world_callbacks: bool,
 ) -> Option<ReceiverHealthCommit> {
     let target_id = event.target_id;
     let receive_outcome = receiver_outcome?.outcome;
     if let Some(value) = receive_outcome.psychedelic_value {
-        return commit_psychedelic(
+        let commit = commit_psychedelic(
             &mut world.substrate.entities,
             &world.house_alliances,
             &world.interner,
@@ -485,6 +486,22 @@ pub(super) fn commit_receiver_health(
             value,
             psychedelic_transition,
         );
+        if commit.is_some() && execute_world_callbacks {
+            let (triggers, interner) = (&world.trigger_runtime, &world.interner);
+            let hits = ModuleEvent::hits(triggers, interner, rules, event, shot, value);
+            for hit in hits.into_iter().flatten() {
+                world.raise_module_event(rules, effects, hit);
+            }
+        }
+        return commit;
+    }
+    if execute_world_callbacks && receive_outcome.accepted && !receive_outcome.apply_object_damage {
+        // An accepted packet of zero: Object's body below never sees it.
+        let (triggers, interner) = (&world.trigger_runtime, &world.interner);
+        let hits = ModuleEvent::hits(triggers, interner, rules, event, shot, 0);
+        for hit in hits.into_iter().flatten() {
+            world.raise_module_event(rules, effects, hit);
+        }
     }
     let source_owner = live_source_owner(&world.substrate.entities, event);
     let (target, building_entry_frame) = {
@@ -593,6 +610,13 @@ pub(super) fn commit_receiver_health(
             if damaged && world.trigger_runtime.module_listens(EVENT_TAKE_DAMAGE) {
                 let taken = take_damage_event(&world.interner, rules, event, packet);
                 world.raise_module_event(rules, effects, taken);
+            }
+            if execute_world_callbacks {
+                let (triggers, interner) = (&world.trigger_runtime, &world.interner);
+                let hits = ModuleEvent::hits(triggers, interner, rules, event, shot, packet);
+                for hit in hits.into_iter().flatten() {
+                    world.raise_module_event(rules, effects, hit);
+                }
             }
             if damaged
                 && world.trigger_runtime.module_listens(EVENT_FATAL_DAMAGE)

@@ -225,14 +225,17 @@ pub(super) fn launch_fire_plan(
                 world.map.resolved_terrain.as_ref(),
                 &world.map.shared_cell_dummy,
                 rules,
-                shot,
-                weapon,
+                shot.shooter,
+                weapon.speed,
                 kind,
                 target,
                 payload,
                 origin,
             ) {
-                Some(bullet) => bullet,
+                Some(bullet) => FiredBullet {
+                    native_unique_id: shot.bullet.native_unique_id,
+                    ..bullet
+                },
                 None => continue,
             }
         };
@@ -261,7 +264,8 @@ pub(super) fn launch_fire_plan(
             bullet_id,
             spec.data,
         );
-        let admitted = super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet, true);
+        let admitted =
+            super::admit_fired_bullet(world, rules, weapon.range_leptons, bullet_id, bullet, true);
         if !admitted || world.projectiles.get(bullet_id).is_none() {
             forget_module_projectile(&mut world.ext_modules, bullet_id);
             if !admitted {
@@ -277,11 +281,13 @@ pub(super) fn launch_fire_plan(
     launched
 }
 
-/// A plan entry that is not the native bullet: FireAt's scalar launch from
-/// `origin` to `target` (module docs). `None` without a target coordinate
-/// or a ballistic solution.
+/// A plan entry that is not the native bullet, or a module's
+/// `CreateProjectile`: FireAt's scalar launch from `origin` to `target` at
+/// weapon speed `max_speed` (module docs). `None` without a target
+/// coordinate or a ballistic solution. The caller sets the bullet's
+/// `native_unique_id`.
 #[allow(clippy::too_many_arguments)]
-fn planned_bullet(
+pub(super) fn planned_bullet(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -289,8 +295,8 @@ fn planned_bullet(
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     rules: &RuleSet,
-    shot: &NativeShot<'_>,
-    weapon: &WeaponType,
+    source: u64,
+    max_speed: i32,
     kind: &crate::rules::projectile_type::ProjectileType,
     target: ProjectileTarget,
     payload: crate::sim::projectile::ProjectilePayload,
@@ -304,18 +310,18 @@ fn planned_bullet(
         terrain,
         shared_cell_dummy,
         rules,
-        shot.bullet.native_unique_id,
-        shot.shooter,
+        0,
+        source,
         target,
         payload,
-        weapon.speed,
+        max_speed,
         origin,
         ProjectileVelocity::new(0, 0, 0),
     )?
     .target_position;
-    let delivery = classify_projectile_type(kind, weapon.speed, rules);
+    let delivery = classify_projectile_type(kind, max_speed, rules);
     let speed = weapon_launch_speed(
-        weapon.speed,
+        max_speed,
         Some(LaunchSpeedProjectile {
             rot: kind.rot,
             floater: kind.floater,
@@ -354,11 +360,11 @@ fn planned_bullet(
         terrain,
         shared_cell_dummy,
         rules,
-        shot.bullet.native_unique_id,
-        shot.shooter,
+        0,
+        source,
         target,
         payload,
-        weapon.speed,
+        max_speed,
         origin,
         launch.velocity,
     )?;

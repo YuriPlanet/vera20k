@@ -58,6 +58,7 @@ mod fire_plan;
 pub mod gattling;
 pub(crate) mod greatest_threat;
 pub mod in_range;
+pub mod module_projectile;
 pub(crate) use vera20k_sim_world::sim::combat::inviso_scatter;
 pub mod laser;
 pub use vera20k_sim_combat_core::sim::combat::line_of_fire;

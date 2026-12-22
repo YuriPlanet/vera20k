@@ -591,9 +591,7 @@ fn hunter_seeker_weapon(
 ) -> Option<(i32, InternedId)> {
     let entity = entities.get(id)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let weapon =
-        crate::sim::combat::combat_weapon::primary_for_tier(object, entity.veterancy.rank())
-            .and_then(|weapon| rules.weapon(weapon))?;
+    let weapon = crate::sim::combat::combat_weapon::own_primary(entity, object, rules)?;
     let warhead = interner.get(weapon.warhead.as_deref()?)?;
     Some((weapon.damage, warhead))
 }

@@ -472,7 +472,14 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
         ProjectileVelocity::new(1, 0, 0),
     )
     .unwrap();
-    admit_fired_bullet(&mut sim, &rules, weapon, bullet_id, bullet, false);
+    admit_fired_bullet(
+        &mut sim,
+        &rules,
+        weapon.range_leptons,
+        bullet_id,
+        bullet,
+        false,
+    );
     let original = sim.projectiles.get(bullet_id).unwrap().clone();
 
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())

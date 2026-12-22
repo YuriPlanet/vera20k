@@ -235,6 +235,16 @@ impl FacingClass {
         true
     }
 
+    /// Stands at `facing` from `binary_frame` on, dropping a turn in progress.
+    /// [`Self::snap`] keeps that turn's destination when the turn passes
+    /// `facing` at that frame.
+    pub fn hold(&mut self, facing: u16, binary_frame: u32) {
+        self.current = facing;
+        self.prev = facing;
+        self.start_frame = Some(binary_frame);
+        self.duration_frames = 0;
+    }
+
     /// Whether a rotation is currently in progress at the given binary
     /// frame. Equivalent to gamemd's CDTimerClass::Remaining test on
     /// FacingClass (research doc §5.5, §1.5). Computed on demand —

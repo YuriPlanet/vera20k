@@ -121,9 +121,10 @@ fn is_tesla_charger(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     let Some(object) = object_of(sim, entity, rules) else {
         return false;
     };
-    object
-        .weapon_at(1)
-        .and_then(|name| rules.weapon(name))
+    entity
+        .module_weapon(1)
+        .and_then(|weapon| rules.weapon_at(weapon))
+        .or_else(|| rules.weapon(object.weapon_at(1)?))
         .and_then(|weapon| rules.weapon_warhead(weapon))
         .is_some_and(|warhead| warhead.electric_assault)
 }

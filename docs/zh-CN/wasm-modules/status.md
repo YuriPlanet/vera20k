@@ -191,7 +191,7 @@ RFC 0001 第 6i 节的读取面（声明和命令是单独的工作）：
 - 一个不依赖 `core::fmt` 把数字转成文本的 SDK 辅助函数。
 - 依赖构建的效果：`Unkillable` 和暴击修饰器只存在于 Phobos 构建；模块无法提前知道（在 RFC PR 上提出）。
 
-在版本 1 之前（RFC “Process”）：阶段 3（带模块的真实任务、外部 modder、冻结），以及后续项（对等调用、`TargetChanged` 的决策形式、`MissionChanged`）。
+在版本 1 之前（RFC “Process”）：阶段 3（带模块的真实任务、外部 modder、冻结），以及后续项（对等调用、`MissionChanged`）。
 
 ## 已完成（控制点、preview，RFC 0.0.23）
 
@@ -267,19 +267,27 @@ RFC 0001 第 6j 节：每个电脑座位可以放一个机器人模块，不同�
 - 所属方 `Difficulty` 按控制者换算原生难度行：电脑按"最难在前"，玩家控制的所属方按战役菜单行（`HouseState::is_controlled_by_human`）。`Slot::name` 改为 `Arc<str>`，调用期间借给 `CallingBot` 不用复制；状态哈希覆盖代码摘要、文件名和上一次完成的帧的运算次数（`hash_slots`）。
 - 待办：两个 SDK 中这五个属性的具名常量（wasm-sdk 仓库；在那之前可用 `Prop::named` 按名字查找）；客户端读取 `Bot*`（展示副本里没有槽位和声明），不过模拟模块读过 `BotFile` 或 `BotDigest` 之后，客户端可以用 `client_name_of(String, id)` 在共享字符串表里找到这些文本，和表里其他字符串一样。
 
+## 已完成（战斗控制，RFC 0.6.14）
+
+- 事件 `HitByWarhead`（1001）、`HitTarget`（1007）、`ProjectileIncoming`（1009）；`TargetChanged`（1008）的决策形式，在 `apply_target`（`src/sim/mission/concrete_effects.rs`）中经 `target_changed_ask`（`src/sim/ext_state/control.rs`）询问。
+- 动作 `CreateProjectile`、`DetonateProjectile`、`RemoveProjectile`（1027..1029），`find` 范围 9 `Projectiles`，抛射体的 `Target` 可写。
+- 修饰器 `PrimaryWeapon`、`SecondaryWeapon`（每个按对象读取武器的地方都经过 `combat_weapon::own_weapon`）、`DisableTargeting`、`Selectable`、`IgnoreOrders`（`obeying_actors`，拒绝原因 `IgnoresOrders`）、`Targetable`，以及新增的 `TurretIdleFacing`（248）和 `TurretTurnLimit`（249）；`TurretFacing` 可写。
+- 仍未解决：替换的武器不会创建管理器（心灵控制、超时空抹除、寄生、子机、空袭），对象自己没有时该功能不起作用；正在执行的计划路径的后续各段、清除集结点和 Ares 的战壕转移不理会 `IgnoreOrders`；同类免疫的 EMP 判断和 Ares 的光棱转发读类型的武器；引擎直接写目标和并行索敌不询问 `TargetChanged`；不经抛射体的伤害不引发 `HitTarget`。
+- 测试：`ext_modules_combat_api_tests.rs`。
+
 ## 残留
 
 - MCV 上的 `Deployed` 和 `DeployAllowed`，以及其建造场和建筑幸存者的 `Birth`，没有引擎测试（决斗场景的 MCV 不部署；幸存者判定是随机抽取）；Control Bench 在一场战役中覆盖它们（`movement.DeployMcv`、`movement.BirthYard`、`movement.BirthSurvivor`）。载具乘员的 `Birth` 两者都未测试。
 - 停止模块的通知已翻译（`VERA:ModuleStopped`），但其中的故障原因只有英文。
-- 未触发的事件：原版 0、24、33、51、53、54、59，Ares 87、88；4.3 的 `HitByWarhead`、`SpawnFire`、`HitTarget`、`ProjectileIncoming`、`HouseTransfer`、`ProductionCancelled`、`MissionChanged`（原因在 `events.rs` 和 `control.rs`）。`Birth` 漏掉空降、生成飞机、箱子单位和初始对象；非离开式货物移除和 Ares 的战壕穿越不触发乘客事件；`TargetChanged` 漏掉新对象的初始目标；`DeployAllowed`/`Deployed` 漏掉简单部署者之外的 Ares 部署时转换分支；`CrushAllowed` 不被 Can_Enter_Cell 的碾压代码询问（碾压者仍会开进去）；`DamageIncoming` 不预检查 Ares 等级免疫、CanTargetHouse、TypeImmune、掩体或传送门；类型绑定计时器到期时扫描每个对象，类型绑定轮询遍历 ID，只读取到期阶段的类型；只有武器/抛射体绑定的 `Timer` 从不触发。
+- 未触发的事件：原版 0、24、33、51、53、54、59，Ares 87、88；4.3 的 `SpawnFire`、`HouseTransfer`、`ProductionCancelled`、`MissionChanged`（原因在 `events.rs` 和 `control.rs`）。`Birth` 漏掉空降、生成飞机、箱子单位和初始对象；非离开式货物移除和 Ares 的战壕穿越不触发乘客事件；`TargetChanged` 漏掉新对象的初始目标；`DeployAllowed`/`Deployed` 漏掉简单部署者之外的 Ares 部署时转换分支；`CrushAllowed` 不被 Can_Enter_Cell 的碾压代码询问（碾压者仍会开进去）；`DamageIncoming` 不预检查 Ares 等级免疫、CanTargetHouse、TypeImmune、掩体或传送门；类型绑定计时器到期时扫描每个对象，类型绑定轮询遍历 ID，只读取到期阶段的类型；只有武器/抛射体绑定的 `Timer` 从不触发。
 - 决策：决策触发器不能带立即动作；`ProductionAllowed` 不能撤销 CanBuild 自己的拒绝，也会询问 Neutral/Special；`CommandAllowed` 对没有 8.3 编号或执行者的命令、以及 AI 自己的任务不询问；嵌套决策没有合并规则文本。
 - 移动：`MoveFrame` 和 `Push` 只覆盖 Drive、Ship、Walk、Mech 和 Hover（不覆盖 Fly、Jumpjet、Rocket、Tunnel、Teleport、被运输、跃迁或火车对象），并等待进行中的原生步骤结束；模块步骤只检查终点地格，把 Can_Enter 的碾压和交通代码视为阻挡，从不离开桥面，并保留步兵的子格位置；被取走的帧会跳过原生 Process 自己的抽取（Walk 的子格选择）；第一个 `MoveFrame` 决策者出现时睡着的站立步兵，从其下一个完整回合开始询问；Scatter 的立即 Walk Process 可能在一帧内询问两次。`ROTMultiplier` 只缩放车体（PrimaryFacing）：不缩放炮塔（其速率由 `Facing_Update` 每次瞄准时按 `ROT=` 重写），也不缩放 Fly 的转向（SecondaryFacing）、Hover 的操舵朝向、Jumpjet 的飞行朝向或 Walk 的对齐车体；Carryall 复制到货物上的速率在运输期间被修饰器变化覆盖。`Push` 不会把单位弹到空中。`PathFound` 只回答路线的第一个窗口，不询问火车排队延伸或带管道步骤的路线，并在 Foot 被抬起时询问（Mark0）。
-- 不支持的动作：`RemovePassenger`、队伍和抛射体动作；所属方修饰器（`PowerOutage`）；需要活动触发器的原版动作（3、6、9、13、36..38、52、74、75、81、91、111、113、119..124、126、130，Ares 146、147），声音 ID（19、98、99），40、15、39、49、50。暴击和 `Unkillable` 修饰器只存在于 Phobos 构建，其所有者也是。`ROFMultiplier.ApplyOnCurrentTimer` 未应用；`Cloakable` 的 Override 0 不会移除类型自己的 `Cloakable=`。定时转换进入状态哈希，不进入 MP 校验和。
+- 不支持的动作：`RemovePassenger`、队伍动作；所属方修饰器（`PowerOutage`）；需要活动触发器的原版动作（3、6、9、13、36..38、52、74、75、81、91、111、113、119..124、126、130，Ares 146、147），声音 ID（19、98、99），40、15、39、49、50。暴击和 `Unkillable` 修饰器只存在于 Phobos 构建，其所有者也是。`ROFMultiplier.ApplyOnCurrentTimer` 未应用；`Cloakable` 的 Override 0 不会移除类型自己的 `Cloakable=`。定时转换进入状态哈希，不进入 MP 校验和。
 - 未读取的属性：`Team`/`Tag` 值（队伍和标签没有种类 0 句柄：队伍按自己的计数器编号，标签是标签存储索引，句柄会改变存档布局）、所属方的 `Name`（玩家名不是模拟状态）、`ControlGroup`（仅客户端：本地玩家的编组会让模拟不同步）、伪装成地形的 Mirage 的 `DisguiseType`（地形类型没有名称种类）、所属方的 `IsCivilian`（回答 `Unsupported`，所以其上的子句不匹配任何东西；由 `wasm-sdk/examples/rust/veteran-fury` 发现）；`Animating` 不可写，且只对导弹发射井的发射读作 1（美术 `AnimActive=` 未绑定）；`DoorOpen` 写入只保持绘制出的门；`lookup(Armor)`、`lookup(Sound)`；`Passable` 忽略对象和覆盖物；`PropertyPoll` 没有视角读取。
 - `Health` 写入 0 或更少回答 `Refused`；`Ammo` 写入会重启正在运行的装填时钟；`AddExperience` 使用基础 Cost。
 - 修饰器钳制到 `[0, 32768]`（护甲至少 2^-16）；`Override` 也会替换 Phobos 乘积。
 - 规则阶段：`random` 写入 0 并返回 `Ok`；`on_rules` 中对类型引用的 `set` 回答 `Unsupported`；合并规则文本随每个模块存档保存；`MapUI` 不保存；大厅既不比较 `on_rules` 结果，也不比较 `Api=`。
-- 命令：`IgnoreOrders` 未遵守（没有 `IgnoresOrders` 拒绝），也没有接收器因资金拒绝（没有 `CannotAfford`）；`EjectBunker` 回答 `Unsupported`；`Enter` 跳过进入点击的 What_Action 行（它们读取本地玩家的控制视图）；原生 AI 下达任务时不带命令，所以其单位不触发 `Commanded`；被收窄的集结点 `CommandAllowed` 仍会在每个被点名的生产者上触发 `Commanded`；玩家的 SUSPEND、移动 PLACE 和墙出售拒绝携带 `id` -1；计划模式之外携带 NavComAux 的 MEGAMISSION 记录、计划路径自己各段的派发和路点删除、以及 Ares 付费两阶段超级武器命令都不触发结果事件（每一段仍按它自己的命令询问 `CommandAllowed`）；模块计划的路径在模块停止后仍留在单位上，直到单位收到别的指令。
+- 命令：没有接收器因资金拒绝（没有 `CannotAfford`）；`EjectBunker` 回答 `Unsupported`；`Enter` 跳过进入点击的 What_Action 行（它们读取本地玩家的控制视图）；原生 AI 下达任务时不带命令，所以其单位不触发 `Commanded`；被收窄的集结点 `CommandAllowed` 仍会在每个被点名的生产者上触发 `Commanded`；玩家的 SUSPEND、移动 PLACE 和墙出售拒绝携带 `id` -1；计划模式之外携带 NavComAux 的 MEGAMISSION 记录、计划路径自己各段的派发和路点删除、以及 Ares 付费两阶段超级武器命令都不触发结果事件（每一段仍按它自己的命令询问 `CommandAllowed`）；模块计划的路径在模块停止后仍留在单位上，直到单位收到别的指令。
 - INI：声音只接受数字；地图 `Wasm.Tags` 警告是对局提示，不是大厅警告；每个触发器的一个模块 `Wasm:` 动作。
 - 6i 读取：`Engage` 使用目标类型自己的护甲（没有 `TargetArmor`），瞬时的 GetFireError 回答（Rearm、Facing、Moving、Busy 等）在射程内读作 `Ok`，可能掩盖后来的 Illegal 检查；`Visible` 对每个客户端使用 `FogOfWar` 下的当前视野，并把隧道单位的涟漪算作可见；`Zone.<MovementZone>` 读取桥面下的地面区域；`Obstructed` 忽略树和单位；有两种同类工厂的电脑所属方报告先建的那座；大多数充能时间下 `ChargePercent` 50 读作 49（SetPercentage 的 f32 0.01）。Rust SDK 还没有作用域 8 或对象视角的 `Find` 辅助函数（直接设置 `Query` 字段）。
 - 两个类别共享的类型名解析到第一个。带区域、类型或所有者的所属方查询回答 `Unsupported`。

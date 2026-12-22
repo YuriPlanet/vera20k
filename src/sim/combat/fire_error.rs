@@ -532,6 +532,8 @@ pub struct TargetFacts {
     /// NPATCH (#2963): the crash latch is still held; a falling wreck is no
     /// target for a new shot.
     pub crashing: bool,
+    /// VERA: a Wasm module's `Targetable` 0 (`ext_state::modifiers`).
+    pub untargetable: bool,
     pub tethered: bool, // +0x418
     pub health: Health, // +0x6C
     /// Foot: `+0x698` the frame a Parasite launch lock ends.
@@ -1137,6 +1139,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // T12..T18 `0x006FC1B6`: a techno target only.
     if kind.is_techno() {
         if target.in_limbo
+            || target.untargetable
             // NPATCH (#2963): a crash-latched wreck stays IsAlive until its
             // impact, but it is no target for a new shot.
             || (facts.refuses_crashing && target.crashing)

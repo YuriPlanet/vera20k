@@ -42,7 +42,9 @@
 //! in appendix order, 4.3 (1000..1025), then 4.4 (1026..1030), then 4.5
 //! (1031..1036); RFC numbers 100000 + n are 1000 + n here.
 
-use crate::triggers::{EVENT_FATAL_DAMAGE, EVENT_FIRE, EVENT_TAKE_DAMAGE, EventRecord};
+use crate::triggers::{
+    EVENT_FATAL_DAMAGE, EVENT_FIRE, EVENT_TAKE_DAMAGE, EVENT_TARGET_CHANGED, EventRecord,
+};
 
 pub const EVENT_PRODUCTION_ALLOWED: i32 = 1031;
 pub const EVENT_PRODUCTION_QUEUED: i32 = 1032;
@@ -76,8 +78,9 @@ pub const EVENT_PATH_FOUND: i32 = 1064;
 pub const EVENT_APPROACH_POINT: i32 = 1065;
 
 /// Events with a decision form in this engine.
-pub const DECIDABLE_EVENTS: [i32; 21] = [
+pub const DECIDABLE_EVENTS: [i32; 22] = [
     EVENT_TAKE_DAMAGE,
+    EVENT_TARGET_CHANGED,
     EVENT_FATAL_DAMAGE,
     EVENT_FIRE,
     EVENT_PRODUCTION_ALLOWED,

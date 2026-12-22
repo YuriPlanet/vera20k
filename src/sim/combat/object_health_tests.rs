@@ -283,6 +283,7 @@ fn receiver_commit_keeps_negative_heal_on_exact_zero_techno_tail_and_wide_hits()
             psychedelic_value: None,
             invulnerability_impact_damage: None,
             reached_survivor_postlude: true,
+            accepted: true,
         };
         let resolved = ResolvedReceiveDamage {
             outcome,
@@ -299,6 +300,7 @@ fn receiver_commit_keeps_negative_heal_on_exact_zero_techno_tail_and_wide_hits()
             Some(resolved),
             None,
             &mut crate::sim::world::FrameEffects::default(),
+            None,
             false,
         )
         .unwrap();

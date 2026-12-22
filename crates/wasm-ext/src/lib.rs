@@ -51,11 +51,12 @@ pub use vera20k_wasm_ext_abi::{
     NAME_PROJECTILE, NAME_PROPERTY, NAME_STRING, NAME_SUPER_WEAPON, NAME_TEAM_TYPE,
     NAME_TECHNO_TYPE, NAME_VARIABLE, NAME_VOXEL_ANIM, NAME_WARHEAD, NAME_WEAPON, NodeInit, Op,
     Order, PAGE_BYTES, PROPERTIES, Query, SCAN_COST, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_MODIFIERS,
-    SCOPE_OBJECTS, SCOPE_SUPER_WEAPONS, SCOPE_TYPES, SCOPES, SIM_IMPORT_MODULE, SKIPS_PER_OP,
-    STOCK_ACTIONS, STOCK_EVENTS, SimHost, Source, Status, TABLE_ACTION, TABLE_NAME_KIND,
-    TABLE_PROPERTY, TABLE_SCOPE, TriggerDef, VarDecl, VarScope, Visibility, action_kind_id,
-    action_kind_name, client, command_issuer, decide, decoder, event_kind_id, ini_name_valid, notify_id,
-    property_id, property_name, refuse_reason, routine_kind, triggers,
+    SCOPE_OBJECTS, SCOPE_PROJECTILES, SCOPE_SUPER_WEAPONS, SCOPE_TYPES, SCOPES,
+    SIM_IMPORT_MODULE, SKIPS_PER_OP, STOCK_ACTIONS, STOCK_EVENTS, SimHost, Source, Status,
+    TABLE_ACTION, TABLE_NAME_KIND, TABLE_PROPERTY, TABLE_SCOPE, TriggerDef, VarDecl, VarScope,
+    Visibility, action_kind_id, action_kind_name, client, command_issuer, decide, decoder,
+    event_kind_id, ini_name_valid, notify_id, property_id, property_name, refuse_reason,
+    routine_kind, triggers,
 };
 
 pub use client_module::ClientModuleOn;

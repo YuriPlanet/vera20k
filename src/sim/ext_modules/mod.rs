@@ -74,9 +74,9 @@ use vera20k_wasm_ext::{
     NAME_ACTION_KIND, NAME_ANIM, NAME_COUNTRY, NAME_MODULE_EVENT, NAME_NOTIFY,
     NAME_PARTICLE_SYSTEM, NAME_PROJECTILE, NAME_PROPERTY, NAME_STRING, NAME_SUPER_WEAPON,
     NAME_TEAM_TYPE, NAME_TECHNO_TYPE, NAME_VARIABLE, NAME_VOXEL_ANIM, NAME_WARHEAD, NAME_WEAPON,
-    Order, Query, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_MODIFIERS, SCOPE_OBJECTS, SCOPE_SUPER_WEAPONS,
-    SCOPE_TYPES, SimHost, SimModule, Status, TABLE_ACTION, TABLE_NAME_KIND, TABLE_PROPERTY,
-    TABLE_SCOPE, property_name,
+    Order, Query, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_MODIFIERS, SCOPE_OBJECTS, SCOPE_PROJECTILES,
+    SCOPE_SUPER_WEAPONS, SCOPE_TYPES, SimHost, SimModule, Status, TABLE_ACTION, TABLE_NAME_KIND,
+    TABLE_PROPERTY, TABLE_SCOPE, property_name,
 };
 
 // Re-export pure state types and submodules from `vera20k-sim::sim::ext_state`.
@@ -703,6 +703,7 @@ impl Host<'_, '_> {
             fog: self.sim.fog(),
             alliances: self.sim.house_alliances(),
             projectiles: self.sim.projectiles(),
+            logic: self.sim.logic(),
             active_wave_links: self.sim.active_wave_links(),
             teams: self.sim.team_script_vm(),
             houses: self.sim.houses(),
@@ -746,6 +747,7 @@ pub struct Reader<'a> {
     pub(crate) fog: &'a FogState,
     pub(crate) alliances: &'a HouseAlliances,
     pub(crate) projectiles: &'a ProjectileStore,
+    pub(crate) logic: &'a crate::sim::world::LogicVector,
     pub(crate) active_wave_links: &'a ActiveWaveLinks,
     pub(crate) teams: &'a dyn TeamRoster,
     pub(crate) houses: &'a Houses,
@@ -829,6 +831,7 @@ pub fn has_kind(rules: &RuleSet, table: i32, id: i32) -> bool {
                 | SCOPE_TYPES
                 | SCOPE_MODIFIERS
                 | SCOPE_SUPER_WEAPONS
+                | SCOPE_PROJECTILES
         ),
         _ => false,
     }
@@ -1115,6 +1118,19 @@ impl SimHost for Host<'_, '_> {
             && self.sim.entities().get(id).is_none()
             && self.sim.projectiles().get(id).is_some()
         {
+            if name == "Target" {
+                use crate::sim::combat::module_projectile::in_flight;
+                decode_ref(value)?;
+                return Ok(
+                    if !in_flight(self.sim.projectiles(), self.sim.logic(), id) {
+                        Status::Gone
+                    } else if self.sim.retarget_module_projectile(id, value) {
+                        Status::Ok
+                    } else {
+                        Status::Refused
+                    },
+                );
+            }
             let now = self.sim.session().binary_frame();
             let modules = self.sim.ext_modules_mut();
             return Ok(projectiles::write_property(modules, id, now, name, value));
@@ -1131,6 +1147,7 @@ impl SimHost for Host<'_, '_> {
                 "Online" => return Ok(self.write_online(id, value)),
                 "DoorOpen" => return self.write_door(id, value),
                 "ImageOverride" => return self.write_image_override(id, value),
+                "TurretFacing" => return self.write_turret_facing(id, value),
                 _ => {}
             }
         }
@@ -1203,6 +1220,11 @@ impl SimHost for Host<'_, '_> {
         // A mask (`ImmunityFlags`) takes only an override of its bits.
         if !stat.admits(op, value) {
             return Ok((0, Status::Refused));
+        }
+        if matches!(stat, Stat::PrimaryWeapon | Stat::SecondaryWeapon)
+            && self.rules.weapon_at(value as u32).is_none()
+        {
+            return Ok((0, Status::NotFound));
         }
         let frame = self.sim.session().binary_frame();
         let modifier = Modifier {
@@ -1298,6 +1320,26 @@ impl SimHost for Host<'_, '_> {
             });
         }
         done
+    }
+
+    fn create_projectile(
+        &mut self,
+        origin: i64,
+        params: &ActionParams,
+        spec: &vera20k_wasm_ext::decide::ProjectileSpec,
+    ) -> Result<(i64, Status), Invalid> {
+        if self.source.is_bot() {
+            return Ok((0, Status::Refused));
+        }
+        let context = ActionContext {
+            rules: self.rules,
+            overlay_registry: self.overlay_registry,
+            frame_effects: &mut *self.frame_effects,
+            text: "",
+            trigger_house: None,
+            source: self.source,
+        };
+        actions::create_projectile(self.sim, origin, params, spec, context)
     }
 
     fn trigger_create(
@@ -1610,6 +1652,7 @@ impl Reader<'_> {
             SCOPE_TYPES => self.find_types(query, cap),
             SCOPE_MODIFIERS => self.find_modifiers(query, cap),
             SCOPE_SUPER_WEAPONS => self.find_super_weapons(query, cap),
+            SCOPE_PROJECTILES => self.find_projectiles(query, cap),
             _ => Ok((FindPage::default(), Status::Unsupported)),
         }
     }
@@ -1778,6 +1821,16 @@ impl Reader<'_> {
             "ImmunityFlags" => match object() {
                 Some(object) => entity.immunity_flags(object, self.rules),
                 None => return (0, Status::Unsupported),
+            },
+            // The weapon the object's own slot holds now, -1 for none.
+            "PrimaryWeapon" | "SecondaryWeapon" => match object() {
+                Some(object) => {
+                    let slot = i32::from(name == "SecondaryWeapon");
+                    crate::sim::combat::combat_weapon::own_weapon(entity, object, slot, self.rules)
+                        .and_then(|record| self.rules.weapon_index(record.weapon_id?))
+                        .map_or(-1, i64::from)
+                }
+                None => return (0, Status::NotFound),
             },
             _ => match Stat::wired_property(name) {
                 Some(stat) => entity.effective_stat(stat),
@@ -2057,6 +2110,32 @@ impl Host<'_, '_> {
         Ok(self.sim.set_module_door(id, open, self.rules))
     }
 
+    /// `TurretFacing` (appendix 7.1, 0.6.14): starts the turret's turn to
+    /// `value`, 0..=255, at its own rate and within `TurretTurnLimit`. A
+    /// building's turret is its body facing. The next aim or idle return
+    /// takes over once the turn is done. `Unsupported` without a turret.
+    fn write_turret_facing(&mut self, id: u64, value: i64) -> Result<Status, Invalid> {
+        let Ok(facing) = u8::try_from(value) else {
+            return Err(Invalid(format!("TurretFacing {value}")));
+        };
+        let frame = self.sim.session().binary_frame();
+        let (_, status) = {
+            let reader = self.reader();
+            let Some((entity, _)) = reader.entities.get_with_status(id) else {
+                return Ok(Status::Gone);
+            };
+            reader.more_object_property(
+                entity,
+                reader.entities.status(id).unwrap_or_default(),
+                "TurretFacing",
+            )
+        };
+        if status == Status::Ok {
+            self.sim.turn_module_turret(id, facing, frame);
+        }
+        Ok(status)
+    }
+
     /// `ImageOverride` (appendix 7.1): 0 draws the object as itself; a
     /// TechnoType of its own category draws it as that type. A building,
     /// another category or a non-TechnoType answers `Refused`.
@@ -2139,19 +2218,27 @@ impl Reader<'_> {
 /// within `radius` leptons of the cell's center, or in the rectangle of
 /// cells from it.
 fn in_area(entity: &GameEntity, area: Area, cx: u16, cy: u16) -> bool {
+    let position = &entity.position;
+    point_in_area(
+        crate::sim::movement::ground_pose::position_world_xy(position),
+        (i32::from(position.rx()), i32::from(position.ry())),
+        area,
+        cx,
+        cy,
+    )
+}
+
+/// [`in_area`] for a point at `x`, `y` leptons in cell `rx`, `ry`.
+fn point_in_area([x, y]: [i32; 2], (rx, ry): (i32, i32), area: Area, cx: u16, cy: u16) -> bool {
     match area {
         Area::Map => true,
         Area::Circle { radius, .. } => {
-            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
             let dx = i64::from(x) - (i64::from(cx) * 256 + 128);
             let dy = i64::from(y) - (i64::from(cy) * 256 + 128);
             dx * dx + dy * dy <= i64::from(radius) * i64::from(radius)
         }
         Area::Rect { width, height, .. } => {
-            let (rx, ry) = (
-                i64::from(entity.position.rx()),
-                i64::from(entity.position.ry()),
-            );
+            let (rx, ry) = (i64::from(rx), i64::from(ry));
             let (cx, cy) = (i64::from(cx), i64::from(cy));
             (cx..cx + i64::from(width)).contains(&rx) && (cy..cy + i64::from(height)).contains(&ry)
         }

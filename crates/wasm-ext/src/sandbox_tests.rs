@@ -79,6 +79,15 @@ impl SimHost for Recorder {
         self.actions.push((kind, target, *params));
         Ok((0, Status::Ok))
     }
+    fn create_projectile(
+        &mut self,
+        origin: i64,
+        params: &ActionParams,
+        spec: &crate::decide::ProjectileSpec,
+    ) -> Result<(i64, Status), Invalid> {
+        self.actions.push((spec.weapon, origin, *params));
+        Ok((spec.target, Status::Ok))
+    }
 }
 
 fn load(wat: &str) -> Result<SimModule, LoadError> {
@@ -370,7 +379,14 @@ fn bot_seat_properties_keep_their_appendix_ids() {
     for (id, name) in (243..).zip(names) {
         assert_eq!(crate::property_id(name), Some(id), "{name}");
     }
-    assert_eq!(crate::PROPERTIES.len(), 248);
+}
+
+#[test]
+fn turret_properties_keep_their_appendix_ids() {
+    for (id, name) in (248..).zip(["TurretIdleFacing", "TurretTurnLimit"]) {
+        assert_eq!(crate::property_id(name), Some(id), "{name}");
+    }
+    assert_eq!(crate::PROPERTIES.len(), 250);
 }
 
 #[test]
@@ -449,4 +465,37 @@ fn budget_left_reports_remaining_operations_and_stops_when_exhausted() {
         module.call(Export::Frame, frame_used - 1, &mut host),
         Err(Fault::Budget)
     );
+}
+
+/// `CreateProjectile` hands the host the `ProjectileSpec` `extra` points at,
+/// and writes back the handle; any other length faults.
+#[test]
+fn create_projectile_reads_its_spec_from_extra() {
+    let module = |len: i32| {
+        format!(
+            r#"(module
+  (import "vera:sim@1.0" "action" (func $action (param i32 i64 i32 i32 i32) (result i32)))
+  (import "vera:sim@1.0" "var_set" (func $var_set (param i64 i32 i64) (result i32)))
+  (memory (export "memory") 1)
+  (func (export "on_frame")
+    (i32.store (i32.const 192) (i32.const 1024))
+    (i32.store (i32.const 196) (i32.const {len}))
+    (i32.store (i32.const 1028) (i32.const 5))
+    (i64.store (i32.const 1032) (i64.const 77))
+    (drop (call $action (i32.const 1027) (i64.const 42) (i32.const 128) (i32.const 72) (i32.const 256)))
+    (drop (call $var_set (i64.const 0) (i32.const 1) (i64.load (i32.const 256))))))"#
+        )
+    };
+    let mut host = Recorder::default();
+    let mut good = load(&module(48)).expect("module loads");
+    good.call(Export::Frame, 100_000, &mut host)
+        .expect("the call runs");
+    assert_eq!((host.actions[0].0, host.actions[0].1), (5, 42));
+    assert_eq!(host.vars, [(0, 1, 77)]);
+    let mut short = load(&module(47)).expect("module loads");
+    assert!(
+        short.call(Export::Frame, 100_000, &mut host).is_err(),
+        "47 bytes are no spec"
+    );
+    assert_eq!(host.actions.len(), 1);
 }

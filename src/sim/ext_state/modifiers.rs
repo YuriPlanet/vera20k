@@ -96,6 +96,35 @@
 //!   (`app::presentation::lighting::custom_tint`) ORs the colour's RGB565
 //!   word into theirs and adds the intensity, the same for every viewer
 //!   ([`GameEntity::module_tint`]). Nothing in the simulation reads it.
+//! - `PrimaryWeapon` and `SecondaryWeapon` (0.6.14): the weapon GetWeapon
+//!   answers for the object's own slot 0 or 1 at every rank
+//!   (`combat_weapon::own_weapon`), so SelectWeapon, range, targeting,
+//!   GetFireError and FireAt read one weapon. The slot keeps its FLH. A
+//!   building upgrade's or occupant's weapon still comes first; a gattling
+//!   or gunner type's slots past 1 keep theirs. The managers a type gets at
+//!   construction (capture, temporal, parasite, spawn, airstrike) stay the
+//!   type's: a weapon that needs one the object lacks does nothing with it.
+//! - `DisableTargeting` (0.6.14): Greatest_Threat
+//!   (`combat::greatest_threat`) answers no target and ShouldRetaliate no.
+//!   Orders, scripts and modules still assign targets, and a target held
+//!   already stays.
+//! - `Targetable` (0.6.14): 0 makes GetFireError against the object answer
+//!   ILLEGAL (`combat::fire_error`), so scans skip it, nothing fires at it
+//!   and holders drop it within 16 frames. The attack cursor needs it too.
+//! - `Selectable` (0.6.14): 0 refuses CanBeSelected
+//!   (`world_commands::selection`) and takes the object out of the selection
+//!   when it starts.
+//! - `IgnoreOrders` (0.6.14): IsControllable answers no to the player's
+//!   input, and the command receiver refuses every order that names the
+//!   object as its actor (`Simulation::apply_command`), a module's too, with
+//!   `RefuseReason.IgnoresOrders`. Trigger actions, scripts and module
+//!   actions still move it.
+//! - `TurretIdleFacing` and `TurretTurnLimit` (0.6.14): Facing_Update of a
+//!   unit with a turret (`movement::turret`). The first is where an idle
+//!   turret rests, from the hull's heading, instead of the hull's heading or
+//!   the move destination. The second keeps the turret within that angle of
+//!   the hull: aims are cut to it, a turning hull carries the turret along,
+//!   and a standing unit whose target lies outside turns its hull.
 //!
 //! Each stage starts from the Phobos AttachEffect product (1.0 without
 //! Phobos), scales it by `1 + sum of additions` (an additive property:
@@ -158,7 +187,7 @@ use vera20k_sim_world::sim::ext_state::modifiers_state::FIXED_ONE;
 pub(crate) use vera20k_sim_world::sim::ext_state::modifiers_state::Immunity;
 pub use vera20k_sim_world::sim::ext_state::modifiers_state::ModifierOp;
 use vera20k_sim_world::sim::ext_state::modifiers_state::Terms;
-pub use vera20k_sim_world::sim::ext_state::modifiers_state::{ModifierTerms, Stat};
+pub use vera20k_sim_world::sim::ext_state::modifiers_state::{ModifierTerms, ModuleTurret, Stat};
 
 /// Most modifiers one module origin may hold at once (open question 13).
 pub const MAX_MODIFIERS_PER_ORIGIN: usize = 4096;
@@ -226,6 +255,13 @@ impl ModifierStore {
             .range(range)
             .next_back()
             .map(|(handle, _)| *handle)
+    }
+
+    /// Whether any object holds a modifier on `stat`.
+    pub fn holds(&self, stat: Stat) -> bool {
+        self.modifiers
+            .values()
+            .any(|modifier| modifier.stat == stat)
     }
 
     /// Every modifier with its handle, in insertion order.
@@ -507,6 +543,14 @@ const ALL_STATS: [Stat; Stat::COUNT] = [
     Stat::TintColor,
     Stat::TintIntensity,
     Stat::BuildTime,
+    Stat::PrimaryWeapon,
+    Stat::SecondaryWeapon,
+    Stat::DisableTargeting,
+    Stat::Selectable,
+    Stat::IgnoreOrders,
+    Stat::Targetable,
+    Stat::TurretIdleFacing,
+    Stat::TurretTurnLimit,
 ];
 
 impl Modifier {
@@ -616,6 +660,24 @@ pub(super) fn refresh_rates_after_removal(
 }
 
 impl Simulation {
+    /// A module's `TurretFacing` write (appendix 7.1) on an object that has a
+    /// turret: starts the turn at the turret's own rate.
+    pub fn turn_module_turret(&mut self, id: u64, facing: u8, frame: u32) {
+        let Some((entity, body)) = self.substrate.entities.get_mut_with_body_facing(id) else {
+            return;
+        };
+        let desired = u16::from(facing) << 8;
+        if entity.category() == crate::map::entities::EntityCategory::Structure {
+            body.set(desired, frame);
+            return;
+        }
+        let held = entity.module_turret().unwrap_or_default();
+        let hull = body.current(frame);
+        if let Some(turret) = entity.barrel_facing.as_mut() {
+            turret.set(held.aim(hull, turret.current(frame), desired), frame);
+        }
+    }
+
     /// `modify` (RFC 0001 6c): adds `modifier` under a new handle and
     /// refreshes the rates it and the modifiers of its group it replaced
     /// touch. Then `ModifierExpired` for those, `ModifierStart`, and
@@ -629,7 +691,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
         modifier: Modifier,
     ) -> Option<u64> {
-        let (target, group) = (modifier.target, modifier.group);
+        let (target, group, stat) = (modifier.target, modifier.group, modifier.stat);
         let before = self.ext_modules.modifiers().group_count(target, group);
         let handle = self.allocate_module_handle()?;
         let replaced = self.ext_modules.modifiers_mut().insert(
@@ -648,6 +710,9 @@ impl Simulation {
                 rules,
                 house,
             );
+        }
+        if stat == Stat::Selectable {
+            self.deselect_unselectable(target);
         }
         self.end_module_modifiers(rules, frame_effects, &replaced);
         if let Some((modifier, start)) =
@@ -760,8 +825,26 @@ impl Simulation {
             rules,
             removed,
         );
+        // An older modifier may apply again.
+        for (_, modifier) in removed {
+            if modifier.stat == Stat::Selectable {
+                self.deselect_unselectable(modifier.target);
+            }
+        }
         for event in ModuleEvent::modifiers_expired(removed) {
             self.raise_module_event(rules, frame_effects, event);
+        }
+    }
+
+    /// Takes `target` out of the selection when its modifiers make it
+    /// unselectable.
+    fn deselect_unselectable(&mut self, target: u64) {
+        let entities = &mut self.substrate.entities;
+        if entities
+            .get(target)
+            .is_some_and(|entity| !entity.module_selectable())
+        {
+            crate::sim::world::object_deselect(entities, &mut self.lifecycle_outputs, target);
         }
     }
 }
