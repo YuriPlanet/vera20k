@@ -82,6 +82,25 @@ fn shipped_languages() {
         }
         code.push_str("];\n");
     }
+    // VERA's built-in English cues, one table per game edition (issue 6058).
+    // Unlike a language's own `subtitles.txt` above these are a last-resort
+    // fallback for installs whose retail file holds only a mark, so they get
+    // their own suffix and are never a language's `subtitle_file`. The two
+    // editions share movie names with different dialogue, so each has its
+    // own table and they are never merged. English is always shipped, so these
+    // stay in even when the installers compile in only the English ini.
+    for (constant, file) in [
+        ("BUILTIN_SUBTITLES_RA2", "vera20k.en.builtin-subtitles-ra2.txt"),
+        ("BUILTIN_SUBTITLES_MD", "vera20k.en.builtin-subtitles-md.txt"),
+    ] {
+        assert!(
+            std::path::Path::new(DIRECTORY).join(file).exists(),
+            "src/i18n needs {file}"
+        );
+        code.push_str(&format!(
+            "pub(super) const {constant}: &[u8] = include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{file}\"));\n"
+        ));
+    }
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
     std::fs::write(out.join("shipped_languages.rs"), code).expect("write shipped_languages.rs");
 }
