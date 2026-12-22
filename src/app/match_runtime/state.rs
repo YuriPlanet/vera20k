@@ -434,20 +434,22 @@ impl MatchState {
         self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
 
-    /// Whether the open menu holds the world. A spectator's read-only
-    /// dropship view does not: the shared loadout phase keeps running under
-    /// it, in a replay too.
+    /// Whether the open menu holds the world. The loadout screen does not
+    /// while the loadout phase runs or is about to: the phase holds the
+    /// world itself and keeps counting frames under the screen, offline and
+    /// in a replay too.
     pub(crate) fn menu_holds_world(&self) -> bool {
-        self.menus.is_open() && !self.dropship_spectating()
+        self.menus.is_open() && !self.dropship_phase_under_screen()
     }
 
-    /// Whether the open loadout screen is a spectator's read-only view.
-    pub(crate) fn dropship_spectating(&self) -> bool {
+    /// Whether the open loadout screen sits over a running loadout phase.
+    pub(crate) fn dropship_phase_under_screen(&self) -> bool {
         self.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::DropshipLoadout
+            && self.dropship_screen.is_some()
             && self
-                .dropship_screen
-                .as_ref()
-                .is_some_and(|screen| screen.spectator.is_some())
+                .sim_runtime
+                .runtime()
+                .is_some_and(|runtime| runtime.simulation.dropship_phase_pending_or_active())
     }
 
     fn local_paused_excluding_debug_pause(&self) -> bool {

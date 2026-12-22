@@ -657,7 +657,7 @@ fn dropship_opening_house(
     .then_some(house)
 }
 
-/// The player a non-player's read-only loadout view opens on: a lockstep
+/// The player a non-player's read-only loadout view opens on: a
 /// match's loadout phase is about to run, this game watches it (a live
 /// watcher, a replay, or an observer House) and a player still chooses.
 fn dropship_spectated_house(
@@ -666,8 +666,7 @@ fn dropship_spectated_house(
 ) -> Option<crate::sim::intern::InternedId> {
     let session = sim.session();
     let loadouts = session.dropship_loadouts();
-    if !session.execution_topology().is_lockstep()
-        || !loadouts.enabled()
+    if !loadouts.enabled()
         || loadouts.phase_length() != 0
         || session.tick() != 0
     {
@@ -1366,37 +1365,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                             screen.look.start_eva.clone(),
                         )
                     });
-                    // Test only (test/dropship-online): VERA20K_TEST_DROPSHIP_PICKS=E1,GGI,...
-                    // fills the draft as clicks would.
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let screen = screen.map(|mut screen| {
-                        if let (Ok(picks), Some(runtime)) = (
-                            std::env::var("VERA20K_TEST_DROPSHIP_PICKS"),
-                            state.match_state.sim_runtime.runtime(),
-                        ) {
-                            let keys = runtime.simulation.session().dropship_loadouts();
-                            for id in picks.split(',').map(str::trim) {
-                                if let Some(ty) =
-                                    screen.candidates.iter().find(|ty| ty.id == id).cloned()
-                                {
-                                    screen.draft.add(keys, &runtime.resources.rules, &ty);
-                                }
-                            }
-                            log::info!(
-                                "Dropship test picks: {:?} sidebar={}",
-                                screen.draft.picks().map(|ty| ty.id.as_str()).collect::<Vec<_>>(),
-                                screen.column.is_some()
-                            );
-                        }
-                        screen
-                    });
                     state.match_state.dropship_screen = screen;
-                    // Test only (test/dropship-online): VERA20K_TEST_DROPSHIP_COMMIT=1 continues at once.
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if std::env::var_os("VERA20K_TEST_DROPSHIP_COMMIT").is_some() {
-                        let closed = crate::app::dropship_screen::commit(&mut state.match_state);
-                        log::info!("Dropship loadout: test commit, closed now: {closed}");
-                    }
                     if let Some(assets) = state.process_assets.manager() {
                         if let Some(theme) = theme {
                             let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -1600,9 +1569,9 @@ mod game_speed_tests {
         assert_eq!(super::dropship_opening_house(&sim), None);
     }
 
-    /// Observers, watchers and replays of a lockstep match get a read-only
-    /// view that opens on the first player still choosing; offline games
-    /// and a finished choice do not.
+    /// Observers, watchers and replays get a read-only view that opens on
+    /// the first player still choosing, a skirmish's replay too; a finished
+    /// choice does not.
     #[test]
     fn a_watching_game_opens_the_spectator_view_on_a_player_still_choosing() {
         use crate::map::basic::parse_basic_section;
@@ -1628,9 +1597,9 @@ mod game_speed_tests {
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(observer));
 
-        // Offline there is no shared phase to watch.
+        // A skirmish runs the same phase, so its replay shows it.
         sim.session_mut_for_test().set_game_mode(ScenarioGameMode::Skirmish);
-        assert_eq!(super::dropship_spectated_house(&sim, true), None);
+        assert_eq!(super::dropship_spectated_house(&sim, true), Some(player));
 
         sim.session_mut_for_test().set_game_mode(ScenarioGameMode::Lan);
         assert_eq!(super::dropship_spectated_house(&sim, true), Some(player));

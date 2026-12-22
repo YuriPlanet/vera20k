@@ -559,6 +559,17 @@ fn phase_world(general: &str) -> (Simulation, RuleSet, InternedId, InternedId) {
 }
 
 #[test]
+fn an_offline_match_runs_the_loadout_phase_too() {
+    let (mut sim, _rules, one, two) = phase_world("");
+    sim.session.dropship_loadouts_mut().phase = None;
+    assert!(!sim.session.execution_topology().is_lockstep());
+    assert!(sim.dropship_phase_pending_or_active());
+    sim.begin_dropship_phase();
+    assert!(sim.dropship_phase_active());
+    assert_eq!(sim.dropship_players(), vec![one, two]);
+}
+
+#[test]
 fn offline_countdown_expires_at_the_stored_game_speed() {
     for (speed, rate) in [(0, 60), (2, 30), (4, 15), (6, 10)] {
         let (mut sim, rules, one, two) =

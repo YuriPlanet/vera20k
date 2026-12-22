@@ -872,12 +872,12 @@ impl crate::sim::world::Simulation {
             .collect()
     }
 
-    /// Opens the loadout phase before a lockstep match's first frame when a
-    /// player has a screen to fill.
+    /// Opens the loadout phase before a match's first frame when a player has
+    /// a screen to fill: online, LAN and offline alike, so a skirmish's
+    /// replay records the choosing as an online one does.
     pub(crate) fn begin_dropship_phase(&mut self) {
         let loadouts = self.session.dropship_loadouts();
         if self.session.tick() != 0
-            || !self.session.execution_topology().is_lockstep()
             || loadouts.phase.is_some()
             || loadouts.phase_length != 0
             || !loadouts.enabled()
@@ -916,6 +916,14 @@ impl crate::sim::world::Simulation {
     /// Whether the loadout phase holds the world this frame.
     pub fn dropship_phase_active(&self) -> bool {
         self.session.dropship_loadouts().phase.is_some()
+    }
+
+    /// Whether the loadout phase runs now or opens on the next frame: the
+    /// loadout screen then holds no world of its own.
+    pub fn dropship_phase_pending_or_active(&self) -> bool {
+        let loadouts = self.session.dropship_loadouts();
+        loadouts.phase.is_some()
+            || (self.session.tick() == 0 && loadouts.phase_length == 0 && loadouts.enabled())
     }
 
     /// Shared match rate used for loadout countdowns. Network TIMING overrides
@@ -965,12 +973,6 @@ impl crate::sim::world::Simulation {
                 loadouts.phase = None;
                 loadouts.phase_length = phase.frames;
                 loadouts.previews = DraftPreviews::default();
-                // Test only (test/dropship-online).
-                log::info!(
-                    "Dropship loadout phase closed: ready at {:?}, {} frames",
-                    phase.ready_at,
-                    phase.frames
-                );
                 // The world starts now: every timer the scenario started
                 // counts from here. RESIDUAL: ore/ice growth, fog regrowth,
                 // VERA AI plans and Wasm module timers count the phase.
@@ -1010,13 +1012,6 @@ impl crate::sim::world::Simulation {
             .session
             .dropship_loadouts_mut()
             .commit(house, picks, &candidates, rules, houses);
-        // Test only (test/dropship-online): the frame each House's picks land on.
-        log::info!(
-            "Dropship loadout record: house={} frame={} slots={} accepted={accepted}",
-            self.interner.resolve(house),
-            self.session.binary_frame(),
-            picks.len()
-        );
         accepted
     }
 }

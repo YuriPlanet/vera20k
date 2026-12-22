@@ -43,12 +43,14 @@ pub fn frame_budget(
     if let Some(fps) = live_network.and_then(|live| live.relay_frames_per_second()) {
         return Some(fps);
     }
-    let timing = sim_runtime
-        .runtime()?
-        .simulation
-        .session()
-        .network_command_timing()?;
-    Some(timing.frames_per_second())
+    let sim = &sim_runtime.runtime()?.simulation;
+    if let Some(timing) = sim.session().network_command_timing() {
+        return Some(timing.frames_per_second());
+    }
+    // VERA: an offline loadout phase runs at the rate its countdowns are
+    // counted in, so they last real seconds at any game speed.
+    sim.dropship_phase_active()
+        .then(|| u16::try_from(sim.dropship_frames_per_second()).unwrap_or(u16::MAX))
 }
 
 /// One game frame's length in milliseconds, as the pacer admits frames;
