@@ -1561,6 +1561,7 @@ fn temporal_action_pauses_the_effect_animation() {
 
 /// `CumulativeAnimations.RestartOnChange=no` keeps one anim and swaps its type
 /// through `ChangeAnimType(restart=false)`, preserving the frame percentage.
+/// The first permanent layer keeps the anim when a second one lands.
 #[test]
 fn cumulative_restart_off_changes_the_animation_in_place() {
     let (mut sim, rules) = art_scene(
@@ -1569,7 +1570,7 @@ fn cumulative_restart_off_changes_the_animation_in_place() {
          [Warheads]\n0=HIT\n\
          [HIT]\nAttachEffect.AttachTypes=STACK\n\
          [AttachEffectTypes]\n0=STACK\n\
-         [STACK]\nDuration=100\nCumulative=yes\nCumulative.MaxCount=2\n\
+         [STACK]\nDuration=-1\nCumulative=yes\nCumulative.MaxCount=2\n\
          CumulativeAnimations=ONE,TWO\nCumulativeAnimations.RestartOnChange=no\n",
         "[ONE]\nRate=900\nEnd=10\n[TWO]\nRate=900\nEnd=20\n",
         &[("ONE", 10), ("TWO", 20)],
@@ -1612,14 +1613,6 @@ fn cumulative_restart_off_changes_the_animation_in_place() {
     sim.substrate.anims.get_mut(first).unwrap().jump_to_frame(5);
 
     attach(&mut sim);
-    sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
-        .phobos_attach_effects_mut()
-        .instance_mut(1)
-        .unwrap()
-        .set_remaining_for_test(10);
     sim.update_phobos_attach_effects(target, &rules);
     let second = sim
         .entities()
@@ -1732,8 +1725,8 @@ fn a_warheads_permanent_effect_stays_active_with_its_animation() {
     assert_eq!(attach_count(&sim.substrate.entities, target), 0);
 }
 
-/// `IsActiveIgnorePowered` needs `HasInitialized` first: a permanent effect
-/// behind a warhead's `InitialDelays` does nothing until the delay ends.
+/// A permanent effect behind a warhead's `InitialDelays` does nothing until
+/// the delay ends.
 #[test]
 fn a_permanent_effect_waits_for_its_initial_delay() {
     let permanent = effect(-1);

@@ -308,7 +308,8 @@ impl AttachEffectInstance {
 
     /// `IsActiveIgnorePowered()`: a re-creating or self-owned effect waits for
     /// its delays to clear; a terminal one is active past its initial delay
-    /// while its duration runs, and a negative duration never ends.
+    /// while its duration runs, and a negative duration never ends. Residual:
+    /// Phobos waits for `HasInitialized`, one frame after the delay runs out.
     pub fn active_ignoring_power(&self, self_owned: bool) -> bool {
         if self_owned || self.delay >= 0 {
             self.initial_delay <= 0
@@ -1249,11 +1250,6 @@ impl AttachEffectInstance {
     /// Whether an event discarded the instance.
     pub fn should_be_discarded(&self) -> bool {
         self.should_be_discarded
-    }
-
-    /// Install a fixture's frames left.
-    pub fn set_remaining_for_test(&mut self, remaining: i32) {
-        self.remaining = remaining;
     }
 
     /// Install a fixture's discard counters.
