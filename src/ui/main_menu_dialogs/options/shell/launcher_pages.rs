@@ -284,6 +284,13 @@ pub(super) fn controls(
                 bottom = bottom.max(y);
             }
             check_with_width(&mut row, Check::MixEditionPlaylists, x, bottom, 420);
+            let mut next_y = bottom + 26;
+            if preference_visible(plan, Check::MouseWheelZoom) {
+                slider(&mut row, Slider::WheelZoomStep, x, next_y, width);
+                slider(&mut row, Slider::WheelZoomSmoothness, right, next_y, width);
+                next_y += 50;
+            }
+            slider(&mut row, Slider::EvaNotificationCompensation, x, next_y, width);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.
@@ -342,20 +349,19 @@ pub(super) fn controls(
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);
             check_with_width(&mut row, Check::LeftSupportPowerNumbers, x, next_y + 90, 420);
             check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 420);
+            check_with_width(&mut row, Check::PlacementPreview, x, next_y + 144, 420);
         }
         Category::Extensions => {
-            let upper = 46;
-            let lower = 166;
-            // Each three-row dropdown ends below its own label; the next combo
-            // in the column starts under it with clear headroom.
-            let under_npatch = lower + 120;
-            let under_phobos = under_npatch + 120;
+            let upper = 50;
+            let lower = 204;
+            // NPatch's three-row dropdown ends below `lower`'s label; the next
+            // combo in the column starts under it.
+            let under_npatch = lower + 126;
             for (heading, id, column, y) in [
                 ("VERA:ExtensionsAresHeading", Combo::Ares, x, upper),
                 ("VERA:KratosSetting", Combo::Kratos, right, upper),
                 ("VERA:NPatchSetting", Combo::Npatch, x, lower),
                 ("VERA:PhobosSetting", Combo::Phobos, x, under_npatch),
-                ("VERA:Copilot", Combo::Copilot, x, under_phobos),
             ] {
                 row(
                     Control::Label(PageLabel::Localized(heading)),
@@ -375,8 +381,6 @@ pub(super) fn controls(
                 Check::CustomEndGameBanner,
                 Check::CustomEndGameScore,
                 Check::CustomEndGameMovie,
-                Check::OriginalAi,
-                Check::AutomationAllowed,
                 #[cfg(target_os = "android")]
                 Check::TouchControls,
                 #[cfg(target_os = "android")]
@@ -400,9 +404,9 @@ pub(super) fn controls(
             #[cfg(target_os = "android")]
             {
                 // Leave the HD Art dropdown two full rows and keep the
-                // checkbox hit area clear of the reset button and Copilot list.
+                // checkbox hit area clear of the reset button.
                 let reset_x = right + 50;
-                let reset_y = hd_y + 104;
+                let reset_y = hd_y + 98;
                 check_with_width(
                     &mut row,
                     Check::ClassicTouch,
@@ -596,11 +600,28 @@ fn combo(row: &mut impl FnMut(Control, RectPx), id: Combo, x: i32, y: i32) {
 }
 
 pub(super) fn shows_value(id: Slider) -> bool {
-    id == Slider::HouseColorStrength || id.plaque_reserve() != 0
+    matches!(
+        id,
+        Slider::HouseColorStrength | Slider::WheelZoomStep | Slider::WheelZoomSmoothness
+    ) || id.plaque_reserve() != 0
 }
 
 fn slider(row: &mut impl FnMut(Control, RectPx), id: Slider, x: i32, y: i32, width: i32) {
     let setting = Setting::Slider(id);
+    if id == Slider::EvaNotificationCompensation {
+        // Place the caption above the track and the rate value label directly
+        // below the track, left-aligned, while keeping the authored 181x22 art.
+        row(
+            Control::Label(PageLabel::Caption(setting)),
+            RectPx::new(x, y, 200, 17),
+        );
+        row(Control::Setting(setting), RectPx::new(x, y + 21, width, 22));
+        row(
+            Control::Label(PageLabel::Step(id)),
+            RectPx::new(x, y + 46, width, 17),
+        );
+        return;
+    }
     let label_w = if shows_value(id) { width } else { width - 62 };
     row(
         Control::Label(PageLabel::Caption(setting)),

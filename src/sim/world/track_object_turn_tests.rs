@@ -10,6 +10,7 @@ use crate::sim::movement::DriveLocomotionRuntime;
 use crate::sim::movement::current_speed_for_test;
 use crate::sim::movement::drive_track;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::sensor_lifecycle::add_unit_sensors_at_current;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
@@ -55,9 +56,13 @@ fn fixture() -> (Simulation, RuleSet) {
         .set_blocked_timer_for_test(crate::sim::timer::CdTimer::started(10, 9));
     sim.substrate.entities.insert(entity);
     let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-    status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
     sim.substrate
         .entities
         .mover_facts_mut_for_test(1)

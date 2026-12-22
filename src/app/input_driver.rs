@@ -156,8 +156,32 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
     if !effects.watcher_chats.is_empty()
         && let Some(visit) = state.frontend.wol.as_mut()
     {
+        let mut rate_limited = false;
         for line in effects.watcher_chats {
-            visit.send_watch_chat(&line);
+            if visit.send_watch_chat(&line)
+                == crate::app::shell_wol::live_service::WatchChatSend::RateLimited
+            {
+                rate_limited = true;
+            }
+        }
+        if rate_limited {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.chrome.shell_route(),
+                state.frontend.chrome.screen(),
+            );
+            let mut ctx = state.match_state.message_ctx(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+            );
+            crate::app::input::messages::post_silent_grey_notice(
+                &mut ctx,
+                &crate::i18n::tr("VERA:LobbyPleaseWait"),
+            );
         }
     }
 }
@@ -302,8 +326,28 @@ pub(crate) fn watcher_chat_key_edge(
     if !effects.watcher_chats.is_empty()
         && let Some(visit) = frontend.wol.as_mut()
     {
+        let mut rate_limited = false;
         for line in effects.watcher_chats {
-            visit.send_watch_chat(&line);
+            if visit.send_watch_chat(&line)
+                == crate::app::shell_wol::live_service::WatchChatSend::RateLimited
+            {
+                rate_limited = true;
+            }
+        }
+        if rate_limited {
+            let mut ctx = match_state.message_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_silent_grey_notice(
+                &mut ctx,
+                &crate::i18n::tr("VERA:LobbyPleaseWait"),
+            );
         }
     }
     if consumed {
@@ -748,6 +792,34 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
     }
 }
 
+fn skirmish_ai_houses(
+    sim: &crate::sim::world::Simulation,
+) -> Vec<(String, String, crate::sim::house_state::HouseDifficulty)> {
+    let policy = sim.session().rule_policy();
+    let mut computers = Vec::new();
+    for house in sim.houses().in_order() {
+        let id = house.name();
+        let key = sim.interner().resolve(id).to_owned();
+        if house.is_controlled_by_human(policy)
+            || house.is_defeated()
+            || house.multiplay_passive()
+            || sim.session().is_observer_house(id)
+            || matches!(
+                key.as_str(),
+                "Neutral" | "Civilian" | "Passive" | "Special"
+            )
+        {
+            continue;
+        }
+        computers.push((
+            key,
+            sim.house_display_name(id).to_owned(),
+            house.difficulty(),
+        ));
+    }
+    computers
+}
+
 /// `/ai` lists the computer houses or moves one (or all) to another
 /// difficulty. The change is a trainer write, so it needs the offline trainer
 /// gate and closes replay recording instead of entering the command stream.
@@ -765,30 +837,11 @@ fn skirmish_ai_difficulty(
         return Err("VERA:CheatUnavailable");
     }
     // Read-only snapshot first: a bad target must not close replay recording.
-    let computers: Vec<(String, HouseDifficulty)> = {
+    let computers: Vec<(String, String, HouseDifficulty)> = {
         let Some(home) = match_state.sim_runtime.home_runtime() else {
             return Err("VERA:CheatUnavailable");
         };
-        let sim = &home.simulation;
-        let policy = sim.session().rule_policy();
-        let mut computers = Vec::new();
-        for house in sim.houses().in_order() {
-            let id = house.name();
-            let name = sim.interner().resolve(id).to_owned();
-            if house.is_controlled_by_human(policy)
-                || house.is_defeated()
-                || house.multiplay_passive()
-                || sim.session().is_observer_house(id)
-                || matches!(
-                    name.as_str(),
-                    "Neutral" | "Civilian" | "Passive" | "Special"
-                )
-            {
-                continue;
-            }
-            computers.push((name, house.difficulty()));
-        }
-        computers
+        skirmish_ai_houses(&home.simulation)
     };
     let Some(level) = level else {
         if computers.is_empty() {
@@ -796,7 +849,9 @@ fn skirmish_ai_difficulty(
         }
         let listing = computers
             .iter()
-            .map(|(name, difficulty)| format!("{name}={}", difficulty_label(*difficulty)))
+            .map(|(_, display, difficulty)| {
+                format!("{display}={}", difficulty_label(*difficulty))
+            })
             .collect::<Vec<_>>()
             .join(", ");
         return Ok(format!("AI: {listing}"));
@@ -806,22 +861,22 @@ fn skirmish_ai_difficulty(
         AiLevel::Normal => HouseDifficulty::Normal,
         AiLevel::Hard => HouseDifficulty::Hard,
     };
-    let matching: Vec<(String, HouseDifficulty)> = computers
+    let matching: Vec<(String, String, HouseDifficulty)> = computers
         .into_iter()
-        .filter(|(name, _)| {
+        .filter(|(_, display, _)| {
             house
                 .as_deref()
-                .is_none_or(|target| name.eq_ignore_ascii_case(target))
+                .is_none_or(|target| display.eq_ignore_ascii_case(target))
         })
         .collect();
     if matching.is_empty() {
         return Err("VERA:CheatUsage");
     }
     // A selection that changes nothing must not close the replay segment.
-    let targets: Vec<String> = matching
+    let targets: Vec<(String, String)> = matching
         .into_iter()
-        .filter(|(_, current)| *current != difficulty)
-        .map(|(name, _)| name)
+        .filter(|(_, _, current)| *current != difficulty)
+        .map(|(key, display, _)| (key, display))
         .collect();
     if targets.is_empty() {
         return Ok(format!(
@@ -850,19 +905,23 @@ fn skirmish_ai_difficulty(
     let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Debug) else {
         return Err("VERA:CheatUnavailable");
     };
-    for target in &targets {
+    for (target, display) in &targets {
         if let Err(error) =
             rt.simulation
                 .trainer_set_ai_difficulty(target, difficulty, &rt.resources.rules)
         {
-            log::warn!("AI difficulty change for {target} refused: {error}");
+            log::warn!("AI difficulty change for {display} refused: {error}");
             return Err("VERA:CheatUnavailable");
         }
     }
     Ok(format!(
         "AI difficulty: {} for {}",
         difficulty_label(difficulty),
-        targets.join(", ")
+        targets
+            .iter()
+            .map(|(_, display)| display.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     ))
 }
 
@@ -1383,6 +1442,24 @@ fn should_clear_held_scroll_keys_on_pause(rules: Option<&crate::rules::ruleset::
     rules.is_none_or(|rules| rules.npatch_fixes() || rules.general.clear_held_scroll_keys_on_pause)
 }
 
+fn suppress_key_during_chrono_screen(
+    chrono_screen_active: bool,
+    pressed: bool,
+    physical: winit::keyboard::KeyCode,
+    input: &mut crate::app::input::state::MatchInputState,
+) -> bool {
+    if !chrono_screen_active {
+        return false;
+    }
+    if !pressed {
+        input.release_held_key(physical);
+        if let Some(scroll_key) = hotkeys::physical_scroll_key(physical) {
+            input.release_held_key(scroll_key);
+        }
+    }
+    true
+}
+
 pub(crate) fn in_game_key_edge(
     state: &mut AppState,
     edge: InGameKeyEdge<'_>,
@@ -1510,6 +1587,21 @@ pub(crate) fn in_game_key_edge(
     // Shared pause keeps network chat usable without admitting gameplay keys.
     // Local modal/capture filtering has already happened in the window owner.
     if !hotkeys::input_admitted_while_paused(paused_at_event, edge.logical) {
+        return;
+    }
+    // During the chrono-screen transition, retail suppresses all gameplay key
+    // events, including Escape; still clear held keys on release.
+    let chrono_screen_active = state
+        .match_state
+        .sim_runtime
+        .runtime()
+        .is_some_and(|rt| rt.simulation.session().chrono_screen_active());
+    if suppress_key_during_chrono_screen(
+        chrono_screen_active,
+        edge.state.is_pressed(),
+        edge.physical,
+        &mut state.match_state.input,
+    ) {
         return;
     }
     let is_escape = matches!(edge.logical, Key::Named(NamedKey::Escape));
@@ -1889,7 +1981,10 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             return;
         }
         Some(ModalPage::Keyboard) => {
-            crate::app::menus_driver::keyboard_mouse(state, button, pressed);
+            crate::app::menus_driver::keyboard_input(
+                state,
+                crate::app::input::keyboard::KeyboardInput::Button(button, pressed),
+            );
             return;
         }
         // The shell error card is main-menu only.
@@ -1938,7 +2033,10 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
                 if button == MouseButton::Left {
-                    crate::app::App::saved_game_mouse(state, pressed);
+                    crate::app::App::saved_game_input(
+                        state,
+                        crate::app::shell_saved_games::SavedGameInput::InGamePointer(Some(pressed)),
+                    );
                 }
             }
             menu if button == MouseButton::Left => {
@@ -2365,7 +2463,10 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             return;
         }
         Some(ModalPage::Keyboard) => {
-            crate::app::menus_driver::keyboard_cursor_moved(state);
+            crate::app::menus_driver::keyboard_input(
+                state,
+                crate::app::input::keyboard::KeyboardInput::Move,
+            );
             return;
         }
         Some(ModalPage::ShellError | ModalPage::ShellMessageBox) | None => {}
@@ -2443,7 +2544,10 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     if state.match_state.paused() {
         match state.match_state.menus.in_game_menu() {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
-                crate::app::App::update_saved_game_browser(state, true);
+                crate::app::App::saved_game_input(
+                    state,
+                    crate::app::shell_saved_games::SavedGameInput::InGamePointer(None),
+                );
             }
             menu => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -2778,7 +2882,40 @@ pub(crate) fn begin_replay_observer_view(
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
-    use super::should_clear_held_scroll_keys_on_pause;
+    use super::{
+        should_clear_held_scroll_keys_on_pause, skirmish_ai_houses,
+        suppress_key_during_chrono_screen,
+    };
+
+    #[test]
+    fn slash_ai_list_and_targets_use_the_stored_name_for_repeated_houses() {
+        use crate::sim::house_state::{HouseDifficulty, HouseState};
+        use crate::sim::world::Simulation;
+
+        let mut sim = Simulation::new();
+        let first = sim.intern("GDI");
+        let duplicate = sim.intern("\0HOUSE:1:GDI");
+        let mut first_house = HouseState::new(first, 0, None, false, 1000, 10);
+        first_house.set_difficulty_for_test(HouseDifficulty::Easy);
+        sim.houses_mut_for_test().register(first_house);
+        let mut second = HouseState::new(duplicate, 0, None, false, 1000, 10);
+        second.initialize_scenario_name("GDI");
+        second.set_difficulty_for_test(HouseDifficulty::Hard);
+        sim.houses_mut_for_test().register(second);
+
+        let houses = skirmish_ai_houses(&sim);
+        assert_eq!(
+            houses,
+            vec![
+                ("GDI".to_owned(), "GDI".to_owned(), HouseDifficulty::Easy),
+                (
+                    "\0HOUSE:1:GDI".to_owned(),
+                    "GDI".to_owned(),
+                    HouseDifficulty::Hard
+                ),
+            ]
+        );
+    }
 
     #[test]
     fn clear_held_scroll_keys_on_pause_switch_honors_default_no_and_npatch() {
@@ -2799,5 +2936,48 @@ mod tests {
 
         stock_rules.set_npatch_fixes_for_test(true);
         assert!(should_clear_held_scroll_keys_on_pause(Some(&stock_rules)));
+    }
+
+    #[test]
+    fn chrono_screen_suppresses_escape_and_keys_while_releasing_held_keys() {
+        use crate::app::input::state::MatchInputState;
+        use winit::keyboard::KeyCode;
+
+        let mut input = MatchInputState::new(Default::default());
+        assert!(!suppress_key_during_chrono_screen(
+            false,
+            true,
+            KeyCode::Escape,
+            &mut input
+        ));
+
+        input.press_held_key(KeyCode::Escape);
+        input.press_held_key(KeyCode::ArrowUp);
+        assert!(input.is_key_held(KeyCode::Escape));
+        assert!(input.is_key_held(KeyCode::ArrowUp));
+
+        // While chrono screen is active, presses (including Escape) are suppressed
+        // and releases still clear held-key state.
+        assert!(suppress_key_during_chrono_screen(
+            true,
+            true,
+            KeyCode::Escape,
+            &mut input
+        ));
+        assert!(input.is_key_held(KeyCode::Escape));
+        assert!(suppress_key_during_chrono_screen(
+            true,
+            false,
+            KeyCode::Escape,
+            &mut input
+        ));
+        assert!(!input.is_key_held(KeyCode::Escape));
+        assert!(suppress_key_during_chrono_screen(
+            true,
+            false,
+            KeyCode::ArrowUp,
+            &mut input
+        ));
+        assert!(!input.is_key_held(KeyCode::ArrowUp));
     }
 }

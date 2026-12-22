@@ -1259,11 +1259,37 @@ pub(crate) fn dispatch_foot_mission(
             &mut ctx.effects,
         )),
         (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Retreat)) => {
-            MissionHandlerEvaluation::cadence(crate::sim::mission::retreat::mission_retreat(
-                sim,
+            let outcome = crate::sim::mission::retreat::mission_retreat(
+                sim.playfield_bounds(),
+                &sim.substrate,
+                &sim.interner,
+                &sim.houses,
+                &*sim.team_script_vm,
+                &sim.session,
+                &sim.map,
+                &mut sim.scenario_rng,
                 id,
                 rules,
-                &mut ctx.effects,
+            );
+            if let Some(destination) = outcome.destination {
+                let _ = sim.assign_destination_represented(
+                    id,
+                    Some(destination),
+                    rules,
+                    &mut ctx.effects,
+                );
+            }
+            if let Some(state) = outcome.next_state
+                && let Some(mission) = sim.substrate.entities.mission_mut(id)
+            {
+                mission.set_handler_state(state);
+            }
+            MissionHandlerEvaluation::cadence(Simulation::mission_rate_epilogue_for(
+                &mut sim.scenario_rng,
+                &sim.substrate,
+                rules,
+                id,
+                MissionType::Retreat,
             ))
         }
         // Everything else: the object still reaches a handler and still re-arms
@@ -1394,9 +1420,7 @@ pub(in crate::sim::world) enum SteadyHandler {
     None,
     /// Due handler returns a fixed delay without drawing RNG (Guard/Sticky with
     /// an active rearm timer or retained DistributedFire candidates).
-    FixedDelay {
-        delay: i32,
-    },
+    FixedDelay { delay: i32 },
     /// Attacks halve the interval at close range. Area Guard uses
     /// its own jitter and divides by six within the same range.
     Cadence {
@@ -1415,10 +1439,9 @@ pub(in crate::sim::world) fn area_guard_rate_epilogue(
     sixth_cadence: bool,
 ) -> i32 {
     let base = mission_cadence(rules, MissionType::AreaGuard);
-    let jitter = rng.next_range_u32_inclusive(
-        AREA_GUARD_CADENCE_JITTER_MIN,
-        AREA_GUARD_CADENCE_JITTER_MAX,
-    ) as i32;
+    let jitter = rng
+        .next_range_u32_inclusive(AREA_GUARD_CADENCE_JITTER_MIN, AREA_GUARD_CADENCE_JITTER_MAX)
+        as i32;
     let jittered = base.saturating_add(jitter);
     if sixth_cadence {
         jittered / 6
@@ -1614,14 +1637,10 @@ pub(in crate::sim::world) fn steady_due_handler(
             }
             let rearm = entities.rearm_timer_at(slot).remaining(frame as i32);
             if rearm != 0 {
-                return Some(SteadyHandler::FixedDelay {
-                    delay: rearm,
-                });
+                return Some(SteadyHandler::FixedDelay { delay: rearm });
             }
             if !entity.distributed_fire_candidates().is_empty() && object.distributed_fire {
-                return Some(SteadyHandler::FixedDelay {
-                    delay: 0,
-                });
+                return Some(SteadyHandler::FixedDelay { delay: 0 });
             }
             Some(SteadyHandler::Cadence {
                 mission,
@@ -1704,11 +1723,9 @@ pub(in crate::sim::world) fn steady_due_handler(
             let human = owner_is_human(session, houses, owner);
             if !human
                 && entity.navigation.nav_com().is_none()
-                && entity
-                    .navigation
-                    .nav_list()
-                    .first()
-                    .is_some_and(|&head| Some(crate::sim::combat::TargetKind::from(head)) == Some(archive))
+                && entity.navigation.nav_list().first().is_some_and(|&head| {
+                    Some(crate::sim::combat::TargetKind::from(head)) == Some(archive)
+                })
             {
                 return None;
             }
@@ -1757,11 +1774,10 @@ pub(in crate::sim::world) fn steady_due_handler(
             let may_return = entity.navigation.nav_com().is_none()
                 && entity.mission_leaf.foot_firing_sequence_latch() == 0;
             if may_return {
-                let mut leash = scaled_area_guard_leash(
-                    crate::sim::combat::threat_range::object_threat_range(
+                let mut leash =
+                    scaled_area_guard_leash(crate::sim::combat::threat_range::object_threat_range(
                         entities, interner, id, rules,
-                    ),
-                );
+                    ));
                 if let crate::sim::combat::TargetKind::Entity(post) = archive
                     && entities.get(post).is_some_and(|e| {
                         matches!(
@@ -3292,7 +3308,9 @@ pub(super) fn evaluate_foot_area_guard(
             .houses
             .get(&owner)
             .is_some_and(|house| house.is_controlled_by_human(sim.session.rule_policy()));
-        if !(rules.phobos() && human && object.is_some_and(|object| object.harvester_can_guard_area))
+        if !(rules.phobos()
+            && human
+            && object.is_some_and(|object| object.harvester_can_guard_area))
         {
             return false;
         }
@@ -3758,11 +3776,9 @@ pub(super) fn evaluate_foot_guard_cadence(
         rules,
     )
     .then_some(MissionType::Sabotage);
-    let rearm = sim
-        .substrate
-        .entities
-        .rearm_timer(id)
-        .map_or(0, |timer| timer.remaining(sim.session.binary_frame() as i32));
+    let rearm = sim.substrate.entities.rearm_timer(id).map_or(0, |timer| {
+        timer.remaining(sim.session.binary_frame() as i32)
+    });
     if rearm != 0 {
         return MissionHandlerEvaluation {
             delay: rearm,

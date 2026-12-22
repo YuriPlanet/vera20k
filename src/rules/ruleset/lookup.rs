@@ -993,6 +993,18 @@ impl RuleSet {
         self.kratos
     }
 
+    /// Kratos DamageText `Awake`: `[AudioVisual] DamageText.Hidden=yes`
+    /// (or its `DamageText.0.` layer) disables the whole display component.
+    #[inline]
+    pub fn kratos_damage_text_disabled(&self) -> bool {
+        self.kratos_damage_text_disabled
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn kratos_damage_text_default(&self) -> &crate::rules::kratos_damage_text::DamageTextData {
+        &self.kratos_damage_text_default
+    }
+
     /// Kratos `[CombatDamage] AllowAIAttackFriendlies=`: whether a computer
     /// house's `TechnoClass::AI_Update` allied-target drop is skipped. False
     /// without the per-game Kratos switch, including under the Off setting.
@@ -1124,6 +1136,13 @@ impl RuleSet {
     /// wall cell, and orders that keep reversing it carry it through.
     #[inline]
     pub fn blocks_hover_slide_into_impassable(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// Whether a refinery rechecks a vehicle's eligibility on DOCKING
+    /// (0x0043C7F6), including orders copied from a miner's planning path.
+    #[inline]
+    pub fn checks_refinery_docking(&self) -> bool {
         self.fixes_original_bugs()
     }
 

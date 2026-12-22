@@ -33,9 +33,7 @@ use crate::app::frontend::skirmish_session::cooperative::CooperativeMissionRow;
 use crate::app::maps::Maps;
 use crate::app::match_bootstrap::LoadingStartup;
 use crate::app::match_runtime::network_match::participant_name;
-use crate::app::match_runtime::session::{
-    CooperativeRoundEvent, CooperativeRoundStep, MatchSession, SessionMode,
-};
+use crate::app::match_runtime::session::{CooperativeRoundStep, MatchSession, SessionMode};
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -599,120 +597,37 @@ pub fn view(
     })
 }
 
-/// Entry-level transition requested by a cooperative round action, event, or
-/// start-deadline poll.
+/// What the shell does about one step of the round.
 #[must_use]
+#[derive(Debug, PartialEq, Eq)]
 pub enum CoopRoundOutcome {
     None,
+    /// Post a line in the result dialog's chat list.
+    Post { text: String, color: u32 },
     BeginNextMission,
     Finish { timeout_notice: bool },
 }
 
-/// Apply one cooperative result dialog control action.
-pub fn apply_action(
-    renderer: &RendererState,
-    scores: &mut ScorePagesOwner,
-    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    maps: &Maps,
-    session: &mut MatchSession,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    strings: &Strings,
-    action: CoopScoreAction,
-) -> CoopRoundOutcome {
-    let result = match action {
+/// Take one control of the result dialog. A refused one leaves the round as
+/// it is.
+pub fn command(session: &mut MatchSession, action: CoopScoreAction) -> CooperativeRoundStep {
+    let step = match action {
         CoopScoreAction::Continue => session.continue_cooperative_round(),
         CoopScoreAction::Quit => session
             .quit_cooperative_round()
             .map(|()| CooperativeRoundStep::Exit(false)),
-        CoopScoreAction::Chat(text) => {
-            send_chat(renderer, scores, dialogs, shell_layout, session, text);
-            Ok(CooperativeRoundStep::None)
-        }
+        CoopScoreAction::Chat(text) => Ok(send_chat(session, &text)),
     };
-    match result {
-        Ok(step) => run_step(
-            renderer,
-            scores,
-            multiplayer_shell_runtime,
-            dialogs,
-            shell_layout,
-            maps,
-            session,
-            rules,
-            strings,
-            step,
-        ),
-        Err(error) => {
-            log::warn!("co-op result command refused: {error:#}");
-            CoopRoundOutcome::None
-        }
-    }
+    step.unwrap_or_else(|error| {
+        log::warn!("co-op result command refused: {error:#}");
+        CooperativeRoundStep::None
+    })
 }
 
-/// Apply one decoded cooperative result packet from a peer.
-pub fn service_event(
-    renderer: &RendererState,
-    scores: &mut ScorePagesOwner,
+/// Run one step of the round, whoever took it: the dialog ([`command`]), a
+/// peer's packet or the start deadline.
+pub fn advance(
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    maps: &Maps,
-    session: &mut MatchSession,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    strings: &Strings,
-    event: CooperativeRoundEvent,
-) -> anyhow::Result<CoopRoundOutcome> {
-    let difficulty = multiplayer_shell_runtime.cooperative_difficulty();
-    let step = session.cooperative_round_event(event, difficulty)?;
-    Ok(run_step(
-        renderer,
-        scores,
-        multiplayer_shell_runtime,
-        dialogs,
-        shell_layout,
-        maps,
-        session,
-        rules,
-        strings,
-        step,
-    ))
-}
-
-pub fn poll_start_deadline(
-    renderer: &RendererState,
-    scores: &mut ScorePagesOwner,
-    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    maps: &Maps,
-    session: &mut MatchSession,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    strings: &Strings,
-    now: u32,
-) -> CoopRoundOutcome {
-    let step = session.poll_cooperative_round_start(now);
-    run_step(
-        renderer,
-        scores,
-        multiplayer_shell_runtime,
-        dialogs,
-        shell_layout,
-        maps,
-        session,
-        rules,
-        strings,
-        step,
-    )
-}
-
-fn run_step(
-    renderer: &RendererState,
-    scores: &mut ScorePagesOwner,
-    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
     maps: &Maps,
     session: &mut MatchSession,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -723,12 +638,8 @@ fn run_step(
         CooperativeRoundStep::None => CoopRoundOutcome::None,
         CooperativeRoundStep::Assign => {
             match assign(multiplayer_shell_runtime, maps, session, rules) {
-                Ok(next) => run_step(
-                    renderer,
-                    scores,
+                Ok(next) => advance(
                     multiplayer_shell_runtime,
-                    dialogs,
-                    shell_layout,
                     maps,
                     session,
                     rules,
@@ -752,30 +663,22 @@ fn run_step(
         }
         CooperativeRoundStep::PeerLeft { source } => {
             let name = participant_name(session, source);
-            let format = strings.text("GUI:PlayerLeftCoop");
-            let text = crate::assets::csf_file::format_csf(
-                &format,
-                &[crate::assets::csf_file::CsfArg::Str(&name)],
-            );
-            append_line(renderer, scores, dialogs, shell_layout, text, u32::MAX);
-            CoopRoundOutcome::None
+            CoopRoundOutcome::Post {
+                text: crate::assets::csf_file::format_csf(
+                    &strings.text("GUI:PlayerLeftCoop"),
+                    &[crate::assets::csf_file::CsfArg::Str(&name)],
+                ),
+                color: u32::MAX,
+            }
         }
         CooperativeRoundStep::Chat {
             source,
             text,
             color,
-        } => {
-            let name = participant_name(session, source);
-            append_line(
-                renderer,
-                scores,
-                dialogs,
-                shell_layout,
-                format!("{name}: {text}"),
-                color,
-            );
-            CoopRoundOutcome::None
-        }
+        } => CoopRoundOutcome::Post {
+            text: format!("{}: {text}", participant_name(session, source)),
+            color,
+        },
         CooperativeRoundStep::Exit(true) => CoopRoundOutcome::BeginNextMission,
         CooperativeRoundStep::Exit(false) | CooperativeRoundStep::ContinueInRoom => {
             CoopRoundOutcome::Finish {
@@ -844,28 +747,13 @@ pub fn prepare_next_mission(
     session.freeze_cooperative_round(max_ahead, latency_fudge)
 }
 
-fn send_chat(
-    renderer: &RendererState,
-    scores: &mut ScorePagesOwner,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    session: &mut MatchSession,
-    text: Vec<u16>,
-) {
-    let text = String::from_utf16_lossy(&text);
-    let text = text.trim_end_matches(['\r', '\n']).to_owned();
+/// Say `text` to the partner, and show it here as any other line.
+fn send_chat(session: &mut MatchSession, text: &[u16]) -> CooperativeRoundStep {
+    let text = String::from_utf16_lossy(text);
+    let text = text.trim_end_matches(['\r', '\n']);
     if text.encode_utf16().count() <= 2 {
-        return;
+        return CooperativeRoundStep::None;
     }
-    let name = session.local_player_name().unwrap_or_default().to_owned();
-    append_line(
-        renderer,
-        scores,
-        dialogs,
-        shell_layout,
-        format!("{name}: {text}"),
-        crate::ui::wol_chat::SAY_COLOR,
-    );
     let local = session
         .network_setup()
         .map_or(0, |launch| launch.local_player_index);
@@ -875,10 +763,16 @@ fn send_chat(
         .copied()
         .filter(|index| *index != local)
         .collect();
-    session.request_chat(recipients, text);
+    session.request_chat(recipients, text.to_owned());
+    CooperativeRoundStep::Chat {
+        source: local,
+        text: text.to_owned(),
+        color: crate::ui::wol_chat::SAY_COLOR,
+    }
 }
 
-fn append_line(
+/// Add a line to the result dialog's chat list, wrapped to it.
+pub fn append_line(
     renderer: &RendererState,
     scores: &mut ScorePagesOwner,
     dialogs: &mut DialogController,
@@ -965,5 +859,93 @@ mod tests {
         assert_eq!(partner(&launch).as_deref(), Some("Player"));
         launch.humans[1].slot.start_position = Position(1);
         assert_eq!(partner(&launch), None);
+    }
+
+    fn room_session() -> MatchSession {
+        let mut session = MatchSession::default();
+        session.enter_network(NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(
+                crate::skirmish_launch::battle_session("test.map", &[]),
+                false,
+                None,
+                false,
+            )
+            .unwrap();
+        session
+    }
+
+    /// A control the round refuses changes nothing, a chat line of two
+    /// characters or fewer is not sent, and a longer one comes back as the
+    /// local player's own line without its line break.
+    #[test]
+    fn dialog_commands_become_round_steps() {
+        let mut session = room_session();
+        for refused in [CoopScoreAction::Continue, CoopScoreAction::Quit] {
+            assert_eq!(command(&mut session, refused), CooperativeRoundStep::None);
+        }
+        let chat = |text: &str| CoopScoreAction::Chat(text.encode_utf16().collect());
+        assert_eq!(
+            command(&mut session, chat("ok\r\n")),
+            CooperativeRoundStep::None
+        );
+        let local = session.network_setup().unwrap().local_player_index;
+        assert_eq!(
+            command(&mut session, chat("hello\r\n")),
+            CooperativeRoundStep::Chat {
+                source: local,
+                text: "hello".into(),
+                color: crate::ui::wol_chat::SAY_COLOR,
+            }
+        );
+    }
+
+    /// Each step of the round names what the shell does about it, whoever
+    /// took the step.
+    #[test]
+    fn round_steps_tell_the_shell_what_to_do() {
+        use CooperativeRoundStep as Step;
+        let mut runtime = MultiplayerShellRuntime::new_for_test_with_lan_ini(b"");
+        let maps = Maps::new(
+            crate::app::scenario_catalog::ScenarioCatalog::from_records(Vec::new()),
+            Vec::new(),
+        );
+        let strings = Strings::new(None);
+        let mut session = room_session();
+        let mut run =
+            |step| advance(&mut runtime, &maps, &mut session, None, &strings, step);
+        assert_eq!(run(Step::None), CoopRoundOutcome::None);
+        assert_eq!(run(Step::Exit(true)), CoopRoundOutcome::BeginNextMission);
+        for step in [Step::Exit(false), Step::ContinueInRoom] {
+            assert_eq!(
+                run(step),
+                CoopRoundOutcome::Finish {
+                    timeout_notice: false
+                }
+            );
+        }
+        assert_eq!(
+            run(Step::TimedOut),
+            CoopRoundOutcome::Finish {
+                timeout_notice: true
+            }
+        );
+        assert_eq!(
+            run(Step::Chat {
+                source: 0,
+                text: "hello".into(),
+                color: 7,
+            }),
+            CoopRoundOutcome::Post {
+                text: "Player: hello".into(),
+                color: 7,
+            }
+        );
+        let options = Step::OptionsApplied {
+            difficulty: 2,
+            changed: true,
+        };
+        assert_eq!(run(options), CoopRoundOutcome::None);
+        assert_eq!(runtime.cooperative_difficulty(), 2);
     }
 }

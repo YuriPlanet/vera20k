@@ -428,20 +428,19 @@ impl TargetLineState {
 /// The Repair and Sell modes need a building the issuing seat can manage.
 pub fn local_has_manageable_building(sim: &Simulation) -> bool {
     let control = sim.control_projection();
+    if control.local_command_house().is_none() {
+        return false;
+    }
     let tracked_buildings = |owner| {
         sim.houses()
             .get(&owner)
             .is_some_and(|house| house.tracking().buildings() > 0)
     };
-    if sim.session().has_custom_control_grants() {
-        sim.houses()
-            .order()
-            .iter()
-            .copied()
-            .any(|owner| control.can_manage(owner) && tracked_buildings(owner))
-    } else {
-        control.local_command_house().is_some_and(tracked_buildings)
-    }
+    sim.houses()
+        .order()
+        .iter()
+        .copied()
+        .any(|owner| control.can_manage(owner) && tracked_buildings(owner))
 }
 
 /// The local player's queue of record, in queue order (empty without a sim).
@@ -481,8 +480,9 @@ pub fn selected_speed_type(sim_runtime: &SimHost) -> crate::rules::locomotor_typ
         .map(|rt| &rt.simulation)
         .and_then(|sim| {
             sim.entities()
-                .values()
-                .find(|e| e.seldom.selection.is_selected())
+                .selected_ids()
+                .next()
+                .and_then(|id| sim.entities().get(id))
                 .and_then(|e| e.locomotor.as_ref())
                 .map(|l| l.speed_type())
         })

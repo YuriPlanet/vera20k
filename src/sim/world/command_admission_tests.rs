@@ -1,4 +1,5 @@
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::sim::house_state::HouseState;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::world::master_frame::pending_network_failure;
@@ -93,25 +94,9 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
         // This test covers delivery, not the formation algorithm: ask its
         // production owner for the destinations the entire batch should get.
         adjust_staged_megamission_destinations(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities, &sim.substrate.slave_managers,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &*sim.team_script_vm,
-            &sim.houses,
+            sim.entry_reads(&rules),
             sim.map.zone_grid.as_ref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
             &mut expected,
-            &rules,
             None,
         );
         let destinations: Vec<_> = expected

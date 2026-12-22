@@ -18,8 +18,22 @@ use crate::map::map_file::{self, MapFile};
 use crate::rules::ini_parser::IniFile;
 use crate::util::sha256::sha256_hex;
 
-const MAP_EXTENSIONS: [&str; 5] = ["mmx", "yro", "map", "mpr", "yrm"];
-pub(super) const CUSTOM_MAP_EXTENSIONS: &[&str] = &["map", "yrm", "mpr"];
+const MMX_EXTENSION: &str = "mmx";
+const YRO_EXTENSION: &str = "yro";
+const MAP_EXTENSION: &str = "map";
+const MPR_EXTENSION: &str = "mpr";
+const YRM_EXTENSION: &str = "yrm";
+
+const MAP_EXTENSIONS: [&str; 5] = [
+    MMX_EXTENSION,
+    YRO_EXTENSION,
+    MAP_EXTENSION,
+    MPR_EXTENSION,
+    YRM_EXTENSION,
+];
+pub(super) const CUSTOM_MAP_EXTENSIONS: &[&str] = &[MAP_EXTENSION, YRM_EXTENSION, MPR_EXTENSION];
+pub(super) const INSTALLED_MULTIPLAYER_MAP_EXTENSIONS: &[&str] = &[YRM_EXTENSION, MPR_EXTENSION];
+pub(super) const LOOSE_YRO_EXTENSIONS: &[&str] = &[YRO_EXTENSION];
 pub const MAX_TRANSFER_MAP_BYTES: usize = 8 * 1024 * 1024;
 pub mod cache;
 pub use cache::OfficialRulesetCache;
@@ -590,11 +604,14 @@ fn decode_map(input: MapInput<'_>) -> Result<LoadedMap> {
 }
 
 fn decode_metadata(input: MapInput<'_>) -> Result<LoadedMapIni> {
+    // An encrypted map that does not open (no decoder, no key) is refused, not
+    // read as the empty map below.
+    let bytes = map_file::decrypted(input.bytes)?;
     Ok(LoadedMapIni {
         //695349 ignores INI.Load's boolean before ReadString. A malformed
         // physical file still supplies the reader default; it must not cause
         // a fallback to a different MIX payload.
-        ini: map_file::ini_from_file_bytes(input.bytes).unwrap_or_else(|_| IniFile::empty()),
+        ini: map_file::ini_from_file_bytes(bytes).unwrap_or_else(|_| IniFile::empty()),
         source: input.source,
     })
 }
@@ -892,11 +909,13 @@ pub fn prepare_transfer_map_source(
         }),
         LoadedMapSource::Mix { logical_name, .. } => {
             let resolved = assets
-                .resolve_ref(logical_name)
+                .resolve_ref_bounded(logical_name, MAX_TRANSFER_MAP_BYTES)?
                 .ok_or_else(|| anyhow::anyhow!("selected map source disappeared"))?;
+            // A MIX entry is already plaintext. Only a loose file has its own sealed
+            // representation that can be sent without disclosing the map.
             anyhow::ensure!(
-                resolved.bytes.len() <= MAX_TRANSFER_MAP_BYTES,
-                "map exceeds transfer size limit"
+                !assets.from_encrypted_file(logical_name),
+                "a map inside an encrypted archive cannot be transferred"
             );
             Ok(TransferMapSource::Memory(resolved.bytes.to_vec()))
         }
@@ -1197,22 +1216,30 @@ fn pack_overrides(higher: &[&Path], prefix: &str) -> Option<HashSet<String>> {
 
 /// File types that can hold an ordinary custom map in VERA's Maps folder.
 pub fn is_custom_map_name(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            CUSTOM_MAP_EXTENSIONS
-                .iter()
-                .any(|known| ext.eq_ignore_ascii_case(known))
-        })
+    has_any_extension(path, CUSTOM_MAP_EXTENSIONS)
 }
 
 /// Whether `path` names a loose map file by its extension (`.yrm`, `.map`
 /// and the rest a map lookup tries).
 pub fn is_loose_map_name(path: &Path) -> bool {
+    has_any_extension(path, &MAP_EXTENSIONS)
+}
+
+/// Whether `path` names a loose classic Red Alert 2 multiplayer map (`.mpr`).
+pub(super) fn is_mpr_map_name(path: &Path) -> bool {
+    has_any_extension(path, &[MPR_EXTENSION])
+}
+
+/// Whether `path` names a loose Yuri's Revenge map archive (`.yro`).
+pub(super) fn is_yro_map_name(path: &Path) -> bool {
+    has_any_extension(path, LOOSE_YRO_EXTENSIONS)
+}
+
+fn has_any_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {
-            MAP_EXTENSIONS
+            extensions
                 .iter()
                 .any(|known| ext.eq_ignore_ascii_case(known))
         })
@@ -1739,6 +1766,39 @@ mod tests {
     }
 
     #[test]
+    fn an_encrypted_map_that_does_not_open_is_refused_not_read_empty() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let root = TestDirectory::new("encrypted-map");
+        let sealed = seal(b"[Basic]\nName=Sealed\n", 16, 9);
+        let mut damaged = sealed.clone();
+        *damaged.last_mut().unwrap() = b'x'; // the last block's tag
+        root.write("sealed.map", &sealed);
+        root.write("damaged.map", &damaged);
+        let assets = AssetManager::from_loose_root_for_test(root.path());
+        let read = load_network_map_ini(root.path(), "sealed.map", &assets).unwrap();
+        assert_eq!(read.ini.section("Basic").and_then(|basic| basic.get_for_test("Name")), Some("Sealed"));
+        assert!(load_network_map_ini(root.path(), "damaged.map", &assets).is_err());
+        let upload = prepare_transfer_map_source(&read.source, &assets).unwrap();
+        assert_eq!(upload.read(&sha256_hex(&sealed), sealed.len()).unwrap(), sealed);
+    }
+
+    #[test]
+    fn encrypted_archive_maps_are_playable_but_never_uploaded_as_plaintext() {
+        use crate::util::content_crypt::testing::{install_xor, seal};
+        install_xor();
+        let directory = TestDirectory::new("sealed-mix-source");
+        let archive = make_new_format_mix_bytes(&[("Hidden.MAP", SOURCE_TEST_MAP)]);
+        directory.write("protected.mix", &seal(&archive, 128, 9));
+        let mut assets = AssetManager::from_loose_root_for_test(directory.path());
+        assets.load_all_disk_mixes().unwrap();
+        let loaded = load_map_by_name_or_path_with_assets(directory.path(), "Hidden.MAP", &assets)
+            .expect("play the encrypted map locally");
+        assert!(matches!(&loaded.source, LoadedMapSource::Mix { .. }));
+        assert!(prepare_transfer_map_source(&loaded.source, &assets).is_err());
+    }
+
+    #[test]
     fn a_saved_map_is_read_again_only_when_its_bytes_are_the_saved_ones() {
         use crate::assets::asset_manager::MediaArchiveMode;
 
@@ -1827,5 +1887,42 @@ mod tests {
             }
         );
         assert_ne!(sha256_hex(&archive), SOURCE_TEST_MAP_SHA256);
+        let upload = prepare_transfer_map_source(&loaded.source, &assets).unwrap();
+        assert_eq!(upload.read(SOURCE_TEST_MAP_SHA256, SOURCE_TEST_MAP.len()).unwrap(), SOURCE_TEST_MAP);
+    }
+
+    #[test]
+    fn map_extension_predicates_share_the_declared_vocabulary() {
+        for ext in CUSTOM_MAP_EXTENSIONS
+            .iter()
+            .chain(INSTALLED_MULTIPLAYER_MAP_EXTENSIONS)
+            .chain(LOOSE_YRO_EXTENSIONS)
+        {
+            assert!(
+                MAP_EXTENSIONS.contains(ext),
+                "extension {ext} should belong to MAP_EXTENSIONS"
+            );
+        }
+
+        assert!(is_loose_map_name(Path::new("arena.MMX")));
+        assert!(is_loose_map_name(Path::new("arena.YRO")));
+        assert!(is_loose_map_name(Path::new("arena.map")));
+        assert!(is_loose_map_name(Path::new("arena.MPR")));
+        assert!(is_loose_map_name(Path::new("arena.YrM")));
+        assert!(!is_loose_map_name(Path::new("arena.pkt")));
+
+        assert!(is_custom_map_name(Path::new("arena.MAP")));
+        assert!(is_custom_map_name(Path::new("arena.yrm")));
+        assert!(is_custom_map_name(Path::new("arena.MPR")));
+        assert!(!is_custom_map_name(Path::new("arena.mmx")));
+        assert!(!is_custom_map_name(Path::new("arena.yro")));
+
+        assert!(is_mpr_map_name(Path::new("arena.MPR")));
+        assert!(!is_mpr_map_name(Path::new("arena.yrm")));
+
+        assert!(is_yro_map_name(Path::new("arena.YRO")));
+        assert!(!is_yro_map_name(Path::new("arena.mmx")));
+        assert!(!is_loose_map_name(Path::new("arena")));
+        assert!(!is_custom_map_name(Path::new("arena")));
     }
 }

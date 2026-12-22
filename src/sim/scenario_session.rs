@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::Hash;
+pub use vera20k_sim_world::sim::scenario_session_state::{ExecutionTopology, ScenarioGameMode};
 
 use crate::rules::rule_policy::{BootstrapRuleProfile, RulePolicy};
 use crate::sim::control_authority::{
@@ -638,140 +639,6 @@ impl Default for ScenarioLightingState {
     }
 }
 
-/// The scenario's execution semantics. Replaying a LAN/WOL game preserves
-/// its lockstep semantics without requiring live transport.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum ExecutionTopology {
-    LocalOffline,
-    LockstepNetwork,
-}
-
-impl ExecutionTopology {
-    pub const fn is_lockstep(self) -> bool {
-        matches!(self, Self::LockstepNetwork)
-    }
-
-    /// Queue_AI at 0x00647260 uses the multiplayer body for lockstep.
-    pub const fn command_queue_route(self) -> crate::sim::world::CommandQueueRoute {
-        match self {
-            Self::LockstepNetwork => crate::sim::world::CommandQueueRoute::Multiplayer,
-            Self::LocalOffline => crate::sim::world::CommandQueueRoute::SinglePlayer,
-        }
-    }
-}
-
-/// SessionClass GameMode A8B238. The exact active mode survives startup and
-/// save/restore; zero/nonzero tests are projections of this single value.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum ScenarioGameMode {
-    #[default]
-    Campaign,
-    Lan,
-    Wol,
-    Skirmish,
-    Other,
-}
-
-impl ScenarioGameMode {
-    pub const fn from_game_mode(raw: i32) -> Self {
-        match raw {
-            0 => Self::Campaign,
-            3 => Self::Lan,
-            4 => Self::Wol,
-            5 => Self::Skirmish,
-            _ => Self::Other,
-        }
-    }
-    /// Compatibility input for callers that only described offline sessions.
-    pub const fn from_legacy_nonzero(nonzero: bool) -> Self {
-        if nonzero {
-            Self::Skirmish
-        } else {
-            Self::Campaign
-        }
-    }
-    /// `g_GameMode` 0 or 5: campaign or skirmish.
-    pub const fn is_single_player(self) -> bool {
-        matches!(self, Self::Campaign | Self::Skirmish)
-    }
-    pub const fn is_network(self) -> bool {
-        self.execution_topology().is_lockstep()
-    }
-    pub const fn execution_topology(self) -> ExecutionTopology {
-        match self {
-            Self::Lan | Self::Wol => ExecutionTopology::LockstepNetwork,
-            Self::Campaign | Self::Skirmish | Self::Other => ExecutionTopology::LocalOffline,
-        }
-    }
-    pub const fn stock_rule_policy(
-        self,
-        class: Option<crate::skirmish_modes::MpModeClass>,
-    ) -> RulePolicy {
-        self.stock_rule_policy_for_bootstrap(self.bootstrap_rule_profile(), class)
-    }
-    pub const fn stock_rule_policy_for_bootstrap(
-        self,
-        profile: BootstrapRuleProfile,
-        class: Option<crate::skirmish_modes::MpModeClass>,
-    ) -> RulePolicy {
-        let lockstep = self.execution_topology().is_lockstep();
-        let rules = match profile {
-            BootstrapRuleProfile::Campaign => RulePolicy::stock_campaign(),
-            BootstrapRuleProfile::Multiplayer => RulePolicy::stock_multiplayer(),
-        }
-        .with_allows_ownerless_terrain_logic(self.is_single_player());
-        // A recorded multiplayer execution mode can rebuild a campaign map.
-        // Campaign construction never uses the multiplayer mode object's rules.
-        if matches!(profile, BootstrapRuleProfile::Campaign) {
-            return rules.with_counts_player_control_as_human(!lockstep);
-        }
-        match class {
-            Some(class) => {
-                let policy = class.policy();
-                rules
-                    .with_mod_map_additions(
-                        rules.mod_map_additions() && policy.allows_mod_map_additions,
-                    )
-                    .with_shared_allied_victory(policy.shared_allied_victory)
-                    .with_skips_network_score_dialog(policy.skips_network_score_dialog)
-                    .with_paranoid_ignores_allies_allowed(policy.permits_all_allied)
-                    .with_network_diplomacy_briefing(policy.restates_mission_for_diplomacy)
-                    .with_starting_house_role_alliances(policy.allies_starting_houses_by_role)
-                    .with_ares_psychic_reveal_exclusions(
-                        rules.ares_psychic_reveal_exclusions() && !policy.permits_all_allied,
-                    )
-            }
-            // A legacy network startup can lack an MPGameMode object.
-            None if lockstep => rules.with_ares_psychic_reveal_exclusions(false),
-            None => rules,
-        }
-    }
-    pub const fn is_nonzero(self) -> bool {
-        !matches!(self, Self::Campaign)
-    }
-    pub const fn bootstrap_rule_profile(self) -> BootstrapRuleProfile {
-        match self {
-            Self::Campaign => BootstrapRuleProfile::Campaign,
-            Self::Lan | Self::Wol | Self::Skirmish | Self::Other => {
-                BootstrapRuleProfile::Multiplayer
-            }
-        }
-    }
-    /// The stable wire spelling shared by every consumer that names a session's
-    /// `GameMode` as text (dashboard telemetry).
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Campaign => "campaign",
-            Self::Lan => "lan",
-            Self::Wol => "wol",
-            Self::Skirmish => "skirmish",
-            Self::Other => "other",
-        }
-    }
-}
-
 /// Everything the app layer decides about a session before the sim exists.
 /// Built from the lobby/launch flow and the selected map file — never
 /// hardcoded inside sim/.
@@ -1082,6 +949,11 @@ pub struct ScenarioSession {
     /// `install_waypoints` resets it.
     #[serde(skip)]
     waypoint_cells: std::sync::OnceLock<BTreeMap<(i16, i16), u32>>,
+    /// The cell [`Self::ACTION_CELL_WAYPOINT`] names while a stock action a
+    /// module aimed at a plain cell runs; `None` between actions, so it is
+    /// neither saved nor hashed.
+    #[serde(skip)]
+    action_cell: Option<(i16, i16)>,
     /// Start waypoint index -> owning house, filled during launch application
     /// (after the random-assignment draws), before tick 0.
     start_slot_houses: BTreeMap<u32, InternedId>,
@@ -2099,9 +1971,22 @@ impl ScenarioSession {
             .copied()
     }
 
+    /// The waypoint number of a stock action's plain cell, past every slot a
+    /// map can hold ([`Self::set_action_cell`]).
+    pub(crate) const ACTION_CELL_WAYPOINT: i32 = i32::MAX;
+
+    /// Lets [`Self::ACTION_CELL_WAYPOINT`] name `cell` for one stock action
+    /// and answers the cell it named before, which the caller puts back.
+    pub(crate) fn set_action_cell(&mut self, cell: Option<(i16, i16)>) -> Option<(i16, i16)> {
+        std::mem::replace(&mut self.action_cell, cell)
+    }
+
     /// Scenario::GetWaypointCoords68BCC0 copies the packed signed words. An
     /// unset slot inside VERA's waypoint allocation is `(0, 0)`.
     pub fn waypoint_cell(&self, index: i32) -> Option<(i16, i16)> {
+        if index == Self::ACTION_CELL_WAYPOINT {
+            return self.action_cell;
+        }
         let index = crate::map::waypoints::waypoint_slot(index)?;
         Some(self.waypoints.get(&index).copied().unwrap_or((0, 0)))
     }
@@ -2109,6 +1994,9 @@ impl ScenarioSession {
     /// Scenario IsWaypointValid68BD80: a bounded slot whose packed pair is
     /// different from the initialized empty cell B05458=(0,0).
     pub fn waypoint_is_valid(&self, index: i32) -> bool {
+        if index == Self::ACTION_CELL_WAYPOINT {
+            return self.action_cell.is_some_and(|cell| cell != (0, 0));
+        }
         crate::map::waypoints::waypoint_is_defined(index, |index| {
             self.waypoints.get(&index).copied()
         })
@@ -2708,6 +2596,7 @@ impl ScenarioSession {
             mp_start_waypoints: desc.mp_start_waypoints.clone(),
             waypoints: BTreeMap::new(),
             waypoint_cells: std::sync::OnceLock::new(),
+            action_cell: None,
             start_slot_houses: BTreeMap::new(),
             victory_requested: false,
             defeat_requested: false,

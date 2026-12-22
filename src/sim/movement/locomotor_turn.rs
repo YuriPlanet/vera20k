@@ -11,13 +11,13 @@
 
 use super::FacingClass;
 use crate::rules::locomotor_type::LocomotorKind;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity_state::GameEntity;
 
 /// Return false only without an active locomotor. Native callers would issue
 /// COM E_POINTER there; callers can retain their pending action instead.
 /// This slot neither changes navigation nor asks movement/readiness, and a
 /// Rocket's inherited no-op still represents a successful slot dispatch.
-pub(crate) fn locomotor_do_turn(
+pub fn locomotor_do_turn(
     entity: &mut GameEntity,
     body_facing: &mut FacingClass,
     desired: u16,
@@ -37,7 +37,7 @@ pub(crate) fn locomotor_do_turn(
         | LocomotorKind::Teleport
         | LocomotorKind::Mech // Mech Do_Turn 0x005B0170 uses Facing::Set.
         | LocomotorKind::Tunnel => {
-            super::drive_do_turn(body_facing, desired, frame);
+            super::drive_locomotion::drive_do_turn(body_facing, desired, frame);
         }
         LocomotorKind::Walk | LocomotorKind::Jumpjet => {
             walk_do_turn(body_facing, desired, frame);
@@ -58,7 +58,7 @@ pub(crate) fn locomotor_do_turn(
 /// Walk75AE00 and Jumpjet54B6E0 share the same body SetCurrent delegate.
 /// Walk Process calls this concrete owner on its own interface, even when an
 /// external complete instance owns the Foot's active slot during piggyback.
-pub(super) fn walk_do_turn(body_facing: &mut FacingClass, desired: u16, frame: u32) {
+pub fn walk_do_turn(body_facing: &mut FacingClass, desired: u16, frame: u32) {
     body_facing.snap(desired, frame);
 }
 

@@ -28,8 +28,8 @@
 //! - Part of sim/ — depends on rules/, map/ terrain facts, and sim entity state.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use super::TargetKind;
 use super::veterancy::RANK_ELITE_U16;
-use super::{GarrisonSnapshot, TargetKind};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::armor::ArmorId;
@@ -40,14 +40,26 @@ use crate::rules::terrain_rules::LandType;
 use crate::rules::warhead_type::WarheadType;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::game_entity::GameEntity;
-use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::game_entity_state::GameEntity;
+use crate::sim::house_diplomacy_state::HouseAlliances;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::terrain_object::TerrainObjectStore;
+use crate::sim::terrain_object_state::TerrainObjectIds;
 
 pub use vera20k_sim_world::sim::combat::{BUNKER_AIR_WEAPON, WeaponSlot};
+
+/// The fire state of an occupied building attacker
+/// ([`is_occupied`]), read in Phase 1. Its weapon is
+/// GetWeapon's, read live ([`get_weapon`]).
+#[derive(Debug, Clone, Copy)]
+pub struct GarrisonSnapshot {
+    /// `+0x69C`, the firing occupant's index: the shot's muzzle port.
+    pub fire_index: i32,
+    /// GetROF's divisor: all occupants (+0x694), or just the anti-air crew
+    /// for a Battle Bunker's air shot.
+    pub occupant_count: i32,
+}
 
 /// The modeled fields of a native WeaponStruct, borrowed at the query point.
 /// An existing record may have no WeaponType and still retain its FLH.
@@ -62,10 +74,16 @@ pub struct WeaponRecord<'a> {
 }
 
 impl WeaponRecord<'_> {
+    /// The occupied building's fire state for an air-targeted Battle Bunker
+    /// shot, `None` for every other record.
+    pub fn air_garrison(&self) -> Option<GarrisonSnapshot> {
+        self.air_garrison
+    }
+
     /// The record's WeaponType pointer: `rules.weapon(self.weapon_id?)`,
     /// read through the handle the type resolved when `rules` built it.
     #[inline]
-    pub(crate) fn weapon<'r>(&self, rules: &'r RuleSet) -> Option<&'r WeaponType> {
+    pub fn weapon<'r>(&self, rules: &'r RuleSet) -> Option<&'r WeaponType> {
         rules.resolved_weapon(self.weapon_id?, self.resolved)
     }
 }
@@ -83,9 +101,37 @@ pub struct SelectedWeapon<'a> {
     pub(super) air_garrison: Option<GarrisonSnapshot>,
 }
 
+impl<'a> SelectedWeapon<'a> {
+    /// A selection with no occupied-building fire state, as tests of the
+    /// runtime's fire phases build one.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(
+        weapon_id: &'a str,
+        weapon: &'a WeaponType,
+        warhead: &'a WarheadType,
+        slot: WeaponSlot,
+        index: i32,
+    ) -> Self {
+        Self {
+            weapon_id,
+            weapon,
+            warhead,
+            slot,
+            index,
+            air_garrison: None,
+        }
+    }
+}
+
 impl SelectedWeapon<'_> {
+    /// The occupied building's fire state for an air-targeted Battle Bunker
+    /// shot, `None` for every other record.
+    pub fn air_garrison(&self) -> Option<GarrisonSnapshot> {
+        self.air_garrison
+    }
+
     /// Modules receive a regular secondary-fire slot for an occupant's AA shot.
-    pub(super) fn module_slot(&self) -> i64 {
+    pub fn module_slot(&self) -> i64 {
         if self.slot == WeaponSlot::BunkerAir {
             1
         } else {
@@ -153,7 +199,7 @@ pub struct AttackerFacts {
 /// Flight virtuals are queried only where the selection ladder asks them.
 /// Gathering target facts must not eagerly move the canonical fallback cell.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum TargetFlight<'a> {
+pub enum TargetFlight<'a> {
     Live {
         entity: &'a GameEntity,
         status: crate::sim::entity_store::HotStatus,
@@ -181,7 +227,7 @@ impl TargetFlight<'_> {
                 terrain,
                 rules,
                 interner,
-            } => crate::sim::movement::air_movement::is_high_flying(
+            } => crate::sim::movement::air_movement_state::is_high_flying(
                 entity,
                 status,
                 terrain,
@@ -193,7 +239,7 @@ impl TargetFlight<'_> {
                 cells,
                 rules,
                 interner,
-            } => crate::sim::movement::air_movement::is_high_flying_in_query(
+            } => crate::sim::movement::air_movement_state::is_high_flying_in_query(
                 entity,
                 status,
                 cells,
@@ -207,7 +253,7 @@ impl TargetFlight<'_> {
 
 /// Target-side facts read by the ladder.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum TargetFacts<'a> {
+pub enum TargetFacts<'a> {
     /// Real TerrainClass Object target: neither CellClass nor TechnoClass.
     /// Used by Unit73FBAC ->746CD0/6F3330 for repair's Wood-warhead query.
     Terrain,
@@ -254,7 +300,7 @@ impl TargetFacts<'_> {
     /// Return a copy of these facts with `is_ally` replaced (used when reusing
     /// precomputed scanner target facts across candidates in a threat scan).
     #[inline]
-    pub(crate) fn with_ally(mut self, ally: bool) -> Self {
+    pub fn with_ally(mut self, ally: bool) -> Self {
         if let Self::Techno { is_ally, .. } = &mut self {
             *is_ally = ally;
         }
@@ -267,7 +313,7 @@ impl TargetFacts<'_> {
 /// Parasiteable Foot outside a tank bunker, plus the water-set cell a Naval
 /// owner requires. GetFireError returns ILLEGAL (5) otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ParasiteVictimFacts {
+pub struct ParasiteVictimFacts {
     pub(crate) infectable: bool,
     pub(crate) on_water_set: bool,
 }
@@ -278,7 +324,7 @@ impl ParasiteVictimFacts {
     /// off the map the shared dummy, whose tile 0xFFFF is never WaterSet. A
     /// fixture without a map passes. Native comparison:
     /// `tools/spatial_oracle/parasite_water_gate.json`.
-    pub(crate) fn of(
+    pub fn of(
         target: &GameEntity,
         status: crate::sim::entity_store::HotStatus,
         health: super::Health,
@@ -307,7 +353,7 @@ impl ParasiteVictimFacts {
     }
 
     /// The owner half: a Naval owner also needs the water-set victim cell.
-    pub(crate) fn admits(self, naval_owner: bool) -> bool {
+    pub fn admits(self, naval_owner: bool) -> bool {
         self.infectable && (!naval_owner || self.on_water_set)
     }
 }
@@ -356,7 +402,7 @@ impl TargetFacts<'_> {
                         rules,
                         interner,
                         ..
-                    } => crate::sim::shield::warhead_armor_for_target(
+                    } => crate::sim::shield_state::warhead_armor_for_target(
                         interner, rules, entity, warhead,
                     ),
                     #[cfg(any(test, feature = "test-support"))]
@@ -417,7 +463,7 @@ pub fn weapon_damage_value(
 /// relation: a garrison occupant or a `CargoClass::AddPassenger` cargo rider
 /// stores a carrier without setting Transporter (vera20k#3838), so it has no
 /// controlled-transport house.
-pub(crate) fn controlled_transport_house(
+pub fn controlled_transport_house(
     entities: &EntityStore,
     rules: &RuleSet,
     interner: &StringInterner,
@@ -470,7 +516,7 @@ pub fn weapon_for_index(obj: &ObjectType, veterancy: u16, index: i32) -> Option<
 /// `TechnoClass::IsNotSprayAttack @ 0x0070DD70`: the type's `SprayAttack`
 /// byte at `+0x691`, negated. `GetDeployWeapon @ 0x0070E120` consumes this
 /// full 0/1 result as its `GetWeapon @ 0x0070E140` index.
-pub(crate) fn is_not_spray_attack(obj: &ObjectType) -> bool {
+pub fn is_not_spray_attack(obj: &ObjectType) -> bool {
     !obj.spray_attack
 }
 
@@ -478,7 +524,7 @@ pub(crate) fn is_not_spray_attack(obj: &ObjectType) -> bool {
 /// is `SprayAttack`, then forward that index through the sole `GetWeapon`
 /// owner above. The index remains available when the selected WeaponStruct's
 /// WeaponType pointer is null, as it is in native's fixed slot array.
-pub(crate) fn deploy_weapon(obj: &ObjectType, veterancy: u16) -> (i32, Option<(&str, WeaponSlot)>) {
+pub fn deploy_weapon(obj: &ObjectType, veterancy: u16) -> (i32, Option<(&str, WeaponSlot)>) {
     let index = if is_not_spray_attack(obj) { 1 } else { 0 };
     let weapon = weapon_for_index(obj, veterancy, index)
         .and_then(|record| record.weapon_id)
@@ -513,7 +559,7 @@ pub fn primary_for_tier(obj: &ObjectType, veterancy: u16) -> Option<&str> {
 /// two records share a WeaponType or one has signed `Burst > 1`.
 /// Building Mission_Attack44B2D0 asks the first installed upgrade's type,
 /// independently of the host's rank, selected index and actual GetWeapon.
-pub(crate) fn has_shared_or_bursting_weapons(obj: &ObjectType, rules: &RuleSet) -> bool {
+pub fn has_shared_or_bursting_weapons(obj: &ObjectType, rules: &RuleSet) -> bool {
     let Some(primary) = obj.primary() else {
         return false;
     };
@@ -526,8 +572,8 @@ pub(crate) fn has_shared_or_bursting_weapons(obj: &ObjectType, rules: &RuleSet) 
 }
 
 /// `GetWeapon(1)` weapon id at the given veterancy.
-#[cfg(test)]
-pub(crate) fn secondary_for_tier(obj: &ObjectType, veterancy: u16) -> Option<&str> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn secondary_for_tier(obj: &ObjectType, veterancy: u16) -> Option<&str> {
     weapon_for_index(obj, veterancy, 1).and_then(|record| record.weapon_id)
 }
 
@@ -580,7 +626,7 @@ pub fn is_armed(
 
 /// Aircraft auxiliary+18/41B7F0: the primary projectile selects the attack
 /// approach and release branches. All callers use the live weapon tier.
-pub(crate) fn aircraft_strafes(rules: &RuleSet, obj: &ObjectType, veterancy: u16) -> bool {
+pub fn aircraft_strafes(rules: &RuleSet, obj: &ObjectType, veterancy: u16) -> bool {
     weapon_for_index(obj, veterancy, 0)
         .and_then(|record| record.weapon(rules))
         .and_then(|weapon| rules.weapon_projectile(weapon))
@@ -593,7 +639,7 @@ pub(crate) fn aircraft_strafes(rules: &RuleSet, obj: &ObjectType, veterancy: u16
 /// bonuses and range overrides. Read by the flak scatter, the aircraft fire
 /// location, the scan radius (`Threat_Range`, `Greatest_Threat`), the
 /// base-defence threat score and an open-topped mover's per-cell stop.
-pub(crate) fn weapon_range(
+pub fn weapon_range(
     entity: &GameEntity,
     obj: &ObjectType,
     index: i32,
@@ -604,9 +650,13 @@ pub(crate) fn weapon_range(
     let Some(weapon) = get_weapon(entity, obj, index, entities, rules, interner) else {
         return 0;
     };
-    let source =
-        crate::sim::attach_effect::range_modifier_source(entity, Some(entities), rules, interner);
-    let range = crate::sim::attach_effect::range_with_attach_effects(
+    let source = crate::sim::attach_effect_state::range_modifier_source(
+        entity,
+        Some(entities),
+        rules,
+        interner,
+    );
+    let range = crate::sim::attach_effect_state::range_with_attach_effects(
         source,
         &weapon.id,
         weapon.range_leptons,
@@ -642,13 +692,13 @@ pub(crate) fn open_topped_cargo_range(
             continue;
         };
         if let Some(weapon) = current_weapon(passenger, kind, entities, rules, interner) {
-            let source = crate::sim::attach_effect::range_modifier_source(
+            let source = crate::sim::attach_effect_state::range_modifier_source(
                 passenger,
                 Some(entities),
                 rules,
                 interner,
             );
-            let range = crate::sim::attach_effect::range_with_attach_effects(
+            let range = crate::sim::attach_effect_state::range_with_attach_effects(
                 source,
                 &weapon.id,
                 weapon.range_leptons,
@@ -697,7 +747,7 @@ pub fn fresh_object_current_weapon<'r>(
 /// Switches on the ATTACKER type's `NavalTargeting=`; reads the target
 /// type's `Underwater`, `Organic`, `SpeedType`, `Unnatural` and the target's
 /// `CloakState`. A non-Techno target (cell, null) returns `-1`.
-pub(crate) fn select_naval_targeting_weapon(obj: &ObjectType, target: Option<&TargetFacts>) -> i32 {
+pub fn select_naval_targeting_weapon(obj: &ObjectType, target: Option<&TargetFacts>) -> i32 {
     let Some(TargetFacts::Techno {
         obj: target_obj,
         submerged,
@@ -781,7 +831,7 @@ fn weapon_class_bits(rules: &RuleSet, weapon: &WeaponType) -> u32 {
 /// 0x0051E2C7..0x0051E319` and `BuildingClass @ 0x00445F00` take slots 0
 /// and 1. Each slot is the scanner's GetWeapon ([`get_weapon`]), including
 /// the Battle Bunker's air weapon when one of its occupants can fire at air.
-pub(crate) fn passive_scan_class_bits<'r>(
+pub fn passive_scan_class_bits<'r>(
     rules: &'r RuleSet,
     obj: &ObjectType,
     attacker: AttackerFacts,
@@ -803,7 +853,7 @@ pub(crate) fn passive_scan_class_bits<'r>(
 /// through slot 0's weapon at the live tier (`0x0051E329..0x0051E343`).
 /// Ares3.0 reader hook75DDCC ->10054410 skips that derivation and clears
 /// the flag at75DE98. The rule owner retains this distinction from its table.
-pub(crate) fn primary_warhead_spares_medium_and_wood(
+pub fn primary_warhead_spares_medium_and_wood(
     rules: &RuleSet,
     obj: &ObjectType,
     veterancy: u16,
@@ -816,7 +866,7 @@ pub(crate) fn primary_warhead_spares_medium_and_wood(
 
 /// Native `FCOMP Verses[armor], 0.0` (`0x006F3705` / `0x006F3738`): the
 /// double is compared for exact equality with zero.
-pub(crate) fn verses_is_zero(warhead: Option<&WarheadType>, armor: ArmorId) -> bool {
+pub fn verses_is_zero(warhead: Option<&WarheadType>, armor: ArmorId) -> bool {
     warhead.is_some_and(|warhead| {
         // Ares 3.0 hook10054360 retains numeric zero and secondary-first
         // ordering. Its independent fire/acquisition flags do not select slots.
@@ -864,7 +914,7 @@ fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -
 /// Same as [`fixed_weapon_index_for_target`], reusing pre-resolved slots 0 and
 /// 1 when the caller has already fetched them for the scanner.
 #[inline]
-pub(super) fn fixed_weapon_index_with_slots(
+pub fn fixed_weapon_index_with_slots(
     rules: &RuleSet,
     attacker_obj: &ObjectType,
     attacker: &AttackerFacts,
@@ -938,7 +988,7 @@ pub(super) fn fixed_weapon_index_for_target(
 ///   `OpenTransportWeapon` inside an open-topped transport, otherwise slot 0.
 /// - `UnitClass @ 0x00746CD0`: a deployed (`+0x6E0`) `DeployFire=yes` vehicle
 ///   fires `DeployFireWeapon`; everything else runs the ladder.
-pub(crate) fn what_weapon_should_i_use<'r>(
+pub fn what_weapon_should_i_use<'r>(
     rules: &'r RuleSet,
     obj: &ObjectType,
     attacker: &AttackerFacts,
@@ -1184,7 +1234,7 @@ fn techno_what_weapon_should_i_use<'r>(
 /// fire-error query; Mission_Attack 418432..418476 selects on each burst
 /// iteration after one admission only.
 #[inline]
-pub(crate) fn resolve_selected_weapon<'a>(
+pub fn resolve_selected_weapon<'a>(
     rules: &'a RuleSet,
     entity: &GameEntity,
     obj: &'a ObjectType,
@@ -1236,7 +1286,7 @@ pub fn resolve_weapon_index<'a>(
 }
 
 #[inline]
-pub(super) fn resolve_weapon_index_against<'a>(
+pub fn resolve_weapon_index_against<'a>(
     rules: &'a RuleSet,
     entity: &GameEntity,
     obj: &'a ObjectType,
@@ -1254,7 +1304,7 @@ pub(super) fn resolve_weapon_index_against<'a>(
 }
 
 #[inline]
-pub(super) fn selected_weapon_from_type<'a>(
+pub fn selected_weapon_from_type<'a>(
     rules: &'a RuleSet,
     index: i32,
     weapon: &'a WeaponType,
@@ -1270,7 +1320,7 @@ pub(super) fn selected_weapon_from_type<'a>(
 }
 
 #[inline]
-pub(super) fn selected_weapon<'a>(
+pub fn selected_weapon<'a>(
     rules: &'a RuleSet,
     index: i32,
     record: WeaponRecord<'a>,
@@ -1301,7 +1351,7 @@ pub fn is_ally_by_object(
 /// Read the attacker facts from live entity state.
 ///
 /// `drain_target_active` reads the live drain link (`TechnoClass+0x1CC`,
-/// [`Drain`](crate::sim::credit_income::Drain)).
+/// [`Drain`](crate::sim::credit_income_state::Drain)).
 ///
 /// RESIDUAL (GSI-08.02, row 122) — inputs whose native state VERA does not
 /// yet represent are pinned at their constructor value:
@@ -1322,7 +1372,7 @@ pub fn attacker_facts(
 /// Build [`AttackerFacts`] when the caller already carries the attacker's
 /// effective mission selector without a full [`MissionCom`] copy.
 #[inline]
-pub(crate) fn attacker_facts_with_effective_mission(
+pub fn attacker_facts_with_effective_mission(
     entity: &GameEntity,
     effective_mission: crate::sim::mission::MissionId,
     obj: &ObjectType,
@@ -1377,7 +1427,7 @@ pub(crate) fn attacker_facts_with_effective_mission(
 /// Target facts for a Techno target at game frame `frame`. `terrain == None`
 /// (headless fixtures) reads the occupied cell as clear land.
 #[inline]
-pub(crate) fn techno_target_facts<'a>(
+pub fn techno_target_facts<'a>(
     target: &'a GameEntity,
     target_status: crate::sim::entity_store::HotStatus,
     target_obj: &'a ObjectType,
@@ -1407,13 +1457,16 @@ pub(crate) fn techno_target_facts<'a>(
         is_ally,
         webbable: target.category() == EntityCategory::Infantry
             && !target_obj.is_web_immune
-            && !target.is_immobilized(frame, crate::sim::animation::UnitDeathCounter::default()),
+            && !target.is_immobilized(
+                frame,
+                crate::sim::animation_state::UnitDeathCounter::default(),
+            ),
     }
 }
 
 /// Target facts for a force-fire cell holding overlay `overlay` (Cell
 /// `+0x44`).
-pub(crate) fn cell_target_facts(
+pub fn cell_target_facts(
     rx: u16,
     ry: u16,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1456,14 +1509,14 @@ pub(crate) fn cell_target_facts(
 /// GetWeapon has no weapon, so the caller can still ask GetFireError. `None`
 /// means a supplied target is gone. A null target still enters the native
 /// selection ladder.
-pub(crate) fn select_weapon_against<'a>(
+pub fn select_weapon_against<'a>(
     rules: &'a RuleSet,
     attacker_entity: &GameEntity,
     attacker_obj: &'a ObjectType,
     attacker: &AttackerFacts,
     target: Option<&TargetKind>,
     entities: &EntityStore,
-    terrain_objects: &TerrainObjectStore,
+    terrain_objects: &impl TerrainObjectIds,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
     interner: &StringInterner,
@@ -1490,7 +1543,7 @@ pub(crate) fn select_weapon_against<'a>(
 /// [`select_weapon_against`] when the caller already resolved an entity
 /// target reference and its type, avoiding repeat id/type lookups.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn select_weapon_against_resolved<'a>(
+pub fn select_weapon_against_resolved<'a>(
     rules: &'a RuleSet,
     attacker_entity: &GameEntity,
     attacker_obj: &'a ObjectType,
@@ -1498,7 +1551,7 @@ pub(crate) fn select_weapon_against_resolved<'a>(
     target: Option<&TargetKind>,
     resolved_target: Option<(&GameEntity, Option<&ObjectType>)>,
     entities: &EntityStore,
-    terrain_objects: &TerrainObjectStore,
+    terrain_objects: &impl TerrainObjectIds,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
     interner: &StringInterner,
@@ -1544,7 +1597,7 @@ pub fn select_weapon_against_in_query<'a>(
     attacker: &AttackerFacts,
     target: Option<&TargetKind>,
     entities: &EntityStore,
-    terrain_objects: &TerrainObjectStore,
+    terrain_objects: &impl TerrainObjectIds,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
     interner: &StringInterner,
@@ -1590,7 +1643,7 @@ pub fn select_weapon_index_against_in_query(
     attacker: &AttackerFacts,
     target: Option<&TargetKind>,
     entities: &EntityStore,
-    terrain_objects: &TerrainObjectStore,
+    terrain_objects: &impl TerrainObjectIds,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
     interner: &StringInterner,
@@ -1623,7 +1676,7 @@ fn select_weapon_index_against_in_query_resolved(
     target: Option<&TargetKind>,
     resolved_target: Option<(&GameEntity, Option<&ObjectType>)>,
     entities: &EntityStore,
-    terrain_objects: &TerrainObjectStore,
+    terrain_objects: &impl TerrainObjectIds,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
     interner: &StringInterner,
@@ -1693,9 +1746,10 @@ fn select_weapon_index_against_in_query_resolved(
                     };
                 }
                 Some(facts)
-            } else {
-                terrain_objects.objects().get(&target_id)?;
+            } else if terrain_objects.contains_terrain_object(target_id) {
                 Some(TargetFacts::Terrain)
+            } else {
+                return None;
             }
         }
         Some(TargetKind::Cell(rx, ry)) => Some(cell_target_facts(
@@ -1837,7 +1891,7 @@ fn bunker_air_weapon<'r>(
 /// in RA2 Mode `CanBeOccupied=` alone arms the garrison, with the gun on the
 /// building's own Primary/Secondary ([`ObjectType::occupants_fire`]).
 #[inline]
-pub(crate) fn is_occupied(entity: &GameEntity, obj: &ObjectType) -> bool {
+pub fn is_occupied(entity: &GameEntity, obj: &ObjectType) -> bool {
     entity.category() == EntityCategory::Structure
         && obj.can_be_occupied
         && obj.occupants_fire()
@@ -1847,7 +1901,7 @@ pub(crate) fn is_occupied(entity: &GameEntity, obj: &ObjectType) -> bool {
 
 /// `BuildingClass @ 0x00458E00` (vt+0x404): half the shorter side of the
 /// type's foundation (width `0x0045EC90`, height `0x0045ECA0(0)`), truncated.
-pub(crate) fn half_foundation(obj: &ObjectType) -> i32 {
+pub fn half_foundation(obj: &ObjectType) -> i32 {
     let (width, height) = obj.foundation.dimensions();
     i32::from(width.min(height)) / 2
 }
@@ -1856,7 +1910,7 @@ pub(crate) fn half_foundation(obj: &ObjectType) -> i32 {
 /// `[CombatDamage] OccupyWeaponRange=` (`Rules+0xF48`). InRange replaces the
 /// range with it shifted to leptons (`0x006F7288..0x006F729F`), and
 /// Greatest_Threat walks one ring beyond it (`0x006F9189..0x006F91A3`).
-pub(crate) fn occupied_reach_cells(obj: &ObjectType, rules: &RuleSet) -> i32 {
+pub fn occupied_reach_cells(obj: &ObjectType, rules: &RuleSet) -> i32 {
     if rules.ra2() {
         // Original RA2 has no [CombatDamage] OccupyWeaponRange override: the
         // garrison gun keeps its own WeaponType Range (AlliedOccupyW /
@@ -1891,7 +1945,7 @@ fn occupied_range_crate_factor(building: &GameEntity, entities: Option<&EntitySt
 /// occupants' best Range crate factor (VERA's Extra Upgrade Crates): a
 /// garrison of upgraded infantry reaches farther without losing fractional
 /// cells. Unchanged without one.
-pub(crate) fn occupied_reach_leptons_upgraded(
+pub fn occupied_reach_leptons_upgraded(
     building: &GameEntity,
     obj: &ObjectType,
     rules: &RuleSet,
@@ -1909,7 +1963,7 @@ pub(crate) fn occupied_reach_leptons_upgraded(
 /// [`occupied_reach_cells`] times the occupants' best Range crate factor
 /// (VERA's Extra Upgrade Crates), truncated from [`occupied_reach_leptons_upgraded`]
 /// for scan ring bounding. Unchanged without one.
-pub(crate) fn occupied_reach_cells_upgraded(
+pub fn occupied_reach_cells_upgraded(
     building: &GameEntity,
     obj: &ObjectType,
     rules: &RuleSet,
@@ -1929,7 +1983,7 @@ pub(crate) fn occupied_reach_cells_upgraded(
 /// `fire_index` (or its current `Occupants[+0x69C]` when `None`), while that
 /// index is below the occupant count (`+0x694`).
 #[inline]
-pub(crate) fn occupant_id_at(
+pub fn occupant_id_at(
     entity: &GameEntity,
     obj: &ObjectType,
     fire_index: Option<i32>,
@@ -1949,14 +2003,14 @@ pub(crate) fn occupant_id_at(
 /// (`+0x694`). Past it, none: `BuildingClass::GetWeapon @ 0x004526F0` then
 /// answers the building's own slots, with no wrap.
 #[inline]
-pub(crate) fn firing_occupant_id(entity: &GameEntity, obj: &ObjectType) -> Option<u64> {
+pub fn firing_occupant_id(entity: &GameEntity, obj: &ObjectType) -> Option<u64> {
     occupant_id_at(entity, obj, None)
 }
 
 /// NPATCH (#2982, NPExt changelog item 66): the occupant a garrison kill
 /// credits — the rotation slot one step back from the post-advance fire index,
 /// i.e. the shooter. FireAt advanced the index before its bullet killed.
-pub(crate) fn garrison_shooter_id(entity: &GameEntity, obj: &ObjectType) -> Option<u64> {
+pub fn garrison_shooter_id(entity: &GameEntity, obj: &ObjectType) -> Option<u64> {
     if !is_occupied(entity, obj) {
         return None;
     }
@@ -2034,7 +2088,7 @@ pub fn get_weapon_against<'r>(
 /// own base/elite record (`Techno70E140`). GetFLH6F3B28 reads this same
 /// record's FLH. The host still owns its pose, pixel offsets and garrison gates.
 #[inline]
-pub(crate) fn get_weapon_record<'r>(
+pub fn get_weapon_record<'r>(
     entity: &GameEntity,
     obj: &'r ObjectType,
     index: i32,
@@ -2054,7 +2108,7 @@ pub(crate) fn get_weapon_record<'r>(
 }
 
 #[inline]
-pub(super) fn weapon_record_against<'r>(
+pub fn weapon_record_against<'r>(
     entity: &GameEntity,
     obj: &'r ObjectType,
     index: i32,
@@ -2146,194 +2200,10 @@ fn weapon_record_for_armor<'r>(
     Some(record)
 }
 
-#[cfg(all(test, tests_sim_combat_a_c))]
+#[cfg(all(test, tests_sim_combat_core))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::world::Simulation;
-
-    #[test]
-    fn installed_upgrade_records_select_per_index_and_follow_removal() {
-        let ini = IniFile::from_str(
-            "[BuildingTypes]\n0=BASE\n1=UP1\n2=UP2\n\
-             [BASE]\nStrength=500\nUpgrades=3\nPrimary=HOST\nElitePrimary=ELITE\nLandTargeting=2\n\
-             [UP1]\nStrength=100\nPowersUpBuilding=BASE\nPowersUpToLevel=2\nPrimary=FIRST\nElitePrimary=WRONG\n\
-             [UP2]\nStrength=100\nPowersUpBuilding=BASE\nPrimary=SECOND\nSecondary=SECOND\n\
-             [HOST]\nWarhead=WH\n[ELITE]\nWarhead=WH\n[FIRST]\nWarhead=WH\n\
-             [WRONG]\nWarhead=WH\n[SECOND]\nWarhead=WH\n[WH]\n\
-             [Structures]\n0=Americans,BASE,256,10,12,0,None,1,0,1,2,0,UP1,UP2,None,0,1\n",
-        );
-        let rules = RuleSet::from_ini(&ini).unwrap();
-        let mut world = Simulation::new();
-        assert_eq!(
-            world.spawn_from_map(
-                &crate::map::entities::parse_map_entities(&ini, 4),
-                Some(&rules)
-            ),
-            3
-        );
-        world
-            .substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .veterancy
-            .set_elite();
-        let obj = rules.object("BASE").unwrap();
-        let host = world.substrate.entities.get(1).unwrap();
-        assert_eq!(host.building_upgrades().count(), 3);
-        assert_eq!(host.building_upgrades().types()[0], None);
-        assert_eq!(
-            get_weapon(
-                host,
-                obj,
-                0,
-                &world.substrate.entities,
-                &rules,
-                &world.interner
-            )
-            .unwrap()
-            .id,
-            "FIRST"
-        );
-        assert_eq!(
-            get_weapon(
-                host,
-                obj,
-                1,
-                &world.substrate.entities,
-                &rules,
-                &world.interner
-            )
-            .unwrap()
-            .id,
-            "SECOND"
-        );
-        let selected = resolve_selected_weapon(
-            &rules,
-            host,
-            obj,
-            &attacker_facts(
-                host,
-                world.substrate.entities.mission(1).unwrap_or_default(),
-                obj,
-            ),
-            Some(&TargetFacts::Cell {
-                land_type: 0,
-                tile_in_water_set: false,
-                bridge_flag: false,
-                webbable: true,
-            }),
-            &world.substrate.entities,
-            &world.interner,
-        )
-        .unwrap();
-        assert_eq!((selected.index, selected.weapon_id), (1, "SECOND"));
-        assert_eq!(
-            world.power_down_building_upgrade_for_test(1, &rules),
-            world.interner.get("UP2")
-        );
-        let host = world.substrate.entities.get(1).unwrap();
-        assert!(
-            get_weapon(
-                host,
-                obj,
-                1,
-                &world.substrate.entities,
-                &rules,
-                &world.interner
-            )
-            .is_none()
-        );
-        assert_eq!(
-            world.power_down_building_upgrade_for_test(1, &rules),
-            world.interner.get("UP1")
-        );
-        let host = world.substrate.entities.get(1).unwrap();
-        assert_eq!(
-            current_weapon(
-                host,
-                obj,
-                &world.substrate.entities,
-                &rules,
-                &world.interner
-            )
-            .unwrap()
-            .id,
-            "ELITE"
-        );
-    }
-
-    #[test]
-    fn occupied_record_keeps_dedicated_and_primary_fallback_offsets_distinct() {
-        let rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str(
-                "[BuildingTypes]\n0=HOUSE\n[InfantryTypes]\n0=GI\n\
-             [HOUSE]\nCanBeOccupied=yes\nCanOccupyFire=yes\n\
-             [GI]\nPrimary=PRIMARY\nElitePrimary=ELITE\nOccupyWeapon=OCCUPY\n",
-            ),
-            &IniFile::from_str(
-                "[GI]\nPrimaryFireFLH=1,2,3\nElitePrimaryFireFLH=4,5,6\n\
-             [HOUSE]\nSecondaryFireFLH=7,8,9\n",
-            ),
-        )
-        .unwrap();
-        let mut world = Simulation::new();
-        let mut host = GameEntity::test_default_of_category(
-            1,
-            "HOUSE",
-            "Americans",
-            5,
-            5,
-            EntityCategory::Structure,
-        );
-        host.passenger_role_mut_for_test()
-            .occupants_mut()
-            .add_for_test(2);
-        world.substrate.entities.insert(host);
-        world
-            .substrate
-            .entities
-            .insert(GameEntity::test_default_of_category(
-                2,
-                "GI",
-                "Americans",
-                5,
-                5,
-                EntityCategory::Infantry,
-            ));
-        world.interner = crate::sim::intern::test_interner();
-        let obj = rules.object("HOUSE").unwrap();
-        let read = |world: &Simulation| {
-            get_weapon_record(
-                world.substrate.entities.get(1).unwrap(),
-                obj,
-                1,
-                &world.substrate.entities,
-                &rules,
-                &world.interner,
-            )
-            .unwrap()
-        };
-        assert_eq!(
-            (read(&world).weapon_id, read(&world).flh.height),
-            (Some("OCCUPY"), 0)
-        );
-        world
-            .substrate
-            .entities
-            .get_mut(2)
-            .unwrap()
-            .veterancy
-            .set_elite();
-        assert_eq!(
-            (read(&world).weapon_id, read(&world).flh.height),
-            (Some("ELITE"), 6)
-        );
-        // No WeaponType in a valid own slot does not erase its retained FLH.
-        let empty = weapon_for_index(obj, 0, 1).unwrap();
-        assert_eq!((empty.weapon_id, empty.flh.height), (None, 9));
-    }
 
     fn facts(kind: TechnoKind) -> AttackerFacts {
         AttackerFacts {
@@ -2350,40 +2220,6 @@ mod tests {
             aircraft_spawn_collision: false,
             ammo: -1,
         }
-    }
-
-    #[test]
-    fn turreted_selection_does_not_resolve_the_target() {
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[VehicleTypes]\n0=TURRET\n[TURRET]\nStrength=100\nTurretCount=1\n",
-        ))
-        .unwrap();
-        let obj = rules.object("TURRET").unwrap();
-        let mut entity = GameEntity::test_default(1, "TURRET", "Americans", 0, 0);
-        entity.set_category_for_test(EntityCategory::Unit);
-        let mut attacker = attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj);
-        attacker.current_weapon_number = 1;
-        let sim = Simulation::new();
-        let interner = crate::sim::intern::test_interner();
-
-        assert_eq!(
-            select_weapon_index_against_in_query(
-                &rules,
-                &entity,
-                obj,
-                &attacker,
-                Some(&TargetKind::Entity(99)),
-                &sim.substrate.entities,
-                &sim.terrain_objects,
-                sim.map.overlay_grid.as_ref(),
-                sim.session.binary_frame(),
-                &interner,
-                None,
-                None,
-            ),
-            Some(1),
-            "the turreted arm needs no target facts"
-        );
     }
 
     fn techno<'a>(obj: &'a ObjectType, kind: TechnoKind) -> TargetFacts<'a> {
@@ -2423,10 +2259,6 @@ mod tests {
             cell => cell,
         }
     }
-
-    // ---- GetWeapon ---------------------------------------------------------
-
-    // ---- Naval selector ----------------------------------------------------
 
     // ---- Ladder arms -------------------------------------------------------
 
@@ -2645,154 +2477,50 @@ mod tests {
         assert_eq!((select(2), select(1), select(0)), (0, 1, 1));
     }
 
-    // ---- Class overrides ---------------------------------------------------
-
-    // ---- GetWeapon of the selected slot ------------------------------------
-
-    // ---- Facts builders ----------------------------------------------------
-
-    /// The threat scan and allied-target drop read `TechnoClass+0x11C`
-    /// (`0x006F7EA2`, `0x006F89D1`, `0x006F8FA8`, `0x006FA30C`): a garrison
-    /// occupant or a `CargoClass::AddPassenger` rider stores a carrier
-    /// relation without setting Transporter (vera20k#3838), so it has no
-    /// controlled-transport house.
+    /// A missing target stops weapon selection. A live terrain object
+    /// still goes through the selection rules.
     #[test]
-    fn a_cargo_rider_has_no_controlled_transport_house() {
-        use crate::sim::capture_manager::MindControlLink;
-        use crate::sim::passenger::PassengerRole;
-        let ini = IniFile::from_str(
-            "[VehicleTypes]\n0=CARRIER\n[InfantryTypes]\n0=RIDER\n\
-             [BuildingTypes]\n[AircraftTypes]\n\
-             [CARRIER]\nStrength=200\nPassengers=1\nOpenTopped=yes\n\
-             [RIDER]\nStrength=100\n",
-        );
-        let rules = RuleSet::from_ini(&ini).unwrap();
-        assert!(rules.object("CARRIER").unwrap().open_topped);
-        let mut sim = Simulation::with_seed(0x3838);
-        sim.substrate
-            .entities
-            .insert(GameEntity::test_default(1, "CARRIER", "Americans", 10, 10));
-        sim.substrate
-            .entities
-            .insert(GameEntity::test_default_of_category(
-                2,
-                "RIDER",
-                "Americans",
-                11,
-                10,
-                EntityCategory::Infantry,
-            ));
-        sim.substrate
-            .entities
-            .insert(GameEntity::test_default_of_category(
-                3,
-                "RIDER",
-                "Soviet",
-                12,
-                10,
-                EntityCategory::Infantry,
-            ));
-        // The fixture entities' names were interned by `test_default`.
-        sim.interner = crate::sim::intern::test_interner();
-        *sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .seldom
-            .mind_control = MindControlLink::controlled_by_for_test(3);
-        sim.substrate
-            .entities
-            .get_mut(2)
-            .unwrap()
-            .set_passenger_role_for_test(PassengerRole::inside_for_test(1, false));
-        let rider = sim.substrate.entities.get(2).unwrap();
-        assert_eq!(
-            controlled_transport_house(&sim.substrate.entities, &rules, &sim.interner, rider),
-            None,
-            "a garrison occupant or cargo rider stores no Transporter"
-        );
-        sim.substrate
-            .entities
-            .get_mut(2)
-            .unwrap()
-            .set_passenger_role_for_test(PassengerRole::boarded_for_test(1, true));
-        let expected = sim.substrate.entities.get(3).unwrap().owner();
-        let rider = sim.substrate.entities.get(2).unwrap();
-        assert_eq!(
-            controlled_transport_house(&sim.substrate.entities, &rules, &sim.interner, rider),
-            Some(expected),
-            "a transport-arm rider reaches its OpenTopped carrier's controller"
-        );
-    }
-
-    // ---- Kratos prone firing offset ----------------------------------------
-
-    fn infantry_muzzle(
-        rules: &RuleSet,
-        unit: &str,
-        slot: i32,
-        prone: bool,
-        elite: bool,
-    ) -> [i32; 3] {
-        let world = Simulation::new();
-        let mut entity = GameEntity::test_default_of_category(
-            1,
-            unit,
-            "Americans",
-            5,
-            5,
-            EntityCategory::Infantry,
-        );
-        entity
-            .infantry
-            .as_mut()
-            .unwrap()
-            .set_is_prone_for_test(prone);
-        if elite {
-            entity.veterancy.set_rank_for_test(RANK_ELITE_U16);
+    fn a_gone_target_ends_selection_and_a_terrain_object_enters_the_ladder() {
+        struct Terrain(Option<u64>);
+        impl TerrainObjectIds for Terrain {
+            fn contains_terrain_object(&self, stable_id: u64) -> bool {
+                self.0 == Some(stable_id)
+            }
         }
-        get_weapon_record(
-            &entity,
-            rules.object(unit).unwrap(),
-            slot,
-            &world.substrate.entities,
-            rules,
-            &world.interner,
-        )
-        .unwrap()
-        .flh
-        .into()
-    }
-
-    #[test]
-    fn kratos_crawling_flh_replaces_the_fire_flh_only_while_prone() {
-        let roster = IniFile::from_str(
-            "[InfantryTypes]\n0=GI\n1=HERO\n[GI]\nPrimary=GUN\n[HERO]\nPrimary=GUN\nFearless=yes",
-        );
-        let stock = RuleSet::from_ini_with_fixed_art_for_test(
-            &roster,
-            &IniFile::from_str("[GI]\nPrimaryFireFLH=80,0,105"),
-        )
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nPrimary=MAIN\nSecondary=AUX\n\
+             [WeaponTypes]\n0=MAIN\n1=AUX\n[MAIN]\nDamage=20\nWarhead=AP\n\
+             [AUX]\nDamage=5\nWarhead=AP\n[Warheads]\n0=AP\n[AP]\nVerses=100%\n",
+        ))
         .unwrap();
-        assert!(!stock.kratos());
-        assert_eq!(infantry_muzzle(&stock, "GI", 0, true, false), [80, 0, 105]);
+        let obj = rules.object("TANK").unwrap();
+        let mut entity = GameEntity::test_default(1, "TANK", "Americans", 0, 0);
+        entity.set_category_for_test(EntityCategory::Unit);
+        let mut attacker = attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj);
+        // A passenger uses its transport weapon only for a present target.
+        attacker.open_transport_weapon = Some(1);
+        let entities = EntityStore::default();
+        let interner = crate::sim::intern::test_interner();
+        let select = |terrain: &Terrain, target: Option<&TargetKind>| {
+            select_weapon_index_against_in_query(
+                &rules,
+                &entity,
+                obj,
+                &attacker,
+                target,
+                &entities,
+                terrain,
+                None,
+                0,
+                &interner,
+                None,
+                None,
+            )
+        };
 
-        let rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &roster,
-            &IniFile::from_str(
-                "[GI]\nPrimaryFireFLH=80,0,105\nSecondaryCrawlingFLH=7,8,9\n\
-                [HERO]\nPrimaryFireFLH=60,0,101\nPrimaryCrawlingFLH=1,2,3",
-            ),
-        )
-        .unwrap();
-        assert!(rules.kratos());
-        assert_eq!(infantry_muzzle(&rules, "GI", 0, false, false), [80, 0, 105]);
-        assert_eq!(infantry_muzzle(&rules, "GI", 0, true, false), [80, 0, 20]);
-        assert_eq!(
-            infantry_muzzle(&rules, "HERO", 0, true, false),
-            [60, 0, 101]
-        );
+        let tree = TargetKind::Entity(99);
+        assert_eq!(select(&Terrain(None), Some(&tree)), None);
+        assert_eq!(select(&Terrain(Some(99)), None), Some(0));
+        assert_eq!(select(&Terrain(Some(99)), Some(&tree)), Some(1));
     }
-
-    // ---- Garrison ----------------------------------------------------------
 }

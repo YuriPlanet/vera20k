@@ -908,6 +908,10 @@ pub struct OrderingCounts {
     /// Startups this relay cancelled because a Ready, on it or on another
     /// relay of the match, proved a different initial world.
     pub start_mismatches: u64,
+    /// Single-relay starts cancelled because one of the last two seats went silent.
+    pub start_silence: u64,
+    /// Single-relay starts cancelled because the last peer never finished loading.
+    pub start_loading_limit: u64,
     /// Reader downlink (spec §10.2). Pushed datagrams and their bytes by
     /// send-log kind: 0 status, 1 new pack, 2 repeat, 3 retransmission,
     /// 4 tail probe.

@@ -340,7 +340,7 @@ impl Simulation {
             (
                 "anims",
                 job(|h| {
-                    hash_anims(&self.substrate.anims, h);
+                    hash_anims(&self.substrate.anims, &self.substrate.logic, h);
                     hash_voxel_anims(&self.substrate.voxel_anims, h);
                 }),
             ),
@@ -1570,12 +1570,12 @@ fn entity_digest(
 
 /// Scheduler-owned ordinary animations in stable-ID order. Render caches and
 /// transient sound events are deliberately excluded.
-fn hash_anims(anims: &AnimStore, hasher: &mut impl Hasher) {
-    anims.iter().count().hash(hasher);
+fn hash_anims(anims: &AnimStore, logic: &super::LogicVector, hasher: &mut impl Hasher) {
+    anims.len().hash(hasher);
     for (id, anim) in anims.iter() {
         id.hash(hasher);
 
-        anim.hash(hasher);
+        anim.hash_state(logic.contains(*id), hasher);
         anim.bounce().is_some().hash(hasher);
         if let Some(body) = &anim.bounce() {
             body.hash_bits(hasher);

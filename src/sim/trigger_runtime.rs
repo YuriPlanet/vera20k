@@ -554,6 +554,13 @@ struct TriggerIndexes {
         usize,
         crate::util::lookup_hash::LookupMap<crate::sim::intern::InternedId, Option<usize>>,
     ),
+    /// Derived cache: `team_types.len()` and ASCII-lowercased TeamType name to
+    /// its TeamType Tag ordinal. `attach_team_trigger_tag` otherwise scans the
+    /// whole `team_types` vector once per distinct TeamType.
+    team_type_tag_by_name: (
+        usize,
+        crate::util::lookup_hash::LookupMap<String, Option<usize>>,
+    ),
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -615,6 +622,9 @@ pub struct TriggerRuntime {
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     dispatch_trace: Vec<(usize, i32)>,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
+    poll_dispatch_calls: usize,
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
     freed_trace: Vec<&'static str>,
@@ -732,6 +742,16 @@ impl TriggerRuntime {
             }
         }
         self.indexes.ready = true;
+    }
+
+    /// A selection raises an event on the entire attached tag. Besides
+    /// Selected, other conditions such as Any can respond to that event.
+    pub fn observes_selection(&self, additions: &[u64]) -> bool {
+        self.check_attached();
+        !additions.is_empty()
+            && (self.module_listens(33)
+                || (!self.attachments.is_empty()
+                    && additions.iter().any(|&id| self.object_tag(id).is_some())))
     }
 
     #[inline]
@@ -988,7 +1008,7 @@ impl TriggerRuntime {
     }
 
     /// VERA-only match-checksum terms
-    /// ([`Simulation::compute_multiplayer_frame_checksum`]): each set
+    /// ([`Simulation::multiplayer_frame_checksum`]): each set
     /// Scenario global, then each set local (high bit set), then each live
     /// trigger in registration order with what `TriggerClass::ComputeCRC @
     /// 0x00726790` folds (type, Destroyed `+0x30`, Enabled, the timer's
@@ -1061,6 +1081,14 @@ impl TriggerRuntime {
     #[cfg(any(test, feature = "test-support"))]
     pub fn dispatch_trace_mut_for_test(&mut self) -> &mut Vec<(usize, i32)> {
         &mut self.dispatch_trace
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn poll_dispatch_calls_for_test(&self) -> usize {
+        self.poll_dispatch_calls
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clear_poll_dispatch_calls_for_test(&mut self) {
+        self.poll_dispatch_calls = 0;
     }
 
     /// The TeamType ids the trigger definitions name, in registry order.
@@ -1565,6 +1593,21 @@ impl TriggerRuntime {
         if self.object_tag_is_transferable(source) {
             let tag = self.object_tag(source);
             self.replace_trigger_tag_attachment(TagAttachment::Object(target), tag);
+        }
+    }
+
+    /// Unconditionally moves an attached trigger tag from one object to
+    /// another (for example when a vehicle deploys into a building or a
+    /// building undeploys back into a vehicle). Attaches to `target` before
+    /// detaching `source` so the tag's live reference count never drops to
+    /// zero transiently.
+    pub(crate) fn move_object_tag(&mut self, source: u64, target: u64) {
+        if source == target {
+            return;
+        }
+        if let Some(tag) = self.object_tag(source) {
+            self.replace_trigger_tag_attachment(TagAttachment::Object(target), Some(tag));
+            self.replace_trigger_tag_attachment(TagAttachment::Object(source), None);
         }
     }
 }

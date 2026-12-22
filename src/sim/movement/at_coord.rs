@@ -5,31 +5,12 @@
 //! reconstructs a committed head from a path or newly changed terrain.
 //! Native comparisons: tools/spatial_oracle/locomotor_at_coord.{py,json}.
 
-use super::drive_track::{raw_track_meta, raw_track_points, transform_track_point, turn_track_at};
+use super::track_process::{TrackFamily, TrackProgress, track_handoff_coord};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::components::DriveCoord;
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
 const NULL_COORD: DriveCoord = DriveCoord { x: 0, y: 0, z: 0 };
-
-/// Native selectors are retained independently from the active curve object.
-/// In particular, Is_At_Coord does not gate them on track_valid/IsOnTrack.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct AtCoordTrack {
-    pub turn_index: i32,
-    pub cursor: i32,
-    pub reversed: bool,
-}
-
-impl Default for AtCoordTrack {
-    fn default() -> Self {
-        Self {
-            turn_index: -1,
-            cursor: 0,
-            reversed: false,
-        }
-    }
-}
 
 /// A value projection can be retained by a snapshot consumer. A live callback
 /// instead constructs a fresh projection from the currently active instance.
@@ -43,38 +24,29 @@ pub struct AtCoordQuery {
 impl AtCoordQuery {
     /// Fresh projection after a synchronous callback. Both the active instance
     /// and its retained head are reread; a path is not a substitute for either.
-    pub fn from_entity(entity: &crate::sim::game_entity::GameEntity) -> Option<Self> {
+    pub fn from_entity(entity: &crate::sim::game_entity_state::GameEntity) -> Option<Self> {
         let locomotor = entity.locomotor.as_ref()?;
-        let track = super::track_process::TrackFamily::from_kind(locomotor.active_kind())
+        let track = TrackFamily::from_kind(locomotor.active_kind())
             .and_then(|family| locomotor.track_progress(family))
             .unwrap_or_default();
-        let head = super::foot_coordinate::stored_head(entity);
-        let current = super::foot_coordinate::current_coordinate(entity);
-        Self::from_state(
-            locomotor.active_kind(),
-            current,
-            head,
-            AtCoordTrack {
-                turn_index: track.turn_index(),
-                cursor: track.cursor(),
-                reversed: track.reversed(),
-            },
-        )
+        let head = super::foot_coordinate_core::stored_head(entity);
+        let current = super::foot_coordinate_core::current_coordinate(entity);
+        Self::from_state(locomotor.active_kind(), current, head, track)
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn head_z(self) -> i32 {
+    pub fn head_z(self) -> i32 {
         self.head.z
     }
 
-    pub(crate) fn from_state(
+    pub fn from_state(
         kind: LocomotorKind,
         current: DriveCoord,
         stored_head: Option<DriveCoord>,
-        track: AtCoordTrack,
+        track: TrackProgress,
     ) -> Option<Self> {
-        let track_family = matches!(kind, LocomotorKind::Drive | LocomotorKind::Ship);
-        if !track_family
+        let family = TrackFamily::from_kind(kind);
+        if family.is_none()
             && !matches!(
                 kind,
                 LocomotorKind::Walk | LocomotorKind::Mech | LocomotorKind::Hover
@@ -85,36 +57,14 @@ impl AtCoordQuery {
             return None;
         }
         let stored = stored_head.unwrap_or(NULL_COORD);
-        let head = super::foot_coordinate::head_or_current(stored_head, current);
-        let handoff = if track_family && head != NULL_COORD && !track.reversed {
-            usize::try_from(track.turn_index)
-                .ok()
-                .filter(|&index| kind != LocomotorKind::Ship || index < 64)
-                .and_then(turn_track_at)
-                .filter(|turn| turn.normal_track != 0)
-                .and_then(|turn| {
-                    let index = raw_track_meta(turn.normal_track)?.occupation_handoff_point_index;
-                    if index < 0 || track.cursor >= i32::from(index) {
-                        return None;
-                    }
-                    let point = raw_track_points(turn.normal_track).get(index as usize)?;
-                    let (x, y, _) =
-                        transform_track_point(point.x, point.y, point.facing, turn.flags);
-                    // Original transform4B4780/6A3DB0 uses the stored head XY,
-                    // even if Head_To just fell back from NullCoord to current.
-                    Some(DriveCoord {
-                        x: stored.x.wrapping_add(i32::from(x)),
-                        y: stored.y.wrapping_add(i32::from(y)),
-                        z: current.z,
-                    })
-                })
-        } else {
-            None
-        };
+        let head = super::foot_coordinate_core::head_or_current(stored_head, current);
+        let handoff = family
+            .filter(|_| head != NULL_COORD)
+            .and_then(|family| track_handoff_coord(family, &track, stored, current.z));
         Some(Self {
             head,
             handoff,
-            reject_null_head: track_family,
+            reject_null_head: family.is_some(),
         })
     }
 
@@ -141,6 +91,6 @@ fn matches_coord(point: DriveCoord, probe: DriveCoord) -> bool {
         && point.z.wrapping_sub(probe.z).wrapping_abs() <= GROUND_LEVEL_HEIGHT_LEPTONS
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_movement_core))]
 #[path = "at_coord_tests.rs"]
 mod tests;

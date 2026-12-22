@@ -12,7 +12,7 @@
 //!
 //! A `PostClick=` type (retail ChronoWarpSpecial) pairs with the Super at its
 //! `PreDependent=` index: Fire_SW copies that Super's map cell before the
-//! click (`0x004FAE6C..0x004FAE8F`) and afterwards clears its charge
+//! click (`0x004FAE7F..0x004FAE82`) and afterwards clears its charge
 //! (`SuperClass::SetReadiness @ 0x006CB820`) and releases its anim
 //! (`SuperClass::StopPreclickAnim @ 0x006CB830`), which restarts its
 //! recharge. Every house holds one Super per `[SuperWeaponTypes]` entry from
@@ -295,6 +295,22 @@ impl Simulation {
             .then(|| post_click_source(self))
             .flatten()
             .and_then(|(name, pre)| Some((self.interner.get(name)?, pre)));
+        // Losing the last provider cancels a pending destination. A map's
+        // one-use grant is already off the sidebar after its first click,
+        // but still owns exactly one destination.
+        let mut one_time_warp = false;
+        if rules.fixes_original_bugs()
+            && sw.kind == SuperWeaponKind::ChronoWarp
+            && let Some((source, pre)) = paired
+            && pre.kind == SuperWeaponKind::ChronoSphere
+            && let Some(sphere) = super_instance(&mut self.super_weapons, owner, source)
+            && !sphere.is_active()
+        {
+            if !sphere.is_one_time() {
+                return false;
+            }
+            one_time_warp = true;
+        }
         // NPATCH (NPExt bug-fix changelog item 11, issue #2936): Fire_SW
         // 0x004FAE50 launches a PostClick= warp through ClickFire's PostClick
         // exemption (0x006CB933..0x006CB95F) even while its paired Sphere is
@@ -480,7 +496,7 @@ impl Simulation {
             instance.paid_selection = Some(ticket);
         }
         if let Some((pre_type, pre_sw)) = paired {
-            if paid_final.is_some() {
+            if paid_final.is_some() || (one_time_warp && called_launch) {
                 let frame = self.session.binary_frame();
                 let source = super_instance(&mut self.super_weapons, owner, pre_type)
                     .expect("retained paired source");
@@ -650,7 +666,6 @@ fn click_fire(
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.houses,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
@@ -786,7 +801,6 @@ fn click_fire(
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &mut sim.houses,
             &mut sim.map.resolved_terrain,
             &sim.map.shared_cell_dummy,
@@ -828,7 +842,17 @@ fn click_fire(
             instance.is_ready = false;
             return true;
         }
-        instance.finish_click_fire(sw, frame);
+        if one_time
+            && rules.fixes_original_bugs()
+            && sw.pre_click
+            && sw.kind == SuperWeaponKind::ChronoSphere
+        {
+            // End the source grant now. Keep its one-time flag until the
+            // paired destination finishes the click and consumes it.
+            instance.deactivate();
+        } else {
+            instance.finish_click_fire(sw, frame);
+        }
     }
     true
 }
@@ -943,7 +967,6 @@ fn launch(
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.houses,
                     &mut sim.map.resolved_terrain,
                     &sim.map.shared_cell_dummy,
@@ -983,7 +1006,6 @@ fn launch(
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
                     &mut sim.projectiles,
-                    &mut sim.waves,
                     &mut sim.houses,
                     &mut sim.map,
                     &mut sim.dirty_cells,
@@ -1276,7 +1298,6 @@ fn launch(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.houses,
                 &mut sim.map,
                 &mut sim.dirty_cells,
@@ -1330,7 +1351,6 @@ fn launch(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map,
                 &mut sim.dirty_cells,
                 &sim.super_weapons,
@@ -1351,7 +1371,7 @@ fn launch(
                 ) {
                     sim.apply_call_follow_ups(rules, frame_effects);
                 }
-                super::iron_curtain::finish_launch(&sim.interner, walk);
+                super::iron_curtain::finish_launch(&sim.interner, &sim.houses, walk);
             }
         }
         SuperWeaponKind::ForceShield => {
@@ -1370,7 +1390,6 @@ fn launch(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &sim.houses,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
@@ -1487,7 +1506,6 @@ fn launch(
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -1527,7 +1545,6 @@ fn launch(
                 &mut sim.sound_events,
                 &mut sim.lighting_sources,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.map.resolved_terrain,
                 &sim.map.shared_cell_dummy,
                 &mut sim.map.overlay_grid,
@@ -1612,7 +1629,6 @@ fn launch(
                 &mut sim.sound_events,
                 &mut sim.combat_light_requests,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 &mut sim.houses,
                 &sim.effect_anims,
                 &mut sim.map,

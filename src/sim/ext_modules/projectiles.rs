@@ -2,7 +2,7 @@ pub use crate::sim::ext_state::projectiles::*;
 
 use vera20k_wasm_ext::{NAME_PROJECTILE, Status};
 
-use super::{Host, Reader, cell_ref, type_ref};
+use super::{ExtModules, Reader, cell_ref, type_ref};
 use crate::sim::projectile::ProjectileTarget;
 
 impl Reader<'_> {
@@ -50,19 +50,20 @@ impl Reader<'_> {
     }
 }
 
-impl Host<'_, '_> {
-    /// `set` of `Data0` or `Data1` on a projectile; the other projectile
-    /// properties are read-only (appendix 7.4).
-    pub(super) fn write_projectile_property(&mut self, id: u64, name: &str, value: i64) -> Status {
-        if self.sim.projectiles().get(id).is_none() {
-            return Status::Gone;
-        }
-        let half = match name {
-            "Data0" => 0,
-            "Data1" => 1,
-            _ => return Status::Refused,
-        };
-        self.sim.set_module_projectile_data(id, half, value);
-        Status::Ok
-    }
+/// `set` of `Data0` or `Data1` on the live projectile `id` at frame `now`; the
+/// other projectile properties are read-only (appendix 7.4).
+pub(super) fn write_property(
+    modules: &mut ExtModules,
+    id: u64,
+    now: u32,
+    name: &str,
+    value: i64,
+) -> Status {
+    let half = match name {
+        "Data0" => 0,
+        "Data1" => 1,
+        _ => return Status::Refused,
+    };
+    modules.set_projectile_data(id, now, half, value);
+    Status::Ok
 }

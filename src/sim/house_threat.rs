@@ -21,36 +21,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_grid;
 
-/// Techno `+0x508`, the threat this object last published to its enemies'
-/// spatial maps. The constructor leaves the dword unwritten
-/// (`0x006F310C..0x006F311E`); `None` keeps that domain until the first
-/// publication. Publishing stores the value ([`Self::publish`]: Unlimbo
-/// `0x006F6ED2`, `AddCellThreat` `0x0070F689`, ChangeOwner `0x00701774`,
-/// `UpdateThreatInCell` `0x0070F71B`) and withdrawing stores 0
-/// ([`Self::withdraw`]: Limbo `0x006F6C2F`, `RemoveCellThreat` `0x0070F6C2`,
-/// ChangeOwner `0x00701719`, `UpdateThreatInCell` `0x0070F706`). It is
-/// independent of the current type and garrison threat and survives saves.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct SpatialThreat(Option<i32>);
-
-impl SpatialThreat {
-    /// The last published threat, or `None` before the first publication.
-    pub(crate) const fn get(self) -> Option<i32> {
-        self.0
-    }
-
-    /// Store the threat just added to the maps.
-    pub(crate) fn publish(&mut self, value: i32) {
-        self.0 = Some(value);
-    }
-
-    /// Store 0 after the threat is removed from the maps.
-    pub(crate) fn withdraw(&mut self) {
-        self.0 = Some(0);
-    }
-}
-
 // One coarse cell covers four map cells; retain the native one-cell border.
 // Large maps use the same kernel with a larger map-selected plane.
 pub(crate) const THREAT_GRID_SIDE: i32 = 130;
@@ -81,6 +51,52 @@ impl<'de> serde::Deserialize<'de> for HouseSpatialThreat {
         }
         Ok(Self(values.into_boxed_slice()))
     }
+}
+
+/// Grid-independent parts of one `Adjust_Threat` publication, shared by every
+/// receiver House for the same source cell.
+#[derive(Clone, Copy)]
+pub(crate) struct ThreatAdjustKernel {
+    cell: (i16, i16),
+    ares: bool,
+    side: i32,
+    base: i32,
+    negative: bool,
+    parts: [i32; 9],
+}
+
+impl ThreatAdjustKernel {
+    fn new(
+        grid: crate::map::cell_index::CellGrid,
+        cell: (i16, i16),
+        delta: i32,
+        ares: bool,
+    ) -> Self {
+        let side = i32::from(grid.side()) / 4 + 2;
+        let base = HouseSpatialThreat::caller_index(grid, cell, ares);
+        // 4FA2E7 tests sign BEFORE NEG. MIN remains negative after wrapped NEG;
+        // each SAR and ADD/SUB is signed32, followed by its own zero clamp.
+        let magnitude = delta.wrapping_abs();
+        let parts = SHIFTS.map(|shift| magnitude >> shift);
+        Self {
+            cell,
+            ares,
+            side,
+            base,
+            negative: delta < 0,
+            parts,
+        }
+    }
+}
+
+#[inline(always)]
+fn adjust_threat_slot(slot: &mut i32, part: i32, negative: bool) {
+    let next = if negative {
+        slot.wrapping_sub(part)
+    } else {
+        slot.wrapping_add(part)
+    };
+    *slot = next.max(0);
 }
 
 impl HouseSpatialThreat {
@@ -193,39 +209,43 @@ impl HouseSpatialThreat {
     /// grid, are skipped too. A crash guard, not a rule change: a normal
     /// game never reaches it.
     pub(super) fn adjust(&mut self, cell: (i16, i16), delta: i32, ares: bool) {
-        let base = Self::caller_index(self.grid(), cell, ares);
+        let kernel = ThreatAdjustKernel::new(self.grid(), cell, delta, ares);
+        self.apply_kernel(&kernel);
+    }
+
+    /// Apply a precomputed publication to this House's grid. A grid whose
+    /// retained size differs from the Houses grid recomputes its own side.
+    pub(crate) fn apply_kernel(&mut self, kernel: &ThreatAdjustKernel) {
+        let expected_side = kernel.side as usize;
+        let (base, side) = if self.0.len() == expected_side * expected_side {
+            (kernel.base, kernel.side)
+        } else {
+            let grid = self.grid();
+            (
+                HouseSpatialThreat::caller_index(grid, kernel.cell, kernel.ares),
+                i32::from(grid.side()) / 4 + 2,
+            )
+        };
         // Validate every slot before the first write, so a skipped kernel
         // leaves the grid as it was.
-        let first = base - (i32::from(self.grid().side()) / 4 + 3);
-        let last = base + (i32::from(self.grid().side()) / 4 + 3);
+        let first = base - (side + 1);
+        let last = base + (side + 1);
         if first < 0 || last >= self.0.len() as i32 {
             return;
         }
-        // 4FA2E7 tests sign BEFORE NEG. MIN remains negative after wrapped NEG;
-        // each SAR and ADD/SUB is signed32, followed by its own zero clamp.
-        let magnitude = delta.wrapping_abs();
-        let side = i32::from(self.grid().side()) / 4 + 2;
-        let offsets = [
-            -side - 1,
-            -side,
-            -side + 1,
-            -1,
-            0,
-            1,
-            side - 1,
-            side,
-            side + 1,
-        ];
-        for (offset, shift) in offsets.into_iter().zip(SHIFTS) {
-            let value = &mut self.0[(base + offset) as usize];
-            let part = magnitude >> shift;
-            *value = if delta < 0 {
-                value.wrapping_sub(part)
-            } else {
-                value.wrapping_add(part)
-            }
-            .max(0);
-        }
+        let base = base as usize;
+        let side = side as usize;
+        let negative = kernel.negative;
+        let parts = kernel.parts;
+        adjust_threat_slot(&mut self.0[base - side - 1], parts[0], negative);
+        adjust_threat_slot(&mut self.0[base - side], parts[1], negative);
+        adjust_threat_slot(&mut self.0[base - side + 1], parts[2], negative);
+        adjust_threat_slot(&mut self.0[base - 1], parts[3], negative);
+        adjust_threat_slot(&mut self.0[base], parts[4], negative);
+        adjust_threat_slot(&mut self.0[base + 1], parts[5], negative);
+        adjust_threat_slot(&mut self.0[base + side - 1], parts[6], negative);
+        adjust_threat_slot(&mut self.0[base + side], parts[7], negative);
+        adjust_threat_slot(&mut self.0[base + side + 1], parts[8], negative);
     }
 }
 
@@ -292,12 +312,13 @@ impl Simulation {
     ) {
         // Each receiver asks its own IsAlliedWith(source): the index overload
         // 0x004F9A10, called at 0x004818B7.
+        let kernel = ThreatAdjustKernel::new(houses.cell_grid(), cell, delta, ares);
         let friendly = house_alliances.allied_to(interner, source);
         for (&owner, house) in &mut *houses {
             if friendly(owner) {
                 continue;
             }
-            house.adjust_spatial_threat(cell, delta, ares);
+            house.adjust_spatial_threat_with_kernel(&kernel);
         }
     }
 }
@@ -648,7 +669,7 @@ fn spatial_threat_contributions(
         .filter_map(|(found, _)| found)
         .collect();
     debug_assert!(
-        !crate::sim::touch_log::live_read_check_enabled() || contributions == one_by_one(),
+        !crate::sim::live_read_check_enabled() || contributions == one_by_one(),
         "the side-by-side threat census differs from the walk one by one"
     );
     contributions

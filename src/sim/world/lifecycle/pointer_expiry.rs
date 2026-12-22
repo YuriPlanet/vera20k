@@ -7,6 +7,7 @@ use std::ops::ControlFlow;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::parasite::{ParasiteRelease, clear_parasite_eater, foot_parasite_expiry};
 use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -159,7 +160,7 @@ impl Simulation {
             .try_for_each(&mut name)?;
         // The SpawnManager, CaptureManager and TemporalClass forwards act on
         // the listener's own expiry and on the ids they hold.
-        if !spawn_managers.records().is_empty()
+        if spawn_managers.records().len() != 0
             && let Some(manager) = spawn_managers.get(listener_id)
         {
             manager.expiry_names().try_for_each(&mut name)?;
@@ -1003,7 +1004,7 @@ impl Simulation {
                 stable_id: expired_id,
                 cell: tree.cell(),
                 indexed: self.terrain_objects.cell_index().get(&tree.cell()) == Some(&expired_id),
-                in_logic: tree.in_logic_vector(),
+                in_logic: self.in_logic_vector(expired_id),
                 live: tree.is_live(),
             });
         }
@@ -1015,10 +1016,6 @@ impl Simulation {
         // Conceal's already-limbo return never reaches it.
         Self::remove_build_const_from_owner(&self.substrate, &mut self.houses, expired_id);
         Self::remove_house_base_membership(&self.substrate, &mut self.houses, expired_id);
-        // `TechnoClass::PointerExpired @ 0x0070785F..0x0070792A` (and the
-        // death arm of `ReceiveDamage @ 0x0070206A`): both halves of a drain
-        // link drop when either object expires.
-        self.clear_drain_links_on_expiry(expired_id, context.rules);
         self.broadcast_pointer_expired(expired_id, PointerExpiryControl::Uninit, context);
     }
 
@@ -1265,7 +1262,7 @@ pub(crate) fn notify_anim_pointer_expired(
         substrate.parasite_anim_pointer_expired(owner, expired_id);
     }
     let acting = expiry_listeners.projectiles_reached_by(&mut *projectiles, expired_id);
-    if crate::sim::touch_log::live_read_check_enabled() {
+    if crate::sim::live_read_check_enabled() {
         let expected: Vec<u64> = projectiles
             .iter()
             .filter(|(_, bullet)| bullet.expiry_names().contains(&Some(expired_id)))
@@ -1317,6 +1314,9 @@ impl Simulation {
         control: PointerExpiryControl,
         mut context: UninitContext<'_>,
     ) {
+        // Both halves of an active drain link drop whenever either side detaches
+        // (including cloaking/limbo) or expires permanently.
+        self.clear_drain_links_on_expiry(expired_id, context.rules);
         // VERA-only: a batched target scan holds its pick across the turns
         // before its scanner's as a TarCom does (`techno_ai::scan_batch`).
         release_batched_scan_pick(&mut self.scan_batch, expired_id);
@@ -1365,7 +1365,7 @@ impl Simulation {
         let techno = expired_category.is_some();
         let is_structure = expired_category == Some(EntityCategory::Structure);
         let team_object = techno || self.terrain_objects.objects().contains_key(&expired_id);
-        let checked = crate::sim::touch_log::live_read_check_enabled();
+        let checked = crate::sim::live_read_check_enabled();
         // `TeamClass::PointerExpired @ 0x006EAE60`, each team a listener.
         if team_object || checked {
             let named = self
@@ -1575,7 +1575,7 @@ impl Simulation {
             &mut self.expiry_listeners,
         );
         index.reached_by_into(stores, expired_id, &mut acting);
-        if crate::sim::touch_log::live_read_check_enabled() {
+        if crate::sim::live_read_check_enabled() {
             let (_, stores) = expiry_listener_index(
                 &mut self.substrate.entities,
                 &mut self.substrate.anims,
@@ -1742,7 +1742,7 @@ impl Simulation {
                     .or_else(|| {
                         self.projectiles
                             .get(expired_id)
-                            .map(|bullet| (true, !bullet.in_logic_vector()))
+                            .map(|_| (true, !self.in_logic_vector(expired_id)))
                     })
                     .or_else(|| {
                         spotlight_alive(&self.substrate.spotlights, expired_id)
@@ -1830,10 +1830,12 @@ impl Simulation {
                 if control == PointerExpiryControl::Uninit
                     && self
                         .substrate
+                        .entities
                         .capture_manager(listener_id)
                         .is_some_and(|manager| manager.victims().any(|victim| victim == expired_id))
                 {
                     self.substrate
+                        .entities
                         .update_capture_manager(listener_id, |manager| {
                             manager.pointer_expired(expired_id);
                         });
@@ -1887,13 +1889,26 @@ impl Simulation {
                 }
                 // FootClass::PointerExpired 0x004D998C..0x004D99CD follows the
                 // Techno body: the parasite link and its forward.
-                self.foot_parasite_pointer_expired(
+                if let Some(expiry) = foot_parasite_expiry(
+                    &mut self.substrate.entities,
+                    self.session.binary_frame(),
                     listener_id,
                     expired_id,
                     control == PointerExpiryControl::Uninit,
                     context.rules(),
-                    context.effects(),
-                );
+                ) {
+                    if let Some(eater) = expiry.eater {
+                        self.parasite_release(
+                            eater,
+                            ParasiteRelease::VictimExpired(expired_id),
+                            context.rules(),
+                            context.effects(),
+                        );
+                    }
+                    if expiry.unlinks {
+                        clear_parasite_eater(&mut self.substrate.entities, listener_id);
+                    }
+                }
                 // UnitClass::PointerExpired7446E0 runs the full Foot forward
                 // first, then clears matching +6C8 at7446FF for either control
                 // value. It leaves the independent +6D0 byte alone (gamemd).
@@ -1978,20 +1993,15 @@ impl Simulation {
                         LifecycleTestEvent::ProjectilePointerExpiredVisited {
                             expired_id,
                             projectile_id: listener_id,
-                            expired_resolvable:
-                                crate::sim::world::lifecycle::logic_objects::classify_object(
-                                    &self.substrate.logic,
-                                    &self.substrate.entities,
-                                    &self.substrate.anims,
-                                    &self.substrate.voxel_anims,
-                                    &self.substrate.spotlights,
-                                    &self.substrate.particle_systems,
+                            expired_resolvable: self
+                                .substrate
+                                .object_stores(
                                     &self.terrain_objects,
                                     &self.projectiles,
                                     &self.waves,
                                     self.map.smudge_grid.as_ref(),
-                                    expired_id,
                                 )
+                                .get(expired_id)
                                 .is_some(),
                             projectile_resolvable: true,
                             source_id,

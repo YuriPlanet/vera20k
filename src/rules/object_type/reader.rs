@@ -109,6 +109,29 @@ impl ObjectType {
         jumpjet_defaults: &JumpjetDefaults,
         health_text_globals: &crate::rules::kratos_health_text::KratosHealthTextGlobals,
     ) -> Self {
+        Self::from_ini_section_with_kratos_defaults(
+            id,
+            section,
+            category,
+            jumpjet_defaults,
+            health_text_globals,
+            &crate::rules::kratos_building_range::KratosBuildingRangeGlobals::default(),
+            &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals::default(),
+        )
+    }
+
+    /// Includes the game's `[AudioVisual] HealthText.*`,
+    /// `BuildingRange.*` and `AircraftAttitude.*` defaults beneath this
+    /// section's per-type Kratos overrides.
+    pub fn from_ini_section_with_kratos_defaults(
+        id: &str,
+        section: &IniSection,
+        category: ObjectCategory,
+        jumpjet_defaults: &JumpjetDefaults,
+        health_text_globals: &crate::rules::kratos_health_text::KratosHealthTextGlobals,
+        building_range_globals: &crate::rules::kratos_building_range::KratosBuildingRangeGlobals,
+        aircraft_attitude_globals: &crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeGlobals,
+    ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
@@ -337,6 +360,8 @@ impl ObjectType {
                 section.read_bool("HealthBar.Hide", false)
             }),
             kratos_health_text: health_text_globals.read_type(section, category),
+            kratos_building_range: building_range_globals.read_type(section, category),
+            kratos_aircraft_attitude: aircraft_attitude_globals.read_type(section, category),
             health_bar_hide_pips: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.HidePips", false)
             }),
@@ -748,9 +773,11 @@ impl ObjectType {
             aibuild_limit: crate::rules::npatch_switch::npatch_read(|| {
                 section.read_int("AIBuildLimit", i32::MAX)
             }),
-            forbid_parallel_ai_queues: crate::rules::phobos_switch::phobos_read(|| {
-                section.read_bool("ForbidParallelAIQueues", false)
-            }),
+            forbid_parallel_ai_queues:
+                crate::rules::phobos_parallel_ai_queues::read_forbid_flag(
+                    section,
+                    "ForbidParallelAIQueues",
+                ),
             // TechnoTypeExt::ExtData::LoadFromINIFile (src/Ext/TechnoType/Body.cpp).
             target_zone_scan_type: crate::rules::phobos_switch::phobos_read(|| {
                 TargetZoneScanType::read_ini(section)
@@ -2035,6 +2062,7 @@ impl ObjectType {
             // `Selectable=no` turn it off.
             selectable: section.read_bool("Selectable", true),
             is_selectable_combatant: section.read_bool("IsSelectableCombatant", false),
+            select_at_front: false,
             // The constructor's value; ART supplies the key (`project_art_data`).
             can_be_hidden: true,
             silo_damage: false,

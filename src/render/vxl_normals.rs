@@ -282,8 +282,8 @@ impl VxlLight {
     /// normalized and carried into camera space by the voxel camera matrix,
     /// and `UseFixedVoxelLighting=` replacing native's `{0, 0, 1}` with
     /// `{0, 0, 0}`. A rejected source keeps the stock light.
-    pub fn for_visuals(visuals: crate::rules::phobos_globals::PhobosVisuals) -> Self {
-        let mut light = match visuals.voxel_light_source {
+    pub fn from_settings(source: Option<[f32; 3]>, fixed: bool) -> Self {
+        let mut light = match source {
             Some(source) => Self::from_world_source(
                 Vec3::from_array(source),
                 super::vxl_raster::voxel_camera_view(),
@@ -291,7 +291,7 @@ impl VxlLight {
             .unwrap_or_default(),
             None => Self::default(),
         };
-        if visuals.use_fixed_voxel_lighting {
+        if fixed {
             light.secondary = Vec3::ZERO;
         }
         light
@@ -446,7 +446,7 @@ fn normal_table(normals_mode: u8) -> &'static [[f32; 3]] {
     }
 }
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(all(test, tests_render_voxel))]
 mod tests {
     use super::*;
 
@@ -489,10 +489,7 @@ mod tests {
         assert!(VxlLight::from_world_source(Vec3::ZERO, camera).is_none());
         assert!(VxlLight::from_world_source(Vec3::new(f32::NAN, 0.0, 0.0), camera).is_none());
 
-        let fixed = VxlLight::for_visuals(crate::rules::phobos_globals::PhobosVisuals {
-            use_fixed_voxel_lighting: true,
-            ..Default::default()
-        });
+        let fixed = VxlLight::from_settings(None, true);
         assert_eq!(fixed.secondary, Vec3::ZERO);
         assert_ne!(
             blinn_phong_pages(4, Mat3::IDENTITY, fixed),

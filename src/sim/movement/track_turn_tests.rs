@@ -13,6 +13,7 @@ use crate::sim::movement::PerCellReason;
 use crate::sim::movement::facing_class::FacingClass;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::util::save_codec;

@@ -23,9 +23,13 @@ fn native_sinking_clip_survives_camera_scissor_and_ground_upload() {
     let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
     let dv = depth.create_view(&Default::default());
     let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
-    let units = UnitAtlas::from_test_pages(vec![crate::render::unit_atlas::UnitAtlasPage {
-        texture: batch.create_unit_atlas_texture_on_device(&gpu.device, &gpu.queue, 1, 1, &[33]),
-    }]);
+    let units = UnitAtlas::from_test_pages(vec![batch.create_unit_atlas_texture_on_device(
+        &gpu.device,
+        &gpu.queue,
+        1,
+        1,
+        &[33],
+    )]);
     let palette = crate::assets::pal_file::Palette::from_rgb(|_| [0, 252, 0]);
     let ramps = crate::rules::house_colors::HouseColorRamps::from_schemes(&[]);
     let palettes =
@@ -151,9 +155,13 @@ fn sinking_waterline_clip_anchors_bottom_seeded_z_against_occluders() {
     let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
     let dv = depth.create_view(&Default::default());
     let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
-    let units = UnitAtlas::from_test_pages(vec![crate::render::unit_atlas::UnitAtlasPage {
-        texture: batch.create_unit_atlas_texture_on_device(&gpu.device, &gpu.queue, 1, 1, &[33]),
-    }]);
+    let units = UnitAtlas::from_test_pages(vec![batch.create_unit_atlas_texture_on_device(
+        &gpu.device,
+        &gpu.queue,
+        1,
+        1,
+        &[33],
+    )]);
     let palette = crate::assets::pal_file::Palette::from_rgb(|_| [0, 252, 0]);
     let ramps = crate::rules::house_colors::HouseColorRamps::from_schemes(&[]);
     let palettes =
@@ -286,7 +294,7 @@ fn sinking_waterline_clip_anchors_bottom_seeded_z_against_occluders() {
 fn squid_rolled_destroyer_pose_upload_and_replay_match_native_hull_pixels() {
     assert_ground_pose_upload_and_replay(
         "DEST",
-        crate::render::vxl_raster::ship_pose_tests::native_ship_corpus(),
+        crate::render::ship_pose_tests::native_ship_corpus(),
         2,
         false,
     );
@@ -299,7 +307,7 @@ fn squid_rolled_destroyer_pose_upload_and_replay_match_native_hull_pixels() {
 fn drone_rocked_tank_pose_upload_and_replay_match_native_part_pixels() {
     assert_ground_pose_upload_and_replay(
         "MTNK",
-        crate::render::vxl_raster::ship_pose_tests::native_drive_corpus(),
+        crate::render::ship_pose_tests::native_drive_corpus(),
         6,
         false,
     );
@@ -312,7 +320,7 @@ fn drone_rocked_tank_pose_upload_and_replay_match_native_part_pixels() {
 fn drone_ground_pose_overflow_pages_preserve_native_parts_on_both_replay_routes() {
     assert_ground_pose_upload_and_replay(
         "MTNK",
-        crate::render::vxl_raster::ship_pose_tests::native_drive_corpus(),
+        crate::render::ship_pose_tests::native_drive_corpus(),
         6,
         true,
     );
@@ -325,9 +333,9 @@ fn assert_ground_pose_upload_and_replay(
     overflow: bool,
 ) {
     use crate::render::palette_light::PaletteLight;
+    use crate::render::ship_pose_tests::native_ground_part;
     use crate::render::unit_atlas::{PoseTilt, VxlLayer};
     use crate::render::unit_pose_cache::VxlPoseFrameCache;
-    use crate::render::vxl_raster::ship_pose_tests::native_ground_part;
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
@@ -367,6 +375,9 @@ fn assert_ground_pose_upload_and_replay(
             &rules.house_color_ramps,
             &[house],
         );
+        let poses_atlas =
+            crate::render::unit_atlas::UnitAtlas::from_test_entries(Default::default());
+        let source = poses_atlas.images(&assets, Some(rules));
         let mut cache = VxlPoseFrameCache::default();
         let mut comparisons = 0;
         for row in native["cases"].as_array().unwrap() {
@@ -388,7 +399,7 @@ fn assert_ground_pose_upload_and_replay(
                 let name = row["input"]["name"].as_str().unwrap();
                 let (pose, key) = native_ground_part(type_id, row, part_layer);
                 let entry = cache
-                    .render(&assets, Some(rules), &key, PoseTilt::Ground(pose), false)
+                    .render(source, &key, PoseTilt::Ground(pose), false)
                     .unwrap();
                 assert_eq!(entry.page > 0, overflow);
                 cache.submit(&gpu.device, &gpu.queue, &batch);

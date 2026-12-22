@@ -31,7 +31,9 @@ pub(crate) struct Own {
     pub cell: (u16, u16),
     pub hp: i32,
     pub mission: Option<MissionType>,
-    /// A member of a team (a map's own AI team): not the commander's.
+    /// A member of a team (a map's own AI team), or with `KeepCaptureFate=`
+    /// a captured unit on its way into its own Grinder or Bio Reactor: not
+    /// the commander's.
     pub in_team: bool,
     pub category: EntityCategory,
     pub ammo_full: bool,

@@ -193,7 +193,7 @@ fn unlimbo_z(
         .native_fixed_cell_index((xy[0] / 256) as i16, (xy[1] / 256) as i16)
         .map_or_else(
             || terrain.shared_cell_dummy().snapshot().level,
-            |index| terrain.cells()[index].level as i8,
+            |index| terrain.hot_cell(index).level as i8,
         );
     let input_z = if let Some(input_z) = position.exact_z_leptons() {
         input_z
@@ -239,12 +239,10 @@ impl Simulation {
             let registered = crate::sim::world::lifecycle::logic_objects::reveal_anim(
                 &mut self.substrate,
                 &self.interner,
-                &mut self.terrain_objects,
+                &self.terrain_objects,
                 &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
+                &self.projectiles,
                 self.map.resolved_terrain.as_ref(),
-                self.map.smudge_grid.as_ref(),
                 &mut self.alpha_shapes,
                 stable_id,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
@@ -257,11 +255,7 @@ impl Simulation {
         if self.substrate.particle_systems.contains_key(stable_id) {
             let registered = crate::sim::world::lifecycle::logic_objects::reveal_particle_system(
                 &mut self.substrate,
-                &mut self.terrain_objects,
                 &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
                 stable_id,
             );
             return RevealOutcome::Revealed {
@@ -375,6 +369,9 @@ impl Simulation {
         request: RevealRequest,
         mut context: UninitContext<'_>,
     ) -> RevealOutcome {
+        // The reveal body reads and writes this one object repeatedly; keep
+        // its slot focused so each lookup skips the id index.
+        self.substrate.entities.focus(stable_id);
         let Some(status) = self.substrate.entities.status(stable_id) else {
             return RevealOutcome::Failed(RevealFailure::MissingObject);
         };
@@ -386,7 +383,7 @@ impl Simulation {
         }
 
         if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-            status.lifecycle_mut().in_limbo = false;
+            status.lifecycle_mut().leave_limbo();
         }
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
@@ -406,15 +403,7 @@ impl Simulation {
             position,
             context.reborrow(),
         );
-        // RESIDUAL: `ObjectClass::Unlimbo` sets this Location through
-        // SetLocation (vt+0x1B4 at 0x005F4FA8, before its Mark(1) at
-        // 0x005F4FB4), which for a Foot also runs the OpenTopped rider tail.
-        // VERA copies the parts, keeping no exact Z for a tube owner
-        // (`unlimbo_z`), so it cannot go through `foot_set_location`
-        // yet. Trigger: a loaded OpenTopped transport revealed away from its
-        // riders. Frequency: none known in retail. Effect: the riders keep
-        // their old Location.
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+        let is_foot = if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity
                 .position
                 .copy_from(crate::sim::components::Position::new(
@@ -425,6 +414,20 @@ impl Simulation {
                     position.sub_x(),
                     position.sub_y(),
                 ));
+            matches!(
+                entity.category(),
+                EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+            )
+        } else {
+            false
+        };
+        if is_foot {
+            crate::sim::passenger::open_topped_riders_follow(
+                &mut self.substrate.entities,
+                stable_id,
+                context.rules(),
+                &self.interner,
+            );
         }
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
@@ -436,7 +439,7 @@ impl Simulation {
         trace_lifecycle_for_test(&mut self.lifecycle_test_events, LifecycleTestEvent::MarkPut);
         if request.placement == PlacementEvidence::MarkFailed {
             if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-                status.lifecycle_mut().in_limbo = true;
+                status.lifecycle_mut().enter_limbo();
             }
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
@@ -484,7 +487,7 @@ impl Simulation {
         };
         if !marked {
             if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-                status.lifecycle_mut().in_limbo = true;
+                status.lifecycle_mut().enter_limbo();
             }
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
@@ -533,7 +536,6 @@ impl Simulation {
                 lifecycle_test_events: &mut self.lifecycle_test_events,
                 sound_events: &mut self.sound_events,
                 projectiles: &mut self.projectiles,
-                waves: &mut self.waves,
                 map: &mut self.map,
                 dirty_cells: &mut self.dirty_cells,
                 alpha_shapes: &mut self.alpha_shapes,
@@ -687,15 +689,11 @@ impl Simulation {
             construct_spotlight(
                 &mut self.substrate,
                 &self.interner,
-                &mut self.terrain_objects,
                 self.object_placement_scope.depth(),
                 &mut self.native_unique_ids,
                 &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
                 self.map.resolved_terrain.as_ref(),
                 &self.map.shared_cell_dummy,
-                self.map.smudge_grid.as_ref(),
                 self.session.binary_frame(),
                 stable_id,
                 context.rules(),
@@ -738,6 +736,19 @@ impl Simulation {
                 sampled_slope,
                 self.session.binary_frame(),
             );
+        }
+        // Entering the map restores locomotor power and clears any stale cached
+        // movement path on foot objects.
+        if let Some(entity) = self.substrate.entities.get_mut(stable_id)
+            && matches!(
+                entity.category(),
+                EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+            )
+        {
+            if let Some(locomotor) = entity.locomotor.as_mut() {
+                locomotor.power_on();
+            }
+            entity.clear_live_path_head();
         }
         // Ares3.0 FootPut hook4D7221 ->1004E780 follows successful
         // locomotor Put and precedes owner discovery4D722F. Declaration
@@ -863,6 +874,15 @@ impl Simulation {
         {
             barrel.snap(u16::from(facing) << 8, self.session.binary_frame());
         }
+        // Establish cloak state on every successful reveal, including immediate
+        // cloaking for cloakable vehicles revealed outside the playfield.
+        Self::initialize_cloak_after_unlimbo(
+            &self.interner,
+            &self.session,
+            &mut self.substrate,
+            stable_id,
+            context.rules(),
+        );
         // Unit737BF5..737C75 resets the SAME +F8 StageClass after Foot
         // success. E18/E19 are Unit-section booleans, not General references.
         // The existing owner preserves FC/110; +104 is native stack padding.
@@ -913,7 +933,11 @@ impl Simulation {
         //   `0x0065DCE9`).
         if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(stable_id) {
             let type_id = self.interner.resolve(entity.type_ref());
-            entity.retain_aircraft_unlimbo_control(context.rules(), type_id);
+            crate::sim::game_entity::retain_aircraft_unlimbo_control(
+                entity,
+                context.rules(),
+                type_id,
+            );
             if entity.category() == EntityCategory::Aircraft
                 && let Some(object) = context.rules().object_in_category(
                     crate::rules::object_type::ObjectCategory::Aircraft,
@@ -989,199 +1013,204 @@ impl Simulation {
             &self.houses,
             stable_id,
         );
-        // BuildingClass::Unlimbo440B81..440C03 freezes an already-fogged
-        // foundation before exposing the new building. Its false visibility
-        // argument prevents newly constructed enemy art leaking into memory.
-        if self.session.game_options().fog_of_war
-            && self
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Structure)
-        {
-            for &viewer in fog_viewers(&self.session, &self.houses, &self.reveal_viewers).iter() {
-                let _seat = crate::sim::world::seat_map_walk(
-                    &self.session,
-                    &self.houses,
-                    context.terrain().or(self.map.resolved_terrain.as_ref()),
-                    viewer,
-                );
-                freeze_building_in_fog(
-                    &mut self.substrate.entities,
-                    &self.substrate.anims,
-                    &self.interner,
-                    &self.type_tech_levels,
-                    &self.session,
-                    &mut self.fog,
-                    &mut self.lifecycle_outputs,
-                    self.map.resolved_terrain.as_ref(),
-                    viewer,
-                    stable_id,
-                    false,
-                    context.reborrow(),
-                );
-            }
-        }
-        // Ares 3.0 BuildingClass_Put_FirestormWall (10014A70, hook
-        // 0x440D01) connects a placed firestorm wall section to its
-        // neighbours (`UpdateFirewallLinks`).
-        if context.rules.ares()
-            && self
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Structure)
-        {
-            self.ares_update_firewall_links(
-                stable_id,
-                context.rules(),
-                context.registry(),
-                context.effects(),
-            );
-        }
-        // Building440D07: recompute from the PRE-append House+68. Failed
-        // Mark and the earlier dead arms never reach it.
-        if let Some(owner) = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
-            .map(|entity| entity.owner())
-        {
-            recalculate_house_base_geometry(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.interner,
-                &self.terrain_objects,
-                &mut self.houses,
-                self.map.zone_grid.as_ref(),
-                self.map.path_grid.as_deref(),
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                self.session.binary_frame(),
-                owner,
-                context.rules(),
-            );
-        }
-        // Building440D13: IncrementFactoryCount right after it.
-        HouseTracking::register_factory(&mut self.substrate, &mut self.houses, stable_id);
-        // Building440D1E, after IncrementFactoryCount and before +544.
-        if let Some(owner) = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
-            .map(|entity| entity.owner())
-        {
-            self.houses.request_house_tech_tree_recheck(owner);
-        }
-        append_live_build_const(
-            &self.substrate.entities,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            stable_id,
-        );
-        Self::append_house_base_building(&self.substrate, &mut self.houses, stable_id);
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
-            // Building440D2D, after native House building registration.
-            entity.reset_building_health_sample_at_unlimbo();
-        }
-        // Residual (invisible): native marks at 0x00440C34, before
-        // 0x00440D07..0x00440D2D above; only House AI reads the marks.
-        mark_building_base_reservation_with_arg(
-            &mut self.substrate,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &self.map.resolved_terrain,
-            stable_id,
-            false,
-            context.reborrow(),
-        );
-        light_building_at_unlimbo(
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            &self.session,
-            &self.object_placement_scope,
-            &self.fog,
-            &mut self.lighting_sources,
-            &mut self.houses,
-            &self.map,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            stable_id,
-            context.reborrow(),
-        );
-        self.apply_call_follow_ups(context.rules(), context.effects());
-        // Residual: 0x00440E02..0x00440E57. A LaserFencePost= building, in
-        // the world and not in limbo outside the placement scope
-        // (0x00A8E7AC), extends fence sections toward the posts in its four
-        // directions (0x00452DC0 with 0, 2, 4, 6) and reconnects
-        // (0x004533A0(1)). VERA has no fence sections: a mod's posts stand
-        // without a fence between them. No retail type is LaserFencePost=.
-        discover_building_owner_after_unlimbo(
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            &self.session,
-            &self.object_placement_scope,
-            &mut self.houses,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            stable_id,
-            context.reborrow(),
-        );
-        self.apply_call_follow_ups(context.rules(), context.effects());
-        // 0x00440E99..0x00440EB5: a type with NaturalParticleSystem=
-        // (Type+0x764) and no system yet (+0x30C) builds one. No retail
-        // BuildingType sets the key.
+        // Everything through `refresh_building_walls` / `construct_spotlight`
+        // belongs to the BuildingClass Unlimbo tail; non-buildings only fail
+        // its category filters, so gate the tail once before those probes.
         if self
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| {
-                entity.category() == EntityCategory::Structure
-                    && entity.building.natural_particle_system.system().is_none()
-            })
+            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
         {
-            construct_natural_particle_system(
-                &mut self.substrate,
-                &self.interner,
-                &mut self.terrain_objects,
-                &mut self.native_unique_ids,
+            // BuildingClass::Unlimbo440B81..440C03 freezes an already-fogged
+            // foundation before exposing the new building. Its false visibility
+            // argument prevents newly constructed enemy art leaking into memory.
+            if self.session.game_options().fog_of_war
+                && self
+                    .substrate
+                    .entities
+                    .get(stable_id)
+                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            {
+                for &viewer in fog_viewers(&self.session, &self.houses, &self.reveal_viewers).iter()
+                {
+                    let _seat = crate::sim::world::seat_map_walk(
+                        &self.session,
+                        &self.houses,
+                        context.terrain().or(self.map.resolved_terrain.as_ref()),
+                        viewer,
+                    );
+                    freeze_building_in_fog(
+                        &mut self.substrate.entities,
+                        &self.substrate.anims,
+                        &self.interner,
+                        &self.type_tech_levels,
+                        &self.session,
+                        &mut self.fog,
+                        &mut self.lifecycle_outputs,
+                        self.map.resolved_terrain.as_ref(),
+                        viewer,
+                        stable_id,
+                        false,
+                        context.reborrow(),
+                    );
+                }
+            }
+            // Ares 3.0 BuildingClass_Put_FirestormWall (10014A70, hook
+            // 0x440D01) connects a placed firestorm wall section to its
+            // neighbours (`UpdateFirewallLinks`).
+            if context.rules.ares()
+                && self
+                    .substrate
+                    .entities
+                    .get(stable_id)
+                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            {
+                self.ares_update_firewall_links(
+                    stable_id,
+                    context.rules(),
+                    context.registry(),
+                    context.effects(),
+                );
+            }
+            // Building440D07: recompute from the PRE-append House+68. Failed
+            // Mark and the earlier dead arms never reach it.
+            if let Some(owner) = self
+                .substrate
+                .entities
+                .get(stable_id)
+                .filter(|entity| entity.category() == EntityCategory::Structure)
+                .map(|entity| entity.owner())
+            {
+                recalculate_house_base_geometry(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    &self.substrate.occupancy,
+                    &self.substrate.raw_cell_occupation,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &mut self.houses,
+                    self.map.zone_grid.as_ref(),
+                    self.map.path_grid.as_deref(),
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    self.session.binary_frame(),
+                    owner,
+                    context.rules(),
+                );
+            }
+            // Building440D13: IncrementFactoryCount right after it.
+            HouseTracking::register_factory(&mut self.substrate, &mut self.houses, stable_id);
+            // Building440D1E, after IncrementFactoryCount and before +544.
+            if let Some(owner) = self
+                .substrate
+                .entities
+                .get(stable_id)
+                .filter(|entity| entity.category() == EntityCategory::Structure)
+                .map(|entity| entity.owner())
+            {
+                self.houses.request_house_tech_tree_recheck(owner);
+            }
+            append_live_build_const(
+                &self.substrate.entities,
                 &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
+                &mut self.houses,
+                stable_id,
+            );
+            Self::append_house_base_building(&self.substrate, &mut self.houses, stable_id);
+            if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+                // Building440D2D, after native House building registration.
+                entity.reset_building_health_sample_at_unlimbo();
+            }
+            // Residual (invisible): native marks at 0x00440C34, before
+            // 0x00440D07..0x00440D2D above; only House AI reads the marks.
+            mark_building_base_reservation_with_arg(
+                &mut self.substrate,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
                 &self.map.resolved_terrain,
-                self.map.smudge_grid.as_ref(),
-                &mut self.alpha_shapes,
                 stable_id,
-                context.rules(),
+                false,
+                context.reborrow(),
             );
-        }
-        self.refresh_building_walls(stable_id, context.rules(), false);
-        // While Ares plays, BuildingClass_Put_DontSpawnSpotlight (1004EA10,
-        // hook 0x441163) skips this: TechnoClass's Put hook built the light.
-        if !context.rules.ares() {
-            construct_spotlight(
-                &mut self.substrate,
+            light_building_at_unlimbo(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
                 &self.interner,
-                &mut self.terrain_objects,
-                self.object_placement_scope.depth(),
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.resolved_terrain.as_ref(),
-                &self.map.shared_cell_dummy,
-                self.map.smudge_grid.as_ref(),
-                self.session.binary_frame(),
+                &self.session,
+                &self.object_placement_scope,
+                &self.fog,
+                &mut self.lighting_sources,
+                &mut self.houses,
+                &self.map,
+                &mut self.power_states,
+                &self.trigger_runtime,
                 stable_id,
-                context.rules(),
+                context.reborrow(),
             );
+            self.apply_call_follow_ups(context.rules(), context.effects());
+            // Residual: 0x00440E02..0x00440E57. A LaserFencePost= building, in
+            // the world and not in limbo outside the placement scope
+            // (0x00A8E7AC), extends fence sections toward the posts in its four
+            // directions (0x00452DC0 with 0, 2, 4, 6) and reconnects
+            // (0x004533A0(1)). VERA has no fence sections: a mod's posts stand
+            // without a fence between them. No retail type is LaserFencePost=.
+            discover_building_owner_after_unlimbo(
+                &mut self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                &self.session,
+                &self.object_placement_scope,
+                &mut self.houses,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                stable_id,
+                context.reborrow(),
+            );
+            self.apply_call_follow_ups(context.rules(), context.effects());
+            // 0x00440E99..0x00440EB5: a type with NaturalParticleSystem=
+            // (Type+0x764) and no system yet (+0x30C) builds one. No retail
+            // BuildingType sets the key.
+            if self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|entity| {
+                    entity.category() == EntityCategory::Structure
+                        && entity.building.natural_particle_system.system().is_none()
+                })
+            {
+                construct_natural_particle_system(
+                    &mut self.substrate,
+                    &self.interner,
+                    &mut self.terrain_objects,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.projectiles,
+                    &self.map.resolved_terrain,
+                    &mut self.alpha_shapes,
+                    stable_id,
+                    context.rules(),
+                );
+            }
+            self.refresh_building_walls(stable_id, context.rules(), false);
+            // While Ares plays, BuildingClass_Put_DontSpawnSpotlight (1004EA10,
+            // hook 0x441163) skips this: TechnoClass's Put hook built the light.
+            if !context.rules.ares() {
+                construct_spotlight(
+                    &mut self.substrate,
+                    &self.interner,
+                    self.object_placement_scope.depth(),
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.map.shared_cell_dummy,
+                    self.session.binary_frame(),
+                    stable_id,
+                    context.rules(),
+                );
+            }
         }
         // Unlimbo44119C clears this object's retained primary before
         //448070 asks the owning house for another live primary.
@@ -1240,12 +1269,9 @@ impl Simulation {
             if request.logic_eligible {
                 logic_registered = register_logic_object(
                     &mut self.substrate,
-                    &mut self.terrain_objects,
                     &mut self.lifecycle_test_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    self.map.smudge_grid.as_ref(),
                     stable_id,
+                    crate::sim::world::ObjectKind::Entity,
                 );
             }
             // Unlimbo's AlphaShapeClass block follows the Logic registration.

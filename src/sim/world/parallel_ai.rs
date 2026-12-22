@@ -25,6 +25,7 @@ use crate::sim::bomb::BombList;
 use crate::sim::combat::world_receiver::{radiation_reaches_building, radiation_reaches_foot};
 use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::ext_modules::ExtModules;
+use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::rate_epilogue;
@@ -42,11 +43,9 @@ use crate::sim::world::idle_sleep::{IdleSleep, infantry_disturbed, power_note};
 use crate::sim::world::planning::PlanningState;
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
-use crate::sim::game_entity::GameEntity;
 use crate::sim::world::steady_ai::{
     LOCAL_TICK_CHARGE, LOCAL_TICK_FIRING_COUNTER, LOCAL_TICK_FLASHING, LOCAL_TICK_ROCKING,
-    LOCAL_TICK_VOXEL_RECOIL, SteadyOrLocalTicks, passive_block_due,
-    steady_candidate_or_local_ticks, steady_visit,
+    LOCAL_TICK_VOXEL_RECOIL, passive_block_due, planned_local_ticks, steady_visit,
 };
 use crate::sim::world::techno_ai::{
     Healing, PlannedPassiveScan, ScanAnswer, ScanBatch, SteadyHandler, area_guard_rate_epilogue,
@@ -343,15 +342,14 @@ fn compute_pre_move_one(
         return PreMovePlan::Deferred;
     };
     let object = view.rules.object_by_handle(handle);
-    let (newly_steady, local_ticks) = if already_steady {
-        (false, 0)
+    let local_ticks = if already_steady {
+        0
+    } else if let Some(ticks) = planned_local_ticks(view, slot, entity, object, handle) {
+        ticks
     } else {
-        match steady_candidate_or_local_ticks(view, slot, entity, object, handle) {
-            SteadyOrLocalTicks::Steady => (true, 0),
-            SteadyOrLocalTicks::LocalTicks(ticks) => (false, ticks),
-            SteadyOrLocalTicks::Deferred => return PreMovePlan::Deferred,
-        }
+        return PreMovePlan::Deferred;
     };
+    let newly_steady = !already_steady && local_ticks == 0;
     let entered_quiet = already_steady && world.entities.is_quiet_at(slot);
     #[cfg(debug_assertions)]
     if entered_quiet {
@@ -369,12 +367,12 @@ fn compute_pre_move_one(
         );
     }
     let status = world.entities.status_at(slot);
-    if status.is_dying()
-        || !status.is_object_alive()
-        || (!entered_quiet && (entity.ai_frozen(status) || entity.active_tube().is_some()))
-    {
+    if status.is_dying() || !status.is_object_alive() {
         return PreMovePlan::Deferred;
     }
+    // Both the cached decision and a fresh plan require an actor outside
+    // tunnels with no warp work. Entering either wakes the actor.
+    debug_assert!(!entity.ai_frozen(status) && entity.active_tube().is_none());
     let retry = if already_steady {
         PreMovePlan::DeferredFullAi
     } else {
@@ -1121,6 +1119,40 @@ mod tests {
     }
 
     #[test]
+    fn both_warp_writers_cancel_a_steady_turn_before_planning() {
+        let rules = minimal_rules();
+        for delayed in [false, true] {
+            let mut sim = rival_arena(&rules, 0x33);
+            sim.session_mut_for_test()
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+            sim.sleep_idle_objects(true);
+            let tank = sim
+                .spawn_object("MTNK", "Americans", 12, 12, 0, &rules)
+                .unwrap();
+            let entities = &mut sim.substrate.entities;
+            entities.set_steady(tank);
+            assert!(entities.is_steady(tank));
+            if delayed {
+                entities
+                    .get_mut(tank)
+                    .unwrap()
+                    .seldom
+                    .warp_in_extra_delay
+                    .keep_until(2);
+            } else {
+                entities.status_mut(tank).unwrap().enter_warp_out();
+            }
+            assert!(!entities.is_steady(tank));
+            let dummy = sim.effective_shared_cell_dummy();
+            let view = make_view(&sim, &rules, &dummy);
+            assert!(matches!(
+                compute_pre_move_batch(&view, &[tank])[0],
+                PreMovePlan::Deferred
+            ));
+        }
+    }
+
+    #[test]
     fn mutated_steady_unit_rejects_pure_commit_and_falls_back() {
         let rules = minimal_rules();
         let mut sim = rival_arena(&rules, 0x33);
@@ -1289,12 +1321,12 @@ mod tests {
 
     #[test]
     fn logic_remove_and_reappend_is_filtered_by_initial_append_watermark() {
-        let mut logic = crate::sim::world::logic_vector::LogicVector::new();
+        let mut logic = crate::sim::world::LogicVector::new();
         logic
-            .try_push(10, crate::sim::world::ObjectKind::Entity)
+            .try_push_for_test(10, crate::sim::world::ObjectKind::Entity)
             .unwrap();
         logic
-            .try_push(20, crate::sim::world::ObjectKind::Entity)
+            .try_push_for_test(20, crate::sim::world::ObjectKind::Entity)
             .unwrap();
         let initial_mark = logic.append_watermark();
         let removals_before = logic.removals();
@@ -1304,7 +1336,7 @@ mod tests {
 
         assert!(logic.remove_first(20));
         logic
-            .try_push(20, crate::sim::world::ObjectKind::Entity)
+            .try_push_for_test(20, crate::sim::world::ObjectKind::Entity)
             .unwrap();
         assert_ne!(logic.removals(), removals_before);
         // Re-appended id has append_number >= initial_mark, so Phase 1-3 skips
@@ -1315,8 +1347,12 @@ mod tests {
                 .is_some_and(|n| n < initial_mark)
         );
         let mut mark = initial_mark;
-        assert_eq!(logic.next_appended_since(&mut mark), Some(20));
-        assert_eq!(logic.next_appended_since(&mut mark), None);
+        let mut cursor = 0;
+        assert_eq!(
+            logic.next_appended_entry_at(&mut mark, &mut cursor),
+            Some((20, initial_mark))
+        );
+        assert_eq!(logic.next_appended_entry_at(&mut mark, &mut cursor), None);
     }
 
     #[test]
@@ -1404,6 +1440,7 @@ mod tests {
         crate::sim::bomb::bomb_attach(
             &mut sim.substrate,
             &sim.interner,
+            &sim.houses,
             &sim.house_alliances,
             &mut sim.sound_events,
             sim.map.resolved_terrain.as_ref(),
@@ -1495,6 +1532,7 @@ mod tests {
             crate::sim::bomb::bomb_attach(
                 &mut sim.substrate,
                 &sim.interner,
+                &sim.houses,
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 sim.map.resolved_terrain.as_ref(),
@@ -1620,14 +1658,8 @@ mod tests {
             .0;
 
         // Drain touch logs and snapshot hand_outs before any client-local UI ops.
-        let _ = sim
-            .substrate
-            .entities
-            .take_touched(crate::sim::entity_store::TouchReader::BlockerPlane);
-        let _ = sim
-            .substrate
-            .entities
-            .take_touched(crate::sim::entity_store::TouchReader::ExpiryListeners);
+        let _ = sim.substrate.entities.take_blocker_sources(false);
+        let _ = sim.substrate.entities.take_expiry_touches_for_test();
         let hand_outs_before = sim.substrate.entities.hand_outs();
 
         // Selecting a steady+quiet unit via Command::Select must not wake it,
@@ -1643,10 +1675,8 @@ mod tests {
         assert!(
             sim.substrate
                 .entities
-                .get(selected_id)
+                .hot_of(selected_id)
                 .expect("selected")
-                .seldom
-                .selection
                 .is_selected()
         );
         assert!(sim.substrate.entities.is_steady_at(selected_slot));
@@ -1718,13 +1748,37 @@ mod tests {
             },
             Some(&rules),
         ));
+        // Live input changes use the same local bit writes as snapshots.
+        use crate::sim::command::{Command, SelectionMutation};
+        for mutation in [
+            SelectionMutation {
+                select: vec![selected_id, steady_ally],
+                ..Default::default()
+            },
+            SelectionMutation {
+                deselect: vec![steady_ally],
+                ..Default::default()
+            },
+            SelectionMutation {
+                clear: true,
+                ..Default::default()
+            },
+        ] {
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::SelectGesture {
+                    mutation,
+                    planning: false
+                },
+                Some(&rules),
+            ));
+        }
+        assert!(!sim.substrate.entities.is_selected(steady_ally));
         assert!(
             !sim.substrate
                 .entities
-                .get(selected_id)
+                .hot_of(selected_id)
                 .expect("selected")
-                .seldom
-                .selection
                 .is_selected()
         );
         assert!(sim.substrate.entities.is_steady_at(selected_slot));
@@ -1743,13 +1797,13 @@ mod tests {
         assert!(matches!(
             sim.substrate
                 .entities
-                .take_touched(crate::sim::entity_store::TouchReader::BlockerPlane),
+                .take_blocker_sources(false),
             crate::sim::touch_log::Touched::Ids(ref list) if list.is_empty()
         ));
         assert!(matches!(
             sim.substrate
                 .entities
-                .take_touched(crate::sim::entity_store::TouchReader::ExpiryListeners),
+                .take_expiry_touches_for_test(),
             crate::sim::touch_log::Touched::Ids(ref list) if list.is_empty()
         ));
     }
@@ -2306,18 +2360,12 @@ mod tests {
         sim.substrate.entities.publish_resting_marks_at_slot(
             target_slot,
             target_id,
-            None,
-            true,
-            false,
-            false,
+            crate::sim::entity_store::RestDecision::STEADY,
         );
         sim.substrate.entities.publish_resting_marks_at_slot(
             watcher_slot,
             watcher_id,
-            None,
-            true,
-            false,
-            false,
+            crate::sim::entity_store::RestDecision::STEADY,
         );
         sim.substrate.entities.begin_pass();
 

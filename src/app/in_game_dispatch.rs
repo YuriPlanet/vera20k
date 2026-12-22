@@ -35,6 +35,7 @@ use crate::app::input::entity_pick::{
     pick_entity_at_point,
 };
 use crate::app::input::sidebar_eva;
+use crate::app::input::state::SelectAction;
 use crate::app::maps::Maps;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
@@ -46,7 +47,6 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
-use crate::sim::selection::SelectAction;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::sidebar::SidebarAction;
 
@@ -115,7 +115,7 @@ pub(crate) fn tactical_mouse(
                 // 1 (0x0063A736), so LeftDown never arms a band. RESIDUAL:
                 // natively it skips the capture too; here the capture is kept
                 // so the release still reaches `connect_at_cursor`.
-                let press_on_hover_node = crate::app::input::planning_mode::hover_node(
+                let pressed_hover_node = crate::app::input::planning_mode::hover_node(
                     platform,
                     renderer,
                     frontend.chrome.screen(),
@@ -128,8 +128,12 @@ pub(crate) fn tactical_mouse(
                         match_state.sim_runtime.rules(),
                     ),
                     settings,
-                )
-                .is_some();
+                );
+                crate::app::input::planning_mode::note_left_press(
+                    &mut match_state.input,
+                    pressed_hover_node,
+                );
+                let press_on_hover_node = pressed_hover_node.is_some();
                 // gamemd takes the mouse capture on the press edge whether or
                 // not the band drag arms: the modal gates live inside the
                 // drag-arm helper 0x004AC310, not around the capture. The

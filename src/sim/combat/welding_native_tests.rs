@@ -6,12 +6,9 @@ use super::*;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_state::HouseState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
-use crate::sim::particles::ParticleSystem;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::rng::SimRng;
 use crate::sim::world::intern_rule_type_ids;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::set_logic_order_for_test;
 use glam::IVec3;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -105,22 +102,16 @@ fn scene(rules: &RuleSet, cursor: &Value) -> (Simulation, Roles) {
     }
     // These actors are constructor/coordinate priors, not live Unit AI.
     // Only the real constructed System enters Logic in this comparison.
-    set_logic_order_for_test(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        Vec::new(),
-    );
+    sim.set_logic_order_for_test(Vec::new());
     sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
         int(cursor) as u32
     ));
     (sim, roles)
 }
 
-fn system_state(system: &ParticleSystem, roles: &Roles) -> Value {
-    json!({
+fn system_state(sim: &Simulation, id: u64, roles: &Roles) -> Option<Value> {
+    let system = sim.particle_systems().get(id)?;
+    Some(json!({
         "native_id":system.native_unique_id(), "position":system.coords().to_array(),
         "offset":system.offset().to_array(), "target_coords":system.target_coords().to_array(),
         "owner":system.owner_entity().map(|id|roles.iter().find(|(_,value)|**value==id).unwrap().0),
@@ -132,8 +123,8 @@ fn system_state(system: &ParticleSystem, roles: &Roles) -> Value {
         // the absence of an active setter and does not store a second flag.
         "direction_used":false, "particle_count":system.particles().len(),
         "particle_native_ids":system.particles().iter().map(|p|p.native_unique_id()).collect::<Vec<_>>(),
-        "alive":system.alive(), "logic":system.in_logic_vector(),
-    })
+        "alive":system.alive(), "logic":sim.in_logic_vector(id),
+    }))
 }
 
 fn rng(sim: &Simulation) -> [String; 3] {
@@ -313,9 +304,7 @@ fn original_particle_constructor_separates_supplied_coordinate_from_owner_target
             &mut sim.native_unique_ids,
             &mut sim.lifecycle_test_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             sim.map.resolved_terrain.as_ref(),
-            sim.map.smudge_grid.as_ref(),
             &mut sim.alpha_shapes,
             rules
                 .ps_type_id_by_name(input["system_type"].as_str().unwrap())
@@ -329,7 +318,7 @@ fn original_particle_constructor_separates_supplied_coordinate_from_owner_target
         )
         .unwrap();
         assert_eq!(
-            system_state(sim.particle_systems().get(id).unwrap(), &roles),
+            system_state(&sim, id, &roles).unwrap(),
             row["state"],
             "{}",
             row["name"]
@@ -359,9 +348,7 @@ fn birth(rules: &RuleSet, row: &Value) -> (Simulation, Roles, u64) {
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         rules.ps_type_id_by_name("WeldingSys").unwrap(),
         xyz(&row["supplied_muzzle"]),
@@ -498,10 +485,7 @@ fn original_welding_pointer_expiry_and_target_setters_preserve_their_distinct_au
         let before = rng(&sim);
         if input["receiver"] == "system" {
             systems += 1;
-            assert_eq!(
-                system_state(sim.particle_systems().get(id).unwrap(), &roles),
-                row["before"]
-            );
+            assert_eq!(system_state(&sim, id, &roles).unwrap(), row["before"]);
             // Original62FE90 does not read the removal-control argument.
             // Broadcast integration (both controls) also has lifecycle tests.
             assert!(
@@ -509,10 +493,7 @@ fn original_welding_pointer_expiry_and_target_setters_preserve_their_distinct_au
                     .particle_systems
                     .pointer_expired(id, roles[input["expired"].as_str().unwrap()])
             );
-            assert_eq!(
-                system_state(sim.particle_systems().get(id).unwrap(), &roles),
-                row["after"]
-            );
+            assert_eq!(system_state(&sim, id, &roles).unwrap(), row["after"]);
             assert_eq!(
                 sim.entities()
                     .get(roles["owner"])
@@ -547,7 +528,7 @@ fn original_welding_pointer_expiry_and_target_setters_preserve_their_distinct_au
                     expected["spark_link"].as_str()
                 );
                 assert_eq!(
-                    system_state(sim.particle_systems().get(id).unwrap(), &roles),
+                    system_state(&sim, id, &roles).unwrap(),
                     ordinary["systems"][0],
                     "changing TarCom does not rewrite the constructed System's target"
                 );
@@ -583,7 +564,7 @@ fn original_welding_pointer_expiry_and_target_setters_preserve_their_distinct_au
                 row["after"]["spark_link"].as_str()
             );
             assert_eq!(
-                system_state(sim.particle_systems().get(id).unwrap(), &roles),
+                system_state(&sim, id, &roles).unwrap(),
                 ordinary["systems"][0]
             );
         }
@@ -670,7 +651,7 @@ fn original_welding_live_logic_boundaries_match_rng_ids_children_and_same_pass_l
     let row = &native()["live_case"];
     let (mut sim, roles, id) = birth(&retail.rules, &row["birth"]);
     assert_eq!(
-        system_state(sim.particle_systems().get(id).unwrap(), &roles),
+        system_state(&sim, id, &roles).unwrap(),
         row["birth"]["systems"][0]
     );
     sim.scenario_rng =
@@ -705,7 +686,7 @@ fn original_welding_live_logic_boundaries_match_rng_ids_children_and_same_pass_l
         }
         if tick == int(&retirement["tick"]) {
             assert_eq!(
-                system_state(sim.particle_systems().get(id).unwrap(), &roles),
+                system_state(&sim, id, &roles).unwrap(),
                 retirement["system"],
                 "last allocated body before the actual drain"
             );
@@ -763,10 +744,7 @@ fn original_welding_live_logic_boundaries_match_rng_ids_children_and_same_pass_l
             .find(|expected| int(&expected["tick"]) == tick)
         {
             assert_eq!(
-                sim.particle_systems()
-                    .get(id)
-                    .map(|system| system_state(system, &roles))
-                    .unwrap_or(Value::Null),
+                system_state(&sim, id, &roles).unwrap_or(Value::Null),
                 expected["system"],
                 "visit{tick}"
             );

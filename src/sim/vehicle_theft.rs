@@ -31,98 +31,40 @@ pub(crate) enum VehicleCaptureMode {
     Drive,
 }
 
-/// Installed Ares TechnoExt+68/+6C/+70; +338 remains the existing captor
-/// type owner. Copy only the accumulator, never a donor's rank cache.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CapturedDriver {
-    owner: Option<crate::sim::intern::InternedId>,
-    health: i32,
-    experience: crate::util::native_x87::NativeF32Bits,
-}
-
-impl Default for CapturedDriver {
-    fn default() -> Self {
-        // Techno ctor hook6F3260 ->10046F70 ->10042CA0; stores
-        // 10042DB5/10042DC8/10042DCF initialize experience0, health-1, NULL.
-        Self {
-            owner: None,
-            health: -1,
-            experience: crate::util::native_x87::NativeF32Bits::from_bits(0),
-        }
-    }
-}
-
-/// TechnoExt constructor10042CA0 and capture10045D21..10045D55. The fatal
-/// receiver1004650F marks the survivor pass once before its refusal gates.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct VehicleDriverState {
-    captured: CapturedDriver,
-    killed: bool,
-    survivors_handled: bool,
-    /// TechnoExt+B0 selects the Script67 variant of Foot's vt+34C seek.
-    #[serde(default)]
-    vehicle_seek: bool,
-}
-
-impl VehicleDriverState {
-    pub(crate) fn killed(&self) -> bool {
-        self.killed
-    }
-
-    /// Ares100456E8..100456F5 copies the new HouseType's MultiplayPassive,
-    /// before even testing whether the owner itself changes.
-    pub(crate) fn set_killed_from_owner(&mut self, passive: bool) {
-        self.killed = passive;
-    }
-
-    pub(crate) fn set_vehicle_seek(&mut self, value: bool) {
-        self.vehicle_seek = value;
-    }
-
-    pub(crate) fn vehicle_seek(&self) -> bool {
-        self.vehicle_seek
-    }
-    pub(crate) fn record_captor(
-        &mut self,
-        owner: crate::sim::intern::InternedId,
-        health: i32,
-        experience: crate::util::native_x87::NativeF32Bits,
-    ) {
-        self.captured = CapturedDriver {
-            owner: Some(owner),
-            health,
-            experience,
-        };
-    }
-
-    pub(crate) fn restore_driver(&mut self) {
-        self.killed = false;
-    }
-
-    pub(crate) fn begin_survivor_release(&mut self, ignore_defenses: bool) -> bool {
-        let handled = self.survivors_handled;
-        self.survivors_handled = true;
-        !handled && !self.killed && !ignore_defenses
-    }
-
-    pub(crate) fn captured(&self) -> CapturedDriver {
-        self.captured
-    }
-}
-
-impl CapturedDriver {
-    pub(crate) fn owner(self) -> Option<crate::sim::intern::InternedId> {
-        self.owner
-    }
-    pub(crate) fn health(self) -> i32 {
-        self.health
-    }
-    pub(crate) fn experience(self) -> crate::util::native_x87::NativeF32Bits {
-        self.experience
-    }
+/// Stock infantry vehicle-theft cursor/click result for a `VehicleThief=yes`
+/// actor over a vehicle-like target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StockVehicleThiefAction {
+    /// Capture the non-own target vehicle.
+    Capture,
+    /// Select-only refusal for trains or truce-protected harvesters.
+    Select,
 }
 
 impl Simulation {
+    /// Stock `VehicleThief=yes` cursor/click check for a player-controlled
+    /// infantryman over a vehicle-like object. Trains and harvesters protected
+    /// by harvester truce answer `Select`; other non-own vehicles answer
+    /// `Capture`; own non-train vehicles fall through as `None`.
+    pub fn stock_vehicle_thief_action(
+        &self,
+        control: &crate::sim::world::ControlProjection<'_>,
+        actor_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+    ) -> Option<StockVehicleThiefAction> {
+        stock_vehicle_thief_action(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            self.map.resolved_terrain.as_ref(),
+            control,
+            actor_id,
+            target_id,
+            rules,
+        )
+    }
+
     /// Infantry WhatAction51E7A6's human-house prefix, then the installed
     /// Ares hook10049690: successful admission returns Capture9 at51E84B.
     /// Command producers and cursor feedback share this read-only action.
@@ -146,6 +88,68 @@ impl Simulation {
             rules,
         )
     }
+}
+
+/// Stock `VehicleThief=yes` cursor/click check for a player-controlled
+/// infantryman over a vehicle-like object.
+#[allow(clippy::too_many_arguments)]
+pub fn stock_vehicle_thief_action(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    control: &crate::sim::world::ControlProjection<'_>,
+    actor_id: u64,
+    target_id: u64,
+    rules: &RuleSet,
+) -> Option<StockVehicleThiefAction> {
+    let actor = entities.get(actor_id)?;
+    if actor.category() != EntityCategory::Infantry || !control.can_order(actor.owner()) {
+        return None;
+    }
+    let actor_type = entity_object_type(interner, actor, rules)?;
+    if !actor_type.vehicle_thief {
+        return None;
+    }
+    let (target, target_status) = entities.get_with_status(target_id)?;
+    let target_type = entity_object_type(interner, target, rules)?;
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+    let low_flying = || match cells.as_ref() {
+        Some(cells) => crate::sim::movement::air_movement::is_low_flying_in_query(
+            target,
+            target_status,
+            cells,
+            Some((rules, interner)),
+        ),
+        None => crate::sim::movement::air_movement::is_low_flying(
+            target,
+            target_status,
+            None,
+            Some((rules, interner)),
+        ),
+    };
+    if !crate::sim::combat::vehicle_like(
+        target.category(),
+        target_type.non_vehicle,
+        target_type.is_1x1_with_undeploy(),
+        low_flying,
+    ) {
+        return None;
+    }
+    if target_type.is_train {
+        return Some(StockVehicleThiefAction::Select);
+    }
+    if target.owner() == actor.owner() {
+        return None;
+    }
+    if target.category() == EntityCategory::Unit
+        && session
+            .truce_harvester_types(rules, interner)
+            .contains(&target.type_ref())
+    {
+        return Some(StockVehicleThiefAction::Select);
+    }
+    Some(StockVehicleThiefAction::Capture)
 }
 
 /// Infantry WhatAction51E7A6's human-house prefix, then the installed

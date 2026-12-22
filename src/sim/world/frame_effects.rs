@@ -289,6 +289,14 @@ pub trait FrameClient {
         _text: crate::sim::bounty::BountyText,
     ) {
     }
+    /// See [`FrameEffects::with_damage_text`].
+    fn damage_text(
+        &mut self,
+        _sim: ClientWorld<'_>,
+        _rules: &RuleSet,
+        _notice: crate::sim::combat::damage_text::DamageTextNotice,
+    ) {
+    }
     /// See [`FrameEffects::with_production_request_cleared`].
     fn production_request_cleared(&mut self, _type_id: crate::sim::production::BuildTypeId) {}
 }
@@ -311,7 +319,15 @@ pub struct FrameEffects<'a> {
     command_applied: Option<&'a mut dyn FnMut(&Simulation, &CommandRecord, bool)>,
     bounty_text:
         Option<&'a mut dyn FnMut(ClientWorld<'_>, &RuleSet, crate::sim::bounty::BountyText)>,
+    damage_text: Option<
+        &'a mut dyn FnMut(
+            ClientWorld<'_>,
+            &RuleSet,
+            crate::sim::combat::damage_text::DamageTextNotice,
+        ),
+    >,
     production_factories: &'a [crate::sim::production::ProductionFactoryVisit],
+    production_sidebar: Option<&'a crate::sim::production::ProductionSidebar>,
     production_request_cleared: Option<&'a mut dyn FnMut(crate::sim::production::BuildTypeId)>,
     client: Option<&'a mut dyn FrameClient>,
 }
@@ -339,7 +355,9 @@ impl<'a> FrameEffects<'a> {
             before_logic: None,
             command_applied: None,
             bounty_text: None,
+            damage_text: None,
             production_factories: &[],
+            production_sidebar: None,
             production_request_cleared: None,
             client: None,
         }
@@ -359,7 +377,9 @@ impl<'a> FrameEffects<'a> {
             before_logic: self.before_logic.as_deref_mut().map(|f| f as _),
             command_applied: self.command_applied.as_deref_mut().map(|f| f as _),
             bounty_text: self.bounty_text.as_deref_mut().map(|f| f as _),
+            damage_text: self.damage_text.as_deref_mut().map(|f| f as _),
             production_factories: self.production_factories,
+            production_sidebar: self.production_sidebar,
             production_request_cleared: self
                 .production_request_cleared
                 .as_deref_mut()
@@ -466,6 +486,36 @@ impl<'a> FrameEffects<'a> {
         Self {
             bounty_text: Some(boundary),
             ..self
+        }
+    }
+
+    /// Client-only damage-number display at the damage-end hook. The
+    /// simulation has already committed the damage; the callback only reads
+    /// the snapshot.
+    pub fn with_damage_text(
+        self,
+        boundary: &'a mut dyn FnMut(
+            ClientWorld<'_>,
+            &RuleSet,
+            crate::sim::combat::damage_text::DamageTextNotice,
+        ),
+    ) -> Self {
+        Self {
+            damage_text: Some(boundary),
+            ..self
+        }
+    }
+
+    pub(crate) fn emit_damage_text(
+        &mut self,
+        world: ClientWorld<'_>,
+        rules: &RuleSet,
+        notice: crate::sim::combat::damage_text::DamageTextNotice,
+    ) {
+        if let Some(boundary) = self.damage_text.as_deref_mut() {
+            boundary(world, rules, notice);
+        } else if let Some(client) = self.client.as_deref_mut() {
+            client.damage_text(world, rules, notice);
         }
     }
 
@@ -580,8 +630,29 @@ impl<'a> FrameEffects<'a> {
     ) -> Self {
         Self {
             production_factories: visits,
+            production_sidebar: None,
             ..self
         }
+    }
+
+    /// A local player supplies all retained buttons for cancellation and
+    /// only the linked ones for completion. Receivers use the issued events.
+    pub fn with_production_sidebar(
+        self,
+        sidebar: Option<&'a crate::sim::production::ProductionSidebar>,
+    ) -> Self {
+        Self {
+            production_factories: sidebar.map_or(&[], |strip| strip.links.as_slice()),
+            production_sidebar: sidebar,
+            ..self
+        }
+    }
+
+    pub(crate) fn production_sidebar(
+        &self,
+        owner: InternedId,
+    ) -> Option<&'a crate::sim::production::ProductionSidebar> {
+        self.production_sidebar.filter(|strip| strip.owner == owner)
     }
 
     /// Clear the same strip entry's request synchronously at6A8F42, even if

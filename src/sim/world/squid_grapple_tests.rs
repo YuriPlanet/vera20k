@@ -1202,7 +1202,10 @@ fn compare_native_anim(scene: &Encounter, id: u64, expected: &serde_json::Value,
     );
     assert!(!scene.sim.substrate.pending_delete.contains_object(&id));
     if let Some(registered) = expected.get("logic_registered") {
-        assert_eq!(json!(anim.in_logic_vector()), *registered);
+        assert_eq!(
+            json!(scene.sim.in_logic_vector(anim.stable_id())),
+            *registered
+        );
     }
     if let Some(layers) = expected.get("display_layers") {
         let actual: Vec<_> = scene

@@ -242,6 +242,10 @@ pub(super) fn hash_entity(
         b"phobos-shield-v1".hash(hasher);
         shield.hash(hasher);
     }
+    if let Some(shield) = &entity.seldom.saved_shield {
+        b"phobos-shield-saved-v1".hash(hasher);
+        shield.hash(hasher);
+    }
     // The Techno's shared animation interval decides a later detonation, so
     // it is live state in every build even when no Phobos feature is compiled.
     entity
@@ -491,7 +495,7 @@ pub(super) fn hash_entity(
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
     if entity.category() != crate::map::entities::EntityCategory::Infantry
-        && let Some(animation) = entity.animation.as_ref()
+        && let Some(animation) = hot.animation()
     {
         b"entity-animation-v1".hash(hasher);
         animation.sequence().hash(hasher);
@@ -672,6 +676,15 @@ pub(super) fn hash_entity(
     if *entity.flight_attitude() != Default::default() {
         0x2e8_u32.hash(hasher);
         entity.flight_attitude().hash(hasher);
+    }
+    if let Some(attitude) = entity.kratos_aircraft_attitude() {
+        if attitude.is_active() {
+            0x3a71_u32.hash(hasher);
+            attitude.pitch_bits().hash(hasher);
+            attitude.target_bits().hash(hasher);
+            attitude.location.hash(hasher);
+            attitude.type_ref.hash(hasher);
+        }
     }
     entity.foot_speed.crate_multiplier().hash(hasher);
     hot.foot_occupation_enabled().get().hash(hasher);

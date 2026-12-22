@@ -1165,55 +1165,6 @@ fn break_depot_contact(
     }
 }
 
-/// The pending entry (QueueUpToEnter, `Unit+0x500`): the Techno a Foot waits
-/// to enter, independent of its Radio contacts. The Techno constructor
-/// clears it (`0x006F310C`).
-///
-/// - [`Self::install`]: the class destination setters' Enter arms: the
-///   Infantry setter's for a Unit or Building already in radio contact
-///   (`0x0051AC6D..0x0051ACC5`); the Unit setter's for a Unit or a
-///   `UnitAbsorb=` building while it holds no contact (`0x00741C4F..
-///   0x00741CCC`, `0x00741CE5..0x00741D0D`); and the `UnitRepair=` arms
-///   (`UnitClass::Set_Destination` `0x00741D9F`, `AircraftClass::
-///   Set_Destination` `0x0041ABC4`), for a building holding no free slot.
-/// - [`Self::clear`]: `FootClass::TryEnterTransport`'s admission, refusal
-///   and dead-building drop (`0x0070D84F`, `0x0070D87F`, `0x0070D8D8`), its
-///   parking tail's dead-building drop (`0x0070D96D`), the depot's release
-///   arms (`BuildingClass::MissionRepairAndProduce`: `0x0044BEE2`,
-///   `0x0044BFB5`, `0x0044C3D6`, `0x0044C4B1`), the depot's death
-///   (`BuildingClass::ReceiveDamage`, `0x004425AA`) and an order event
-///   (`EventClass::Execute`, `0x004C7353`).
-/// - [`Self::expire`]: `TechnoClass::PointerExpired`'s clear of a matching
-///   entry (`0x00707AF5`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct PendingEntry(Option<u64>);
-
-impl PendingEntry {
-    /// The Techno waited for.
-    pub(crate) const fn get(self) -> Option<u64> {
-        self.0
-    }
-
-    /// A class destination setter's store of the Techno it waits for (see the
-    /// type).
-    pub(crate) fn install(&mut self, target: u64, _: crate::sim::game_entity::NameNote) {
-        self.0 = Some(target);
-    }
-
-    /// Drop the entry (see the type).
-    pub(crate) fn clear(&mut self) {
-        self.0 = None;
-    }
-
-    /// PointerExpired: drop the entry only when it is `expired`.
-    pub(crate) fn expire(&mut self, expired: u64) {
-        if self.0 == Some(expired) {
-            self.0 = None;
-        }
-    }
-}
-
 /// A fixture's pending entry.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn set_pending_entry(entities: &mut EntityStore, id: u64, depot: Option<u64>) {
@@ -1550,6 +1501,34 @@ fn distance_to_pad(
     ))
 }
 
+fn within_repair_radius(distance: i32, hover_or_ship: bool) -> bool {
+    distance < if hover_or_ship { 200 } else { 100 }
+}
+
+fn on_repair_pad(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+    depot: u64,
+    unit: u64,
+) -> bool {
+    // `0x0044C75E..0x0044C78F`: the 200-lepton radius is for the Hover
+    // (CLSID literal at 0x7E9A40) and Ship (0x7E9AB0) locomotors.
+    let hover_or_ship = entities
+        .get(unit)
+        .and_then(|e| e.locomotor.as_ref())
+        .is_some_and(|l| {
+            matches!(
+                l.active_kind(),
+                crate::rules::locomotor_type::LocomotorKind::Hover
+                    | crate::rules::locomotor_type::LocomotorKind::Ship
+            )
+        });
+    distance_to_pad(entities, interner, resolved_terrain, rules, depot, unit)
+        .is_some_and(|d| within_repair_radius(d, hover_or_ship))
+}
+
 ///44BC01/44BDCA/44BFEF: restore SpecialAnimThree and ActiveAnim through the
 /// existing slot owner. These calls may construct animations and draw RNG.
 fn idle_service_art(
@@ -1597,9 +1576,7 @@ fn idle_service_art(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            smudge_grid_slot.as_ref(),
             &mut *alpha_shapes,
             depot,
             8,
@@ -1610,9 +1587,7 @@ fn idle_service_art(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            smudge_grid_slot.as_ref(),
             &mut *alpha_shapes,
             depot,
             11,
@@ -1687,9 +1662,7 @@ fn idle_service_art(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            smudge_grid_slot.as_ref(),
             &mut *alpha_shapes,
             depot,
             8,
@@ -1700,9 +1673,7 @@ fn idle_service_art(
             &mut *fog,
             &mut *sounds,
             &mut *projectiles,
-            &mut *waves,
             &mut *expiry_listeners,
-            smudge_grid_slot.as_ref(),
             &mut *alpha_shapes,
             depot,
             11,
@@ -1923,9 +1894,7 @@ fn construction_yard_repair(
                 &mut *fog,
                 &mut *sounds,
                 &mut *projectiles,
-                &mut *waves,
                 &mut *expiry_listeners,
-                smudge_grid_slot.as_ref(),
                 &mut *alpha_shapes,
                 yard,
                 7,
@@ -2139,29 +2108,34 @@ pub(crate) fn mission_repair(
         }
         return Some(1);
     };
+    // A new contact can inherit the previous unit's active service phase.
+    // Keep its approach order, but require admission before any paid work.
+    if rules.general.fix_original_bugs
+        && matches!(status, 1 | 2)
+        && !on_repair_pad(
+            &sim.substrate.entities,
+            &sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            rules,
+            depot,
+            unit,
+        )
+    {
+        sim.substrate
+            .entities
+            .mission_mut(depot)?
+            .set_handler_state(0);
+        return Some(1);
+    }
     if status == 0 {
         sim.substrate
             .entities
             .get_mut(depot)?
             .mission_leaf
             .set_building_ready_latch(0);
-        // `0x0044C75E..0x0044C78F`: the 200-lepton radius is for the Hover
-        // (CLSID literal at 0x7E9A40) and Ship (0x7E9AB0) locomotors.
-        let hover_or_ship = sim
-            .substrate
-            .entities
-            .get(unit)
-            .and_then(|e| e.locomotor.as_ref())
-            .is_some_and(|l| {
-                matches!(
-                    l.active_kind(),
-                    crate::rules::locomotor_type::LocomotorKind::Hover
-                        | crate::rules::locomotor_type::LocomotorKind::Ship
-                )
-            });
         if radio::transmit_to_contact(sim, depot, RadioMessage::NeedToMove, rules, frame_effects)
             == RadioResponse::Roger
-            && distance_to_pad(
+            && on_repair_pad(
                 &sim.substrate.entities,
                 &sim.interner,
                 sim.map.resolved_terrain.as_ref(),
@@ -2169,7 +2143,6 @@ pub(crate) fn mission_repair(
                 depot,
                 unit,
             )
-            .is_some_and(|d| d < if hover_or_ship { 200 } else { 100 })
         {
             sim.substrate
                 .entities
@@ -2468,6 +2441,7 @@ mod frame_tests;
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
+
     use crate::map::entities::EntityCategory;
     use crate::rules::ini_parser::IniFile;
     use crate::sim::combat::Health;
@@ -2475,6 +2449,14 @@ mod tests {
     use crate::sim::game_entity::GameEntity;
     use crate::sim::movement::locomotor::MovementLayer;
     use crate::sim::occupancy::CellListInsertion;
+
+    #[test]
+    fn p29_repair_radius_is_exclusive() {
+        for (hover_or_ship, limit) in [(false, 100), (true, 200)] {
+            assert!(within_repair_radius(limit - 1, hover_or_ship));
+            assert!(!within_repair_radius(limit, hover_or_ship));
+        }
+    }
 
     /// Every initialized45C300 row comes from saved original execution,
     /// including omitted/repeated entries and the empty0x0 row.

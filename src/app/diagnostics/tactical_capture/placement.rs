@@ -135,15 +135,16 @@ pub(crate) fn first_valid_placement(
     if path_grid.width() == 0 || path_grid.height() == 0 {
         return Err(PlacementSearchError::EmptyPathGrid);
     }
-    let anchor_valid = sim
-        .entities()
-        .get_with_status(anchor_yard_id)
-        .is_some_and(|(entity, status)| {
-            status.is_active()
-                && entity.category() == EntityCategory::Structure
-                && sim.interner().resolve(entity.owner()) == owner
-                && (entity.position.rx(), entity.position.ry()) == anchor_cell
-        });
+    let anchor_valid =
+        sim.entities()
+            .get_with_status(anchor_yard_id)
+            .is_some_and(|(entity, status)| {
+                status.is_active()
+                    && entity.category() == EntityCategory::Structure
+                    && (sim.interner().resolve(entity.owner()) == owner
+                        || sim.house_display_name(entity.owner()) == owner)
+                    && (entity.position.rx(), entity.position.ry()) == anchor_cell
+            });
     if !anchor_valid {
         return Err(PlacementSearchError::AnchorYardMissing {
             anchor_yard_id,

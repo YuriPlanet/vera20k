@@ -22,6 +22,7 @@
 pub mod aircraft_shadow;
 pub mod area_scale;
 pub mod atlas_growth;
+pub(crate) mod atlas_mips;
 #[cfg(all(test, tests_render_a_r))]
 mod atlas_refresh_retail_tests;
 pub mod batch;
@@ -56,6 +57,7 @@ pub mod hd_art;
 pub mod hd_loader;
 pub mod hd_switch;
 pub mod hd_terrain;
+pub mod hd_tilt;
 pub mod hd_voxel;
 pub mod hud_paint;
 pub mod interface_picture;
@@ -101,11 +103,14 @@ pub mod sidebar_smoothing;
 pub mod sidebar_text;
 pub mod sinking;
 pub mod skirmish_shell_chrome;
+pub mod smooth_lightmap;
 pub mod smudge;
 pub mod snapshot;
 pub mod sprite_atlas;
 // Browser build only: what the sprite atlas renders up front; host tests
 // compile it for its own tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod ship_pose_tests;
 #[cfg(any(
     test,
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -134,11 +139,11 @@ pub mod unit_pose_cache;
 pub mod unit_shadow;
 pub mod upscale_pass;
 pub mod voxel_gpu;
+pub mod voxel_groups;
 pub mod voxel_image_cache;
 #[cfg(all(test, tests_render_s_z))]
 mod voxel_parity_tests;
-pub mod vxl_normals;
-pub mod vxl_raster;
+pub use vera20k_render_voxel::render::{vxl_normals, vxl_raster};
 pub mod wave_geometry;
 pub mod webgl;
 pub mod xbr;

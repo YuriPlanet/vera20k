@@ -1,3 +1,4 @@
+use super::super::drive_track::{raw_track_meta, raw_track_points, turn_track_at};
 use super::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -5,7 +6,8 @@ use std::collections::BTreeSet;
 #[test]
 fn active_walk_and_hover_queries_retain_committed_xyz_after_other_coordinate_writes() {
     for family in [LocomotorKind::Walk, LocomotorKind::Hover] {
-        let mut e = crate::sim::game_entity::GameEntity::test_default(1, "E1", "Americans", 5, 5);
+        let mut e =
+            crate::sim::game_entity_state::GameEntity::test_default(1, "E1", "Americans", 5, 5);
         let mut loco = crate::sim::movement::locomotor::LocomotorState::for_test_kind(family);
         let head = DriveCoord {
             x: 6 * 256 + 128,
@@ -76,11 +78,12 @@ fn coordinate_queries_match_original_heads_transforms_and_native_probes() {
         let input = &case["input"];
         let output = &case["output"];
         let family = kind(&input["family"]);
-        let track = AtCoordTrack {
-            turn_index: input["turn_index"].as_i64().unwrap_or(-1) as i32,
-            cursor: input["cursor"].as_i64().unwrap_or(0) as i32,
-            reversed: input["reversed"].as_bool().unwrap_or(false),
-        };
+        let track = TrackProgress::for_test(
+            input["turn_index"].as_i64().unwrap_or(-1) as i32,
+            input["cursor"].as_i64().unwrap_or(0) as i32,
+            input["reversed"].as_bool().unwrap_or(false),
+            0,
+        );
         let query = AtCoordQuery::from_state(
             family,
             coord(&input["current"]),
@@ -91,7 +94,7 @@ fn coordinate_queries_match_original_heads_transforms_and_native_probes() {
         assert_eq!(query.head, coord(&output["head"]), "{}", input["name"]);
         if !input["table"].is_null() {
             let table = &input["table"];
-            let turn = turn_track_at(track.turn_index as usize).unwrap();
+            let turn = turn_track_at(track.turn_index() as usize).unwrap();
             assert_eq!(
                 i64::from(turn.normal_track),
                 table["normal"].as_i64().unwrap()
@@ -128,10 +131,10 @@ fn coordinate_queries_match_original_heads_transforms_and_native_probes() {
             }
             match family {
                 LocomotorKind::Drive => {
-                    drive_turns.insert(track.turn_index);
+                    drive_turns.insert(track.turn_index());
                 }
                 LocomotorKind::Ship => {
-                    ship_turns.insert(track.turn_index);
+                    ship_turns.insert(track.turn_index());
                 }
                 _ => unreachable!(),
             }
@@ -171,7 +174,7 @@ fn coordinate_queries_match_original_heads_transforms_and_native_probes() {
             kind(&original["family"]),
             NULL_COORD,
             Some(NULL_COORD),
-            AtCoordTrack::default(),
+            TrackProgress::default(),
         );
         assert_eq!(
             query.is_some_and(|q| q.matches(coord(&original["probe"]))),

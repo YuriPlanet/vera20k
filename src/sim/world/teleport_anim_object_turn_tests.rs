@@ -9,6 +9,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::cell_neighbors::foot_neighbors_after_unlimbo;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_threat::spatial_threat_after_unlimbo;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
@@ -354,14 +355,11 @@ fn teleport_target_loss_and_pointer_expiry_match_native_controls() {
             shot.target = ProjectileTarget::Entity(1);
             admit_projectile(
                 &mut sim.substrate,
-                &mut sim.terrain_objects,
                 &mut sim.lifecycle_outputs,
                 &mut sim.lifecycle_test_events,
                 &mut sim.projectiles,
-                &mut sim.waves,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.map.shared_cell_dummy,
-                sim.map.smudge_grid.as_ref(),
                 sim.session.binary_frame(),
                 99,
                 shot,
@@ -474,7 +472,7 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
         ProjectileVelocity::new(1, 0, 0),
     )
     .unwrap();
-    admit_fired_bullet(&mut sim, &rules, weapon, bullet_id, bullet);
+    admit_fired_bullet(&mut sim, &rules, weapon, bullet_id, bullet, false);
     let original = sim.projectiles.get(bullet_id).unwrap().clone();
 
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())

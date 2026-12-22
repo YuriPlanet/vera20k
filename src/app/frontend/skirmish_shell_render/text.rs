@@ -19,7 +19,7 @@ use crate::ui::skirmish_shell::{
     SkirmishCountryChoice, SkirmishShellLayout, combo_text_rect, random_map_setup_dropdown_rect,
 };
 
-use super::gui_paint::{ButtonArt, FrameArt, GuiStyle, HostRows, paint_gui_with};
+use super::gui_paint::{ButtonArt, CellRow, FrameArt, GuiStyle, HostRows, paint_gui_with};
 use super::{
     COMBODROPWIN_TEXT_TRUNCATION_SCROLLBAR_RESERVE_PX, SHELL_CONTROL_TEXT_DEPTH,
     SHELL_DISABLED_TEXT_RGB_FROM_PACKED_0000009F, SHELL_LABEL_TEXT_RGB,
@@ -578,8 +578,8 @@ pub fn random_map_paint(
         )
     };
     // Surprise Me and Generate are owner-draw type 3 (MNBTTN), captions
-    // centred on the whole button; VERA's Extras
-    // rows are framed plates; Ares' Urban Areas button shows as its box.
+    // centred on the whole button; VERA's choice rows and tabs are framed
+    // plates; Ares' Urban Areas button shows as its box.
     let art_of = |id: i32| match id {
         0x621 | 0x620 => Some(ButtonArt::ModalCentred),
         5000 => Some(ButtonArt::CheckboxFace),
@@ -587,6 +587,8 @@ pub fn random_map_paint(
             Some(_) => ButtonArt::Plate,
             None => ButtonArt::Host,
         }),
+        // VERA's tab strip: framed plates like the choice rows.
+        0x7460..0x7466 => Some(ButtonArt::Plate),
         _ => None,
     };
     let frame_of = |id: i32| {
@@ -692,7 +694,7 @@ pub fn choose_map_paint(
     let modal = shell.choose_map_modal_mut()?;
     // The heading and status line, revealed from the entry slide's end; a
     // hidden chooser shows neither.
-    let statics = match modal.is_hidden() {
+    let mut statics = match modal.is_hidden() {
         true => Vec::new(),
         false => dialog_statics_labels(
             &mut modal.statics,
@@ -710,9 +712,13 @@ pub fn choose_map_paint(
     choose_map_page::show_texts(controller, modal, maps.catalog().records(), sliding, &label);
     let shell = &*shell;
     let modal = shell.choose_map_modal()?;
-    let rows_of = |id| Some(choose_map_rows(maps, strings, modal, layout, id == 0x6EB));
-    let search_active =
-        !sliding && modal.message_box.is_none() && dialogs.overlay_id().is_none();
+    let rows_of =
+        |id| (id == i32::from(choose_map_page::MAP_LIST)).then(|| choose_map_rows(modal, layout));
+    let cells_of = |id| {
+        (id == i32::from(choose_map_page::MODE_LIST))
+            .then(|| browse_cells(maps, strings, bit_font, modal, layout))
+    };
+    let search_active = !sliding && modal.message_box.is_none() && dialogs.overlay_id().is_none();
     let search_node = dialogs.control(choose_map_page::DIALOG, choose_map_page::MAP_SEARCH);
     let search_focused = search_node.is_some() && dialogs.gui().focus() == search_node;
     let search_hovered = search_node.is_some()
@@ -726,7 +732,11 @@ pub fn choose_map_paint(
     let hint_of = |id: i32| {
         (id == i32::from(choose_map_page::MAP_SEARCH) && search_visual.show_hint).then(|| {
             (
-                tr("VERA:MapSearchHint"),
+                tr(if modal.campaigns_selected() {
+                    "VERA:MissionSearchHint"
+                } else {
+                    "VERA:MapSearchHint"
+                }),
                 choose_map_page::MAP_SEARCH_INSET.x,
             )
         })
@@ -753,6 +763,7 @@ pub fn choose_map_paint(
             ButtonArt::Panel
         },
         rows_of: Some(&rows_of),
+        cells_of: Some(&cells_of),
         focus_of: Some(&focus_of),
         caret_of: Some(&caret_of),
         hint_of: Some(&hint_of),
@@ -777,6 +788,22 @@ pub fn choose_map_paint(
         &[],
         style,
     );
+    paint.draw(Material::Controls, |out, _| {
+        browse_marks(out, atlas, modal, layout);
+    });
+    if modal.shows_map_pictures() && !modal.is_hidden() {
+        super::map_list::paint(&mut paint, bit_font, strings, atlas, modal, layout, maps);
+        let hover = gui.hovered().and_then(|node| gui.id_of(node));
+        let status = crate::ui::shell::layout::status_text_rect(layout.status_help);
+        if !sliding
+            && (hover == Some(choose_map_page::MAP_LIST.into())
+                || !statics.iter().any(|label| label.rect == status))
+            && let Some(label) = super::map_list::selection_label(modal, maps, status)
+        {
+            statics.retain(|label| label.rect != status);
+            statics.push(label);
+        }
+    }
     if let Some(ring_rgb) = search_visual.ring_rgb
         && layout.map_search.w > 2
         && layout.map_search.h > 2
@@ -805,49 +832,150 @@ pub fn choose_map_paint(
     Some(paint)
 }
 
-/// The chooser's game-type rows (`modes`) or map rows by their names; only
-/// the rows the list shows are named.
-fn choose_map_rows(
+/// The left column keeps the selected game's name beside its folded group.
+/// Clip each cell separately so neither text nor a long mod name covers the arrow.
+fn browse_cells(
     maps: &Maps,
     strings: &Strings,
+    font: &BitFont,
     modal: &crate::ui::skirmish_shell::ChooseMapModalState,
     layout: &ChooseMapModalLayout,
-    modes: bool,
-) -> HostRows {
-    let (count, top, shown) = match modes {
-        true => (
-            modal.mode_rows().len(),
-            modal.mode_top_index,
-            modal.mode_geometry(layout).visible_rows,
-        ),
-        false => (
-            modal.map_row_count(),
-            modal.map_top_index,
-            modal.map_geometry(layout).visible_rows,
-        ),
+) -> Vec<CellRow> {
+    use crate::ui::skirmish_shell::{
+        FAVORITES_ROW, ONLINE_MAPS_ROW, RANDOM_MAPS_ROW, map_browser::*,
     };
-    let name = |row: usize| -> Option<String> {
-        if modes {
-            let chosen = modal.mode_rows().get(row)?;
-            return Some(
-                if chosen.id == crate::ui::skirmish_shell::map_browser::CHOICE {
-                    tr("VERA:CommandersChoice")
-                } else if chosen.id == crate::ui::skirmish_shell::map_browser::ALL {
-                    tr("VERA:BrowseAllMaps")
-                } else if chosen.id == crate::ui::skirmish_shell::ONLINE_MAPS_ROW {
-                    tr("VERA:OnlineMaps")
-                } else if let Some(key) = chosen.online_category_label() {
-                    format!("  {}", tr(key))
-                } else if chosen.id == crate::ui::skirmish_shell::RANDOM_MAPS_ROW {
-                    tr("VERA:RandomMaps")
-                } else if chosen.id == crate::ui::skirmish_shell::FAVORITES_ROW {
-                    tr("VERA:Favorites")
-                } else {
-                    let mode = chosen.resolve(maps.modes())?;
+
+    let geometry = modal.mode_geometry(layout);
+    let visible = modal.mode_top_index..modal.mode_top_index + geometry.visible_rows;
+    let selected = modal.selected_mode_row();
+    let label = |row: crate::ui::skirmish_shell::SkirmishModeSelection| match row.id {
+        CHOICE => tr("VERA:CommandersChoice"),
+        ALL => tr("VERA:BrowseAllMaps"),
+        FAVORITES_ROW => tr("VERA:Favorites"),
+        RANDOM_MAPS_ROW => tr("VERA:RandomMaps"),
+        CAMPAIGNS => tr("VERA:ChooseCampaigns"),
+        GAME_TYPES => tr("VERA:BrowseGameTypes"),
+        ONLINE_MAPS_ROW => tr("VERA:OnlineMaps"),
+        _ => {
+            if let Some(key) = row.online_category_label() {
+                tr(key)
+            } else {
+                row.resolve(maps.modes()).map_or_else(String::new, |mode| {
                     strings.label(&mode.ui_name_key, &mode.ui_name_key)
-                },
+                })
+            }
+        }
+    };
+    let align = ShellAlign::V_CENTER | ShellAlign::SINGLE_LINE;
+    let w = layout.scale.base_rect(geometry.content).w;
+    modal
+        .mode_rows()
+        .iter()
+        .enumerate()
+        .map(|(index, &row)| {
+            let mut cells = CellRow::default();
+            if !visible.contains(&index) {
+                return cells;
+            }
+            let text = label(row);
+            let group = modal.group_open(row.id);
+            let indent =
+                if row.online_category_label().is_some() || modal.game_types().contains(&row) {
+                    21
+                } else {
+                    8
+                };
+            let right = w - if group.is_some() { 24 } else { 6 };
+            if group == Some(false) && selected == Some(index) && row != modal.selected_mode {
+                let value = label(modal.selected_mode);
+                let available = right - indent;
+                let label_w = font.text_width(&text) as i32;
+                let value_w = font.text_width(&value) as i32;
+                if label_w + value_w + 7 <= available {
+                    cells.text(indent, label_w + 2, &text, align, SHELL_LABEL_TEXT_RGB);
+                    cells.text(
+                        indent + label_w + 6,
+                        available - label_w - 6,
+                        &value,
+                        align | ShellAlign::H_RIGHT,
+                        [1.0; 3],
+                    );
+                } else {
+                    cells.text(indent, available, &value, align, [1.0; 3]);
+                }
+            } else {
+                cells.text(indent, right - indent, &text, align, SHELL_LABEL_TEXT_RGB);
+            }
+            cells
+        })
+        .collect()
+}
+
+/// Draw the arrows in the list's content area, including on bitmap fonts
+/// without triangle glyphs. They share each row's whole click target.
+fn browse_marks(
+    out: &mut Vec<SpriteInstance>,
+    atlas: &crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas,
+    modal: &crate::ui::skirmish_shell::ChooseMapModalState,
+    layout: &ChooseMapModalLayout,
+) {
+    let geometry = modal.mode_geometry(layout);
+    let scale = layout.scale.factor();
+    let px = |n: i32| (n as f32 * scale).round() as i32;
+    let mut fill = |rect, color| {
+        super::chrome::push_solid_rect(
+            out,
+            atlas,
+            rect,
+            color,
+            super::SHELL_CONTROL_DEPTH - 0.00002,
+        )
+    };
+    for (i, mode) in modal
+        .mode_rows()
+        .iter()
+        .skip(modal.mode_top_index)
+        .take(geometry.visible_rows)
+        .enumerate()
+    {
+        let Some(open) = modal.group_open(mode.id) else {
+            continue;
+        };
+        let row = geometry.row(i);
+        if mode.id == crate::ui::skirmish_shell::map_browser::GAME_TYPES && i > 0 {
+            fill(
+                RectPx::new(row.x + px(8), row.y, row.w - px(16), 1),
+                [0.50, 0.32, 0.18],
             );
         }
+        let x = row.x + row.w - px(14);
+        let y = row.y + row.h / 2;
+        for k in 0..5 {
+            let offset = px(k - 2);
+            let width = px(k - 1) - offset;
+            let d = px(4 - k);
+            let rect = if open {
+                RectPx::new(x - d, y + offset, 2 * d + 1, width)
+            } else {
+                RectPx::new(x + offset, y - d, width, 2 * d + 1)
+            };
+            fill(rect, SHELL_LABEL_TEXT_RGB);
+        }
+    }
+}
+
+/// The GUI still owns the frame, selection and scrollbar for picture rows.
+fn choose_map_rows(
+    modal: &crate::ui::skirmish_shell::ChooseMapModalState,
+    layout: &ChooseMapModalLayout,
+) -> HostRows {
+    if modal.shows_map_pictures() {
+        return Vec::new();
+    }
+    let count = modal.map_row_count();
+    let top = modal.map_top_index;
+    let shown = modal.map_geometry(layout).visible_rows;
+    let name = |row: usize| -> Option<String> {
         // The Random Maps folder lists its saved seeds by description.
         if let Some(seed) = modal.saved_seed_at(row) {
             let name = seed.description.display_text();
@@ -857,34 +985,21 @@ fn choose_map_rows(
                 name
             });
         }
-        if let Some(labels) = &modal.row_labels {
-            return labels.get(row).cloned();
-        }
-        let record = maps
-            .catalog()
-            .records()
-            .get(*modal.filtered_record_indices.get(row)?)?;
-        let star = if !modal.favorites_selected() && modal.is_favorite(record) {
-            "* "
-        } else {
-            ""
-        };
-        let available = if record.is_online() { "↓ " } else { "" };
-        let name = &record.display_name;
-        let has_count = name
-            .strip_prefix('[')
-            .and_then(|s| s.split_once(']'))
-            .is_some_and(|(n, _)| n.parse::<u16>().is_ok());
-        let prefix = if has_count || record.player_capacity <= 0 {
-            String::new()
-        } else {
-            format!("[{}] ", record.player_capacity)
-        };
-        Some(format!("{star}{available}{prefix}{name}"))
+        modal.row_labels.as_ref()?.get(row).cloned()
     };
     (0..count)
         .map(|row| {
             let shown = (top..top + shown).contains(&row);
+            if shown
+                && let Some(mission) = modal.mission_row(row)
+            {
+                let color = if mission.pick.is_none() {
+                    0x00ff_ffff
+                } else {
+                    u32::MAX
+                };
+                return (mission.label.clone(), color);
+            }
             (
                 shown.then(|| name(row)).flatten().unwrap_or_default(),
                 u32::MAX,
@@ -901,6 +1016,8 @@ fn choose_map_empty_text(
 ) -> Option<String> {
     if modal.map_row_count() > 0 {
         None
+    } else if modal.campaigns_selected() {
+        Some(tr("VERA:NoMissionsFound"))
     } else if modal.filters.active() || !modal.search.is_empty() {
         Some(tr("VERA:OnlineMapsEmpty"))
     } else if modal.selected_mode.id == crate::ui::skirmish_shell::map_browser::CHOICE {
@@ -1096,6 +1213,7 @@ pub fn choose_map_prompt_labels(
     maps: &Maps,
     strings: &Strings,
     prompt: &crate::ui::skirmish_shell::ChooseMapPrompt,
+    modal: &crate::ui::skirmish_shell::ChooseMapModalState,
 ) -> (String, String) {
     use crate::ui::skirmish_shell::ChooseMapPromptKind;
     let record = prompt
@@ -1137,10 +1255,14 @@ pub fn choose_map_prompt_labels(
             tr_fill("VERA:MapSaveFailed", &[("name", &name)])
         }
         (ChooseMapPromptKind::RandomMapFailed, _) => tr("VERA:RandomMapSaveFailed"),
+        (ChooseMapPromptKind::EjectPlayers, _) => modal
+            .seat_change_notice()
+            .unwrap_or_else(|| strings.label("GUI:EjectPlayers", "This map will remove players.")),
         _ => strings.label("GUI:EjectAIPlayers", "GUI:EjectAIPlayers"),
     };
     let ok = match prompt.kind {
         ChooseMapPromptKind::EjectAi
+        | ChooseMapPromptKind::EjectPlayers
         | ChooseMapPromptKind::Downloaded
         | ChooseMapPromptKind::RandomMapFailed => strings.label("GUI:Ok", "OK"),
         _ => tr("VERA:Download"),

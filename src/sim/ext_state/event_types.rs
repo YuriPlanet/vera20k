@@ -323,7 +323,7 @@ impl ModuleEvent {
 
     /// `Detonated` once a projectile's detonation, its cluster loop
     /// included, is done (`BulletClass::Detonate` 0x00469020's commit,
-    /// `combat::world_receiver::commit_projectile_detonations_inline`): on
+    /// `combat::world_receiver::commit_projectiles`): on
     /// the source object (0 without one, which only weapon, warhead and
     /// projectile bindings reach), `other` the source, `id` the warhead,
     /// `cell` and `x`, `y`, `z` the impact. Only a fired projectile raises

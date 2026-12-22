@@ -24,8 +24,8 @@ use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::capture_manager::capture_overload_aftermath;
 use crate::sim::capture_manager::capture_overload_hit;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::combat::veterancy;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
@@ -282,8 +282,7 @@ fn phobos_house_self_heal_step(
         amount = deficit;
     }
     let is_building = entity.category() == EntityCategory::Structure;
-    let was_damaged = entity_health
-        .compare_ratio(object.strength, rules.general.condition_yellow)
+    let was_damaged = entity_health.compare_ratio(object.strength, rules.general.condition_yellow)
         != crate::util::native_x87::MaskedX87Ordering::Greater;
     if let Some(health) = substrate.entities.health_mut(id) {
         health.heal(amount);
@@ -916,6 +915,9 @@ pub(super) fn techno_common_steps(
     // Phobos `TechnoExt::UpdateAttachEffects` (Body.Update.cpp:895): one AI
     // phase and the animation check for every AttachEffect on this object.
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
+    if !ai_alive(&sim.substrate, id) {
+        return false;
+    }
     if rules.ares() {
         update_ares_operator_operability(
             &sim.substrate.occupancy,
@@ -1074,6 +1076,11 @@ pub(super) fn techno_common_steps(
     if rules.ares() {
         // Ares TechnoClass_Update_Veterancy1004F2E0 (hook6FA054..6FA14B).
         sim.update_ares_veterancy(id, false, true, rules, effects);
+        // Its promotion can convert the type, whose old AttachEffects can
+        // fire an expire weapon that kills the object.
+        if !ai_alive(&sim.substrate, id) {
+            return false;
+        }
     } else if !quiet
         && let Some(promotion) = veterancy_promotion_step(
             &mut sim.interner,
@@ -1203,6 +1210,7 @@ pub(super) fn techno_common_steps(
         &mut sim.alpha_shapes,
         id,
         rules,
+        Some(&sim.houses),
     );
     allied_target_drop_step(
         sim.playfield_bounds(),
@@ -1215,6 +1223,7 @@ pub(super) fn techno_common_steps(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
+        &sim.ext_modules,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         id,
@@ -1764,7 +1773,8 @@ pub(in crate::sim::world) fn target_reach_acts(
 /// allied with (`HouseClass::Is_Ally_ByObject @ 0x004F9AF0`). The deciding
 /// house is the controller's when the object rides a mind-controlled
 /// `OpenTopped=` transport (`+0x11C`, `+0x5E4`, `+0x2C0`), else its own; a
-/// human house never drops (`0x0050B730`). It keeps the target when
+/// human house keeps the target. A bot holding `Forces` keeps own and
+/// allied targets (RFC 0001, section 6j). Other houses keep the target when
 /// - it is an infantryman and the target a building that would admit it as an
 ///   occupant (`0x00457CE0`);
 /// - it is an `Engineer=` infantryman (`+0xEC3`);
@@ -1786,6 +1796,7 @@ pub(super) fn allied_target_drop_step(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     id: u64,
@@ -1799,6 +1810,7 @@ pub(super) fn allied_target_drop_step(
         session,
         alliances,
         houses,
+        ext_modules,
         terrain,
         id,
         rules,
@@ -1836,6 +1848,7 @@ pub(in crate::sim::world) fn allied_target_drops(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
@@ -1857,6 +1870,7 @@ pub(in crate::sim::world) fn allied_target_drops(
         session,
         alliances,
         houses,
+        ext_modules,
         terrain,
         target,
         entity,
@@ -1882,6 +1896,7 @@ pub(in crate::sim::world) fn retained_target(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     terrain: Option<&ResolvedTerrainGrid>,
     target_kind: crate::sim::combat::TargetKind,
     entity: &GameEntity,
@@ -1915,9 +1930,11 @@ pub(in crate::sim::world) fn retained_target(
     };
     // Kratos can let a computer keep an allied target. Retain the
     // target slot as well so later checks still see changes to it.
+    // Limit the bot exemption to allies so Ares healers still drop enemies.
     if rules.allows_ai_attack_friendlies()
         || (!rules.ares() && !allied)
         || owner_is_human(session, houses, house)
+        || (allied && house_keeps_allied_targets(houses, ext_modules, house))
     {
         return Some(watch);
     }
@@ -1974,6 +1991,29 @@ pub(in crate::sim::world) fn retained_target(
     (engineer || overpowers || occupiable || entity.berserk().is_active()).then_some(watch)
 }
 
+/// Whether `house`'s objects keep an own or allied target as a human house's
+/// do (VERA-only, RFC 0001 6j): a bot plays the house and holds its `Forces`,
+/// so the bot, as a player would, decides what the house's objects attack.
+/// A house the mod's or the map's module claims, and a bot's house once the
+/// bot hands `Forces` back, drop the target as natively. Without a claim this
+/// is one emptiness check.
+fn house_keeps_allied_targets(
+    houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    house: crate::sim::intern::InternedId,
+) -> bool {
+    // Only the bot may claim on its own house, so a `Forces` bit there is
+    // the bot's.
+    crate::sim::ext_modules::module_claims(
+        houses,
+        ext_modules,
+        house,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
+    ) && houses
+        .index_of(house)
+        .is_some_and(|index| ext_modules.claims().is_bot_house(index))
+}
+
 /// The attached manager calls in `TechnoClass::AI_Update` (0x006FA6F5..0x006FA735).
 /// Each owner reads its slot after the previous callback. Return the current
 /// receiver for IsAlive and healing, since any callback can remove it.
@@ -2010,7 +2050,6 @@ fn update_attached_managers<'sim>(
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
             &mut sim.projectiles,
-            &mut sim.waves,
             &sim.map,
             &mut sim.alpha_shapes,
             id,
@@ -2383,6 +2422,7 @@ pub(super) fn behind_indicator_step(
     alpha_shapes: &mut AlphaShapes,
     id: u64,
     rules: &RuleSet,
+    houses: Option<&crate::sim::houses::Houses>,
 ) {
     use crate::sim::components::AnimClassSpawnDescriptor;
     let Some(entity) = substrate.entities.get(id) else {
@@ -2463,7 +2503,6 @@ pub(super) fn behind_indicator_step(
         lifecycle_test_events,
         sounds,
         projectiles,
-        waves,
         resolved_terrain,
         shared_cell_dummy,
         overlay_grid,
@@ -2473,6 +2512,7 @@ pub(super) fn behind_indicator_step(
         rules,
         descriptor,
         coord,
+        houses,
     ) && let Some(entity) = substrate.entities.get_mut(id)
     {
         entity.retain_behind_anim(anim);
@@ -2816,9 +2856,7 @@ pub(super) fn techno_common_post(
         &mut sim.native_unique_ids,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         &sim.map.resolved_terrain,
-        sim.map.smudge_grid.as_ref(),
         &mut sim.alpha_shapes,
         id,
         rules,

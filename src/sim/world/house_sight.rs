@@ -647,6 +647,7 @@ pub(super) fn walk_map_sight(
                             resolved_terrain,
                             id,
                             Some(viewer),
+                            None,
                             context.reborrow(),
                         );
                     }
@@ -701,6 +702,7 @@ pub(super) fn walk_map_sight(
                         resolved_terrain,
                         id,
                         Some(viewer),
+                        None,
                         context.reborrow(),
                     );
                 }
@@ -830,7 +832,7 @@ pub(crate) fn admit_module_seat_sight(
     // takes the whole map as its seat map, as `MapClass::Reveal` gave a
     // player's.
     if houses.get(&seat).is_some_and(|house| house.map_is_clear()) {
-        reveal_map_for_owner(
+        house_maps(
             playfield_bounds,
             playfield_size_height,
             object_placement_scope_depth,
@@ -847,9 +849,8 @@ pub(crate) fn admit_module_seat_sight(
             dirty_cells,
             power_states,
             triggers,
-            seat,
-            rules,
-        );
+        )
+        .set_explored(seat, true, rules);
     }
 }
 

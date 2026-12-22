@@ -397,7 +397,12 @@ fn a_module_reads_a_bridge_repair_crossing_and_fall() {
     for _ in 0..16 {
         {
             let (sim, rules) = sim_rules(&mut scene);
-            let mut drivers = BridgeDamageDrivers::new(sim, rules, FrameEffects::default());
+            let mut drivers = BridgeDamageDrivers {
+                sim,
+                rules,
+                collapsed: false,
+                frame_effects: FrameEffects::default(),
+            };
             drivers.apply_damage_to_cell((GAP.0 as i16, GAP.1 as i16));
         }
         if standing(&mut scene).len() < span.len() {
@@ -497,7 +502,12 @@ fn a_module_reads_a_low_bridge_fall() {
     for _ in 0..64 {
         {
             let (sim, rules) = sim_rules(&mut scene);
-            let mut drivers = BridgeDamageDrivers::new(sim, rules, FrameEffects::default());
+            let mut drivers = BridgeDamageDrivers {
+                sim,
+                rules,
+                collapsed: false,
+                frame_effects: FrameEffects::default(),
+            };
             drivers.apply_damage_to_cell((target.0 as i16, target.1 as i16));
         }
         if low(&mut scene).len() < bridge.len() {

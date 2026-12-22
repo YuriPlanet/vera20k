@@ -7,6 +7,118 @@ use super::*;
 /// C9 in the test service's game: the host's options, then the target's
 /// departure or kick through the production lobby sinks.
 impl WolCapture {
+    /// Inspect the real chooser before and after selecting a noninitial stage.
+    pub(super) fn choose_mission(
+        &mut self,
+        host: &mut dyn ShellCaptureHost,
+        frame: u32,
+    ) -> Result<()> {
+        use crate::app::diagnostics::shell_capture::skirmish::{click_browse_row, click_chooser};
+        use crate::ui::campaign_shell::CampaignSide;
+        use crate::ui::skirmish_shell::map_browser::{CAMPAIGNS, GAME_TYPES};
+        let layout = {
+            let owners = host.owners();
+            crate::app::frontend::shell_layout::choose_map_layout(
+                owners.renderer,
+                owners.frontend.chrome.screen(),
+                owners.frontend.chrome.shell_route(),
+                owners.frontend.skirmish_shell_state,
+            )
+        };
+        let center = |r: RectPx| (r.x + r.w / 2, r.y + r.h / 2);
+        if let WolTarget::ModernCampaigns(
+            page @ (CampaignPage::GameTypes | CampaignPage::FoldedGameType),
+        ) = self.target
+        {
+            let battle = crate::skirmish_launch::BATTLE_MODE_ID;
+            click_browse_row(host, GAME_TYPES)?;
+            click_browse_row(host, battle)?;
+            let pick = host
+                .owners()
+                .frontend
+                .skirmish_shell_state
+                .choose_map_modal()
+                .and_then(|modal| modal.accept_selection())
+                .context("Battle map")?;
+            ensure!(pick.mode.id == battle, "Battle was not selected");
+            if page == CampaignPage::FoldedGameType {
+                click_browse_row(host, GAME_TYPES)?;
+                let modal = host
+                    .owners()
+                    .frontend
+                    .skirmish_shell_state
+                    .choose_map_modal()
+                    .context("picker")?;
+                ensure!(
+                    modal.group_open(GAME_TYPES) == Some(false)
+                        && modal.accept_selection() == Some(pick),
+                    "folding changed the selected map"
+                );
+            }
+            self.event(frame, "Selected Battle in Game Types");
+            restore_neutral_pointer(host);
+            self.settle();
+            return Ok(());
+        }
+        click_browse_row(host, CAMPAIGNS)?;
+        let (index, mission) = {
+            let owners = host.owners();
+            let modal = owners
+                .frontend
+                .skirmish_shell_state
+                .choose_map_modal()
+                .context("picker")?;
+            ensure!(
+                modal.campaigns_selected() && modal.selected_record_index().is_none(),
+                "campaigns selected a regular map"
+            );
+            let index = if matches!(
+                self.target,
+                WolTarget::ModernCampaigns(CampaignPage::SovietMissions | CampaignPage::SovietRoom)
+            ) {
+                (0..modal.map_row_count())
+                    .find(|&i| {
+                        modal.mission_row(i).is_some_and(|row| {
+                            row.emblem == Some(CampaignSide::Soviet) && row.pick.is_some()
+                        })
+                    })
+                    .context("first Soviet mission")?
+            } else {
+                2
+            };
+            (index, modal.map_geometry(&layout).row(index))
+        };
+        click_chooser(host, center(mission));
+        {
+            let owners = host.owners();
+            let modal = owners
+                .frontend
+                .skirmish_shell_state
+                .choose_map_modal()
+                .context("picker")?;
+            let pick = modal.selected_mission().context("selecting a mission")?;
+            ensure!(
+                modal.highlighted_filtered_index == Some(index)
+                    && owners.match_state.session.campaign_room().is_none(),
+                "browsing changed room options"
+            );
+            self.event(frame, json!({"series": pick.series, "stage": pick.stage}));
+        }
+        if matches!(
+            self.target,
+            WolTarget::ModernCampaigns(
+                CampaignPage::Room | CampaignPage::SovietRoom | CampaignPage::BackToMaps
+            )
+        ) {
+            click_chooser(host, center(layout.rect(0x6C5)));
+            self.phase = WolPhase::CampaignRoom;
+        } else {
+            restore_neutral_pointer(host);
+            self.settle();
+        }
+        Ok(())
+    }
+
     /// Test-service C2 with its stand-in guest: the join sink `0x7A6100`,
     /// the first `R` (`0x7A8260`) and `A1` (`0x77E900`).
     pub(super) fn service_host(
@@ -561,7 +673,7 @@ impl WolCapture {
                         .context("the chooser")?;
                     let modes = owners.maps.modes();
                     let listed: Vec<_> = modal
-                        .mode_rows()
+                        .game_types()
                         .iter()
                         .filter_map(|row| row.resolve(modes))
                         .map(|mode| mode.class)

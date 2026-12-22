@@ -459,11 +459,14 @@ const MIN_DISTINCT_DECK_CELLS: usize = 6;
 // #6424 switched to the 41-part frame hash. #6449 then changed the
 // entity digest. The stock crossing, visibility and all three RNG streams
 // matched across both changes, including deferred mission visits.
+// #6593 clears the path head on map entry, so even a fresh unit has an
+// explicit end marker. Omitting just that write recovered every previous
+// frame hash, including the final 0xF273_B143_6CC4_F8E6.
 fn bridge_harness_final_hash(ares: bool) -> u64 {
     if ares {
         0xEE33_C786_8C32_77EA
     } else {
-        0xF273_B143_6CC4_F8E6
+        0x55F2_03A8_5BD4_27C9
     }
 }
 

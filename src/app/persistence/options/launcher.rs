@@ -55,6 +55,13 @@ pub fn launcher_values_from_profile(
     values[S::HouseColorStrength] = profile
         .house_color_strength()
         .saturating_sub(crate::rules::house_colors::STRENGTH_RETAIL);
+    values[S::WheelZoomStep] = profile
+        .wheel_zoom_step()
+        .saturating_sub(crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_STEP_MIN);
+    values[S::WheelZoomSmoothness] = profile
+        .wheel_zoom_smoothness()
+        .saturating_sub(crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_SMOOTHNESS_MIN);
+    values[S::EvaNotificationCompensation] = profile.eva_notification_compensation();
     values[S::Score] = admitted_volume_position(profile.score_volume());
     values[S::Sound] = admitted_volume_position(profile.sound_volume());
     values[S::Voice] = admitted_volume_position(profile.voice_volume());
@@ -194,6 +201,20 @@ mod tests {
             let mut profile = RetailOptionsProfile::default();
             profile.tick_box(C::BuildPerimeter, on);
             assert_eq!(launcher_values_from_profile(&profile)[C::BuildPerimeter], on);
+        }
+    }
+
+    /// The Placement Preview box starts on the retained profile's tick, so the
+    /// page matches the preview behavior the battle uses.
+    #[test]
+    fn placement_preview_tick_reaches_the_dialog_from_the_profile() {
+        for on in [false, true] {
+            let mut profile = RetailOptionsProfile::default();
+            profile.tick_box(C::PlacementPreview, on);
+            assert_eq!(
+                launcher_values_from_profile(&profile)[C::PlacementPreview],
+                on
+            );
         }
     }
 

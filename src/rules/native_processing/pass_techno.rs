@@ -670,15 +670,15 @@ impl RulesPassProcessor {
                                 "IsSimpleDeployer.ConsiderPathfinding",
                                 member.is_simple_deployer_consider_pathfinding,
                             );
-                            member.is_simple_deployer_disallowed_land_types = raw
-                                .read_string_with(
-                                    "IsSimpleDeployer.DisallowedLandTypes",
-                                    2048,
-                                    member.is_simple_deployer_disallowed_land_types,
-                                    |current, text| {
-                                        parse_disallowed_land_types(text).or(current)
-                                    },
-                                );
+                            member.is_simple_deployer_disallowed_land_types = raw.read_string_with(
+                                "IsSimpleDeployer.DisallowedLandTypes",
+                                2048,
+                                member.is_simple_deployer_disallowed_land_types,
+                                |current, text| {
+                                    crate::rules::ini_value::parse_phobos_land_type_flags(text)
+                                        .or(current)
+                                },
+                            );
                             let previous_deploy_dir = member.deploy_dir;
                             let deploy_dir =
                                 raw.read_phobos_nullable_int("DeployDir", previous_deploy_dir);
@@ -1023,6 +1023,14 @@ impl RulesPassProcessor {
             .read_int("WeaponCount", slots.weapon_count)
             .min(crate::rules::object_type::WEAPON_COUNT_LIMIT);
         slots.clear_all_weapons = raw.read_bool("ClearAllWeapons", slots.clear_all_weapons);
+        let mut read_slot = |processor: &mut Self, key: &str, capacity, primary: bool| {
+            let weapon =
+                processor.resolve_scalar_index_from(raw, key, RulesTypeFamily::Weapon, capacity)?;
+            if primary {
+                slots.primary_index = weapon;
+            }
+            Some(weapon.map(|i| processor.resolved_type_key(RulesTypeFamily::Weapon, i)))
+        };
         if slots.turret_count > 0 {
             if ares_way {
                 self.family_mut(family)[index]
@@ -1040,12 +1048,7 @@ impl RulesPassProcessor {
             for slot in 1..=slots.weapon_count {
                 // Ares1003C6B0 ->10010570 retains Find-or-Allocate semantics
                 // (constructor trampoline100103C0 -> WeaponType771C70).
-                let base = self.resolve_scalar_from(
-                    raw,
-                    &format!("Weapon{slot}"),
-                    RulesTypeFamily::Weapon,
-                    capacity,
-                );
+                let base = read_slot(self, &format!("Weapon{slot}"), capacity, slot == 1);
                 let elite = self.resolve_scalar_from(
                     raw,
                     &format!("EliteWeapon{slot}"),
@@ -1080,9 +1083,7 @@ impl RulesPassProcessor {
                 ("ElitePrimary", true, 0),
                 ("EliteSecondary", true, 1),
             ] {
-                if let Some(weapon) =
-                    self.resolve_scalar_from(raw, key, RulesTypeFamily::Weapon, 0x80)
-                {
+                if let Some(weapon) = read_slot(self, key, 0x80, !elite && slot == 0) {
                     let array = if elite {
                         &mut slots.elite
                     } else {
@@ -1094,11 +1095,26 @@ impl RulesPassProcessor {
         }
         if slots.clear_all_weapons {
             // 0x00712A8F..0x00712AAD clears slots 0 and 1 after either branch.
+            slots.primary_index = None;
             for array in [&mut slots.base, &mut slots.elite] {
                 array[0] = None;
                 array[1] = None;
             }
         }
+        // Each actor section samples base slot zero after resolving its
+        // weapons. This layer's damage reads still lie ahead. A weapon-only
+        // layer never reaches this point and leaves the previous flag alone.
+        if slots.primary_index.is_none()
+            && let Some(id) = slots.base[0].as_deref()
+        {
+            // A new actor pass over a restored registry can retain a saved slot.
+            slots.primary_index = self.find_existing(RulesTypeFamily::Weapon, id);
+        }
+        slots.select_at_front = Some(
+            slots
+                .primary_index
+                .is_some_and(|i| self.families[&RulesTypeFamily::Weapon][i].weapon.damage > 0),
+        );
         self.family_mut(family)[index].weapon_slots = slots;
         // Phobos `TechnoTypeExt::LoadFromINIFile` reads `WeaponGroupAs1..N`
         // after the type body's `WeaponCount`; only a `Gunner` type reads
@@ -1279,33 +1295,4 @@ impl RulesPassProcessor {
             0x80,
         )
     }
-}
-
-/// Phobos `LandTypeFlags` token list (`none` or a comma list of `LandType`
-/// names). Unknown or blank text keeps the previous value.
-fn parse_disallowed_land_types(text: &str) -> Option<u16> {
-    let mut flags = 0u16;
-    for token in text.split(',') {
-        let token = token.trim();
-        if token.is_empty() {
-            continue;
-        }
-        flags |= match token.to_ascii_lowercase().as_str() {
-            "none" => 0,
-            "clear" => 1 << 0,
-            "road" => 1 << 1,
-            "water" => 1 << 2,
-            "rock" => 1 << 3,
-            "wall" => 1 << 4,
-            "tiberium" => 1 << 5,
-            "beach" => 1 << 6,
-            "rough" => 1 << 7,
-            "ice" => 1 << 8,
-            "railroad" => 1 << 9,
-            "tunnel" => 1 << 10,
-            "weeds" => 1 << 11,
-            _ => return None,
-        };
-    }
-    Some(flags)
 }

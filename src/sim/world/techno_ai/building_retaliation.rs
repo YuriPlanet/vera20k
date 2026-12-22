@@ -31,19 +31,10 @@
 //! Evidence: `tools/spatial_oracle/building_retaliation.json` runs the block
 //! natively, with Set_Desired, Is_Rotating, SetTarget, GetWeapon and the RNG;
 //! the tests replay its rows through [`Simulation::building_hit_response`]
-//! and one sourced hit through the production receiver.
+//! and sourced hits through the production receiver, including the zero-fuse
+//! `Explodes=` and Selling killing blows that outlive the hit at Health 0.
 //!
 //! RESIDUALS:
-//! - A V3, Dreadnought or Boomer missile's hit names its launcher as the
-//!   source; native names the rocket, an AircraftClass
-//!   (`RocketLocomotionClass` `0x006632B8..0x006632C7`). Trigger: such a
-//!   missile hits an armed AI building. Effect: native turns `+0x388` and
-//!   draws once; VERA offers the launcher to SetTarget and draws nothing.
-//!   Frequency: common in AI games. Later owner: the missile-source chain,
-//!   which also owns kill credit, ShouldRetaliate and experience.
-//! - The killing blow of a Selling or `Explodes=` building, which keeps
-//!   IsAlive and runs the block natively: the residual at the call in
-//!   `combat::world_receiver::commit_entities`.
 //! - A heal with a source and a non-zero result runs the block natively; the
 //!   receiver's healing arm returns before it. Trigger, reachability not
 //!   traced: a repair IFV's RepairBullet (`[Mechanical]`, `Damage=-50`, 100%
@@ -239,14 +230,15 @@ pub(crate) fn building_hit_response(
     // the foundation centre; `0x004F94AE`, `0x004F950E`, `0x004F956A`).
     let (rx, ry, _, _) =
         resolve_target_coords(&TargetKind::Entity(id), entities, terrain_objects, terrain)?;
-    let ping = (notify && !obj.insignificant && !obj.is_1x1_with_undeploy()).then(|| UnderAttackEvent {
-        rx,
-        ry,
-        owner: building.owner(),
-        victim_type: building.type_ref(),
-        own_alert: malicious,
-        line: crate::sim::combat::UnderAttackLine::House { allies: true },
-    });
+    let ping =
+        (notify && !obj.insignificant && !obj.is_1x1_with_undeploy()).then(|| UnderAttackEvent {
+            rx,
+            ry,
+            owner: building.owner(),
+            victim_type: building.type_ref(),
+            own_alert: malicious,
+            line: crate::sim::combat::UnderAttackLine::House { allies: true },
+        });
     // NotifyUnderAttack (`0x0044297B`) ends with its House Tag raise
     // before `0x00442980` asks the source for its House.
     if let Some(ping) = ping {

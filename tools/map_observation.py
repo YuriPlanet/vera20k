@@ -829,10 +829,8 @@ def _building(value: Any, label: str) -> int:
 def _animation_runtime(value: Any, label: str) -> None:
     runtime = require_object(value, label)
     booleans = ('first_ai_guard', 'constructor_reverse', 'inactive', 'paused')
-    # Older sealed runtimes predate this additive projection. Preserve their
-    # omission rather than inventing a false Temporal-pause observation.
-    if 'temporal_paused' in runtime:
-        booleans += ('temporal_paused',)
+    # A missing flag in an older capture must remain distinct from False.
+    booleans += tuple(key for key in ('temporal_paused', 'is_veins') if key in runtime)
     require_exact_keys(runtime, ('current_frame', 'frame_step', 'delay_remaining', 'rate_reload',
                                  'frame_timer', 'loop_remaining', *booleans), label)
     for key in ('current_frame', 'frame_step'):
@@ -917,6 +915,27 @@ def _docking_state(actor: Mapping[str, Any], label: str) -> None:
             raise ValidationError(f'{label}.miner.{key} must be a boolean')
 
 
+def _jumpjet_params(value: Any, label: str) -> None:
+    params = require_object(value, label)
+    signed = ('turn_rate', 'speed', 'height', 'deviation')
+    unsigned = ('climb_bits', 'crash_bits', 'accel_bits', 'wobbles_bits')
+    flags = ('no_wobbles',)
+    # The three Phobos switches arrived together. CrashROT appeared later.
+    switches = ('climb_ignore_building', 'rotate_on_crash', 'allow_layer_deviation')
+    if 'crash_rot' in params or any(key in params for key in switches):
+        flags += switches
+    if 'crash_rot' in params:
+        signed += ('crash_rot',)
+    require_exact_keys(params, signed + unsigned + flags, label)
+    for key in signed:
+        _bounded_int(params[key], f'{label}.{key}', -(1 << 31), (1 << 31) - 1)
+    for key in unsigned:
+        _bounded_int(params[key], f'{label}.{key}', 0, (1 << 32) - 1)
+    for key in flags:
+        if type(params[key]) is not bool:
+            raise ValidationError(f'{label}.{key} must be a boolean')
+
+
 def _jumpjet(value: Any, label: str) -> None:
     if value is None:
         return
@@ -928,16 +947,7 @@ def _jumpjet(value: Any, label: str) -> None:
     for key in ('moving', 'landing_latched'):
         if type(runtime[key]) is not bool:
             raise ValidationError(f'{label}.{key} must be a boolean')
-    params = require_object(runtime['params'], f'{label}.params')
-    require_exact_keys(params, ('turn_rate', 'speed', 'climb_bits', 'crash_bits', 'height',
-                                'accel_bits', 'wobbles_bits', 'deviation', 'no_wobbles'),
-                       f'{label}.params')
-    for key in ('turn_rate', 'speed', 'height', 'deviation'):
-        _bounded_int(params[key], f'{label}.params.{key}', -(1 << 31), (1 << 31) - 1)
-    for key in ('climb_bits', 'crash_bits', 'accel_bits', 'wobbles_bits'):
-        _bounded_int(params[key], f'{label}.params.{key}', 0, (1 << 32) - 1)
-    if type(params['no_wobbles']) is not bool:
-        raise ValidationError(f'{label}.params.no_wobbles must be a boolean')
+    _jumpjet_params(runtime['params'], f'{label}.params')
     flight = require_object(runtime['flight'], f'{label}.flight')
     require_exact_keys(flight, ('facing', 'current_speed_bits', 'target_speed_bits',
                                 'target_height', 'bob_phase_bits'), f'{label}.flight')
@@ -973,15 +983,51 @@ def _foot_air(value: Any, label: str) -> None:
 def _houses(value: Any, owners: list[str], label: str, super_weapons: bool = False,
             diplomacy: bool = False) -> int:
     houses = require_array(value, label)
-    if len(houses) != len(owners):
-        raise ValidationError(f'{label} must contain one row per requested House')
+    indexed = any(isinstance(row, dict) and 'house_index' in row for row in houses)
+    if indexed and not all(isinstance(row, dict) and 'house_index' in row for row in houses):
+        raise ValidationError(f'{label} must carry house_index on every row or on none')
+    rows: list[tuple[Any, str]] = []
+    if indexed:
+        # A stored House name can match several [Houses] entries; the optional
+        # house_index tells those rows apart while legacy captures without it
+        # still carry exactly one row per requested owner.
+        cursor = 0
+        for owner in owners:
+            start = cursor
+            while cursor < len(houses):
+                row = houses[cursor]
+                if not isinstance(row, dict) or row.get('owner') != owner:
+                    break
+                rows.append((row, owner))
+                cursor += 1
+            if cursor == start:
+                raise ValidationError(f'{label} is missing a row for requested House {owner!r}')
+        if cursor != len(houses):
+            raise ValidationError(f'{label} has an unexpected or out-of-order House row')
+    else:
+        if len(houses) != len(owners):
+            raise ValidationError(f'{label} must contain one row per requested House')
+        rows = list(zip(houses, owners))
     count = len(houses)
-    for index, (value, owner) in enumerate(zip(houses, owners)):
+    seen_indices: set[int] = set()
+    for index, (value, owner) in enumerate(rows):
         row_label = f'{label}[{index}]'
         house = require_object(value, row_label)
-        require_exact_keys(house, ('owner', 'economy', *(('super_weapons',) if super_weapons else ()),
-                                   *(('diplomacy',) if diplomacy else ())), row_label)
+        keys = ('owner', *(('house_index',) if indexed else ()), 'economy',
+                *(('super_weapons',) if super_weapons else ()),
+                *(('diplomacy',) if diplomacy else ()))
+        require_exact_keys(house, keys, row_label)
         require_value(house['owner'], owner, f'{row_label}.owner')
+        if indexed:
+            if house['economy'] is None:
+                if house['house_index'] is not None:
+                    raise ValidationError(f'{row_label}.house_index must be null when economy is null')
+            else:
+                house_index = _bounded_int(house['house_index'], f'{row_label}.house_index',
+                                           0, (1 << 32) - 1)
+                if house_index in seen_indices:
+                    raise ValidationError(f'{row_label}.house_index repeats an observed House')
+                seen_indices.add(house_index)
         if house['economy'] is not None:
             economy = require_object(house['economy'], f'{row_label}.economy')
             require_exact_keys(economy, ('credits', 'spent_credits', 'score'),
@@ -991,16 +1037,18 @@ def _houses(value: Any, owners: list[str], label: str, super_weapons: bool = Fal
         if super_weapons:
             count += _super_weapons(house['super_weapons'], f'{row_label}.super_weapons')
         if diplomacy:
-            count += _diplomacy(house['diplomacy'], owner, f'{row_label}.diplomacy')
+            duplicate_owner = sum(1 for _, row_owner in rows if row_owner == owner) > 1
+            count += _diplomacy(house['diplomacy'], owner, f'{row_label}.diplomacy',
+                                allow_same_name=duplicate_owner)
     return count
 
 
-def _diplomacy(value: Any, owner: str, label: str) -> int:
+def _diplomacy(value: Any, owner: str, label: str, *, allow_same_name: bool = False) -> int:
     """A House's allies by its own mask and its anger's enemy, by House name."""
     diplomacy = require_object(value, label)
     require_exact_keys(diplomacy, ('allies', 'enemy'), label)
     own = owner.translate(ASCII_UPPER)
-    seen = {own}
+    seen = set() if allow_same_name else {own}
     allies = require_array(diplomacy['allies'], f'{label}.allies')
     for index, ally in enumerate(allies):
         name = require_string(ally, f'{label}.allies[{index}]').translate(ASCII_UPPER)
@@ -1009,7 +1057,7 @@ def _diplomacy(value: Any, owner: str, label: str) -> int:
         seen.add(name)
     if diplomacy['enemy'] is not None:
         enemy = require_string(diplomacy['enemy'], f'{label}.enemy').translate(ASCII_UPPER)
-        if not enemy or enemy == own:
+        if not enemy or (enemy == own and not allow_same_name):
             raise ValidationError(f'{label}.enemy is empty or the House itself')
     return len(allies)
 

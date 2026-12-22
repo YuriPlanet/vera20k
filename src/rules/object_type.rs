@@ -57,20 +57,7 @@ pub(crate) fn read_object_theater_flags(
     )
 }
 
-/// Which type registry an object belongs to.
-///
-/// Determines which `[XxxTypes]` section listed this object and affects
-/// which game behaviors apply (e.g., only buildings have power, only
-/// infantry can garrison).
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum ObjectCategory {
-    Infantry,
-    Vehicle,
-    Aircraft,
-    Building,
-}
+pub use vera20k_values::values::production_types::ObjectCategory;
 
 /// Phobos `EdgeType`: which map edge a reinforcement aircraft spawns from or
 /// retreats to.
@@ -775,6 +762,12 @@ pub struct ObjectType {
     /// Kratos `HealthText.*`: resolved `[AudioVisual]` defaults plus this
     /// section's overrides, read by `kratos_health_text`.
     kratos_health_text: crate::rules::kratos_health_text::HealthTextData,
+    /// Kratos `BuildingRange.*`: resolved `[AudioVisual]` defaults plus this
+    /// building section's overrides; non-buildings keep the defaults.
+    kratos_building_range: crate::rules::kratos_building_range::KratosBuildingRangeData,
+    /// Kratos `AircraftAttitude.*`: resolved `[AudioVisual]` defaults plus
+    /// this aircraft section's overrides; non-aircraft keep the defaults.
+    kratos_aircraft_attitude: crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData,
     /// Phobos `HealthBar.HidePips=`: hide a building's health pips, keeping
     /// the bracket, shield bar and pip scale.
     health_bar_hide_pips: bool,
@@ -3182,6 +3175,8 @@ pub struct ObjectType {
     /// ReadBool default across reached rules layers. Executed controls:
     /// tools/input_oracle/selection_navigation.{json,meta.json,md}.
     pub is_selectable_combatant: bool,
+    /// Add at the head of the selection, as decided on the last actor read.
+    pub select_at_front: bool,
 
     /// `CanBeHidden=` (TechnoType `+0x724`): constructor `0x00711229` writes
     /// true; ReadINI (`0x007121EB..0x00712202`) reads it with ReadBool from

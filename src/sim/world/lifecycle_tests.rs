@@ -72,7 +72,7 @@ mod wave_tests;
 pub(super) fn insert_entity(sim: &mut Simulation, stable_id: u64, category: EntityCategory) {
     let owner = sim.interner.intern("Americans");
     let type_ref = sim.interner.intern("TEST");
-    let (mut entity, entity_hot) = GameEntity::new_at_frame_zero_for_test(
+    let (entity, entity_hot) = GameEntity::new_at_frame_zero_for_test(
         stable_id,
         2,
         3,
@@ -86,7 +86,6 @@ pub(super) fn insert_entity(sim: &mut Simulation, stable_id: u64, category: Enti
         5,
         category != EntityCategory::Infantry,
     );
-    entity.set_category_for_test(category);
     sim.substrate
         .entities
         .insert_with_hot_for_test(entity, entity_hot);
@@ -390,14 +389,11 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad_with(npatch: bool
     shot.target = ProjectileTarget::Entity(aircraft);
     admit_projectile(
         &mut sim.substrate,
-        &mut sim.terrain_objects,
         &mut sim.lifecycle_outputs,
         &mut sim.lifecycle_test_events,
         &mut sim.projectiles,
-        &mut sim.waves,
         sim.map.resolved_terrain.as_ref(),
         &sim.map.shared_cell_dummy,
-        sim.map.smudge_grid.as_ref(),
         sim.session.binary_frame(),
         77,
         shot,

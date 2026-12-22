@@ -284,13 +284,12 @@ impl Simulation {
         // the landing retry's C4 receiver just destroyed; store removal expires
         // that registration. Object Mark5F5850 refuses a Limbo owner, so the
         // cell lists never regain it.
-        Self::submit_entity_display(
+        Self::submit_entity_display_with_attached_anim_layers(
             &self.interner,
             &mut self.substrate,
             &self.map.resolved_terrain,
             id,
             rules,
-            None,
         );
         if self
             .substrate

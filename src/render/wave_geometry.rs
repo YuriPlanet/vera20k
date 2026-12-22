@@ -326,10 +326,10 @@ pub fn wave_tables() -> &'static WaveTables {
             .collect();
         WaveTables {
             distance,
-            magnetic: crate::sim::wave::wave_sine_table(NativeF64Bits::from_bits(
+            magnetic: crate::sim::wave_state::wave_sine_table(NativeF64Bits::from_bits(
                 0x3fb9_9999_9999_999a,
             )),
-            sonic: *crate::sim::wave::sonic_wave_table(),
+            sonic: *crate::sim::wave_state::sonic_wave_table(),
             brightness: std::array::from_fn(|i| 110 + i as i32 * 8),
         }
     })

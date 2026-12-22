@@ -46,40 +46,6 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::shorten_passive_scan_timer;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
-/// Techno `+0x2A4`, a deployed infantryman's crush immunity, which the crush
-/// test reads (`movement::bump_crush`). Construction clears it. The
-/// deployment completion of an infantryman whose type is not
-/// `DeployedCrushable=` grants it after the Deployed request ([`Self::grant`],
-/// `0x00520B4E`) and revokes it after the Ready request ([`Self::revoke`],
-/// `0x00520BAD`), even when the requested sequence refuses. It is retained
-/// independently of Doing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct CrushImmunity(u8);
-
-impl CrushImmunity {
-    /// A fixture's raw byte.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn from_raw(raw: u8) -> Self {
-        Self(raw)
-    }
-
-    /// The raw byte.
-    pub(crate) const fn get(self) -> u8 {
-        self.0
-    }
-
-    /// The Deployed completion's store of 1 (`0x00520B4E`).
-    pub(crate) fn grant(&mut self) {
-        self.0 = 1;
-    }
-
-    /// The Ready completion's store of 0 (`0x00520BAD`).
-    pub(crate) fn revoke(&mut self) {
-        self.0 = 0;
-    }
-}
-
 /// Event9 DEPLOY4C76BC..4C7812. MCV conversion, simple deployment, the
 /// deploy-fire arm, Unit transports, garrison Buildings and a tank bunker's
 /// occupant share this event. Each class uses its existing Unload branch.
@@ -112,6 +78,7 @@ pub(crate) fn issue_order(
             status.is_object_alive()
                 && !status.in_limbo()
             && e.seldom.tether.partner().is_none()
+            && e.emp_remaining() <= 0
             // Event9 has no occupant/cargo gate. Selection730B28 owns the
             // garrison D admission; an accepted Building event may be empty.
             && (matches!(e.category(), EntityCategory::Structure | EntityCategory::Infantry)
@@ -124,9 +91,8 @@ pub(crate) fn issue_order(
     }) {
         return false;
     }
-    // Event9 checks the current cell's slope before the Techno70C620 terrain
-    // projection query. It does not test health/dying. EMP504 has no active
-    // state producer in this engine yet.
+    // Deploy checks the current cell's slope before the terrain projection
+    // query. It does not test health/dying, and active EMP is gated above.
     if crate::sim::movement::ground_pose::event_hidden_flat_cell(
         &sim.substrate.entities,
         sim.map.resolved_terrain.as_ref(),

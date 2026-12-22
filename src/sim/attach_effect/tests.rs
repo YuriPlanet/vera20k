@@ -1,5 +1,6 @@
 use super::*;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::world::intern_rule_type_ids;
 
 fn effect(duration: i32) -> AttachEffectType {
@@ -73,7 +74,7 @@ fn hide_if_attached_with_hides_and_restores_the_animation() {
             .phobos_attach_effects()
             .instances()
             .iter()
-            .find(|instance| instance.type_index == 0)
+            .find(|instance| instance.type_index() == 0)
             .and_then(|instance| instance.anim())
     };
 
@@ -389,10 +390,10 @@ fn warhead_removal_boundaries_follow_min_max_counts_and_groups() {
             payload: crate::sim::projectile::ProjectilePayload::new(1, warhead_ref, None, false),
             reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
         };
-        sim.commit_attach_effect_detonations(
-            &[detonation],
+        sim.commit_projectile_detonations(
             &rules,
             None,
+            &[detonation],
             &mut crate::sim::world::FrameEffects::empty(),
         );
     };
@@ -466,10 +467,10 @@ fn a_removed_effect_fires_its_remove_weapon() {
         payload: crate::sim::projectile::ProjectilePayload::new(1, warhead_ref, None, false),
         reason: crate::sim::projectile::ProjectileDetonationReason::ReachedTarget,
     };
-    sim.commit_attach_effect_detonations(
-        &[detonation],
+    sim.commit_projectile_detonations(
         &rules,
         None,
+        &[detonation],
         &mut crate::sim::world::FrameEffects::empty(),
     );
     assert_eq!(
@@ -841,7 +842,8 @@ fn the_runtime_switch_keeps_stock_games_free_of_effects() {
             None,
             &[],
             AttachEffectDurationFactors::default(),
-        ),
+        )
+        .attached,
         0
     );
     assert!(list.is_empty());
@@ -857,7 +859,8 @@ fn the_runtime_switch_keeps_stock_games_free_of_effects() {
             None,
             &[],
             AttachEffectDurationFactors::default(),
-        ),
+        )
+        .attached,
         1
     );
     assert_eq!(list.instances().len(), 1);
@@ -1097,12 +1100,56 @@ fn a_weapon_hit_attaches_its_own_effect_list() {
         .phobos_attach_effects()
         .instances();
     assert_eq!(instances.len(), 2, "both weapon entries reached the target");
-    assert_eq!(instances[0].initial_delay, 2, "InitialDelays applies");
+    assert_eq!(instances[0].initial_delay(), 2, "InitialDelays applies");
     assert_eq!(
         instances[0].remaining() - instances[0].current_delay(),
         20,
         "DurationOverrides wins over BUFF's own duration"
     );
+}
+
+/// Apply `warhead`'s attach list to `target`, as its detonation does.
+fn attach_by_warhead(
+    sim: &mut Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    target: u64,
+    warhead: crate::sim::intern::InternedId,
+) {
+    let detonations = crate::sim::attach_effect::apply_warhead_attach_effects(
+        target,
+        warhead,
+        None,
+        None,
+        rules,
+        &mut crate::sim::attach_effect::AttachEffectAnimOwners {
+            object_placement_scope_depth: sim.object_placement_scope_depth(),
+            substrate: &mut sim.substrate,
+            interner: &mut sim.interner,
+            building_upgrade_art_names: &sim.building_upgrade_art_names,
+            terrain_objects: &mut sim.terrain_objects,
+            ore_growth_config: &sim.ore_growth_config,
+            ore_growth_state: &mut sim.ore_growth_state,
+            houses: &sim.houses,
+            session: &sim.session,
+            rng: &mut sim.scenario_rng,
+            native_unique_ids: &mut sim.native_unique_ids,
+            fog: &mut sim.fog,
+            lifecycle_test_events: &mut sim.lifecycle_test_events,
+            sounds: &mut sim.sound_events,
+            projectiles: &mut sim.projectiles,
+            waves: &mut sim.waves,
+            expiry_listeners: &mut sim.expiry_listeners,
+            resolved_terrain: &mut sim.map.resolved_terrain,
+            shared_cell_dummy: &sim.map.shared_cell_dummy,
+            overlay_grid: &mut sim.map.overlay_grid,
+            smudge_grid_slot: &mut sim.map.smudge_grid,
+            dirty_cells: &mut sim.dirty_cells,
+            power_states: &sim.power_states,
+            alpha_shapes: &mut sim.alpha_shapes,
+        },
+    );
+    let effects = &mut crate::sim::world::FrameEffects::empty();
+    sim.commit_projectile_detonations(rules, None, &detonations, effects);
 }
 
 /// Phobos `AEAttachInfoTypeClass::GetAttachParams(index, false)` still applies
@@ -1121,22 +1168,14 @@ fn a_warhead_initial_delay_reaches_the_instance() {
     );
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     let warhead_ref = sim.interner.intern("HIT");
-    sim.apply_warhead_attach_effects(
-        target,
-        warhead_ref,
-        None,
-        None,
-        &rules,
-        &mut crate::sim::world::FrameEffects::empty(),
-        None,
-    );
+    attach_by_warhead(&mut sim, &rules, target, warhead_ref);
     let instance = &sim
         .entities()
         .get(target)
         .expect("target")
         .phobos_attach_effects()
         .instances()[0];
-    assert_eq!(instance.initial_delay, 4);
+    assert_eq!(instance.initial_delay(), 4);
 }
 
 /// Phobos `TechnoClass_GetFireError_DisableWeapons` (`0x6FC0C5`): an active
@@ -1295,19 +1334,18 @@ fn nonempty_list_roundtrips_through_the_save_codec() {
     let mut list = AttachEffectList::default();
     attach_with(&mut list, &effect, 0);
     {
-        let instance = &mut list.instances[0];
-        instance.anim = Some(7);
-        instance.should_be_discarded = true;
-        instance.firing_count = 3;
-        instance.received_damage_count = 2;
-        instance.armor_multiplier_timer.start(0, 3);
-        instance.reflect_damage_timer.start(0, 4);
-        instance.recreation_delay = 9;
-        instance.source = Some(AttachSource {
+        let instance = list.instance_mut(0).unwrap();
+        instance.hold_anim(7);
+        instance.mark_discarded();
+        instance.set_counts_for_test(3, 2);
+        instance.start_armor_timer(0, 3);
+        instance.start_reflect_timer(0, 4);
+        instance.set_recreation_delay_for_test(9);
+        instance.set_source_for_test(Some(AttachSource {
             invoker: Some(3),
             source: Some(4),
             invoker_house: Some(crate::sim::intern::InternedId::from_index(5)),
-        });
+        }));
     }
     let bytes = crate::util::save_codec::serialize(&list).expect("serialize");
     let back: AttachEffectList = crate::util::save_codec::deserialize(&bytes).expect("deserialize");
@@ -1449,15 +1487,7 @@ fn temporal_action_pauses_the_effect_animation() {
     );
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     let warhead = sim.interner.intern("HIT");
-    sim.apply_warhead_attach_effects(
-        target,
-        warhead,
-        None,
-        None,
-        &rules,
-        &mut crate::sim::world::FrameEffects::empty(),
-        None,
-    );
+    attach_by_warhead(&mut sim, &rules, target, warhead);
     sim.update_phobos_attach_effects(target, &rules);
     let anim = sim
         .entities()
@@ -1533,6 +1563,7 @@ fn temporal_action_pauses_the_effect_animation() {
 
 /// `CumulativeAnimations.RestartOnChange=no` keeps one anim and swaps its type
 /// through `ChangeAnimType(restart=false)`, preserving the frame percentage.
+/// The first permanent layer keeps the anim when a second one lands.
 #[test]
 fn cumulative_restart_off_changes_the_animation_in_place() {
     let (mut sim, rules) = art_scene(
@@ -1541,7 +1572,7 @@ fn cumulative_restart_off_changes_the_animation_in_place() {
          [Warheads]\n0=HIT\n\
          [HIT]\nAttachEffect.AttachTypes=STACK\n\
          [AttachEffectTypes]\n0=STACK\n\
-         [STACK]\nDuration=100\nCumulative=yes\nCumulative.MaxCount=2\n\
+         [STACK]\nDuration=-1\nCumulative=yes\nCumulative.MaxCount=2\n\
          CumulativeAnimations=ONE,TWO\nCumulativeAnimations.RestartOnChange=no\n",
         "[ONE]\nRate=900\nEnd=10\n[TWO]\nRate=900\nEnd=20\n",
         &[("ONE", 10), ("TWO", 20)],
@@ -1550,15 +1581,7 @@ fn cumulative_restart_off_changes_the_animation_in_place() {
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     let warhead = sim.interner.intern("HIT");
     let attach = |sim: &mut Simulation| {
-        sim.apply_warhead_attach_effects(
-            target,
-            warhead,
-            None,
-            None,
-            &rules,
-            &mut crate::sim::world::FrameEffects::empty(),
-            None,
-        );
+        attach_by_warhead(sim, &rules, target, warhead);
     };
     attach(&mut sim);
     sim.update_phobos_attach_effects(target, &rules);
@@ -1592,13 +1615,6 @@ fn cumulative_restart_off_changes_the_animation_in_place() {
     sim.substrate.anims.get_mut(first).unwrap().jump_to_frame(5);
 
     attach(&mut sim);
-    sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
-        .phobos_attach_effects_mut()
-        .instances[1]
-        .remaining = 10;
     sim.update_phobos_attach_effects(target, &rules);
     let second = sim
         .entities()
@@ -1636,15 +1652,7 @@ fn reset_on_reapply_recreates_the_animation() {
     let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
     let warhead = sim.interner.intern("HIT");
     let attach = |sim: &mut Simulation| {
-        sim.apply_warhead_attach_effects(
-            target,
-            warhead,
-            None,
-            None,
-            &rules,
-            &mut crate::sim::world::FrameEffects::empty(),
-            None,
-        );
+        attach_by_warhead(sim, &rules, target, warhead);
     };
     attach(&mut sim);
     sim.update_phobos_attach_effects(target, &rules);
@@ -1681,6 +1689,97 @@ fn reset_on_reapply_recreates_the_animation() {
     assert_ne!(second, first, "the fresh AnimClass is a new instance");
 }
 
+/// `Duration=-1` never runs out: `RefreshDuration` keeps the negative value,
+/// `HasExpired` is `!Duration` and `IsActiveIgnorePowered` is `Duration`, so
+/// a warhead's effect (`Delay` -1) lasts, and a finite hit replaces it
+/// because `CreateAndAttach` compares `duration >= Duration` as plain ints.
+#[test]
+fn a_warheads_permanent_effect_stays_active_with_its_animation() {
+    let (mut sim, rules) = art_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [Warheads]\n0=HIT\n1=BRIEF\n\
+         [HIT]\nAttachEffect.AttachTypes=GLOW\n\
+         [BRIEF]\nAttachEffect.AttachTypes=GLOW\nAttachEffect.DurationOverrides=2\n\
+         [AttachEffectTypes]\n0=GLOW\n\
+         [GLOW]\nDuration=-1\nFirepowerMultiplier=1.5\nAnimation=PULSE\n",
+        "[PULSE]\nRate=900\nEnd=4\n",
+        &[("PULSE", 4)],
+        48,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    let hit = sim.interner.intern("HIT");
+    let brief = sim.interner.intern("BRIEF");
+    attach_by_warhead(&mut sim, &rules, target, hit);
+    for frame in 0..30 {
+        sim.update_phobos_attach_effects(target, &rules);
+        let entity = sim.entities().get(target).unwrap();
+        let instances = entity.phobos_attach_effects().instances();
+        assert_eq!(instances.len(), 1, "frame {frame}: still attached");
+        assert!(instances[0].anim().is_some(), "frame {frame}: animation");
+        assert_eq!(entity.phobos_stat_multipliers().firepower, 1.5);
+    }
+
+    attach_by_warhead(&mut sim, &rules, target, brief);
+    sim.update_phobos_attach_effects(target, &rules);
+    assert_eq!(attach_count(&sim.substrate.entities, target), 1);
+    sim.update_phobos_attach_effects(target, &rules);
+    assert_eq!(attach_count(&sim.substrate.entities, target), 0);
+}
+
+/// A permanent effect behind a warhead's `InitialDelays` does nothing until
+/// the delay ends.
+#[test]
+fn a_permanent_effect_waits_for_its_initial_delay() {
+    let permanent = effect(-1);
+    let mut list = AttachEffectList::default();
+    list.attach(
+        0,
+        AttachEffectParams {
+            delay: -1,
+            initial_delay: 2,
+            ..AttachEffectParams::default()
+        },
+        &permanent,
+        AttachPolicy::default(),
+        Some(AttachSource::default()),
+        &[],
+        AttachEffectDurationFactors::default(),
+    );
+    let effects = std::slice::from_ref(&permanent);
+    assert_eq!(list.active_count(0), 0, "the delay has not run");
+    list.tick_all(effects, &[], |_, _, _| false);
+    assert_eq!(list.active_count(0), 0, "one delay frame is left");
+    for _ in 0..2 {
+        list.tick_all(effects, &[], |_, _, _| false);
+    }
+    assert_eq!(list.active_count(0), 1);
+}
+
+/// A type's own `Duration=-1` effect shows its animation and does not enter
+/// its re-creation `Delays`, which `AI` arms only at `Duration == 0`.
+#[test]
+fn a_types_own_permanent_effect_shows_its_animation() {
+    let (mut sim, rules) = art_scene(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         AttachEffect.AttachTypes=GLOW\nAttachEffect.Delays=5\n\
+         [AttachEffectTypes]\n0=GLOW\n\
+         [GLOW]\nDuration=-1\nFirepowerMultiplier=1.5\nAnimation=PULSE\n",
+        "[PULSE]\nRate=900\nEnd=4\n",
+        &[("PULSE", 4)],
+        49,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    for frame in 0..10 {
+        sim.update_phobos_attach_effects(target, &rules);
+        let entity = sim.entities().get(target).unwrap();
+        let instance = &entity.phobos_attach_effects().instances()[0];
+        assert!(instance.anim().is_some(), "frame {frame}: animation");
+        assert_eq!(entity.phobos_stat_multipliers().firepower, 1.5);
+    }
+}
+
 /// `DiscardOn.OwnerChange.IgnoreRevertOnExit` skips a discard that an
 /// in-progress transport-exit revert caused; otherwise the direction rules
 /// flag the effect.
@@ -1710,15 +1809,7 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
             other, false,
         ));
     let warhead = sim.interner.intern("HIT");
-    sim.apply_warhead_attach_effects(
-        target,
-        warhead,
-        None,
-        None,
-        &rules,
-        &mut crate::sim::world::FrameEffects::empty(),
-        None,
-    );
+    attach_by_warhead(&mut sim, &rules, target, warhead);
     let old_owner = sim.substrate.entities.get(target).unwrap().owner();
     let new_owner = sim.substrate.entities.get(other).unwrap().owner();
     let discarded = |sim: &Simulation| {
@@ -1728,7 +1819,7 @@ fn owner_change_ignore_revert_reads_the_exit_latch() {
             .unwrap()
             .phobos_attach_effects()
             .instances()[0]
-            .should_be_discarded
+            .should_be_discarded()
     };
     let change = |sim: &mut Simulation, old_owner, new_owner| {
         phobos_attach_effects_on_owner_change(
@@ -1890,4 +1981,225 @@ fn phobos_attach_effects_tick_and_expire_on_idle_objects_during_advance_tick() {
             .is_empty(),
         "idle building's Phobos AttachEffect must expire during normal advance_tick"
     );
+}
+
+fn convert(
+    sim: &mut Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    id: u64,
+    to: &str,
+) -> Vec<String> {
+    let target = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: to.to_owned(),
+    };
+    assert!(sim.convert_techno_type(
+        id,
+        &target,
+        rules,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    held_effects(sim, rules, id)
+}
+
+fn held_effects(sim: &Simulation, rules: &crate::rules::ruleset::RuleSet, id: u64) -> Vec<String> {
+    let types = rules.attach_effect_types();
+    [
+        "OWN", "KEPT", "SHARED", "FRESH", "COUNTRY", "OUTSIDE", "PICKY",
+    ]
+    .into_iter()
+    .filter(|name| {
+        let index = types.index_of(name);
+        sim.entities()
+            .get(id)
+            .expect("live entity")
+            .phobos_attach_effects()
+            .instances()
+            .iter()
+            .any(|instance| Some(instance.type_index()) == index)
+    })
+    .map(str::to_owned)
+    .collect()
+}
+
+fn conversion_text() -> String {
+    format!(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=A\n1=B\n\
+         [Americans]\nAttachEffect.AttachTypes=COUNTRY\n\
+         [A]\nStrength=1000\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=OWN,KEPT,SHARED\n\
+         [B]\nStrength=1000\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=SHARED,FRESH\n\
+         [HIT]\n{ALL_HIT}\
+         [EXPW]\nDamage=5\nRange=1\nWarhead=HIT\n\
+         [AttachEffectTypes]\n0=OWN\n1=KEPT\n2=SHARED\n3=FRESH\n4=COUNTRY\n\
+         5=OUTSIDE\n6=PICKY\n\
+         [OWN]\nDuration=-1\nFirepowerMultiplier=2\nExpireWeapon=EXPW\n\
+         ExpireWeapon.TriggerOn=expire\n\
+         [KEPT]\nDuration=-1\nAllowTransfer.Convert=yes\n\
+         [SHARED]\nDuration=-1\n\
+         [FRESH]\nDuration=-1\nFirepowerMultiplier=3\n\
+         [COUNTRY]\nDuration=-1\n\
+         [OUTSIDE]\nDuration=-1\n\
+         [PICKY]\nDuration=-1\nAffectTypes=A\n"
+    )
+}
+
+/// Phobos `TechnoExt::UpdateSelfOwnedAttachEffects`: the old type's own
+/// effects leave unless the new type attaches them or
+/// `AllowTransfer.Convert=yes`, effects from the country or from outside
+/// stay when they admit the new type, and the new type's own list attaches.
+#[test]
+fn a_type_conversion_swaps_the_types_own_effects() {
+    let (mut sim, rules) = arena_scene(&conversion_text(), 17);
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .get_mut(&owner)
+        .expect("arena house")
+        .set_country_for_test(Some(owner));
+    let unit = spawn(&mut sim, &rules, "A", "Americans", 20, 20);
+    for name in ["OUTSIDE", "PICKY"] {
+        let index = rules.attach_effect_types().index_of(name).unwrap();
+        let mut list = sim
+            .substrate
+            .entities
+            .get_mut(unit)
+            .unwrap()
+            .take_phobos_attach_effects();
+        list.attach(
+            index,
+            AttachEffectParams::default(),
+            &rules.attach_effect_types().types()[index],
+            AttachPolicy::default(),
+            Some(AttachSource {
+                invoker: None,
+                source: Some(1),
+                invoker_house: None,
+            }),
+            &[],
+            AttachEffectDurationFactors::default(),
+        );
+        sim.substrate
+            .entities
+            .get_mut(unit)
+            .unwrap()
+            .set_phobos_attach_effects(list);
+    }
+    sim.update_phobos_attach_effects(unit, &rules);
+    let firepower = |sim: &Simulation| {
+        sim.entities()
+            .get(unit)
+            .unwrap()
+            .phobos_stat_multipliers()
+            .firepower
+    };
+    assert_eq!(firepower(&sim), 2.0);
+    assert_eq!(
+        held_effects(&sim, &rules, unit),
+        ["OWN", "KEPT", "SHARED", "COUNTRY", "OUTSIDE", "PICKY"]
+    );
+
+    assert_eq!(
+        convert(&mut sim, &rules, unit, "B"),
+        ["KEPT", "SHARED", "FRESH", "COUNTRY", "OUTSIDE"]
+    );
+    assert_eq!(
+        attach_count(&sim.substrate.entities, unit),
+        5,
+        "the shared effect is not added again"
+    );
+    assert_eq!(health(&sim, unit), 995, "OWN's expire weapon went off");
+    assert_eq!(
+        firepower(&sim),
+        3.0,
+        "the new type's effect works before the unit's next frame"
+    );
+
+    assert_eq!(
+        convert(&mut sim, &rules, unit, "A"),
+        ["OWN", "KEPT", "SHARED", "COUNTRY", "OUTSIDE"]
+    );
+}
+
+/// The expire weapon fires under the new type's effects, a running reload
+/// takes a new `ROFMultiplier.ApplyOnCurrentTimer` once, and an effect the
+/// country attached is not taken for the old type's own.
+#[test]
+fn a_type_conversion_applies_the_new_effects_at_once() {
+    let text = format!(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=A\n1=B\n\
+         [Americans]\nAttachEffect.AttachTypes=COUNTRY\n\
+         [A]\nStrength=100\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=OWN\n\
+         [B]\nStrength=100\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=GUARD\n\
+         [HIT]\n{ALL_HIT}\
+         [EXPW]\nDamage=500\nRange=1\nWarhead=HIT\n\
+         [AttachEffectTypes]\n0=OWN\n1=GUARD\n2=COUNTRY\n\
+         [OWN]\nDuration=-1\nExpireWeapon=EXPW\nExpireWeapon.TriggerOn=expire\n\
+         [GUARD]\nDuration=-1\nArmorMultiplier=10\nROFMultiplier=0.5\n\
+         ROFMultiplier.ApplyOnCurrentTimer=yes\n\
+         [COUNTRY]\nDuration=-1\n"
+    );
+    let (mut sim, rules) = arena_scene(&text, 17);
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .get_mut(&owner)
+        .expect("arena house")
+        .set_country_for_test(Some(owner));
+    let unit = spawn(&mut sim, &rules, "A", "Americans", 20, 20);
+    sim.update_phobos_attach_effects(unit, &rules);
+    let frame = sim.session.binary_frame() as i32;
+    sim.substrate
+        .entities
+        .rearm_timer_mut(unit)
+        .expect("live unit")
+        .start(frame, 80);
+
+    assert_eq!(convert(&mut sim, &rules, unit, "B"), ["COUNTRY"]);
+    assert!(sim.substrate.entities.is_object_alive(unit));
+    assert_eq!(health(&sim, unit), 50, "GUARD's armor covers the blast");
+    let reload = |sim: &mut Simulation| {
+        sim.substrate
+            .entities
+            .rearm_timer_mut(unit)
+            .expect("live unit")
+            .remaining(frame)
+    };
+    assert_eq!(reload(&mut sim), 40);
+    sim.update_phobos_attach_effects(unit, &rules);
+    assert_eq!(reload(&mut sim), 40, "the first frame does not scale it again");
+}
+
+/// A unit killed by an expire weapon stays stored for the rest of the frame,
+/// so a group conversion can still reach it: the dead unit takes no effects
+/// from its new type and its old ones fire nothing more.
+#[test]
+fn a_type_conversion_gives_a_dead_unit_nothing() {
+    let text = format!(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=A\n1=B\n2=NEAR\n\
+         [A]\nStrength=100\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=OWN\n\
+         [B]\nStrength=100\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=FRESH\n\
+         [NEAR]\nStrength=5000\nSpeed=6\nArmor=none\n\
+         [HIT]\nCellSpread=2\nPercentAtMax=1\n{ALL_HIT}\
+         [EXPW]\nDamage=500\nRange=1\nWarhead=HIT\n\
+         [AttachEffectTypes]\n0=OWN\n1=FRESH\n\
+         [OWN]\nDuration=-1\nExpireWeapon=EXPW\nExpireWeapon.TriggerOn=expire\n\
+         [FRESH]\nDuration=-1\nExpireWeapon=EXPW\nExpireWeapon.TriggerOn=expire\n"
+    );
+    let (mut sim, rules) = arena_scene(&text, 17);
+    let unit = spawn(&mut sim, &rules, "A", "Americans", 20, 20);
+    let near = spawn(&mut sim, &rules, "NEAR", "Americans", 21, 20);
+    sim.update_phobos_attach_effects(unit, &rules);
+
+    convert(&mut sim, &rules, unit, "B");
+    assert!(!sim.substrate.entities.is_object_alive(unit));
+    let after_first = health(&sim, near);
+    assert!(after_first < 5000, "OWN's expire weapon reached the neighbour");
+
+    let held = convert(&mut sim, &rules, unit, "A");
+    assert!(!held.contains(&"OWN".to_owned()), "{held:?}");
+    assert_eq!(health(&sim, near), after_first, "no second blast");
 }

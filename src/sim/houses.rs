@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use std::collections::btree_map;
 use std::sync::OnceLock;
 
+use crate::rules::rule_policy::RulePolicy;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
-use crate::rules::rule_policy::RulePolicy;
 
 /// The House array. Iteration through [`Self::iter`] and [`Self::values`] is
 /// in name-id order; [`Self::order`] and [`Self::in_order`] give the native
@@ -48,6 +48,15 @@ pub struct Houses {
     /// Monotonic counter bumped on mutable House access (never saved or hashed).
     #[serde(skip)]
     writes: u64,
+}
+
+/// [`Houses::display_name`], for the world's method of the same name.
+pub fn house_display_name<'a>(
+    houses: &'a Houses,
+    interner: &'a crate::sim::intern::StringInterner,
+    owner: InternedId,
+) -> &'a str {
+    houses.display_name(owner, interner)
 }
 
 impl Houses {
@@ -98,11 +107,17 @@ impl Houses {
             house.configure_spatial_threat_grid(grid);
         }
     }
-    /// Append a constructed House to the array under its own name.
+
+    #[inline]
+    pub(crate) fn cell_grid(&self) -> crate::map::cell_index::CellGrid {
+        self.cell_grid
+    }
+    /// Append a constructed House to the array under its interned owner key.
     ///
-    /// Panics when a House of that name is already registered: scenario
-    /// construction admits distinct House names only (the map's `[Houses]`
-    /// reader, `parse_house_roster`, drops a repeated name).
+    /// Panics when that key is already registered. Map `[Houses]` entries that
+    /// repeat a stored name still get distinct roster keys from
+    /// `HouseRoster::house_key`, while their native scenario name stays the
+    /// authored stored name.
     #[track_caller]
     pub fn register(&mut self, mut house: HouseState) -> &mut HouseState {
         self.note_write();
@@ -123,6 +138,29 @@ impl Houses {
 
     pub fn get(&self, name: &InternedId) -> Option<&HouseState> {
         self.states.get(name)
+    }
+
+    /// Name for telemetry, logs and diagnostics. Internal keys of repeated
+    /// `[Houses]` entries (`\0HOUSE:{index}:{name}`) resolve to the House's
+    /// native stored scenario name; ordinary owner keys and every lookup,
+    /// alliance, colour and save identity stay as interned.
+    pub fn display_name<'a>(
+        &'a self,
+        owner: InternedId,
+        interner: &'a crate::sim::intern::StringInterner,
+    ) -> &'a str {
+        let key = interner.resolve(owner);
+        let Some(rest) = key.strip_prefix(crate::map::houses::INTERNAL_HOUSE_KEY_PREFIX) else {
+            return key;
+        };
+        if let Some(name) = self
+            .states
+            .get(&owner)
+            .and_then(HouseState::native_scenario_name)
+        {
+            return name;
+        }
+        rest.split_once(':').map_or(key, |(_, name)| name)
     }
 
     /// Mobile objects on revealed ground need current sight under Fog of War
@@ -185,17 +223,16 @@ impl Houses {
         self.order.iter().map(|name| &self.states[name])
     }
 
-    /// A copy for the presentation world, which no simulation writes: the
-    /// House bodies clone on the worker pool, one House an item, and the
-    /// registration order and grid clone beside them. Every key keeps its
-    /// body, so lookups and [`Self::order`] answer as the source did.
-    pub(crate) fn presentation_copy(&self) -> Self {
-        let keys: Vec<_> = self.states.keys().copied().collect();
-        let bodies: Vec<_> = self.states.values().collect();
-        let cloned = crate::sim::parallel::map(&bodies, |house| (**house).clone());
+    /// Capture each house in isolation, preserving both the pass stamp
+    /// and the cached human control flags.
+    pub(crate) fn presentation_copy(&mut self) -> Self {
+        let mut entries: Vec<_> = self.states.iter_mut().collect();
+        let states = crate::sim::parallel::map_mut(&mut entries, |(key, house)| {
+            (**key, house.presentation_copy())
+        });
         Self {
             cell_grid: self.cell_grid,
-            states: keys.into_iter().zip(cloned).collect(),
+            states: states.into_iter().collect(),
             order: self.order.clone(),
             module_seats: self.module_seats.clone(),
             bot_seats: self.bot_seats.clone(),

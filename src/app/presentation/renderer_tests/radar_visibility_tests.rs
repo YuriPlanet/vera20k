@@ -1,9 +1,9 @@
 //! The radar's visibility over records the app captures (moved from
 //! `render::radar::visibility`'s tests, which cannot reach the app).
 
+use super::test_radar_session;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
-use crate::render::radar::helpers::test_radar_session;
 use crate::render::radar::tracker::RadarProjectionFacts;
 use crate::render::radar::visibility::*;
 use crate::rules::ruleset::RuleSet;

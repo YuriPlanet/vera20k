@@ -182,6 +182,7 @@ fn shp_body_in_view(
     let actor = frame.object(id).unwrap();
     let owner_name = runtime.simulation.resolve(actor.owner());
     let entry = ShpSpriteEntry {
+        custom_palette: false,
         uv_origin: [0.0; 2],
         uv_size: [1.0; 2],
         pixel_size: [4.0; 2],
@@ -208,8 +209,6 @@ fn shp_body_in_view(
             })
             .collect(),
     );
-    let voxel_images = std::cell::RefCell::default();
-    let zshape_skips = std::cell::RefCell::default();
     let colors =
         crate::map::houses::HouseColorMap::from([(owner_name.to_owned(), HouseColorIndex(0))]);
     let mut draws = PlannedObjects::default();
@@ -222,8 +221,6 @@ fn shp_body_in_view(
             atlas: Some(&atlas),
             overlay_atlas: None,
             unit_atlas: None,
-            voxel_images: &voxel_images,
-            zshape_skips: &zshape_skips,
             depth_tested_images: None,
             camera,
             render_size: [800, 600],
@@ -246,7 +243,6 @@ fn shp_body_in_view(
             lighting: light,
             house_colors: &colors,
             building_zshape: None,
-            model_frame: None,
         },
         &mut draws,
         frame.display_order(),

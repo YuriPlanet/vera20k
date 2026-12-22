@@ -3,6 +3,8 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 
 const RULES: &str = "\
+[General]
+ThreatPerOccupant=10
 [InfantryTypes]
 0=INIT
 1=E1
@@ -105,4 +107,47 @@ fn an_open_topped_transport_payload_rides_on_guard() {
         mission.current().known(),
         Some(crate::sim::mission::MissionType::Guard)
     );
+}
+
+#[test]
+fn initial_bunker_garrison_contributes_once_for_early_and_late_openings() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules();
+    for visible in [true, false] {
+        let mut sim = arena(&rules);
+        let player = sim.interner.get("Americans").unwrap();
+        let enemy = sim.interner.get("YuriCountry").unwrap();
+        if visible {
+            // Discovery during footprint placement opens the bunker before
+            // its first threat publication. Otherwise the finished spawn
+            // opens it after placement.
+            sim.session.set_current_house_for_test(Some(player));
+            sim.fog = crate::sim::vision::FogState::new(32, 32);
+            sim.fog.mark_visible_for_owner(player, 10, 10);
+        }
+        let before = sim.houses[&enemy].spatial_threat_generation();
+        let bunker = spawn(&mut sim, &rules, "NABNKR", "Americans", 10, 10);
+        let entities = &sim.substrate.entities;
+        assert_eq!(
+            entities
+                .get(bunker)
+                .unwrap()
+                .passenger_role()
+                .occupants()
+                .count(),
+            4
+        );
+        assert_eq!(entities.cached_spatial_threat(bunker), Some(40));
+        assert_eq!(
+            sim.houses[&enemy]
+                .spatial_threat_values_for_test()
+                .iter()
+                .max(),
+            Some(&40),
+            "visible during placement: {visible}"
+        );
+        if visible {
+            assert_eq!(sim.houses[&enemy].spatial_threat_generation(), before + 1);
+        }
+    }
 }

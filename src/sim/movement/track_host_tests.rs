@@ -1,5 +1,6 @@
 use super::*;
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
+use crate::sim::occupancy::OccupancyGridFixtures;
 
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::rng_state;
@@ -324,11 +325,7 @@ fn apply_one_marks_handoff_and_full_head_without_foot_enable() {
             },
             position_world_coord(&sim.substrate.entities.get(1).unwrap().position),
             Some(head(sim.substrate.entities.get(1).unwrap(), family)),
-            super::super::at_coord::AtCoordTrack {
-                turn_index: 1,
-                cursor: 0,
-                reversed: false,
-            },
+            crate::sim::components::TrackProgress::for_test(1, 0, false, 0),
         )
         .unwrap();
         let handoff = query.cells().0.unwrap();

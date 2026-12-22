@@ -40,7 +40,7 @@ fn fixture() -> (Simulation, RuleSet, MatchInputState) {
             5,
             false,
         );
-        entity.seldom.selection.set_selected_for_test(id != 2);
+        hot.set_selected_for_test(id != 2);
         entity.set_object_group_for_test(if id == 1 { 8 } else { 9 });
         let status = hot.status_mut_for_test();
         status
@@ -50,7 +50,7 @@ fn fixture() -> (Simulation, RuleSet, MatchInputState) {
         sim.entities_mut_for_test().insert_pair((entity, hot));
     }
     let mut input = MatchInputState::new(Default::default());
-    input.selection_order = vec![3, 1];
+    input.replace_selection_order(vec![3, 1], false);
     input.set_follow_target(Some(3));
     (sim, rules, input)
 }
@@ -103,8 +103,7 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
             .restore_saved_cells(input_words.map(|cell| cell.map(|v| v as u16)));
         let saved = serialized_capture(&source, &sim, &rules);
         let mut outgoing = MatchInputState::new(Default::default());
-        outgoing.selection_order = vec![1, 3];
-        outgoing.selection_order_pending = true;
+        outgoing.replace_selection_order(vec![1, 3], true);
         outgoing.set_follow_target(Some(1));
         outgoing.record_control_group_press(Some((9, std::time::Instant::now())));
         outgoing.view_bookmarks.seed_all(9, 9);
@@ -114,8 +113,8 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
         outgoing.set_zoom_immediate(2.0);
         let prepared = PreparedSavedLocalView::new(saved, &sim, &rules).unwrap();
         commit(prepared, &mut outgoing);
-        assert_eq!(outgoing.selection_order, [3, 1]);
-        assert!(!outgoing.selection_order_pending);
+        assert_eq!(outgoing.selection_order(), [3, 1]);
+        assert!(!outgoing.selection_order_pending());
         assert_eq!(sim.projected_control_groups()[0], [2, 3]);
         assert_eq!(sim.projected_control_groups()[9], [1]);
         assert!(
@@ -146,6 +145,48 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
 }
 
 #[test]
+fn saved_local_view_commit_discards_outgoing_transient_orders_and_locks() {
+    let (sim, rules, source) = fixture();
+    let saved = serialized_capture(&source, &sim, &rules);
+    let mut outgoing = MatchInputState::new(Default::default());
+    outgoing.toggle_attack_move_mode();
+    outgoing.touch_force_fire = true;
+    outgoing.formation_locks_mut().lock(&[(1, (5, 5)), (2, (6, 5))]);
+    outgoing.ferry_mut().add(crate::app::input::ferry::FerryRoute::new(
+        1,
+        (5, 5),
+        (10, 10),
+        1,
+        0,
+    ));
+    outgoing.auto_repair_mut().orders(&[3], 1, 50);
+    outgoing
+        .armed_super_weapon_building_mut()
+        .arm("NukeSpecial", Some(3));
+    outgoing.press_held_key(winit::keyboard::KeyCode::KeyA);
+
+    let prepared = PreparedSavedLocalView::new(saved, &sim, &rules).unwrap();
+    commit(prepared, &mut outgoing);
+
+    assert!(!outgoing.attack_move_mode());
+    assert!(!outgoing.touch_force_fire());
+    assert_eq!(outgoing.queued_order_mode(), crate::app::types::OrderMode::Move);
+    assert!(!outgoing.formation_locks().is_one_formation(&[1, 2]));
+    assert!(!outgoing.ferry().has_routes());
+    assert_eq!(outgoing.auto_repair_mut().orders(&[3], 2, 50), vec![3]);
+    assert_eq!(
+        outgoing
+            .armed_super_weapon_building_mut()
+            .take_for("NukeSpecial"),
+        None
+    );
+    assert!(
+        outgoing.is_key_held(winit::keyboard::KeyCode::KeyA),
+        "physical held keys still survive save-load commit"
+    );
+}
+
+#[test]
 fn pending_selection_survives_load_until_the_existing_queue_owner_drains_it() {
     let (mut sim, rules, mut input) = fixture();
     input.replace_selection_order(vec![2, 1], true);
@@ -165,28 +206,14 @@ fn pending_selection_survives_load_until_the_existing_queue_owner_drains_it() {
     let prepared = PreparedSavedLocalView::new(saved, &sim, &rules).unwrap();
     let mut restored = MatchInputState::new(Default::default());
     commit(prepared, &mut restored);
-    assert_eq!(restored.selection_order, [2, 1]);
-    assert!(restored.selection_order_pending);
+    assert_eq!(restored.selection_order(), [2, 1]);
+    assert!(restored.selection_order_pending());
     assert_eq!(
         save_codec::serialize(&sim.pending_command_snapshot()).unwrap(),
         queued_before
     );
-    assert!(
-        !sim.entities()
-            .get(2)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
-    assert!(
-        sim.entities()
-            .get(3)
-            .unwrap()
-            .seldom
-            .selection
-            .is_selected()
-    );
+    assert!(!sim.entities().hot_of(2).unwrap().is_selected());
+    assert!(sim.entities().hot_of(3).unwrap().is_selected());
 
     // Model the existing queue receiver draining/refusing this command. The
     // shared reconciliation closes pending mode against committed flags;

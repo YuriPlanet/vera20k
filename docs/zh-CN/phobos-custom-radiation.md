@@ -59,23 +59,17 @@ RadHasInvoker=false                ; 布尔
 
 `RadHasOwner` 与 `RadHasInvoker` 决定辐射区伤害的归属。`RadSiteExt::CreateInstance` 仅在绑定类型要求时，把起爆弹丸的阵营与发射者复制到辐射区；合并时保留现有辐射区的副本；每次 Foot 伤害调用都把二者传给 `ReceiveDamage`——阵营作为来源阵营（原生结盟与记功规则），发射者作为来源对象。未设这两个标志的类型不保留任何一方，其辐射对所有阵营都按中立处理。
 
-启用 Phobos 开关时，建筑通过 `BuildingClass_AI_Radiation @ 0x0043FB23` 承受辐射，该分支紧随 `0x0043FB20` 处的运行状态边缘采样。它每帧对每座存活建筑、在其地基单元格上运行：把每个单元格的辐射区按绑定类型分组，将各类型的等级合计钳制到其 `RadLevelMax`，再通过该类型自己的弹头把 `RadLevelFactor` 施加到建筑。共享门槛是 `RadApplicationDelay.Building`；默认值 `0` 表示“跳过”，所以原版规则下建筑即使开关开启也免疫，mod 需设置延迟才会启用。免疫建筑、超时空移出与时间状态会跳过该分支，类型的弹头 Verses 仍决定伤害。Phobos 的钩子会检查每个辐射区的 `RadBuildingDamageMaxCount` 计数器，却从不递增它，因此该键在那边没有可观察效果，在这里也没有。
+启用 Phobos 开关时，建筑通过 `BuildingClass_AI_Radiation @ 0x0043FB23` 承受辐射，该分支紧随 `0x0043FB20` 处的运行状态边缘采样。它每帧对每座存活建筑、在其地基单元格上运行：把每个单元格的辐射区按绑定类型分组，将各类型的等级合计钳制到其 `RadLevelMax`，再通过该类型自己的弹头把 `RadLevelFactor` 施加到建筑。共享门槛是 `RadApplicationDelay.Building`；默认值 `0` 表示“跳过”，所以原版规则下建筑即使开关开启也免疫，mod 需设置延迟才会启用。免疫建筑、超时空移出与时间状态会跳过该分支，类型的弹头 Verses 仍决定伤害。`RadBuildingDamageMaxCount` 限制单次建筑 AI 结算中一个辐射区最多对建筑造成多少次已接受的伤害，所有地基单元格共享该计数；默认 `-1`（不限），每次结算重新计数。当前 Phobos 检查该计数器却从不递增；VERA 按文档意图执行该上限。
 
 `RadSiteWarhead.Detonate` 把辐射区的 Foot 伤害改为在目标处引爆弹头，而不是直接调用 `ReceiveDamage`，于是弹头自身的 `CellSpread`、Verses 与效果会作用于受害者周围。`RadSiteWarhead.Detonate.Full` 选择 `WarheadTypeExt::DetonateAt` 形式，会走到
 `BulletExt::Detonate`，执行普通的爆炸动画与闪光；其动画与一枚非 `Inviso` 的已发射
 Bullet 一样，走相同的 Phobos `AnimList`/`SplashList` 选择、`Conventional.IgnoreUnits`
 门槛、`CreateAll`、`Scatter*`、`CreationInterval`、`PlayAnimAboveSurface`/
 `PlayAnimUnderground` 与 `AnimZAdjust` 尾部，爆点取受害者坐标，调用方 House 取
-施放方 House。不设它时，辐射区执行 `DamageAreaWithTarget` 所用的裸区域调用。未列名
-的 `RadSiteWarhead` 解析为构造默认弹头，而不是真正的 `[Radiation]` 弹头。
+施放方 House。不设它时，辐射区执行 `DamageAreaWithTarget` 所用的裸区域调用；即使弹头 `CellSpread=0`，普通扫描漏掉预定目标时也会把它作为直接受击者补入，并照常执行逐目标 `DetonateOnOneUnit` 的暴击与 AttachEffect。未列名的 `RadSiteWarhead` 解析为构造默认弹头，而不是真正的 `[Radiation]` 弹头。
 
-## 残留
+畸形数据可能让辐射区寿命变成零；寿命短于一次 `RadLevelDelay` 的合法短寿命辐射区也可能得到零等级步数。VERA 保证外部数据不会让游戏停止：零寿命辐射区不发布光照并在下一帧退役，等级步数为零的衰减直接清零单元格而不做除法。原生代码中，零寿命的光照淡出会在有符号 IDIV 上除以零，而 Phobos 的等级步数衰减用浮点数除以 `LevelSteps`。
 
-`RadBuildingDamageMaxCount` 钩子检查的计数器在 Phobos 中从不递增，因此该键在开关
-开启或关闭时都没有可观察效果。畸形类型可能让辐射区寿命或等级步数变成零；此时 VERA 返回黑色光照或零衰减，而不是原生的除零错误，因为外部数据不应让游戏停止。
-
-`RadSiteWarhead.Detonate=yes` 且 `.Full=no`、而 `RadSiteWarhead` 的 `CellSpread=0` 时，预定目标仍会保留：裸区域调用不一定能收集到恰好位于爆点的对象，因此普通扫描漏掉它时，VERA 会把该目标作为直接受击者补入。Phobos 逐目标 `DetonateOnOneUnit` 的附加效果（暴击与 AttachEffect）仍不在本路径内；辐射区伤害本身会生效。
-
-Phobos 建立类型分组时遍历 `CellExt::RadLevels`（`unordered_map`），VERA 则按稳定的辐射区 ID 遍历。同一格包含不同类型时，分组的结算顺序可能不同；每组内的等级钳制与逐辐射区伤害不变。
+Phobos 的 `CellExt::RadLevels` 是 `std::vector<RadLevel>`，随每个辐射区激活依次追加，因此单元格的类型分组按辐射区创建顺序建立。VERA 用按稳定辐射区 ID（按创建顺序分配）排序的有序映射保存每格辐射区，所以分组执行顺序一致；每组内的等级钳制与逐辐射区伤害不变。
 
 该功能不加载 Phobos DLL，也不构成完整的 mod 兼容。

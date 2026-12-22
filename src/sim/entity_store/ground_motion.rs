@@ -3,21 +3,22 @@
 //! Issue the dirty notifications in candidate order. The actual writes
 //! then touch disjoint chunks of the store, before post-movement reads.
 
-use super::{EntitySlot, EntityStore, FacingClass, GameEntity};
+use super::{EntitySlot, EntityStore, GameEntity};
 use crate::sim::components::{FootPathRuntime, FootSpeedState, Position};
+use crate::sim::movement::FacingClass;
 use crate::sim::movement::locomotor::LocomotorState;
 
-pub(crate) struct GroundPoseMut<'a> {
-    pub(crate) position: &'a mut Position,
-    pub(crate) facing: &'a mut FacingClass,
-    pub(crate) speed: &'a mut FootSpeedState,
-    pub(crate) path: &'a mut FootPathRuntime,
-    pub(crate) locomotor: Option<&'a mut LocomotorState>,
+pub struct GroundPoseMut<'a> {
+    pub position: &'a mut Position,
+    pub facing: &'a mut FacingClass,
+    pub speed: &'a mut FootSpeedState,
+    pub path: &'a mut FootPathRuntime,
+    pub locomotor: Option<&'a mut LocomotorState>,
 }
 
 impl<'a> GroundPoseMut<'a> {
     #[inline]
-    pub(crate) fn borrow(actor: &'a mut GameEntity, facing: &'a mut FacingClass) -> Self {
+    pub fn borrow(actor: &'a mut GameEntity, facing: &'a mut FacingClass) -> Self {
         Self {
             position: &mut actor.position,
             facing,
@@ -36,7 +37,7 @@ struct Chunk<'a> {
     edits: &'a mut [u32],
 }
 
-pub(crate) struct GroundSteps<'a> {
+pub struct GroundSteps<'a> {
     edits: &'a mut Vec<u32>,
     slot_count: usize,
     layout_version: u64,
@@ -54,7 +55,7 @@ impl Drop for GroundSteps<'_> {
 
 impl<'a> GroundSteps<'a> {
     /// A sparse set of movers is cheaper to commit inline.
-    pub(crate) fn for_batch(
+    pub fn for_batch(
         entities: &EntityStore,
         candidates: usize,
         edits: &'a mut Vec<u32>,
@@ -78,25 +79,19 @@ impl<'a> GroundSteps<'a> {
     /// allocates or removes an object. Keep all invalidation in issue order
     /// so readers of either journal see the same IDs as for serial steps.
     #[inline]
-    pub(crate) fn stage(
-        &mut self,
-        entities: &mut EntityStore,
-        slot: EntitySlot,
-        id: u64,
-        step: u32,
-    ) {
+    pub fn stage(&mut self, entities: &mut EntityStore, slot: EntitySlot, id: u64, step: u32) {
         debug_assert_ne!(step, EMPTY_EDIT);
         let index = slot.index();
         debug_assert!(entities.slot_matches(slot));
-        debug_assert_eq!(entities.cols.ids[index], id);
+        debug_assert_eq!(entities.cols.slots.ids()[index], id);
         debug_assert_eq!(self.edits[index], EMPTY_EDIT);
         entities.note_hand_out_without_expiry(id, index);
-        entities.wake_slot_preserving_steady(index);
+        entities.cols.rest.wake_preserving_steady(index);
         self.edits[index] = step;
         self.count += 1;
     }
 
-    pub(crate) fn publish(
+    pub fn publish(
         mut self,
         entities: &mut EntityStore,
         apply: impl Fn(GroundPoseMut<'_>, u32) + Sync,

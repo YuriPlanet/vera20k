@@ -25,7 +25,6 @@ use crate::sim::radar_jammer::remove_radar_jammer;
 use crate::sim::sensor_lifecycle::remove_building_sensor_before_limbo;
 use crate::sim::sensor_lifecycle::remove_unit_sensors_at_current;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
-use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::placement::clear_building_base_reservation_and_repair;
 use crate::sim::world::lifecycle::placement::unmark_entity_remove;
@@ -49,9 +48,6 @@ impl Simulation {
             return if crate::sim::world::lifecycle::logic_objects::conceal_anim(
                 &mut self.substrate,
                 &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
                 stable_id,
             ) {
                 ConcealOutcome::Concealed
@@ -60,14 +56,7 @@ impl Simulation {
             };
         }
         if self.substrate.particle_systems.contains_key(stable_id) {
-            return if crate::sim::world::lifecycle::logic_objects::conceal_particle_system(
-                &mut self.substrate,
-                &mut self.terrain_objects,
-                &mut self.projectiles,
-                &mut self.waves,
-                self.map.smudge_grid.as_ref(),
-                stable_id,
-            ) {
+            return if self.substrate.withdraw_non_actor(stable_id) {
                 ConcealOutcome::Concealed
             } else {
                 ConcealOutcome::AlreadyConcealed
@@ -93,7 +82,7 @@ pub(crate) fn raise_factory_building_limbo(
     stable_id: u64,
 ) -> Option<bool> {
     let status = entities.status_mut(stable_id)?;
-    Some(std::mem::replace(&mut status.lifecycle_mut().in_limbo, true))
+    Some(status.lifecycle_mut().replace_in_limbo(true))
 }
 
 /// The end of [`raise_factory_building_limbo`]: the building, if
@@ -106,7 +95,7 @@ pub(crate) fn restore_factory_building_limbo(
     if let Some(prior) = prior
         && let Some(status) = entities.status_mut(stable_id)
     {
-        status.lifecycle_mut().in_limbo = prior;
+        status.lifecycle_mut().replace_in_limbo(prior);
     }
 }
 
@@ -124,7 +113,7 @@ impl Simulation {
             .or_else(|| {
                 self.substrate.voxel_anims.get(stable_id).map(|piece| {
                     let state = piece.lifecycle();
-                    (state.in_limbo, state.object_alive)
+                    (state.in_limbo(), state.object_alive())
                 })
             })
             .or_else(|| {
@@ -179,7 +168,7 @@ impl Simulation {
                 .or_else(|| {
                     self.substrate.voxel_anims.get(stable_id).map(|piece| {
                         let state = piece.lifecycle();
-                        (state.object_alive, state.cell_marked)
+                        (state.object_alive(), state.cell_marked())
                     })
                 })
                 .or_else(|| {
@@ -356,14 +345,7 @@ impl Simulation {
             LifecycleTestEvent::ConcealVocBoundary,
         );
 
-        if unregister_logic_object(
-            &mut self.substrate,
-            &mut self.terrain_objects,
-            &mut self.projectiles,
-            &mut self.waves,
-            self.map.smudge_grid.as_ref(),
-            stable_id,
-        ) {
+        if self.substrate.logic.remove_first(stable_id) {
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut self.lifecycle_test_events,
@@ -405,9 +387,9 @@ impl Simulation {
             stable_id,
         );
         if let Some(status) = self.substrate.entities.status_mut(stable_id) {
-            status.lifecycle_mut().in_limbo = true;
+            status.lifecycle_mut().enter_limbo();
         } else if let Some(piece) = self.substrate.voxel_anims.get_mut(stable_id) {
-            piece.lifecycle_mut().in_limbo = true;
+            piece.lifecycle_mut().enter_limbo();
         } else {
             // Ordinary Particle base fields are null and Mark(REMOVE) has
             // no cell footprint; the same Object5F4D30 body still owns its
@@ -963,14 +945,16 @@ impl Simulation {
         // Dead and InLimbo are independent native state. TechnoClass::Limbo
         // still reaches ObjectClass::Conceal for a stored dead object; the
         // latter's InLimbo branch alone decides whether Conceal is a no-op.
-        clear_building_base_reservation_and_repair(
-            &mut self.substrate,
-            &mut self.lifecycle_test_events,
-            &mut self.houses,
-            &self.map.resolved_terrain,
-            stable_id,
-            context.reborrow(),
-        );
+        if self.object_placement_scope_depth() == 0 {
+            clear_building_base_reservation_and_repair(
+                &mut self.substrate,
+                &mut self.lifecycle_test_events,
+                &mut self.houses,
+                &self.map.resolved_terrain,
+                stable_id,
+                context.reborrow(),
+            );
+        }
         // 445AC6 tests GameActive before wall cleanup. The departing building
         // is still on the ground list here, with its current health.
         if game_active

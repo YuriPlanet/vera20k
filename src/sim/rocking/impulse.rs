@@ -134,7 +134,9 @@ pub fn apply_rocker_impulse(
         forwards = X::mul(forwards, double(0x3fe0_0000_0000_0000));
     }
     let state = state.get_or_insert_with(Box::default);
-    state.vel_forwards = store(forwards);
-    state.vel_sideways = store(X::neg(X::mul(sideways, load(scaled))));
+    state.kick(
+        store(forwards),
+        store(X::neg(X::mul(sideways, load(scaled)))),
+    );
     true
 }

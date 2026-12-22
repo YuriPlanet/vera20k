@@ -278,7 +278,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
 
     // Read the actual selected atlas frame's index mask. A populated pixel
     // edits RGB565/Z; a zero index remains a hole in the same real frame.
-    let page = &atlas.page(page_index).expect("shadow atlas page").texture;
+    let page = atlas.pages().get(page_index).expect("shadow atlas page");
     let source_size = [
         shadow.instance.size[0].round() as u32,
         shadow.instance.size[1].round() as u32,

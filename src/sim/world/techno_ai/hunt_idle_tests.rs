@@ -54,7 +54,11 @@ fn a_hunter_without_a_target_idles_unless_a_campaign_computer_owns_it() {
             .unwrap()
         );
         let now = sim.session.binary_frame();
-        let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(hunter).unwrap();
+        let (entity, mut hot) = sim
+            .substrate
+            .entities
+            .hot_slot_mut_for_test(hunter)
+            .unwrap();
         hot.mission_mut().apply_test_fixture(MissionTestFixture {
             current: MissionId::from_known(MissionType::Hunt),
             queued: MissionId::NONE,

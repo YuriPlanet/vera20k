@@ -128,7 +128,7 @@ impl MapPresentationProfile {
         ensure!(
             camera::zoom_settled(match_state.input) && (zoom - target).abs() <= 1e-6,
             "presentation.wheel_zoom settled at zoom {zoom}, not {target} \
-             (the view stops one notch past the whole battlefield)"
+             (the view stops at the playable map edges)"
         );
         Ok(())
     }
@@ -1077,6 +1077,16 @@ impl MapCaptureProfile {
 
     pub(super) fn observe_owners(&self) -> &[String] {
         self.observe_owners.as_deref().unwrap_or_default()
+    }
+
+    /// Profile owner selectors name loaded Houses. Repeated `[Houses]` entries
+    /// keep distinct internal owner keys but share the stored scenario name,
+    /// so a stored-name selector watches every matching House while an
+    /// explicit identity-key selector still watches its own key.
+    pub(super) fn observes_owner(&self, key: &str, display_name: &str) -> bool {
+        self.observe_owners()
+            .iter()
+            .any(|watch| watch == key || watch == display_name)
     }
 
     pub(super) fn terrain_cells(&self) -> &[[u16; 2]] {

@@ -10,7 +10,8 @@
 //! which terrain tileset (.tmp files) and palette to use.
 //!
 //! ## Dependency rules
-//! - map/ depends on: assets/ (reads .tmp terrain tiles), rules/ (terrain type definitions)
+//! - map/ depends on: assets/ (reads .tmp terrain tiles), rules/ (terrain type definitions),
+//!   and the neutral Layer-0 `vera20k-values` vocabulary
 //! - map/ does NOT depend on: sim/, render/, ui/, audio/, net/
 //! - trigger_runtime (runtime evaluation) lives in sim/ — map/ only holds static definitions
 
@@ -22,6 +23,7 @@ pub mod bridge_pavement;
 pub mod bridge_rim_tiles;
 pub mod campaign_manifest;
 pub mod cell_index;
+mod cell_text;
 pub mod construction_trace;
 pub mod corner_heights;
 pub mod scenario_menu;
@@ -56,10 +58,8 @@ pub mod triggers;
 pub mod tube_facts;
 pub mod tubes;
 pub mod variable_names;
-pub mod voxel_slope;
 pub mod waypoints;
 pub mod zone_build;
-// Future modules — uncomment as implemented:
-// pub mod cell;
 
-pub mod voxel_pose;
+// Keep the map API for callers that previously read slope matrices here.
+pub use crate::util::{voxel_pose, voxel_slope};

@@ -3,26 +3,17 @@
 //! the deterministic rebuild of zones and cell order after load.
 
 use super::*;
-use crate::sim::world::rebuild_logic_membership;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::rebuild_zone_grid;
 use crate::sim::world::rng_state;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_next_stable_object_id_for_test;
-use crate::sim::world::unregister_non_entity_object;
 
 fn rebuild_load_caches(sim: &mut Simulation, terrain: ResolvedTerrainGrid) {
     // Synthetic fixtures use unchecked snapshots and often bypass the
     // monotonic allocators. Rebuild their substrate caches directly; the
     // production path uses `restore_after_snapshot_load`.
-    sim.substrate.entities.rebuild_class_registries();
-    rebuild_logic_membership(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-    );
+    sim.bind_turn_kinds();
     sim.substrate
         .occupancy
         .restore_memberships(&sim.substrate.entities)
@@ -503,14 +494,7 @@ fn gsi_04_10_destroyed_terrain_snapshot_rebuild_does_not_resurrect_cache() {
         sim.map.resolved_terrain.as_mut(),
     );
     assert_eq!(result, TerrainDamageResult::Destroyed);
-    assert!(!unregister_non_entity_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        destroyed_id
-    ));
+    assert!(!sim.substrate.withdraw_non_actor(destroyed_id));
     assert_eq!(sim.substrate.display.layer_of(destroyed_id), None);
     sim.substrate.pending_delete.queue_object(destroyed_id);
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate

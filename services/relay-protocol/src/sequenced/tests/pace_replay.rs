@@ -427,6 +427,180 @@ fn ramp(start: f64, end: f64, from: f64, to: f64) -> impl Fn(f64) -> f64 {
     }
 }
 
+#[test]
+fn continuous_pacing_recovers_from_a_short_hitch() {
+    let pc = Pc::drawing(
+        |t| {
+            if (20.0..25.0).contains(&t) {
+                38.0
+            } else {
+                150.0
+            }
+        },
+        4_500,
+    );
+    let result = replay(&Match::new(90, 120, vec![pc]));
+    assert!(result.slowdowns > 0);
+    assert_eq!(result.rates.last().unwrap().1, 90);
+    assert!(result.rates.last().unwrap().0 <= 40, "{result:?}");
+    assert_eq!(result.slow().final_backlog_s, 0.0);
+}
+
+#[test]
+fn a_client_that_recovers_to_exactly_the_clock_can_still_drain_its_first_queue() {
+    let pc = Pc::drawing(
+        |t| {
+            if (20.0..22.0).contains(&t) {
+                60.0
+            } else {
+                90.0
+            }
+        },
+        4_500,
+    );
+    let result = replay(&Match::new(90, 120, vec![pc]));
+    assert!(result.slow().longest_line_s < 15.0, "{result:?}");
+    assert!(result.slow().final_backlog_s < 0.1, "{result:?}");
+    assert_eq!(result.rates.last().unwrap().1, 90);
+}
+
+#[test]
+fn a_large_backlog_drains_even_if_throughput_barely_exceeds_the_new_rate() {
+    let pc = Pc::drawing(|t| if t < 15.0 { 100.0 } else { 35.0 }, 4_500);
+    let result = replay(&Match::new(60, 180, vec![pc]));
+    assert!(result.slow().longest_line_s < 30.0, "{result:?}");
+    assert!(result.slow().final_backlog_s < 0.5, "{result:?}");
+}
+
+#[test]
+fn continuous_pacing_learns_a_sustained_limit_without_halving_the_rate() {
+    let pc = || Pc::drawing(|t| if t < 15.0 { 100.0 } else { 60.0 }, 4_500);
+    let rows = replay(&Match::new(90, 600, vec![pc()]).paced(CertificatePacing::On));
+    let result = assert_contract(
+        "60 ticks at 90 Hz",
+        &Match::new(90, 600, vec![pc()]),
+        Limits::default(),
+    );
+    assert!(
+        result.efficiency > rows.efficiency && result.efficiency > 0.90,
+        "{result:?}"
+    );
+    assert!(
+        result
+            .rates
+            .windows(2)
+            .all(|pair| pair[1].1 * 4 >= pair[0].1 * 3),
+        "{result:?}"
+    );
+    assert!(
+        result.rates.iter().skip(1).all(|&(_, rate)| rate < 90),
+        "{result:?}"
+    );
+    let probes = result
+        .rates
+        .iter()
+        .skip(1)
+        .filter(|&&(at, rate)| at > 30 && rate > 60)
+        .count();
+    assert!(probes <= 3, "{result:?}");
+    assert!((54.0..=61.0).contains(&result.late_rate), "{result:?}");
+}
+
+#[test]
+fn continuous_pacing_requires_local_work_waiting() {
+    use OrderPace::*;
+    let (mut server, _, mut pc) =
+        paced_room_with(&SecretKey::new([73; 32]), CertificatePacing::Continuous);
+    let samples = [
+        // No frames available, an expensive isolated tick, then a burst of late frames.
+        (1000, KeepingUp, 0, None),
+        (2000, KeepingUp, 25, Some(45_000)),
+        (3000, CatchingUp, 60, Some(4_000)),
+        (4000, Behind, 25, Some(4_000)),
+        // A missing window breaks the shortfall.
+        (6000, Behind, 25, Some(4_000)),
+        (7000, CatchingUp, 55, Some(4_000)),
+        (8000, KeepingUp, 45, Some(4_000)),
+    ];
+    for (at, pace, ran, cost) in samples {
+        tick_report(&mut server, &mut pc, pace, ran, cost, at);
+        server.advance_clock(at, unix(at));
+        assert_eq!(ordering(&server).pace.rate, 45, "at {at}");
+    }
+    // The same PC really does fall behind: two busy, expensive windows.
+    for at in [9000, 10_000] {
+        tick_report(&mut server, &mut pc, Behind, 40, Some(25_000), at);
+        server.advance_clock(at, unix(at));
+    }
+    assert_eq!(ordering(&server).pace.rate, 34);
+    // No new report: the same evidence cannot cause another reduction.
+    server.advance_clock(12_000, unix(12_000));
+    assert_eq!(ordering(&server).pace.rate, 34);
+}
+
+#[test]
+fn a_gap_breaks_the_shortfall_even_when_the_next_report_is_lagging() {
+    use OrderPace::*;
+    for (ran, expected) in [(20, 34), (40, 45)] {
+        let (mut server, _, mut pc) =
+            paced_room_with(&SecretKey::new([73; 32]), CertificatePacing::Continuous);
+        let windows = if ran == 20 {
+            [
+                (1000, Behind, ran),
+                (2000, Behind, ran),
+                (4000, CatchingUp, 34),
+            ]
+        } else {
+            [
+                (1000, Behind, ran),
+                (3000, Behind, ran),
+                (4000, Behind, ran),
+            ]
+        };
+        for (at, pace, fps) in windows {
+            tick_report(&mut server, &mut pc, pace, fps, Some(4_000), at);
+            server.advance_clock(at, unix(at));
+        }
+        assert_eq!(ordering(&server).pace.rate, expected, "at {ran} ticks/s");
+    }
+}
+
+#[test]
+fn continuous_pacing_gives_a_brief_render_lag_time_to_clear() {
+    use OrderPace::*;
+    let (mut server, _, mut pc) =
+        paced_room_with(&SecretKey::new([73; 32]), CertificatePacing::Continuous);
+    for (at, pace, ran) in [
+        (1000, Behind, 40),
+        (2000, Behind, 40),
+        (3000, CatchingUp, 54),
+        (4000, KeepingUp, 45),
+        (5000, Behind, 40),
+        (6000, Behind, 40),
+    ] {
+        tick_report(&mut server, &mut pc, pace, ran, Some(4_000), at);
+        server.advance_clock(at, unix(at));
+        assert_eq!(ordering(&server).pace.rate, 45);
+    }
+    tick_report(&mut server, &mut pc, Behind, 40, Some(4_000), 7000);
+    server.advance_clock(7000, unix(7000));
+    assert_eq!(ordering(&server).pace.rate, 38);
+}
+
+#[test]
+fn continuous_pacing_handles_variable_capacity() {
+    for (hz, capacity, tick) in [(60, 48.0, 4_000), (90, 65.0, 12_000), (60, 35.0, 18_000)] {
+        let mut pc = Pc::drawing(settling(hz, move |_| capacity), tick);
+        pc.jitter = 0.03;
+        let game = Match::new(hz, 480, vec![pc]);
+        assert_contract(
+            &format!("{capacity} ticks at {hz} Hz"),
+            &game,
+            Limits::default(),
+        );
+    }
+}
+
 /// Match 1e9fac21: about 55 frames a second at 8 ms ticks, for 828 seconds.
 #[test]
 fn a_pc_that_runs_below_the_rate_though_its_ticks_are_quick_slows_the_clock() {

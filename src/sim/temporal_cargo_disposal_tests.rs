@@ -17,6 +17,7 @@ use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::global_variables;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::object_has_trigger_tag;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use crate::sim::world::retain_process_state_for_load;
@@ -169,7 +170,7 @@ impl Scene {
         });
         assert!(self.0.simulation.entities().in_limbo(child));
         let child = self.actor(child);
-        assert!(!child.seldom.in_logic_vector.is_member());
+        assert!(!self.0.simulation.in_logic_vector(child.stable_id()));
     }
 
     fn cargo(&self, reactor: u64) -> &[u64] {
@@ -192,10 +193,10 @@ impl Scene {
     fn remaining(&self, cleg: u64) -> i32 {
         self.actor(cleg)
             .temporal()
-            .link
+            .link()
             .as_ref()
             .expect("actual Temporal owner")
-            .warp_remaining
+            .warp_remaining()
     }
 
     fn start_warp(&mut self, reactor: u64) -> u64 {

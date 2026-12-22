@@ -10,7 +10,12 @@ struct Camera {
     screen_size: vec2f,
     camera_pos: vec2f,
     zoom: f32,
+    world_origin_y: f32,
+    world_height: f32,
     pad: f32,
+    native_z_origin_y: f32,
+    native_z_pan: f32,
+    subpixel_offset: vec2f,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var scene: texture_2d<f32>;
@@ -36,7 +41,8 @@ struct VertexOutput {
 fn surface_origin(light: Light) -> vec2f {
     // CoordsToClient2 has already committed its signed integer projection;
     // conversion to float happens only for camera/zoom presentation.
-    let screen_center = (vec2f(light.center) - camera.camera_pos) * camera.zoom;
+    let screen_center =
+        (vec2f(light.center) - camera.camera_pos) * camera.zoom + camera.subpixel_offset;
     // The BSurface is 256x128 world pixels. A zoomed world camera
     // (`docs/en/zoom-one-pass.md`, the battlefield drawn once at the wheel zoom)
     // shows each of them as a `zoom`-sized block, so the surface covers

@@ -30,15 +30,16 @@ pub(super) fn diplomacy_row(sim: &crate::sim::world::Simulation, owner: &str) ->
         .houses()
         .order()
         .iter()
-        .map(|&house| sim.interner().resolve(house))
-        .filter(|house| {
-            !house.eq_ignore_ascii_case(owner)
-                && crate::map::houses::is_allied_with(sim.house_alliances().as_map(), owner, house)
+        .filter(|&&house| {
+            let key = sim.interner().resolve(house);
+            !key.eq_ignore_ascii_case(owner)
+                && crate::map::houses::is_allied_with(sim.house_alliances().as_map(), owner, key)
         })
+        .map(|&house| sim.house_display_name(house))
         .collect();
     let enemy = crate::sim::house_state::house_state_for_owner(sim.houses(), owner, sim.interner())
         .and_then(|house| house.enemy_house())
-        .map(|enemy| sim.interner().resolve(enemy));
+        .map(|enemy| sim.house_display_name(enemy));
     json!({"allies": allies, "enemy": enemy})
 }
 
@@ -110,7 +111,7 @@ pub(super) fn disguise_inputs(
     Ok(
         json!({"active": disguise.is_disguised(), "creation_frame": disguise.creation_frame(),
         "type_id": disguise.type_id().map(|id| sim.interner().resolve(id)),
-        "house": disguise.house().map(|id| sim.interner().resolve(id)),
+        "house": disguise.house().map(|id| sim.house_display_name(id)),
         "reveal_start": disguise.reveal_timer().start_frame(),
         "reveal_duration": disguise.reveal_timer().duration(), "draw": draw}),
     )
@@ -423,7 +424,7 @@ impl MapElectricBoltObservation {
                 "spawn_timer_bits": system.spawn_timer().bits(),
                 "in_limbo": system.in_limbo(),
                 "display_layer": sim.display_layers().layer_of(id).map(|layer| layer.index()),
-                "done_spawning": system.done_spawning(), "in_logic_vector": system.in_logic_vector(),
+                "done_spawning": system.done_spawning(), "in_logic_vector": sim.in_logic_vector(id),
                 "owner_entity": system.owner_entity(), "attached_entity": match system.target_ref() { Some(crate::sim::combat::TargetKind::Entity(id)) => Some(id), _ => None },
                 "particles": particles}));
         }
@@ -508,10 +509,10 @@ impl MapEffectObservation {
                 // read separately; observing never advances either authority.
                 json!({"stable_id": id, "native_id": debris.native_unique_id(),
                 "type_id": rules.voxel_anim_type(debris.type_id()).name.as_str(),
-                "owner_house": debris.owner_house().map(|owner| sim.interner().resolve(owner)),
+                "owner_house": debris.owner_house().map(|owner| sim.house_display_name(owner)),
                 "stored_leptons": [location.x, location.y, location.z],
                 "duration": debris.duration(), "marked_for_deletion": debris.marked_for_deletion(),
-                "in_logic_vector": debris.in_logic_vector(),
+                "in_logic_vector": sim.in_logic_vector(id),
                 "object_alive": lifecycle.object_alive(), "in_limbo": lifecycle.in_limbo(),
                 "bounce_position_bits": bounce.position().map(|value| value.bits()),
                 "bounce_velocity_bits": bounce.velocity().map(|value| value.bits())})
@@ -524,7 +525,7 @@ impl MapEffectObservation {
                 json!({"stable_id": id, "native_id": bullet.native_unique_id(),
                     "weapon": weapon, "type_id": type_id, "source_id": bullet.source_id(),
                     "physical_leptons": [bullet.position().x, bullet.position().y, bullet.position().z],
-                    "in_logic_vector": bullet.in_logic_vector(), "awaiting_anim": bullet.awaiting_anim(),
+                    "in_logic_vector": sim.in_logic_vector(id), "awaiting_anim": bullet.awaiting_anim(),
                     "visual_frame": bullet.visual().runtime_frame,
                     "visual_countdown": bullet.visual().runtime_countdown})
             }).collect::<Vec<_>>()
@@ -538,7 +539,7 @@ impl MapEffectObservation {
                         "type_id": sim.interner().resolve(anim.type_id()),
                         "stored_leptons": [anim.world_coord().x, anim.world_coord().y, anim.world_coord().z],
                         "physical_leptons": absolute, "owner_entity": anim.owner_entity(),
-                        "in_logic_vector": anim.in_logic_vector(), "completed": anim.completed(),
+                        "in_logic_vector": sim.in_logic_vector(id), "completed": anim.completed(),
                         "effective_end": anim.effective_end(), "effective_loop_end": anim.effective_loop_end(),
                         "draw_flags": anim.draw_flags(), "z_adjust": anim.z_adjust(),
                         "hidden": anim.draw_runtime().hidden,
@@ -552,7 +553,7 @@ impl MapEffectObservation {
                 let target = wave.target();
                 let polygon = wave.sonic_draw_geometry([0, 0]).map(|geometry| geometry.polygon);
                 json!({"stable_id": id, "wave_type": wave.wave_type(), "owner_id": wave.owner_id(),
-                    "in_logic_vector": wave.in_logic_vector(), "lifetime": wave.lifetime(),
+                    "in_logic_vector": sim.in_logic_vector(id), "lifetime": wave.lifetime(),
                     "active_geometry": wave.active_geometry(), "decaying": wave.decaying(),
                     "direction_octant": wave.direction_octant(),
                     "source_leptons": [source.x, source.y, source.z],

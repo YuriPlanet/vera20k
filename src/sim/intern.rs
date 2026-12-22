@@ -12,8 +12,6 @@
 
 mod type_handle_table;
 
-use std::fmt;
-
 use self::type_handle_table::TypeHandleTable;
 use crate::rules::art_data::{AnimConfigHandle, AnimTypeRuntimeConfig};
 use crate::rules::object_type::ObjectType;
@@ -22,38 +20,7 @@ use crate::util::lookup_hash::LookupMap;
 use crate::util::native_string::with_ascii_uppercase;
 use crate::util::synced::Synced;
 
-/// Interned string handle — `Copy`, `Eq`, `Ord`, `Hash`. Zero-cost clones.
-#[derive(
-    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, serde::Serialize, serde::Deserialize,
-)]
-pub struct InternedId(u32);
-
-impl InternedId {
-    /// Raw index, mainly for state hashing / debug.
-    #[inline]
-    pub fn index(self) -> u32 {
-        self.0
-    }
-
-    /// Reconstruct an id from a raw index. Only valid for indices this interner
-    /// produced; used to iterate the interner by position (e.g. table builds).
-    #[inline]
-    pub fn from_index(idx: u32) -> Self {
-        Self(idx)
-    }
-}
-
-impl fmt::Debug for InternedId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "InternedId({})", self.0)
-    }
-}
-
-impl fmt::Display for InternedId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "#{}", self.0)
-    }
-}
+pub use vera20k_values::values::intern_id::InternedId;
 
 /// A name a constructor is given: an id the simulation already holds, or
 /// text from outside it (a map row, a tool, a test). The constructor interns
@@ -354,7 +321,7 @@ impl StringInterner {
     /// pushes such a name, and a load whose list holds one anyway (only a
     /// damaged save can) resolves it as `intern` would.
     fn push(&mut self, s: String) -> InternedId {
-        let id = InternedId(self.to_str.len() as u32);
+        let id = InternedId::from_index(self.to_str.len() as u32);
         self.to_id.entry(s.to_ascii_uppercase()).or_insert(id);
         self.to_str.push(s);
         id
@@ -373,14 +340,14 @@ impl StringInterner {
     /// Panics if `id` was not produced by this interner.
     #[inline]
     pub fn resolve(&self, id: InternedId) -> &str {
-        &self.to_str[id.0 as usize]
+        &self.to_str[id.index() as usize]
     }
 
     /// `resolve` without the panic: `None` for an id this interner never
     /// produced (fixtures that build entities against a different interner).
     #[inline]
     pub fn try_resolve(&self, id: InternedId) -> Option<&str> {
-        self.to_str.get(id.0 as usize).map(String::as_str)
+        self.to_str.get(id.index() as usize).map(String::as_str)
     }
 
     /// Number of unique strings interned.
@@ -535,8 +502,8 @@ mod tests {
         let mut restored: StringInterner =
             serde_json::from_str(r#"["Americans","HTNK","AMERICANS"]"#).unwrap();
 
-        assert_eq!(restored.intern("americans"), InternedId(0));
+        assert_eq!(restored.intern("americans"), InternedId::from_index(0));
         assert_eq!(restored.len(), 3);
-        assert_eq!(restored.resolve(InternedId(2)), "AMERICANS");
+        assert_eq!(restored.resolve(InternedId::from_index(2)), "AMERICANS");
     }
 }

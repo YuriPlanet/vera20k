@@ -49,31 +49,6 @@ use crate::sim::world::announce_building_capture;
 use crate::sim::world::control_scope_for_source;
 use crate::sim::world::{CallFollowUp, Simulation};
 
-/// A building's `OwnerBeforeRaid` (BuildingExt `+0x8`): the house it
-/// belonged to before an occupier of another house raided it. Only this
-/// module writes it.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub(crate) struct RaidState {
-    owner_before_raid: Option<InternedId>,
-}
-
-impl RaidState {
-    /// Whether the building is raided (`OwnerBeforeRaid` set).
-    pub(crate) fn raided(self) -> bool {
-        self.owner_before_raid.is_some()
-    }
-
-    /// Folded only while the building is raided.
-    pub(crate) fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
-        if let Some(owner) = self.owner_before_raid {
-            std::hash::Hash::hash(b"ares-owner-before-raid-v1", hasher);
-            std::hash::Hash::hash(&owner, hasher);
-        }
-    }
-}
-
 /// `InfantryClass_GarrisonBuilding_OccupierEntered @ 10017240` (hook
 /// `0x0052297F`, after the occupier joins the list, before the threat
 /// refresh): an occupier of `occupier_owner` entering a building of
@@ -113,7 +88,7 @@ pub(crate) fn ares_occupier_entered(
         return;
     }
     if let Some(building) = entities.get_mut(building_id) {
-        building.seldom.ares.ares_raid.owner_before_raid = Some(owner);
+        building.seldom.ares.ares_raid.raid_from(owner);
     }
     announce_building_capture(
         &*entities,
@@ -146,7 +121,7 @@ pub(crate) fn ares_eval_raid_status(
     let Some(building) = entities.get(building_id) else {
         return;
     };
-    let Some(owner) = building.seldom.ares.ares_raid.owner_before_raid else {
+    let Some(owner) = building.seldom.ares.ares_raid.owner_before_raid() else {
         return;
     };
     if !building.passenger_role().occupants().is_empty() {
@@ -167,7 +142,7 @@ pub(crate) fn ares_eval_raid_status(
 /// (OwnerBeforeRaid cleared).
 pub(crate) fn end_raid(entities: &mut EntityStore, building: u64) {
     if let Some(building) = entities.get_mut(building) {
-        building.seldom.ares.ares_raid.owner_before_raid = None;
+        building.seldom.ares.ares_raid.end_raid();
     }
 }
 
