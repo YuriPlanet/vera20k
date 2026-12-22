@@ -6,7 +6,7 @@
 //! (`miner_system::ignores_factory_miss`).
 
 use super::ResourceType;
-use super::pad_nudge_tests::{scene, spawn};
+use super::pad_nudge_tests::{scene, scene_with_rules, spawn};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
@@ -14,6 +14,7 @@ use crate::rules::retail_ini_fixture::{art_registry, retail_rules_and_art};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::AiProfile;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
+use crate::sim::command::Command;
 use crate::sim::house_state::HouseDifficulty;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
@@ -22,8 +23,6 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::tiberium::test_support::{
     bales_at, overlay_registry_with_land, place_tiberium_on_map,
 };
-use crate::sim::world::sim_construction::intern_rule_type_ids;
-use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation, dispatch_foot_mission};
 
 /// Ore cells within the harvester's scan, east of the war factory.
@@ -48,24 +47,6 @@ fn rules_with_patch(patch: &str) -> Option<RuleSet> {
     Some(rules)
 }
 
-fn scene_with_rules(rules: RuleSet) -> Option<(Simulation, RuleSet, PathGrid)> {
-    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x6778, 40);
-    intern_rule_type_ids(&mut sim.interner, &rules);
-    sim.resolve_type_handles(&rules);
-    sim.session
-        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    sim.session
-        .set_current_house_for_test(sim.interner.get("Americans"));
-    let russians = sim.interner.get("Russians").unwrap();
-    sim.houses
-        .get_mut(&russians)
-        .unwrap()
-        .set_multiplay_passive_for_test(true);
-    sim.session.set_binary_frame_for_test(100);
-    let grid = path_grid_snapshot(&sim.map.path_grid).map(|grid| (*grid).clone())?;
-    Some((sim, rules, grid))
-}
-
 /// The Russians, a Normal computer house playing `profile`, with two
 /// refineries and a war factory; ore east of the factory when `ore`.
 fn factory_scene(profile: AiProfile, ore: bool) -> Option<Scene> {
@@ -76,7 +57,7 @@ fn factory_scene_with(profile: AiProfile, ore: bool, patch: Option<&str>) -> Opt
     let (mut sim, rules, grid) = match patch {
         Some(patch) => {
             let rules = rules_with_patch(patch)?;
-            scene_with_rules(rules)?
+            scene_with_rules(rules, 0x6778, 40)?
         }
         None => scene()?,
     };
@@ -187,12 +168,15 @@ impl Scene {
     }
 
     fn set_rally(&mut self, rx: u16, ry: u16) {
-        self.sim
-            .substrate
-            .entities
-            .get_mut(self.factory)
-            .unwrap()
-            .set_archive_target(Some(crate::sim::combat::TargetKind::Cell(rx, ry)));
+        let command = Command::SetRally {
+            rx,
+            ry,
+            producer_ids: vec![self.factory],
+        };
+        assert!(
+            self.sim
+                .apply_command("Russians", &command, Some(&self.rules))
+        );
     }
 
     fn frame(&mut self) {
@@ -217,29 +201,22 @@ impl Scene {
     }
 
     fn on_factory(&self, miner: u64) -> bool {
-        let unit = self.sim.substrate.entities.get(miner).unwrap();
-        self.sim.substrate.occupancy.first_building_on_layer(
-            unit.position.rx(),
-            unit.position.ry(),
-            MovementLayer::Ground,
-        ) == Some(self.factory)
+        let (x, y) = self.cell(miner);
+        self.sim
+            .substrate
+            .occupancy
+            .first_building_on_layer(x, y, MovementLayer::Ground)
+            == Some(self.factory)
     }
 
     fn cell(&self, miner: u64) -> (u16, u16) {
-        let unit = self.sim.substrate.entities.get(miner).unwrap();
-        (unit.position.rx(), unit.position.ry())
+        let position = &self.sim.substrate.entities.get(miner).unwrap().position;
+        (position.rx(), position.ry())
     }
 
     fn active_locomotor(&self, miner: u64) -> LocomotorKind {
-        self.sim
-            .substrate
-            .entities
-            .get(miner)
-            .unwrap()
-            .locomotor
-            .as_ref()
-            .unwrap()
-            .active_kind()
+        let unit = self.sim.substrate.entities.get(miner).unwrap();
+        unit.locomotor.as_ref().unwrap().active_kind()
     }
 
     fn latched(&self) -> bool {
@@ -268,13 +245,8 @@ impl Scene {
     }
 
     fn mission(&self, miner: u64) -> Option<MissionType> {
-        self.sim
-            .substrate
-            .entities
-            .mission(miner)
-            .unwrap()
-            .current()
-            .known()
+        let mission = self.sim.substrate.entities.mission(miner).unwrap();
+        mission.current().known()
     }
 
     /// The house's Unit choice from a clear slot.
@@ -425,9 +397,8 @@ fn original_ai_still_latches_no_ore_out_of_the_factory_under_fix_original_bugs()
     assert_ne!(Some(scene.unit_choice()), harv);
 }
 
-fn run_factory_exit(scene: &mut Scene, miner: u64) -> (Option<usize>, Option<usize>) {
-    let mut left = None;
-    let mut harvested = None;
+fn assert_factory_exit_harvests(scene: &mut Scene, miner: u64) {
+    let (mut left, mut harvested) = (None, None);
     for frame in 0..1500 {
         scene.frame();
         if left.is_none() && !scene.on_factory(miner) {
@@ -438,18 +409,10 @@ fn run_factory_exit(scene: &mut Scene, miner: u64) -> (Option<usize>, Option<usi
             break;
         }
     }
-    (left, harvested)
-}
-
-fn assert_factory_exit_harvests(scene: &mut Scene, miner: u64) {
-    let (left, harvested) = run_factory_exit(scene, miner);
-    assert!(
-        left.is_some(),
-        "the harvester leaves the War Factory exit without a rally point"
-    );
+    let left = left.expect("the harvester leaves the War Factory exit without a rally point");
     let harvested = harvested.expect("the harvester starts harvesting ore");
     assert!(
-        left.unwrap() < harvested,
+        left < harvested,
         "the harvester harvests only after leaving the factory"
     );
     assert!(
@@ -460,14 +423,10 @@ fn assert_factory_exit_harvests(scene: &mut Scene, miner: u64) {
     assert_eq!(scene.mission(miner), Some(MissionType::Harvest));
 }
 
-/// Issue #6778: without a rally point, Mission_Unload sends a Hover
-/// harvester to the War Factory exit through the Unit destination setter.
-/// The factory arm keeps that arrived exit cell as NavCom; Hover's arrival
-/// null destination keeps it, and RequestClearance's Queued reply clears the
-/// tether without clearing it. The Harvester clearance branch queues Harvest
-/// with the stale NavCom, so Search_For_Tiberium skips scanning and
-/// harvest_looking_missed sees it driving forever. It must clear that
-/// arrived exit destination and harvest.
+/// #6778: without a rally point, a Hover harvester reaches the War Factory
+/// exit through the Unit destination setter; the factory arm and null
+/// destination keep NavCom at the exit cell through clearance's Queued reply,
+/// so Harvest never scans. Clearing that arrived destination lets it harvest.
 #[test]
 fn a_hover_harvester_leaves_a_war_factory_without_a_rally_point_and_harvests() {
     let Some(mut scene) = factory_scene_with(AiProfile::Vera, true, Some(HOVER_HARVESTER_PATCH))
@@ -479,9 +438,9 @@ fn a_hover_harvester_leaves_a_war_factory_without_a_rally_point_and_harvests() {
     assert_factory_exit_harvests(&mut scene, miner);
 }
 
-/// A factory rally point is the producer's ArchiveTarget: with one set, the
-/// Hover harvester must reach that rally point before harvesting, consume
-/// the archive, and not be affected by the exit-clear fix.
+/// A factory rally point is the producer's ArchiveTarget, set here through
+/// the SetRally command: the Hover harvester reaches it, consumes the
+/// archive, and the #6778 exit clear leaves that path alone.
 #[test]
 fn a_hover_harvester_with_a_rally_point_still_reaches_the_rally_before_harvesting() {
     let rally = (26, 17);
@@ -491,35 +450,29 @@ fn a_hover_harvester_with_a_rally_point_still_reaches_the_rally_before_harvestin
     };
     scene.set_rally(rally.0, rally.1);
     let miner = scene.place_harvester();
-    let mut reached_rally = None;
-    let mut harvested = None;
+    let (mut reached, mut harvested) = (None, None);
     for frame in 0..1800 {
         scene.frame();
-        if reached_rally.is_none() && scene.cell(miner) == rally {
-            reached_rally = Some(frame);
+        if reached.is_none() && scene.cell(miner) == rally {
+            reached = Some(frame);
         }
         if scene.ore_left() < 33 {
             harvested = Some(frame);
             break;
         }
     }
-    let reached_rally = reached_rally.expect("the Hover harvester reaches its rally point");
-    let harvested = harvested.expect("the Hover harvester harvests ore after the rally");
+    let reached = reached.expect("the Hover harvester reaches its rally point");
+    let harvested = harvested.expect("the Hover harvester harvests after the rally");
     assert!(
-        reached_rally < harvested,
+        reached < harvested,
         "the rally point is reached before harvesting"
     );
     assert_eq!(scene.mission(miner), Some(MissionType::Harvest));
+    let unit = scene.sim.substrate.entities.get(miner).unwrap();
     assert_eq!(
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(miner)
-            .unwrap()
-            .archive_target(),
+        unit.archive_target(),
         None,
-        "Mission_Harvest consumes the factory's ArchiveTarget"
+        "Mission_Harvest consumes the archive"
     );
 }
 
@@ -537,19 +490,21 @@ fn a_drive_harvester_leaves_a_war_factory_without_a_rally_point_and_harvests() {
 
 /// Refinery baseline: NAREFN's GrandOpening places its FreeUnit and queues
 /// Harvest directly (`production_refinery.rs`), with no War Factory contact
-/// or exit clearance. A Hover HARV from that path must scan and harvest ore;
-/// the #6778 exit-clear fix must not disturb this separate Harvest owner.
+/// or exit clearance. A Hover HARV from that path must scan and harvest.
 #[test]
 fn a_hover_refinery_free_harvester_still_harvests_without_a_factory_exit() {
     let Some(rules) = rules_with_patch(HOVER_HARVESTER_PATCH) else {
         return;
     };
-    let Some((mut sim, rules, grid)) = scene_with_rules(rules) else {
+    let Some((mut sim, rules, grid)) = scene_with_rules(rules, 0x6778, 40) else {
         return;
     };
     sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(40, 40));
     spawn(&mut sim, &rules, "GAPOWR", "Americans", 34, 34);
-    spawn(&mut sim, &rules, "NAREFN", "Russians", 10, 10);
+    spawn(&mut sim, &rules, "NAREFN", "Russians", 25, 20);
+    for cell in ORE {
+        place_tiberium_on_map(&mut sim, cell, ResourceType::Ore, 11);
+    }
     let russians = sim.interner.get("Russians").unwrap();
     let harv = sim.interner.get("HARV").unwrap();
     let miner = sim
@@ -564,44 +519,13 @@ fn a_hover_refinery_free_harvester_still_harvests_without_a_factory_exit() {
         unit.locomotor.as_ref().unwrap().active_kind(),
         LocomotorKind::Hover
     );
-    let (mx, my) = (unit.position.rx(), unit.position.ry());
-    let candidates = [
-        (mx.saturating_sub(2), my),
-        (mx.saturating_sub(2), my.saturating_sub(1)),
-        (mx, my.saturating_sub(2)),
-        (mx.saturating_sub(3), my),
-        (mx + 2, my),
-        (mx + 2, my + 1),
-        (mx + 3, my),
-        (mx + 3, my + 1),
-        (mx + 1, my + 2),
-    ];
-    let ore_cells: Vec<(u16, u16)> = candidates
-        .into_iter()
-        .filter(|&(x, y)| {
-            x < 40
-                && y < 40
-                && sim
-                    .substrate
-                    .occupancy
-                    .first_building_on_layer(x, y, MovementLayer::Ground)
-                    .is_none()
-        })
-        .take(3)
-        .collect();
-    assert_eq!(ore_cells.len(), 3, "three free cells near ({mx}, {my})");
-    for &(x, y) in &ore_cells {
-        place_tiberium_on_map(&mut sim, (x, y), ResourceType::Ore, 11);
-    }
     let ore_left = |sim: &Simulation| -> u32 {
-        ore_cells
-            .iter()
+        ORE.iter()
             .map(|&(x, y)| u32::from(bales_at(sim, x, y)))
             .sum()
     };
     assert_eq!(ore_left(&sim), 33);
-    let mut harvested = false;
-    for _ in 0..1800 {
+    let harvested = (0..1800).any(|_| {
         let commands = sim.take_due_commands();
         sim.advance_tick(
             &commands,
@@ -610,22 +534,12 @@ fn a_hover_refinery_free_harvester_still_harvests_without_a_factory_exit() {
             Some(overlay_registry_with_land()),
             33,
         );
-        if ore_left(&sim) < 33 {
-            harvested = true;
-            break;
-        }
-    }
+        ore_left(&sim) < 33
+    });
     assert!(
         harvested,
         "the refinery's Hover FreeUnit harvests ore without a factory exit"
     );
-    assert_eq!(
-        sim.substrate
-            .entities
-            .mission(miner)
-            .unwrap()
-            .current()
-            .known(),
-        Some(MissionType::Harvest)
-    );
+    let mission = sim.substrate.entities.mission(miner).unwrap();
+    assert_eq!(mission.current().known(), Some(MissionType::Harvest));
 }
