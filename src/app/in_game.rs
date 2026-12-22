@@ -609,6 +609,9 @@ impl App {
             return;
         }
         if previous == InGameMenuState::DropshipLoadout && next != previous {
+            // A player who leaves the screen without continuing keeps the
+            // picks so far: the phase must not wait on a screen that is gone.
+            crate::app::dropship_screen::commit_picks_so_far(match_state);
             match_state.dropship_screen = None;
             // Leaving the loadout screen: its opening theme (`DropshipTheme`
             // music when set, else the edition's `LOADING` track) gives way

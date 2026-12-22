@@ -1218,15 +1218,16 @@ fn advance_in_game_runtime_mode(
             .tactical_composite_mut()
             .note_main_tick();
     }
+    let (paused, menu_open) = state.match_state.frame_pause_inputs();
     let mut decision = decide_runtime_pass(RuntimePassInputs {
         exact_step: matches!(mode, RuntimeAdvanceMode::ExactOneStep),
         window_active: state.platform.focus.window_active(),
         focus_frozen: crate::app::state::focus_freeze_active(&state.platform, &state.match_state),
         startup_admitted,
         frame_stepping,
-        paused: state.match_state.paused(),
+        paused,
         scenario_paused: scenario_paused && !replaying,
-        menu_open: state.match_state.menu_holds_world(),
+        menu_open,
         session_mode: state.match_state.session_mode(),
         pacer_timing_admits,
         network_wait: state.match_state.network_wait.waiting(),

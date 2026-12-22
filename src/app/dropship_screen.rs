@@ -1590,10 +1590,28 @@ pub(crate) fn with_screen<R>(
 /// Returns whether the screen closes now: never, it stays locked until
 /// the loadout phase closes and [`advance`] closes it.
 pub(crate) fn commit(match_state: &mut crate::app::match_runtime::state::MatchState) -> bool {
+    if match_state
+        .dropship_screen
+        .as_ref()
+        .is_some_and(DropshipScreen::editing_layout)
+    {
+        return false;
+    }
+    send_picks(match_state)
+}
+
+/// Sends the picks so far, even from the layout editor: the countdown's
+/// end, or the screen closing before the player continued, so the phase
+/// never waits on a screen that is gone.
+pub(crate) fn commit_picks_so_far(match_state: &mut crate::app::match_runtime::state::MatchState) {
+    send_picks(match_state);
+}
+
+fn send_picks(match_state: &mut crate::app::match_runtime::state::MatchState) -> bool {
     let Some(screen) = match_state.dropship_screen.as_ref() else {
         return false;
     };
-    if screen.committed || screen.editing_layout() {
+    if screen.committed || screen.spectator.is_some() {
         return false;
     }
     let Some(runtime) = match_state.sim_runtime.runtime() else {
@@ -1886,7 +1904,8 @@ pub(crate) fn advance(
                     .as_ref()
                     .is_some_and(|screen| !screen.committed) =>
         {
-            commit(match_state)
+            commit_picks_so_far(match_state);
+            false
         }
         Some(Wait::Over) => {
             match_state.dropship_screen = None;

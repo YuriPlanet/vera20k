@@ -434,12 +434,35 @@ impl MatchState {
         self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
 
-    /// Whether the open menu holds the world. The loadout screen does not
-    /// while the loadout phase runs or is about to: the phase holds the
-    /// world itself and keeps counting frames under the screen, offline and
-    /// in a replay too.
+    /// Whether the open menu holds the world. A spectator's read-only
+    /// dropship view does not: the shared loadout phase keeps running under
+    /// it, in a replay too.
     pub(crate) fn menu_holds_world(&self) -> bool {
-        self.menus.is_open() && !self.dropship_phase_under_screen()
+        self.menus.is_open() && !self.dropship_spectating()
+    }
+
+    /// Whether the open loadout screen is a spectator's read-only view.
+    pub(crate) fn dropship_spectating(&self) -> bool {
+        self.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::DropshipLoadout
+            && self
+                .dropship_screen
+                .as_ref()
+                .is_some_and(|screen| screen.spectator.is_some())
+    }
+
+    /// The `paused` and `menu_open` the frame decision reads. Offline, the
+    /// loadout screen over its phase lets frames run, as online: the phase
+    /// holds the world itself and counts the countdowns. Presentation, the
+    /// Sidebar clocks and every other reader still see the menu's pause.
+    pub(crate) fn frame_pause_inputs(&self) -> (bool, bool) {
+        if !self.session_mode().is_network() && self.dropship_phase_under_screen() {
+            let paused = self.control.debug_pause()
+                || self.local_pause_with_menu(false)
+                || self.multiplayer_paused();
+            (paused, false)
+        } else {
+            (self.paused(), self.menu_holds_world())
+        }
     }
 
     /// Whether the open loadout screen sits over a running loadout phase.
@@ -453,8 +476,12 @@ impl MatchState {
     }
 
     fn local_paused_excluding_debug_pause(&self) -> bool {
+        self.local_pause_with_menu(self.menu_holds_world())
+    }
+
+    fn local_pause_with_menu(&self, menu_open: bool) -> bool {
         local_pause_excluding_debug_pause(
-            self.menu_holds_world(),
+            menu_open,
             self.match_presentation.effects().narrative_sync().pending(),
             self.control.spectate_hold(),
             self.control.spectate_pause(),

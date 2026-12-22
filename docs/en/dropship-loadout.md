@@ -379,13 +379,13 @@ sidebar hangar is shown scaled. The hint line uses
 
 - The screen opens in campaign, skirmish and online games. Offline the match
   runs the same loadout phase as online: the world is frozen, frames keep
-  counting at the speed's frame rate (whatever the game speed, a countdown
-  second is a real second), and each pick is recorded, so a skirmish's
+  counting at the speed's frame rate (so a countdown second lasts about a
+  real second at any game speed), and each pick is recorded, so a skirmish's
   replay shows the choosing too. The screen counts `DropshipCountdown`
   seconds while you choose ("Choose your units: N"); when it runs out, the
   picks made so far are sent and the start countdown runs. Space, Enter or
   Continue sends at once and starts the start countdown. `DropshipWait=All`
-  turns the selection timeout off and waits until you continue.
+  turns the selection timeout off and waits until you continue. Leaving the screen any other way sends the picks made so far.
 - Observer (spectator) Houses and live watchers never choose a loadout:
   they are not counted as loadout players, do not receive an empty timeout
   record, and cannot hold the online wait open. While the players choose,
