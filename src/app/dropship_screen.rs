@@ -680,8 +680,8 @@ pub(crate) struct DropshipScreen {
     /// An observer's, live watcher's or replay's read-only view of the
     /// players' picks; `house` is the player watched.
     pub(crate) spectator: Option<Spectator>,
-    /// Online: the draft last sent as a 0x39 preview, and when.
-    sent_draft: Option<(Vec<u8>, u64)>,
+    /// Online: the draft last sent as a 0x39 preview.
+    sent_draft: Option<Vec<u8>>,
 }
 
 /// The read-only view a non-player gets while the players choose.
@@ -1658,16 +1658,10 @@ fn record_picks(screen: &DropshipScreen) -> Vec<u8> {
     picks
 }
 
-/// How often a changed draft may go out as a 0x39 preview.
-const DRAFT_PREVIEW_MS: u64 = 250;
-
-/// Online, a player still choosing shares a changed draft at most every
-/// [`DRAFT_PREVIEW_MS`], so observers, live watchers and the replay see the
-/// picks as they are made. The first frame only notes the opening draft.
-fn send_draft_preview(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    now_ms: u64,
-) {
+/// Online, a player still choosing shares each changed draft on the next
+/// frame, so observers, live watchers and the replay see every pick as it is
+/// made. The first frame only notes the opening draft.
+fn send_draft_preview(match_state: &mut crate::app::match_runtime::state::MatchState) {
     if !match_state.session_mode().is_network() {
         return;
     }
@@ -1680,7 +1674,7 @@ fn send_draft_preview(
     let picks = record_picks(screen);
     let send = match &screen.sent_draft {
         None => false,
-        Some((sent, at)) => *sent != picks && now_ms.saturating_sub(*at) >= DRAFT_PREVIEW_MS,
+        Some(sent) => *sent != picks,
     };
     let first = screen.sent_draft.is_none();
     if !send && !first {
@@ -1702,7 +1696,7 @@ fn send_draft_preview(
         }
     }
     if let Some(screen) = match_state.dropship_screen.as_mut() {
-        screen.sent_draft = Some((picks, now_ms));
+        screen.sent_draft = Some(picks);
     }
 }
 
@@ -1931,7 +1925,7 @@ pub(crate) fn advance(
     now_ms: u64,
 ) -> bool {
     let network = match_state.session_mode().is_network();
-    send_draft_preview(match_state, now_ms);
+    send_draft_preview(match_state);
     match wait(match_state, now_ms) {
         Some(Wait::Choosing(Some(seconds)))
             if (!network && seconds == 0 || network && seconds <= 1)

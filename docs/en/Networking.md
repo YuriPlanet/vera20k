@@ -1621,7 +1621,7 @@ do not hold the phase open. The phase is in the saved game and the sync hash;
 a replay plays it from its records.
 
 While a player chooses, their client sends a 0x39 draft record when the picks
-change, at most four times a second. Each peer lays it over that player's
+change, on the next frame after each change. Each peer lays it over that player's
 fresh draft, as 0x38 would, but keeps the result only as a preview: it moves no
 money, keeps no loadout, is not saved and is outside the sync hash. A 0x38
 commit replaces the preview, a draft from a player who has committed or from
