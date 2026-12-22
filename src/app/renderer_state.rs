@@ -20,6 +20,9 @@ pub struct RendererState {
     pub batch_renderer: BatchRenderer,
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    /// How far down the battlefield, in frame pixels, the watchers' loadout
+    /// overlay reached on its last frame; 0 while it is hidden.
+    pub loadout_overlay_message_top: i32,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     /// GPU sub-cell lepton lightmap shared by world shaders when smooth
     /// lighting is enabled at runtime.
@@ -398,6 +401,7 @@ impl RendererState {
             gpu,
             batch_renderer,
             performance_overlay,
+            loadout_overlay_message_top: 0,
             combat_light_renderer,
             screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
             terrain_draw_renderer,

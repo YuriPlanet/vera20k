@@ -4015,6 +4015,47 @@ impl App {
                 }
             }
         }
+        // What the players pick while they choose their dropship loadouts,
+        // for an observer, a live watcher or a replay.
+        #[cfg(feature = "video")]
+        let (hide_loadouts, hide_cursor) = (
+            state.renderer.video.hides_ui(),
+            state.renderer.video.hides_cursor(),
+        );
+        #[cfg(not(feature = "video"))]
+        let (hide_loadouts, hide_cursor) = (false, false);
+        let loadout_placement = battlefield_panel_placement(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &state.match_state,
+            &state.settings,
+        )
+        .filter(|_| !hide_loadouts && !state.match_state.menus.is_open());
+        let overlay_top = loadout_placement.and_then(|placement| {
+            crate::app::dropship_overlay::draw(
+                &state.renderer,
+                &state.match_state,
+                &state.strings,
+                placement,
+                &mut encoder,
+                &output.texture,
+            )
+        });
+        if overlay_top.is_some() && !hide_cursor {
+            // The software cursor stays over the overlay.
+            render::draw_software_cursor(
+                &state.renderer,
+                state.frontend.chrome.screen(),
+                &state.match_state.match_presentation,
+                &mut encoder,
+                &view,
+                game_render_output
+                    .as_ref()
+                    .and_then(|output| output.software_cursor),
+            );
+        }
+        state.renderer.loadout_overlay_message_top = overlay_top.unwrap_or(0);
         let overlay_now = crate::util::time::Instant::now();
         let (match_panel, sim_cpu) = if state.renderer.performance_overlay.is_visible() {
             let collect_sample = state.renderer.performance_overlay.sample_due(overlay_now);

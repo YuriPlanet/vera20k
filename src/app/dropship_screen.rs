@@ -675,65 +675,11 @@ pub(crate) struct DropshipScreen {
     remastered_art: Option<RemasteredBackdrop>,
     /// Whole-pixel hangar scale for the cached sidebar window size.
     hangar_scale: i32,
-    /// An observer's, live watcher's or replay's read-only view of the
-    /// players' picks; `house` is the player watched.
-    pub(crate) spectator: Option<Spectator>,
     /// Online: the draft last sent as a 0x39 preview.
     sent_draft: Option<Vec<u8>>,
 }
 
-/// The read-only view a non-player gets while the players choose.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Spectator {
-    /// The players choosing, in House order.
-    pub(crate) players: Vec<InternedId>,
-    /// The player Tab or the arrow keys asked for; the next frame opens
-    /// the screen for them (their side's look, list and money).
-    pub(crate) view_request: Option<InternedId>,
-}
-
-impl Spectator {
-    /// The player after (or before) `house`, wrapping around.
-    pub(crate) fn next(&self, house: InternedId, forward: bool) -> Option<InternedId> {
-        let count = self.players.len();
-        if count == 0 {
-            return None;
-        }
-        let at = self.players.iter().position(|&p| p == house);
-        let index = match (at, forward) {
-            (None, _) => 0,
-            (Some(i), true) => (i + 1) % count,
-            (Some(i), false) => (i + count - 1) % count,
-        };
-        self.players.get(index).copied()
-    }
-}
-
 impl DropshipScreen {
-    /// Make this a read-only view of `players`' picks: nothing can be
-    /// bought, sold, sent or edited.
-    pub(crate) fn spectate(&mut self, players: Vec<InternedId>) {
-        self.committed = true;
-        self.pressed = None;
-        self.drag = None;
-        self.spectator = Some(Spectator {
-            players,
-            view_request: None,
-        });
-    }
-
-    /// Tab, or Left/Right: watch the next or previous player.
-    pub(crate) fn cycle_view(&mut self, forward: bool) {
-        let house = self.house;
-        if let Some(spectator) = self.spectator.as_mut()
-            && let Some(next) = spectator.next(house, forward)
-            && next != house
-        {
-            spectator.view_request = Some(next);
-            self.sound = Some(crate::app::ui_sound::UiSound::GuiTab);
-        }
-    }
-
     /// Opening music theme: an explicit `DropshipTheme` music value, else
     /// the active edition's `LOADING` track. `DropshipTheme` never chooses
     /// the look; that is `DropshipStyle`.
@@ -921,7 +867,6 @@ impl DropshipScreen {
             save_requested: false,
             edit_status: None,
             edit_status_until_ms: 0,
-            spectator: None,
             sent_draft: None,
         };
         screen.opened_layout = screen.layout.clone();
@@ -1611,7 +1556,7 @@ fn send_picks(match_state: &mut crate::app::match_runtime::state::MatchState) ->
     let Some(screen) = match_state.dropship_screen.as_ref() else {
         return false;
     };
-    if screen.committed || screen.spectator.is_some() {
+    if screen.committed {
         return false;
     }
     let Some(runtime) = match_state.sim_runtime.runtime() else {
@@ -1667,7 +1612,7 @@ fn send_draft_preview(match_state: &mut crate::app::match_runtime::state::MatchS
     let Some(screen) = match_state.dropship_screen.as_ref() else {
         return;
     };
-    if screen.committed || screen.spectator.is_some() || screen.editing_layout() {
+    if screen.committed || screen.editing_layout() {
         return;
     }
     let picks = record_picks(screen);
@@ -1699,119 +1644,18 @@ fn send_draft_preview(match_state: &mut crate::app::match_runtime::state::MatchS
     }
 }
 
-/// A spectator's screen each frame: a view another player asked for opens
-/// with that player's look, list and money; then the watched player's
-/// latest picks and the player list come from the simulation.
-pub(crate) fn refresh_spectator(state: &mut crate::app::AppState) {
-    let Some(request) = state
-        .match_state
-        .dropship_screen
-        .as_ref()
-        .and_then(|screen| screen.spectator.as_ref())
-        .map(|spectator| spectator.view_request)
-    else {
-        return;
-    };
-    if let Some(house) = request
-        && let Some(runtime) = state.match_state.sim_runtime.runtime()
-    {
-        let sidebar = crate::app::presentation::sidebar_render::current_sidebar_chrome(
-            state.match_state.presentation_view(),
-            Some(&runtime.resources.rules),
-        )
-        .map(|atlas| {
-            (
-                atlas,
-                state.match_state.match_presentation.sidebar_layout_spec(),
-            )
-        });
-        let mut next = DropshipScreen::new(
-            runtime,
-            house,
-            &state.renderer,
-            state.process_assets.manager(),
-            sidebar,
-        );
-        next.spectate(runtime.simulation.dropship_players());
-        if let Some(old) = state.match_state.dropship_screen.as_ref() {
-            next.cursor = old.cursor;
-            next.sound = old.sound;
-        }
-        state.match_state.dropship_screen = Some(next);
-    }
-    let Some(runtime) = state.match_state.sim_runtime.runtime() else {
-        return;
-    };
-    let Some(screen) = state.match_state.dropship_screen.as_mut() else {
-        return;
-    };
-    let sim = &runtime.simulation;
-    screen.draft = sim.dropship_preview(screen.house);
-    if let Some(spectator) = screen.spectator.as_mut() {
-        spectator.players = sim.dropship_players();
-        // The watched player left: the next frame watches the first one
-        // still in the match.
-        spectator.view_request = (!spectator.players.contains(&screen.house))
-            .then(|| spectator.players.first().copied())
-            .flatten();
-    }
-}
-
 /// The status line's name for a House.
 fn player_name(sim: &crate::sim::world::Simulation, house: InternedId) -> String {
     sim.interner().resolve(house).to_owned()
 }
 
-/// A player's row in the ready list; a spectator's watched player has a
-/// `>` before it.
-fn player_line(
-    screen: &DropshipScreen,
-    sim: &crate::sim::world::Simulation,
-    house: InternedId,
-    ready: bool,
-) -> String {
-    let watched = screen.spectator.is_some() && house == screen.house;
+/// A player's row in the ready list.
+fn player_line(sim: &crate::sim::world::Simulation, house: InternedId, ready: bool) -> String {
     format!(
-        "{}{} {}",
-        if watched { "> " } else { "" },
+        "{} {}",
         if ready { "[Ready]" } else { "[ ... ]" },
         player_name(sim, house)
     )
-}
-
-/// A spectator's status: whom they watch and where the shared wait
-/// stands, in words for an onlooker rather than the player's own prompts.
-fn spectator_status(
-    screen: &DropshipScreen,
-    runtime: Option<&crate::sim::runtime::SimRuntime>,
-    wait: Option<Wait>,
-) -> String {
-    let name = runtime.map_or_else(String::new, |runtime| {
-        player_name(&runtime.simulation, screen.house)
-    });
-    let state = match wait {
-        Some(Wait::Choosing(Some(seconds))) if seconds > 0 => format!(": choosing, {seconds}"),
-        Some(Wait::Choosing(_)) => ": choosing".to_owned(),
-        Some(Wait::Others { pending, seconds }) => match seconds {
-            Some(seconds) => format!(": ready, {pending} still choosing, {seconds}"),
-            None => format!(": ready, {pending} still choosing"),
-        },
-        Some(Wait::Starting(seconds)) => format!(" - starting in {seconds}"),
-        Some(Wait::Over) | None => String::new(),
-    };
-    format!("Watching {name}{state}")
-}
-
-/// The hint under the hangar: a player continues with Space; a spectator
-/// changes player with Tab and hides the view with Esc.
-fn hint_text(screen: &DropshipScreen, strings: &crate::app::strings::Strings) -> String {
-    match &screen.spectator {
-        Some(spectator) if spectator.players.len() > 1 => {
-            "Tab: next player   Esc: hide".to_owned()
-        }
-        Some(_) => "Esc: hide".to_owned(),
-        None => dropship_text(strings, "TXT_DROPSHIP_START_MISSION", "Press SPACE to continue"),
-    }
 }
 
 /// What the screen shows of the wait, from the synchronized loadout phase
@@ -1841,25 +1685,33 @@ pub(crate) fn wait(
 ) -> Option<Wait> {
     let screen = match_state.dropship_screen.as_ref()?;
     let runtime = match_state.sim_runtime.runtime()?;
-    let general = &runtime.resources.rules.general;
-    // Every screen reads the loadout phase's frames: online, offline and in
-    // a replay.
-    let sim = &runtime.simulation;
+    Some(phase_wait(
+        &runtime.simulation,
+        &runtime.resources.rules.general,
+        screen.committed,
+    ))
+}
+
+/// The wait as the loadout phase's frames tell it, online, offline and in a
+/// replay, to a player who has (`ready`) or has not continued.
+pub(crate) fn phase_wait(
+    sim: &crate::sim::world::Simulation,
+    general: &crate::rules::ruleset::GeneralRules,
+    ready: bool,
+) -> Wait {
     let second = sim.dropship_frames_per_second();
     let seconds_left = |frames: u32| frames.div_ceil(second);
     let loadouts = sim.session().dropship_loadouts();
     let Some(phase) = loadouts.phase() else {
-        return Some(if loadouts.phase_length() > 0 || sim.session().tick() > 0 {
+        return if loadouts.phase_length() > 0 || sim.session().tick() > 0 {
             Wait::Over
         } else {
             Wait::Choosing(None)
-        });
+        };
     };
     if let Some(ready) = phase.ready_at {
         let end = ready + general.dropship_start_countdown.max(0) as u32 * second;
-        return Some(Wait::Starting(seconds_left(
-            end.saturating_sub(phase.frames),
-        )));
+        return Wait::Starting(seconds_left(end.saturating_sub(phase.frames)));
     }
     let deadline = (!general.dropship_wait_all).then(|| {
         seconds_left(
@@ -1871,20 +1723,14 @@ pub(crate) fn wait(
         .into_iter()
         .filter(|&house| !loadouts.has_committed(house))
         .count();
-    // A spectator sees the watched player's state.
-    let ready = if screen.spectator.is_some() {
-        loadouts.has_committed(screen.house)
-    } else {
-        screen.committed
-    };
-    Some(if ready {
+    if ready {
         Wait::Others {
             pending,
             seconds: deadline,
         }
     } else {
         Wait::Choosing(deadline)
-    })
+    }
 }
 
 /// Each frame of the open screen: a player still choosing when the
@@ -2083,7 +1929,6 @@ pub(crate) fn render(
     destination: &wgpu::Texture,
 ) {
     use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
-    refresh_spectator(state);
     let cursor_frame = page_cursor_frame(state);
     let renderer = &state.renderer;
     let size = [
@@ -2392,7 +2237,11 @@ pub(crate) fn render(
             YELLOW,
         );
     }
-    let hint = hint_text(screen, &state.strings);
+    let hint = dropship_text(
+        &state.strings,
+        "TXT_DROPSHIP_START_MISSION",
+        "Press SPACE to continue",
+    );
     let hint_width = renderer.bit_font.text_width(&hint) as i32;
     text(
         &mut texts,
@@ -2439,11 +2288,6 @@ pub(crate) fn render(
             Some(Wait::Starting(seconds)) => Some(format!("Starting in {seconds}")),
             _ => None,
         });
-    let status = if screen.spectator.is_some() {
-        Some(spectator_status(screen, runtime, wait(&state.match_state, now)))
-    } else {
-        status
-    };
     if let Some(status) = status {
         text(
             &mut texts,
@@ -2454,7 +2298,7 @@ pub(crate) fn render(
             YELLOW,
         );
     }
-    if (state.match_state.session_mode().is_network() || screen.spectator.is_some())
+    if state.match_state.session_mode().is_network()
         && let Some(runtime) = runtime
     {
         let sim = &runtime.simulation;
@@ -2465,7 +2309,7 @@ pub(crate) fn render(
             text(
                 &mut texts,
                 renderer,
-                &player_line(screen, sim, *house, ready),
+                &player_line(sim, *house, ready),
                 origin[0] + 8,
                 origin[1] + bg[1] - 15 - line * (players.len() - row) as i32,
                 if ready { [0.0, 1.0, 0.0] } else { [1.0; 3] },
@@ -4725,7 +4569,11 @@ fn render_remastered(
         TextWeight::Bold,
     );
 
-    let hint = hint_text(screen, strings);
+    let hint = dropship_text(
+        strings,
+        "TXT_DROPSHIP_START_MISSION",
+        "Press SPACE to continue",
+    );
     let hint_scale = neo_fit_scale(renderer, &hint, 1.0 * u, lay.hint[2], TextWeight::Regular);
     let hint_y = lay.hint[1]
         + (lay.hint[3] - (renderer.bit_font.cell_height() * hint_scale).round() as i32) / 2;
@@ -4769,16 +4617,6 @@ fn render_remastered(
             }
             _ => None,
         });
-    let status_parts = if screen.spectator.is_some() {
-        let starting = matches!(wait_now, Some(Wait::Starting(_)));
-        Some((
-            spectator_status(screen, runtime, wait_now.clone()),
-            if starting { pal.accent_hi } else { pal.focus },
-            starting,
-        ))
-    } else {
-        status_parts
-    };
     if let Some((status, color, starting)) = status_parts {
         let sr = lay.status;
         filled(&mut solids, sr, pal.status_bg, 0.55);
@@ -4849,7 +4687,7 @@ fn render_remastered(
         );
     }
 
-    if (state.match_state.session_mode().is_network() || screen.spectator.is_some())
+    if state.match_state.session_mode().is_network()
         && let Some(runtime) = runtime
     {
         let sim = &runtime.simulation;
@@ -4861,7 +4699,7 @@ fn render_remastered(
         let first = lay.bottom[1] as f32 - line_h * players.len() as f32 - (5.0 * u);
         let max_w = players
             .iter()
-            .map(|house| player_line(screen, sim, *house, true))
+            .map(|house| player_line(sim, *house, true))
             .map(|line| {
                 renderer
                     .bit_font
@@ -4884,7 +4722,7 @@ fn render_remastered(
         }
         for (row, house) in players.iter().enumerate() {
             let ready = loadouts.has_committed(*house);
-            let line = player_line(screen, sim, *house, ready);
+            let line = player_line(sim, *house, ready);
             let y = (first + line_h * row as f32).round() as i32;
             neo_text_weighted(
                 &mut texts,
@@ -5388,7 +5226,6 @@ mod tests {
             theme: DropshipRemasteredTheme::default(),
             remastered_art: None,
             hangar_scale: 1,
-            spectator: None,
             sent_draft: None,
         };
         (screen, keys, rules)
@@ -5440,37 +5277,6 @@ mod tests {
         at(&mut s, SLOT_0, Some(false));
         assert_eq!(ids(&s)[0], Some("E1"));
         assert_eq!(s.selected.as_ref().map(|ty| ty.id.as_str()), Some("E1"));
-    }
-
-    #[test]
-    fn a_spectators_view_is_read_only_and_tab_cycles_the_players() {
-        let (mut s, keys, rules) = screen(2000);
-        let one = s.house;
-        let two = InternedId::from_index(2);
-        let three = InternedId::from_index(3);
-        s.spectate(vec![one, two, three]);
-        // Nothing can be bought, sold, sent or laid out.
-        s.pointer(E1, SIZE, Some(true), &keys, &rules);
-        s.pointer(E1, SIZE, Some(false), &keys, &rules);
-        s.right_click(SLOT_0, SIZE, &keys, &rules);
-        s.sell_all(&keys, &rules);
-        assert_eq!(ids(&s)[0], None);
-        assert_eq!(s.draft.money(), 2000);
-        s.toggle_layout_edit();
-        assert!(!s.editing_layout());
-        // Tab and Right go forward, Left back, wrapping around.
-        s.cycle_view(true);
-        assert_eq!(s.spectator.as_ref().unwrap().view_request, Some(two));
-        s.cycle_view(false);
-        assert_eq!(s.spectator.as_ref().unwrap().view_request, Some(three));
-        let spectator = s.spectator.as_ref().unwrap();
-        assert_eq!(spectator.next(three, true), Some(one));
-        assert_eq!(spectator.next(InternedId::from_index(9), true), Some(one));
-        // One player alone: there is no one else to watch.
-        let (mut alone, _, _) = screen(2000);
-        alone.spectate(vec![alone.house]);
-        alone.cycle_view(true);
-        assert_eq!(alone.spectator.as_ref().unwrap().view_request, None);
     }
 
     #[test]

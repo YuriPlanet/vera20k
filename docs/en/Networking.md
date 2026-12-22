@@ -1626,11 +1626,8 @@ fresh draft, as 0x38 would, but keeps the result only as a preview: it moves no
 money, keeps no loadout, is not saved and is outside the sync hash. A 0x38
 commit replaces the preview, a draft from a player who has committed or from
 outside the phase is refused, and the previews are dropped when the phase
-closes. Observer Houses, live watchers and replays of the match open a
-read-only loadout screen on the first player still choosing. It shows that
-player's look, units, money and the shared countdown, and Tab, Left and Right
-change the player watched. The world keeps running under this screen, in a
-replay too.
+closes. Observer Houses, live watchers and replays of the match show the
+previews of every player in an overlay over the match.
 
 ### Dropship loadout compatibility
 

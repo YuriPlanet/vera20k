@@ -434,22 +434,6 @@ impl MatchState {
         self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
 
-    /// Whether the open menu holds the world. A spectator's read-only
-    /// dropship view does not: the shared loadout phase keeps running under
-    /// it, in a replay too.
-    pub(crate) fn menu_holds_world(&self) -> bool {
-        self.menus.is_open() && !self.dropship_spectating()
-    }
-
-    /// Whether the open loadout screen is a spectator's read-only view.
-    pub(crate) fn dropship_spectating(&self) -> bool {
-        self.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::DropshipLoadout
-            && self
-                .dropship_screen
-                .as_ref()
-                .is_some_and(|screen| screen.spectator.is_some())
-    }
-
     /// The `paused` and `menu_open` the frame decision reads. Offline, the
     /// loadout screen over its phase lets frames run, as online: the phase
     /// holds the world itself and counts the countdowns. Presentation, the
@@ -461,7 +445,7 @@ impl MatchState {
                 || self.multiplayer_paused();
             (paused, false)
         } else {
-            (self.paused(), self.menu_holds_world())
+            (self.paused(), self.menus.is_open())
         }
     }
 
@@ -476,7 +460,7 @@ impl MatchState {
     }
 
     fn local_paused_excluding_debug_pause(&self) -> bool {
-        self.local_pause_with_menu(self.menu_holds_world())
+        self.local_pause_with_menu(self.menus.is_open())
     }
 
     fn local_pause_with_menu(&self, menu_open: bool) -> bool {
