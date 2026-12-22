@@ -246,7 +246,7 @@ pub(crate) fn begin_mark_entity_put(
     }
     match begin_building_put(
         &mut substrate.entities,
-        context.terrain().or(map.resolved_terrain.as_ref()),
+        map.resolved_terrain.as_ref(),
         stable_id,
     ) {
         Some(put) => MarkPut::Building(put),
@@ -390,7 +390,7 @@ pub(crate) fn mark_entity_put_leaving_discovery(
     }
     let Some(put) = begin_building_put(
         &mut substrate.entities,
-        context.terrain().or(resolved_terrain.as_ref()),
+        resolved_terrain.as_ref(),
         stable_id,
     ) else {
         return false;
@@ -408,7 +408,7 @@ pub(crate) fn mark_entity_put_leaving_discovery(
                 session,
                 fog,
                 &mut *houses,
-                context.terrain().or(resolved_terrain.as_ref()),
+                resolved_terrain.as_ref(),
                 &mut *power_states,
                 triggers,
                 stable_id,
@@ -656,7 +656,7 @@ pub(super) fn reveal_position_is_in_playfield(
     crate::sim::cell_rect::cell_is_in_playfield_height_aware(
         (i32::from(position.rx()), i32::from(position.ry())),
         Some(bounds),
-        context.terrain().or(terrain),
+        terrain,
     )
 }
 
@@ -704,11 +704,9 @@ pub(super) fn mark_building_base_reservation_with_arg(
     let Some(house_index) = base_reservation_house_index(&*houses, owner) else {
         return false;
     };
-    substrate.base_reservations.reserve_rect(
-        context.terrain().or(resolved_terrain.as_ref()),
-        rect,
-        house_index,
-    );
+    substrate
+        .base_reservations
+        .reserve_rect(resolved_terrain.as_ref(), rect, house_index);
     if let Some(house) = houses.get_mut(&owner) {
         house
             .base_reservation_mut()
@@ -747,7 +745,7 @@ impl Simulation {
     ) {
         scan_cell_rect(base_reservation_perimeter_rect(rect), |x, y| {
             let neighbor_mask = substrate.base_reservations.house_reservation_neighbor_mask(
-                context.terrain().or(resolved_terrain.as_ref()),
+                resolved_terrain.as_ref(),
                 x,
                 y,
                 house_index,
@@ -778,7 +776,7 @@ impl Simulation {
     ) {
         scan_cell_rect(base_reservation_perimeter_rect(rect), |x, y| {
             let neighbor_mask = substrate.base_reservations.house_reservation_neighbor_mask(
-                context.terrain().or(resolved_terrain.as_ref()),
+                resolved_terrain.as_ref(),
                 x,
                 y,
                 house_index,
@@ -802,12 +800,9 @@ impl Simulation {
                         house.base_reservation_mut().remove_perimeter_cell(packed);
                     }
                     // Native resolves the center again before the extra clear.
-                    substrate.base_reservations.clear(
-                        context.terrain().or(resolved_terrain.as_ref()),
-                        x,
-                        y,
-                        house_index,
-                    );
+                    substrate
+                        .base_reservations
+                        .clear(resolved_terrain.as_ref(), x, y, house_index);
                 }
                 _ => unreachable!("neighbor mask is eight bits or the absent-center sentinel"),
             }
@@ -875,11 +870,8 @@ pub(super) fn clear_building_base_reservation_and_repair(
     if entity.category() != EntityCategory::Structure
         || !entity.unit_delivery_provides_base_space()
         || !status.cell_marked()
-        || cell_list_layer_for_entity(
-            entity,
-            status,
-            context.terrain().or(resolved_terrain.as_ref()),
-        ) != Some(crate::sim::movement::locomotor::MovementLayer::Ground)
+        || cell_list_layer_for_entity(entity, status, resolved_terrain.as_ref())
+            != Some(crate::sim::movement::locomotor::MovementLayer::Ground)
     {
         return false;
     }
@@ -902,11 +894,9 @@ pub(super) fn clear_building_base_reservation_and_repair(
         return false;
     };
 
-    substrate.base_reservations.clear_rect(
-        context.terrain().or(resolved_terrain.as_ref()),
-        rect,
-        house_index,
-    );
+    substrate
+        .base_reservations
+        .clear_rect(resolved_terrain.as_ref(), rect, house_index);
     #[cfg(any(test, feature = "test-support"))]
     trace_lifecycle_for_test(
         lifecycle_test_events,
@@ -918,14 +908,13 @@ pub(super) fn clear_building_base_reservation_and_repair(
     // its repair-only writer immediately; identities are not deduplicated.
     scan_cell_rect(repair_rect, |x, y| {
         let neighbor_id =
-            resolve_reservation_real_cell(context.terrain().or(resolved_terrain.as_ref()), x, y)
-                .and_then(|(rx, ry)| {
-                    substrate.occupancy.first_building_on_layer(
-                        rx,
-                        ry,
-                        crate::sim::movement::locomotor::MovementLayer::Ground,
-                    )
-                });
+            resolve_reservation_real_cell(resolved_terrain.as_ref(), x, y).and_then(|(rx, ry)| {
+                substrate.occupancy.first_building_on_layer(
+                    rx,
+                    ry,
+                    crate::sim::movement::locomotor::MovementLayer::Ground,
+                )
+            });
         if let Some(neighbor_id) = neighbor_id
             && neighbor_id != stable_id
         {
@@ -1023,11 +1012,7 @@ pub(crate) fn unmark_entity_remove(
     }
     status.lifecycle_mut().replace_cell_marked(false);
     let cells = entity_occupancy_cells(entity);
-    let layer = cell_list_layer_for_entity(
-        entity,
-        *status,
-        context.terrain().or(resolved_terrain.as_ref()),
-    );
+    let layer = cell_list_layer_for_entity(entity, *status, resolved_terrain.as_ref());
     let foundation = entity.seldom.type_facts.foundation().to_owned();
     let hidden_profile = entity.seldom.type_facts.building_hidden_occupancy();
     let current_cell = (entity.position.rx(), entity.position.ry());
@@ -1216,7 +1201,6 @@ pub(crate) fn drop_as_bomb(
         &*resolved_terrain,
         stable_id,
         rules,
-        None,
     );
     if foot {
         foot_mark_put(

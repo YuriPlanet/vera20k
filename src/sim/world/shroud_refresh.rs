@@ -434,10 +434,8 @@ impl ConcealArea {
             .viewers
             .find(|&viewer| !fog.whole_map_revealed_for_owner(viewer))?;
         for &cell in &self.cells {
-            let native_cells = context
-                .terrain()
-                .or(resolved_terrain)
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let native_cells =
+                resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.conceal_map_cell(viewer, cell, native_cells.as_ref());
         }
         Some(viewer)
@@ -481,7 +479,7 @@ pub(crate) fn trigger_conceal_area(
     let rules = context.rules();
     let cell = session.waypoint_cell(index).unwrap_or((0, 0));
     let coord = {
-        let Some(terrain) = context.terrain().or(map.resolved_terrain.as_ref()) else {
+        let Some(terrain) = map.resolved_terrain.as_ref() else {
             return ControlFlow::Break(false);
         };
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -549,7 +547,7 @@ impl Simulation {
                 let _seat = seat_map_walk(
                     &self.session,
                     &self.houses,
-                    context.terrain().or(self.map.resolved_terrain.as_ref()),
+                    self.map.resolved_terrain.as_ref(),
                     viewer,
                 );
                 self.update_shroud_edges_notifying(viewer, context.reborrow(), &mut |_, _, _| {});
@@ -612,7 +610,7 @@ impl Simulation {
         let order = map_size_diamond(self.playfield_bounds(), self.playfield_size_height())
             .filter(|_| !vision::visit_every_cell())
             .and_then(|(width, _)| {
-                let terrain = context.terrain().or(self.map.resolved_terrain.as_ref())?;
+                let terrain = self.map.resolved_terrain.as_ref()?;
                 Some((
                     terrain.allocated_cell_order(width)?,
                     (terrain.width(), terrain.height()),
@@ -670,7 +668,7 @@ impl Simulation {
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some((order, _)) = &order
-            && let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref())
+            && let Some(terrain) = self.map.resolved_terrain.as_ref()
         {
             let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
             let missing = order.missing_neighbors_through(u32::MAX);
@@ -700,9 +698,8 @@ impl Simulation {
                 trace.edge_visits += 1;
             }
         });
-        let cells = context
-            .terrain()
-            .or(resolved_terrain.as_ref())
+        let cells = resolved_terrain
+            .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         let change = if refresh {
             fog.refresh_map_cell_ground_frame(viewer, cell, cells.as_ref())
@@ -826,7 +823,7 @@ fn restamp_edge_dummy(
     through: u32,
     context: UninitContext<'_>,
 ) {
-    let Some(terrain) = context.terrain().or(resolved_terrain) else {
+    let Some(terrain) = resolved_terrain else {
         return;
     };
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -1061,8 +1058,7 @@ pub(crate) fn trigger_reveal_zone_at_waypoint(
         return false;
     };
     let target_zone = {
-        let (Some(terrain), Some(zones)) = (context.terrain().or(resolved_terrain), zone_grid)
-        else {
+        let (Some(terrain), Some(zones)) = (resolved_terrain, zone_grid) else {
             return false;
         };
         let query = NativeCellQuery::canonical(terrain);
@@ -1090,7 +1086,7 @@ pub(crate) fn trigger_reveal_zone_at_waypoint(
         // resets this same cursor; a nested40 changes the next bounds.
         let identity = {
             let (Some(terrain), Some(bounds), Some(cursor)) = (
-                context.terrain().or(resolved_terrain),
+                resolved_terrain,
                 playfield_bounds,
                 native_local_cell_cursor_slot.as_mut(),
             ) else {
@@ -1102,8 +1098,7 @@ pub(crate) fn trigger_reveal_zone_at_waypoint(
             return true;
         };
         let half_level = {
-            let (Some(terrain), Some(zones)) = (context.terrain().or(resolved_terrain), zone_grid)
-            else {
+            let (Some(terrain), Some(zones)) = (resolved_terrain, zone_grid) else {
                 return false;
             };
             let query = NativeCellQuery::canonical(terrain);
@@ -1128,7 +1123,7 @@ pub(crate) fn trigger_reveal_zone_at_waypoint(
             // intervening miss may have changed a retained Dummy's XY.
             // ESI/EDI retain half/quarter, even if its level changed.
             let center = {
-                let Some(terrain) = context.terrain().or(resolved_terrain) else {
+                let Some(terrain) = resolved_terrain else {
                     return false;
                 };
                 let coord = NativeCellQuery::canonical(terrain).coord(identity);
@@ -1219,7 +1214,7 @@ pub(crate) fn reveal_talk_bubble_actor(
     let coord = crate::sim::movement::ground_pose::object_get_coords(
         entity,
         status.on_bridge(),
-        context.terrain().or(resolved_terrain.as_ref()),
+        resolved_terrain.as_ref(),
     );
     let config = sight_reveal_config(
         playfield_bounds,
@@ -1385,17 +1380,15 @@ pub fn reveal_area(
         }
     });
     for &viewer in viewers {
-        let _seat = seat_map_walk(session, &*houses, context.terrain().or(terrain), viewer);
+        let _seat = seat_map_walk(session, &*houses, terrain, viewer);
         let notify_view = reveal_notifies_viewer(session, &*houses, viewer, notification_viewer);
         if projection == vision::MapRevealProjection::Source
             && !session.game_options().fog_of_war
             && !notify_view
         {
             // No receiver hears this plane: walk it in one go.
-            let native_cells = context
-                .terrain()
-                .or(terrain)
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let native_cells =
+                terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.reveal_source_map_cells(viewer, &cells, final_pass, native_cells.as_ref());
             continue;
         }
@@ -1479,10 +1472,7 @@ pub(crate) fn apply_reveal_map_cell(
     mut context: UninitContext<'_>,
 ) {
     {
-        let native_cells = context
-            .terrain()
-            .or(terrain)
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let native_cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         fog.clear_pending_fog(viewer, cell, native_cells.as_ref());
     }
     if projection == vision::MapRevealProjection::FogProtect {
@@ -1492,10 +1482,8 @@ pub(crate) fn apply_reveal_map_cell(
             return;
         }
         let admitted = {
-            let native_cells = context
-                .terrain()
-                .or(terrain)
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let native_cells =
+                terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.admits_fog_reveal(viewer, cell, native_cells.as_ref())
         };
         if admitted {
@@ -1521,10 +1509,7 @@ pub(crate) fn apply_reveal_map_cell(
         return;
     }
     let notify = {
-        let native_cells = context
-            .terrain()
-            .or(terrain)
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let native_cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         if matches!(
             projection,
             vision::MapRevealProjection::UncachedConditional | vision::MapRevealProjection::Fire
@@ -1614,7 +1599,7 @@ pub(crate) fn notify_cell_change(
             (cell.1 as i16).wrapping_add(rung),
         );
         let candidate = {
-            let Some(terrain) = context.terrain().or(resolved_terrain) else {
+            let Some(terrain) = resolved_terrain else {
                 continue;
             };
             let query = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -1882,9 +1867,7 @@ pub(crate) fn trigger_reveal_entire_map(
     {
         return false;
     }
-    if context.terrain().or(terrain).is_none()
-        || map_size_diamond(playfield_bounds, playfield_size_height).is_none()
-    {
+    if terrain.is_none() || map_size_diamond(playfield_bounds, playfield_size_height).is_none() {
         return false;
     }
     for viewer in viewers {
@@ -1998,7 +1981,7 @@ pub(crate) fn allocated_map_cells(
     ) {
         return AllocatedMapCells::Native;
     }
-    let cells: Vec<(u16, u16)> = match context.terrain().or(resolved_terrain) {
+    let cells: Vec<(u16, u16)> = match resolved_terrain {
         Some(terrain) => terrain.iter().map(|cell| (cell.rx, cell.ry)).collect(),
         None => fog.rectangular_cells(),
     };
@@ -2063,7 +2046,7 @@ pub(super) fn next_allocated_map_cell(
     context: &UninitContext<'_>,
 ) -> Option<(u16, u16)> {
     let (width, _) = map_size_diamond(playfield_bounds, playfield_size_height)?;
-    let terrain = context.terrain().or(resolved_terrain)?;
+    let terrain = resolved_terrain?;
     let identity = native_allocated_cell_cursor_slot
         .as_mut()?
         .next_in_terrain(terrain, width)?;
@@ -2096,10 +2079,7 @@ fn reveal_allocated_map_cell(
         return;
     };
     let notify = {
-        let cells = context
-            .terrain()
-            .or(terrain)
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         if forced {
             fog.reveal_forced_map_cell(player, cell, cells.as_ref())
         } else {
@@ -2383,9 +2363,8 @@ pub(crate) fn grow_shroud(
 ) {
     let viewers = represented_player_maps(session, &*houses);
     if let Some(size) = map_size_diamond(playfield_bounds, playfield_size_height) {
-        let cells = context
-            .terrain()
-            .or(resolved_terrain.as_ref())
+        let cells = resolved_terrain
+            .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         for &viewer in &viewers {
             fog.grow_shroud(viewer, size, cells.as_ref());
@@ -2592,12 +2571,7 @@ pub(super) fn tick_fog_regrowth(
     // in stable House order, so selecting a different local player cannot
     // alter shared fog hashes, snapshot IDs or the timer's effects.
     for &viewer in fog_viewers(&*session, &*houses, &*reveal_viewers).iter() {
-        let _seat = seat_map_walk(
-            &*session,
-            &*houses,
-            context.terrain().or(resolved_terrain.as_ref()),
-            viewer,
-        );
+        let _seat = seat_map_walk(&*session, &*houses, resolved_terrain.as_ref(), viewer);
         let mut walk = allocated_map_cells(
             playfield_bounds,
             playfield_size_height,
@@ -2607,9 +2581,8 @@ pub(super) fn tick_fog_regrowth(
             &context,
         );
         {
-            let cells = context
-                .terrain()
-                .or(resolved_terrain.as_ref())
+            let cells = resolved_terrain
+                .as_ref()
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.mark_pending_fog_cells(
                 viewer,
@@ -2659,9 +2632,8 @@ pub(super) fn tick_fog_regrowth(
             &context,
         );
         let pending_cells = {
-            let cells = context
-                .terrain()
-                .or(resolved_terrain.as_ref())
+            let cells = resolved_terrain
+                .as_ref()
                 .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.take_pending_fog_cells(
                 viewer,
@@ -2777,7 +2749,7 @@ pub(crate) fn computer_seat_map(
 /// coordinate feeds range, orders and impact, ends where it would without
 /// the seat: a seat's map never changes the match (RFC 0001 6i). A
 /// player's map stamps the Dummy as native does. `terrain` is the grid the
-/// walk queries (`context.terrain()` before the world's).
+/// walk queries.
 #[must_use = "the walk is private only while the run is held"]
 pub(crate) fn seat_map_walk(
     session: &ScenarioSession,
@@ -2923,11 +2895,8 @@ fn regrow_fog_at_cell(
     if !in_bounds(cell) {
         return;
     }
-    let terrain = context.terrain();
     let begin = |fog: &mut FogState, resolved_terrain: Option<&ResolvedTerrainGrid>, cell| {
-        let cells = terrain
-            .or(resolved_terrain)
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let cells = resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         fog.begin_fog_regrowth_cell(viewer, cell, cells.as_ref())
     };
     let mut stack = vec![(cell, 0usize, begin(fog, resolved_terrain, cell))];
@@ -2962,10 +2931,8 @@ fn regrow_fog_at_cell(
             (current.1 as i16).wrapping_add(dy) as u16,
         );
         let recurse = {
-            let cells = context
-                .terrain()
-                .or(resolved_terrain)
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let cells =
+                resolved_terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.refresh_regrown_fog_neighbor(viewer, next, cells.as_ref())
         };
         let in_bounds = map_size_diamond(playfield_bounds, playfield_size_height).map_or(
@@ -3029,7 +2996,7 @@ pub(crate) fn initialize_fog_of_war(
         return;
     }
     for &viewer in fog_viewers(session, houses, reveal_viewers).iter() {
-        let _seat = seat_map_walk(session, houses, context.terrain().or(terrain), viewer);
+        let _seat = seat_map_walk(session, houses, terrain, viewer);
         let mut walk = allocated_map_cells(
             playfield_bounds,
             playfield_size_height,
@@ -3047,10 +3014,7 @@ pub(crate) fn initialize_fog_of_war(
             &context,
         ) {
             let initialized = {
-                let cells = context
-                    .terrain()
-                    .or(terrain)
-                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+                let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
                 fog.fog_cell_initialized(viewer, cell, cells.as_ref())
             };
             if !initialized {
@@ -3097,10 +3061,7 @@ fn reveal_fog_map_cell(
     mut context: UninitContext<'_>,
 ) {
     let notify = {
-        let cells = context
-            .terrain()
-            .or(terrain)
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         fog.begin_fog_reveal(viewer, cell, cells.as_ref())
     };
     for (dx, dy) in crate::map::resolved_terrain::ROW_NEIGHBORS {
@@ -3109,10 +3070,7 @@ fn reveal_fog_map_cell(
             (cell.1 as i16).wrapping_add(dy) as u16,
         );
         let recurse = {
-            let cells = context
-                .terrain()
-                .or(terrain)
-                .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
             fog.propagate_map_cell_edge(viewer, next, true, cells.as_ref())
         };
         if recurse {
@@ -3509,7 +3467,7 @@ pub(super) fn refresh_high_flying_sight_before_process(
         let Some((entity, status)) = entities.get_with_status(stable_id) else {
             break;
         };
-        let terrain = context.terrain().or(resolved_terrain.as_ref());
+        let terrain = resolved_terrain.as_ref();
         let _seat = seat_map_walk(session, &*houses, terrain, viewer);
         // Foot4DA710..4DA77B rereads height, current XYZ and cached260
         // after both sight callbacks, even if UpdateReveal refused sight.
@@ -3549,7 +3507,7 @@ pub(super) fn refresh_high_flying_sight_before_process(
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
             status.on_bridge(),
-            context.terrain().or(resolved_terrain.as_ref()),
+            resolved_terrain.as_ref(),
         );
         let now = session.binary_frame();
         let clocks = &mut entities

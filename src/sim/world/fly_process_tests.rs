@@ -444,7 +444,6 @@ fn fixture(input: &serde_json::Value) -> (Simulation, RuleSet) {
         &sim.map.resolved_terrain,
         AIRCRAFT,
         &rules,
-        None,
     );
 
     let owner = sim.substrate.entities.get(AIRCRAFT).unwrap().owner();

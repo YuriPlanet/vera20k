@@ -915,7 +915,6 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             stable_id,
             context.rules(),
-            context.terrain(),
         );
         // BuildingClass owns this pass before the common TechnoClass Limbo can
         // clear committed type/cell facts or broadcast another expiry callback.

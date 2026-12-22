@@ -52,7 +52,7 @@ pub(crate) fn fog_cell(
     }
     for rung in 0..8i16 {
         let candidate = {
-            let Some(terrain) = context.terrain().or(resolved_terrain) else {
+            let Some(terrain) = resolved_terrain else {
                 return;
             };
             let cells = NativeCellQuery::canonical(terrain);
@@ -136,7 +136,7 @@ pub(super) fn freeze_building_in_fog(
         return;
     };
     let footprint = entity_occupancy_cells(entity);
-    let Some(terrain) = context.terrain().or(resolved_terrain) else {
+    let Some(terrain) = resolved_terrain else {
         return;
     };
     let cells = NativeCellQuery::canonical(terrain);
@@ -216,7 +216,7 @@ pub(crate) fn clean_fog(
     fog.note_shared_write();
     for rung in 0..7i16 {
         let candidate = {
-            let Some(terrain) = context.terrain().or(resolved_terrain) else {
+            let Some(terrain) = resolved_terrain else {
                 return;
             };
             let cells = NativeCellQuery::canonical(terrain);
@@ -240,7 +240,7 @@ pub(crate) fn clean_fog(
             // FoggedObject destructor4D17D2 looks up the CURRENT ground
             // building at saved XYZ. It never follows the old source ID.
             let current = {
-                let terrain = context.terrain().or(resolved_terrain).unwrap();
+                let terrain = resolved_terrain.unwrap();
                 let cells = NativeCellQuery::canonical(terrain);
                 let identity = cells.lookup_world(drawing.location.x, drawing.location.y);
                 let coord = cells.coord(identity);

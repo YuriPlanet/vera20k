@@ -1182,7 +1182,7 @@ fn projectile_lost_target(
         crate::util::lepton::lepton_to_cell_packed(x),
         crate::util::lepton::lepton_to_cell_packed(y),
     );
-    let terrain = context.terrain().or(resolved_terrain);
+    let terrain = resolved_terrain;
     if object_placement_scope_active(object_placement_scope_depth)
         || entity_with_status.is_some_and(|(entity, status)| {
             crate::sim::movement::air_movement::is_high_flying(

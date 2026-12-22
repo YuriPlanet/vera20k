@@ -90,7 +90,6 @@ fn install_destination_cells(sim: &mut Simulation, rules: &RuleSet) {
         sim.map.resolved_terrain.as_ref(),
         1,
         rules,
-        None,
     );
     foot_neighbors_after_unlimbo(
         &mut sim.substrate,

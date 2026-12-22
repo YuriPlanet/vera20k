@@ -381,12 +381,7 @@ fn ares_reveal_cell(
         return;
     }
     for &(viewer, notify) in viewers {
-        let _seat = crate::sim::world::seat_map_walk(
-            session,
-            &*houses,
-            context.terrain().or(terrain),
-            viewer,
-        );
+        let _seat = crate::sim::world::seat_map_walk(session, &*houses, terrain, viewer);
         apply_reveal_map_cell(
             object_placement_scope_depth,
             occupancy,

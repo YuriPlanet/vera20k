@@ -3608,7 +3608,6 @@ fn emit_detonation_receivers<'r>(
                         world.map.resolved_terrain.as_ref(),
                         hit.building_id,
                         rules,
-                        None,
                     );
                 }
                 detonation_phases::settle_hit_garrison(
