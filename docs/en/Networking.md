@@ -787,6 +787,25 @@ restored mid-match segments lack standalone diagnostic startup.
 `--replay-verify` uses the recorded room rules when present. Older recordings
 use the installation’s rules and still check the recorded simulation hash.
 
+An offline skirmish records what its bots and computer players do next to the
+player's commands, so its replay runs neither: a bot may change, or be gone.
+Team missions the original AI sends out are still simulated, not recorded, and
+so are the rules; a change there shows as a state hash mismatch. LAN and online
+matches, and recordings from before this, name their bots and run every
+computer player again.
+
+`vera20k --replay-convert <recording> <new.vrep> --ra2-dir <retail-directory>`
+turns such a recording into one file that no longer needs them. It plays the
+recording with its original bots, plays the result again without them, and
+checks every recorded state hash and the final score both times. If this version
+of the game does not reproduce the recording, it names the first tick that
+differs and writes nothing. It never changes the recording and never replaces an
+existing file. The new file also holds the map and one restorable world a
+minute, so playback can jump. Convert while the bots are still installed.
+Solo campaigns, mid-match segments and matches with mod or map modules cannot be
+converted. `--replay` and `--replay-verify` open `.vrep` files too, and the
+replay list shows those in `replays/`.
+
 Diagnostic JSON checks the log and startup versions before decoding the body.
 Save a new recording after upgrading from an incompatible version. The
 standalone native replay format has its own compatibility rules. [Campaign
