@@ -69,6 +69,12 @@ impl RecordedBots {
         self.seats = roster.iter().map(|r| r.0).collect();
     }
 
+    /// Seats for a playback fixture outside this crate.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reserve_for_test(&mut self, roster: &[(u8, String)]) {
+        self.reserve(roster);
+    }
+
     pub(crate) fn resume(&mut self, source: &Self, stopped: Vec<u8>, orders: Vec<PendingOrder>) {
         self.seats.clone_from(&source.seats);
         self.stopped = stopped;

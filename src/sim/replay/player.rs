@@ -706,11 +706,12 @@ impl ReplayLog {
         if let Some(error) = actions.error {
             // Keep the commands and hashes for a diagnosis. Without its
             // startup the log no longer offers itself for playback.
-            log::error!(
-                "This match cannot be replayed from tick {}: {error}",
-                output.tick.tick
-            );
-            self.startup = None;
+            if self.startup.take().is_some() {
+                log::error!(
+                    "This match cannot be replayed from tick {}: {error}",
+                    output.tick.tick
+                );
+            }
         } else if let Some(entry) = self.ticks.last_mut() {
             entry.bot_inputs = actions.bots;
             entry.computer_inputs = actions.computers;

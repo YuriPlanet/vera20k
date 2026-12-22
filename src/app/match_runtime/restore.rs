@@ -42,6 +42,14 @@ pub(crate) fn pump_replay_seek(
     presentation.retire_frame();
     presentation.reset_for_world_load(None);
     presentation.reset_beacons();
+    if let Some(runtime) = game.sim_runtime.runtime() {
+        presentation.draw_replaced_world(&runtime.simulation);
+    }
+    if !platform.capture.world_only_preview() {
+        let minimap = crate::app::loading::transitions::build_minimap(renderer, game);
+        game.match_presentation.radar_mut().set_minimap(minimap);
+    }
+    let presentation = &mut game.match_presentation;
     let effects = presentation.effects_mut();
     effects.screen_shake_mut().reset_for_scenario();
     effects.reset_outcome_banner_presentation();

@@ -12,21 +12,13 @@ pub(super) fn deliver(
     if inputs.is_empty() {
         return;
     }
-    let mut prior = None;
-    let mut orders = Vec::new();
+    // A seat can come back after a later one: too many waiting trigger firings
+    // stop a bot before any runs, and triggers fire in the order they were
+    // raised. The command step takes the orders seat by seat, as it does live.
+    let mut orders = std::collections::BTreeMap::<u8, Vec<PendingOrder>>::new();
     for input in inputs {
-        if prior.is_some_and(|s| s > input.seat) {
-            sim.ext_modules_mut()
-                .recorded_bots_mut()
-                .refuse("out of seat order".into());
-            return;
-        }
-        if prior != Some(input.seat) {
-            sim.ext_modules_mut().recorded_bots_mut().issue(&mut orders);
-        }
-        prior = Some(input.seat);
         if let BotOperation::Stop { reason } = input.operation {
-            orders.clear();
+            orders.remove(&input.seat);
             sim.ext_modules_mut().recorded_bots_mut().stop(input.seat);
             sim.retire_ext_module_source(ModuleSource::Bot(input.seat), reason);
             continue;
@@ -39,7 +31,7 @@ pub(super) fn deliver(
             rng: &mut SimRng::new(0),
             source: ModuleSource::Bot(input.seat),
             name: None,
-            orders: &mut orders,
+            orders: orders.entry(input.seat).or_default(),
             rules_ini: None,
         };
         let status = match input.operation {
@@ -94,5 +86,7 @@ pub(super) fn deliver(
             return;
         }
     }
-    sim.ext_modules_mut().recorded_bots_mut().issue(&mut orders);
+    for issued in orders.values_mut() {
+        sim.ext_modules_mut().recorded_bots_mut().issue(issued);
+    }
 }

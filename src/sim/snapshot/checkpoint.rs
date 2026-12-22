@@ -336,7 +336,7 @@ impl SimRuntime {
     }
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_snapshot))]
 mod tests {
     use super::*;
     use crate::sim::house_state::HouseState;
