@@ -1648,3 +1648,156 @@ fn v3_missile_hit_turns_armed_ai_building_and_draws_one_scenario_direction() {
          (before: {facing_before:#06x}, draw: {draw:#010x})"
     );
 }
+
+/// The spawner types of the conversion tests: a V3 with three rockets that
+/// regrow after 5 frames, and the stock fixture's V3 (one rocket), CARRIER
+/// (three Hornets) and MOBILE (no `Spawns=`).
+fn conversion_rules_text() -> String {
+    phobos_spawner_rules_text()
+        .replace("3=MOBILE\n", "3=MOBILE\n4=V3X\n")
+        .replace(
+            "[V3ROCKET]\n",
+            "[V3X]\nName=Triple V3\nStrength=150\nArmor=light\nSpeed=4\nSight=20\n\
+             Primary=V3Launcher\nSpawns=V3ROCKET\nSpawnsNumber=3\nSpawnRegenRate=5\n\
+             SpawnReloadRate=0\n\n[V3ROCKET]\n",
+        )
+}
+
+fn conversion_scene(text: &str, from: &str) -> (Simulation, RuleSet, u64) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(text))
+        .expect("conversion rules should parse");
+    let mut sim = flat_sim();
+    let unit = sim
+        .spawn_object(from, "Americans", 10, 10, 0, &rules)
+        .expect("spawn the spawner");
+    (sim, rules, unit)
+}
+
+fn convert(sim: &mut Simulation, rules: &RuleSet, unit: u64, to: &str) {
+    let target = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: to.to_owned(),
+    };
+    assert!(sim.convert_techno_type(unit, &target, rules, &mut FrameEffects::default()));
+}
+
+fn pool(sim: &Simulation, unit: u64) -> Vec<(Option<u64>, SpawnSlotState)> {
+    sim.substrate
+        .spawn_manager(unit)
+        .expect("the unit keeps a manager")
+        .slots()
+        .iter()
+        .map(|slot| (slot.spawn(), slot.state()))
+        .collect()
+}
+
+/// Phobos `FootExt::UpdateTypeData`: a V3 with one rocket converted into one
+/// with three keeps its rocket, and the two added slots get theirs after the
+/// new type's `SpawnRegenRate`.
+#[test]
+fn a_conversion_with_more_spawns_adds_slots_that_fill() {
+    let (mut sim, rules, unit) = conversion_scene(&conversion_rules_text(), "V3");
+    let rocket = pool(&sim, unit)[0].0;
+    convert(&mut sim, &rules, unit, "V3X");
+    assert_eq!(
+        pool(&sim, unit),
+        [
+            (rocket, SpawnSlotState::ReadyDocked),
+            (None, SpawnSlotState::Regenerating),
+            (None, SpawnSlotState::Regenerating),
+        ]
+    );
+
+    let start = sim.session.binary_frame();
+    let filled_at = |sim: &mut Simulation, frame: u32| {
+        sim.session.set_binary_frame_for_test(start + frame);
+        sim.substrate.update_spawn_manager(unit, |manager| {
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(sim, &rules, unit, &mut FrameEffects::default());
+        sim.substrate
+            .spawn_manager(unit)
+            .unwrap()
+            .count_docked_spawns()
+    };
+    assert_eq!(filled_at(&mut sim, 4), 1, "the regeneration is not over");
+    assert_eq!(filled_at(&mut sim, 5), 3, "every added slot holds a rocket");
+    let manager = sim.substrate.spawn_manager(unit).unwrap();
+    assert!(manager.slots().iter().all(|slot| slot.is_missile_spawn()));
+}
+
+/// Fewer spawns: the excess slots leave from the end with their children.
+#[test]
+fn a_conversion_with_fewer_spawns_removes_the_last_slots() {
+    let (mut sim, rules, unit) = conversion_scene(&conversion_rules_text(), "V3X");
+    let before = pool(&sim, unit);
+    assert_eq!(before.len(), 3);
+    convert(&mut sim, &rules, unit, "V3");
+    assert_eq!(pool(&sim, unit), before[..1]);
+    for (child, _) in &before[1..] {
+        assert!(
+            !sim.substrate.entities.is_object_alive(child.unwrap()),
+            "a docked child leaves with its slot"
+        );
+    }
+}
+
+/// Another `Spawns=` type: the old pool dies and a full one replaces it.
+/// A type that had none gets the constructor's pool as well.
+#[test]
+fn a_conversion_to_another_spawn_type_builds_a_full_pool() {
+    for from in ["V3", "MOBILE"] {
+        let (mut sim, rules, unit) = conversion_scene(&conversion_rules_text(), from);
+        let old = sim
+            .substrate
+            .spawn_manager(unit)
+            .and_then(|manager| manager.slots()[0].spawn());
+        convert(&mut sim, &rules, unit, "CARRIER");
+        let slots = pool(&sim, unit);
+        assert_eq!(slots.len(), 3, "{from}");
+        for (child, state) in slots {
+            assert_eq!(state, SpawnSlotState::ReadyDocked, "{from}");
+            let child = sim.substrate.entities.get(child.unwrap()).unwrap();
+            assert_eq!(sim.interner.resolve(child.type_ref()), "HORNET");
+            assert_eq!(child.seldom.spawn_owner_id.owner(), Some(unit));
+        }
+        if let Some(old) = old {
+            assert!(!sim.substrate.entities.is_object_alive(old), "{from}");
+        }
+    }
+}
+
+/// A type without `Spawns=`: the docked children stay, the ones that are
+/// out are lost, and the target is dropped.
+#[test]
+fn a_conversion_without_spawns_loses_only_the_launched_children() {
+    let (mut sim, rules, unit) = conversion_scene(&conversion_rules_text(), "V3X");
+    let before = pool(&sim, unit);
+    let target = sim
+        .spawn_object("TARGET", "Yuri", 20, 20, 0, &rules)
+        .expect("spawn target");
+    sim.substrate.update_spawn_manager(unit, |manager| {
+        manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
+        manager.slots_mut_for_test()[1].set_state_for_test(SpawnSlotState::KamikazeWait);
+    });
+    convert(&mut sim, &rules, unit, "MOBILE");
+    assert_eq!(
+        pool(&sim, unit),
+        [before[0], (None, SpawnSlotState::Regenerating), before[2],]
+    );
+    let launched = before[1].0.unwrap();
+    assert!(!sim.substrate.entities.is_object_alive(launched));
+    let manager = sim.substrate.spawn_manager(unit).unwrap();
+    assert_eq!(manager.current_target(), None);
+}
+
+/// Ares alone converts the type and leaves the pool.
+#[test]
+fn a_conversion_without_phobos_keeps_the_old_pool() {
+    let text = conversion_rules_text().replace("Phobos=yes\n", "");
+    let (mut sim, rules, unit) = conversion_scene(&text, "V3");
+    assert!(!rules.phobos());
+    let before = pool(&sim, unit);
+    convert(&mut sim, &rules, unit, "V3X");
+    assert_eq!(pool(&sim, unit), before);
+}

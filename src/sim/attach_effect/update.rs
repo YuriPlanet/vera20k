@@ -8,8 +8,8 @@ use crate::sim::world::Simulation;
 
 use super::{
     AttachAnimState, AttachEffectInstance, AttachEffectWeaponShot, affects_house,
-    attach_country_effects, attach_effect_duration_factors, range_modifier_source,
-    range_with_attach_effects, scale_i32,
+    attach_country_effects, attach_effect_duration_factors, attach_initial_effects,
+    effect_admits_type, range_modifier_source, range_with_attach_effects, scale_i32,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -511,6 +511,226 @@ impl Simulation {
             if let Some(entity) = self.substrate.entities.get_mut(id) {
                 entity.recalculate_phobos_stat_multipliers(effects);
             }
+        }
+    }
+
+    /// Phobos `TechnoExt::UpdateSelfOwnedAttachEffects`
+    /// (`Ext/Techno/Body.Update.cpp:1027`), for object `id` just converted
+    /// from `source` into `destination`.
+    ///
+    /// An effect leaves when it does not admit the new type, or when it may
+    /// not carry across (`AllowTransfer.Convert`, then `AllowTransfer`, then
+    /// yes for one attached from outside and no for the old type's own) and
+    /// the new type does not attach it too. Its expire weapon then fires,
+    /// after the new type's own list is attached and the stats rebuilt. A
+    /// removed effect never re-creates itself here.
+    pub(crate) fn convert_phobos_attach_effects(
+        &mut self,
+        id: u64,
+        source: &crate::rules::object_type::ObjectType,
+        destination: &crate::rules::object_type::ObjectType,
+        rules: &crate::rules::ruleset::RuleSet,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        if !rules.phobos() {
+            return;
+        }
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        if entity.phobos_attach_effects().is_empty()
+            && destination.attach_effect_attach_types().is_empty()
+        {
+            return;
+        }
+        let category = entity.category();
+        let owner_house = entity.owner();
+        let invulnerability = entity.invulnerability().copied();
+        let catalog = rules.attach_effect_types();
+        let effects = catalog.types();
+        let attaches = |object: &crate::rules::object_type::ObjectType, type_index: usize| {
+            object
+                .attach_effect_attach_types()
+                .iter()
+                .any(|name| catalog.index_of(name) == Some(type_index))
+        };
+        let country_effects = self
+            .houses
+            .get(&owner_house)
+            .and_then(|house| house.country())
+            .map_or(&[][..], |country| {
+                rules.country_attach_effect_types(self.interner.resolve(country))
+            });
+        let mut list = self
+            .substrate
+            .entities
+            .get_mut(id)
+            .expect("the gated entity still exists")
+            .take_phobos_attach_effects();
+        let mut expire_shots = Vec::new();
+        let mut anims = Vec::new();
+        let mut index = 0;
+        while index < list.len() {
+            let instance = &list.instances()[index];
+            let type_index = instance.type_index();
+            let Some(effect) = effects.get(type_index) else {
+                index += 1;
+                continue;
+            };
+            // A country's effect also has no source, but Phobos attaches it
+            // as not self-owned. The type's list attaches first, so an effect
+            // on both lists is the type's.
+            let self_owned = instance.is_self_owned()
+                && (attaches(source, type_index)
+                    || !country_effects
+                        .iter()
+                        .any(|name| catalog.index_of(name) == Some(type_index)));
+            let stays = effect_admits_type(category.into(), destination, effect)
+                && (effect.allows_transfer(self_owned, true) || attaches(destination, type_index));
+            if stays {
+                index += 1;
+                continue;
+            }
+            expire_shots.extend(instance.expire_weapon_shot(
+                effect,
+                ExpireWeaponCondition::EXPIRE,
+                id,
+                owner_house,
+                list.active_count(type_index),
+                false,
+            ));
+            anims.extend(list.remove(index).take_anim());
+        }
+        let entity = self
+            .substrate
+            .entities
+            .get_mut(id)
+            .expect("the gated entity still exists");
+        entity.set_phobos_attach_effects(list);
+        entity.recalculate_phobos_stat_multipliers(effects);
+        let factors_of = |invoker: Option<u64>| {
+            attach_effect_duration_factors(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                id,
+                invoker,
+                rules,
+            )
+        };
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        let existing_factors: Vec<_> = entity
+            .phobos_attach_effects()
+            .instances()
+            .iter()
+            .map(|instance| factors_of(instance.source().and_then(|held| held.invoker)))
+            .collect();
+        let incoming = factors_of(None);
+        let frame = self.session.binary_frame();
+        let entity = self
+            .substrate
+            .entities
+            .get_mut(id)
+            .expect("the entity was just read");
+        let mut list = entity.take_phobos_attach_effects();
+        let listed = attach_initial_effects(
+            &mut list,
+            category.into(),
+            invulnerability.as_ref(),
+            destination,
+            rules,
+            frame,
+            None,
+            &existing_factors,
+            incoming,
+        );
+        // `RefreshDuration` restarts the animation of an effect the new type
+        // attaches again.
+        for index in listed.refreshed {
+            let instance = list.instance_mut(index).expect("a refreshed instance");
+            if effects
+                .get(instance.type_index())
+                .is_some_and(|effect| effect.animation_reset_on_reapply)
+            {
+                anims.extend(instance.take_anim());
+            }
+        }
+        // The added effects work at once: the expire weapons below meet them,
+        // and an object in a transport, which gets no `AI()`, has them too.
+        let mut rof_multiplier = 1.0;
+        let added = list.len() - listed.attached;
+        for instance in list.instances_mut().skip(added) {
+            if instance.initialize_undelayed()
+                && let Some(effect) = effects.get(instance.type_index())
+                && effect.rof_multiplier > 0.0
+                && effect.rof_multiplier_apply_on_current_timer
+            {
+                rof_multiplier *= effect.rof_multiplier;
+            }
+        }
+        entity.set_phobos_attach_effects(list);
+        entity.recalculate_phobos_stat_multipliers(effects);
+        if rof_multiplier != 1.0
+            && let Some(rearm_timer) = self.substrate.entities.rearm_timer_mut(id)
+        {
+            let remaining = rearm_timer.remaining(frame as i32);
+            if remaining > 0 {
+                rearm_timer.start(frame as i32, scale_i32(remaining, rof_multiplier));
+            }
+        }
+        for anim in anims {
+            destroy_anim_with_context(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                anim,
+                rules,
+            );
+        }
+
+
+        if !expire_shots.is_empty() {
+            let detonations: Vec<_> = expire_shots
+                .iter()
+                .filter_map(|shot| {
+                    attach_effect_weapon_detonation(
+                        &self.substrate.entities,
+                        &mut self.interner,
+                        self.map.resolved_terrain.as_ref(),
+                        shot,
+                        id,
+                        rules,
+                    )
+                })
+                .collect();
+            self.commit_projectile_detonations(
+                rules,
+                Some(rules.overlay_registry()),
+                &detonations,
+                frame_effects,
+            );
         }
     }
 
@@ -1046,8 +1266,13 @@ fn update_phobos_attach_animations(
         record.can_show = instance.animation_phase() && record.anim_state.show && !hidden;
     }
     // One cumulative type shows one animation no matter how many layers it
-    // has: `UpdateCumulativeAttachEffects` keeps the instance with the
-    // longest remaining duration (any negative duration wins, last seen).
+    // has. `UpdateCumulativeAttachEffects` (`Body.Update.cpp:1086`) leaves it on
+    // the instance that holds it and picks another only when none does: the
+    // longest duration in list order, where a negative one replaces any
+    // earlier pick and a later positive one replaces it again.
+    // Residual: the holder is the instance with a live anim, not Phobos's
+    // sticky `HasCumulativeAnim`, so a holder that waits in a delay or loses
+    // its anim to `ResetOnReapply` can pass it to another layer.
     for index in 0..records.len() {
         let type_index = list.instances()[index].type_index();
         if !records[index].can_show
@@ -1062,6 +1287,10 @@ fn update_phobos_attach_animations(
         for (other_index, other) in list.instances().iter().enumerate() {
             if other.type_index() != type_index || !records[other_index].can_show {
                 continue;
+            }
+            if other.anim().is_some() {
+                best = Some(other_index);
+                break;
             }
             let current = other.remaining();
             if current < 0 || current > duration {
