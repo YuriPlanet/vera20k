@@ -61,6 +61,7 @@ pub fn launcher_values_from_profile(
     values[S::WheelZoomSmoothness] = profile
         .wheel_zoom_smoothness()
         .saturating_sub(crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_SMOOTHNESS_MIN);
+    values[S::EvaNotificationCompensation] = profile.eva_notification_compensation();
     values[S::Score] = admitted_volume_position(profile.score_volume());
     values[S::Sound] = admitted_volume_position(profile.sound_volume());
     values[S::Voice] = admitted_volume_position(profile.voice_volume());
