@@ -636,7 +636,7 @@ fn mission_unload(
         .passenger_role()
         .cargo()
         .is_some_and(|cargo| !cargo.is_empty());
-    if object.infantry_absorb && holds_passengers {
+    if (object.infantry_absorb || object.unit_absorb) && holds_passengers {
         return Some(
             crate::sim::transport_unload::building_mission_unload_absorber(
                 sim,
@@ -646,13 +646,13 @@ fn mission_unload(
             ),
         );
     }
-    if object.unit_absorb && holds_passengers {
-        return None;
-    }
     if object.weapons_factory {
         return Some(mission_factory_unload(sim, id, rules, ctx));
     }
-    let deploy_fire = rules.phobos() && object.building_deploy_fire_admitted() && !holds_passengers;
+    // Native's absorber arm only runs for an absorb building with cargo; any
+    // other loaded building falls through to the DeployFire hook. An empty
+    // `Passengers=` capacity never blocks it either.
+    let deploy_fire = rules.phobos() && object.building_deploy_fire_admitted();
     toggle_gap_supercharge(
         &mut sim.substrate,
         &sim.interner,
@@ -713,8 +713,7 @@ fn mission_building_deploy_fire(
         return 1;
     };
     let Some((rx, ry)) = sim.substrate.entities.get(id).and_then(|entity| {
-        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-        crate::sim::deploy::packed_map_cell(sim.map.resolved_terrain.as_ref(), x, y)
+        crate::sim::deploy::building_own_map_cell(entity, sim.map.resolved_terrain.as_ref())
     }) else {
         force_building_guard(&mut sim.substrate, &sim.session, id);
         return 1;
