@@ -108,14 +108,9 @@ pub(crate) struct AttachEffectAnimOwners<'a> {
 /// phase, expired effects are removed, and each surviving effect
 /// reconciles its `AnimClass` with `CanShowAnim`.
 ///
-/// RESIDUALS: `DiscardOn` belongs to its own slice, so nothing is discarded
-/// here yet; native `IsImmobilized` is approximated by the chrono-warp and
+/// RESIDUALS: native `IsImmobilized` is approximated by the chrono-warp and
 /// transport-interior gates VERA models; `CloakCheck` and the tunnel
-/// animation state are not ported; a cumulative type's animation is
-/// rebuilt when the layer count changes instead of going through
-/// `AnimExt::ChangeAnimType`, so `CumulativeAnimations.RestartOnChange=no`
-/// still restarts; `Animation.ResetOnReapply` does not restart a refreshed
-/// effect's animation.
+/// animation state are not ported.
 /// `ShouldBeDiscardedNow`'s target facts for one entity, read once per
 /// frame before the AI walk. `needs_range` skips the weapon selection
 /// when no effect on the object reads inrange/outofrange.

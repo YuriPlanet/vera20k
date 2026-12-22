@@ -44,10 +44,10 @@
 //!
 //! All flight arms retain one binary64 velocity authority.
 //! `launch` owns the native scalar FireAt math; combat resolves its receivers.
-//! RESIDUAL (GSI-08.06/07): FLH/pivot slope translation and directed Building
-//! heading remain open. Those producers can still change the inputs delivered
-//! to this exact motion/collision consumer; the complete projectile row
-//! remains open.
+//! The FLH/pivot slope translation and directed Building heading are resolved
+//! by the shared `sim::combat::fire_coord` producer. The remaining flat-basis
+//! limitation for locomotor tilt arms outside Drive/Ship/Hover/Fly lives with
+//! `util::flh_transform::native_flh_world_delta`.
 
 pub use crate::sim::projectile_state::{ProjectileCollisionMotion, ProjectileVelocity};
 pub mod coord;
