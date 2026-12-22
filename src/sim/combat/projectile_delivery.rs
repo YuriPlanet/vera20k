@@ -557,7 +557,13 @@ pub(crate) fn admit_fired_bullet(
         .projectiles
         .get(bullet_id)
         .map_or(bullet.target, |live| live.target());
-    world.announce_incoming(bullet_id, target, bullet.source_id);
+    crate::sim::world::announce_incoming(
+        &mut world.substrate.call_follow_ups,
+        &world.trigger_runtime,
+        bullet_id,
+        target,
+        bullet.source_id,
+    );
     true
 }
 

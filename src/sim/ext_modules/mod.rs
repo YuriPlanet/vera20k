@@ -1119,14 +1119,17 @@ impl SimHost for Host<'_, '_> {
             && self.sim.projectiles().get(id).is_some()
         {
             if name == "Target" {
+                use crate::sim::combat::module_projectile::in_flight;
                 decode_ref(value)?;
-                return Ok(if !self.sim.projectile_in_flight(id) {
-                    Status::Gone
-                } else if self.sim.retarget_module_projectile(id, value) {
-                    Status::Ok
-                } else {
-                    Status::Refused
-                });
+                return Ok(
+                    if !in_flight(self.sim.projectiles(), self.sim.logic(), id) {
+                        Status::Gone
+                    } else if self.sim.retarget_module_projectile(id, value) {
+                        Status::Ok
+                    } else {
+                        Status::Refused
+                    },
+                );
             }
             let now = self.sim.session().binary_frame();
             let modules = self.sim.ext_modules_mut();

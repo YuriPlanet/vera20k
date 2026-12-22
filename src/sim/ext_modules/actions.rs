@@ -35,9 +35,9 @@
 //! | 1024 | `SetVar` | `write_module_var`, the writer `var_set` uses (`Simulation::set_module_var` for a declared variable, `Simulation::set_scenario_variable` for a Red Alert 2 one): global scope ignores the target, house scope takes the `House` target (0 the trigger house), object scope the target object |
 //! | 1025 | `DetonateWeapon` | `Simulation::detonate_weapon_at_cell`: a bullet of the weapon exploding in place, with its radiation and shrapnel, and the optional source for credit. Stock action 42 (DoExplosionAt `0x006E2390`) stays area damage only |
 //! | 1026 | `DetonateWarhead` | `Simulation::detonate_warhead_at`, Apply_area_damage (`0x00489280`) at the cell center |
-//! | 1027 | `CreateProjectile` | `Simulation::create_module_projectile`: the launch of a `Fire` plan's entry and every bullet's admission (BulletClass::Fire `0x00468670`), no part of FireAt. Code only: `extra` holds its `ProjectileSpec` ([`create_projectile`]) |
-//! | 1028 | `DetonateProjectile` | `Simulation::detonate_module_projectile`: the detonation of a flight visit (`commit_projectile_detonations`) where the bullet is, then its UnInit |
-//! | 1029 | `RemoveProjectile` | `Simulation::remove_module_projectile`: UnInit without a detonation |
+//! | 1027 | `CreateProjectile` | `Simulation::admit_module_projectile`: the launch of a `Fire` plan's entry and every bullet's admission (BulletClass::Fire `0x00468670`), no part of FireAt. Code only: `extra` holds its `ProjectileSpec` ([`create_projectile`]) |
+//! | 1028 | `DetonateProjectile` | `module_projectile::detonation`: the detonation of a flight visit (`commit_projectile_detonations`) where the bullet is, then its UnInit |
+//! | 1029 | `RemoveProjectile` | `Simulation::retire_non_entity_object`: UnInit without a detonation |
 //! | 1030 | `EndFor` | `Simulation::flag_house_to_win` / `flag_house_to_lose` (`0x004FC9E0` / `0x004FCBD0`) |
 //! | 1031 | `SetScore` | `Simulation::set_house_score` (`+0x54E8`) |
 //! | 1032 | `AddScore` | `Simulation::add_house_score`, as the kill and capture awards add |
@@ -138,12 +138,13 @@ use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
-use crate::sim::combat::module_projectile::ProjectileAnchor;
+use crate::sim::combat::module_projectile::{self, ProjectileAnchor};
 use crate::sim::combat::veterancy::award_experience;
 use crate::sim::components::DriveCoord;
 use crate::sim::ext_modules::write_module_var;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
+use crate::sim::trigger_runtime::TriggerEffect;
 use crate::sim::trigger_runtime::stock_definition;
 use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenceKind};
@@ -743,13 +744,24 @@ impl Run<'_, '_, '_, '_> {
                 };
                 let (rules, overlays) = (self.ctx.rules, self.ctx.overlay_registry);
                 let effects = &mut *self.ctx.frame_effects;
-                let done = match kind {
-                    DETONATE_PROJECTILE => self
-                        .sim
-                        .detonate_module_projectile(rules, overlays, id, effects),
-                    _ => self.sim.remove_module_projectile(rules, id, effects),
+                let (projectiles, logic) = (self.sim.projectiles(), self.sim.logic());
+                let Some(detonation) = module_projectile::detonation(projectiles, logic, id) else {
+                    return status(Status::Gone);
                 };
-                match done {
+                if kind == DETONATE_PROJECTILE
+                    && self.sim.commit_projectile_detonations(
+                        rules,
+                        overlays,
+                        &[detonation],
+                        effects,
+                    )
+                {
+                    self.sim
+                        .publish_trigger_effects([TriggerEffect::BridgeStateChanged]);
+                }
+                let context = UninitContext::new(rules).with_effects(effects);
+                let retired = self.sim.retire_non_entity_object(id, context);
+                match retired || kind == DETONATE_PROJECTILE {
                     true => Ok(0),
                     false => status(Status::Gone),
                 }
@@ -1674,7 +1686,7 @@ impl Run<'_, '_, '_, '_> {
             return invalid(format!("CreateProjectile speed {speed}"));
         }
         let source = self.source()?;
-        match self.sim.create_module_projectile(
+        match self.sim.admit_module_projectile(
             rules,
             anchor,
             spec,

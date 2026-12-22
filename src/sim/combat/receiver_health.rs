@@ -144,29 +144,6 @@ fn take_damage_ask(
     })
 }
 
-/// Raises a Wasm module's `HitByWarhead` and `HitTarget` for `event`, which
-/// left `damage` on its object ([`ModuleEvent::hits`]).
-fn raise_hits(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-    event: &EntityDamageEvent,
-    shot: Option<ModuleShot>,
-    damage: i32,
-) {
-    let hits = ModuleEvent::hits(
-        &world.trigger_runtime,
-        &world.interner,
-        rules,
-        event,
-        shot,
-        damage,
-    );
-    for hit in hits.into_iter().flatten() {
-        world.raise_module_event(rules, effects, hit);
-    }
-}
-
 /// Ares ObjectClass_ReceiveDamage_Culling (10053A10): whether a positive
 /// packet culls the object (CanCull 10052590, which may draw). It culls only
 /// without ignoreDefenses, with a warhead and an attacker object; it passes
@@ -510,13 +487,21 @@ pub(super) fn commit_receiver_health(
             psychedelic_transition,
         );
         if commit.is_some() && execute_world_callbacks {
-            raise_hits(world, rules, effects, event, shot, value);
+            let (triggers, interner) = (&world.trigger_runtime, &world.interner);
+            let hits = ModuleEvent::hits(triggers, interner, rules, event, shot, value);
+            for hit in hits.into_iter().flatten() {
+                world.raise_module_event(rules, effects, hit);
+            }
         }
         return commit;
     }
     if execute_world_callbacks && receive_outcome.accepted && !receive_outcome.apply_object_damage {
         // An accepted packet of zero: Object's body below never sees it.
-        raise_hits(world, rules, effects, event, shot, 0);
+        let (triggers, interner) = (&world.trigger_runtime, &world.interner);
+        let hits = ModuleEvent::hits(triggers, interner, rules, event, shot, 0);
+        for hit in hits.into_iter().flatten() {
+            world.raise_module_event(rules, effects, hit);
+        }
     }
     let source_owner = live_source_owner(&world.substrate.entities, event);
     let (target, building_entry_frame) = {
@@ -627,7 +612,11 @@ pub(super) fn commit_receiver_health(
                 world.raise_module_event(rules, effects, taken);
             }
             if execute_world_callbacks {
-                raise_hits(world, rules, effects, event, shot, packet);
+                let (triggers, interner) = (&world.trigger_runtime, &world.interner);
+                let hits = ModuleEvent::hits(triggers, interner, rules, event, shot, packet);
+                for hit in hits.into_iter().flatten() {
+                    world.raise_module_event(rules, effects, hit);
+                }
             }
             if damaged
                 && world.trigger_runtime.module_listens(EVENT_FATAL_DAMAGE)

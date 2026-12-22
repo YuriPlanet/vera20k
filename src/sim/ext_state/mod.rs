@@ -1207,6 +1207,23 @@ impl Simulation {
         }
     }
 
+    /// A module's write to a bullet's `Target`
+    /// ([`module_projectile::retarget`]).
+    ///
+    /// [`module_projectile::retarget`]: crate::sim::combat::module_projectile::retarget
+    pub fn retarget_module_projectile(&mut self, id: u64, reference: i64) -> bool {
+        crate::sim::combat::module_projectile::retarget(
+            &mut self.projectiles,
+            &self.substrate.logic,
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            id,
+            reference,
+        )
+    }
+
     /// Raise an object event for bound module triggers and client forwarding.
     #[inline]
     pub fn raise_module_event(

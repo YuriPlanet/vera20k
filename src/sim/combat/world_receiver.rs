@@ -4070,21 +4070,6 @@ fn emit_detonation_anim(
     }
 }
 
-/// `Detonated` for a module (RFC 0001 appendix 4.3) once a fired projectile's
-/// whole detonation is done.
-fn raise_detonated(
-    world: &mut Simulation,
-    run: &mut ReceiverRun,
-    rules: &RuleSet,
-    detonation: &ProjectileDetonation,
-) {
-    if let Some(event) =
-        ModuleEvent::detonated(&world.trigger_runtime, &world.interner, rules, detonation)
-    {
-        world.raise_module_event(rules, run.effects(), event);
-    }
-}
-
 /// One bullet's detonation, `BulletClass::DetonateAtCoord` then its cluster
 /// loop (`0x00469020..0x00469091`): per cluster the receivers commit, the anim
 /// tail runs, and every cluster (the last included) draws its successor
@@ -4118,7 +4103,10 @@ pub(crate) fn commit_projectiles(
                 .resolve(detonation.payload.warhead)
                 .is_empty()
             {
-                raise_detonated(world, run, rules, detonation);
+                let (triggers, interner) = (&world.trigger_runtime, &world.interner);
+                if let Some(event) = ModuleEvent::detonated(triggers, interner, rules, detonation) {
+                    world.raise_module_event(rules, run.effects(), event);
+                }
                 continue;
             }
             log::warn!(
@@ -4347,8 +4335,13 @@ pub(crate) fn commit_projectiles(
             }
         }
         run.shot = outer_shot;
-        if represented_bullet {
-            raise_detonated(world, run, rules, detonation);
+        // Wasm module `Detonated` (RFC 0001 appendix 4.3) once the whole
+        // detonation is done, only for a projectile that was fired.
+        if represented_bullet
+            && let Some(event) =
+                ModuleEvent::detonated(&world.trigger_runtime, &world.interner, rules, detonation)
+        {
+            world.raise_module_event(rules, run.effects(), event);
         }
     }
 

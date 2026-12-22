@@ -407,7 +407,7 @@ impl Simulation {
     /// present (the caller retires it only after this transaction returns), or
     /// the shots an attached effect, a shield or a crit fires. Returns whether
     /// a bridge changed.
-    pub(crate) fn commit_projectile_detonations(
+    pub fn commit_projectile_detonations(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
