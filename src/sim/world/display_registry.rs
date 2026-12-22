@@ -215,6 +215,38 @@ impl DrawView<'_> {
         }
         self.terrain.get(&id).map(|object| object.world_coord().y)
     }
+
+    /// A slot animation or installed bunker occupant is part of its
+    /// building's Ground assembly. Its own GetYSort orders it among the
+    /// building's back, body, occupant and front pieces, but the assembly as a
+    /// whole sorts where the building stands, so a front wall does not reach
+    /// past a neighbouring building that is in front of it (#6771).
+    fn building_group(&self, id: u64) -> Option<u64> {
+        if let Some(entity) = self.entities.get(id) {
+            let building = entity.bunker.link().installed_in()?;
+            return (building != id && self.entities.get(building).is_some()).then_some(building);
+        }
+        let anim = self.anims.get(id)?;
+        let building = anim.building_slot().or_else(|| anim.damage_fire_slot())?.0;
+        (building != id && self.entities.get(building).is_some()).then_some(building)
+    }
+
+    /// Ground tuple for `DrawSlot`: external group key, depth tiebreak and
+    /// the member's own GetYSort inside its building assembly.
+    fn ground_sort_parts(&self, id: u64, fix_original_bugs: bool) -> (i32, i32, i32) {
+        let own_key = self.key(id).unwrap_or(i32::MIN);
+        if !fix_original_bugs {
+            return (own_key, 0, 0);
+        }
+        let own_y = self.tiebreak_y(id).unwrap_or(i32::MIN);
+        let Some(building) = self.building_group(id) else {
+            return (own_key, own_y, own_key);
+        };
+        let Some(key) = self.key(building) else {
+            return (own_key, own_y, own_key);
+        };
+        (key, self.tiebreak_y(building).unwrap_or(own_y), own_key)
+    }
 }
 
 impl Simulation {
@@ -313,21 +345,16 @@ impl DrawView<'_> {
             } else {
                 unshared[i - registered]
             };
-            let (key, tiebreak) = if layer == DisplayLayer::GROUND {
-                let key = self.key(id).unwrap_or(i32::MIN);
-                let tiebreak = if fix_original_bugs {
-                    self.tiebreak_y(id).unwrap_or(i32::MIN)
-                } else {
-                    0
-                };
-                (key, tiebreak)
+            let (key, tiebreak, internal) = if layer == DisplayLayer::GROUND {
+                self.ground_sort_parts(id, fix_original_bugs)
             } else {
-                (0, 0)
+                (0, 0, 0)
             };
             DrawSlot {
                 layer,
                 ground_key: key,
                 ground_tiebreak: tiebreak,
+                ground_internal: internal,
                 submission: place,
                 id,
                 registered: i < registered,
@@ -666,6 +693,101 @@ mod tests {
                 "offset {offset}"
             );
         }
+    }
+
+    /// #6771: the occupied Tank Bunker front wall (`SpecialAnimYSort=750`)
+    /// drew over an adjacent 1x1 Psychic Tower. The wall and the installed tank
+    /// belong to the bunker's Ground assembly: the assembly sorts at the
+    /// bunker's key, while the wall's own key keeps it in front of the tank.
+    #[test]
+    fn fix_original_bugs_keeps_bunker_wall_and_occupant_at_the_bunkers_ground_key() {
+        use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
+        use crate::sim::docking::bunker_link::BunkerLink;
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[BuildingTypes]\n0=NATBNK\n1=YAPSYT\n\
+             [NATBNK]\nStrength=100\n[YAPSYT]\nStrength=100\n\
+             [UnitTypes]\n0=TANK\n[TANK]\nStrength=100\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let owner = sim.interner.intern("Americans");
+        // Bunker (10,20) key 7680; tower (9,22) key 7936 = 7680 + 256.
+        for (id, name, rx, ry) in [(1, "NATBNK", 10, 20), (2, "YAPSYT", 9, 22)] {
+            let (mut entity, hot) = GameEntity::new_at_frame_zero_for_test(
+                id,
+                rx,
+                ry,
+                13,
+                0,
+                owner,
+                crate::sim::combat::Health::new(100),
+                sim.interner.intern(name),
+                EntityCategory::Structure,
+                0,
+                5,
+                false,
+            );
+            entity.position.set_sub_x_for_test(SimFixed::from_num(128));
+            entity.position.set_sub_y_for_test(SimFixed::from_num(128));
+            sim.substrate.entities.insert_pair((entity, hot));
+        }
+        // Installed tank key 8192 = 7680 + 512, between the bunker and wall.
+        let (mut tank, hot) = GameEntity::new_at_frame_zero_for_test(
+            3,
+            11,
+            20,
+            0,
+            0,
+            owner,
+            crate::sim::combat::Health::new(100),
+            sim.interner.intern("TANK"),
+            EntityCategory::Unit,
+            0,
+            5,
+            true,
+        );
+        tank.position.set_sub_x_for_test(SimFixed::from_num(128));
+        tank.position.set_sub_y_for_test(SimFixed::from_num(128));
+        tank.bunker
+            .set_bunker_link_for_test(BunkerLink::Installed(1));
+        sim.substrate.entities.insert_pair((tank, hot));
+        let mut wall = AnimObject::new_unattached_for_test(
+            4,
+            4,
+            sim.interner.intern("NATBNK_A"),
+            AnimWorldCoord {
+                x: 2_560,
+                y: 5_120,
+                z: 0,
+            },
+            AnimRuntime {
+                current_frame: 0,
+                frame_step: 1,
+                delay_remaining: 0,
+                rate_reload: 1,
+                frame_timer: crate::sim::timer::CdTimer::started(0, 1),
+                loop_remaining: 0,
+                first_ai_guard: false,
+                constructor_reverse: false,
+                inactive: false,
+                paused: false,
+                is_veins: false,
+                temporal_paused: false,
+            },
+        );
+        wall.set_building_slot_for_test(Some((1, 10)));
+        wall.mark_building_anim(750);
+        assert!(sim.substrate.anims.insert_for_test(wall).is_none());
+        for id in [1, 2, 3, 4] {
+            Simulation::submit_object_display(&mut sim.substrate, id, DisplayLayer::GROUND);
+        }
+        assert_eq!(sim.ground_draw_order(Some(&rules)), [1, 2, 3, 4]);
+        rules.general.fix_original_bugs = true;
+        assert_eq!(
+            sim.ground_draw_order(Some(&rules)),
+            [1, 3, 4, 2],
+            "bunker, tank, wall, then the tower in front"
+        );
     }
 
     /// Ground551A90 inserts after equal keys and Display4A9770 removes in
