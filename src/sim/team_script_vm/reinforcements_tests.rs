@@ -1949,8 +1949,8 @@ fn a_dropship_loadout_warps_in_outside_any_team() {
 
 /// The way a loadout reaches a lone dropship team, without Phobos and
 /// without the retail files: by default the team takes it; with VERA
-/// `DropshipDelivery=Trigger` the team flies in empty and only action 901
-/// brings it, online too.
+/// `DropshipDelivery=Trigger` only action 901 brings it, online too, and in
+/// every other mode no dropship flies in empty.
 #[test]
 fn a_dropship_team_or_action_901_brings_the_loadout_as_the_delivery_key_says() {
     use crate::sim::dropship_loadout::LoadoutType;
@@ -2000,5 +2000,7 @@ fn a_dropship_team_or_action_901_brings_the_loadout_as_the_delivery_key_says() {
         (by_team, aboard(&sim))
     };
     assert_eq!(play("Default"), (vec![1], vec![1]));
-    assert_eq!(play("Trigger"), (vec![0], vec![0, 1]));
+    assert_eq!(play("Trigger"), (vec![], vec![1]));
+    assert_eq!(play("Paradrop"), (vec![], vec![]));
+    assert_eq!(play("Chrono"), (vec![], vec![]));
 }

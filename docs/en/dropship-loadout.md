@@ -73,12 +73,14 @@ chooses it (a VERA20K key; it needs neither Ares nor Phobos):
 | Value | What happens |
 | --- | --- |
 | `Default` | Tiberian Sun's way. The map's own trigger fires a reinforcement team whose task force is one lone dropship, and it carries the next loadout. See [Making a dropship](#making-a-dropship) and [The team](#the-team). |
-| `Trigger` | Only trigger action 901 brings a loadout, so the map decides which dropship comes, where, when and how often. It works here in every game, online too, without Phobos. An ordinary dropship team flies in empty and uses no loadout up. |
+| `Trigger` | Only trigger action 901 brings a loadout, so the map decides which dropship comes, where, when and how often. It works here in every game, online too, without Phobos. A plain dropship team does not come. |
 | `Paradrop` | Cargo planes fly in from the player's edge and drop the loadout at the player's start, one plane for each dropship with units in it. The plane is the player's paradrop plane (`PDPLANE`, or Ares's `ParaDrop.Aircraft=`). |
 | `Chrono` | Every unit warps in around the player's start, as a Chrono reinforcement does (`[General] ChronoReinfDelay=`). |
 
 `Paradrop` and `Chrono` deliver every loadout on the battle's first frame and
-need no aircraft, team or trigger on the map. The screen then offers no ships,
+need no aircraft, team or trigger on the map. A map that has them for
+`Default` can stay as it is: outside `Default`, a team of one lone dropship
+stays away instead of flying in empty. The screen then offers no ships,
 which could not land there, and `DropshipOpenAtStart=no` delivers nothing. A
 unit that finds no room to land is lost. The start is the player's start
 position; in a campaign it is the house's base centre, else waypoint 98.

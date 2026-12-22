@@ -497,10 +497,14 @@ impl SimTeamReinforcements for Simulation {
             dropship_cargo = cargo;
             carrier_owner = owner;
         } else if self.session().dropship_loadouts().enabled()
-            && rules.general.dropship_delivery == DropshipDeliveryMode::Default
             && let Some(entry) = lone_entry
             && is_loadout_dropship(entry, self.interner(), rules)
         {
+            // The loadout comes another way, so its dropship stays away
+            // rather than fly in empty.
+            if rules.general.dropship_delivery != DropshipDeliveryMode::Default {
+                return (false, None);
+            }
             let Some(owner) = team_type_house(
                 self.interner(),
                 self.session(),
