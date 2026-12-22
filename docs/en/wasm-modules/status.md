@@ -1050,7 +1050,7 @@ each other while people watch.
   a client can find the text through `client_name_of(String, id)`, as for every string
   the shared table holds.
 
-## Done (combat control, RFC 0.6.11)
+## Done (combat control, RFC 0.6.14)
 
 - Events `HitByWarhead` (1001), `HitTarget` (1007) and `ProjectileIncoming` (1009); the
   decision form of `TargetChanged` (1008), asked in `apply_target`

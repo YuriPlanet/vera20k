@@ -54,7 +54,7 @@
 //!   queues Guard (without the EVA), a simple deployer's or an
 //!   infantryman's Unload ends in Guard without deploying, the others stay
 //!   as they stand. Undeploys are not asked.
-//! - `TargetChanged` (0.6.11): the represented class setter `Assign_Target`
+//! - `TargetChanged` (0.6.14): the represented class setter `Assign_Target`
 //!   before its store, for a non-null target other than the one held. The
 //!   result is a reference: the native target (an object or cell, also in
 //!   `other` or `cell`), another object or cell, or 0 for none. A reference

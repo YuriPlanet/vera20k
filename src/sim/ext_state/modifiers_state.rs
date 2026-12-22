@@ -26,7 +26,7 @@ pub enum Stat {
     TintIntensity,
     /// A house's build times (0.3.0).
     BuildTime,
-    /// The weapon in slot 0 (0.6.11), a weapon's rules index.
+    /// The weapon in slot 0 (0.6.14), a weapon's rules index.
     PrimaryWeapon,
     /// The weapon in slot 1.
     SecondaryWeapon,
@@ -163,7 +163,7 @@ impl Stat {
     /// Whether a module may put `op` with `value` on this property: a mask
     /// takes only an `Override` of its defined bits, a colour only an
     /// `Override` of `0xRRGGBB`, `TintIntensity` only an `Add`, and the
-    /// 0.6.11 properties only an `Override` of a value they define
+    /// 0.6.14 properties only an `Override` of a value they define
     /// (appendix 7.2). Whether the rules hold the weapon is the host's check.
     pub fn admits(self, op: ModifierOp, value: i64) -> bool {
         match (self, self.unit()) {

@@ -1,4 +1,4 @@
-//! The combat entries of RFC 0001 0.6.11 on a retail map: `HitByWarhead` and
+//! The combat entries of RFC 0001 0.6.14 on a retail map: `HitByWarhead` and
 //! `HitTarget`, then `CreateProjectile`, `DetonateProjectile`,
 //! `RemoveProjectile`, `ProjectileIncoming`, `find` over projectiles and the
 //! write to a projectile's `Target`; then the weapon, target, order and turret

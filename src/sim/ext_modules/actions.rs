@@ -1615,7 +1615,7 @@ impl Run<'_, '_, '_, '_> {
         Ok(placed as i64)
     }
 
-    /// CreateProjectile (0.6.11): a bullet of the spec at the anchor.
+    /// CreateProjectile (0.6.14): a bullet of the spec at the anchor.
     fn create_projectile(&mut self, origin: i64, spec: &ProjectileSpec) -> Act<i64> {
         let rules = self.ctx.rules;
         let anchor = match decode(origin)? {

@@ -291,7 +291,7 @@ pub const PROPERTIES: &[&str] = &[
     "BotFile",
     "BotDigest",
     "BotFrameOps",
-    // 0.6.11: 7.2 modifiable properties, a unit's turret
+    // 0.6.14: 7.2 modifiable properties, a unit's turret
     "TurretIdleFacing",
     "TurretTurnLimit",
 ];

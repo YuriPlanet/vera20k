@@ -96,7 +96,7 @@
 //!   (`app::presentation::lighting::custom_tint`) ORs the colour's RGB565
 //!   word into theirs and adds the intensity, the same for every viewer
 //!   ([`GameEntity::module_tint`]). Nothing in the simulation reads it.
-//! - `PrimaryWeapon` and `SecondaryWeapon` (0.6.11): the weapon GetWeapon
+//! - `PrimaryWeapon` and `SecondaryWeapon` (0.6.14): the weapon GetWeapon
 //!   answers for the object's own slot 0 or 1 at every rank
 //!   (`combat_weapon::own_weapon`), so SelectWeapon, range, targeting,
 //!   GetFireError and FireAt read one weapon. The slot keeps its FLH. A
@@ -104,22 +104,22 @@
 //!   or gunner type's slots past 1 keep theirs. The managers a type gets at
 //!   construction (capture, temporal, parasite, spawn, airstrike) stay the
 //!   type's: a weapon that needs one the object lacks does nothing with it.
-//! - `DisableTargeting` (0.6.11): Greatest_Threat
+//! - `DisableTargeting` (0.6.14): Greatest_Threat
 //!   (`combat::greatest_threat`) answers no target and ShouldRetaliate no.
 //!   Orders, scripts and modules still assign targets, and a target held
 //!   already stays.
-//! - `Targetable` (0.6.11): 0 makes GetFireError against the object answer
+//! - `Targetable` (0.6.14): 0 makes GetFireError against the object answer
 //!   ILLEGAL (`combat::fire_error`), so scans skip it, nothing fires at it
 //!   and holders drop it within 16 frames. The attack cursor needs it too.
-//! - `Selectable` (0.6.11): 0 refuses CanBeSelected
+//! - `Selectable` (0.6.14): 0 refuses CanBeSelected
 //!   (`world_commands::selection`) and takes the object out of the selection
 //!   when it starts.
-//! - `IgnoreOrders` (0.6.11): IsControllable answers no to the player's
+//! - `IgnoreOrders` (0.6.14): IsControllable answers no to the player's
 //!   input, and the command receiver refuses every order that names the
 //!   object as its actor (`Simulation::apply_command`), a module's too, with
 //!   `RefuseReason.IgnoresOrders`. Trigger actions, scripts and module
 //!   actions still move it.
-//! - `TurretIdleFacing` and `TurretTurnLimit` (0.6.11): Facing_Update of a
+//! - `TurretIdleFacing` and `TurretTurnLimit` (0.6.14): Facing_Update of a
 //!   unit with a turret (`movement::turret`). The first is where an idle
 //!   turret rests, from the hull's heading, instead of the hull's heading or
 //!   the move destination. The second keeps the turret within that angle of

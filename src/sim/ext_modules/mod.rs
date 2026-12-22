@@ -2107,7 +2107,7 @@ impl Host<'_, '_> {
         Ok(self.sim.set_module_door(id, open, self.rules))
     }
 
-    /// `TurretFacing` (appendix 7.1, 0.6.11): starts the turret's turn to
+    /// `TurretFacing` (appendix 7.1, 0.6.14): starts the turret's turn to
     /// `value`, 0..=255, at its own rate and within `TurretTurnLimit`. A
     /// building's turret is its body facing. The next aim or idle return
     /// takes over once the turn is done. `Unsupported` without a turret.

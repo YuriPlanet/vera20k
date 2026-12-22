@@ -262,7 +262,7 @@ RFC 0001 第 6j 节：每个电脑座位可以放一个机器人模块，不同�
 - 所属方 `Difficulty` 按控制者换算原生难度行：电脑按"最难在前"，玩家控制的所属方按战役菜单行（`HouseState::is_controlled_by_human`）。`Slot::name` 改为 `Arc<str>`，调用期间借给 `CallingBot` 不用复制；状态哈希覆盖代码摘要、文件名和上一次完成的帧的运算次数（`hash_slots`）。
 - 待办：两个 SDK 中这五个属性的具名常量（wasm-sdk 仓库；在那之前可用 `Prop::named` 按名字查找）；客户端读取 `Bot*`（展示副本里没有槽位和声明），不过模拟模块读过 `BotFile` 或 `BotDigest` 之后，客户端可以用 `client_name_of(String, id)` 在共享字符串表里找到这些文本，和表里其他字符串一样。
 
-## 已完成（战斗控制，RFC 0.6.11）
+## 已完成（战斗控制，RFC 0.6.14）
 
 - 事件 `HitByWarhead`（1001）、`HitTarget`（1007）、`ProjectileIncoming`（1009）；`TargetChanged`（1008）的决策形式，在 `apply_target`（`src/sim/mission/concrete_effects.rs`）中经 `target_changed_ask`（`src/sim/ext_state/control.rs`）询问。
 - 动作 `CreateProjectile`、`DetonateProjectile`、`RemoveProjectile`（1027..1029），`find` 范围 9 `Projectiles`，抛射体的 `Target` 可写。
