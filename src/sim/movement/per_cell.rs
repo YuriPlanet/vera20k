@@ -2840,7 +2840,7 @@ impl Simulation {
                 ares_hunter_seeker_parting_strike(
                     &self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
-                    &self.interner,
+                    &mut self.interner,
                     id,
                     rules,
                 );
