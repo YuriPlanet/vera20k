@@ -163,7 +163,10 @@ pub(super) fn admit_attacker_fire<'r>(
         target_coords,
         target_type_ref,
     } = admission_stages::resolve_target(
-        world,
+        &world.interner,
+        &world.substrate.entities,
+        &world.terrain_objects,
+        world.map.resolved_terrain.as_ref(),
         rules,
         snap,
         has_active_wave,
@@ -222,7 +225,13 @@ pub(super) fn admit_attacker_fire<'r>(
         None
     };
     let (weapon_index, mut selected) = match admission_stages::select_weapon(
-        world,
+        &world.substrate.entities,
+        &world.interner,
+        &world.house_alliances,
+        &world.session,
+        world.map.overlay_grid.as_ref(),
+        world.map.resolved_terrain.as_ref(),
+        &world.terrain_objects,
         rules,
         snap,
         obj,
@@ -242,22 +251,31 @@ pub(super) fn admit_attacker_fire<'r>(
     };
 
     let firing_at_entry = admission_stages::check_infantry_fire_frame(
-        world,
+        &world.substrate.entities,
         snap,
         obj,
         sequences,
         weapon_index,
         reach,
     )?;
-    let code = admission_stages::initial_fire_error_code(
-        world,
-        rules,
-        snap,
-        obj,
-        fog_enabled,
-        weapon_index,
-        decided,
-    )?;
+    let code = admission_stages::FireErrorOwners::new(
+        &world.substrate.occupancy,
+        &world.substrate.entities,
+        &world.substrate.spawn_managers,
+        &world.bombs,
+        &world.substrate.voxel_anims,
+        &world.interner,
+        &world.terrain_objects,
+        &world.session,
+        &world.house_alliances,
+        &world.active_wave_links,
+        &world.houses,
+        world.map.resolved_terrain.as_ref(),
+        world.map.overlay_grid.as_ref(),
+        &world.power_states,
+        &world.fog,
+    )
+    .initial_fire_error_code(rules, snap, obj, fog_enabled, weapon_index, decided)?;
     if admission_stages::drop_webbed_target(
         world,
         rules,
@@ -365,7 +383,9 @@ pub(super) fn admit_attacker_fire<'r>(
         }
     }
     admission_stages::finish_admitted_fire(
-        world,
+        &world.substrate.entities,
+        &world.terrain_objects,
+        world.map.resolved_terrain.as_ref(),
         prepared_shot,
         snap,
         obj,
@@ -1960,6 +1980,25 @@ pub(super) fn emit_admitted_fire(
         out,
         effects,
     )?;
+    let setup = emission_stages::prepare_emission_target(
+        &world.substrate,
+        &world.interner,
+        &world.terrain_objects,
+        &world.session,
+        &world.houses,
+        &world.map,
+        rules,
+        snap,
+        obj,
+        &selected,
+        prepared,
+        target_coords,
+        is_garrison,
+    );
+    #[cfg(test)]
+    if setup.prepared.is_some() {
+        world.fire_answers.note_prepared_hit();
+    }
     let emission_stages::EmissionSetup {
         snap,
         target_coords,
@@ -1969,16 +2008,7 @@ pub(super) fn emit_admitted_fire(
         prepared,
         tarcom,
         head,
-    } = emission_stages::prepare_emission_target(
-        world,
-        rules,
-        snap,
-        obj,
-        &selected,
-        prepared,
-        target_coords,
-        is_garrison,
-    );
+    } = setup;
     let snap = &snap;
     let (target_rx, target_ry, _, _) = target_coords;
     let weapon = selected.weapon;
@@ -1991,7 +2021,13 @@ pub(super) fn emit_admitted_fire(
     } = head;
     if weapon.disk_laser {
         emission_stages::emit_disk_laser(
-            world,
+            &mut world.substrate,
+            &mut world.interner,
+            &world.houses,
+            &mut world.scenario_rng,
+            &world.terrain_objects,
+            world.map.resolved_terrain.as_ref(),
+            &mut world.disk_lasers,
             rules,
             snap,
             obj,
@@ -2038,7 +2074,8 @@ pub(super) fn emit_admitted_fire(
         Some(plan) => plan.first().map(|&(id, _)| id),
     };
     let report_sound_id = emission_stages::record_fire_event(
-        world,
+        &world.substrate.entities,
+        &mut world.interner,
         rules,
         snap,
         obj,
@@ -2051,7 +2088,14 @@ pub(super) fn emit_admitted_fire(
         out,
     );
     emission_stages::advance_occupant_recoil_and_particles(
-        world,
+        &mut world.substrate,
+        &world.interner,
+        &mut world.terrain_objects,
+        &mut world.native_unique_ids,
+        &mut world.lifecycle_test_events,
+        &mut world.projectiles,
+        world.map.resolved_terrain.as_ref(),
+        &mut world.alpha_shapes,
         rules,
         snap,
         obj,
@@ -2071,7 +2115,10 @@ pub(super) fn emit_admitted_fire(
         effects,
     );
     emission_stages::schedule_rearm_and_last_fire(
-        world,
+        &mut world.substrate,
+        &world.interner,
+        &world.houses,
+        &mut world.scenario_rng,
         rules,
         snap,
         obj,
@@ -2082,10 +2129,37 @@ pub(super) fn emit_admitted_fire(
         binary_frame,
         alternate_single_burst,
     );
-    emission_stages::play_report_sound(world, rules, report_sound_id, launch_source, effects);
+    emission_stages::play_report_sound(
+        &world.receiver_fixture,
+        &mut world.sound_events,
+        &world.interner,
+        &world.session,
+        &world.houses,
+        &world.house_alliances,
+        &world.fog,
+        world.map.resolved_terrain.as_ref(),
+        &world.substrate.entities,
+        &world.super_weapons,
+        rules,
+        report_sound_id,
+        launch_source,
+        effects,
+    );
     emission_stages::admit_muzzle_and_sonic_wave(world, rules, &selected, weapon, out, effects);
     emission_stages::emit_fired_effect_layers(
-        world,
+        &mut world.substrate,
+        &world.interner,
+        &mut world.terrain_objects,
+        &mut world.main_rng,
+        &mut world.native_unique_ids,
+        &world.session,
+        &world.house_alliances,
+        &mut world.lifecycle_outputs,
+        &mut world.lifecycle_test_events,
+        &mut world.projectiles,
+        &world.effect_anims,
+        &world.map,
+        &mut world.alpha_shapes,
         rules,
         snap,
         &selected,
@@ -2093,7 +2167,29 @@ pub(super) fn emit_admitted_fire(
         prism_support_count,
     );
     emission_stages::commit_later_wave(world, rules, snap, &selected, weapon, out, effects);
-    emission_stages::debit_ammo_and_reveal(world, rules, snap, weapon);
+    let playfield_bounds = world.playfield_bounds();
+    let playfield_size_height = world.playfield_size_height();
+    let object_placement_scope_depth = world.object_placement_scope_depth();
+    emission_stages::debit_ammo_and_reveal(
+        &mut world.substrate,
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        &world.interner,
+        &mut world.terrain_objects,
+        &world.session,
+        &mut world.fog,
+        &world.house_alliances,
+        &mut world.houses,
+        &mut world.reveal_viewers,
+        &world.map,
+        &mut world.dirty_cells,
+        &mut world.power_states,
+        &world.trigger_runtime,
+        rules,
+        snap,
+        weapon,
+    );
     emission_stages::settle_after_shot(
         world,
         rules,

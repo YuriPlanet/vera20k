@@ -18,26 +18,25 @@ pub(super) struct ResolvedTarget<'r> {
 /// Resolve the attacker's object type and live target, clearing a stale
 /// target order when this is not a delayed building shot.
 pub(super) fn resolve_target<'r>(
-    world: &Simulation,
+    interner: &StringInterner,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     rules: &'r RuleSet,
     snap: &AttackerSnapshot,
     has_active_wave: bool,
     delayed_building_slot: Option<combat_weapon::WeaponSlot>,
     out: &mut CombatEmit,
 ) -> Option<ResolvedTarget<'r>> {
-    let obj =
-        match world
-            .interner
-            .object_type_in_category(snap.type_id, snap.category.into(), rules)
-        {
-            Some(o) => o,
-            None => {
-                if delayed_building_slot.is_none() {
-                    out.remove_attack.push(snap.stable_id);
-                }
-                return None;
+    let obj = match interner.object_type_in_category(snap.type_id, snap.category.into(), rules) {
+        Some(o) => o,
+        None => {
+            if delayed_building_slot.is_none() {
+                out.remove_attack.push(snap.stable_id);
             }
-        };
+            return None;
+        }
+    };
 
     // Stock Sonic weapons occupy index 0, and native FireAt tests that
     // WeaponType before resolving the target. Preserve that whole-call gate
@@ -53,12 +52,9 @@ pub(super) fn resolve_target<'r>(
         return None;
     }
 
-    let Some((target_coords, target_type_ref)) = admission_phases::live_target(
-        &world.substrate.entities,
-        &world.terrain_objects,
-        world.map.resolved_terrain.as_ref(),
-        snap,
-    ) else {
+    let Some((target_coords, target_type_ref)) =
+        admission_phases::live_target(entities, terrain_objects, terrain, snap)
+    else {
         // Pointer expiry clears a dead target natively before any fire
         // routine runs; only a kill that skips the broadcast reaches here.
         if delayed_building_slot.is_none() {
@@ -86,7 +82,13 @@ pub(super) enum WeaponPick<'r> {
 
 /// Run the native weapon-selection ladder and resolve the chosen index.
 pub(super) fn select_weapon<'r>(
-    world: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    house_alliances: &HouseAlliances,
+    session: &ScenarioSession,
+    overlay_grid: Option<&OverlayGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    terrain_objects: &TerrainObjectStore,
     rules: &'r RuleSet,
     snap: &AttackerSnapshot,
     obj: &'r ObjectType,
@@ -98,10 +100,10 @@ pub(super) fn select_weapon<'r>(
     sequences: Option<&'r SequenceSet>,
     out: &mut CombatEmit,
 ) -> WeaponPick<'r> {
-    let Some((firer_slot, firer)) = world.substrate.entities.get_in_hot_slot(snap.stable_id) else {
+    let Some((firer_slot, firer)) = entities.get_in_hot_slot(snap.stable_id) else {
         return WeaponPick::Stop;
     };
-    let firer_mission = world.substrate.entities.mission_at(firer_slot);
+    let firer_mission = entities.mission_at(firer_slot);
     let pick = if let Some(saved_slot) = delayed_building_slot {
         let index = saved_slot.index();
         let Some(selected) = combat_weapon::resolve_weapon_index_against(
@@ -109,8 +111,8 @@ pub(super) fn select_weapon<'r>(
             firer,
             obj,
             index,
-            &world.substrate.entities,
-            &world.interner,
+            entities,
+            interner,
             Some(snap.target),
         ) else {
             return WeaponPick::Stop;
@@ -124,8 +126,8 @@ pub(super) fn select_weapon<'r>(
                 firer,
                 obj,
                 weapon,
-                &world.substrate.entities,
-                &world.interner,
+                entities,
+                interner,
                 Some(snap.target),
             ),
         )
@@ -142,17 +144,17 @@ pub(super) fn select_weapon<'r>(
                     obj,
                     &combat_weapon::attacker_facts(firer, firer_mission, obj),
                     Some(&snap.target),
-                    &world.substrate.entities,
-                    &world.terrain_objects,
-                    world.map.overlay_grid.as_ref(),
-                    world.session.binary_frame(),
-                    &world.interner,
-                    world.map.resolved_terrain.as_ref(),
-                    fog_enabled.then_some(&world.house_alliances),
+                    entities,
+                    terrain_objects,
+                    overlay_grid,
+                    session.binary_frame(),
+                    interner,
+                    terrain,
+                    fog_enabled.then_some(house_alliances),
                 )
                 .map(|(index, _)| index)
             };
-            let (index, touched) = match world.map.resolved_terrain.as_ref() {
+            let (index, touched) = match terrain {
                 Some(terrain) => {
                     let (index, _, touched) = terrain.shared_cell_dummy().detached_touches(choose);
                     (index, touched)
@@ -178,8 +180,8 @@ pub(super) fn select_weapon<'r>(
                 firer,
                 obj,
                 answer.weapon_index,
-                &world.substrate.entities,
-                &world.interner,
+                entities,
+                interner,
                 Some(snap.target),
             ),
         )
@@ -191,13 +193,13 @@ pub(super) fn select_weapon<'r>(
                 obj,
                 &combat_weapon::attacker_facts(firer, firer_mission, obj),
                 Some(&snap.target),
-                &world.substrate.entities,
-                &world.terrain_objects,
-                world.map.overlay_grid.as_ref(),
-                world.session.binary_frame(),
-                &world.interner,
-                world.map.resolved_terrain.as_ref(),
-                fog_enabled.then_some(&world.house_alliances),
+                entities,
+                terrain_objects,
+                overlay_grid,
+                session.binary_frame(),
+                interner,
+                terrain,
+                fog_enabled.then_some(house_alliances),
             )
         };
         // A latched infantryman goes on only on its weapon's fire frame
@@ -212,19 +214,15 @@ pub(super) fn select_weapon<'r>(
                     .infantry
                     .as_ref()
                     .is_some_and(|infantry| infantry.is_prone());
-                let stage = world
-                    .substrate
-                    .entities
-                    .stage(snap.stable_id)
-                    .map_or(0, |s| s.value());
+                let stage = entities.stage(snap.stable_id).map_or(0, |s| s.value());
                 stage != infantry_fire_frame(obj, sequences, 0, prone)
                     && stage != infantry_fire_frame(obj, sequences, 1, prone)
             }
             && skips_latched_choice(selection_is_quiet(
-                &world.substrate.entities,
-                &world.interner,
-                &world.terrain_objects,
-                world.map.resolved_terrain.as_ref(),
+                entities,
+                interner,
+                terrain_objects,
+                terrain,
                 rules,
                 snap.target,
             ))
@@ -232,7 +230,7 @@ pub(super) fn select_weapon<'r>(
             // Debug builds make the skipped choice apart from the shared
             // Dummy, and check that it finds a weapon and stamps nothing.
             debug_assert!(
-                match world.map.resolved_terrain.as_ref() {
+                match terrain {
                     Some(terrain) => {
                         let (found, stamped) = terrain
                             .shared_cell_dummy()
@@ -260,7 +258,7 @@ pub(super) fn select_weapon<'r>(
 /// Check the latched infantryman's stage against its weapon fire frame. Returns
 /// whether the firing latch was set at entry; a wrong frame stops admission.
 pub(super) fn check_infantry_fire_frame(
-    world: &Simulation,
+    entities: &EntityStore,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
     sequences: Option<&SequenceSet>,
@@ -268,20 +266,18 @@ pub(super) fn check_infantry_fire_frame(
     reach: &mut FireReach,
 ) -> Option<bool> {
     let firing_at_entry = snap.category == EntityCategory::Infantry
-        && world
-            .substrate
-            .entities
+        && entities
             .get(snap.stable_id)
             .is_some_and(|entity| entity.mission_leaf.foot_firing_sequence_latch() != 0);
     if firing_at_entry {
-        let (slot, entity) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
+        let (slot, entity) = entities.get_in_hot_slot(snap.stable_id)?;
         let prone = entity
             .infantry
             .as_ref()
             .is_some_and(|infantry| infantry.is_prone());
         //5206DE skips the first GetFireError.5209AF asks the second only
         // at exact equality, including signed/out-of-range retained stages.
-        if world.substrate.entities.stage_at(slot).value()
+        if entities.stage_at(slot).value()
             != infantry_fire_frame(obj, sequences, weapon_index, prone)
         {
             return None;
@@ -291,156 +287,218 @@ pub(super) fn check_infantry_fire_frame(
     Some(firing_at_entry)
 }
 
-fn fire_subject<'a>(
-    world: &'a Simulation,
-    rules: &'a RuleSet,
-    fog_enabled: bool,
-    obj: &'a ObjectType,
-    firer: &'a GameEntity,
-    target: Option<TargetKind>,
-    weapon_index: i32,
-) -> fire_error_world::FireSubject<'a> {
-    fire_error_world::FireSubject {
-        occupancy: &world.substrate.occupancy,
-        entities: &world.substrate.entities,
-        spawn_managers: &world.substrate.spawn_managers,
-        bombs: &world.bombs,
-        voxel_anims: &world.substrate.voxel_anims,
-        interner: &world.interner,
-        terrain_objects: &world.terrain_objects,
-        session: &world.session,
-        alliances: &world.house_alliances,
-        active_wave_links: &world.active_wave_links,
-        houses: &world.houses,
-        terrain: world.map.resolved_terrain.as_ref(),
-        overlays: world.map.overlay_grid.as_ref(),
-        power_states: &world.power_states,
-        rules,
-        fog: fog_enabled.then(|| world.fog.fire_view(&world.house_alliances)),
-        firer,
-        obj,
-        target,
-        weapon_index,
-    }
+/// The read-only owners `GetFireError` sees, built at the call boundary.
+pub(super) struct FireErrorOwners<'a> {
+    occupancy: &'a OccupancyGrid,
+    entities: &'a EntityStore,
+    spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
+    bombs: &'a crate::sim::bomb::BombList,
+    voxel_anims: &'a VoxelAnimStore,
+    interner: &'a StringInterner,
+    terrain_objects: &'a TerrainObjectStore,
+    session: &'a ScenarioSession,
+    house_alliances: &'a HouseAlliances,
+    active_wave_links: &'a ActiveWaveLinks,
+    houses: &'a Houses,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    overlays: Option<&'a OverlayGrid>,
+    power_states: &'a PowerStates,
+    fog: &'a crate::sim::vision::FogState,
 }
 
-fn fire_error_for_snap(
-    world: &Simulation,
-    rules: &RuleSet,
-    fog_enabled: bool,
-    snap: &AttackerSnapshot,
-    obj: &ObjectType,
-    weapon_index: i32,
-    target: Option<TargetKind>,
-) -> Option<fire_error::FireError> {
-    let firer = world.substrate.entities.get(snap.stable_id)?;
-    Some(fire_subject(world, rules, fog_enabled, obj, firer, target, weapon_index).fire_error(true))
-}
-
-fn fire_error_for_firer(
-    world: &Simulation,
-    rules: &RuleSet,
-    fog_enabled: bool,
-    obj: &ObjectType,
-    firer: &GameEntity,
-    target: Option<TargetKind>,
-    weapon_index: i32,
-) -> fire_error::FireError {
-    fire_subject(world, rules, fog_enabled, obj, firer, target, weapon_index).fire_error(true)
-}
-
-fn fire_in_range(
-    world: &Simulation,
-    rules: &RuleSet,
-    fog_enabled: bool,
-    snap: &AttackerSnapshot,
-    obj: &ObjectType,
-    weapon_index: i32,
-) -> bool {
-    let Some(firer) = world.substrate.entities.get(snap.stable_id) else {
-        return false;
-    };
-    fire_subject(
-        world,
-        rules,
-        fog_enabled,
-        obj,
-        firer,
-        Some(snap.target),
-        weapon_index,
-    )
-    .in_range()
-}
-
-/// Ask the native `GetFireError`, reusing Phase 3's answer when it still
-/// holds. The structure arms trust the building's own visit.
-pub(super) fn initial_fire_error_code(
-    world: &Simulation,
-    rules: &RuleSet,
-    snap: &AttackerSnapshot,
-    obj: &ObjectType,
-    fog_enabled: bool,
-    weapon_index: i32,
-    decided: Option<parallel_fire::FireAnswer>,
-) -> Option<fire_error::FireError> {
-    // `GetFireError` (vt+0x3C0, `fire_error`) with `SelectWeapon(Target)` and
-    // the range check, asked where each class's fire routine asks it:
-    // `UnitClass::Fire_At_Target @ 0x00736E3A`, `InfantryClass::
-    // Fire_At_Target @ 0x005206F3` (`0x005209DE` on the fire frame) and
-    // `AircraftClass::Mission_Attack @ 0x0041832E`. Each routine then acts on
-    // the code as below. A building shoots only a FireAt its own visit asked
-    // for this frame (`techno_ai::building_missions`): Mission_Attack's FireAt
-    // arm, whose GetFireError (`0x0044B00F`) answered OK, or
-    // ProcessDelayedFire's expiry, whose GetFireError (`0x00450476`) did;
-    // neither is asked again.
-    if snap.category == EntityCategory::Structure {
-        snap.building_shot?;
-        return Some(fire_error::FireError::Ok);
-    }
-    if let Some(answer) = decided {
-        #[cfg(debug_assertions)]
-        {
-            let ask = || {
-                fire_error_for_snap(
-                    world,
-                    rules,
-                    fog_enabled,
-                    snap,
-                    obj,
-                    answer.weapon_index,
-                    Some(snap.target),
-                )
-            };
-            let (code, touched) = match world.map.resolved_terrain.as_ref() {
-                Some(terrain) => {
-                    let (code, _, touched) = terrain.shared_cell_dummy().detached_touches(ask);
-                    (code, touched)
-                }
-                None => (ask(), false),
-            };
-            debug_assert_eq!(
-                code,
-                Some(answer.code),
-                "the fire code Phase 3 found for {} no longer holds",
-                snap.stable_id
-            );
-            debug_assert!(
-                !touched,
-                "the fire code for {} now writes the Dummy",
-                snap.stable_id
-            );
+impl<'a> FireErrorOwners<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        occupancy: &'a OccupancyGrid,
+        entities: &'a EntityStore,
+        spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
+        bombs: &'a crate::sim::bomb::BombList,
+        voxel_anims: &'a VoxelAnimStore,
+        interner: &'a StringInterner,
+        terrain_objects: &'a TerrainObjectStore,
+        session: &'a ScenarioSession,
+        house_alliances: &'a HouseAlliances,
+        active_wave_links: &'a ActiveWaveLinks,
+        houses: &'a Houses,
+        terrain: Option<&'a ResolvedTerrainGrid>,
+        overlays: Option<&'a OverlayGrid>,
+        power_states: &'a PowerStates,
+        fog: &'a crate::sim::vision::FogState,
+    ) -> Self {
+        Self {
+            occupancy,
+            entities,
+            spawn_managers,
+            bombs,
+            voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            house_alliances,
+            active_wave_links,
+            houses,
+            terrain,
+            overlays,
+            power_states,
+            fog,
         }
-        return Some(answer.code);
     }
-    fire_error_for_snap(
-        world,
-        rules,
-        fog_enabled,
-        snap,
-        obj,
-        weapon_index,
-        Some(snap.target),
-    )
+
+    fn subject<'b>(
+        &'b self,
+        rules: &'b RuleSet,
+        fog_enabled: bool,
+        obj: &'b ObjectType,
+        firer: &'b GameEntity,
+        target: Option<TargetKind>,
+        weapon_index: i32,
+    ) -> fire_error_world::FireSubject<'b>
+    where
+        'a: 'b,
+    {
+        fire_error_world::FireSubject {
+            occupancy: self.occupancy,
+            entities: self.entities,
+            spawn_managers: self.spawn_managers,
+            bombs: self.bombs,
+            voxel_anims: self.voxel_anims,
+            interner: self.interner,
+            terrain_objects: self.terrain_objects,
+            session: self.session,
+            alliances: self.house_alliances,
+            active_wave_links: self.active_wave_links,
+            houses: self.houses,
+            terrain: self.terrain,
+            overlays: self.overlays,
+            power_states: self.power_states,
+            rules,
+            fog: fog_enabled.then(|| self.fog.fire_view(self.house_alliances)),
+            firer,
+            obj,
+            target,
+            weapon_index,
+        }
+    }
+
+    fn fire_error_for_snap(
+        &self,
+        rules: &RuleSet,
+        fog_enabled: bool,
+        snap: &AttackerSnapshot,
+        obj: &ObjectType,
+        weapon_index: i32,
+        target: Option<TargetKind>,
+    ) -> Option<fire_error::FireError> {
+        let firer = self.entities.get(snap.stable_id)?;
+        Some(
+            self.subject(rules, fog_enabled, obj, firer, target, weapon_index)
+                .fire_error(true),
+        )
+    }
+
+    fn fire_error_for_firer(
+        &self,
+        rules: &RuleSet,
+        fog_enabled: bool,
+        obj: &ObjectType,
+        firer: &GameEntity,
+        target: Option<TargetKind>,
+        weapon_index: i32,
+    ) -> fire_error::FireError {
+        self.subject(rules, fog_enabled, obj, firer, target, weapon_index)
+            .fire_error(true)
+    }
+
+    fn fire_in_range(
+        &self,
+        rules: &RuleSet,
+        fog_enabled: bool,
+        snap: &AttackerSnapshot,
+        obj: &ObjectType,
+        weapon_index: i32,
+    ) -> bool {
+        let Some(firer) = self.entities.get(snap.stable_id) else {
+            return false;
+        };
+        self.subject(
+            rules,
+            fog_enabled,
+            obj,
+            firer,
+            Some(snap.target),
+            weapon_index,
+        )
+        .in_range()
+    }
+
+    /// Ask the native `GetFireError`, reusing Phase 3's answer when it still
+    /// holds. The structure arms trust the building's own visit.
+    pub(super) fn initial_fire_error_code(
+        &self,
+        rules: &RuleSet,
+        snap: &AttackerSnapshot,
+        obj: &ObjectType,
+        fog_enabled: bool,
+        weapon_index: i32,
+        decided: Option<parallel_fire::FireAnswer>,
+    ) -> Option<fire_error::FireError> {
+        // `GetFireError` (vt+0x3C0, `fire_error`) with `SelectWeapon(Target)` and
+        // the range check, asked where each class's fire routine asks it:
+        // `UnitClass::Fire_At_Target @ 0x00736E3A`, `InfantryClass::
+        // Fire_At_Target @ 0x005206F3` (`0x005209DE` on the fire frame) and
+        // `AircraftClass::Mission_Attack @ 0x0041832E`. Each routine then acts on
+        // the code as below. A building shoots only a FireAt its own visit asked
+        // for this frame (`techno_ai::building_missions`): Mission_Attack's FireAt
+        // arm, whose GetFireError (`0x0044B00F`) answered OK, or
+        // ProcessDelayedFire's expiry, whose GetFireError (`0x00450476`) did;
+        // neither is asked again.
+        if snap.category == EntityCategory::Structure {
+            snap.building_shot?;
+            return Some(fire_error::FireError::Ok);
+        }
+        if let Some(answer) = decided {
+            #[cfg(debug_assertions)]
+            {
+                let ask = || {
+                    self.fire_error_for_snap(
+                        rules,
+                        fog_enabled,
+                        snap,
+                        obj,
+                        answer.weapon_index,
+                        Some(snap.target),
+                    )
+                };
+                let (code, touched) = match self.terrain {
+                    Some(terrain) => {
+                        let (code, _, touched) = terrain.shared_cell_dummy().detached_touches(ask);
+                        (code, touched)
+                    }
+                    None => (ask(), false),
+                };
+                debug_assert_eq!(
+                    code,
+                    Some(answer.code),
+                    "the fire code Phase 3 found for {} no longer holds",
+                    snap.stable_id
+                );
+                debug_assert!(
+                    !touched,
+                    "the fire code for {} now writes the Dummy",
+                    snap.stable_id
+                );
+            }
+            return Some(answer.code);
+        }
+        self.fire_error_for_snap(
+            rules,
+            fog_enabled,
+            snap,
+            obj,
+            weapon_index,
+            Some(snap.target),
+        )
+    }
 }
 
 /// Firestorm 2.0 `UnitClass::Firing_AI` 0x0064E770 (`0x0064E7C3..
@@ -568,7 +626,24 @@ pub(super) fn apply_fire_refusal(
             // Case 9 (`0x00737023`): surface only in range (`CanFireAt
             // 0x006F77B0`).
             fire_error::FireError::Cloaked => {
-                let in_range = fire_in_range(world, rules, fog_enabled, snap, obj, weapon_index);
+                let in_range = FireErrorOwners::new(
+                    &world.substrate.occupancy,
+                    &world.substrate.entities,
+                    &world.substrate.spawn_managers,
+                    &world.bombs,
+                    &world.substrate.voxel_anims,
+                    &world.interner,
+                    &world.terrain_objects,
+                    &world.session,
+                    &world.house_alliances,
+                    &world.active_wave_links,
+                    &world.houses,
+                    world.map.resolved_terrain.as_ref(),
+                    world.map.overlay_grid.as_ref(),
+                    &world.power_states,
+                    &world.fog,
+                )
+                .fire_in_range(rules, fog_enabled, snap, obj, weapon_index);
                 if in_range {
                     uncloak_to_fire(
                         &world.session,
@@ -615,8 +690,32 @@ pub(super) fn apply_fire_refusal(
                         // Ares 3.0 InfantryClass_UpdateFiringState_Uncloak
                         // (1005CDD0, hook 0x52070F): as the Unit's case 9,
                         // only in range (`CanFireAt 0x006F77B0`).
-                        let in_range = !rules.ares()
-                            || fire_in_range(world, rules, fog_enabled, snap, obj, weapon_index);
+                        let in_range = !rules.ares() || {
+                            FireErrorOwners::new(
+                                &world.substrate.occupancy,
+                                &world.substrate.entities,
+                                &world.substrate.spawn_managers,
+                                &world.bombs,
+                                &world.substrate.voxel_anims,
+                                &world.interner,
+                                &world.terrain_objects,
+                                &world.session,
+                                &world.house_alliances,
+                                &world.active_wave_links,
+                                &world.houses,
+                                world.map.resolved_terrain.as_ref(),
+                                world.map.overlay_grid.as_ref(),
+                                &world.power_states,
+                                &world.fog,
+                            )
+                            .fire_in_range(
+                                rules,
+                                fog_enabled,
+                                snap,
+                                obj,
+                                weapon_index,
+                            )
+                        };
                         if in_range {
                             uncloak_to_fire(
                                 &world.session,
@@ -851,8 +950,24 @@ pub(super) fn recheck_infantry_after_action<'r>(
                     world.map.resolved_terrain.as_ref(),
                     fog_enabled.then_some(&world.house_alliances),
                 )?;
-                let code2 =
-                    fire_error_for_firer(world, rules, fog_enabled, obj, actor, target, idx2);
+                let code2 = FireErrorOwners::new(
+                    &world.substrate.occupancy,
+                    &world.substrate.entities,
+                    &world.substrate.spawn_managers,
+                    &world.bombs,
+                    &world.substrate.voxel_anims,
+                    &world.interner,
+                    &world.terrain_objects,
+                    &world.session,
+                    &world.house_alliances,
+                    &world.active_wave_links,
+                    &world.houses,
+                    world.map.resolved_terrain.as_ref(),
+                    world.map.overlay_grid.as_ref(),
+                    &world.power_states,
+                    &world.fog,
+                )
+                .fire_error_for_firer(rules, fog_enabled, obj, actor, target, idx2);
                 Some((idx2, code2))
             };
             let checked = match world.map.resolved_terrain.as_ref() {
@@ -886,7 +1001,24 @@ pub(super) fn recheck_infantry_after_action<'r>(
         };
         weapon_index = next_index;
         selected = next_selected;
-        fire_error_for_firer(world, rules, fog_enabled, obj, actor, target, weapon_index)
+        FireErrorOwners::new(
+            &world.substrate.occupancy,
+            &world.substrate.entities,
+            &world.substrate.spawn_managers,
+            &world.bombs,
+            &world.substrate.voxel_anims,
+            &world.interner,
+            &world.terrain_objects,
+            &world.session,
+            &world.house_alliances,
+            &world.active_wave_links,
+            &world.houses,
+            world.map.resolved_terrain.as_ref(),
+            world.map.overlay_grid.as_ref(),
+            &world.power_states,
+            &world.fog,
+        )
+        .fire_error_for_firer(rules, fog_enabled, obj, actor, target, weapon_index)
     };
     reach.code = Some(code);
     if code != fire_error::FireError::Ok {
@@ -899,7 +1031,9 @@ pub(super) fn recheck_infantry_after_action<'r>(
 /// Build the final admitted shot, refreshing the infantry snapshot in the
 /// native post-action window.
 pub(super) fn finish_admitted_fire<'r>(
-    world: &Simulation,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
     prepared: Option<Box<PreparedShot>>,
     snap: &AttackerSnapshot,
     obj: &'r ObjectType,
@@ -913,8 +1047,8 @@ pub(super) fn finish_admitted_fire<'r>(
     // window. Other classes retain their existing caller-owned snapshot.
     let firing_snapshot;
     let snap = if infantry_fire {
-        let (slot, actor) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
-        let hot = world.substrate.entities.hot_at(slot);
+        let (slot, actor) = entities.get_in_hot_slot(snap.stable_id)?;
+        let hot = entities.hot_at(slot);
         firing_snapshot = build_attacker_snapshot(
             actor,
             hot.body_facing(),
@@ -929,9 +1063,9 @@ pub(super) fn finish_admitted_fire<'r>(
     let selected = selected?;
     let (target_coords, target_type_ref) = if infantry_fire {
         admission_phases::target_coords_and_type(
-            &world.substrate.entities,
-            &world.terrain_objects,
-            world.map.resolved_terrain.as_ref(),
+            entities,
+            terrain_objects,
+            terrain,
             snap.target,
             snap.type_id,
         )?

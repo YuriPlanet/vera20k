@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::sim::combat::combat_weapon::SelectedWeapon;
+use crate::sim::world::LifecycleOutput;
 
 type TargetCoords = (u16, u16, SimFixed, SimFixed);
 
@@ -249,7 +250,12 @@ pub(super) struct EmissionSetup {
 /// Resolve the AreaFire target cell, filter a prepared shot against the final
 /// target, and compute the shot's muzzle/head data.
 pub(super) fn prepare_emission_target(
-    world: &mut Simulation,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    map: &WorldMap,
     rules: &RuleSet,
     snap: AttackerSnapshot,
     obj: &ObjectType,
@@ -276,10 +282,10 @@ pub(super) fn prepare_emission_target(
     // range, so a Chaos Drone's gas rises around the drone, not the victim. A
     // fixture without terrain has no cell and keeps the victim.
     let area_fire_cell = shot_phases::area_fire_cell(
-        &world.substrate.entities,
-        &world.substrate.voxel_anims,
-        &world.terrain_objects,
-        world.map.resolved_terrain.as_ref(),
+        &substrate.entities,
+        &substrate.voxel_anims,
+        &terrain_objects,
+        map.resolved_terrain.as_ref(),
         obj,
         weapon,
         snap.stable_id,
@@ -298,8 +304,7 @@ pub(super) fn prepare_emission_target(
         None => (snap, target_coords),
     };
 
-    let burst = world
-        .substrate
+    let burst = substrate
         .entities
         .get(snap.stable_id)
         .map(|entity| entity.seldom.weapon_burst)
@@ -308,20 +313,16 @@ pub(super) fn prepare_emission_target(
     let prepared = prepared.filter(|prep| {
         area_fire_cell.is_none() && prep.matches_snap(&snap, selected.index, burst_index)
     });
-    #[cfg(test)]
-    if prepared.is_some() {
-        world.fire_answers.note_prepared_hit();
-    }
     #[cfg(debug_assertions)]
     if let Some(prep) = prepared.as_deref() {
         shot_phases::debug_check_prepared(
             prep,
-            &world.substrate,
-            &world.interner,
-            &world.terrain_objects,
-            &world.session,
-            &world.houses,
-            &world.map,
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            houses,
+            map,
             rules,
             &snap,
             obj,
@@ -334,17 +335,17 @@ pub(super) fn prepare_emission_target(
             ),
         );
     }
-    let tarcom = fireat_tarcom(&world.substrate.entities, &snap);
+    let tarcom = fireat_tarcom(&substrate.entities, &snap);
     let head = match prepared.as_deref() {
         Some(prep) => shot_phases::ShotHead::from(prep),
         None => shot_phases::shot_head(
-            &world.substrate.entities,
-            &world.substrate.voxel_anims,
-            &world.interner,
-            &world.terrain_objects,
-            &world.session,
-            &world.houses,
-            world.map.resolved_terrain.as_ref(),
+            &substrate.entities,
+            &substrate.voxel_anims,
+            interner,
+            terrain_objects,
+            session,
+            houses,
+            map.resolved_terrain.as_ref(),
             rules,
             &snap,
             obj,
@@ -368,7 +369,13 @@ pub(super) fn prepare_emission_target(
 
 /// `WeaponType+0x11C` DiskLaser: arm its ROF and return no bullet.
 pub(super) fn emit_disk_laser(
-    world: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    houses: &Houses,
+    scenario_rng: &mut SimRng,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    disk_lasers: &mut crate::sim::world::DiskLasers,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
@@ -379,10 +386,10 @@ pub(super) fn emit_disk_laser(
     base_damage: i32,
     alternate_single_burst: bool,
 ) {
-    let disk_id = world.construct_disk_laser();
+    let disk_id = crate::sim::world::construct_disk_laser(substrate, disk_lasers);
     let (rof_weapon, rof_occupant) = shot_phases::rof_weapon(
-        &world.substrate.entities,
-        &world.interner,
+        &substrate.entities,
+        interner,
         rules,
         snap.stable_id,
         obj,
@@ -390,10 +397,10 @@ pub(super) fn emit_disk_laser(
     );
     let next_index = burst.next_index();
     let rof = fireat_get_rof_for_occupant(
-        &mut world.scenario_rng,
-        &world.substrate,
-        &world.interner,
-        &world.houses,
+        scenario_rng,
+        substrate,
+        interner,
+        houses,
         rules,
         snap,
         obj,
@@ -402,7 +409,7 @@ pub(super) fn emit_disk_laser(
         rof_occupant,
     );
     shot_phases::rearm_firer(
-        &mut world.substrate.entities,
+        &mut substrate.entities,
         rules,
         snap,
         weapon,
@@ -411,8 +418,14 @@ pub(super) fn emit_disk_laser(
         alternate_single_burst,
         |_| rof,
     );
-    let weapon_id = world.interner.intern(selected.weapon_id);
-    world.fire_disk_laser(
+    let weapon_id = interner.intern(selected.weapon_id);
+    crate::sim::world::fire_disk_laser(
+        &substrate.entities,
+        &substrate.voxel_anims,
+        &mut substrate.pending_delete,
+        terrain_objects,
+        terrain,
+        disk_lasers,
         disk_id,
         Some(snap.stable_id),
         Some(snap.target),
@@ -565,7 +578,8 @@ pub(super) fn launch_shot_bullet(
 
 /// Record the fire event and return its report sound.
 pub(super) fn record_fire_event(
-    world: &mut Simulation,
+    entities: &EntityStore,
+    interner: &mut StringInterner,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
@@ -580,8 +594,8 @@ pub(super) fn record_fire_event(
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = binary_frame;
     let (report_sound_id, muzzle_anim) = shot_phases::shot_cues(
-        &world.substrate.entities,
-        &mut world.interner,
+        entities,
+        interner,
         rules,
         snap,
         obj,
@@ -615,7 +629,14 @@ pub(super) fn record_fire_event(
 /// Advance a garrison occupant, arm recoil and start the Fire/Spark particle
 /// systems after a successful launch.
 pub(super) fn advance_occupant_recoil_and_particles(
-    world: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
@@ -632,7 +653,7 @@ pub(super) fn advance_occupant_recoil_and_particles(
     // occupant's ROF and Burst) and the shot's own kill credit, since its
     // Inviso bullet detonates later in its own AI (possibly this frame's
     // Logic tail, once its impact/fuse admits it).
-    if is_garrison && let Some(building) = world.substrate.entities.get_mut(snap.stable_id) {
+    if is_garrison && let Some(building) = substrate.entities.get_mut(snap.stable_id) {
         building
             .passenger_role_mut()
             .occupants_mut()
@@ -640,8 +661,8 @@ pub(super) fn advance_occupant_recoil_and_particles(
     }
     // Techno6FF0B7..6FF15B: only a successfully launched shot arms recoil.
     shot_phases::arm_recoil(
-        &mut world.substrate.entities,
-        &world.interner,
+        &mut substrate.entities,
+        interner,
         rules,
         snap.stable_id,
         obj,
@@ -664,14 +685,14 @@ pub(super) fn advance_occupant_recoil_and_particles(
         shot_phases::ShotParticles::Spark,
     ] {
         shot_phases::start_shot_particles(
-            &mut world.substrate,
-            &world.interner,
-            &mut world.terrain_objects,
-            &mut world.native_unique_ids,
-            &mut world.lifecycle_test_events,
-            &mut world.projectiles,
-            world.map.resolved_terrain.as_ref(),
-            &mut world.alpha_shapes,
+            substrate,
+            interner,
+            terrain_objects,
+            native_unique_ids,
+            lifecycle_test_events,
+            projectiles,
+            terrain,
+            alpha_shapes,
             rules,
             weapon,
             snap,
@@ -755,7 +776,10 @@ pub(super) fn emit_railgun_stage(
 
 /// GetROF, the berserk halving rearm, and the since-last-shot frame write.
 pub(super) fn schedule_rearm_and_last_fire(
-    world: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    scenario_rng: &mut SimRng,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
@@ -774,8 +798,8 @@ pub(super) fn schedule_rearm_and_last_fire(
         (Some(weapon), None)
     } else {
         shot_phases::rof_weapon(
-            &world.substrate.entities,
-            &world.interner,
+            &substrate.entities,
+            interner,
             rules,
             snap.stable_id,
             obj,
@@ -786,10 +810,10 @@ pub(super) fn schedule_rearm_and_last_fire(
     let next_index = burst.next_index();
     // `CALL [EDX+0x318]` at `0x006FF289`.
     let rof = fireat_get_rof_for_occupant(
-        &mut world.scenario_rng,
-        &world.substrate,
-        &world.interner,
-        &world.houses,
+        scenario_rng,
+        substrate,
+        interner,
+        houses,
         rules,
         snap,
         obj,
@@ -808,7 +832,7 @@ pub(super) fn schedule_rearm_and_last_fire(
     // The remainder (`0x006FF2C5`) divides by the Burst of the weapon fired,
     // where GetROF's mid-burst test read the (next) weapon GetWeapon answers.
     shot_phases::rearm_firer(
-        &mut world.substrate.entities,
+        &mut substrate.entities,
         rules,
         snap,
         weapon,
@@ -817,14 +841,23 @@ pub(super) fn schedule_rearm_and_last_fire(
         alternate_single_burst,
         |firer| shot_phases::berserk_rearm(rules, obj, firer, rof),
     );
-    if let Some(last_fire) = world.substrate.entities.last_fire_frame_mut(snap.stable_id) {
+    if let Some(last_fire) = substrate.entities.last_fire_frame_mut(snap.stable_id) {
         last_fire.record(binary_frame);
     }
 }
 
 /// TechnoClass::FireAt's Report sound after GetROF, before the muzzle anim.
 pub(super) fn play_report_sound(
-    world: &mut Simulation,
+    receiver_fixture: &ReceiverFixture,
+    sound_events: &mut FrameChannel<SimSoundEvent>,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    house_alliances: &HouseAlliances,
+    fog: &crate::sim::vision::FogState,
+    terrain: Option<&ResolvedTerrainGrid>,
+    entities: &EntityStore,
+    super_weapons: &SuperWeapons,
     rules: &RuleSet,
     report_sound_id: Option<InternedId>,
     launch_source: FireAtLaunchSource,
@@ -834,17 +867,32 @@ pub(super) fn play_report_sound(
     // muzzle constructor6FF3C2. Admit through the shared sound owner here:
     // later Bullet AI can submit a death cue competing for the same pool.
     if let Some(report_id) = report_sound_id
-        && sound_enabled_in(&world.receiver_fixture)
+        && sound_enabled_in(receiver_fixture)
     {
-        world.sound_events.emit(SimSoundEvent::voc_at_world_coord(
-            rules.sound_name(world.interner.resolve(report_id)),
+        sound_events.emit(SimSoundEvent::voc_at_world_coord(
+            rules.sound_name(interner.resolve(report_id)),
             crate::sim::anim_class::AnimWorldCoord {
                 x: launch_source.coord.x,
                 y: launch_source.coord.y,
                 z: launch_source.coord.z,
             },
         ));
-        effects.flush_sound(|| world.client_world(), rules);
+        effects.flush_sound(
+            || {
+                crate::sim::world::client_world(
+                    session,
+                    interner,
+                    houses,
+                    house_alliances,
+                    fog,
+                    terrain,
+                    entities,
+                    sound_events,
+                    super_weapons,
+                )
+            },
+            rules,
+        );
     }
 }
 
@@ -914,7 +962,19 @@ pub(super) fn admit_muzzle_and_sonic_wave(
 /// The mutually exclusive FireAt effect ladder: laser, electric bolt,
 /// radiation beam and radiation eruption.
 pub(super) fn emit_fired_effect_layers(
-    world: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    main_rng: &mut SimRng,
+    native_unique_ids: &mut Option<NativeUniqueIdCursor>,
+    session: &ScenarioSession,
+    house_alliances: &HouseAlliances,
+    lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    effect_anims: &crate::sim::anim_class::EffectAnims,
+    map: &WorldMap,
+    alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     selected: &SelectedWeapon<'_>,
@@ -924,13 +984,13 @@ pub(super) fn emit_fired_effect_layers(
     // 6FF4CC..6FF54B: successful FireAt only, after burst advance and before
     // ammo/RevealOnFire. SpawnLaser recomputes its own current GetFLH.
     super::super::laser::fired(
-        &world.substrate.entities,
-        &world.interner,
-        &world.terrain_objects,
-        &world.session,
-        &mut world.lifecycle_outputs,
-        world.map.resolved_terrain.as_ref(),
-        &world.map.shared_cell_dummy,
+        &substrate.entities,
+        interner,
+        terrain_objects,
+        session,
+        lifecycle_outputs,
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
         rules,
         snap.stable_id,
         snap.target,
@@ -939,34 +999,34 @@ pub(super) fn emit_fired_effect_layers(
         prism_support_count,
     );
     super::super::electric_bolt::fired(
-        &mut world.substrate,
-        &world.interner,
-        &mut world.terrain_objects,
-        &mut world.main_rng,
-        &mut world.native_unique_ids,
-        &world.house_alliances,
-        &mut world.lifecycle_outputs,
-        &mut world.lifecycle_test_events,
-        &mut world.projectiles,
-        &world.effect_anims,
-        world.map.resolved_terrain.as_ref(),
-        &world.map.shared_cell_dummy,
-        world.map.overlay_grid.as_ref(),
-        &mut world.alpha_shapes,
-        world.session.binary_frame(),
+        substrate,
+        interner,
+        terrain_objects,
+        main_rng,
+        native_unique_ids,
+        house_alliances,
+        lifecycle_outputs,
+        lifecycle_test_events,
+        projectiles,
+        effect_anims,
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
+        map.overlay_grid.as_ref(),
+        alpha_shapes,
+        session.binary_frame(),
         rules,
         snap.stable_id,
         snap.target,
         weapon,
     );
     super::super::radiation_beam::fired(
-        &world.substrate.entities,
-        &world.interner,
-        &world.terrain_objects,
-        &mut world.lifecycle_outputs,
-        world.map.resolved_terrain.as_ref(),
-        &world.map.shared_cell_dummy,
-        world.session.binary_frame(),
+        &substrate.entities,
+        interner,
+        terrain_objects,
+        lifecycle_outputs,
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
+        session.binary_frame(),
         rules,
         snap.stable_id,
         snap.target,
@@ -974,13 +1034,13 @@ pub(super) fn emit_fired_effect_layers(
         selected.index,
     );
     super::super::radiation_beam::erupted(
-        &world.substrate.entities,
-        &world.substrate.voxel_anims,
-        &world.terrain_objects,
-        &mut world.main_rng,
-        &mut world.lifecycle_outputs,
-        world.map.resolved_terrain.as_ref(),
-        world.session.binary_frame(),
+        &substrate.entities,
+        &substrate.voxel_anims,
+        terrain_objects,
+        main_rng,
+        lifecycle_outputs,
+        map.resolved_terrain.as_ref(),
+        session.binary_frame(),
         rules,
         snap.stable_id,
         weapon,
@@ -1039,14 +1099,28 @@ pub(super) fn commit_later_wave(
 
 /// FireAt6FF65A DecreaseAmmo and 0x006FF66C RevealOnFire.
 pub(super) fn debit_ammo_and_reveal(
-    world: &mut Simulation,
+    substrate: &mut ObjectSubstrate,
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    session: &ScenarioSession,
+    fog: &mut crate::sim::vision::FogState,
+    house_alliances: &HouseAlliances,
+    houses: &mut Houses,
+    reveal_viewers: &mut RevealViewers,
+    map: &WorldMap,
+    dirty_cells: &mut DirtyCells,
+    power_states: &mut PowerStates,
+    trigger_runtime: &TriggerRuntime,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     weapon: &WeaponType,
 ) {
     // FireAt6FF65A: shared DecreaseAmmo70D670 (+390) debits only signed>0.
     // Aircraft's override is RET41B900; release/dock retain their own writes.
-    if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
+    if let Some(entity) = substrate.entities.get_mut(snap.stable_id)
         && entity.category() != EntityCategory::Aircraft
         && let Some(ammo) = entity.ammo_mut()
     {
@@ -1054,24 +1128,24 @@ pub(super) fn debit_ammo_and_reveal(
     }
     // `0x006FF66C`, after DecreaseAmmo (`0x006FF656`): RevealOnFire.
     reveal_on_fire(
-        world.playfield_bounds(),
-        world.playfield_size_height(),
-        world.object_placement_scope_depth(),
-        &world.substrate.occupancy,
-        &mut world.substrate.entities,
-        &mut world.substrate.discovery_follow_ups,
-        &world.interner,
-        &mut world.terrain_objects,
-        &world.session,
-        &mut world.fog,
-        &world.house_alliances,
-        &mut world.houses,
-        &world.reveal_viewers,
-        &world.map.path_grid,
-        &world.map.resolved_terrain,
-        &mut world.dirty_cells,
-        &mut world.power_states,
-        &world.trigger_runtime,
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        &substrate.occupancy,
+        &mut substrate.entities,
+        &mut substrate.discovery_follow_ups,
+        interner,
+        terrain_objects,
+        session,
+        fog,
+        house_alliances,
+        houses,
+        reveal_viewers,
+        &map.path_grid,
+        &map.resolved_terrain,
+        dirty_cells,
+        power_states,
+        trigger_runtime,
         rules,
         snap.stable_id,
         snap.target,
