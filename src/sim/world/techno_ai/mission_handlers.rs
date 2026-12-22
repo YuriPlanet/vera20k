@@ -150,7 +150,13 @@ pub(crate) fn dispatch_foot_mission(
     if !foot_mission_handler_due(&sim.substrate.entities, id, now) {
         return Ok(bridge_changed);
     }
-    let Some(input) = capture_foot_mission_input(sim, id, rules) else {
+    let Some(input) = capture_foot_mission_input(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.substrate.miners,
+        id,
+        rules,
+    ) else {
         return Ok(bridge_changed);
     };
     let bunker_unload = release_unit_unload_bunker(sim, id, rules, &input, ctx);
@@ -185,26 +191,24 @@ pub(crate) fn dispatch_foot_mission(
 /// Capture the handler input before any mission-family precondition or body
 /// mutates the object, so every family sees the same due-frame snapshot.
 fn capture_foot_mission_input(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    miners: &crate::sim::miner::MinerStore,
     id: u64,
     rules: &RuleSet,
 ) -> Option<MissionHandlerInput> {
-    let (slot, entity) = sim.substrate.entities.get_in_hot_slot(id)?;
-    let entity_mission = sim.substrate.entities.mission_at(slot);
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let entity_mission = entities.mission_at(slot);
     let category = entity.category();
     let mission = entity_mission.current().known();
-    let depot_dock_state = crate::sim::docking::building_dock::depot_owns_enter(
-        &sim.substrate.entities,
-        &sim.interner,
-        rules,
-        id,
-    );
+    let depot_dock_state =
+        crate::sim::docking::building_dock::depot_owns_enter(entities, interner, rules, id);
     let refinery_dock_miner = !depot_dock_state
         && matches!(
             mission,
             Some(MissionType::Enter) | Some(MissionType::Unload)
         )
-        && entity.is_harvester(sim.miner(id));
+        && entity.is_harvester(miners.get(id));
     // `FootClass::Mission_Move @ 0x004D4200` keeps its cadence while the
     // NavCom is set (`0x004D4203`) or the locomotor's `Is_Moving` holds
     // (`0x004D422A`); the order itself is not an input.
@@ -215,12 +219,7 @@ fn capture_foot_mission_input(
         mission,
         refinery_dock_miner,
         moving_or_queued: moving || entity_mission.queued() != MissionId::NONE,
-        has_attack_target: sim
-            .substrate
-            .entities
-            .attack_target_at(slot)
-            .target()
-            .is_some(),
+        has_attack_target: entities.attack_target_at(slot).target().is_some(),
         // The destination slot alone, NOT the wider "is this object in
         // motion" test above: the idle-mode selector branches on exactly
         // that one field.
@@ -233,8 +232,7 @@ fn capture_foot_mission_input(
         infantry_deployed_do_type: entity.infantry_deploy_doing(),
         // Resolve the type only for the deployed Guard-family arm.
         infantry_deploy_fire_stance: entity.infantry_deploy_doing()
-            && sim
-                .interner
+            && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|obj| {
                     obj.deploy_fire
