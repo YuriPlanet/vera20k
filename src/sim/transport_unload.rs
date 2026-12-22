@@ -832,15 +832,16 @@ fn eject_head_passenger(
 /// One `BuildingClass::Mission_Unload @ 0x0044D880` absorber attempt. Native
 /// removes the cargo head before scanning, restores that same head on any
 /// failed search/Unlimbo, then takes the shared Unload rate epilogue. The
-/// source is the supported Steam `gamemd.exe` body `0x0044D880..0x0044DC84`;
-/// infantry placement delegates to `MapClass::PickInfantrySublocation
-/// @ 0x004ACA10` and the existing `CellClass::PlaceInfantryInCell @
-/// 0x00481180` owner.
-///
-/// Only an `InfantryAbsorb=` building reaches this, and only its infantry
-/// passengers are ported. Residual: a non-infantry passenger (a custom type
-/// that also sets `UnitAbsorb=`; no retail type does) fails placement and
-/// stays in the cargo, as a `UnitAbsorb=`-only building's do.
+/// source is the supported Steam `gamemd.exe` body `0x0044D880..0x0044DC84`.
+/// An infantry passenger (`WhatAmI` 0xf) is placed through
+/// `MapClass::PickInfantrySublocation @ 0x004ACA10` and the existing
+/// `CellClass::PlaceInfantryInCell @ 0x00481180` owner. Any other Foot (a
+/// Unit) asks `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` from the
+/// accepted adjacent cell for its SpeedType, MovementZone Normal and the
+/// plain argument shape, then Unlimbos there facing the scan octant. Both
+/// paths queue Move, set the strict pass's beyond cell (or the chosen cell
+/// on the relaxed pass) as destination, and invalidate house power when the
+/// building's `ExtraPower=` is positive.
 pub(crate) fn building_mission_unload_absorber(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -848,7 +849,7 @@ pub(crate) fn building_mission_unload_absorber(
     effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let now = sim.session.binary_frame();
-    let Some((base, facing16, building_owner, extra_power, height)) = sim
+    let Some((base, facing16, building_owner, extra_power, infantry_absorb, height)) = sim
         .substrate
         .entities
         .get_with_status(id)
@@ -869,6 +870,7 @@ pub(crate) fn building_mission_unload_absorber(
                 // (0x004610B3..0x004610C7). The unload tail tests this field
                 // `> 0` before dirtying House+0x5778 (0x0044DC55..0x0044DC75).
                 object.extra_power.output() > 0,
+                object.infantry_absorb,
                 height,
             ))
         })
@@ -882,15 +884,23 @@ pub(crate) fn building_mission_unload_absorber(
         id,
         DepartureRoute::Absorber,
         |sim, passenger_id, effects| {
-            let Some(passenger_category) = sim
+            let Some((passenger_category, passenger_speed_type)) = sim
                 .substrate
                 .entities
                 .get(passenger_id)
-                .map(|passenger| passenger.category())
+                .and_then(|passenger| {
+                    Some((
+                        passenger.category(),
+                        sim.object_type(passenger.type_ref(), rules)?.speed_type,
+                    ))
+                })
             else {
                 return Err(DepartureFailure::MissingPassenger);
             };
-            if passenger_category != EntityCategory::Infantry {
+            if !matches!(
+                passenger_category,
+                EntityCategory::Infantry | EntityCategory::Unit
+            ) {
                 return Err(DepartureFailure::Placement);
             }
             let start = usize::from(dir_from_facing16(facing16.wrapping_add(0x7FFF)));
@@ -1015,43 +1025,69 @@ pub(crate) fn building_mission_unload_absorber(
                 return Err(DepartureFailure::Placement);
             };
 
-            // `0x0044DA78..0x0044DA89`: 0x004ACA10 at the cell centre with
-            // Z 0, which never stands on a deck, consuming the shared
-            // centre-row Scenario draw in 481180.
-            let Some((sub_cell, _)) = bump_crush::pick_infantry_sublocation(
-                sim.map.resolved_terrain.as_ref(),
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                rules,
-                &sim.interner,
-                &mut sim.scenario_rng,
-                DriveCoord::cell(adjacent.0, adjacent.1, 0),
-            ) else {
-                return Err(DepartureFailure::Placement);
-            };
-            let destination = strict_beyond.unwrap_or(adjacent);
-            if let Some(passenger) = sim.substrate.entities.get_mut(passenger_id) {
-                passenger.seldom.sub_cell.hold(sub_cell);
-                if let Some(locomotor) = passenger.locomotor.as_mut() {
-                    locomotor.store_ground_layer(false);
+            let (cell, destination) = if passenger_category == EntityCategory::Infantry {
+                // `0x0044DA78..0x0044DA89`: 0x004ACA10 at the cell centre with
+                // Z 0, which never stands on a deck, consuming the shared
+                // centre-row Scenario draw in 481180.
+                let Some((sub_cell, _)) = bump_crush::pick_infantry_sublocation(
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    rules,
+                    &sim.interner,
+                    &mut sim.scenario_rng,
+                    DriveCoord::cell(adjacent.0, adjacent.1, 0),
+                ) else {
+                    return Err(DepartureFailure::Placement);
+                };
+                if let Some(passenger) = sim.substrate.entities.get_mut(passenger_id) {
+                    passenger.seldom.sub_cell.hold(sub_cell);
+                    if let Some(locomotor) = passenger.locomotor.as_mut() {
+                        locomotor.store_ground_layer(false);
+                    }
                 }
-            }
+                (adjacent, strict_beyond.unwrap_or(adjacent))
+            } else {
+                // `0x0044DAA3..0x0044DAF0`: any other Foot asks
+                // MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20 from the
+                // accepted adjacent cell with the passenger's own SpeedType,
+                // MovementZone Normal and no specific target cell. Native
+                // writes zero (0, 0) into the result cell on failure.
+                let passability = PassabilityArgs {
+                    speed_type: passenger_speed_type,
+                    required_zone_id: None,
+                    movement_zone: MovementZone::Normal,
+                    bridge_aware_zone: false,
+                };
+                let found = nearby_passable_cell(
+                    sim.playfield_bounds(),
+                    sim.playfield_size_height(),
+                    &sim.substrate.occupancy,
+                    &sim.substrate.raw_cell_occupation,
+                    &sim.substrate.entities,
+                    &sim.terrain_objects,
+                    sim.map.zone_grid.as_ref(),
+                    sim.map.path_grid.as_deref(),
+                    sim.map.resolved_terrain.as_ref(),
+                    sim.map.overlay_grid.as_ref(),
+                    sim.session.binary_frame(),
+                    (i32::from(adjacent.0), i32::from(adjacent.1)),
+                    NearbyArgs::plain(passability, NearbyFootprint::SINGLE),
+                )
+                .unwrap_or((0, 0));
+                (found, strict_beyond.unwrap_or(found))
+            };
             let fallback_z = sim
                 .substrate
                 .entities
                 .get(id)
                 .map_or(0, |building| building.position.z());
-            let z = cell_level_or(sim.map.resolved_terrain.as_ref(), adjacent, fallback_z);
+            let z = cell_level_or(sim.map.resolved_terrain.as_ref(), cell, fallback_z);
             // The absorber raises A8E7AC around this Unlimbo
             // (`0x0044DA40..0x0044DB9D`), so it runs no class +1AC query.
-            let position = exit_cell_position(
-                &sim.substrate.entities,
-                passenger_id,
-                adjacent.0,
-                adjacent.1,
-                z,
-            );
+            let position =
+                exit_cell_position(&sim.substrate.entities, passenger_id, cell.0, cell.1, z);
             // Tests make this release and Reveal through `reveal_unloaded_passenger`.
             let request = release_unloading_passenger(
                 &mut sim.substrate.entities,
@@ -1069,39 +1105,43 @@ pub(crate) fn building_mission_unload_absorber(
             );
             DepartureFailure::from_ground_reveal(outcome)?;
 
-            if let Some(sound) = rules.general.leave_bio_reactor_sound.as_ref() {
-                let coordinate = sim
-                    .substrate
-                    .entities
-                    .get_with_status(id)
-                    .map(|(building, status)| {
-                        crate::sim::movement::ground_pose::object_get_coords(
-                            building,
-                            status.on_bridge(),
-                            sim.map.resolved_terrain.as_ref(),
-                        )
-                    });
-                if let Some(coordinate) = coordinate {
-                    sim.sound_events.emit(SimSoundEvent::voc_at_world_coord(
-                        rules.sound_name(sound),
-                        crate::sim::anim_class::AnimWorldCoord {
-                            x: coordinate.x,
-                            y: coordinate.y,
-                            z: coordinate.z,
-                        },
-                    ));
+            // `0x0044DBA9..0x0044DC16` runs the absorbed-infantry sound and
+            // house tracking only when the building has InfantryAbsorb=.
+            if infantry_absorb {
+                if let Some(sound) = rules.general.leave_bio_reactor_sound.as_ref() {
+                    let coordinate =
+                        sim.substrate
+                            .entities
+                            .get_with_status(id)
+                            .map(|(building, status)| {
+                                crate::sim::movement::ground_pose::object_get_coords(
+                                    building,
+                                    status.on_bridge(),
+                                    sim.map.resolved_terrain.as_ref(),
+                                )
+                            });
+                    if let Some(coordinate) = coordinate {
+                        sim.sound_events.emit(SimSoundEvent::voc_at_world_coord(
+                            rules.sound_name(sound),
+                            crate::sim::anim_class::AnimWorldCoord {
+                                x: coordinate.x,
+                                y: coordinate.y,
+                                z: coordinate.z,
+                            },
+                        ));
+                    }
                 }
+                Simulation::clear_human_absorber_seek_on_unload(
+                    &mut sim.substrate,
+                    &sim.houses,
+                    passenger_id,
+                );
+                Simulation::restore_absorbed_infantry_tracking(
+                    &mut sim.substrate,
+                    &mut sim.houses,
+                    passenger_id,
+                );
             }
-            Simulation::clear_human_absorber_seek_on_unload(
-                &mut sim.substrate,
-                &sim.houses,
-                passenger_id,
-            );
-            Simulation::restore_absorbed_infantry_tracking(
-                &mut sim.substrate,
-                &mut sim.houses,
-                passenger_id,
-            );
 
             queue_order_mission(
                 &sim.substrate.occupancy,

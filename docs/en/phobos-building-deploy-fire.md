@@ -64,19 +64,14 @@ turns the feature off.
 - `sim/world/world_commands.rs` — `DeployMcv` sends a Structure to `Unload`.
 - `sim/world/techno_ai/building_missions.rs` — the `Mission_Unload` DeployFire
   arm, `GetFireError`/`Fire`/`FireOnce` handling and the `ForceMission(Guard)`
-  exits.
-- `sim/scenario_tests/world/techno_ai/building_missions_tests.rs` — the firing,
-  `DeployFireDelay` retry, `ILLEGAL`/`FireOnce` Guard and `Phobos=no`
-  stock-behavior scenario tests.
-
-## Residual differences
-
-- A building carrying actual passengers still takes the stock unload arm first;
-  an empty `Passengers=` capacity does not block DeployFire. The existing
-  `UnitAbsorb=` gap remains: only `InfantryAbsorb=` runs its absorber scan.
-- The building's own cell is converted from its `Location` directly
-  (`packed_map_cell`), unlike the unit arm's `own_map_cell`, which requires a
-  locomotor; a building has no Foot locomotor.
-- `DeployFireWeapon=-1` reaches the full `SelectWeapon` choice only with real
-  weapon/target combinations; rules tests cover the read and the scenario test
-  uses explicit slot 0.
+  exits; the building's own cell goes through `sim/deploy.rs`'s
+  `building_own_map_cell`.
+- `sim/transport_unload.rs` — the stock `Mission_Unload` absorber arm for
+  `InfantryAbsorb=` and `UnitAbsorb=` buildings, which runs ahead of DeployFire
+  when an absorber building carries cargo. Other loaded buildings still reach
+  DeployFire.
+- `sim/scenario_tests/world/techno_ai/building_missions_tests.rs` and
+  `sim/building_entry_tests.rs` — firing, `DeployFireDelay` retry,
+  `ILLEGAL`/`FireOnce` Guard, `Phobos=no` stock behavior, loaded-passenger and
+  absorber precedence, `DeployFireWeapon=-1` secondary-slot selection, 2x2
+  own-cell targeting and `UnitAbsorb=` vehicle unloading tests.

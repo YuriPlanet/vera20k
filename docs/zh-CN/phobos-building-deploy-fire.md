@@ -61,17 +61,13 @@ Phobos；只写原版的 `DeployFire=yes` 不会开启 Phobos，需同时设置
 - `sim/world/world_commands.rs` — `DeployMcv` 对结构体转入 `Unload`。
 - `sim/world/techno_ai/building_missions.rs` — `Mission_Unload` 的
   DeployFire 分支、`GetFireError`/`Fire`/`FireOnce` 处理与
-  `ForceMission(Guard)` 出口。
-- `sim/scenario_tests/world/techno_ai/building_missions_tests.rs` — 开火、
-  `DeployFireDelay` 重试、`ILLEGAL`/`FireOnce` 强制 Guard 与 `Phobos=no`
-  保持原版的场景测试。
-
-## 残留差异
-
-- 载有实际乘客的建筑仍先走原生的载员卸载分支；空的 `Passengers=` 容量不阻止
-  DeployFire。`UnitAbsorb=` 只在 `InfantryAbsorb=` 扫描上已实现的现状不变。
-- 建筑自己的格由 `Location` 直接换算（`packed_map_cell`），与单位分支使用的
-  `own_map_cell`（需要 locomotor）不同；这是建筑没有 Foot locomotor 的原生
-  事实。
-- `DeployFireWeapon=-1` 的 `SelectWeapon` 只在真实武器与目标组合下走完整选择；
-  规则层测试覆盖了读取，场景测试使用显式槽 0。
+  `ForceMission(Guard)` 出口；建筑自身格经 `sim/deploy.rs` 的
+  `building_own_map_cell` 取得。
+- `sim/transport_unload.rs` — 原生的 `Mission_Unload` 吸收器分支，覆盖
+  `InfantryAbsorb=` 与 `UnitAbsorb=` 建筑；吸收建筑载有乘客时该分支先于
+  DeployFire 执行，其他载客建筑仍会进入 DeployFire。
+- `sim/scenario_tests/world/techno_ai/building_missions_tests.rs` 与
+  `sim/building_entry_tests.rs` — 开火、`DeployFireDelay` 重试、
+  `ILLEGAL`/`FireOnce` 强制 Guard、`Phobos=no` 保持原版、载客与吸收器优先级、
+  `DeployFireWeapon=-1` 选择副武器槽、2x2 建筑自身格目标以及
+  `UnitAbsorb=` 载具卸载测试。
