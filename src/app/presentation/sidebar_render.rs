@@ -110,9 +110,15 @@ pub fn advance_sidebar_credits(
         // The observer's counter shows the time the match has run
         // (`0x004A2614..0x004A2678`): Scenario +0x61C plus the running span
         // since +0x614, over 60, set at once and silent.
-        let seconds = match_state
-            .scenario_elapsed_clock
-            .elapsed_seconds(crate::app::match_runtime::frame_pacer::wall_clock_ms());
+        // Playback can skip ahead, pause or go backwards independently of wall time.
+        let seconds = match_state.match_diagnostics.replay_time().map_or_else(
+            || {
+                match_state
+                    .scenario_elapsed_clock
+                    .elapsed_seconds(crate::app::match_runtime::frame_pacer::wall_clock_ms())
+            },
+            |time| i32::try_from(time.position / time.rate.max(1)).unwrap_or(i32::MAX),
+        );
         match_state
             .match_presentation
             .sidebar_mut()
@@ -969,7 +975,7 @@ fn build_view(
             .presentation()
             .map(|rt| &rt.simulation)
     {
-        let entries = crate::app::presentation::observer_strip::observer_entries(
+        let mut entries = crate::app::presentation::observer_strip::observer_entries(
             match_state.match_presentation,
             crate::app::shell_rules::active_rules(
                 rules_source,
@@ -980,6 +986,14 @@ fn build_view(
             sim,
             houses,
         );
+        for (entry, house) in entries.iter_mut().zip(houses) {
+            if let Some(label) = match_state
+                .match_diagnostics
+                .controller_label(sim.interner().resolve(house.house))
+            {
+                entry.name = label.to_owned();
+            }
+        }
         let top = match_state
             .match_presentation
             .sidebar()

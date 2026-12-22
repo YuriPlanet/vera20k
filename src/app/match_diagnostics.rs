@@ -24,6 +24,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::sim::replay::ReplayLog;
+#[path = "match_diagnostics/replay_controls.rs"]
+mod replay_controls;
+pub use replay_controls::{ReplayBar, ReplayButton, ReplayTime};
 
 /// App-owned diagnostic recording state for the running match.
 pub struct MatchDiagnosticsState {
@@ -34,6 +37,7 @@ pub struct MatchDiagnosticsState {
     /// Diagnostic probe the draw fills through `&AppState`, hence a `RefCell`.
     actor_presentation: std::cell::RefCell<Option<ActorPresentationProbe>>,
     replay_playback: Option<ReplayPlaybackState>,
+    controls: replay_controls::Controls,
     replay_capture_output: Option<PathBuf>,
     replay_artifact_sha256: Option<String>,
     /// The startup refusal the active segment already logged.
@@ -53,6 +57,7 @@ impl Default for MatchDiagnosticsState {
             command_executions: None,
             actor_presentation: Default::default(),
             replay_playback: None,
+            controls: Default::default(),
             replay_capture_output: None,
             replay_artifact_sha256: None,
             replay_startup_refusal: None,
@@ -380,6 +385,7 @@ impl MatchDiagnosticsState {
 
     pub fn end_playback(&mut self) {
         self.replay_playback = None;
+        self.controls = Default::default();
         self.replay_capture_output = None;
         self.replay_artifact_sha256 = None;
         self.end_presentation_observation();
@@ -398,6 +404,12 @@ impl MatchDiagnosticsState {
         {
             self.start_actor_probe(actor, Some(crate::util::time::Instant::now()));
         }
+        self.controls = Default::default();
+        self.controls.controllers = replay
+            .startup
+            .as_deref()
+            .map(|startup| startup.controller_names())
+            .unwrap_or_default();
         self.replay_playback = Some(ReplayPlaybackState::Loading(replay));
         self.replay_capture_output = capture_output;
         self.replay_artifact_sha256 = Some(replay_sha256);
@@ -419,6 +431,11 @@ impl MatchDiagnosticsState {
         match crate::sim::replay::ReplayPlayback::prepare(runtime, replay, source, map_hash) {
             Ok(mut playback) => {
                 let effects = playback.take_initial_effects();
+                if self.replay_capture_output.is_none()
+                    && let Err(error) = playback.enable_seeking(runtime)
+                {
+                    log::warn!("Replay seeking unavailable: {error:#}");
+                }
                 self.replay_playback = Some(ReplayPlaybackState::Playing(playback));
                 Ok(effects)
             }
@@ -430,7 +447,9 @@ impl MatchDiagnosticsState {
     }
 
     pub fn playback_can_advance(&self) -> bool {
-        matches!(&self.replay_playback, Some(ReplayPlaybackState::Playing(playback)) if playback.can_advance())
+        matches!(&self.replay_playback, Some(ReplayPlaybackState::Playing(playback))
+            if playback.can_advance() && !self.controls.paused
+                && self.controls.drag.is_none() && playback.seek_progress().is_none())
     }
 
     /// The replay plays on: installed, not failed and not at its end.
@@ -450,6 +469,10 @@ impl MatchDiagnosticsState {
             }
             ReplayPlaybackState::Playing(playback) => match playback.failure() {
                 Some(error) => crate::i18n::tr_fill("VERA:ReplayFailed", &[("error", &error)]),
+                None if self.controls.error.is_some() => crate::i18n::tr_fill(
+                    "VERA:ReplayFailed",
+                    &[("error", &self.controls.error.as_deref().unwrap_or_default())],
+                ),
                 None if playback.is_finished() => crate::i18n::tr("VERA:ReplayEnded"),
                 None => crate::i18n::tr("VERA:ReplayPlaying"),
             },

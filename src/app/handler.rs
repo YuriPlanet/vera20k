@@ -3627,6 +3627,18 @@ impl ApplicationHandler for App {
         // `route_input` handles dialogs and pause/options menus normally.
         let replay = state.match_state.match_diagnostics.is_replay_playback();
         let in_game = *state.frontend.chrome.screen() == GameScreen::InGame;
+        if replay && matches!(event, WindowEvent::Focused(false)) {
+            state.match_state.match_diagnostics.cancel_replay_drag();
+        }
+        let replay_bar = (replay && in_game).then(|| {
+            crate::app::match_diagnostics::ReplayBar::new(
+                crate::app::input::camera::tactical_viewport_px(
+                    &state.platform, &state.renderer, state.frontend.chrome.screen(),
+                    state.match_state.match_presentation.sidebar_layout_spec(), &state.settings,
+                ),
+                state.renderer.bit_font.cell_height() as i32,
+            )
+        }).flatten();
         let watching = !replay && in_game && state.match_state.is_watching();
         let replay_observer = replay
             && in_game
@@ -3706,6 +3718,28 @@ impl ApplicationHandler for App {
                                 return;
                             }
                         }
+                        // On the replay screen these keys operate the timeline
+                        // before observer hotkeys such as Page Up for HD art.
+                        let plain_key = !pressed || state.platform.modifiers.live().is_empty();
+                        if replay && in_game && plain_key && pressed && !event.repeat {
+                            use crate::app::match_diagnostics::ReplayButton;
+                            let action = match code {
+                                KeyCode::Space => Some(ReplayButton::PlayPause),
+                                KeyCode::PageUp => Some(ReplayButton::Back),
+                                KeyCode::PageDown => Some(ReplayButton::Forward),
+                                KeyCode::Home => Some(ReplayButton::Start),
+                                KeyCode::End => Some(ReplayButton::End),
+                                KeyCode::Comma => Some(ReplayButton::Previous),
+                                KeyCode::Period => Some(ReplayButton::Next),
+                                _ => None,
+                            };
+                            if let Some(button) = action
+                                && state.match_state.match_diagnostics.replay_button(button)
+                            {
+                                state.platform.window.request_redraw();
+                                return;
+                            }
+                        }
                         if in_game && pressed && !event.repeat {
                             let unmodified = event.key_without_modifiers();
                             let logical = crate::app::input::hotkeys::binding_logical_key(
@@ -3751,7 +3785,6 @@ impl ApplicationHandler for App {
                                 return;
                             }
                         }
-                        let plain_key = !pressed || state.platform.modifiers.live().is_empty();
                         if code == KeyCode::Escape
                             && pressed
                             && !event.repeat
@@ -3826,6 +3859,14 @@ impl ApplicationHandler for App {
                         position.x as f32,
                         position.y as f32,
                     );
+                    if let Some(bar) = replay_bar
+                        && state.match_state.match_diagnostics.replay_pointer(
+                            bar, state.match_state.input.cursor_position(), None,
+                        )
+                    {
+                        state.platform.window.request_redraw();
+                        return;
+                    }
                     let rules_source = state.frontend.chrome.rules_source();
                     let frontend_view = state
                         .frontend
@@ -3868,6 +3909,15 @@ impl ApplicationHandler for App {
                         &state.diag,
                         &mut state.match_state.presentation_mut(),
                     );
+                    if let Some(bar) = replay_bar
+                        && *button == MouseButton::Left
+                        && state.match_state.match_diagnostics.replay_pointer(
+                            bar, state.match_state.input.cursor_position(), Some(button_state.is_pressed()),
+                        )
+                    {
+                        state.platform.window.request_redraw();
+                        return;
+                    }
                     if observer_mouse && button_state.is_pressed() {
                         state
                             .platform

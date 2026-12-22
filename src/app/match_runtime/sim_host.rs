@@ -716,6 +716,14 @@ impl SimHost {
         }
     }
 
+    /// A seek replaces time inside a single read-only match. Ripples from
+    /// the departing frame must never leak into a restored earlier frame.
+    pub fn install_viewer_frame(&mut self, runtime: SimRuntime) {
+        drop(self.take_runtime());
+        self.dominator_ripples = Default::default();
+        self.install(Some(runtime));
+    }
+
     /// Remove the installed runtime, retaining the process's Dominator ripples.
     pub fn take_runtime(&mut self) -> Option<SimRuntime> {
         self.reclaim(true);
