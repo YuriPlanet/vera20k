@@ -91,11 +91,6 @@ pub fn first_frame_submitted() {
     mark("first frame submitted");
 }
 
-/// Whether the ordinary frame loop has presented its first frame.
-pub fn has_submitted_first_frame() -> bool {
-    FIRST_FRAME_SUBMITTED.load(Ordering::Relaxed)
-}
-
 /// Record a startup milestone only the first time this run reaches it.
 pub fn mark_once(phase: &'static str) {
     let mut state = lock();

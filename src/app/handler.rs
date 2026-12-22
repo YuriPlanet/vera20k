@@ -4647,17 +4647,15 @@ impl ApplicationHandler for App {
             // final admission. Ordinary input starts only with the full state.
             return;
         }
-        if self.startup_preparation.is_some()
-            && crate::app::startup_timing::has_submitted_first_frame()
-        {
-            // Run the deferred shell work once the first frame is on screen
-            // and the splash hold is anchored. The splash is static, and
-            // native runs its rules initialization inside the same hold.
+        if self.startup_preparation.is_some() {
+            // Run the deferred shell work once the startup logo has ended and
+            // any splash is on screen with its hold counting. The splash is
+            // static, and native runs its rules initialization inside the same
+            // hold.
             let startup_ready = match self.state.as_ref() {
-                Some(state) => {
-                    !state.movie_player.is_playing()
-                        && (!state.startup.shows_splash() || state.startup.splash_hold_armed())
-                }
+                Some(state) => state
+                    .startup
+                    .deferred_shell_ready(state.movie_player.is_playing()),
                 None => false,
             };
             if startup_ready
