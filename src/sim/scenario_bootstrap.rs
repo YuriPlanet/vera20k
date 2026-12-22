@@ -215,14 +215,8 @@ impl ScenarioBootstrapRng {
                     return Err(FreshScenarioPrefixError::MissingCampaignHouseRoster);
                 }
                 let campaign_countries = native_rules_receipt.take_campaign_countries();
-                let mut names = std::collections::BTreeSet::new();
-                for house in &house_roster.houses {
-                    if !names.insert(house.name.to_ascii_lowercase()) {
-                        return Err(FreshScenarioPrefixError::DuplicateCampaignHouse(
-                            house.name.clone(),
-                        ));
-                    }
-                    if !campaign_countries.contains_key(&house.name)
+                for (index, house) in house_roster.houses.iter().enumerate() {
+                    if !campaign_countries.contains_key(&index)
                         && rules
                             .scenario_country_name(house.country.as_deref())
                             .is_none()
@@ -608,7 +602,7 @@ fn construct_roster_houses(
     house_roster: &HouseRoster,
     rules: &RuleSet,
     map_ini: Option<&crate::rules::ini_parser::IniFile>,
-    campaign_countries: &std::collections::BTreeMap<String, crate::rules::ruleset::CountryIdx>,
+    campaign_countries: &std::collections::BTreeMap<usize, crate::rules::ruleset::CountryIdx>,
 ) {
     assert!(
         sim.houses.is_empty()
@@ -638,8 +632,9 @@ fn construct_roster_houses(
     } else {
         std::collections::BTreeSet::new()
     };
-    for house in &house_roster.houses {
-        let country_name = if let Some(country) = campaign_countries.get(&house.name) {
+    let roster = house_roster.houses.iter().zip(house_roster.house_keys());
+    for (index, (house, house_key)) in roster.enumerate() {
+        let country_name = if let Some(country) = campaign_countries.get(&index) {
             // A new country takes an ID before its first house, after all
             // previously constructed houses and their superweapons.
             next_native_load_id(&mut sim.native_unique_ids)
@@ -657,7 +652,7 @@ fn construct_roster_houses(
             house.side.as_deref(),
             fallback_side,
         );
-        let name_id = sim.interner.intern(&house.name);
+        let name_id = sim.interner.intern(&house_key);
         let country_id = country_name.map(|c| sim.interner.intern(c));
         let mut house_state = crate::sim::house_state::HouseState::new(
             name_id,
@@ -708,7 +703,8 @@ fn construct_roster_houses(
         }
         house_state.resolve_multiplay_passive(rules, country_name);
         house_state.project_country_mults(rules, &sim.interner);
-        // Registration admits distinct House names only.
+        // Registration admits distinct interned keys only; repeated native
+        // names have distinct roster keys in `HouseRoster::house_keys`.
         sim.houses.register(house_state);
     }
 

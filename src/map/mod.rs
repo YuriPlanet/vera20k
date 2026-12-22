@@ -10,7 +10,8 @@
 //! which terrain tileset (.tmp files) and palette to use.
 //!
 //! ## Dependency rules
-//! - map/ depends on: assets/ (reads .tmp terrain tiles), rules/ (terrain type definitions)
+//! - map/ depends on: assets/ (reads .tmp terrain tiles), rules/ (terrain type definitions),
+//!   and the neutral Layer-0 `vera20k-values` vocabulary
 //! - map/ does NOT depend on: sim/, render/, ui/, audio/, net/
 //! - trigger_runtime (runtime evaluation) lives in sim/ — map/ only holds static definitions
 

@@ -57,20 +57,7 @@ pub(crate) fn read_object_theater_flags(
     )
 }
 
-/// Which type registry an object belongs to.
-///
-/// Determines which `[XxxTypes]` section listed this object and affects
-/// which game behaviors apply (e.g., only buildings have power, only
-/// infantry can garrison).
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum ObjectCategory {
-    Infantry,
-    Vehicle,
-    Aircraft,
-    Building,
-}
+pub use vera20k_values::values::production_types::ObjectCategory;
 
 /// Phobos `EdgeType`: which map edge a reinforcement aircraft spawns from or
 /// retreats to.

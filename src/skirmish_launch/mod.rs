@@ -22,7 +22,7 @@ pub const SKIRMISH_AI_SLOT_COUNT: usize = SKIRMISH_PLAYER_SLOT_COUNT - 1;
 /// VERA seats up to thirty players in a network room: its rooms page their
 /// roster, and its lobbies list a colour for each
 /// ([`crate::rules::skirmish_colors`]).
-pub const NETWORK_PLAYER_SLOT_COUNT: usize = 30;
+pub use vera20k_values::values::NETWORK_PLAYER_SLOT_COUNT;
 // The most player rows a Skirmish map may seat. The rules own it: their House
 // selectors (`<Player @ A>` and on) count one per row.
 pub use crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT;

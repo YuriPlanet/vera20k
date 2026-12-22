@@ -44,6 +44,7 @@ test-focus = []
 tests-sim-base = []
 
 [dependencies]
+vera20k-values = { path = "../../values" }
 vera20k-sim-execution = { path = "../execution" }
 vera20k-sim-storage = { path = "../storage" }
 vera20k-util = { path = "../../util" }

@@ -1905,8 +1905,8 @@ struct PlacementPreviewInstances {
 /// The current and pending PLACE cells. Tactical6D5030 suppresses the
 /// building ghost outside the map editor; Cell47EC90 supplies frame0, slope+2
 /// or the pending frame1. Keep one ordered stream rather than regrouping
-/// overlapping cells by admitted color. `process_assets` serves the Phobos
-/// ghost only, and `high_terrain` places it.
+/// overlapping cells by admitted color. `process_assets` serves the ghost
+/// only, and `high_terrain` places it.
 fn build_placement_preview(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -2066,13 +2066,12 @@ struct PlacementGhostStyle {
     tint: [f32; 3],
 }
 
-/// Resolve whether and how the building placement ghost renders.
-///
-/// Effective gate: `(Phobos rules && [AudioVisual] PlacementPreview=yes &&
-/// [Phobos] ShowPlacementPreview=yes) || VERA switch`, while always honoring
-/// per-building `PlacementPreview=no` and `PlacementPreview.Translucency=`.
-/// The invalid red tint applies only when the VERA switch is on so the pure
-/// Phobos path keeps identical visual output.
+/// Whether and how the building ghost draws. Phobos draws it where the rules
+/// global, the client switch and the per-game Phobos switch admit it, and the
+/// player's `[VERA] PlacementPreview=` option draws it in every game. A type's
+/// own `PlacementPreview=no` and `PlacementPreview.Translucency=` hold for
+/// both. Only the option tints the ghost, red where the building can't be
+/// placed, so Phobos' own preview keeps its look.
 fn resolve_placement_ghost_style(
     rules: &crate::rules::ruleset::RuleSet,
     object: &crate::rules::object_type::ObjectType,
@@ -2106,13 +2105,9 @@ fn resolve_placement_ghost_style(
     Some(PlacementGhostStyle { alpha, tint })
 }
 
-/// Phobos `TacticalClass_DrawPlacement_PlacementPreview 0x6D528A` and VERA's
-/// opt-in experimental placement preview: draws the selected building's ghost
-/// at the current placement cell.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "placement ghost needs explicit render, input, rules and option inputs"
-)]
+/// Phobos `TacticalClass_DrawPlacement_PlacementPreview 0x6D528A`: the
+/// per-type preview image at the current placement cell, where
+/// [`resolve_placement_ghost_style`] admits it.
 fn build_placement_ghost(
     renderer: &RendererState,
     sim_runtime: &crate::app::match_runtime::sim_host::SimHost,

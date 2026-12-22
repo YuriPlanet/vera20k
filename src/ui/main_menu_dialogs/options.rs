@@ -2411,6 +2411,8 @@ impl OptionsDialogState {
         match id {
             #[cfg(target_os = "android")]
             LauncherCheckboxId::ClassicTouch => !self.values[LauncherCheckboxId::TouchControls],
+            #[cfg(target_os = "android")]
+            LauncherCheckboxId::TouchCameraStick => self.values[LauncherCheckboxId::TouchControls],
             LauncherCheckboxId::LeftSupportPowerNumbers => {
                 self.values[LauncherCheckboxId::ExperimentalMaster]
                     && self.values[LauncherCheckboxId::LeftSupportPowerBar]

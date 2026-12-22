@@ -30,9 +30,10 @@ impl TacticalCaptureSession {
         let mut actors = Vec::new();
         if !profile.observe_owners().is_empty() {
             for (id, entity, hot) in sim.entities().iter_with_hot() {
-                let owner = sim.interner().resolve(entity.owner());
+                let owner_key = sim.interner().resolve(entity.owner());
+                let owner = sim.house_display_name(entity.owner());
                 let type_name = sim.interner().resolve(entity.type_ref());
-                if !map.observes_actor(profile, id, owner, type_name) {
+                if !map.observes_actor(profile, id, owner_key, owner, type_name) {
                     continue;
                 }
                 ids.insert(id);
@@ -353,40 +354,61 @@ impl TacticalCaptureSession {
             .copied()
             .filter(|id| !sim.entities().contains(*id))
             .collect();
-        let houses = profile
-            .observe_owners()
-            .iter()
-            .map(|owner| {
-                let economy = crate::sim::house_state::house_state_for_owner(
-                    sim.houses(),
-                    owner,
-                    sim.interner(),
-                )
-                .map(|house| {
-                    json!({
-                        "credits": house.economy().credits(),
-                        "spent_credits": house.economy().spent_credits(),
-                        "score": house.economy().score(),
-                    })
+        let mut houses = Vec::new();
+        for owner in profile.observe_owners() {
+            let mut matched_house = false;
+            for (house_index, house_id) in
+                sim.houses().order().iter().copied().enumerate()
+            {
+                let house_key = sim.interner().resolve(house_id);
+                let owner_name = sim.house_display_name(house_id);
+                if owner != house_key && owner != owner_name {
+                    continue;
+                }
+                matched_house = true;
+                let house = &sim.houses()[&house_id];
+                let economy = json!({
+                    "credits": house.economy().credits(),
+                    "spent_credits": house.economy().spent_credits(),
+                    "score": house.economy().score(),
                 });
-                // Missing Houses stay explicit rather than inventing a zero
-                // balance. The row reads the wallet play uses, but only the
-                // run schema's three fields, not its saved layout.
-                let mut row = json!({"owner": owner, "economy": economy});
+                let mut row =
+                    json!({"owner": owner_name, "house_index": house_index, "economy": economy});
                 if profile.observe_super_weapons == Some(true) {
-                    row["super_weapons"] = super_weapon_rows(sim, owner);
+                    row["super_weapons"] = super_weapon_rows(sim, house_key);
                 }
                 if profile.observe_diplomacy == Some(true) {
-                    row["diplomacy"] = diplomacy_row(sim, owner);
+                    row["diplomacy"] = diplomacy_row(sim, house_key);
                 }
-                row
-            })
-            .collect();
+                houses.push(row);
+            }
+            if matched_house {
+                continue;
+            }
+            // Missing Houses stay explicit rather than inventing a zero
+            // balance. The row reads the wallet play uses, but only the
+            // run schema's three fields, not its saved layout.
+            let owner_name = sim
+                .interner()
+                .get(owner)
+                .map(|id| sim.house_display_name(id))
+                .unwrap_or(owner.as_str());
+            let mut row = json!({"owner": owner_name, "house_index": null, "economy": null});
+            if profile.observe_super_weapons == Some(true) {
+                row["super_weapons"] = super_weapon_rows(sim, owner);
+            }
+            if profile.observe_diplomacy == Some(true) {
+                row["diplomacy"] = diplomacy_row(sim, owner);
+            }
+            houses.push(row);
+        }
         let local_owner =
             crate::app::input::commands::preferred_local_owner_name(match_state.sim_runtime);
-        let local_visibility_owner = local_owner
-            .as_deref()
-            .and_then(|owner| sim.interner().get(owner).map(|id| (owner, id)));
+        let local_visibility_owner = local_owner.as_deref().and_then(|owner| {
+            sim.interner()
+                .get(owner)
+                .map(|id| (sim.house_display_name(id), id))
+        });
         let terrain = profile.terrain_cells().iter().map(|&[rx, ry]| {
             // Immutable real-cell indexing only. A diagnostic lookup must not
             // stamp canonical Dummy or evaluate gameplay height/zone queries.
@@ -701,7 +723,8 @@ impl TacticalCaptureSession {
             ),
             process_assets,
         )?;
-        let unit_atlas = unit_atlas_statistics(match_view.match_presentation.atlases().unit_atlas())?;
+        let unit_atlas =
+            unit_atlas_statistics(match_view.match_presentation.atlases().unit_atlas())?;
         let sidebar_drawn = output
             .drawn_sidebar_view(match_view.match_presentation)
             .is_some();
