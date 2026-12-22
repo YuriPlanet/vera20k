@@ -8,6 +8,7 @@ mod opponent_scroll;
 mod player_name;
 mod random_map_extras;
 mod random_map_setup;
+mod random_map_tabs;
 pub mod saved_seed_browser;
 mod saved_setup;
 mod team_menus;
@@ -44,14 +45,13 @@ pub use player_name::{
     player_row_visible, repair_teams_for_selected_mode, selected_player_rows,
     skirmish_session_options,
 };
-pub use random_map_extras::{
-    EXTRAS_ROWS, ExtrasAction, ExtrasOutcome, ExtrasRow, ExtrasValue, extras_page_count,
-};
+pub use random_map_extras::{ExtrasAction, ExtrasOutcome, ExtrasRow, ExtrasValue};
 pub use random_map_setup::{
     ADVANCED_RANGE, AcceptOutcome, CUSTOM_PRESET_SLOTS, MainRngRanged, PLAYERS_RANGE,
     RandomMapPreset, RandomMapSetupModalState, SETUP_COMBO_ROWS, SetupCombo, SetupComboItem,
     setup_combo_items,
 };
+pub use random_map_tabs::{RandomMapTab, TabRow};
 pub use saved_seed_browser::{
     SAVED_SEED_DESCRIPTION_MAX_UNITS, SavedSeedBrowserRow, SavedSeedBrowserState,
     SavedSeedOutcome, SavedSeedPrompt, SavedSeedPromptPurpose,
@@ -507,9 +507,13 @@ impl SkirmishShellState {
         files
     }
 
+    /// Whether player co-pilot UI selectors are currently exposed. Kept off
+    /// while Wasm and `VERA.INI` support remain active.
+    pub const COPILOT_UI_VISIBLE: bool = false;
+
     /// Player co-pilot UI is currently hidden while Wasm and VERA.INI support remain active.
     pub fn shows_copilot_menu(&self) -> bool {
-        false
+        Self::COPILOT_UI_VISIBLE && (!self.copilots.is_empty() || !self.selected_copilot.is_empty())
     }
 
     pub fn menu_plan(&self) -> crate::util::play_profiles::MenuPlan {

@@ -283,6 +283,13 @@ pub const PROPERTIES: &[&str] = &[
     // on a high bridge's deck, and the cell's standing bridge deck
     "OnBridge",
     "BridgeDeck",
+    // 0.6.10: 7.5 houses, the bot module playing the house (RFC 0001 6j):
+    // its state, seat, file, code digest and latest `on_frame` operations
+    "BotStatus",
+    "BotSeat",
+    "BotFile",
+    "BotDigest",
+    "BotFrameOps",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.
@@ -607,7 +614,7 @@ pub const MAX_NOTIFY_BYTES: usize = 256;
 pub const MAX_NOTIFIES_PER_FRAME: u32 = 256;
 /// Largest client message (RFC 15.4, `client_send_message`). It always
 /// fits a valid delivery area, which holds at least one 120-byte record.
-pub const MAX_MESSAGE_BYTES: usize = 96;
+pub use vera20k_values::values::MAX_MESSAGE_BYTES;
 /// Messages one player sends one source per frame, and in any
 /// [`MESSAGE_WINDOW`] frames (RFC 15.4).
 pub const MESSAGES_PER_FRAME: usize = 2;

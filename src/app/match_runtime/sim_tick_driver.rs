@@ -2591,7 +2591,16 @@ fn advance_one_simulation_frame(
     // sound prefix is played by FrameClientBoundary, whose pass also fills
     // this sink; the frame tail handles the suffix. Both must be merged so
     // an EVA row is never lost just because its voice played early.
-    let detailed_eva_text = state.settings.detailed_eva_text();
+    let detailed_eva_text = state.settings.effective_detailed_eva_text();
+    let eva_compensation = state.settings.eva_notification_compensation();
+    let eva_now_ms = state
+        .match_state
+        .match_diagnostics
+        .presentation_now_ms(&state.diag, &state.match_state.sim_runtime);
+    state
+        .match_state
+        .match_audio
+        .begin_frame_eva_audio(eva_compensation, eva_now_ms);
     let prefix_eva_text = Vec::new();
     let fps_panel_shown = state.renderer.performance_overlay.is_visible();
     let observing_commands = state.match_state.match_diagnostics.observes_commands();
@@ -2712,19 +2721,20 @@ fn advance_one_simulation_frame(
     if !threaded {
         crate::app::spawn_launch::SpawnSlowPc::spend(slow.tick);
     }
-    let production_visits = state
+    let production_sidebar = state
         .match_state
         .match_presentation
         .sidebar()
         .projection()
         .model
-        .production_factory_visits(&rt.simulation);
+        .production_sidebar(&rt.simulation);
     let mut finish = FrameFinish {
         native_frame,
         local_owner_for_fog,
         local_owner_name,
         defer_verdict_to_clip,
         detailed_eva_text: detailed_eva_text && !watcher_catching_up,
+        eva_now_ms,
         prefix_eva_text,
         deferred,
         catch_up_pass,
@@ -2743,7 +2753,7 @@ fn advance_one_simulation_frame(
             let output = run_deferred_tick(
                 rt,
                 deferred,
-                &production_visits,
+                production_sidebar.as_ref(),
                 &due_commands,
                 tick_lane,
                 FrameResume::None,
@@ -2841,7 +2851,7 @@ fn advance_one_simulation_frame(
         match run_deferred_tick(
             rt,
             deferred,
-            &production_visits,
+            production_sidebar.as_ref(),
             &due_commands,
             tick_lane,
             resume,
@@ -2959,7 +2969,8 @@ fn advance_one_simulation_frame(
                     damage_text.admit(sim, rules, notice);
                 }
             };
-        let (sound_events, quiet_sounds) = state.match_state.match_audio.parts_mut();
+        let (sound_events, quiet_sounds, eva_gate) =
+            state.match_state.match_audio.dispatch_parts_mut();
         let (planning, selection_state) = state.match_state.input.planning_and_selection_mut();
         let mut boundary = super::frame_effects::FrameClientBoundary::new(
             playback,
@@ -2987,10 +2998,11 @@ fn advance_one_simulation_frame(
         .with_deferred_verdict(defer_verdict_to_clip)
         .with_eva_text(detailed_eva_text.then_some(&mut finish.prefix_eva_text))
         .with_quiet_sounds(quiet_sounds)
+        .with_eva_throttle(eva_gate)
         .with_catch_up_muted(catch_up_audio_muted);
         let effects = FrameEffects::for_client(&mut boundary)
             .with_trigger_movie_hold(!replaying)
-            .with_production_strip(&production_visits)
+            .with_production_sidebar(production_sidebar.as_ref())
             .with_bounty_text(&mut queue_bounty)
             .with_damage_text(&mut queue_damage_text);
         let mut effects = if observing_commands {
@@ -3057,6 +3069,7 @@ struct FrameFinish {
     local_owner_name: Option<String>,
     defer_verdict_to_clip: bool,
     detailed_eva_text: bool,
+    eva_now_ms: u64,
     /// VERA-only EVA rows the frame's synchronous sound prefix posted.
     prefix_eva_text: Vec<super::hud_message::HudMessage>,
     deferred: Option<super::deferred_effects::DeferredClientEffects>,
@@ -3199,7 +3212,7 @@ pub(crate) fn resume_interrupted_frame(
 fn run_deferred_tick(
     rt: &mut crate::sim::runtime::SimRuntime,
     deferred: &mut super::deferred_effects::DeferredClientEffects,
-    production_visits: &[production::ProductionFactoryVisit],
+    production_sidebar: Option<&production::ProductionSidebar>,
     due_commands: &[crate::sim::command::CommandEnvelope],
     tick_lane: TickLane,
     resume: FrameResume,
@@ -3208,7 +3221,7 @@ fn run_deferred_tick(
     // logs never reach this path, and a network frame stops at Queue_AI.
     let mut effects = FrameEffects::for_client(deferred)
         .with_trigger_movie_hold(true)
-        .with_production_strip(production_visits);
+        .with_production_sidebar(production_sidebar);
     resume.run(rt, due_commands, tick_lane, &mut effects)
 }
 
@@ -3256,6 +3269,7 @@ fn finish_simulation_frame(
         local_owner_name,
         defer_verdict_to_clip,
         detailed_eva_text,
+        eva_now_ms,
         mut prefix_eva_text,
         deferred,
         catch_up_pass,
@@ -3317,8 +3331,10 @@ fn finish_simulation_frame(
                         })
                     };
                     let delivered = output.sound_events_delivered;
-                    let (sound_events, quiet) = state.match_state.match_audio.parts_mut();
-                    super::sound_dispatch::dispatch_sim_sound_events(
+                    let (sound_events, quiet, eva_gate) =
+                        state.match_state.match_audio.dispatch_parts_mut();
+                    let eva_gate = eva_gate.map(|(throttle, _)| (throttle, eva_now_ms));
+                    super::sound_dispatch::dispatch_sim_sound_events_gated(
                         std::mem::take(&mut output.sound_events)
                             .into_iter()
                             .skip(delivered)
@@ -3336,6 +3352,7 @@ fn finish_simulation_frame(
                         &mut admit_radar,
                         sound_events,
                         detailed_eva_text.then_some(&mut hud_messages),
+                        eva_gate,
                     );
                 }
                 if let Some(deferred) = deferred {
@@ -3550,8 +3567,10 @@ fn finish_simulation_frame(
                 // option is on. A disabled switch passes None, so the dispatch
                 // never builds a fact and no rules/CSF lookup follows.
                 let mut eva_text_messages = Vec::new();
-                let (sound_events, quiet) = state.match_state.match_audio.parts_mut();
-                super::sound_dispatch::dispatch_sim_sound_events(
+                let (sound_events, quiet, eva_gate) =
+                    state.match_state.match_audio.dispatch_parts_mut();
+                let eva_gate = eva_gate.map(|(throttle, _)| (throttle, eva_now_ms));
+                super::sound_dispatch::dispatch_sim_sound_events_gated(
                     frame_sound_events
                         .into_iter()
                         .skip(sound_events_delivered)
@@ -3571,6 +3590,7 @@ fn finish_simulation_frame(
                     &mut admit_radar,
                     sound_events,
                     detailed_eva_text.then_some(&mut eva_text_messages),
+                    eva_gate,
                 );
                 // Frame order: the synchronously delivered prefix precedes the
                 // frame-tail suffix. Both passes follow the same voice gates.
@@ -3940,6 +3960,7 @@ fn finish_simulation_frame(
                 | LifecycleOutput::BuildingProductionAbandoned { .. }
                 | LifecycleOutput::ConstructionYardCaptured { .. }
                 | LifecycleOutput::FollowReleased { .. }
+                | LifecycleOutput::GestureSelected { .. }
                 | LifecycleOutput::ObjectSelected { .. } => {}
                 LifecycleOutput::ObjectPointerExpired { stable_id } => {
                     state

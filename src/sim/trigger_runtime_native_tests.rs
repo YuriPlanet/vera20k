@@ -2,6 +2,7 @@
 //! up the supplied native storage; every operation calls the production owner.
 
 use super::*;
+use crate::sim::vision_fixtures::FogStateFixtures;
 
 use crate::rules::rule_policy::RulePolicy;
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;

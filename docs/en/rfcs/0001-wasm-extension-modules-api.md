@@ -764,7 +764,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 ### 5.2 Stock actions 0..145
 
-Parameters are fields of `ActionParams`. Where stock actions take a waypoint, the API accepts a cell or waypoint reference in `cell`.
+Parameters are fields of `ActionParams`. Where stock actions take a waypoint, the API accepts a waypoint reference, a cell reference or an object (its cell), as the target or, for a `House` target, in `cell`. A plain cell works from 0.6.13; before that it answered `Unsupported`. A cell off the map is `NotFound`.
 
 See [section 9](#9-version-1-inventory) for version 1 tiers.
 
@@ -812,7 +812,7 @@ See [section 9](#9-version-1-inventory) for version 1 tiers.
 | 39 | — | — | — | Unavailable |
 | 40 | `SetVisibleMapArea` | Cell (top left) | `value` width, `value2` height | |
 | 41 | `PlayAnimAt` | Cell | `id` animation | Ares `MakeInfantry=` ownership rules |
-| 42 | `DetonateWeaponAt` | Cell | `id` weapon | Same as `DetonateWeapon` with no source |
+| 42 | `DetonateWeaponAt` | Cell | `id` weapon | The original trigger action: area damage, explosion and flash only, with no radiation or shrapnel and no source. `DetonateWeapon` detonates the weapon fully |
 | 43 | `PlayVoxelAnimAt` | Cell | `id` voxel animation | |
 | 44 | `IonStormStart` | — | `value` duration | `Refused` if a storm is in progress |
 | 45 | `IonStormStop` | — | — | `Refused` if no storm is in progress |
@@ -957,7 +957,7 @@ Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`)
 | 1022 | `Modify` | Object or `House` | `id` property, `arg` operation (`ModifierOp`), `arg2` group, `value` operand, `value2` frames, `other` optional source | Adds and returns a modifier, as in `modify` | none | v1 |
 | 1023 | `RemoveModifiers` | Object or `House` | `arg2` group, restricted to property `id` unless −1 | Removes this module origin's modifiers in the group | none | v1 |
 | 1024 | `SetVar` | Object, `House` or — | `id` variable, `value` new value | Writes as in `var_set`. Object scope uses the target object. House scope uses the `House` target (0 resolves as for `ActionParams.house`). Global scope ignores the target | none | v1 |
-| 1025 | `DetonateWeapon` | Cell | `id` weapon, `other` optional source | Detonates the weapon at cell center without spawning a projectile | native | v1 |
+| 1025 | `DetonateWeapon` | Cell | `id` weapon, `other` optional source | Explodes a round of the weapon at cell center without a flight. From 0.6.12 this is a full detonation: area damage, radiation (`RadLevel`) and the projectile's `ShrapnelWeapon`, under the conditions of a fired round. An object target is the warhead's target: a warhead with its own effect, such as `MindControl` or `Temporal`, acts on it instead of dealing area damage and does nothing at a plain cell. `Parasite` never infects here; `Airburst` and `Cluster` do not multiply the round. For area damage alone use `DetonateWarhead` | native | v1 |
 | 1026 | `DetonateWarhead` | Cell | `id` warhead, `value` damage, `other` optional source | Applies warhead area damage | native | v1 |
 | 1027 | `CreateProjectile` | Object or cell (origin) | `extra` one `ProjectileSpec`, `other` source for kill and experience credit (may be 0) | Creates and returns a projectile at the position given by `origin`, or 0 on failure. Code only | native | later |
 | 1028 | `DetonateProjectile` | `Projectile` | — | Detonates immediately | native | later |
@@ -966,7 +966,7 @@ Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`)
 | 1031 | `SetScore` | `House` | `value` score | Sets the score | none | v1 |
 | 1032 | `AddScore` | `House` | `value` score | Adds to the score | none | v1 |
 | 1033 | `Log` | — | `text` | Writes one line to the in-game log | none | v1 |
-| 1034 | `Convert` | Object | `id` type, `value2` frames (0 for permanent, positive to revert on expiry) | Changes type using Ares conversion rules. Mutually exclusive with teleportation and forced motion | native | v1 |
+| 1034 | `Convert` | Object | `id` type, `value2` frames (0 for permanent, positive to revert on expiry) | Changes type using Ares conversion rules. With Phobos on, the slaves, the spawn pool and the type's own Phobos AttachEffects follow the new type as well (0.6.11). Mutually exclusive with teleportation and forced motion | native | v1 |
 | 1035 | `Push` | Object | `cell` directional target, `value` distance in leptons (negative pushes away; at most 2,048; 0 ends the push), `value2` frames (1..255; 0 or less for one per 64 leptons) | Pushes a vehicle or infantryman on a Drive, Ship, Walk, Mech or Hover locomotor along the ground in addition to its movement: each frame, at its locomotor's processing with no step in flight, a share of the distance moves it as a `MoveFrame` step does; a refused step ends the push. A new push replaces the old one; teleporting, converting or leaving ends it. Saved and hashed while it runs. `Refused` for other objects and while warping. Not launched into the air | native | preview |
 | 1036 | `Module` | Any | `id` dispatch key, `text` argument text (optional) | Queues a module action for the module phase. The record's `target` is the trigger's target selection and `args` the string ID of the argument text. INI spelling is `Action=Wasm:name` or `Action=Wasm:name(target,text)` in named sections, action 1036 in maps (no arguments) | none | v1 |
 | 1037 | `CreateTeamUnlimited` | `House` | `id` TeamType | Starts and returns a team without checking Max, like script action 18 | native | later |
@@ -1119,6 +1119,7 @@ Properties are grouped by reference kind. A property's ID is its position in the
 | 239 | 0.4.3: 7.1 objects | 239 `OnMap` |
 | 240 | 0.5.0: 7.8 global references (RFC 6j) | 240 `SeatHouse` |
 | 241..242 | 0.6.0: 7.1 objects, 7.6 cells | 241 `OnBridge`, 242 `BridgeDeck` |
+| 243..247 | 0.6.10: 7.5 houses (RFC 6j) | 243 `BotStatus`, 244 `BotSeat`, 245 `BotFile`, 246 `BotDigest`, 247 `BotFrameOps` |
 
 `TargetArmor` (7.2, preview) has no ID: it is not implemented in 0.1.0.
 
@@ -1294,6 +1295,12 @@ All are `preview`. A projectile reference is an object handle (kind 0) sharing t
 | `Factory.<Kind>.Queued` | int | R | own | v1 | Number of queued entries |
 | `Relation` | enum `Relation` | R (viewpoint) | all | v1 | List allies and enemies with a `Relation` clause in `find` |
 | `PowerOutage` | bool | R | own | later | Modifiable (7.2) |
+| `Difficulty` | enum `Difficulty` | R | all | preview | 0.6.10: the difficulty the house plays with (0 easy, 1 normal, 2 hard): a computer seat's level, one step harder under `CompEasyBonus=` with more than one human in the match (never for a bot seat); a campaign player's house reads the chosen difficulty, as the global property does. It shares the global property's ID (7.8) |
+| `BotStatus` | int | R | sim | preview | 0.6.10 ([RFC 6j](0001-wasm-extension-modules.md#6j-bot-seats), "Reading the seats"): 0 no bot plays the house, 1 its bot is seated and has not had its first frame, 2 it plays, 3 it stopped. Native AI normally takes over. Saves from before RFC 0.5.3 may retain the stopped bot’s claims |
+| `BotSeat` | int | R | sim | preview | 0.6.10: the seat's `raw_slot_index` (players see it as seat + 1), also after its bot stopped; −1 for a house no bot plays |
+| `BotFile` | string | R | sim | preview | 0.6.10: the bot's file name, as the launch names it. `NotFound` for a house no bot plays; `Unsupported` in a save made before slots kept file names |
+| `BotDigest` | string | R | sim | preview | 0.6.10: the SHA-256 of the bot's bytes, 64 lowercase hex digits. `NotFound` for a house no bot plays |
+| `BotFrameOps` | int | R | sim | preview | 0.6.10: operations the bot's last completed `on_frame` used, from the load-time meter every runtime counts alike; 0 before its first and for a house no bot plays |
 
 ### 7.6 Cells
 
@@ -1565,7 +1572,7 @@ Where numbers are omitted, the interface definition assigns values in declaratio
 | 11 | `Layer` | `Underground`, `Surface`, `Ground`, `Air`, `Top` (water surface is a terrain type) |
 | 12 | `LandType` | `Clear`, `Road`, `Water`, `Rock`, `Wall`, `Tiberium`, `Beach`, `Rough`, `Ice`, `Railroad`, `Tunnel`, `Weeds` |
 | 13 | `SpeedType` | Values of the INI key `SpeedType`. Each has a corresponding `Passable.<SpeedType>` cell property |
-| 14 | `Difficulty` | `Easy`, `Normal`, `Hard` (global `Difficulty` property). Trigger difficulty uses the `TriggerDef.difficulty` mask |
+| 14 | `Difficulty` | `Easy`, `Normal`, `Hard` (global and house `Difficulty` properties). Trigger difficulty uses the `TriggerDef.difficulty` mask |
 | 15 | `TagRepeat` | 0 `OneTimeOr`, 1 `OneTimeAnd`, 2 `Repeating` (stock tag repeat types) |
 | 16 | `Rank` | 0 `Rookie`, 1 `Veteran`, 2 `Elite` |
 | 17 | `Outcome` | 0 `Win`, 1 `Lose` |
@@ -1618,7 +1625,7 @@ Where numbers are omitted, the interface definition assigns values in declaratio
 | 29 | `PlanConnect` | Cell or object of a waypoint the house planned | — | Units |
 | 30 | `PlanCommit` | — | — | None |
 
-`Scatter` moves units a short distance aside, as the scatter key does. `TogglePrimaryFactory` toggles a factory's primary flag, as clicking a factory that is not primary does. `Enter` boards a transport or enters a bunker, repair depot, refinery or Grinder, as clicking it does.
+`UndeployBuilding` packs a building up into its `UndeploysInto=` unit, as the player's undeploy click does. A Construction Yard packs up only for its house's player, in a multiplayer game with MCV redeploy on; an `order` counts as that player's where a module claims the house's `Production`, as a bot does on its seat (0.6.8). `Scatter` moves units a short distance aside, as the scatter key does. `TogglePrimaryFactory` toggles a factory's primary flag, as clicking a factory that is not primary does. `Enter` boards a transport or enters a bunker, repair depot, refinery or Grinder, as clicking it does.
 
 `PlanWaypoint`, `PlanConnect` and `PlanCommit` are the player's Planning Mode, for `order` only ([RFC 6g](0001-wasm-extension-modules.md#6g-house-orders)). `PlanWaypoint` adds a waypoint to each unit's path, as a Planning Mode click with the command in `value` does: the unit carries out that command there, then goes on to the next waypoint. `PlanConnect` is a click on a planned waypoint: on the units' own path it closes a loop there, and a unit with no path joins that path from the waypoint on. `PlanCommit` leaves Planning Mode: the house's paths start.
 

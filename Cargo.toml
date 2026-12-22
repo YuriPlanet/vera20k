@@ -1,6 +1,6 @@
 [package]
 name = "vera20k"
-version = "0.5.0"
+version = "0.5.2"
 edition = "2024"
 license.workspace = true
 description = "Vera20k Engine — a from-scratch Rust engine for Red Alert 2: Yuri's Revenge"
@@ -10,6 +10,7 @@ publish = false
 
 # Separate crates so an edit recompiles only its own crate's incremental graph
 # and the crates above it: `vera20k-util` (src/util/Cargo.toml),
+# `vera20k-values` (src/values/Cargo.toml, the neutral Layer-0 vocabulary),
 # `vera20k-assets` (src/assets/Cargo.toml), `vera20k-rules`
 # (src/rules/Cargo.toml), `vera20k-map` (src/map/Cargo.toml), `vera20k-core`
 # (src/Cargo.toml: sim, net and the headless scenario), `vera20k-i18n`
@@ -24,6 +25,7 @@ members = [
     "src",
     "src/architecture_guards",
     "src/util",
+    "src/values",
     "src/assets",
     "src/rules",
     "src/map",
@@ -33,11 +35,14 @@ members = [
     "src/sim/tracks",
     "src/sim/execution",
     "src/sim/base",
+    "src/sim/command_crate",
     "src/sim/pathfinding",
     "src/sim/bridge_state",
     "src/sim/radiation_crate",
     "src/skirmish_launch",
     "src/sim/ecs_world",
+    "src/sim/movement_core",
+    "src/sim/combat_core",
     "src/sim/production_crate",
     "src/sim/runtime_crate",
     "src/sim",
@@ -82,6 +87,7 @@ default-members = [
     "src",
     "src/architecture_guards",
     "src/util",
+    "src/values",
     "src/assets",
     "src/rules",
     "src/map",
@@ -91,11 +97,14 @@ default-members = [
     "src/sim/tracks",
     "src/sim/execution",
     "src/sim/base",
+    "src/sim/command_crate",
     "src/sim/pathfinding",
     "src/sim/bridge_state",
     "src/sim/radiation_crate",
     "src/skirmish_launch",
     "src/sim/ecs_world",
+    "src/sim/movement_core",
+    "src/sim/combat_core",
     "src/sim/production_crate",
     "src/sim/runtime_crate",
     "src/sim",
@@ -207,11 +216,9 @@ default = ["dev-overlays"]
 # build, as does the ported part of Phobos (`rules::phobos_switch`). `phobos`
 # is not a feature: code still behind `cfg(feature = "phobos")` is unported and
 # no build compiles it (docs/en/phobos.md).
-# The Noto/Unifont fallback fonts (27 MB embedded) for text a retail font
-# lacks. Android only (docs/en/android.md#hd-map-previews): every other build has
-# them whatever its features; on Android the app library turns this on and the
-# map-picture helper, whose only text is GAME.FNT's, leaves it off. It does not
-# enter the network build (`network_build::add_features`).
+# The Android game library carries offline fonts and translations compressed.
+# The legacy preview-only library omits the fonts. The choice is cosmetic
+# and stays outside the network build check.
 ui-fonts = ["vera20k-render/ui-fonts", "vera20k-app-leaf/ui-fonts"]
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
@@ -487,6 +494,8 @@ naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
 
 # Dependencies both crates use, declared once so they cannot drift apart.
 [workspace.dependencies]
+# Offline compression of the Android UI resources.
+zstd = { version = "0.13.3", default-features = false }
 # Host build scripts hash the source tree, fonts and terrain data.
 memchr = "2"
 sha2 = { version = "0.11", default-features = false }
@@ -640,6 +649,12 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-sim-world]
+debug = false
+
+[profile.test.package.vera20k-sim-movement-core]
+debug = false
+
+[profile.test.package.vera20k-sim-combat-core]
 debug = false
 
 # Play-tests and captures after an edit: release optimization, but the

@@ -10,6 +10,7 @@ use crate::render::bit_font::BitFont;
 use crate::render::gpu::GpuContext;
 use crate::render::model_draw::ModelFrame;
 use crate::render::unit_pose_cache::VxlPoseFrameCache;
+use crate::render::voxel_groups::VoxelTables;
 use crate::render::voxel_image_cache::VoxelImageCache;
 use crate::render::zshape_skips::ZShapeSkips;
 use crate::ui::game_screen::GameScreen;
@@ -20,6 +21,9 @@ pub struct RendererState {
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
+    /// GPU sub-cell lepton lightmap shared by world shaders when smooth
+    /// lighting is enabled at runtime.
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     /// Logs each frame's render pass and submission counts while they are
     /// new or growing, for a player's log of a GPU that cannot keep up.
     pub pass_log: FramePassLog,
@@ -135,6 +139,8 @@ pub struct UnitFrameCaches {
     /// All voxel draws, including bullets and shadows, use the same depth map,
     /// image records, pool cursor and UseBuffer flag in display order.
     images: VoxelImageCache,
+    /// Temporary data addressed by this picture's voxel instances.
+    voxel_tables: VoxelTables,
     /// Building bodies and fog snapshots share the picture's skip table.
     zshape_skips: ZShapeSkips,
     /// VERA-only, experimental: this frame's declared models
@@ -143,6 +149,20 @@ pub struct UnitFrameCaches {
 }
 
 impl UnitFrameCaches {
+    /// The display walk needs the tables and the other caches independently.
+    pub fn take_voxel_tables(&mut self) -> VoxelTables {
+        std::mem::take(&mut self.voxel_tables)
+    }
+
+    pub fn finish_voxel_tables(&mut self, mut tables: VoxelTables, visible_units: usize) {
+        tables.visible_units = visible_units;
+        self.voxel_tables = tables;
+    }
+
+    pub fn voxel_tables(&self) -> &VoxelTables {
+        &self.voxel_tables
+    }
+
     pub fn poses(&self) -> &VxlPoseFrameCache {
         &self.poses
     }
@@ -209,6 +229,7 @@ impl UnitFrameCaches {
     pub fn reset_world_art(&mut self) {
         self.poses = Default::default();
         self.models = Default::default();
+        self.voxel_tables = Default::default();
         self.zshape_skips.forget_frames();
     }
 
@@ -297,6 +318,7 @@ pub struct RendererParts {
     pub status_screen_fill: BatchTexture,
     pub status_card_glow: BatchTexture,
     pub terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
+    pub smooth_lightmap: crate::render::smooth_lightmap::SmoothLightmap,
     pub combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
     pub performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
@@ -324,6 +346,8 @@ impl RendererParts {
             );
         }
         let combat_light_renderer = crate::render::combat_light::CombatLightRenderer::new(gpu);
+        let smooth_lightmap =
+            crate::render::smooth_lightmap::SmoothLightmap::new(gpu.device(), gpu.queue());
         let performance_overlay =
             crate::app::diagnostics::performance_overlay::PerformanceOverlay::new(
                 gpu,
@@ -339,6 +363,7 @@ impl RendererParts {
             status_screen_fill,
             status_card_glow,
             terrain_draw_renderer,
+            smooth_lightmap,
             combat_light_renderer,
             performance_overlay,
             window_ui,
@@ -361,6 +386,7 @@ impl RendererState {
             status_screen_fill,
             status_card_glow,
             terrain_draw_renderer,
+            smooth_lightmap,
             combat_light_renderer,
             performance_overlay,
             window_ui,
@@ -375,6 +401,7 @@ impl RendererState {
             combat_light_renderer,
             screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
             terrain_draw_renderer,
+            smooth_lightmap,
             pass_log: Default::default(),
             instance_pool: crate::render::batch::InstanceBufferPool::new(),
             depth_target: DepthTarget {

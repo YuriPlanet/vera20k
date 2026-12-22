@@ -337,6 +337,9 @@ pub struct ThemeAllowContext {
 #[derive(Debug)]
 pub struct ThemeRuntime {
     catalog: Option<ThemeCatalog>,
+    /// The main menu's song, chosen once with the catalog
+    /// ([`select_menu_theme`]).
+    menu_theme_index: Option<i32>,
     /// Player-supplied in-match BGM, indexed once from `musics/` at startup.
     /// `None` keeps the retail playlist exactly as gamemd drives it.
     custom_music: Option<Arc<CustomMusicLibrary>>,
@@ -370,6 +373,7 @@ impl Default for ThemeRuntime {
     fn default() -> Self {
         Self {
             catalog: None,
+            menu_theme_index: None,
             custom_music: None,
             custom_music_in_match: false,
             resolved_sides: Vec::new(),
@@ -383,6 +387,33 @@ impl Default for ThemeRuntime {
             edition_songs_only: true,
         }
     }
+}
+
+/// The menu theme: `INTRO`, or where a mod's `INTRO` cannot play, the first
+/// playable normal song of the mod's own list. The other game's songs, which
+/// Mix Edition Playlists adds after that list, never stand in.
+fn select_menu_theme(
+    catalog: &ThemeCatalog,
+    mod_selected: bool,
+    mut can_play: impl FnMut(&str) -> bool,
+) -> i32 {
+    let intro = catalog.from_name(MENU_THEME_SECTION);
+    let intro_track = catalog.entry(intro).map(|entry| entry.sound.as_str());
+    if !mod_selected || intro_track.is_some_and(|sound| !sound.is_empty() && can_play(sound)) {
+        return intro;
+    }
+    catalog
+        .entries()
+        .iter()
+        .take(catalog.edition_len())
+        .enumerate()
+        .find(|(index, entry)| {
+            *index as i32 != intro
+                && entry.normal
+                && !entry.sound.is_empty()
+                && can_play(&entry.sound)
+        })
+        .map_or(intro, |(index, _)| index as i32)
 }
 
 impl ThemeRuntime {
@@ -421,6 +452,22 @@ impl ThemeRuntime {
             } else {
                 catalog.without_scan()
             };
+            let opus = Arc::clone(catalog.opus_sounds());
+            let menu_theme_index = select_menu_theme(&catalog, assets.mod_selected(), |sound| {
+                gates.launcher_audio_available
+                    && !gates.startup_suppressed
+                    && prepare_track(sound, assets, &opus).is_some()
+            });
+            if assets.mod_selected()
+                && menu_theme_index != catalog.from_name(MENU_THEME_SECTION)
+                && let Some(entry) = catalog.entry(menu_theme_index)
+            {
+                log::info!(
+                    "Mod menu music: INTRO unavailable; using theme '{}'",
+                    entry.key
+                );
+            }
+            self.menu_theme_index = Some(menu_theme_index);
             self.resolved_sides = vec![-1; catalog.entries().len()];
             self.catalog = Some(catalog);
         }
@@ -781,6 +828,13 @@ impl ThemeRuntime {
         self.play_song(selected, gates, physical, &mut prepare)
     }
 
+    /// The song the main menu plays: `INTRO`, or a mod's stand-in for one it
+    /// cannot play.
+    pub fn menu_theme(&self) -> i32 {
+        self.menu_theme_index
+            .unwrap_or_else(|| self.from_name(MENU_THEME_SECTION))
+    }
+
     /// `Main__PrepareSession @ 0x0052D9A0`: `Play(From_Name("INTRO"))`.
     pub fn play_menu_theme(
         &mut self,
@@ -788,7 +842,11 @@ impl ThemeRuntime {
         gates: ThemeGates,
         physical: MusicOutputState,
     ) -> ThemeAction {
-        self.play_track(MENU_THEME_SECTION, assets, gates, physical)
+        self.initialize_catalog(assets, gates);
+        let index = self.menu_theme();
+        let opus = self.opus_sounds();
+        let mut prepare = |stem: &str| prepare_track(stem, assets, &opus);
+        self.play_song(index, gates, physical, &mut prepare)
     }
 
     /// `ScenarioClass__Start_Scenario @ 0x00683AB0` after `Read_Scenario`:
@@ -856,10 +914,9 @@ impl ThemeRuntime {
         // Lobby randomization shares the AUTO outlet; keep it on the retail
         // playlist even when a match's custom music was active.
         self.custom_music_in_match = false;
-        let intro = self.from_name(MENU_THEME_SECTION);
         let mut action = ThemeAction::default();
         let mut physical = physical;
-        if self.current_song() == intro {
+        if self.current_song() == self.menu_theme() {
             let queued = self.queue_song(THEME_HOLD, gates, physical);
             physical = physical.after(&queued);
             action = action.then(queued);
@@ -882,11 +939,10 @@ impl ThemeRuntime {
     ) -> ThemeAction {
         let mut action = ThemeAction::default();
         if lobby_music {
-            let intro = self.from_name(MENU_THEME_SECTION);
             let (playing, settled) = self.still_playing(physical);
             let physical = physical.after(&settled);
             action = action.then(settled);
-            if !playing || self.current_song() == intro {
+            if !playing || self.current_song() == self.menu_theme() {
                 let stopped = self.stop(gates, false, physical);
                 let physical = physical.after(&stopped);
                 action = action.then(stopped);
@@ -1428,6 +1484,31 @@ mod tests {
     }
 
     #[test]
+    fn mod_menu_uses_first_playable_normal_theme_when_intro_is_silent() {
+        let mut entries = catalog_from_ini(&IniFile::from_str(
+            "[Themes]\n1=INTRO\n2=MenuSong\n3=MatchSong\n\
+             [INTRO]\nSound=nothing\nNormal=no\nRepeat=yes\n\
+             [MenuSong]\nSound=MenuSong\nNormal=yes\n\
+             [MatchSong]\nSound=MatchSong\nNormal=yes\n",
+        ));
+        for entry in &mut entries {
+            entry.available = !entry.sound.eq_ignore_ascii_case("nothing");
+        }
+        let catalog = ThemeCatalog::from_entries_for_test(entries);
+
+        assert_eq!(
+            select_menu_theme(&catalog, true, |sound| sound == "MenuSong"),
+            catalog.from_name("MenuSong"),
+            "mods with a silent INTRO should use their first playable normal theme"
+        );
+        assert_eq!(
+            select_menu_theme(&catalog, false, |_| true),
+            catalog.from_name("INTRO"),
+            "vanilla keeps its exact INTRO choice"
+        );
+    }
+
+    #[test]
     fn wol_music_rule_keeps_a_playing_song_and_holds_without_lobby_music() {
         // 0x0077E110 and WOL Options' Play Music preview (0x0078EBC0 0x5F8).
         let mut theme = stock_runtime();
@@ -1446,6 +1527,17 @@ mod tests {
         // No stream plays: Stop(0), then Queue(-2).
         let action = theme.wol_lobby_music_rule(true, gates(true), MusicOutputState::Idle);
         assert!(action.stop_output);
+        assert_eq!(theme.slots().pending, THEME_AUTO);
+    }
+
+    #[test]
+    fn lobby_music_replaces_a_mods_stand_in_menu_song_like_intro() {
+        let mut theme = stock_runtime();
+        theme.menu_theme_index = Some(1);
+        let mut ok = |stem: &str| prepared(stem);
+        theme.play_song(1, gates(true), MusicOutputState::Idle, &mut ok);
+        let action = theme.wol_lobby_music_rule(true, gates(true), MusicOutputState::Playing);
+        assert!(action.stop_output, "the menu song gives way to lobby music");
         assert_eq!(theme.slots().pending, THEME_AUTO);
     }
 

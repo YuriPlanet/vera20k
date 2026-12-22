@@ -19,6 +19,19 @@ impl Simulation {
         self.commander_driver.run_idle_for_test();
     }
 
+    /// Runs this world's teams without the scripts on purpose, as a driverless
+    /// test scene does: team work is reported and logged, and a debug build
+    /// does not stop.
+    pub fn run_teams_without_scripts_for_test(&mut self) {
+        if let Some(teams) = self
+            .team_script_vm
+            .as_any_mut()
+            .downcast_mut::<crate::sim::teams::DormantTeams>()
+        {
+            teams.run_without_scripts_for_test();
+        }
+    }
+
     pub fn trigger_runtime_mut_for_test(&mut self) -> &mut TriggerRuntime {
         &mut self.trigger_runtime
     }

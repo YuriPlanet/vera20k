@@ -20,6 +20,7 @@ use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::snapshot::GameSnapshot;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 use crate::sim::world::greatest_threat_represented;
 use crate::sim::world::intern_rule_type_ids;

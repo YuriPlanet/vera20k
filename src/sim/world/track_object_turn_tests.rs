@@ -10,6 +10,7 @@ use crate::sim::movement::DriveLocomotionRuntime;
 use crate::sim::movement::current_speed_for_test;
 use crate::sim::movement::drive_track;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::sensor_lifecycle::add_unit_sensors_at_current;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;

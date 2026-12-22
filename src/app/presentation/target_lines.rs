@@ -837,11 +837,11 @@ mod tests {
     fn boot_and_live_presentation_gates_follow_the_profile_projection() {
         let mut target_lines = TargetLineState::default();
         let mut tooltips = crate::ui::tooltips::TooltipService::new();
-        assert!(tooltips.register(crate::ui::tooltips::TipRegion {
-            id: 7,
-            rect: crate::ui::tooltips::TipRect::new(0, 0, 10, 10),
-            text: "profile tip".to_string(),
-        }));
+        assert!(tooltips.register(crate::ui::tooltips::TipRegion::new(
+            7,
+            crate::ui::tooltips::TipRect::new(0, 0, 10, 10),
+            "profile tip".to_string(),
+        )));
 
         let disabled = crate::ui::shell::in_game_options_state::InGameOptionsState {
             unit_action_lines: false,

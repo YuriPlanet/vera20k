@@ -20,6 +20,7 @@ pub mod names;
 pub mod palette;
 pub mod palette_production;
 pub mod render_dispatch;
+mod render_output;
 pub mod render_still;
 pub mod render_tmp;
 pub mod render_vxl;

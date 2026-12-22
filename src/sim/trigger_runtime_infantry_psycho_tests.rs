@@ -3,6 +3,7 @@
 use super::*;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::intern::InternedId;
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 

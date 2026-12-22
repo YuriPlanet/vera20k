@@ -589,7 +589,7 @@ fn trouble_loss(lost: u32, needed: i32) -> Option<u32> {
 fn house_name(sim_runtime: &SimHost, house: InternedId) -> String {
     sim_runtime
         .runtime()
-        .map(|runtime| runtime.simulation.resolve(house).to_string())
+        .map(|runtime| runtime.simulation.house_display_name(house).to_string())
         .unwrap_or_else(|| format!("{house:?}"))
 }
 
@@ -807,7 +807,11 @@ impl CommanderFeedback {
                 } else {
                     Relation::Enemy
                 };
-            roster.push(format!("{} ({})", sim.resolve(house_id), relation.label()));
+            roster.push(format!(
+                "{} ({})",
+                sim.house_display_name(house_id),
+                relation.label()
+            ));
             let seed = feedback_seed(index, 0, tick);
             // Opening words are for a friend only. An opponent stays silent
             // until the player meets its army: retail writes every `StartGame`

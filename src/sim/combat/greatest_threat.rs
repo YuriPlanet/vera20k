@@ -319,6 +319,36 @@ pub(crate) enum ThreatReference {
     Coords([i32; 3]),
 }
 
+/// A scorer loaded once for [`calculate_threat_score_prepared`]: retaliation
+/// scores the same victim against two candidates, and the live values match
+/// what [`calculate_threat_score`] reads when it loads the scorer itself.
+pub(crate) struct ThreatScorer<'a> {
+    scorer: &'a GameEntity,
+    scorer_status: crate::sim::entity_store::HotStatus,
+    scorer_mission: crate::sim::mission::MissionCom,
+    scorer_type: &'a ObjectType,
+    scorer_coords: DriveCoord,
+}
+
+impl<'a> ThreatScorer<'a> {
+    pub(crate) fn new(
+        scorer: &'a GameEntity,
+        scorer_status: crate::sim::entity_store::HotStatus,
+        scorer_mission: crate::sim::mission::MissionCom,
+        scorer_type: &'a ObjectType,
+        terrain: Option<&ResolvedTerrainGrid>,
+    ) -> Self {
+        let scorer_coords = object_get_coords(scorer, scorer_status.on_bridge(), terrain);
+        Self {
+            scorer,
+            scorer_status,
+            scorer_mission,
+            scorer_type,
+            scorer_coords,
+        }
+    }
+}
+
 /// `TechnoClass::Calculate_Threat_Score @ 0x0070CD10`. The distance term's
 /// scale is chosen by `reference`; see [`ThreatReference`].
 ///
@@ -329,6 +359,7 @@ pub(crate) enum ThreatReference {
 /// `scorer_enemy_house` is the scorer house's current enemy (`+0x5600`,
 /// written by `HouseClass::UpdateAngerNodes @ 0x00504842`); a candidate it
 /// owns earns `[General] EnemyHouseThreatBonus=` (`0x0070CEE6..0x0070CF19`).
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn calculate_threat_score(
     entities: &EntityStore,
     scorer_id: u64,
@@ -343,19 +374,49 @@ pub(crate) fn calculate_threat_score(
     frame: i32,
 ) -> Option<MaskedX87Value> {
     let (scorer_slot, scorer) = entities.get_in_hot_slot(scorer_id)?;
-    let (candidate_slot, candidate) = entities.get_in_hot_slot(candidate_id)?;
     let scorer_status = entities.status_at(scorer_slot);
     let scorer_mission = entities.mission_at(scorer_slot);
+    let scorer_type = interner.object_type(scorer.type_ref(), rules)?;
+    let scorer = ThreatScorer::new(scorer, scorer_status, scorer_mission, scorer_type, terrain);
+    calculate_threat_score_prepared(
+        entities,
+        &scorer,
+        candidate_id,
+        rules,
+        interner,
+        terrain,
+        alliances,
+        coefficients,
+        reference,
+        scorer_enemy_house,
+        frame,
+    )
+}
+
+pub(crate) fn calculate_threat_score_prepared(
+    entities: &EntityStore,
+    scorer: &ThreatScorer<'_>,
+    candidate_id: u64,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alliances: Option<&HouseAlliances>,
+    coefficients: ThreatCoefficients,
+    reference: ThreatReference,
+    scorer_enemy_house: Option<InternedId>,
+    frame: i32,
+) -> Option<MaskedX87Value> {
+    let (candidate_slot, candidate) = entities.get_in_hot_slot(candidate_id)?;
     let candidate_core = entities.core_at(candidate_slot);
     let candidate_status = candidate_core.status();
     let candidate_health = candidate_core.health();
     let candidate_mission = entities.mission_at(candidate_slot);
     let pair = ThreatPair {
         frame,
-        scorer,
-        scorer_status,
-        scorer_type: interner.object_type(scorer.type_ref(), rules)?,
-        scorer_coords: object_get_coords(scorer, scorer_status.on_bridge(), terrain),
+        scorer: scorer.scorer,
+        scorer_status: scorer.scorer_status,
+        scorer_type: scorer.scorer_type,
+        scorer_coords: scorer.scorer_coords,
         candidate,
         candidate_health,
         candidate_mission,
@@ -366,7 +427,7 @@ pub(crate) fn calculate_threat_score(
             alliances,
             interner,
             candidate.owner(),
-            scorer.owner(),
+            scorer.scorer.owner(),
         ),
     };
     // A: the scorer's selected weapon against the candidate.
@@ -375,16 +436,21 @@ pub(crate) fn calculate_threat_score(
         candidate_status,
         pair.candidate_type,
         terrain,
-        is_ally_by_object(alliances, interner, scorer.owner(), candidate.owner()),
+        is_ally_by_object(
+            alliances,
+            interner,
+            scorer.scorer.owner(),
+            candidate.owner(),
+        ),
         frame,
         rules,
         interner,
     );
     let scorer_weapon = resolve_selected_weapon(
         rules,
-        scorer,
+        scorer.scorer,
         pair.scorer_type,
-        &attacker_facts(scorer, scorer_mission, pair.scorer_type),
+        &attacker_facts(scorer.scorer, scorer.scorer_mission, pair.scorer_type),
         Some(&candidate_as_target),
         entities,
         interner,
@@ -4820,6 +4886,7 @@ fn evaluate_candidate(
         walk.reference,
         ctx.standing.enemy(),
     );
+    #[cfg(debug_assertions)]
     debug_assert!(
         !crate::sim::live_read_check_enabled()
             || score

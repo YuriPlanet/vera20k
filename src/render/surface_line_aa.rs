@@ -14,6 +14,13 @@ fn weight(index: i32) -> i32 {
     i32::from_le_bytes(CUBIC_TABLE[offset..offset + 4].try_into().unwrap())
 }
 
+/// Full-coverage cubic blend weights `(source_weight, destination_weight)` for
+/// zoomed-out anti-aliased lines collapsed to single-pixel target stores.
+pub fn full_intensity_weights(intensity: NativeF32Bits) -> (i32, i32) {
+    let k = ((256.0 * f64::from(f32::from_bits(intensity.bits()))) as i32).clamp(0, 256);
+    (weight(k), weight(256 - k))
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct AntialiasedPixel {
     pub point: [i32; 2],

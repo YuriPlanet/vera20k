@@ -32,7 +32,7 @@ Every player in the room controls the map’s `[Basic] Player` by default. They 
 
 Leave the map unchanged. To limit this stage to two to four players, add `MinPlayers=2` and `MaxPlayers=4` under `[Stage Opening]`. Use `MaxPlayers=1` for solo play.
 
-Save `campaign.ini` as UTF-8 and keep it within 64 KiB. Semicolons start comments. Section names, keys, stage IDs, role IDs and branch IDs compare without regard to ASCII case. IDs use ASCII letters, digits, underscores and hyphens. The map path is relative to the series directory and uses forward slashes. Both the manifest and its maps must resolve inside the series. Use ordinary file names, without drive letters, parent-directory segments or reserved Windows device names such as `CON` and `COM1`.
+Save `campaign.ini` as UTF-8 and keep it within 64 KiB. Semicolons start comments. Section names, keys, stage IDs, role IDs, branch IDs and House IDs/references (in `[Roles]` and `[Grants]`) compare without regard to ASCII case. IDs use ASCII letters, digits, underscores and hyphens. The map path is relative to the series directory and uses forward slashes. Both the manifest and its maps must resolve inside the series. Use ordinary file names, without drive letters, parent-directory segments or reserved Windows device names such as `CON` and `COM1`.
 
 Title lookup uses the exact locale, the base language, then `Title`. For example, `Title.zh-CN` precedes `Title.zh`. The setup lists sort by resolved title. Ship one manifest with all translations. The manifest digest includes comments and line endings, and the room compares it along with the exact map SHA-256 and the digest of the expanded map after includes.
 

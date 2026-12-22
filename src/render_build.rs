@@ -6,6 +6,8 @@
 //! cfgs, the bundled fonts' coverage, the installer's English-only fonts and
 //! the sprite atlas's byte budget.
 
+#[cfg(feature = "ui-fonts")]
+mod pack_resource;
 #[path = "test_group_cfgs.rs"]
 mod test_group_cfgs;
 
@@ -20,7 +22,8 @@ fn main() {
     println!("cargo::rerun-if-changed=../util/sha256_hex.rs");
     test_group_cfgs::emit();
     language_folder();
-    font_coverage();
+    println!("cargo::rerun-if-changed=../pack_resource.rs");
+    println!("cargo::rustc-check-cfg=cfg(packed_fonts)");
 
     // The sprite atlas's picture pages within a byte budget, frames read
     // again when drawn (`render/sprite_atlas_budget.rs`): a browser tab and
@@ -32,6 +35,11 @@ fn main() {
     let browser = std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
         && target_os == "unknown"
         && std::env::var_os("CARGO_FEATURE_WASM").is_some();
+    font_coverage();
+    #[cfg(feature = "ui-fonts")]
+    if !browser && std::env::var_os("VERA20K_LANGUAGE_FOLDER").is_none() {
+        println!("cargo::rustc-cfg=packed_fonts");
+    }
     if browser || target_os == "android" {
         println!("cargo::rustc-cfg=picture_budget");
     }
@@ -99,6 +107,20 @@ fn font_coverage() {
     }
     code.push_str("];\n");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
+    #[cfg(feature = "ui-fonts")]
+    {
+        let mut packed = String::from("static PACKED: &[(&str, &[u8], usize)] = &[\n");
+        for file in files.iter().chain(&tables) {
+            let data = std::fs::read(format!("{DIRECTORY}/{file}")).expect("read a font resource");
+            pack_resource::write(file, &data);
+            packed.push_str(&format!(
+                "    ({file:?}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{file}.zst\")), {}),\n",
+                data.len()
+            ));
+        }
+        packed.push_str("];\n");
+        std::fs::write(out.join("packed_fonts.rs"), packed).expect("write packed font index");
+    }
     std::fs::write(out.join("font_coverage.rs"), code).expect("write font_coverage.rs");
 }
 

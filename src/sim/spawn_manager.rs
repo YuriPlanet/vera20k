@@ -128,7 +128,7 @@ const CMISL_LAUNCH_OFFSET_LEPTONS: [i32; 2] = [40, 40];
 /// table is the only owner; the entity carries no copy.
 #[derive(Debug, Clone, Default)]
 pub struct SpawnManagerStore {
-    records: BTreeMap<u64, SpawnManagerState>,
+    records: crate::sim::side_records::SideRecords<SpawnManagerState>,
 }
 
 /// Native `0x006B7D80` over `manager`'s slots: an in-flight child counts
@@ -156,16 +156,16 @@ impl SpawnManagerStore {
         }
     }
 
-    pub(crate) fn records(&self) -> &BTreeMap<u64, SpawnManagerState> {
-        &self.records
+    pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = (u64, &SpawnManagerState)> {
+        self.records.iter()
     }
 
     pub(crate) fn replace_records(&mut self, records: BTreeMap<u64, SpawnManagerState>) {
-        self.records = records;
+        self.records.replace_from_btree(records);
     }
 
     pub fn get(&self, owner: u64) -> Option<&SpawnManagerState> {
-        self.records.get(&owner)
+        self.records.get(owner)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -175,7 +175,7 @@ impl SpawnManagerStore {
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn get_mut_for_test(&mut self, owner: u64) -> Option<&mut SpawnManagerState> {
-        self.records.get_mut(&owner)
+        self.records.get_mut(owner)
     }
 
     /// Install the constructor's manager ([`init_spawn_manager`]) for `owner`.
@@ -188,11 +188,11 @@ impl SpawnManagerStore {
         owner: u64,
         update: impl FnOnce(&mut SpawnManagerState) -> T,
     ) -> Option<T> {
-        self.records.get_mut(&owner).map(update)
+        self.records.get_mut(owner).map(update)
     }
 
     fn remove(&mut self, owner: u64) {
-        self.records.remove(&owner);
+        self.records.remove(owner);
     }
 }
 
@@ -235,7 +235,7 @@ impl ObjectSubstrate {
     fn opened_spawn_manager(&self, owner: u64) -> &SpawnManagerState {
         self.spawn_managers
             .records
-            .get(&owner)
+            .get(owner)
             .expect("a spawn manager keeps its owner for the call")
     }
 
@@ -248,8 +248,40 @@ impl ObjectSubstrate {
         }
         self.spawn_managers
             .records
-            .get_mut(&owner)
+            .get_mut(owner)
             .expect("a spawn manager keeps its owner for the call")
+    }
+
+    /// Free the pool slot of an aircraft that is leaving storage. The slot
+    /// keeps a healthy child through PointerExpired, because its docking Limbo
+    /// broadcasts too ([`pointer_expired_arms`]). A child deleted with Health
+    /// left would then leave a slot that names a missing object, grounds the
+    /// rest of the wing and makes the next save unloadable. A child forgets a
+    /// carrier that cloaks, but under Ares keeps its slot there, so one
+    /// without an owner is looked up in every pool.
+    pub(crate) fn release_spawned_child(&mut self, child: u64, frame: i32) {
+        let Some(entity) = self
+            .entities
+            .get(child)
+            .filter(|entity| entity.category() == EntityCategory::Aircraft)
+        else {
+            return;
+        };
+        let holds = |owner: &u64| {
+            self.spawn_managers.get(*owner).is_some_and(|manager| {
+                manager
+                    .slots()
+                    .iter()
+                    .any(|slot| slot.spawn() == Some(child))
+            })
+        };
+        let owner = match entity.seldom.spawn_owner_id.owner() {
+            Some(owner) => Some(owner).filter(holds),
+            None => self.spawn_managers.records.keys().find(holds),
+        };
+        if let Some(owner) = owner {
+            self.update_spawn_manager(owner, |manager| manager.release_child(child, frame));
+        }
     }
 
     pub(crate) fn remove_spawn_manager(&mut self, owner: u64) {
@@ -258,7 +290,7 @@ impl ObjectSubstrate {
 
     #[cfg(debug_assertions)]
     pub(crate) fn debug_assert_spawn_managers(&self) {
-        for &owner in self.spawn_managers.records.keys() {
+        for owner in self.spawn_managers.records.keys() {
             debug_assert!(
                 self.entities.get(owner).is_some(),
                 "spawn manager table contains a missing owner"
@@ -374,6 +406,26 @@ pub(crate) fn spawn_manager_ai(
         owner_id,
         UninitContext::new(rules).with_effects(frame_effects),
     ) {
+        // The native range check (0x006B7B43) runs only on leaving Idle.
+        // Check again before the wing can renew a pursuit or turn back
+        // from its return flight. A cleared target uses the normal recall.
+        let manager = host.manager_ref();
+        if rules.general.fix_original_bugs
+            && manager.update_timer().expired(host.frame())
+            && manager.mode() != SpawnManagerMode::Idle
+            && let Some(target @ TargetKind::Entity(id)) =
+                manager.queued_target().or(manager.current_target())
+            && host
+                .sim
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|entity| entity.category() != EntityCategory::Structure)
+            && !host.pool_is_spawn_missile()
+            && !host.can_fire_at(target)
+        {
+            clear_all_targets(&mut host);
+        }
         ai(&mut host);
     }
 }
@@ -492,6 +544,78 @@ pub(crate) fn kill_all_spawns_with_context(
     }
 }
 
+/// Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:342..464`): the pool
+/// of object `owner_id`, just converted into `destination`.
+///
+/// - Another `Spawns=` type, or no manager yet: the old pool dies
+///   (`KillNodes`, [`kill_all_spawns`]) and the constructor's full pool
+///   replaces it.
+/// - The same type with another `SpawnsNumber=`: missing slots are added and
+///   get their child after the new type's `SpawnRegenRate`; excess ones
+///   leave from the end with their child ([`WorldSpawn::retire_child`]). The
+///   manager keeps its own rates and targets, as Phobos leaves them.
+/// - No `Spawns=`: the manager stays with its docked children, its target
+///   is cleared and the children that are out are retired.
+pub(crate) fn convert_spawn_manager(
+    sim: &mut Simulation,
+    owner_id: u64,
+    destination: &crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    let frame = sim.session.binary_frame();
+    let constructed = init_spawn_manager(destination, rules, &mut sim.interner, frame);
+    let held = sim
+        .substrate
+        .spawn_manager(owner_id)
+        .map(SpawnManagerState::spawn_type);
+    let mut context = UninitContext::new(rules).with_effects(frame_effects);
+    let Some(constructed) = constructed else {
+        if let Some(mut host) = WorldSpawn::new(sim, owner_id, context) {
+            clear_all_targets(&mut host);
+            host.retire_launched_children();
+        }
+        return;
+    };
+    if held == Some(constructed.spawn_type()) {
+        let Some(mut host) = WorldSpawn::new(sim, owner_id, context) else {
+            return;
+        };
+        let count = constructed.slots().len();
+        let missing = count.saturating_sub(host.manager_ref().slots().len());
+        if missing > 0 {
+            host.manager().add_regenerating_slots(
+                missing,
+                frame as i32,
+                destination.spawn_regen_rate,
+            );
+        }
+        while host.manager_ref().slots().len() > count {
+            let slot = host.manager().pop_slot();
+            if let Some(slot) = slot {
+                host.retire_child(slot);
+            }
+        }
+        return;
+    }
+    if held.is_some() {
+        kill_all_spawns_with_context(sim, owner_id, context.reborrow());
+    }
+    if sim.substrate.entities.get(owner_id).is_none() {
+        return;
+    }
+    // A slot's child is a name the pointer-expiry index reads.
+    if let Some(entity) = sim.substrate.entities.get_mut(owner_id) {
+        let _ = entity.note_names();
+    }
+    sim.substrate.spawn_managers.install(owner_id, *constructed);
+    if let Some(mut host) = WorldSpawn::new(sim, owner_id, context) {
+        for index in 0..host.manager_ref().slots().len() {
+            fill_slot(&mut host, index);
+        }
+    }
+}
+
 /// The world behind [`SpawnHost`]: the owner's manager and its children.
 struct WorldSpawn<'a, 'c> {
     sim: &'a mut Simulation,
@@ -533,6 +657,61 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
             .collect();
         for child in children {
             self.destroy_spawn_child(child);
+        }
+    }
+
+    /// The Phobos type conversion's end of a child whose slot is gone
+    /// (`Ext/Foot/Body.cpp:384..410`): it forgets its owner, then a docked
+    /// one, or a missile still on its launcher, which leaves the kamikaze
+    /// tracker, UnInits; a launched missile takes its own Health through
+    /// `C4Warhead`; an aircraft crashes.
+    fn retire_child(&mut self, slot: SpawnSlot) {
+        let Some(child) = slot.spawn() else {
+            return;
+        };
+        let Some((entity, status)) = self.sim.substrate.entities.get_mut_with_status(child) else {
+            return;
+        };
+        let docked = status.in_limbo()
+            || matches!(
+                slot.state(),
+                SpawnSlotState::ReadyDocked
+                    | SpawnSlotState::Reloading
+                    | SpawnSlotState::KamikazeWait
+            );
+        let _ = entity.note_names();
+        entity.seldom.spawn_owner_id.forget();
+        if docked {
+            if slot.state() == SpawnSlotState::KamikazeWait {
+                self.kamikaze_remove(child);
+            }
+            self.uninit(child);
+        } else if slot.is_missile_spawn() {
+            self.destroy_spawn_child(child);
+        } else {
+            let rules = self.context.rules();
+            self.sim
+                .foot_crash(child, None, rules, self.context.effects());
+        }
+    }
+
+    /// The pool of a type without `Spawns=` (`Ext/Foot/Body.cpp:428..463`):
+    /// every child that is out is retired and its slot regenerates.
+    fn retire_launched_children(&mut self) {
+        let frame = self.frame();
+        for index in 0..self.manager_ref().slots().len() {
+            let slot = self.manager_ref().slots()[index];
+            if slot.spawn().is_some()
+                && !matches!(
+                    slot.state(),
+                    SpawnSlotState::ReadyDocked
+                        | SpawnSlotState::Reloading
+                        | SpawnSlotState::Regenerating
+                )
+            {
+                let slot = self.manager().vacate_slot(index, frame);
+                self.retire_child(slot);
+            }
         }
     }
 
@@ -975,7 +1154,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                     rules.phobos() && rules.combat_damage.phobos_missile_spawn_attack_cell;
                 target.map(|target| {
                     let requested = crate::sim::components::NavTargetRef::from(target);
-                    if !attack_cell {
+                    if !attack_cell && !rules.general.fix_original_bugs {
                         return requested;
                     }
                     let TargetKind::Entity(id) = target else {
@@ -985,12 +1164,24 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                         if entity.category() == EntityCategory::Structure {
                             return requested;
                         }
+                        // A moving Foot can supply its next waypoint, and
+                        // a departing plane can reject the object order
+                        // altogether, leaving Retreat to aim the rocket.
+                        if !attack_cell
+                            && entity.category() != EntityCategory::Aircraft
+                            && !entity.locomotor.as_ref().is_some_and(|loco| {
+                                loco.jumpjet_runtime().is_some()
+                                    && entity.navigation.nav_com().is_some()
+                            })
+                        {
+                            return requested;
+                        }
                         return crate::sim::components::NavTargetRef::cell(
                             entity.position.rx(),
                             entity.position.ry(),
                         );
                     }
-                    if let Some(terrain) = self.sim.terrain_objects.get(id) {
+                    if attack_cell && let Some(terrain) = self.sim.terrain_objects.get(id) {
                         let (rx, ry) = terrain.cell();
                         return crate::sim::components::NavTargetRef::cell(rx, ry);
                     }

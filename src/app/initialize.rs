@@ -287,6 +287,7 @@ impl App {
     pub(super) fn initialize(
         host: WindowHost<'_>,
         capture_dimensions: Option<(u32, u32)>,
+        map_picture: bool,
         startup_options: RetailStartupOptions,
         external_launch: bool,
         replay_retail_directory: Option<&Path>,
@@ -820,6 +821,7 @@ impl App {
                 startup_options,
                 startup_audio,
                 capture_dimensions,
+                map_picture,
                 profile_screen,
                 external_launch,
                 quickplay_allowed,
@@ -858,6 +860,7 @@ impl App {
         startup_options: RetailStartupOptions,
         startup_audio: StartupAudioDisposition,
         capture_dimensions: Option<(u32, u32)>,
+        map_picture: bool,
         launch_window_size: ScreenSize,
         external_launch: bool,
         quickplay_allowed: bool,
@@ -873,6 +876,7 @@ impl App {
             status_screen_fill,
             status_card_glow,
             terrain_draw_renderer,
+            smooth_lightmap,
             combat_light_renderer,
             performance_overlay,
             window_ui,
@@ -1062,19 +1066,24 @@ impl App {
                         }
                     }
                 }
-                let main_menu_shell_chrome = startup_asset_manager.as_ref().and_then(|assets| {
-                    startup_asset_or_error(
-                        crate::render::main_menu_shell_chrome::build_main_menu_shell_chrome_atlas(
-                            &gpu,
-                            &batch_renderer,
-                            assets,
-                        ),
-                        &mut main_menu_shell_error,
-                    )
-                });
+                // A map helper is given a verified map path. It never opens
+                // the menu or needs the catalogue of other maps.
+                let main_menu_shell_chrome = startup_asset_manager
+                    .as_ref()
+                    .filter(|_| !map_picture)
+                    .and_then(|assets| {
+                        startup_asset_or_error(
+                            crate::render::main_menu_shell_chrome::build_main_menu_shell_chrome_atlas(
+                                &gpu,
+                                &batch_renderer,
+                                assets,
+                            ),
+                            &mut main_menu_shell_error,
+                        )
+                    });
                 let skirmish_scenario_records =
                     match (startup_asset_manager.as_mut(), game_config.as_ref()) {
-                        (Some(assets), Some(config)) => {
+                        (Some(assets), Some(config)) if !map_picture => {
                             scenario_sources::list_skirmish_scenario_records_with_assets(
                                 &config.paths.ra2_dir,
                                 assets,
@@ -1087,7 +1096,8 @@ impl App {
                         log::warn!("Could not list Skirmish scenario records: {err:#}");
                         Vec::new()
                     });
-                let skirmish_scenario_records = if skirmish_scenario_records.is_empty()
+                let skirmish_scenario_records = if !map_picture
+                    && skirmish_scenario_records.is_empty()
                     && startup_asset_manager
                         .as_ref()
                         .is_none_or(|assets| assets.client_install().is_none())
@@ -1198,17 +1208,18 @@ impl App {
                 // arrow and hides the OS cursor, matching the original which hides the
                 // OS cursor for the whole process and blits the cursor SHP every frame.
                 let sizes = process_assets.shell_cursor_picture_sizes();
-                let (software_cursor, ra2_shell_cursor) = match startup_asset_manager.as_ref() {
-                    Some(assets) if crate::util::ra2_launch::enabled() => (
-                        None,
-                        build_ra2_shell_cursor(&gpu, &batch_renderer, assets, sizes),
-                    ),
-                    Some(assets) => (
-                        build_software_cursor(&gpu, &batch_renderer, assets, sizes),
-                        None,
-                    ),
-                    None => (None, None),
-                };
+                let (software_cursor, ra2_shell_cursor) =
+                    match startup_asset_manager.as_ref().filter(|_| !map_picture) {
+                        Some(assets) if crate::util::ra2_launch::enabled() => (
+                            None,
+                            build_ra2_shell_cursor(&gpu, &batch_renderer, assets, sizes),
+                        ),
+                        Some(assets) => (
+                            build_software_cursor(&gpu, &batch_renderer, assets, sizes),
+                            None,
+                        ),
+                        None => (None, None),
+                    };
                 let hotkey_bindings = game_config.as_ref().map_or_else(
                     || crate::app::input::hotkeys::HotkeyBindings::from_ini_bytes(None),
                     |config| {
@@ -1411,6 +1422,7 @@ impl App {
                             status_screen_fill,
                             status_card_glow,
                             terrain_draw_renderer,
+                            smooth_lightmap,
                             combat_light_renderer,
                             performance_overlay,
                             window_ui,

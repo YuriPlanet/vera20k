@@ -624,6 +624,9 @@ pub struct TriggerRuntime {
     dispatch_trace: Vec<(usize, i32)>,
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
+    poll_dispatch_calls: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
     freed_trace: Vec<&'static str>,
     /// Native stock comparison abandons its real first-poll stack at the same
     /// first gameplay action boundary; no action receives a success substitute.
@@ -739,6 +742,16 @@ impl TriggerRuntime {
             }
         }
         self.indexes.ready = true;
+    }
+
+    /// A selection raises an event on the entire attached tag. Besides
+    /// Selected, other conditions such as Any can respond to that event.
+    pub fn observes_selection(&self, additions: &[u64]) -> bool {
+        self.check_attached();
+        !additions.is_empty()
+            && (self.module_listens(33)
+                || (!self.attachments.is_empty()
+                    && additions.iter().any(|&id| self.object_tag(id).is_some())))
     }
 
     #[inline]
@@ -1068,6 +1081,14 @@ impl TriggerRuntime {
     #[cfg(any(test, feature = "test-support"))]
     pub fn dispatch_trace_mut_for_test(&mut self) -> &mut Vec<(usize, i32)> {
         &mut self.dispatch_trace
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn poll_dispatch_calls_for_test(&self) -> usize {
+        self.poll_dispatch_calls
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clear_poll_dispatch_calls_for_test(&mut self) {
+        self.poll_dispatch_calls = 0;
     }
 
     /// The TeamType ids the trigger definitions name, in registry order.
@@ -1572,6 +1593,21 @@ impl TriggerRuntime {
         if self.object_tag_is_transferable(source) {
             let tag = self.object_tag(source);
             self.replace_trigger_tag_attachment(TagAttachment::Object(target), tag);
+        }
+    }
+
+    /// Unconditionally moves an attached trigger tag from one object to
+    /// another (for example when a vehicle deploys into a building or a
+    /// building undeploys back into a vehicle). Attaches to `target` before
+    /// detaching `source` so the tag's live reference count never drops to
+    /// zero transiently.
+    pub(crate) fn move_object_tag(&mut self, source: u64, target: u64) {
+        if source == target {
+            return;
+        }
+        if let Some(tag) = self.object_tag(source) {
+            self.replace_trigger_tag_attachment(TagAttachment::Object(target), Some(tag));
+            self.replace_trigger_tag_attachment(TagAttachment::Object(source), None);
         }
     }
 }

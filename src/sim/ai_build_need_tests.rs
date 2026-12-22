@@ -376,20 +376,66 @@ fn another_houses_refinery_building_up_first_holds_the_need() {
             other(&mut sim);
         }
         // No miner and 0 credits: the harvester's price is beyond them.
+        sim.substrate.entities.reset_live_row_visits_for_test();
+        let need = check_build_need(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            owner,
+        );
         assert_eq!(
-            check_build_need(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.production,
-                &sim.session,
-                &sim.houses,
-                &rules,
-                owner
-            ),
-            !first,
-            "first {first}"
+            sim.substrate.entities.live_row_visits_for_test(),
+            0,
+            "a build-need check must not walk the whole store"
+        );
+        assert_eq!(need, !first, "first {first}");
+    }
+}
+
+/// RA2's Check_Build_Need walks only the owner's structures looking for a
+/// refinery under construction, not every entity in the store.
+#[test]
+fn ra2_build_need_reads_only_the_owner_and_structure_indexes() {
+    let mut rules = rules();
+    rules.set_ra2_for_test(true);
+    let (mut sim, rules, owner) = fixture_with(rules, 0);
+    spawn(&mut sim, &rules, "REFN", "AIHouse", (14, 10));
+    let building = spawn(&mut sim, &rules, "REFN", "AIHouse", (18, 10));
+    sim.substrate
+        .mission_assign_exact(
+            building,
+            MissionId::from_known(MissionType::Construction),
+            sim.session.binary_frame(),
+        )
+        .unwrap();
+    for index in 0..16 {
+        spawn(
+            &mut sim,
+            &rules,
+            "MCV",
+            "AIHouse",
+            (20 + index % 8, 20 + index / 8),
         );
     }
+
+    sim.substrate.entities.reset_live_row_visits_for_test();
+    assert!(!check_build_need(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.production,
+        &sim.session,
+        &sim.houses,
+        &rules,
+        owner
+    ));
+    assert_eq!(
+        sim.substrate.entities.live_row_visits_for_test(),
+        0,
+        "the RA2 refinery scan must use the owner's structure index"
+    );
 }
 
 /// The rebuild sells from the last node down until the balance and the
@@ -858,4 +904,144 @@ fn ra2_rebuild_sells_any_node_building_and_drops_later_refinery_nodes() {
     );
     assert_eq!(sim.houses[&owner].ai_production().mode(), 1);
     assert!(!hunting(&sim, owner));
+}
+
+/// [`RULES`] with a Battle Bunker that infantry may occupy and a rifleman.
+fn bunker_rules() -> RuleSet {
+    let ini = RULES
+        .replace("[InfantryTypes]\n", "[InfantryTypes]\n0=E1\n")
+        .replace("5=BUNKER\n", "5=BUNKER\n6=BNKR\n")
+        .replace(
+            "[HARV]",
+            "[BNKR]\nTechLevel=1\nStrength=600\nCost=500\nOwner=Americans\nCanBeOccupied=yes\n\
+             MaxNumberOccupants=5\n\
+             [E1]\nStrength=125\nCost=200\nOwner=Americans\nOccupier=yes\n[HARV]",
+        );
+    let mut rules = rules_from(&ini);
+    rules.set_buildup_control_for_test("BNKR", [0, 17, 3]);
+    rules
+}
+
+/// A Hard house of `profile` (none: the original AI) with no credits and a
+/// yard, a plain building and a Battle Bunker on its plan's nodes, a rifleman
+/// inside the bunker when `manned`.
+fn bunker_house(
+    profile: Option<crate::rules::vera_ai::AiProfile>,
+    manned: bool,
+) -> (Simulation, RuleSet, InternedId, Vec<u64>) {
+    let (mut sim, rules, owner) = fixture_with(bunker_rules(), 0);
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    if let Some(profile) = profile {
+        house.play_ai_profile(profile, &rules, 0, 0);
+    }
+    let ids = plan(
+        &mut sim,
+        &rules,
+        owner,
+        &[("YARD", (10, 10)), ("PLAIN", (14, 10)), ("BNKR", (18, 10))],
+    );
+    if manned {
+        let rifleman = spawn(&mut sim, &rules, "E1", "AIHouse", (24, 10));
+        sim.techno_limbo_with_context(rifleman, crate::sim::world::UninitContext::new(&rules));
+        assert!(
+            sim.substrate
+                .attach_garrison_occupant(ids[2], rifleman)
+                .is_some()
+        );
+    }
+    (sim, rules, owner, ids)
+}
+
+fn keeps(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
+    crate::sim::house_strategy::keeps_manned_bunker(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        &sim.type_tech_levels,
+        rules,
+        id,
+    )
+}
+
+fn crew(sim: &Simulation, id: u64) -> usize {
+    sim.substrate.entities.get(id).map_or(0, |building| {
+        building.passenger_role().occupants().ids().len()
+    })
+}
+
+/// `KeepMannedBunkers=`: only the selectable VERA AI's Battle Bunker with
+/// infantry inside stays out of the house's sales; not an empty one, not
+/// another building, not the stable profile's or the original AI's.
+#[test]
+fn only_vera_ais_manned_battle_bunker_stays_out_of_its_sales() {
+    use crate::rules::vera_ai::AiProfile;
+    for (profile, manned, kept) in [
+        (Some(AiProfile::Adaptive), true, true),
+        (Some(AiProfile::Adaptive), false, false),
+        (Some(AiProfile::Vera), true, false),
+        (None, true, false),
+    ] {
+        let (sim, rules, _, ids) = bunker_house(profile, manned);
+        assert_eq!(crew(&sim, ids[2]), usize::from(manned));
+        assert_eq!(keeps(&sim, &rules, ids[2]), kept, "{profile:?} {manned}");
+        assert!(
+            !keeps(&sim, &rules, ids[1]),
+            "{profile:?}: a plain building"
+        );
+    }
+}
+
+#[test]
+fn a_crew_does_not_protect_a_civilian_garrison_from_sale() {
+    use crate::rules::vera_ai::AiProfile;
+    let (mut sim, rules, _, ids) = bunker_house(Some(AiProfile::Adaptive), true);
+    sim.supply_object_tech_level_for_test(rules.object("BNKR").unwrap(), -1);
+    assert_eq!(crew(&sim, ids[2]), 1);
+    assert!(!keeps(&sim, &rules, ids[2]));
+}
+
+/// The house's own sales leave the selectable VERA AI's manned Battle Bunker
+/// and its crew alone: the economy rebuild's sale (from the last node down),
+/// the fire sale and the all-to-hunt. With the stable profile each of them
+/// sells it (the all-to-hunt pulls its crew out).
+#[test]
+fn vera_ai_sells_no_battle_bunker_from_under_its_crew() {
+    use crate::rules::vera_ai::AiProfile;
+    for (profile, kept) in [(AiProfile::Adaptive, true), (AiProfile::Vera, false)] {
+        let (mut sim, rules, owner, ids) = bunker_house(Some(profile), true);
+        manage_build_queue(&mut sim, &rules, owner, None, &mut FrameEffects::default());
+        let sold: Vec<bool> = ids.iter().map(|&id| selling(&sim, id)).collect();
+        assert_eq!(sold[2], !kept, "rebuild, {profile:?}: {sold:?}");
+        assert!(sold[1], "rebuild, {profile:?}: {sold:?}");
+        if kept {
+            assert!(plan_types(&sim, &rules, owner).contains(&("BNKR".to_owned(), (18, 10))));
+            assert_eq!(crew(&sim, ids[2]), 1);
+        }
+
+        let (mut sim, rules, owner, ids) = bunker_house(Some(profile), true);
+        crate::sim::house_strategy::fire_sale(
+            &mut sim,
+            &rules,
+            owner,
+            None,
+            &mut FrameEffects::default(),
+        );
+        let sold: Vec<bool> = ids.iter().map(|&id| selling(&sim, id)).collect();
+        assert_eq!(sold, [true, true, !kept], "fire sale, {profile:?}");
+
+        let (mut sim, rules, owner, ids) = bunker_house(Some(profile), true);
+        crate::sim::house_strategy::all_to_hunt(
+            &mut sim,
+            &rules,
+            owner,
+            None,
+            &mut FrameEffects::default(),
+        );
+        assert_eq!(
+            crew(&sim, ids[2]),
+            usize::from(kept),
+            "all to hunt, {profile:?}"
+        );
+    }
 }

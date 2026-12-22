@@ -1048,3 +1048,89 @@ fn asker_allies_matches_house_alliances_across_ffa_asymmetric_and_unindexed_hous
         }
     }
 }
+
+#[test]
+fn repeated_scenario_house_names_keep_separate_diplomacy_and_paranoid_groups() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("Player", "Americans", true),
+            ("GDI", "Russians", false),
+            ("\0HOUSE:1:GDI", "Russians", false),
+            ("Nod", "Russians", false),
+        ],
+    );
+    sim.houses
+        .get_mut(&ids[2])
+        .unwrap()
+        .initialize_scenario_name("GDI");
+
+    assert_eq!(
+        super::maps_keyed_like(&sim.interner, &sim.houses, ids[1]),
+        BTreeSet::from([ids[1]])
+    );
+    assert_eq!(
+        super::maps_keyed_like(&sim.interner, &sim.houses, ids[2]),
+        BTreeSet::from([ids[2]])
+    );
+
+    paranoid(&mut sim, &rules);
+    assert_eq!(allies(&sim, "Player"), set(&[]));
+    assert_eq!(allies(&sim, "GDI"), set(&["\0HOUSE:1:GDI", "NOD"]));
+    assert_eq!(allies(&sim, "\0HOUSE:1:GDI"), set(&["GDI", "NOD"]));
+    assert_eq!(allies(&sim, "NOD"), set(&["GDI", "\0HOUSE:1:GDI"]));
+    for id in &ids[1..=2] {
+        assert_eq!(sim.houses[id].grudge_scores().get(&ids[0]), Some(&1));
+        assert_eq!(sim.houses[id].enemy_house(), Some(ids[0]));
+    }
+}
+
+#[test]
+fn make_ally_keys_repeated_scenario_houses_by_internal_identity() {
+    let rules = rules();
+    let (mut sim, ids) = sim_with(
+        &rules,
+        &[
+            ("Player", "Americans", true),
+            ("GDI", "Americans", false),
+            ("\0HOUSE:1:GDI", "Americans", false),
+            ("Nod", "Russians", false),
+        ],
+    );
+    sim.houses
+        .get_mut(&ids[2])
+        .unwrap()
+        .initialize_scenario_name("GDI");
+    make_ally(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.object_placement_scope,
+        &mut sim.fog,
+        &mut sim.house_alliances,
+        &mut sim.sound_events,
+        &sim.projectiles,
+        &*sim.team_script_vm,
+        &mut sim.houses,
+        &mut sim.reveal_viewers,
+        &sim.map,
+        &mut sim.dirty_cells,
+        &mut sim.power_states,
+        &sim.trigger_runtime,
+        ids[1],
+        ids[2],
+        &rules,
+        None,
+        &mut FrameEffects::default(),
+        false,
+    );
+    sim.apply_call_follow_ups_for_test(&rules);
+    assert_eq!(allies(&sim, "GDI"), set(&["\0HOUSE:1:GDI"]));
+    assert_eq!(allies(&sim, "\0HOUSE:1:GDI"), set(&[]));
+    assert_eq!(allies(&sim, "NOD"), set(&[]));
+    assert_eq!(allies(&sim, "PLAYER"), set(&[]));
+}

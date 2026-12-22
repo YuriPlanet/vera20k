@@ -7,6 +7,4 @@
 //! (`0x004D0980`), smudge (`0x004D0C40`) and terrain (`0x004D1370`)
 //! constructors have no callers, so DrawAll's cases for those never run.
 
-pub use vera20k_sim_world::sim::vision::fog_objects_state::{
-    FoggedDrawKind, FoggedDrawRecord, FrozenBuilding,
-};
+pub use crate::sim::vision::fog_objects_state::{FoggedDrawKind, FoggedDrawRecord, FrozenBuilding};

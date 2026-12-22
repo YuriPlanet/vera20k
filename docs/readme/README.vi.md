@@ -49,6 +49,10 @@ Chơi trên máy tính HarmonyOS? Hãy thử [bản HRA20K không chính thức]
 
 ## Đóng góp
 
+VERA20K cần sự giúp sức của đủ mọi người, dù bạn lập trình, kiểm thử, dịch thuật, viết tài liệu,
+làm bản đồ hay hỗ trợ theo những cách khác. Cứ tham gia [VERA20K Discord](https://discord.gg/kmjRUn5m5F),
+chúng ta sẽ cùng giúp đỡ lẫn nhau.
+
 **Các PR được đánh giá cao** — tái cấu trúc mã, hiệu năng, tìm đường, UI/UX, trình tạo bản đồ ngẫu nhiên.
 
 Người đóng góp có thể nhận phụ trách các phần của engine, với nhiều tự do để thực hiện những thay

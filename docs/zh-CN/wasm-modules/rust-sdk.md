@@ -275,7 +275,7 @@ for house in &page[..count] {
 | `add_passenger(transport, passenger)` | 只要运输工具肯装，立刻登上 | v1 |
 | `set_property(target, prop, value)` | `set` 的动作形式 | v1 |
 | `modify(target, prop, op, value, frames, group) -> Modifier`、`remove_modifiers(target, group, prop)` | 修饰器的动作形式 | v1 |
-| `detonate_weapon(at, weapon, source)` | 在地格或对象上直接引爆一个武器，不产生抛射体 | v1 |
+| `detonate_weapon(at, weapon, source)` | 在地格或对象上直接完整引爆一个武器（伤害、辐射、碎片和弹头效果），没有飞行过程 | v1 |
 | `detonate_warhead(at, warhead, damage)` | 弹头的范围伤害 | v1 |
 | `fire_weapon(shooter, slot)`、`fire_weapon_at(shooter, slot, at)`、`fire_weapon_at_cell(shooter, slot, at)` | 让 0 号或 1 号武器立刻开火；不能开火时（装填中、超出射程）为 `Refused` | v1 |
 | `launch_super_weapon(house, kind, at)` | 发射该所属方的超级武器 | v1 |
@@ -291,7 +291,7 @@ for house in &page[..count] {
 
 **原版动作**（地图触发器动作，附录 5.2）的函数按作用命名：`reveal_all`、`play_speech("EVA...")`、`show_text(csf)`、`play_anim_at(waypoint, anim)`、`create_team(team)`、`reinforce_at(team, waypoint)`、`nuke_strike(waypoint)`、`lightning_storm_strike(waypoint, house)`、`create_building_at(waypoint, kind, house)`、`set_tech_level(kind, level)`、`super_weapon_set_charge(house, kind, percent)`、`change_house(target, house)`、`sell_building(target)`、`timer_set(seconds)`、`set_global(n)`、`force_trigger(id)`，还有大约 70 个；每个函数的文档注释写着它对应的原版动作编号。TeamType 用 `TypeRef::new(NameKind::TeamType, lookup(NameKind::TeamType, name)?)` 得到。
 
-`Action::run(kind, target, &params)` 和 `Action::run_text(kind, target, text)` 可以用原始的 `sys::ActionParams` 执行任意编号的动作；`Action::FIRE_WEAPON` ... `Action::SET_FACING` 是原子动作的编号。
+`Action::run(kind, target, &params)` 和 `Action::run_text(kind, target, text)` 可以用原始的 `sys::ActionParams` 执行任意编号的动作；`Action::FIRE_WEAPON` ... `Action::SET_FACING` 是原子动作的编号。上面的原版动作函数只接受 `Waypoint`；从 RFC 0.6.13 起，引擎在这个位置也接受地格或对象：在 SDK 的函数支持之前，请把该引用传给 `Action::run`，例如对一个地格执行动作 90（`LightningStrike`）。
 
 ## 任务与所属方指令
 

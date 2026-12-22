@@ -462,6 +462,21 @@ pub fn render_game<S>(
     if let Some(sprites) = atlases.sprite_atlas_slot_mut().as_mut() {
         sprites.stream_pictures(device, state.renderer.gpu.queue(), batch, world_camera.zoom);
     }
+    // Every battlefield, including a captured frame, uses the same lighting.
+    // Prepare it before the instance builders choose their palette inputs.
+    {
+        let lighting = state.match_state.match_presentation.effects().lighting();
+        state.renderer.smooth_lightmap.sync(
+            state.renderer.gpu.device(),
+            state.renderer.gpu.queue(),
+            lighting.lightmap_dimensions(),
+            lighting.scenario_rgb_f32(),
+            lighting.scheme_rgb_f32(),
+            lighting.smooth_override_active(),
+            lighting.source_revision(),
+            || lighting.active_point_lights(),
+        );
+    }
     let mut world = build_instances::build_world_instances(
         state.platform,
         state.config,
@@ -486,8 +501,23 @@ pub fn render_game<S>(
         .unit_frame
         .zshape_skips()
         .upload(&state.renderer.batch_renderer, state.renderer.gpu.queue());
+    let tile_pips = state
+        .match_state
+        .match_presentation
+        .atlases()
+        .selection_overlay()
+        .and_then(|overlay| overlay.pips())
+        .is_some_and(|pips| pips.is_native_sheet());
     for layer in &mut world.object_layers {
-        object_extras::defer_health_to_frame(layer, world_camera.camera_pos, z);
+        object_extras::defer_health_to_frame(layer, world_camera, z);
+        if tile_pips {
+            object_extras::tile_health_pips(layer);
+        }
+        object_extras::prepare_status_batches(
+            layer,
+            world_camera,
+            state.renderer.terrain_draw_renderer.stage_tile_grid_mut(),
+        );
     }
     let after_world = render_started.map(|_| Instant::now());
     #[cfg(feature = "perf")]
@@ -581,6 +611,14 @@ pub fn render_game<S>(
         .renderer
         .batch_renderer
         .bind_shroud(state.renderer.gpu.device(), shroud);
+    state.renderer.batch_renderer.bind_smooth_lightmap(
+        state.renderer.gpu.device(),
+        Some(&state.renderer.smooth_lightmap),
+    );
+    state
+        .renderer
+        .terrain_draw_renderer
+        .set_smooth_lighting(state.renderer.smooth_lightmap.is_enabled());
     state
         .renderer
         .terrain_draw_renderer
@@ -654,59 +692,69 @@ pub fn render_game<S>(
         );
     }
 
-    // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
-    build_instances::prepare_minimap(
-        state.platform,
-        state.renderer,
-        state.frontend.screen,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.settings,
-    );
-    let ui = build_instances::build_ui_instances(
-        state.platform,
-        state.config,
-        state.renderer,
-        state.software_cursor_active,
-        state.frontend.screen,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.process_assets,
-        state.settings,
-        clock_ms as u32,
-        &cursor_targets,
-    );
-    let after_ui = render_started.map(|_| Instant::now());
+    let world_only_preview = state.platform.capture.world_only_preview();
+    let (ui, sidebar, after_ui) = if world_only_preview {
+        (
+            Default::default(),
+            Default::default(),
+            render_started.map(|_| Instant::now()),
+        )
+    } else {
+        // Phase 4: Prepare the minimap and build UI instances (selection, health, placement).
+        build_instances::prepare_minimap(
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            &mut state.match_state,
+            rules_source,
+            state.shell_rules,
+            state.settings,
+        );
+        let ui = build_instances::build_ui_instances(
+            state.platform,
+            state.config,
+            state.renderer,
+            state.software_cursor_active,
+            state.frontend.screen,
+            &mut state.match_state,
+            rules_source,
+            state.shell_rules,
+            state.process_assets,
+            state.settings,
+            clock_ms as u32,
+            &cursor_targets,
+        );
+        let after_ui = render_started.map(|_| Instant::now());
 
-    // Phase 5: Build sidebar instances, once the smooth sidebar's copies
-    // follow this frame's draw scale.
-    crate::app::presentation::sidebar_render::prepare_smooth_sidebar(
-        state.platform,
-        state.renderer,
-        state.frontend,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.settings,
-    );
-    let sidebar = build_instances::build_sidebar_instances(
-        state.platform,
-        state.renderer,
-        state.frontend.screen,
-        &mut state.match_state,
-        rules_source,
-        state.shell_rules,
-        state.strings,
-        state.settings,
-    );
-    build_instances::update_minimap(
-        state.config,
-        state.renderer,
-        &mut state.match_state,
-        local_owner.as_deref(),
-    );
+        // Phase 5: Build sidebar instances, once the smooth sidebar's copies
+        // follow this frame's draw scale.
+        crate::app::presentation::sidebar_render::prepare_smooth_sidebar(
+            state.platform,
+            state.renderer,
+            state.frontend,
+            &mut state.match_state,
+            rules_source,
+            state.shell_rules,
+            state.settings,
+        );
+        let sidebar = build_instances::build_sidebar_instances(
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            &mut state.match_state,
+            rules_source,
+            state.shell_rules,
+            state.strings,
+            state.settings,
+        );
+        build_instances::update_minimap(
+            state.config,
+            state.renderer,
+            &mut state.match_state,
+            local_owner.as_deref(),
+        );
+        (ui, sidebar, after_ui)
+    };
     let after_sidebar = render_started.map(|_| Instant::now());
 
     // Phase 6: Upload all instances to GPU buffer pool.
@@ -745,40 +793,37 @@ pub fn render_game<S>(
     state.renderer.combat_light_renderer.prepare(
         &state.renderer.gpu,
         &combat_lights,
-        world_camera.screen_size,
-        [
-            state.match_state.input.camera_x(),
-            state.match_state.input.camera_y(),
-        ],
-        world_camera.zoom,
+        world_camera,
     );
     let after_lights = render_started.map(|_| Instant::now());
     let composition_view = state.renderer.combat_light_renderer.composition_view();
-    // The sidebar and its bar draw into their own surfaces at the Sidebar
-    // size.
-    let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
-        state.platform,
-        state.settings,
-        state.renderer,
-        state.frontend.screen,
-        state.match_state.match_presentation.sidebar_layout_spec(),
-    );
-    let renderer = &mut state.renderer;
-    let gpu = &renderer.gpu;
-    if let Some(surface) = renderer.sidebar_surface.as_mut() {
-        surface.set_frame(gpu.device(), gpu.queue(), sidebar_frame);
+    if !world_only_preview {
+        // The sidebar and its bar draw into their own surfaces at the Sidebar
+        // size.
+        let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
+            state.platform,
+            state.settings,
+            state.renderer,
+            state.frontend.screen,
+            state.match_state.match_presentation.sidebar_layout_spec(),
+        );
+        let renderer = &mut state.renderer;
+        let gpu = &renderer.gpu;
+        if let Some(surface) = renderer.sidebar_surface.as_mut() {
+            surface.set_frame(gpu.device(), gpu.queue(), sidebar_frame);
+        }
+        let surface = renderer.sidebar_surface.get_or_insert_with(|| {
+            crate::app::presentation::sidebar_surface::SidebarSurface::new(
+                gpu.device(),
+                gpu.queue(),
+                gpu.surface_format(),
+                &renderer.batch_renderer,
+                sidebar_frame,
+            )
+        });
+        surface.write_cameras(gpu.queue(), renderer.batch_renderer.ui_camera_uniform());
+        surface.prepare_packed(gpu.device(), &renderer.terrain_draw_renderer);
     }
-    let surface = renderer.sidebar_surface.get_or_insert_with(|| {
-        crate::app::presentation::sidebar_surface::SidebarSurface::new(
-            gpu.device(),
-            gpu.queue(),
-            gpu.surface_format(),
-            &renderer.batch_renderer,
-            sidebar_frame,
-        )
-    });
-    surface.write_cameras(gpu.queue(), renderer.batch_renderer.ui_camera_uniform());
-    surface.prepare_packed(gpu.device(), &renderer.terrain_draw_renderer);
     state.renderer.terrain_draw_renderer.prepare(
         state.renderer.gpu.device(),
         state.renderer.combat_light_renderer.composition_texture(),
@@ -982,6 +1027,7 @@ pub fn render_game<S>(
     let terrain = &mut state.renderer.terrain_draw_renderer;
     let gpu = &state.renderer.gpu;
     terrain.begin_surface_lines();
+    terrain.set_surface_line_subpixel_offset(surface_line_subpixel_offset(viewport, world_camera));
     let laser_draws = lasers
         .draws()
         .filter(|draw| !effect_hidden(draw.to.x, draw.to.y));
@@ -1066,12 +1112,21 @@ pub fn render_game<S>(
         state.match_state.as_view(),
         state.settings,
     );
-    state.renderer.terrain_draw_renderer.prepare_ion_blasts(
-        state.renderer.gpu.device(),
-        state.renderer.gpu.queue(),
-        &ion_blasts,
-        world_camera.zoom,
-    );
+    let camera_exact = [
+        state.match_state.input.camera_x(),
+        state.match_state.input.camera_y(),
+    ];
+    let ion_blast_offset = aligned_subpixel_offset(world_camera, camera_exact.map(f32::floor));
+    state
+        .renderer
+        .terrain_draw_renderer
+        .prepare_ion_blasts_with_offset(
+            state.renderer.gpu.device(),
+            state.renderer.gpu.queue(),
+            &ion_blasts,
+            world_camera.zoom,
+            ion_blast_offset,
+        );
     let after_effects = render_started.map(|_| Instant::now());
     #[cfg(feature = "perf")]
     let encoding_cpu = crate::app::diagnostics::perf_recorder::CpuStart::now();
@@ -1269,17 +1324,25 @@ pub(crate) fn tactical_surface_line_viewport(
         match_state.match_presentation.sidebar_layout_spec(),
         settings,
     );
-    let clip = [x, y, w, h].map(|v| (v as f32 / z) as i32);
+    let mut clip = [x, y, w, h].map(|v| (v as f32 / z) as i32);
+    let camera = surface_line_camera(
+        [match_state.input.camera_x(), match_state.input.camera_y()],
+        [x, y, w, h],
+        z,
+    );
+    let world_camera = renderer.batch_renderer.camera_uniform();
+    if world_camera.zoom > 1.0 {
+        let origin = [(camera[0] - clip[0]) as f32, (camera[1] - clip[1]) as f32];
+        let offset = aligned_subpixel_offset(world_camera, origin);
+        clip[2] += ((-offset[0]).max(0.0) / world_camera.zoom).ceil() as i32;
+        clip[3] += ((-offset[1]).max(0.0) / world_camera.zoom).ceil() as i32;
+    }
     crate::render::surface_line::SurfaceLineViewport {
-        camera: surface_line_camera(
-            [match_state.input.camera_x(), match_state.input.camera_y()],
-            [x, y, w, h],
-            z,
-        ),
+        camera,
         clip,
         z_origin_y: (2 * clip[1]).wrapping_sub(renderer.native_z_seed.pan()),
         // The wheel zoom times the Options scale (`render_game`).
-        zoom: renderer.batch_renderer.camera_uniform().zoom,
+        zoom: world_camera.zoom,
     }
 }
 
@@ -1292,6 +1355,39 @@ pub(crate) fn surface_line_camera(camera: [f32; 2], tactical: [u32; 4], zoom: f3
         camera[1] + tactical[1] as f32 / zoom,
     ]
     .map(|v| v.floor() as i32)
+}
+
+/// Target-pixel shift aligning a pass whose logical coordinates are relative to
+/// integer `origin` (typically a floored camera) with `world_camera`'s exact
+/// projected lattice `(world - world_camera.camera_pos) * zoom + subpixel_offset`.
+/// Zero when `world_camera.zoom <= 1.0`.
+pub(crate) fn aligned_subpixel_offset(
+    world_camera: crate::render::batch::CameraUniform,
+    origin: [f32; 2],
+) -> [f32; 2] {
+    if world_camera.zoom > 1.0 {
+        [
+            (origin[0] - world_camera.camera_pos[0]) * world_camera.zoom
+                + world_camera.subpixel_offset[0],
+            (origin[1] - world_camera.camera_pos[1]) * world_camera.zoom
+                + world_camera.subpixel_offset[1],
+        ]
+    } else {
+        [0.0, 0.0]
+    }
+}
+
+/// Target-pixel shift aligning floored surface-line logical coordinates
+/// (`viewport.camera - viewport.clip[0..2]`) with the zoomed world camera.
+fn surface_line_subpixel_offset(
+    viewport: crate::render::surface_line::SurfaceLineViewport,
+    world_camera: crate::render::batch::CameraUniform,
+) -> [f32; 2] {
+    let origin = [
+        (viewport.camera[0] - viewport.clip[0]) as f32,
+        (viewport.camera[1] - viewport.clip[1]) as f32,
+    ];
+    aligned_subpixel_offset(world_camera, origin)
 }
 
 /// Cover the space outside the playable rectangle even for observers and
@@ -1362,6 +1458,59 @@ fn map_border_covers_only_the_space_outside_the_playfield() {
                 );
             }
         }
+    }
+}
+
+#[cfg(all(test, tests_app_presentation_render))]
+#[test]
+fn aligned_subpixel_offset_locks_floored_passes_to_world_camera() {
+    use bytemuck::Zeroable;
+    let world = 350.0_f32;
+    for zoom in [1.03_f32, 1.5, 1.6, 2.0, 3.03, 4.0] {
+        for cam in [300.0_f32, 300.25, 300.49, 300.51, 300.75, 300.99, 301.01] {
+            let rounded = cam.round() + 0.0;
+            let sub = crate::render::batch::camera_subpixel_offset([cam, 0.0], [rounded, 0.0], zoom);
+            let world_camera = crate::render::batch::CameraUniform {
+                camera_pos: [rounded, 0.0],
+                zoom,
+                subpixel_offset: sub,
+                ..crate::render::batch::CameraUniform::zeroed()
+            };
+            let floored = cam.floor();
+            let [aligned, _] = aligned_subpixel_offset(world_camera, [floored, 0.0]);
+            let world_target = (world - rounded) * zoom + sub[0];
+            let floored_target = (world - floored) * zoom + aligned;
+            assert!(
+                (world_target - floored_target).abs() < 1e-4,
+                "zoom={zoom} cam={cam}: world={world_target} vs floored={floored_target}"
+            );
+        }
+    }
+}
+
+#[cfg(all(test, tests_app_presentation_render))]
+#[test]
+fn map_border_with_subpixel_margin_covers_shifted_viewport_edges() {
+    // At zoom 4 with subpixel_offset = +2 or -2, expanding the world view
+    // covers target pixels [0, target_w) with zero unmasked edge slivers.
+    for sub in [-2.0_f32, 2.0] {
+        let base = tactical_world_viewport([100.0, 50.0], [0, 0, 200, 100]);
+        let view = build_instances::expand_tactical_view_for_subpixel(base, [sub, sub]);
+        // Playfield starts inside the view so left/top/right/bottom border bands exist.
+        let bands = map_border(view, (120.0, 60.0, 160.0, 80.0));
+        let zoom = 4.0_f32;
+        let shift = 1.0 / 64.0;
+        let covers_target = |tx: f32, ty: f32| {
+            bands.iter().any(|band| {
+                let x0 = (band.position[0] - 100.0) * zoom + shift + sub;
+                let y0 = (band.position[1] - 50.0) * zoom + shift + sub;
+                let x1 = (band.position[0] + band.size[0] - 100.0) * zoom + shift + sub;
+                let y1 = (band.position[1] + band.size[1] - 50.0) * zoom + shift + sub;
+                tx + 0.5 >= x0 && tx + 0.5 < x1 && ty + 0.5 >= y0 && ty + 0.5 < y1
+            })
+        };
+        assert!(covers_target(0.0, 0.0), "top-left corner uncovered for sub={sub}");
+        assert!(covers_target(799.0, 399.0), "bottom-right corner uncovered for sub={sub}");
     }
 }
 
@@ -1507,7 +1656,7 @@ fn upload_to_gpu(
         state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
-    let (mut tooltip_fill, mut tooltip_border, mut tooltip_text) =
+    let (mut tooltip_fill, mut tooltip_border, mut tooltip_text, tooltip_sticky) =
         crate::app::input::tooltips::build_tooltip_instances(
             state.renderer,
             state.frontend.screen,
@@ -1515,6 +1664,13 @@ fn upload_to_gpu(
             rules,
             &mut tooltip_hud,
         );
+    if let Some([w, h]) = tooltip_sticky {
+        state
+            .match_state
+            .match_presentation
+            .tooltips_mut()
+            .record_sticky_size(w, h);
+    }
     state
         .match_state
         .match_presentation
@@ -1727,7 +1883,7 @@ fn upload_to_gpu(
             }
         };
 
-    // BeaconClass::Draw's label boxes (`beacon_labels`), in frame pixels.
+    // Beacon label boxes share the map label camera with their glyphs.
     let rules = crate::app::shell_rules::active_rules(
         rules_source,
         state.shell_rules,
@@ -1861,6 +2017,7 @@ fn upload_to_gpu(
         &world.building_status_text.instances,
     );
     pool.upload("fogged_objects", &world.fogged_objects.instances);
+    pool.upload_voxel_tables(&renderer.batch_renderer, renderer.unit_frame.voxel_tables());
     for (layer, objects) in world.object_layers.iter().enumerate() {
         pool.upload_page("object_layer", layer, &objects.instances);
         pool.upload_page("object_extras", layer, &objects.extras_instances);
@@ -1968,6 +2125,8 @@ fn upload_to_gpu(
     pool.upload_following("per_factory_cameo", &bar.cameo, ui_camera);
     pool.upload_following("per_factory_over", &bar.over, ui_camera);
     pool.upload_following("per_factory_text", &bar.text, ui_camera);
+    pool.upload("per_factory_tag_fill", &bar.tag_fill);
+    pool.upload("per_factory_tag_text", &bar.tag_text);
     pool.upload_following("per_factory_card_fill", &bar.card_fill, ui_camera);
     pool.upload_following("per_factory_card_cameo", &bar.card_cameo, ui_camera);
     pool.upload_following("per_factory_card_text", &bar.card_text, ui_camera);

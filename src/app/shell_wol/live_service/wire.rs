@@ -805,6 +805,13 @@ mod tests {
         let mut own = crate::rules::personal_rules::PersonalRules::default();
         own.set_terrain_deformation(true);
         own.set_superweapon_limit(i32::MAX);
+        own.set_building_production_queue(true);
+        own.set_fix_original_bugs(true);
+        own.set_unit_rebalance(true);
+        own.set_wasm_budget(u32::MAX);
+        own.set_automation_allowed(true);
+        let mut host_rules = HostRules::from_own(&own);
+        host_rules.retail_pathfinding = true;
         let options = SkirmishLaunchOptions {
             bans: crate::sim::game_options::RoomBans {
                 yuri: true,
@@ -813,9 +820,11 @@ mod tests {
                 stolen_tech: true,
             },
             no_harvester_auto_attack: true,
+            upgrade_crate_limit: 1024,
+            extra_upgrade_crates: true,
             teams: Some(*ROOM_TEAMS.end()),
             queue: vec!["Player28".into(), "Player29".into()],
-            host_rules: HostRules::from_own(&own),
+            host_rules,
             ..SkirmishLaunchOptions::default()
         };
         // A map without a [Digest] sends the reader's default.

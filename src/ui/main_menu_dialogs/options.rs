@@ -1049,6 +1049,45 @@ pub const DEFAULT_PLACEMENT_OFFSET: [i32; 2] = [-24, -32];
 #[cfg(target_os = "android")]
 pub const PLACEMENT_OFFSET_LIMIT: i32 = 64;
 
+/// Per-notch mouse-wheel zoom step in percent (`[VERA] WheelZoomStep=`,
+/// 1..=20%, default 4%).
+pub const WHEEL_ZOOM_STEP_MIN: u8 = 1;
+pub const WHEEL_ZOOM_STEP_DEFAULT: u8 = 4;
+pub const WHEEL_ZOOM_STEP_MAX: u8 = 20;
+
+/// Clamp a `[VERA] WheelZoomStep=` integer into the supported percentage range.
+pub fn clamp_wheel_zoom_step(value: i32) -> u8 {
+    value.clamp(i32::from(WHEEL_ZOOM_STEP_MIN), i32::from(WHEEL_ZOOM_STEP_MAX)) as u8
+}
+
+/// Wheel zoom spring smoothness (`[VERA] WheelZoomSmoothness=`, 0 = instant,
+/// 6 = default smooth glide, 10 = smoothest).
+pub const WHEEL_ZOOM_SMOOTHNESS_MIN: u8 = 0;
+pub const WHEEL_ZOOM_SMOOTHNESS_DEFAULT: u8 = 6;
+pub const WHEEL_ZOOM_SMOOTHNESS_MAX: u8 = 10;
+
+/// Clamp a `[VERA] WheelZoomSmoothness=` integer into the supported range.
+pub fn clamp_wheel_zoom_smoothness(value: i32) -> u8 {
+    value.clamp(
+        i32::from(WHEEL_ZOOM_SMOOTHNESS_MIN),
+        i32::from(WHEEL_ZOOM_SMOOTHNESS_MAX),
+    ) as u8
+}
+
+/// EVA Notification Compensation throttle level (`[VERA]
+/// EvaNotificationCompensation=`, 0 = Off, 1 = Low, 2 = Medium, 3 = High).
+pub const EVA_NOTIFICATION_COMPENSATION_MIN: u8 = 0;
+pub const EVA_NOTIFICATION_COMPENSATION_MAX: u8 = 3;
+pub const EVA_NOTIFICATION_COMPENSATION_DEFAULT: u8 = 0;
+
+/// Clamp a `[VERA] EvaNotificationCompensation=` integer into the supported range.
+pub fn clamp_eva_notification_compensation(value: i32) -> u8 {
+    value.clamp(
+        i32::from(EVA_NOTIFICATION_COMPENSATION_MIN),
+        i32::from(EVA_NOTIFICATION_COMPENSATION_MAX),
+    ) as u8
+}
+
 /// The sliders, in [`LauncherOptionsValues::positions`] order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherTrackbarId {
@@ -1062,10 +1101,16 @@ pub enum LauncherTrackbarId {
     HouseColorStrength,
     /// Number of build cameos shown per sidebar row.
     SidebarColumns,
+    /// Per-notch wheel zoom percentage (`1..=20`, default `4`).
+    WheelZoomStep,
+    /// Wheel zoom spring smoothness (`0..=10`, `0` = instant, default `6`).
+    WheelZoomSmoothness,
     #[cfg(target_os = "android")]
     PlacementOffsetX,
     #[cfg(target_os = "android")]
     PlacementOffsetY,
+    /// EVA Notification Compensation accessibility throttle (`0..=3`, `0` = Off).
+    EvaNotificationCompensation,
     /// The in-game menu's Game Speed, the slider of gamemd's Game Controls
     /// (`0xBBB` control `0x529`). The profile pack leaves it out: the menu
     /// sets it up with [`OptionsDialogState::set_in_game_controls`] and
@@ -1093,6 +1138,12 @@ impl LauncherTrackbarId {
                 "TXT_FASTER",
                 "TXT_FASTEST",
             ],
+            Self::EvaNotificationCompensation => &[
+                "VERA:EvaNotificationCompensationOff",
+                "VERA:EvaNotificationCompensationLow",
+                "VERA:EvaNotificationCompensationMedium",
+                "VERA:EvaNotificationCompensationHigh",
+            ],
             _ => &[],
         }
     }
@@ -1102,6 +1153,8 @@ impl LauncherTrackbarId {
             Self::Score | Self::Sound | Self::Voice => 10,
             Self::GameSpeed => crate::ui::shell::game_speed::MAX_POSITION as u8,
             Self::SidebarColumns => (SidebarColumns::ALL.len() - 1) as u8,
+            Self::WheelZoomStep => WHEEL_ZOOM_STEP_MAX - WHEEL_ZOOM_STEP_MIN,
+            Self::WheelZoomSmoothness => WHEEL_ZOOM_SMOOTHNESS_MAX - WHEEL_ZOOM_SMOOTHNESS_MIN,
             #[cfg(target_os = "android")]
             Self::PlacementOffsetX | Self::PlacementOffsetY => (PLACEMENT_OFFSET_LIMIT * 2) as u8,
             Self::HouseColorStrength => {
@@ -1117,6 +1170,8 @@ impl LauncherTrackbarId {
         match self {
             Self::HouseColorStrength => crate::rules::house_colors::STRENGTH_MIN as i32,
             Self::SidebarColumns => 2,
+            Self::WheelZoomStep => WHEEL_ZOOM_STEP_MIN as i32,
+            Self::WheelZoomSmoothness => WHEEL_ZOOM_SMOOTHNESS_MIN as i32,
             #[cfg(target_os = "android")]
             Self::PlacementOffsetX | Self::PlacementOffsetY => -PLACEMENT_OFFSET_LIMIT,
             _ => 0,
@@ -1241,10 +1296,6 @@ pub enum LauncherCheckboxId {
     /// super weapon type instead of one per Super. Default off; the next
     /// timer draw reads it.
     GroupedSuperTimers,
-    /// VERA improvement: computer players play the original game's AI in
-    /// place of VERA AI, a rule switch the next offline scenario reads
-    /// (`rules::personal_rules`, docs/en/vera-ai.md).
-    OriginalAi,
     /// Android experimental: in 6-tab mode, non-production Touch HUD drawers
     /// keep the 4-tab width rules (`[VERA] TouchHudCompactDrawers=`), under
     /// `ExperimentalMaster` and `SidebarSixTabs`.
@@ -1274,6 +1325,9 @@ pub enum LauncherCheckboxId {
     /// Experimental: draw the local player's build area perimeter while
     /// placing a building (`[VERA] BuildPerimeter=`), default on.
     BuildPerimeter,
+    /// Experimental: draw a translucent preview of the selected building while
+    /// placing (`[VERA] PlacementPreview=`), default off.
+    PlacementPreview,
     /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
@@ -1300,6 +1354,7 @@ impl LauncherCheckboxId {
                 | Self::LeftSupportPowerBar
                 | Self::LeftSupportPowerNumbers
                 | Self::BuildPerimeter
+                | Self::PlacementPreview
         )
     }
 
@@ -1424,7 +1479,6 @@ pub const ROWS: &[Row] = {
             Checkbox(BuildingProductionQueue),
             "BuildingProductionQueue"
         ),
-        row!(Gameplay, Checkbox(OriginalAi), "OriginalAI"),
         row!(Gameplay, Checkbox(AutoRepair), "AutoRepair"),
         #[cfg(target_os = "android")]
         row!(Gameplay, Checkbox(Ra2Mode), "Ra2Mode"),
@@ -1488,6 +1542,11 @@ pub const ROWS: &[Row] = {
         ),
         row!(Interface, Checkbox(DetailedEvaText), "DetailedEvaText"),
         row!(Interface, Checkbox(ConvenienceHelp), "ConvenienceHelp"),
+        row!(
+            Interface,
+            Slider(EvaNotificationCompensation),
+            "EvaNotificationCompensation"
+        ),
         row!(Audio, List(AudioOutput), "AudioOutput"),
         row!(
             Audio,
@@ -1517,6 +1576,8 @@ pub const ROWS: &[Row] = {
         row!(Controls, Checkbox(RightClickOrders), "RightClickOrders"),
         row!(Controls, Checkbox(MinimapBeacons), "MinimapBeacons"),
         row!(Controls, Checkbox(MouseWheelZoom), "MouseWheelZoom"),
+        row!(Controls, Slider(WheelZoomStep), "WheelZoomStep"),
+        row!(Controls, Slider(WheelZoomSmoothness), "WheelZoomSmoothness"),
         row!(Controls, Checkbox(ScrollWheelQueue), "ScrollWheelQueue"),
         #[cfg(target_os = "android")]
         row!(Controls, Checkbox(TouchControls), "TouchControls"),
@@ -1557,6 +1618,7 @@ pub const ROWS: &[Row] = {
             "ExperimentalMaster"
         ),
         row!(Experimental, Checkbox(BuildPerimeter), "BuildPerimeter"),
+        row!(Experimental, Checkbox(PlacementPreview), "PlacementPreview"),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
         row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]
@@ -1717,6 +1779,12 @@ pub enum LauncherOptionsEvent {
     SetWindowSizeRequested,
     /// VERA's team-colour strength, as the level the profile stores.
     HouseColorStrengthChanged(u8),
+    /// Per-notch wheel zoom percentage (`1..=20`).
+    WheelZoomStepChanged(u8),
+    /// Wheel zoom spring smoothness (`0..=10`).
+    WheelZoomSmoothnessChanged(u8),
+    /// EVA Notification Compensation throttle level (`0..=3`).
+    EvaNotificationCompensationChanged(u8),
     #[cfg(target_os = "android")]
     PlacementOffsetChanged([i32; 2]),
     ScorePreview(f32),
@@ -1818,6 +1886,11 @@ impl Default for LauncherOptionsValues {
             (S::Score, 4),
             (S::Sound, 7),
             (S::Voice, 7),
+            (S::WheelZoomStep, WHEEL_ZOOM_STEP_DEFAULT - WHEEL_ZOOM_STEP_MIN),
+            (
+                S::WheelZoomSmoothness,
+                WHEEL_ZOOM_SMOOTHNESS_DEFAULT - WHEEL_ZOOM_SMOOTHNESS_MIN,
+            ),
         ] {
             positions[id as usize] = value;
         }
@@ -2015,10 +2088,15 @@ impl OptionsDialogState {
         ] {
             values[id] = admitted_initial_position(i64::from(values[id]), id.maximum());
         }
-        // VERA's own slider takes the top level for a position past its range:
-        // there is no boost above it to ask for.
-        let strength = Slider::HouseColorStrength;
-        values[strength] = values[strength].min(strength.maximum());
+        // VERA's own sliders clamp past-the-end positions to their top level.
+        for id in [
+            Slider::HouseColorStrength,
+            Slider::WheelZoomStep,
+            Slider::WheelZoomSmoothness,
+            Slider::EvaNotificationCompensation,
+        ] {
+            values[id] = values[id].min(id.maximum());
+        }
         Self {
             labels,
             values,
@@ -2323,17 +2401,29 @@ impl OptionsDialogState {
                 LauncherOptionsEvent::SidebarColumnsSelected(columns)
             }
             // 61E609..61E6DD: a changed position plays the cue. Game Speed
-            // applies when the menu closes. The strength is a once-per-drag
-            // setting rather than a live preview: the battle it applies to
-            // loads later, and the accept writes it out.
+            // applies when the menu closes. VERA's own sliders publish their
+            // stored value immediately.
             id => {
                 self.pending_cues.push(PageCue::ListClick);
-                if id != LauncherTrackbarId::HouseColorStrength {
-                    return;
+                match id {
+                    LauncherTrackbarId::HouseColorStrength => {
+                        LauncherOptionsEvent::HouseColorStrengthChanged(
+                            position + crate::rules::house_colors::STRENGTH_MIN,
+                        )
+                    }
+                    LauncherTrackbarId::WheelZoomStep => {
+                        LauncherOptionsEvent::WheelZoomStepChanged(position + WHEEL_ZOOM_STEP_MIN)
+                    }
+                    LauncherTrackbarId::WheelZoomSmoothness => {
+                        LauncherOptionsEvent::WheelZoomSmoothnessChanged(
+                            position + WHEEL_ZOOM_SMOOTHNESS_MIN,
+                        )
+                    }
+                    LauncherTrackbarId::EvaNotificationCompensation => {
+                        LauncherOptionsEvent::EvaNotificationCompensationChanged(position)
+                    }
+                    _ => return,
                 }
-                LauncherOptionsEvent::HouseColorStrengthChanged(
-                    position + crate::rules::house_colors::STRENGTH_MIN,
-                )
             }
         };
         self.pending_events.push(event);
@@ -2354,6 +2444,8 @@ impl OptionsDialogState {
         match id {
             #[cfg(target_os = "android")]
             LauncherCheckboxId::ClassicTouch => !self.values[LauncherCheckboxId::TouchControls],
+            #[cfg(target_os = "android")]
+            LauncherCheckboxId::TouchCameraStick => self.values[LauncherCheckboxId::TouchControls],
             LauncherCheckboxId::LeftSupportPowerNumbers => {
                 self.values[LauncherCheckboxId::ExperimentalMaster]
                     && self.values[LauncherCheckboxId::LeftSupportPowerBar]
@@ -2508,6 +2600,16 @@ impl OptionsDialogState {
     pub fn house_color_strength(&self) -> u8 {
         self.values[LauncherTrackbarId::HouseColorStrength]
             + crate::rules::house_colors::STRENGTH_MIN
+    }
+
+    /// Per-notch wheel zoom percentage (`1..=20`).
+    pub fn wheel_zoom_step(&self) -> u8 {
+        self.values[LauncherTrackbarId::WheelZoomStep] + WHEEL_ZOOM_STEP_MIN
+    }
+
+    /// Wheel zoom spring smoothness (`0..=10`).
+    pub fn wheel_zoom_smoothness(&self) -> u8 {
+        self.values[LauncherTrackbarId::WheelZoomSmoothness] + WHEEL_ZOOM_SMOOTHNESS_MIN
     }
 }
 
@@ -2819,5 +2921,21 @@ mod tests {
                 "{setting:?}"
             );
         }
+    }
+
+    #[test]
+    fn eva_notification_compensation_slider_emits_its_level() {
+        let mut dialog = state(true);
+        for level in 1..=3 {
+            dialog.set_trackbar_position(LauncherTrackbarId::EvaNotificationCompensation, level);
+        }
+        assert_eq!(
+            dialog.drain_output().events,
+            vec![
+                LauncherOptionsEvent::EvaNotificationCompensationChanged(1),
+                LauncherOptionsEvent::EvaNotificationCompensationChanged(2),
+                LauncherOptionsEvent::EvaNotificationCompensationChanged(3),
+            ]
+        );
     }
 }

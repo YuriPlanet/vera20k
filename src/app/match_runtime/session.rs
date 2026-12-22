@@ -44,6 +44,7 @@ mod start;
 pub use cooperative_round::{
     CooperativeRoundEvent, CooperativeRoundOptions, CooperativeRoundState, CooperativeRoundStep,
 };
+pub use network_map::NetworkMapChange;
 pub use stage_result::{CampaignResult, StageHandoff, StageProgress};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1085,6 +1086,18 @@ impl MatchSession {
         admission.remove(index);
         if index < launch.local_player_index {
             launch.local_player_index -= 1;
+        }
+        // A controller can occupy a Closed extra row, then keep it
+        // when a larger map makes it a player seat. A normal departure
+        // frees that seat. Kicks already detached their row and must
+        // leave the host's new choice alone.
+        if self.host
+            && self.network_several_observers()
+            && let Some(row) = removed.raw_slot_index
+            && row < self.network_player_row_limit()
+            && self.network_vacancy(row) == Some(NetworkVacancy::Closed)
+        {
+            self.set_network_row_kind(row, NetworkRowKind::Open)?;
         }
         self.keep_spectator_row()
     }

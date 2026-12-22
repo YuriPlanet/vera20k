@@ -112,6 +112,29 @@ fn retained_reader_ini(ini: IniFile, unread_weapons: bool, constructor_idle: boo
     IniFile::from_str(&text)
 }
 
+/// Whether `ini/<file>` is the exact oracle corpus. A present but different
+/// file (a machine-local extract holding the RA2 base ARTMD rather than YR's
+/// embedded one, #6038 / #6046) skips like a missing file does, so a fixture
+/// mismatch is not reported as a mission regression;
+/// `VERA20K_REQUIRE_RETAIL_INI=1` still fails such a run.
+fn fixture_matches_oracle(file: &str, bytes: &[u8], expected: &str) -> bool {
+    let local = crate::util::sha256::sha256_hex(bytes);
+    if local == expected {
+        return true;
+    }
+    let message = format!(
+        "ini/{file} is not the oracle corpus (local {}…, {} bytes; oracle {}…); see #6038",
+        &local[..12],
+        bytes.len(),
+        &expected[..12]
+    );
+    if crate::rules::retail_ini_fixture::require_retail_ini() {
+        panic!("{message} (VERA20K_REQUIRE_RETAIL_INI is set)");
+    }
+    eprintln!("SKIPPED: {message} (set VERA20K_REQUIRE_RETAIL_INI=1 to fail)");
+    false
+}
+
 /// Its inputs are the fixed retail files and the oracle, so each context's
 /// rules are built once per test process; every caller gets its own copy.
 fn rules_with_native_reader_context(unread_weapons: bool, context: &str) -> Option<RuleSet> {
@@ -131,14 +154,19 @@ fn build_rules_with_native_reader_context(unread_weapons: bool, context: &str) -
     };
     let rules_bytes = crate::rules::retail_ini_fixture::retail_ini_bytes("rulesmd.ini")?;
     let art_bytes = crate::rules::retail_ini_fixture::retail_ini_bytes("artmd.ini")?;
-    assert_eq!(
-        crate::util::sha256::sha256_hex(&rules_bytes),
-        native["inputs"]["layers"][0]["sha256"].as_str().unwrap()
+    let rules_match = fixture_matches_oracle(
+        "rulesmd.ini",
+        &rules_bytes,
+        native["inputs"]["layers"][0]["sha256"].as_str().unwrap(),
     );
-    assert_eq!(
-        crate::util::sha256::sha256_hex(&art_bytes),
-        native["inputs"]["art_sha256"].as_str().unwrap()
+    let art_match = fixture_matches_oracle(
+        "artmd.ini",
+        &art_bytes,
+        native["inputs"]["art_sha256"].as_str().unwrap(),
     );
+    if !rules_match || !art_match {
+        return None;
+    }
     let mut layers = RulesLayerStack::new(retained_reader_ini(
         IniFile::from_bytes(&rules_bytes).unwrap(),
         unread_weapons,

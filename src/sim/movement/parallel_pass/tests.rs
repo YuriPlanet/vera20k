@@ -3,6 +3,7 @@ use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
 use crate::sim::movement::drive_locomotion::DriveLocomotionRuntime;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::track_process::TrackProgress;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 fn compute_movement_batch(

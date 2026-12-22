@@ -5,10 +5,12 @@
 //! - **Exports.** `buffer(i32) -> i32`, `open(i32, i32) -> i32`,
 //!   `decrypt_block(i32, i64, i32, i32, i32) -> i32` and `close(i32)`, all of them; a module
 //!   without one, or with another signature, does not load.
-//! - **Faults.** Running out of budget, a trap or an invalid argument fails that call only: the
-//!   decoder stays loaded, so one damaged file does not stop the others.
+//! - **Faults.** Running out of budget, exceeding the wall-clock deadline, a trap or an invalid
+//!   argument marks the instance faulted ([`DecoderModuleOn::is_faulted`]) so callers can reload
+//!   from a fresh handoff instead of reusing potentially corrupted guest state.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use wasmparser::ValType;
 
@@ -18,6 +20,11 @@ use crate::instrument;
 use crate::module::{self, Arg, Runtime, World, export_shaped, invoke, invoke_i32};
 use crate::sections::Sections;
 use crate::{Fault, LoadError, PAGE_BYTES};
+
+/// Default per-call wall-clock deadline for native content decoders so a slow
+/// or malicious decoder cannot stall callers past a few seconds even when a
+/// large block carries a high operation budget on an interpreted backend.
+pub const DECODER_CALL_DEADLINE: Duration = Duration::from_secs(10);
 
 const EXPORTS: [(&str, &[ValType], &[ValType]); 4] = [
     ("buffer", &[ValType::I32], &[ValType::I32]),
@@ -42,6 +49,7 @@ fn describe(fault: Fault) -> String {
 /// One loaded content decoder.
 pub struct DecoderModuleOn<R> {
     rt: R,
+    faulted: bool,
 }
 
 #[allow(private_bounds)]
@@ -59,12 +67,32 @@ impl<R: Runtime> DecoderModuleOn<R> {
         }
         let mut ctx = Ctx::new(Arc::new(Sections::default()));
         ctx.session = session.into();
-        let rt = R::instantiate(&rewritten.bytes, ctx, World::Decoder).map_err(LoadError::Invalid)?;
-        Ok(Self { rt })
+        let mut rt = R::instantiate(&rewritten.bytes, ctx, World::Decoder).map_err(LoadError::Invalid)?;
+        rt.set_deadline(Some(DECODER_CALL_DEADLINE));
+        Ok(Self { rt, faulted: false })
+    }
+
+    /// Overrides the per-call wall-clock deadline enforced on native runtimes.
+    pub fn set_deadline(&mut self, deadline: Duration) {
+        self.rt.set_deadline(Some(deadline.max(Duration::from_millis(1))));
+    }
+
+    /// Whether any guest call on this instance trapped, exhausted its budget,
+    /// exceeded its wall-clock deadline, or violated a host call invariant.
+    /// Normal guest error returns (such as `open` or `decrypt_block` returning
+    /// a negative status) leave this false.
+    pub fn is_faulted(&self) -> bool {
+        self.faulted
     }
 
     fn call(&mut self, name: &str, args: &[Arg], budget: u64) -> Result<i32, String> {
-        invoke_i32(&mut self.rt, name, args, budget).map(|(_, value)| value).map_err(describe)
+        match invoke_i32(&mut self.rt, name, args, budget) {
+            Ok((_, value)) => Ok(value),
+            Err(fault) => {
+                self.faulted = true;
+                Err(describe(fault))
+            }
+        }
     }
 
     /// Where the module's area of `len` bytes starts in its memory.
@@ -113,7 +141,9 @@ impl<R: Runtime> DecoderModuleOn<R> {
     }
 
     pub fn close(&mut self, file: u32) {
-        let _ = invoke(&mut self.rt, "close", &[Arg::I32(file as i32)], DECODER_CALL_BUDGET);
+        if invoke(&mut self.rt, "close", &[Arg::I32(file as i32)], DECODER_CALL_BUDGET).is_err() {
+            self.faulted = true;
+        }
     }
 
     /// The lines the decoder logged since the last call.

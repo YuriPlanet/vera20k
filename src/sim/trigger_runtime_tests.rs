@@ -1,6 +1,11 @@
 use super::*;
 use std::collections::HashMap;
 
+pub(super) use super::ingress_fixture::{
+    event_ingress_fixture, event_ingress_fixture_with_rules, install_event_ingress_map,
+    spawn_event_ingress_unit, trigger_fixture_map,
+};
+use super::ingress_fixture::{install_map_triggers, trigger_type_index};
 use crate::map::entities::EntityCategory;
 use crate::map::waypoints::Waypoint;
 use crate::sim::game_entity::GameEntity;
@@ -18,11 +23,6 @@ use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::rebuild_zone_grid;
 use crate::sim::world::rng_state;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
-pub(super) use super::ingress_fixture::{
-    event_ingress_fixture, event_ingress_fixture_with_rules, install_event_ingress_map,
-    spawn_event_ingress_unit, trigger_fixture_map,
-};
-use super::ingress_fixture::{install_map_triggers, trigger_type_index};
 
 #[test]
 fn local_reload_matches_original_reader_histories() {
@@ -669,10 +669,7 @@ fn object_damage_tags_spring_before_techno_and_reread_the_source_house_index() {
         1,
         &mut FrameEffects::default(),
     );
-    assert_eq!(
-        sim.substrate.entities.health(victim).unwrap().current(),
-        79
-    );
+    assert_eq!(sim.substrate.entities.health(victim).unwrap().current(), 79);
     assert_eq!(
         sim.substrate.entities.get(victim).unwrap().owner(),
         houses[1]
@@ -1720,4 +1717,173 @@ fn fullscreen_mission_movies_resume_superweapon_orders_and_pending_deletion() {
             .count(),
         1
     );
+}
+
+#[test]
+fn poll_skips_unexpired_timer_logic_tags_and_dispatches_expired_once() {
+    let (mut sim, rules, overlay, _) = event_ingress_fixture();
+    sim.session.set_binary_frame_for_test(0);
+    install_event_ingress_map(
+        &mut sim,
+        &rules,
+        "[Triggers]\nTIMER=Country0,<none>,Timer,0,1,1,1,0\n\
+         [Events]\nTIMER=1,13,0,8\n\
+         [Actions]\nTIMER=1,28,0,42,0,0,0,0,A\n\
+         [Tags]\nTIMER_TAG=0,Timer,TIMER\n",
+    );
+    assert_eq!(sim.trigger_runtime.logic_tags.len(), 1);
+    let due = 8 * LOGICAL_FRAMES_PER_SECOND as u32;
+    sim.session.set_binary_frame_for_test(due - 1);
+    sim.trigger_runtime.clear_poll_dispatch_calls_for_test();
+    sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
+    assert_eq!(sim.trigger_runtime.poll_dispatch_calls_for_test(), 0);
+    assert!(!global_variables(&sim.trigger_runtime)[42]);
+
+    sim.session.set_binary_frame_for_test(due);
+    sim.trigger_runtime.clear_poll_dispatch_calls_for_test();
+    sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
+    assert_eq!(sim.trigger_runtime.poll_dispatch_calls_for_test(), 1);
+    assert!(global_variables(&sim.trigger_runtime)[42]);
+}
+
+#[test]
+fn poll_dispatches_a_non_timer_logic_tag_only_once() {
+    let (mut sim, rules, overlay, _) = event_ingress_fixture();
+    install_event_ingress_map(
+        &mut sim,
+        &rules,
+        "[Triggers]\nGATED=Country0,<none>,Gated,0,1,1,1,0\n\
+         [Events]\nGATED=1,23,0,0\n\
+         [Actions]\nGATED=1,28,0,41,0,0,0,0,A\n\
+         [Tags]\nGATED_TAG=0,Gated,GATED\n",
+    );
+    assert_eq!(sim.trigger_runtime.logic_tags.len(), 1);
+    sim.trigger_runtime.clear_poll_dispatch_calls_for_test();
+    sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
+    assert_eq!(sim.trigger_runtime.poll_dispatch_calls_for_test(), 1);
+    assert!(!global_variables(&sim.trigger_runtime)[41]);
+}
+
+#[test]
+fn poll_rechecks_a_condition_when_a_later_event_shares_its_completion_bit() {
+    // The short linked trigger is visited first. In the long one the reader
+    // prepends conditions. The first check fails, then the crate event at
+    // index 32 latches bit zero. The next poll can fire this frame.
+    let map = format!(
+        "[Triggers]\nLONG=Country0,SHORT,Long,0,1,1,1,0\n\
+         SHORT=Country0,<none>,Short,0,1,1,1,0\n\
+         [Events]\nSHORT=1,23,0,0\nLONG=33,50,0,0,{}23,0,0\n\
+         [Actions]\nLONG=1,28,0,42,0,0,0,0,A\n\
+         [Tags]\nTAG=2,Long,LONG\n",
+        "13,0,0,".repeat(31)
+    );
+    for traced in [true, false] {
+        let (mut sim, rules, overlay, _) = event_ingress_fixture();
+        sim.session.set_binary_frame_for_test(0);
+        install_event_ingress_map(&mut sim, &rules, &map);
+        sim.record_trigger_springs(traced);
+        sim.trigger_runtime.mark_crate_pickup_event();
+        sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
+        assert!(
+            global_variables(&sim.trigger_runtime)[42],
+            "traced={traced}"
+        );
+    }
+}
+
+#[test]
+fn poll_forwards_the_last_matching_house_after_a_crate_pickup() {
+    for traced in [true, false] {
+        let (mut sim, rules, overlay, houses) = event_ingress_fixture();
+        install_event_ingress_map(
+            &mut sim,
+            &rules,
+            "[Triggers]\nT=Country0,<none>,Crate,0,1,1,1,0\n\
+             [Events]\nT=3,23,0,0,50,0,0,8,0,0\n\
+             [Tags]\nTAG=0,Crate,T\n",
+        );
+        // Restored events can carry houses even on conditions that never
+        // set one during play. Only the first poll matches the crate.
+        let typ = trigger_type_index(&sim, "T");
+        let live = sim.trigger_runtime.trigger_order[0];
+        for (ordinal, house) in [houses[0], houses[1]].into_iter().enumerate() {
+            sim.trigger_runtime
+                .set_event_retained_house_for_test(typ, ordinal, Some(house));
+        }
+        sim.record_trigger_springs(traced);
+        sim.trigger_runtime.mark_crate_pickup_event();
+        sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
+        assert_eq!(
+            sim.trigger_runtime.trigger(live).unwrap().retained_house,
+            Some(houses[0]),
+            "traced={traced}"
+        );
+    }
+}
+
+#[test]
+fn poll_preserves_random_timer_resets_without_a_spring() {
+    for traced in [true, false] {
+        let (mut sim, rules, overlay, _) =
+            event_ingress_fixture_with_rules("[BuildingTypes]\n0=POWR\n[POWR]\nStrength=1000\n");
+        sim.session.set_binary_frame_for_test(0);
+        // No power plant makes event 57 persist. Each reset draws for 51,
+        // then 13 leaves the shared timer due. With no attachments this
+        // repeat-on-all tag never fires, so both polls must reset the timer.
+        install_event_ingress_map(
+            &mut sim,
+            &rules,
+            "[Triggers]\nT=Country0,<none>,Timer,0,1,1,1,0\n\
+             [Events]\nT=3,13,0,0,51,0,2,57,0,0\n\
+             [Actions]\nT=1,28,0,42,0,0,0,0,A\n\
+             [Tags]\nTAG=1,Timer,T\n",
+        );
+        sim.record_trigger_springs(traced);
+        let mut expected = sim.scenario_rng.clone();
+        for _ in 0..2 {
+            expected.next_range_i32_inclusive(0, 2);
+        }
+        sim.advance_triggers(&rules, Some(&overlay), &mut FrameEffects::default());
+        assert!(!global_variables(&sim.trigger_runtime)[42]);
+        assert!(
+            sim.scenario_rng.logical_state() == expected.logical_state(),
+            "traced={traced}"
+        );
+    }
+}
+
+#[test]
+fn trigger_trace_names_repeated_houses_by_stored_name() {
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::house_state::HouseState;
+    use crate::sim::trigger_runtime::trace::TriggerTraceEvent;
+
+    let mut sim = Simulation::with_seed(3);
+    let duplicate = sim.interner.intern("\0HOUSE:1:GDI");
+    let mut house = HouseState::new(duplicate, 0, None, false, 1000, 10);
+    house.initialize_scenario_name("GDI");
+    sim.houses.register(house);
+    sim.trigger_runtime.house_tags.insert(duplicate, Vec::new());
+    sim.record_trigger_springs(true);
+    let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
+    sim.raise_house_tags(duplicate, &rules, None, &mut FrameEffects::default());
+    let (_, events) = sim.take_trigger_trace();
+    let init_houses = events
+        .iter()
+        .find_map(|event| match event {
+            TriggerTraceEvent::Init { houses, .. } => Some(houses),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(init_houses, &vec![("GDI".to_owned(), Vec::new())]);
+    let raised: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            TriggerTraceEvent::HouseRaise { house, .. } => Some(house.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(raised, ["GDI", "GDI"]);
+    let encoded = serde_json::to_string(&events).unwrap();
+    assert!(!encoded.contains("HOUSE:") && !encoded.contains("\\u0000"));
 }

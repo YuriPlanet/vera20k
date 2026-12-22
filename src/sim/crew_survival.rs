@@ -63,12 +63,6 @@
 //!     retains the previous cloak state. Ordinary in-playfield MTNK
 //!     passengers do not meet this gate; cloakable passengers at the map
 //!     edge remain a separate placement limitation.
-//!   - The selection hand-over reads `HouseClass::IsHumanPlayer
-//!     @ 0x0050B6F0` as "owned by the local player". That is its skirmish
-//!     arm. In a campaign it admits any house with IsHuman (`+0x1EC`) or
-//!     PlayerControl (`+0x1ED`). Trigger: a selected unit of a
-//!     player-controlled allied campaign house dying. Effect: its escapees
-//!     and crewman stay unselected. Frequency: rare.
 //!   - A foreign open-topped escapee's Assign_Target(NULL) runs
 //!     `InfantryClass::Assign_Target`'s head (`0x0051B203..0x0051B24F`).
 //!     The head clears the fire latch `+0x68D`, then forces Deployed,
@@ -203,7 +197,7 @@ impl CrewUnlimbo {
 /// What `UnitClass::ReceiveDamage` holds for a dying transport's passenger
 /// block: the killing call's attacker (arg4, credited for each passenger that
 /// dies) and IgnoreDefenses (arg5), and whether the unit was selected by the
-/// local player on entry (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
+/// human player on entry (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
 /// `HouseClass::IsHumanPlayer @ 0x0050B6F0`), before the kill's Destroy
 /// callback (`ObjectClass::Detach_All @ 0x005F5280`) deselected it.
 #[derive(Clone, Copy, Debug)]

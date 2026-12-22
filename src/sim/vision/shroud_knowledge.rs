@@ -7,11 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
 #[cfg(test)]
-use vera20k_sim_world::sim::vision::shroud_knowledge_state::SightRefreshTimers;
+pub use crate::sim::vision::shroud_knowledge_state::SightRefreshTimers;
 #[cfg(test)]
-use vera20k_sim_world::sim::vision::shroud_knowledge_state::{
-    SightRefreshClient, SightRefreshClients,
-};
+use crate::sim::vision::shroud_knowledge_state::{SightRefreshClient, SightRefreshClients};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ShroudKnowledge {
@@ -52,7 +50,7 @@ impl ShroudKnowledge {
         self.gap_counter
     }
 
-    pub(crate) fn friendly_gap_counter(&self) -> i32 {
+    pub fn friendly_gap_counter(&self) -> i32 {
         self.friendly_gap_counter
     }
 
@@ -87,7 +85,7 @@ impl ShroudKnowledge {
 
     /// Sees for this frame only ([`Self::see_this_frame`]).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn transient_visible(&self) -> bool {
+    pub fn transient_visible(&self) -> bool {
         self.transient_visible
     }
 
@@ -235,7 +233,7 @@ impl ShroudKnowledge {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn set_counter_for_test(&mut self, value: i32) {
+    pub fn set_counter_for_test(&mut self, value: i32) {
         self.counter = value;
     }
 
@@ -249,13 +247,13 @@ impl ShroudKnowledge {
         self.pending = value;
     }
 
-    #[cfg(test)]
-    pub(super) fn set_local_sources_for_test(&mut self, value: u32) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_local_sources_for_test(&mut self, value: u32) {
         self.local_sources = value;
     }
 
-    #[cfg(test)]
-    pub(super) fn set_transient_visible_for_test(&mut self, value: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_transient_visible_for_test(&mut self, value: bool) {
         self.transient_visible = value;
     }
 
@@ -414,7 +412,7 @@ impl Hash for SightAdmission {
     }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
 

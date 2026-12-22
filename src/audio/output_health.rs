@@ -186,7 +186,18 @@ impl OutputHealth {
             self.choice = choice;
             self.next_target_check_ms = 0;
             self.next_try_ms = 0;
+            self.tried_generation = 0;
         }
+    }
+
+    /// Carry retry and target-check backoff onto a freshly opened stream's
+    /// health so a flaky device that opens `Ok` and immediately reports itself
+    /// lost cannot reopen faster than [`RETRY_MS`], and a fallback open does
+    /// not re-probe a failing target before [`TARGET_CHECK_MS`].
+    pub(crate) fn carry_schedule_from(&mut self, previous: &Self, now_ms: u64) {
+        self.next_try_ms = previous.next_try_ms.max(now_ms.saturating_add(RETRY_MS));
+        self.next_target_check_ms = now_ms.saturating_add(TARGET_CHECK_MS);
+        self.tried_generation = previous.tried_generation;
     }
 
     /// The error callback for this output's stream. Only a device that is
@@ -195,7 +206,7 @@ impl OutputHealth {
     pub fn callback(
         &self,
         output: &'static str,
-    ) -> impl FnMut(StreamError) + Send + Clone + 'static {
+    ) -> impl FnMut(StreamError) + Send + Clone + 'static + use<> {
         let lost = Arc::clone(&self.lost);
         move |error| {
             if !matches!(
@@ -204,7 +215,7 @@ impl OutputHealth {
             ) {
                 return;
             }
-            if !lost.swap(true, Ordering::AcqRel) {
+            if !lost.swap(true, Ordering::SeqCst) {
                 log::error!("{output} output lost: {error}");
             }
         }
@@ -236,31 +247,42 @@ impl OutputHealth {
         self.reopen_due_with(now_ms, newer_generation, || target_id(choice.as_ref()))
     }
 
-    fn reopen_due_with(
+    pub(crate) fn reopen_due_with(
         &mut self,
         now_ms: u64,
         newer_generation: Option<u64>,
         target: impl FnOnce() -> Option<DeviceId>,
     ) -> bool {
         if let Some(generation) = newer_generation
-            && generation != self.tried_generation
+            && generation > self.tried_generation
         {
             self.tried_generation = generation;
             self.next_try_ms = now_ms.saturating_add(RETRY_MS);
+            self.next_target_check_ms = self
+                .next_target_check_ms
+                .max(now_ms.saturating_add(RETRY_MS));
             return true;
         }
-        if now_ms < self.next_try_ms {
-            return false;
-        }
-        if newer_generation.is_some() || self.lost.load(Ordering::Acquire) {
+        if (newer_generation.is_some() || self.lost.load(Ordering::Acquire))
+            && now_ms >= self.next_try_ms
+        {
             self.next_try_ms = now_ms.saturating_add(RETRY_MS);
+            let target_delay = if newer_generation.is_some() {
+                RETRY_MS
+            } else {
+                TARGET_CHECK_MS
+            };
+            self.next_target_check_ms = self
+                .next_target_check_ms
+                .max(now_ms.saturating_add(target_delay));
             return true;
         }
         if self.opened_on.is_none() || now_ms < self.next_target_check_ms {
             return false;
         }
-        self.next_target_check_ms = now_ms.saturating_add(TARGET_CHECK_MS);
         let moved = target().is_some_and(|id| Some(&id) != self.opened_on.as_ref());
+        self.next_target_check_ms =
+            now_ms.saturating_add(if moved { RETRY_MS } else { TARGET_CHECK_MS });
         if moved {
             // A target that will not open is tried again after the retry
             // period, not on every check.
@@ -402,5 +424,145 @@ mod tests {
         assert!(health.reopen_due_with(1, None, || Some(id("headset"))));
         assert_eq!(parse_choice("  "), None);
         assert_eq!(parse_choice("not a device id"), None);
+    }
+
+    /// A flaky device that opens `Ok` and immediately fires `DeviceNotAvailable`
+    /// must not reopen again until `RETRY_MS` elapses; picking another device
+    /// in Options clears the backoff immediately.
+    #[test]
+    fn carry_schedule_from_throttles_flaky_immediate_lost_reopen_to_retry_ms() {
+        let host = rodio::cpal::default_host().id();
+        let id = |name: &str| DeviceId(host, name.into());
+
+        let mut old = OutputHealth::for_opened(None, Some(id("bt-headset")));
+        old.callback("Music")(StreamError::DeviceNotAvailable);
+        assert!(old.reopen_due_with(1_000, None, || Some(id("bt-headset"))));
+
+        // Reopen succeeded at t = 1_000, then the flaky stream died right away.
+        let mut reopened = OutputHealth::for_opened(None, Some(id("bt-headset")));
+        reopened.carry_schedule_from(&old, 1_000);
+        reopened.callback("Music")(StreamError::StreamInvalidated);
+        assert!(reopened.is_lost());
+
+        assert!(
+            !reopened.reopen_due_with(1_001, None, || Some(id("bt-headset"))),
+            "immediate post-open loss must not thrash on the next frame"
+        );
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS, None, || Some(id("bt-headset"))),
+            "lost-device reopen must wait for RETRY_MS, not TARGET_CHECK_MS"
+        );
+        assert!(!reopened.reopen_due_with(1_000 + RETRY_MS - 1, None, || Some(id("bt-headset"))));
+        assert!(reopened.reopen_due_with(1_000 + RETRY_MS, None, || Some(id("bt-headset"))));
+
+        // Explicit Options pick clears backoff immediately.
+        let mut chosen = OutputHealth::for_opened(None, Some(id("bt-headset")));
+        chosen.carry_schedule_from(&reopened, 1_000 + RETRY_MS);
+        chosen.callback("Music")(StreamError::DeviceNotAvailable);
+        assert!(!chosen.reopen_due_with(1_000 + RETRY_MS + 16, None, || Some(id("bt-headset"))));
+        chosen.set_choice(Some(id("speakers")));
+        assert!(chosen.reopen_due_with(1_000 + RETRY_MS + 16, None, || Some(id("speakers"))));
+    }
+
+    /// When fallback scanning opens another healthy device while the default is
+    /// still broken, target re-probing waits `TARGET_CHECK_MS` (not the next
+    /// frame), failed target probes back off by `RETRY_MS`, and `set_choice`
+    /// resets the schedule immediately.
+    #[test]
+    fn carry_schedule_from_throttles_fallback_target_reprobe_and_set_choice_resets() {
+        let host = rodio::cpal::default_host().id();
+        let id = |name: &str| DeviceId(host, name.into());
+
+        let mut old = OutputHealth::for_opened(None, Some(id("broken-default")));
+        old.callback("SFX")(StreamError::DeviceNotAvailable);
+        assert!(old.reopen_due_with(1_000, None, || Some(id("broken-default"))));
+
+        // Fallback opened `speakers` while the system default is still `broken-default`.
+        let mut fallback = OutputHealth::for_opened(None, Some(id("speakers")));
+        fallback.carry_schedule_from(&old, 1_000);
+
+        assert!(
+            !fallback.reopen_due_with(1_016, None, || Some(id("broken-default"))),
+            "fallback output must not re-probe broken default on the very next frame"
+        );
+        assert!(
+            !fallback.reopen_due_with(1_000 + TARGET_CHECK_MS - 1, None, || Some(id(
+                "broken-default"
+            )))
+        );
+        // After TARGET_CHECK_MS, one re-probe is allowed; if it fails (health
+        // stays in place), subsequent probes wait RETRY_MS.
+        assert!(
+            fallback.reopen_due_with(1_000 + TARGET_CHECK_MS, None, || Some(id("broken-default")))
+        );
+        assert!(
+            !fallback.reopen_due_with(1_000 + TARGET_CHECK_MS + TARGET_CHECK_MS, None, || Some(
+                id("broken-default")
+            ))
+        );
+        assert!(
+            !fallback.reopen_due_with(1_000 + TARGET_CHECK_MS + RETRY_MS - 1, None, || Some(id(
+                "broken-default"
+            )))
+        );
+        // Explicit user pick resets the schedule immediately.
+        fallback.set_choice(Some(id("usb-dac")));
+        assert!(
+            fallback.reopen_due_with(1_000 + TARGET_CHECK_MS + 16, None, || Some(id("usb-dac")))
+        );
+    }
+
+    /// A lost stream waiting out `RETRY_MS` on its old broken device still
+    /// notices a system default change once `TARGET_CHECK_MS` elapses, rather
+    /// than staying silent on the old device's retry timer.
+    #[test]
+    fn lost_stream_still_notices_target_change_at_target_check_ms() {
+        let host = rodio::cpal::default_host().id();
+        let id = |name: &str| DeviceId(host, name.into());
+
+        let mut old = OutputHealth::for_opened(None, Some(id("bt-headset")));
+        old.callback("Music")(StreamError::DeviceNotAvailable);
+        assert!(old.reopen_due_with(1_000, None, || Some(id("bt-headset"))));
+
+        let mut reopened = OutputHealth::for_opened(None, Some(id("bt-headset")));
+        reopened.carry_schedule_from(&old, 1_000);
+        reopened.callback("Music")(StreamError::DeviceNotAvailable);
+        assert!(reopened.is_lost());
+
+        // Before TARGET_CHECK_MS, target polling does not run.
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS - 1, None, || Some(id("speakers")))
+        );
+        // At TARGET_CHECK_MS (well before RETRY_MS), switching default to a
+        // different device wakes immediately.
+        assert!(reopened.reopen_due_with(1_000 + TARGET_CHECK_MS, None, || Some(id("speakers"))));
+        // If opening the new target fails, do not thrash; back off RETRY_MS.
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS + TARGET_CHECK_MS, None, || Some(
+                id("speakers")
+            ))
+        );
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS + RETRY_MS - 1, None, || Some(id(
+                "speakers"
+            )))
+        );
+        assert!(
+            reopened.reopen_due_with(1_000 + TARGET_CHECK_MS + RETRY_MS, None, || Some(id(
+                "speakers"
+            )))
+        );
+        // After a failed lost-device retry at next_try_ms, do not fall through
+        // to target-check and retry a second time on the same tick or next frame.
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS + RETRY_MS, None, || Some(id(
+                "speakers"
+            )))
+        );
+        assert!(
+            !reopened.reopen_due_with(1_000 + TARGET_CHECK_MS + RETRY_MS + 16, None, || Some(id(
+                "speakers"
+            )))
+        );
     }
 }

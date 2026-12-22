@@ -27,12 +27,12 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::command::{
-    CELL_TARGET_KIND, Command, CommandEnvelope, CommandRecord, MEGAMISSION_ACTION_OFFSET,
-    MEGAMISSION_AUXILIARY_VALUE_OFFSET, MEGAMISSION_DESTINATION_VALUE_OFFSET, MEGAMISSION_OPCODE,
-    MEGAMISSION_PLANNING_OFFSET, MEGAMISSION_SECONDARY_KIND_OFFSET,
-    MEGAMISSION_SECONDARY_VALUE_OFFSET, MEGAMISSION_SOURCE_KIND_OFFSET,
-    MEGAMISSION_SOURCE_VALUE_OFFSET, MegaMissionOrder, MegaMissionRecord, MegaMissionTarget,
-    NULL_TARGET_KIND,
+    CELL_TARGET_KIND, Command, CommandEnvelope, CommandRecord, EXTENDED_CELL_TARGET_KIND_V1,
+    MEGAMISSION_ACTION_OFFSET, MEGAMISSION_AUXILIARY_VALUE_OFFSET,
+    MEGAMISSION_DESTINATION_VALUE_OFFSET, MEGAMISSION_OPCODE, MEGAMISSION_PLANNING_OFFSET,
+    MEGAMISSION_SECONDARY_KIND_OFFSET, MEGAMISSION_SECONDARY_VALUE_OFFSET,
+    MEGAMISSION_SOURCE_KIND_OFFSET, MEGAMISSION_SOURCE_VALUE_OFFSET, MegaMissionOrder,
+    MegaMissionRecord, MegaMissionTarget, NULL_TARGET_KIND,
 };
 use crate::sim::command_queue::DoList;
 use crate::sim::command_queue::LocalCommandStage;
@@ -87,16 +87,25 @@ pub struct PlanningState {
     live_token_count: usize,
     // AC4B84 is independently mutated accounting. Prune/node delete can
     // leave a charge behind even after a path becomes empty.
-    // Retail has 24 slots; extend the same owner to VERA's 30 players plus
-    // Neutral/Special, matching its 32-bit House masks.
+    // Preserve the original save's 32 counters. Authored roles and grants
+    // use registration order, which can put either house beyond those rows.
     house_charges: [i32; 32],
+    extra_house_charges: Vec<i32>,
     /// `0x00AC4CF6`: set while [`PlanningState::begin_select_expansion`]
     /// Selects partners, so their Selects (and any Select their tag events
     /// start) do not expand. Clear between calls; neither saved nor hashed.
     select_expanding: bool,
+    // A group sends a connect per actor. Only the first local close and
+    // the first local join in each planning update change selection.
+    // These two flags are local feedback, excluded from saves and hashes.
+    closed_locally: bool,
+    joined_locally: bool,
     // Only present while expanding a single planning record. A Connect
     // can add members inside that record, so key by node and member count.
     pub(super) unarmed_in_batch: Option<BTreeSet<(u64, usize)>>,
+    // Only while expanding a formation. Each selected unit supplies its
+    // own order for the shared node, even after another group waypoint.
+    pub(super) formation_batch: bool,
     // AC4B48: PlanMgr's independent event copies, made inline by 6385C0 at
     // 638633..6386B5 (the identical 6375B0 has no callers), published by 637550.
     // Detach/capture changes the path, never these already-generated orders.
@@ -123,7 +132,8 @@ impl Serialize for LiveTokenOrder<'_> {
 impl Serialize for PlanningState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
-        #[serde(rename = "PlanningState")]
+        // The historical writer and reader must agree on the field owner.
+        #[serde(rename = "StoredPlanningState")]
         struct StoredPlanningStateRef<'a> {
             next_node: u64,
             nodes: &'a BTreeMap<u64, PlanningNode>,
@@ -131,6 +141,7 @@ impl Serialize for PlanningState {
             token_order: LiveTokenOrder<'a>,
             house_charges: &'a [i32; 32],
             pending_publication: &'a Vec<CommandRecord>,
+            extra_house_charges: &'a [i32],
         }
         StoredPlanningStateRef {
             next_node: self.next_node,
@@ -142,6 +153,7 @@ impl Serialize for PlanningState {
             },
             house_charges: &self.house_charges,
             pending_publication: &self.pending_publication,
+            extra_house_charges: &self.extra_house_charges,
         }
         .serialize(serializer)
     }
@@ -157,6 +169,8 @@ impl<'de> Deserialize<'de> for PlanningState {
             token_order: Vec<u64>,
             house_charges: [i32; 32],
             pending_publication: Vec<CommandRecord>,
+            #[serde(default)]
+            extra_house_charges: Vec<i32>,
         }
         let stored = StoredPlanningState::deserialize(deserializer)?;
         if crate::util::save_codec::layout::describing() {
@@ -174,8 +188,12 @@ impl<'de> Deserialize<'de> for PlanningState {
             token_positions: LookupMap::default(),
             live_token_count,
             house_charges: stored.house_charges,
+            extra_house_charges: stored.extra_house_charges,
             select_expanding: false,
+            closed_locally: false,
+            joined_locally: false,
             unarmed_in_batch: None,
+            formation_batch: false,
             pending_publication: stored.pending_publication,
         };
         state.restore_index().map_err(serde::de::Error::custom)?;
@@ -187,6 +205,10 @@ impl<'de> Deserialize<'de> for PlanningState {
 struct PlanningNode {
     id: u64,
     frame: i32,
+    /// Display the members' assigned cells as a formation in the planner.
+    /// The orders themselves own the destinations and all gameplay state.
+    #[serde(skip)]
+    formation: bool,
     // Member order follows native event encounter order, not stable-ID sort.
     orders: BTreeMap<u64, VecDeque<PlanningOrder>>,
     member_order: Vec<u64>,
@@ -297,6 +319,8 @@ pub struct PlanningPathView {
 pub struct PlanningDrawGraph {
     pub nodes: Vec<PlanningDrawNode>,
     pub actors: Vec<PlanningDrawActor>,
+    /// Distinct positions in the viewer's remaining formation waypoints.
+    pub formation_slots: Vec<DriveCoord>,
     pub highlighted_node: Option<u64>,
     pub hovered_coord: Option<DriveCoord>,
     pub highlighted_coord: Option<DriveCoord>,
@@ -399,9 +423,45 @@ impl PlanningPath {
 }
 
 impl PlanningState {
+    fn charge(&self, index: usize) -> i32 {
+        if let Some(&charge) = self.house_charges.get(index) {
+            return charge;
+        }
+        self.extra_house_charges
+            .get(index - self.house_charges.len())
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Allocate only for an actual high-house charge. Drop trailing zeroes
+    /// so releasing a path restores the same saved and hashed counter state.
+    fn change_charge(&mut self, index: usize, delta: i32) {
+        let value = self.charge(index).saturating_add(delta).max(0);
+        if let Some(charge) = self.house_charges.get_mut(index) {
+            *charge = value;
+            return;
+        }
+        let offset = index - self.house_charges.len();
+        if offset >= self.extra_house_charges.len() {
+            if value == 0 {
+                return;
+            }
+            self.extra_house_charges.resize(offset + 1, 0);
+        }
+        self.extra_house_charges[offset] = value;
+        while self.extra_house_charges.last() == Some(&0) {
+            self.extra_house_charges.pop();
+        }
+    }
+
     /// The location index is derived from authoritative nodes. Reject broken
     /// graph references before restored plans can reach connect/consume.
     fn restore_index(&mut self) -> Result<(), &'static str> {
+        if self.extra_house_charges.last() == Some(&0)
+            || self.extra_house_charges.iter().any(|&charge| charge < 0)
+        {
+            return Err("invalid extended planning charges");
+        }
         for record in &self.pending_publication {
             if !planning_dispatch_record(record)
                 || MegaMissionRecord::decode_planned(record).is_none()
@@ -502,6 +562,7 @@ impl PlanningState {
             && self.paths.is_empty()
             && self.live_token_count == 0
             && self.house_charges.iter().all(|charge| *charge == 0)
+            && self.extra_house_charges.is_empty()
             && self.pending_publication.is_empty()
         {
             return;
@@ -538,6 +599,10 @@ impl PlanningState {
         debug_assert_eq!(live_tokens.len(), self.live_token_count);
         live_tokens.hash(hasher);
         self.house_charges.hash(hasher);
+        if !self.extra_house_charges.is_empty() {
+            b"extra-house-charges".hash(hasher);
+            self.extra_house_charges.hash(hasher);
+        }
         for (actor, path) in &self.paths {
             actor.hash(hasher);
             (
@@ -798,6 +863,14 @@ pub(crate) fn validate_planning_references(
     houses: &Houses,
     planning: &crate::sim::world::planning::PlanningState,
 ) -> Result<(), &'static str> {
+    if planning.extra_house_charges.len()
+        > houses
+            .order()
+            .len()
+            .saturating_sub(planning.house_charges.len())
+    {
+        return Err("missing house for planning charges");
+    }
     let validate_house = |record: &CommandRecord| {
         command_sender_owner(session, houses, record.house_id())
             .map(|_| ())
@@ -953,9 +1026,7 @@ pub fn planning_house_has_capacity(
 ) -> bool {
     let retained = houses
         .index_of(owner)
-        .and_then(|index| planning.house_charges.get(index))
-        .copied()
-        .unwrap_or(0);
+        .map_or(0, |index| planning.charge(index));
     let additional = selected
         .iter()
         .filter(|actor| {
@@ -985,7 +1056,9 @@ pub fn planning_selection_has_capacity(
         let Some(authority) = local_planning_authority(session, houses, owner) else {
             return false;
         };
-        let mut charges = planning.house_charges;
+        // Tally the fresh actors of each permitted house before queuing any.
+        let mut fresh: smallvec::SmallVec<[i32; 128]> =
+            smallvec::smallvec![0; houses.order().len()];
         for &actor in selected {
             if !authority.permits(entities, interner, session, houses, actor)
                 || planning
@@ -995,37 +1068,21 @@ pub fn planning_selection_has_capacity(
             {
                 continue;
             }
-            let Some(charge) = entities
+            let Some(index) = entities
                 .get(actor)
                 .and_then(|entity| houses.index_of(entity.owner()))
-                .and_then(|index| charges.get_mut(index))
             else {
                 return false;
             };
-            *charge = charge.saturating_add(1);
-            if *charge > PLANNING_UNIT_LIMIT {
+            fresh[index] = fresh[index].saturating_add(1);
+            if planning.charge(index).saturating_add(fresh[index]) > PLANNING_UNIT_LIMIT {
                 return false;
             }
         }
         return true;
     }
     let player = session.current_house().unwrap_or(owner);
-    let retained = houses
-        .index_of(player)
-        .and_then(|index| planning.house_charges.get(index))
-        .copied()
-        .unwrap_or(0);
-    let additional = selected
-        .iter()
-        .filter(|actor| {
-            entities.contains(**actor)
-                && planning
-                    .paths
-                    .get(*actor)
-                    .is_none_or(|path| path.nodes.is_empty())
-        })
-        .count();
-    additional <= PLANNING_UNIT_LIMIT.saturating_sub(retained).max(0) as usize
+    planning_house_has_capacity(entities, houses, planning, player, selected)
 }
 
 impl Simulation {
@@ -1142,7 +1199,7 @@ pub fn encode_house_planning_record(
             .ok()?;
             record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
             record.payload_mut()[4] = kind;
-            let (value, kind) = target.token().ok()?;
+            let (value, kind) = target.order_token().ok()?;
             record.payload_mut()[5..9].copy_from_slice(&value.to_le_bytes());
             record.payload_mut()[9] = kind;
             record
@@ -1396,7 +1453,7 @@ fn planning_connect_record_to_node(
     .ok()?;
     record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
     record.payload_mut()[4] = kind;
-    let (value, kind) = planning.nodes[&node].target()?.token().ok()?;
+    let (value, kind) = planning.nodes[&node].target()?.order_token().ok()?;
     record.payload_mut()[5..9].copy_from_slice(&value.to_le_bytes());
     record.payload_mut()[9] = kind;
     Some(record)
@@ -1480,13 +1537,27 @@ fn planning_delete_record_for_node(
     node: u64,
 ) -> Option<CommandRecord> {
     let mut record = planning_header(session, houses, owner, 0x2c)?;
-    let (value, kind) = planning.nodes[&node].target()?.token().ok()?;
+    let (value, kind) = planning.nodes[&node].target()?.order_token().ok()?;
     record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
     record.payload_mut()[4] = kind;
     Some(record)
 }
 
 impl Simulation {
+    /// Use the last assigned move cell for the next formation match.
+    /// The shared waypoint marker can be far from this member's place.
+    pub fn planning_move_destination(&self, actor: u64) -> Option<(i16, i16)> {
+        let order = planning_tail_node(&self.planning, actor)?.order(actor)?;
+        match MegaMissionRecord::decode_planned(order)?.0.order {
+            MegaMissionOrder::Move { target_x, target_y } => Some((target_x, target_y)),
+            MegaMissionOrder::AttackMove {
+                destination: MegaMissionTarget::Cell { x, y },
+                ..
+            } => Some((x, y)),
+            _ => None,
+        }
+    }
+
     pub fn planning_paths(&self, owner: InternedId) -> Vec<PlanningPathView> {
         planning_paths(
             &self.substrate.entities,
@@ -1619,6 +1690,26 @@ pub fn planning_draw_graph(
     })
 }
 
+/// Most actors get a token at spawn, even if they never have a plan.
+/// Only Deliberate can draw from that token alone. Check token membership
+/// later, once we know which actors actually need a full row.
+fn planning_draw_candidates(entities: &EntityStore, planning: &PlanningState) -> Vec<u64> {
+    let mut ids: Vec<_> = entities
+        .selected_or_on_mission_ids(crate::sim::mission::MissionType::Deliberate)
+        .collect();
+    if !planning.paths.is_empty() {
+        ids.extend(
+            planning
+                .paths
+                .iter()
+                .filter_map(|(&actor, path)| (!path.nodes.is_empty()).then_some(actor)),
+        );
+        ids.sort_unstable();
+        ids.dedup();
+    }
+    ids
+}
+
 fn build_planning_draw_graph(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -1651,7 +1742,25 @@ fn build_planning_draw_graph(
             planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
         })
     };
+    // The shared marker is the click target for editing. Each controlled
+    // unit's route and green dot use its own assigned cell instead.
+    let formation_slot = |node: &PlanningNode, actor: u64, owner: InternedId| {
+        if !node.formation || !control.can_order_from(owner, viewer) {
+            return None;
+        }
+        let target @ MegaMissionTarget::Cell { .. } =
+            read_target(node.order(actor)?, MEGAMISSION_DESTINATION_VALUE_OFFSET)?
+        else {
+            return None;
+        };
+        planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
+    };
+    let route_point = |node: &PlanningNode, actor: u64, owner| {
+        formation_slot(node, actor, owner).or_else(|| node.order(actor).and_then(record_coord))
+    };
     let mut nodes = Vec::new();
+    let mut formation_slots = Vec::new();
+    let mut marked = crate::util::lookup_hash::LookupSet::default();
     for node in planning.nodes.values() {
         let mut members: Vec<_> = node.live_members.values().copied().collect();
         if custom {
@@ -1678,7 +1787,7 @@ fn build_planning_draw_graph(
         };
         let mut head_index = 0;
         let mut incoming = Vec::<PlanningDrawSegment>::new();
-        let mut groups = BTreeMap::new();
+        let mut groups = LookupMap::default();
         let mut loop_segment: Option<PlanningDrawSegment> = None;
         for &actor in &members {
             let path = &planning.paths[&actor];
@@ -1693,14 +1802,17 @@ fn build_planning_draw_graph(
             let Some(owner) = planning_actor_house(entities, session, houses, actor) else {
                 continue;
             };
-            let previous = path.nodes[(index + path.nodes.len() - 1) % path.nodes.len()];
-            if path.nodes.last() != Some(&previous)
-                && let Some(source) = planning.nodes[&previous]
-                    .order(actor)
-                    .and_then(record_coord)
+            let slot = formation_slot(node, actor, owner);
+            if let Some(point) = slot
+                && marked.insert(point)
             {
-                let key = (source.x, source.y, source.z);
-                let bright = path.pending != -1 && index as i32 >= path.pending;
+                formation_slots.push(point);
+            }
+            let target = slot.unwrap_or(coord);
+            // Only identical legs can share a stroke. Units can fan out
+            // from one click or converge from different formation slots.
+            let mut add_leg = |source, bright| {
+                let key = (source, target);
                 if let Some(&group) = groups.get(&key) {
                     // 635A40 chooses the first committed member; otherwise
                     // the final eligible member supplies the bright color.
@@ -1713,41 +1825,46 @@ fn build_planning_draw_graph(
                     groups.insert(key, incoming.len());
                     incoming.push(PlanningDrawSegment {
                         source,
-                        target: coord,
+                        target,
                         owner,
                         bright,
                     });
                 }
+            };
+            let previous = path.nodes[(index + path.nodes.len() - 1) % path.nodes.len()];
+            if path.nodes.last() != Some(&previous)
+                && let Some(source) = route_point(&planning.nodes[&previous], actor, owner)
+            {
+                add_leg(source, path.pending != -1 && index as i32 >= path.pending);
             }
-            if path.loop_start == Some(index) {
-                let source = path
-                    .nodes
-                    .last()
-                    .and_then(|last| planning.nodes.get(last))
-                    .and_then(|node| node.order(actor))
-                    .and_then(record_coord);
-                if let Some(source) = source {
-                    if let Some(segment) = &mut loop_segment {
-                        if segment.bright {
-                            segment.owner = owner;
-                            segment.bright = path.loop_changed;
-                        }
-                    } else {
-                        loop_segment = Some(PlanningDrawSegment {
-                            source,
-                            target: coord,
-                            owner,
-                            bright: path.loop_changed,
-                        });
+            if path.loop_start == Some(index)
+                && let Some(last) = path.nodes.last().and_then(|id| planning.nodes.get(id))
+                && let Some(source) = route_point(last, actor, owner)
+            {
+                if node.formation || last.formation {
+                    // Closing a formation patrol can take several distinct legs.
+                    add_leg(source, path.loop_changed);
+                } else if let Some(segment) = &mut loop_segment {
+                    if segment.bright {
+                        segment.owner = owner;
+                        segment.bright = path.loop_changed;
                     }
+                } else {
+                    loop_segment = Some(PlanningDrawSegment {
+                        source,
+                        target,
+                        owner,
+                        bright: path.loop_changed,
+                    });
                 }
             }
         }
         // 6349B0 suppresses a separate loop stroke when an incoming group
         // already resolves to the first looping member's predecessor XYZ.
-        if loop_segment.as_ref().is_some_and(|segment| {
-            groups.contains_key(&(segment.source.x, segment.source.y, segment.source.z))
-        }) {
+        if loop_segment
+            .as_ref()
+            .is_some_and(|segment| groups.contains_key(&(segment.source, segment.target)))
+        {
             loop_segment = None;
         }
         let first_path = &planning.paths[&head];
@@ -1766,7 +1883,10 @@ fn build_planning_draw_graph(
     }
     let mut actors = Vec::new();
     use crate::sim::mission::MissionType;
-    for (actor_id, entity, hot) in entities.iter_with_hot() {
+    for actor_id in planning_draw_candidates(entities, planning) {
+        let Some((entity, hot)) = entities.get_with_hot(actor_id) else {
+            continue;
+        };
         let path = (!planning.paths.is_empty())
             .then(|| planning.paths.get(&actor_id))
             .flatten();
@@ -1893,17 +2013,20 @@ fn build_planning_draw_graph(
         };
         let mega_badge = (mega_leg.is_some() && entity.seldom.mega_mission.is_attack_move())
             .then_some(PlanningBadgeKind::AttackMove);
-        let (connection, badge) = if has_nodes
-            && (!has_mega_target || current_leg.is_none())
-            && let Some(path) = path
-            && let Some(&node_id) = path.nodes.first()
-            && let Some(record) = planning
-                .nodes
-                .get(&node_id)
-                .and_then(|node| node.order(actor_id))
-            && let Some(target) = record_coord(record)
+        let first = path
+            .and_then(|path| path.nodes.first())
+            .and_then(|id| planning.nodes.get(id));
+        let first_slot = first.and_then(|node| formation_slot(node, actor_id, owner));
+        let (connection, badge) = if let Some(path) = path
+            && (first_slot.is_some() || !has_mega_target || current_leg.is_none())
+            && let Some(record) = first.and_then(|node| node.order(actor_id))
+            && let Some(target) = first_slot.or_else(|| record_coord(record))
         {
-            let planned_source = current_leg.as_ref().map_or(actor_coord, |leg| leg.target);
+            let planned_source = if first_slot.is_some() {
+                actor_coord
+            } else {
+                current_leg.as_ref().map_or(actor_coord, |leg| leg.target)
+            };
             (
                 Some(PlanningDrawSegment {
                     source: planned_source,
@@ -1938,6 +2061,7 @@ fn build_planning_draw_graph(
     PlanningDrawGraph {
         nodes,
         actors,
+        formation_slots,
         highlighted_node,
         hovered_coord: hovered_node.and_then(|id| {
             planning_node_coords(
@@ -2532,11 +2656,8 @@ impl Simulation {
     /// (`0x00AC4CF4`): the members of `actor`'s tail node (token `+0x514` via
     /// `0x00705D20`, node vector `+0x8` at count-1 `+0x14`) in encounter
     /// order (node `+0x4`, `+0x10`), whatever their owner, `actor` included.
-    /// Native skips a member whose IsSelected `+0x83` is already set. The
-    /// input selection owner expands its own Selects and applies that skip,
-    /// TechnoClass::Select's gate, Unselect_All and the `0x00AC4CF6` guard
-    /// to that expansion only; a Select one of their tag events starts is
-    /// the game's own (see the residual at `apply_selection_snapshot`).
+    /// Input predicts membership. Selections that can run tag callbacks
+    /// use the live post-callback group under the expansion guard.
     pub fn planning_select_partners(&self, actor: u64, planning_mode: bool) -> Vec<u64> {
         planning_select_partners(&self.planning, actor, planning_mode)
     }
@@ -2547,11 +2668,7 @@ impl Simulation {
 /// (`0x00AC4CF4`): the members of `actor`'s tail node (token `+0x514` via
 /// `0x00705D20`, node vector `+0x8` at count-1 `+0x14`) in encounter
 /// order (node `+0x4`, `+0x10`), whatever their owner, `actor` included.
-/// Native skips a member whose IsSelected `+0x83` is already set. The
-/// input selection owner expands its own Selects and applies that skip,
-/// TechnoClass::Select's gate, Unselect_All and the `0x00AC4CF6` guard
-/// to that expansion only; a Select one of their tag events starts is
-/// the game's own (see the residual at `apply_selection_snapshot`).
+/// Callers skip members already selected.
 pub fn planning_select_partners(
     planning: &crate::sim::world::planning::PlanningState,
     actor: u64,
@@ -2906,12 +3023,8 @@ fn release_planning_charge(
 ) {
     if let Some(index) = planning_actor_house(entities, session, houses, actor)
         .and_then(|house| houses.index_of(house))
-        && let Some(charge) = planning.house_charges.get_mut(index)
     {
-        *charge = charge.wrapping_sub(1);
-        if *charge < 0 {
-            *charge = 0;
-        }
+        planning.change_charge(index, -1);
     }
 }
 
@@ -2975,6 +3088,8 @@ pub(super) fn prune_invalid_planning_nodes(
     terrain: Option<&ResolvedTerrainGrid>,
     planning: &mut crate::sim::world::planning::PlanningState,
 ) {
+    planning.closed_locally = false;
+    planning.joined_locally = false;
     // Only a token with a path has a node to prune.
     // A real cell cannot expire. For a shared move, prove that once
     // per node. Preserve the ordered fallback-cell writes on misses.
@@ -3052,6 +3167,75 @@ pub(super) fn planning_acknowledge_generated(
     true
 }
 
+/// A connection changes the local selection only after the graph accepts it.
+pub(super) enum PlanningEdit {
+    Other,
+    Closed(u64),
+    Joined(u64),
+}
+
+impl Simulation {
+    /// Apply the first local close and join separately. A shared house can
+    /// have several senders, each with its own selection and camera.
+    pub(super) fn apply_planning_selection(
+        &mut self,
+        edit: PlanningEdit,
+        source: i8,
+        rules: &crate::rules::ruleset::RuleSet,
+        effects: &mut super::FrameEffects<'_>,
+    ) {
+        let (actor, applied) = match edit {
+            PlanningEdit::Other => return,
+            PlanningEdit::Closed(actor) => (actor, &mut self.planning.closed_locally),
+            PlanningEdit::Joined(actor) => (actor, &mut self.planning.joined_locally),
+        };
+        if *applied || self.session.watcher() || self.session.is_observer_view() {
+            return;
+        }
+        let control = control_projection(&self.session, &self.houses);
+        let local = control
+            .local_command_house()
+            .and_then(|owner| command_sender(&self.session, &self.houses, owner));
+        if local != Some(source)
+            || !self
+                .substrate
+                .entities
+                .get(actor)
+                .is_some_and(|entity| control.can_order(entity.owner()))
+        {
+            return;
+        }
+        *applied = true;
+        let Some(tail) = planning_tail_node(&self.planning, actor) else {
+            return;
+        };
+        if self.planning.paths[&actor].loop_start.is_some() {
+            for &member in tail.live_members.values() {
+                super::object_deselect(
+                    &mut self.substrate.entities,
+                    &mut self.lifecycle_outputs,
+                    member,
+                );
+            }
+            return;
+        }
+
+        // Selecting can run a campaign trigger and mutate the graph. Take
+        // the member order once and recheck each actor in the selection owner.
+        let members: Vec<_> = tail.live_members.values().copied().collect();
+        for member in members {
+            if !self.substrate.entities.is_selected(member)
+                && self.techno_select(
+                    member,
+                    super::UninitContext::new(rules).with_effects(effects),
+                )
+            {
+                self.apply_call_follow_ups(rules, effects);
+            }
+        }
+    }
+}
+
 pub(super) fn apply_planning_record(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
@@ -3069,19 +3253,14 @@ pub(super) fn apply_planning_record(
     owner_name: crate::sim::intern::InternKey<'_>,
     record: &CommandRecord,
     rules: &crate::rules::ruleset::RuleSet,
-) -> bool {
-    let Some(owner) = interner.key_id(owner_name) else {
-        return false;
-    };
+) -> Option<PlanningEdit> {
+    let owner = interner.key_id(owner_name)?;
     let authority = if session.has_custom_control_grants() {
-        let Some(source) = sender
+        let source = sender
             .filter(|&source| source == record.house_id())
             .and_then(|source| {
                 resolve_command_grant_source(interner, session, houses, owner_name, source)
-            })
-        else {
-            return false;
-        };
+            })?;
         PlanningAuthority::Source(source)
     } else {
         PlanningAuthority::Stock
@@ -3123,7 +3302,7 @@ pub(super) fn apply_planning_record(
                     );
                 }
             }
-            true
+            Some(PlanningEdit::Other)
         }
         0x2a => planning_connect(
             &*entities,
@@ -3147,7 +3326,7 @@ pub(super) fn apply_planning_record(
                 terrain,
                 read_target(record, 0).unwrap_or(MegaMissionTarget::Null),
             ) else {
-                return false;
+                return None;
             };
             let Some(node) = planning_node_at_coords(
                 &*entities,
@@ -3162,7 +3341,7 @@ pub(super) fn apply_planning_record(
                 coord,
                 authority,
             ) else {
-                return false;
+                return None;
             };
             // NodeDelete6380A6 captures the FIRST member path successor
             // before deletion.6380EE hands it to the local presentation
@@ -3196,7 +3375,7 @@ pub(super) fn apply_planning_record(
                 node_id: node,
                 next_node,
             });
-            true
+            Some(PlanningEdit::Other)
         }
         MEGAMISSION_OPCODE if record.payload()[MEGAMISSION_PLANNING_OFFSET] == 1 => {
             // 0x00638593..0x006385AE plays AddPlanningModeCommandSound only
@@ -3217,15 +3396,15 @@ pub(super) fn apply_planning_record(
                 authority,
                 record,
             ) {
-                PlanningAppend::Refused => false,
-                PlanningAppend::Joined => true,
+                PlanningAppend::Refused => None,
+                PlanningAppend::Joined => Some(PlanningEdit::Other),
                 PlanningAppend::Added => {
                     sounds.emit(super::SimSoundEvent::PlanningNodeAdded { owner });
-                    true
+                    Some(PlanningEdit::Other)
                 }
             }
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -3327,14 +3506,13 @@ fn planning_append(
     {
         return PlanningAppend::Joined;
     }
-    // Append fans out over the live tail membership. Refuse before any
-    // token, charge or node grows when one of those actors is outside
-    // this source's scope.
+    // Keep the whole tail in scope even when a formation supplies each
+    // member separately. A uniform node needs just one live owner check.
     if let PlanningAuthority::Source(_) = authority
         && planning_tail_node(&*planning, actor).is_some_and(|node| {
-            node.live_members
-                .values()
-                .any(|&member| !authority.permits(entities, interner, session, houses, member))
+            !planning_can_edit_node(
+                entities, interner, session, houses, planning, node.id, authority,
+            )
         })
     {
         return PlanningAppend::Refused;
@@ -3415,8 +3593,11 @@ fn planning_append(
         return refuse(lifecycle_outputs, PlanningAppendMessage::NodeMaximum);
     }
     // 0x00636EB0 reads the actor's tail before the new node joins it.
-    let tail_members: Vec<u64> = planning_tail_node(&*planning, actor)
-        .map(|node| node.live_members.values().copied().collect())
+    // Formation batches enumerate the members explicitly. Copying the
+    // first destination to the whole tail would discard every later dot.
+    let tail_members = planning_tail_node(&*planning, actor)
+        .filter(|_| !planning.formation_batch)
+        .map(|node| node.live_members.values().copied().collect::<Vec<_>>())
         .unwrap_or_default();
     let id = if let Some(id) = shared {
         id
@@ -3428,6 +3609,7 @@ fn planning_append(
             PlanningNode {
                 id,
                 frame,
+                formation: planning.formation_batch,
                 orders: BTreeMap::new(),
                 member_order: Vec::new(),
                 live_members: BTreeMap::new(),
@@ -3440,9 +3622,8 @@ fn planning_append(
     };
     if !planning_has_remaining_nodes(&*planning, actor)
         && let Some(index) = charge_house
-        && let Some(charge) = planning.house_charges.get_mut(index)
     {
-        *charge = charge.wrapping_add(1);
+        planning.change_charge(index, 1);
     }
     // With no tail the actor joins alone (0x00633FA0). Otherwise
     // 0x00639A50 gives every member of that tail, in encounter order, a
@@ -3488,6 +3669,9 @@ fn planning_append(
     }
     if shared.is_none() {
         planning.index_node(id);
+    } else if planning.formation_batch {
+        // Only the first member of a drawn waypoint plays the add sound.
+        return PlanningAppend::Joined;
     }
     PlanningAppend::Added
 }
@@ -3505,31 +3689,41 @@ fn planning_connect(
     authority: PlanningAuthority,
     record: &CommandRecord,
     rules: &crate::rules::ruleset::RuleSet,
-) -> bool {
+) -> Option<PlanningEdit> {
     let Some(MegaMissionTarget::Object { id }) = read_target(record, 0) else {
-        return false;
+        return None;
     };
-    let Ok(actor) = u64::try_from(id) else {
-        return false;
-    };
+    let actor = u64::try_from(id).ok()?;
     //639800 resolves the actor; owner/lifetime are not stock receiver
     // gates. Explicit grants apply to every source-triggered mutation.
-    let Some(entity) = entities.get(actor) else {
-        return false;
-    };
+    let entity = entities.get(actor)?;
     if !authority.permits(entities, interner, session, houses, actor) {
-        return false;
+        return None;
     }
-    let Some(coord) = read_target(record, 5).and_then(|target| {
+    // Connect (0x00639800) bypasses the building waypoint check. An
+    // unarmed airfield cannot execute the copied attack loop. Each retask
+    // breaks pad zero and restarts Mission_Repair's shared reload delay.
+    if rules.fixes_original_bugs()
+        && entity.category() == EntityCategory::Structure
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|ty| {
+                ty.unit_reload
+                    && (0..ty.weapon_record_count()).all(|slot| {
+                        ty.weapon_at(slot).is_none() && ty.elite_weapon_at(slot).is_none()
+                    })
+            })
+    {
+        return None;
+    }
+    let coord = read_target(record, 5).and_then(|target| {
         planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
-    }) else {
-        return false;
-    };
+    })?;
     let group = match authority {
         PlanningAuthority::Stock => owner,
         PlanningAuthority::Source(_) => entity.owner(),
     };
-    let Some(node_id) = planning_node_at_coords(
+    let node_id = planning_node_at_coords(
         entities,
         voxel_anims,
         interner,
@@ -3541,9 +3735,7 @@ fn planning_connect(
         group,
         coord,
         authority,
-    ) else {
-        return false;
-    };
+    )?;
     if let Some((path, index)) = planning
         .paths
         .get(&actor)
@@ -3556,7 +3748,7 @@ fn planning_connect(
                 entities, interner, session, houses, &*planning, node, authority,
             )
         }) {
-            return false;
+            return None;
         }
         planning.register_token(actor);
         let path = planning
@@ -3566,7 +3758,7 @@ fn planning_connect(
         path.loop_start = Some(index);
         path.loop_changed = true;
         planning_promote_patrol(entities, interner, &mut *planning, actor, rules);
-        return true;
+        return Some(PlanningEdit::Closed(actor));
     }
     // Native connect registers the token, even if the source path is
     // missing. A grant refusal never registers it.
@@ -3574,12 +3766,8 @@ fn planning_connect(
         planning.register_token(actor);
     }
     let node = &planning.nodes[&node_id];
-    let Some(source_actor) = node.live_members.values().next().copied() else {
-        return false;
-    };
-    let Some(source) = planning.paths.get(&source_actor).cloned() else {
-        return false;
-    };
+    let source_actor = *node.live_members.values().next()?;
+    let source = planning.paths.get(&source_actor)?.clone();
     // A node's live member holds the node on its path: the planner adds
     // both together, and a restored save is refused otherwise
     // (`PlanningState::restore_index`).
@@ -3600,7 +3788,7 @@ fn planning_connect(
                 entities, interner, session, houses, &*planning, node, authority,
             )
         }) {
-            return false;
+            return None;
         }
         planning.register_token(actor);
     }
@@ -3619,7 +3807,7 @@ fn planning_connect(
         };
         let mut order = template.clone();
         let Ok(id) = i32::try_from(actor) else {
-            return false;
+            return None;
         };
         order.payload_mut()[MEGAMISSION_SOURCE_VALUE_OFFSET..MEGAMISSION_SOURCE_KIND_OFFSET]
             .copy_from_slice(&id.to_le_bytes());
@@ -3651,7 +3839,7 @@ fn planning_connect(
         }
     });
     path.loop_changed = true;
-    true
+    Some(PlanningEdit::Joined(actor))
 }
 
 /// gamemd.exe 639CB0, called by self-connect 639740 at 6397E5:
@@ -4073,7 +4261,8 @@ fn planning_record_target(record: &CommandRecord) -> Option<MegaMissionTarget> {
 /// event's mission byte (+0xC) and that kind.
 fn planning_continual(mission: u8, kind: u8) -> bool {
     matches!(mission, 1 | 11)
-        && (kind == CELL_TARGET_KIND || (mission == 11 && kind == NULL_TARGET_KIND))
+        && (matches!(kind, CELL_TARGET_KIND | EXTENDED_CELL_TARGET_KIND_V1)
+            || (mission == 11 && kind == NULL_TARGET_KIND))
 }
 
 fn coord_cell(coord: DriveCoord) -> Option<(u16, u16)> {
@@ -4102,7 +4291,7 @@ pub(super) fn planning_record_actor(record: &CommandRecord) -> Option<u64> {
 
 fn read_target(record: &CommandRecord, offset: usize) -> Option<MegaMissionTarget> {
     let payload = record.payload();
-    MegaMissionTarget::from_token(
+    MegaMissionTarget::from_order_token(
         i32::from_le_bytes(payload.get(offset..offset + 4)?.try_into().ok()?),
         *payload.get(offset + 4)?,
     )

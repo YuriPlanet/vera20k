@@ -108,6 +108,7 @@ fn selected_art_of(
         rules,
         &ObjectRecord::of_test_sim(sim, rules, factory),
         art,
+        factory_type,
     )
     .map(|art| {
         assert_eq!(art.palette, ShpPaletteContext::SelectedScheme);
@@ -278,7 +279,11 @@ fn a_damaged_factory_draws_its_damaged_bib_and_its_shadow() {
         .unwrap();
     assert_eq!(art.bib_shape.as_deref(), Some("GAWEAPBB"));
     let key = |frame| ShpSpriteKey {
-        palette_context: crate::render::sprite_atlas::building_art_palette_context(art),
+        palette_context: crate::render::sprite_atlas::building_art_palette_context(
+            art,
+            Some(rules),
+            "GAWEAP",
+        ),
         type_id: "GAWEAPBB".into(),
         facing: 0,
         frame,
@@ -313,6 +318,7 @@ fn a_damaged_factory_draws_its_damaged_bib_and_its_shadow() {
             Some(art),
             BibDraw {
                 entity: &ObjectRecord::of_test_sim(&sim, rules, factory),
+                rules: Some(rules),
                 decision: DrawDecision {
                     visible: true,
                     state: DrawState::default(),

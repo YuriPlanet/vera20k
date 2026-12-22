@@ -46,6 +46,7 @@ pub(super) fn enter_area_damage<'r>(
         warhead_ref: origin.2,
         object_list_layer: crate::sim::map::bridge_topology::ListLayer::Ground,
         routed_wall,
+        isolation_armed: false,
         entered,
     }
 }
@@ -367,7 +368,7 @@ impl ImmediateShotReferences {
 ///
 /// A death weapon and a Phobos instant AttachEffect shot both skip the
 /// BulletClass cluster loop and its draws. A grinder weapon's
-/// `FireWeaponAtSelf` detonation does the same. Phobos
+/// `FireWeaponAtSelf` detonation and a module's `DetonateWeapon` do the same. Phobos
 /// `BulletClass_Explodes_AirburstCheck1/2` and Ares BulletClass_Fire_SplitsB
 /// (1001A810, hook 0x468FFA) make `Splits` take the airburst arm: one
 /// detonation and no outer cluster draws.
@@ -379,7 +380,10 @@ pub(super) fn detonation_clusters(
     use crate::sim::projectile::ProjectileDetonationReason as Reason;
     let single = matches!(
         reason,
-        Reason::DeathWeapon | Reason::AttachEffectShot | Reason::GrindingWeapon
+        Reason::DeathWeapon
+            | Reason::AttachEffectShot
+            | Reason::GrindingWeapon
+            | Reason::ModuleWeapon
     );
     match projectile_type {
         Some(projectile) if !projectile.airburst_arm(phobos) && !single => {

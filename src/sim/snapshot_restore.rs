@@ -534,6 +534,7 @@ impl Simulation {
             continuation.restore(&mut self)?;
         }
         self.rebuild_raw_infantry_counts();
+        self.restore_presented_damage_smoke_after_load(rules);
 
         Ok((self, map_restore))
     }
@@ -625,7 +626,7 @@ impl Simulation {
         for id in self.substrate.entities.keys_sorted() {
             self.substrate.restore_move_sound_state_after_load(id);
             if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.clear_distributed_fire_after_load();
+                simulation_restore::clear_transient_orders_after_load(entity);
                 if let Some(parasite) = entity.parasite_if_stored_mut() {
                     parasite.restart_timers_after_load(frame);
                 }
@@ -896,7 +897,9 @@ impl SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]> {
         .map_err(InvalidCustomMapContinuation)?;
         sim.substrate
             .raw_cell_occupation
-            .restore_saved_fallback_cell(self.raw_occupation, &sim.houses)
+            .restore_saved_fallback_cell(self.raw_occupation, |house| {
+                sim.houses.contains_key(house)
+            })
             .map_err(InvalidCustomMapContinuation)?;
         sim.substrate
             .base_reservations

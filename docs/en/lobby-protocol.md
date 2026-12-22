@@ -108,7 +108,8 @@ Channel: `{id,kind,max_users,users,tournament,flags,game_flags,ping,name,ex_info
 0.3.6 leave it out and older games send it empty, so it stays optional there.
 `kind` is 0 for chat and 41 for a game. The service sets `flags` from the room, never
 from the creator: 256 when a game has a password, which clients show as a lock and
-ask for before joining, otherwise 0. `max_users` (1–30) from `create` and the host's
+ask for before joining, otherwise 0. Clients normalize room passwords by replacing
+ASCII spaces with `_` before sending `key` in `create`, `join`, and `watch`. `max_users` (1–30) from `create` and the host's
 `advertise` is the room's join limit, never below its current members; a join past
 it fails with `room_full`. Games advertise the most people their room
 takes, players and spectators: the host's Max players, which current games' hosts also
@@ -218,22 +219,24 @@ for a seat, first first, each once and at most 30; the game leaves it out while 
 waits, and the host's game seats the first when a seat frees. A lobby from before it
 refuses it in the same way; the host's game then stops queueing in that room, says so
 and sends its options again, before it turns Teams Off if the lobby still refuses. `launch.options.host_rules`, the rules a VERA room plays, is
-`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, unit_rebalance?:true, retail_pathfinding?:true, personal_rules?:<base64>}`: the host's
+`{terrain_deformation?:true, superweapon_limit?:2..20, building_production_queue?:true, fix_original_bugs?:true, unit_rebalance?:true, retail_pathfinding?:true, wasm_budget?:1..4294967295, automation_allowed?:true, personal_rules?:<base64>}`: the host's
 Terrain Deformation, Superweapon Limit, Building Production Queue,
-[Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance and Retail pathfinding. `personal_rules`, the host's `VERARULES.INI`
+[Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance, Retail pathfinding,
+`[VERA] WasmBudget=` (positive `u32`, omitted when `0`) and Allow Automation. `personal_rules`, the host's `VERARULES.INI`
 in standard base64 of at most 8,192 bytes (10,924 characters), came from games before the
-file was retired; current games never send it and refuse a room that has it. The game leaves each part out while it is off, and
+file was retired; current games never send it and refuse a room that has it. The game leaves each part out while it is off or zero, and
 the object while all are; every player's match plays them in place of the player's own. A
 lobby from before the Superweapon Limit refuses options that carry `superweapon_limit`; the host's
 game then turns it off, says so and sends its options again, keeping the other rules. A
 lobby from before the Building Production Queue refuses options that carry
 `building_production_queue`; since such a lobby may list matches, the host's game turns
 the queue off on any refusal of options that carry it, says so and sends its options
-again. On refusal the host retries without `unit_rebalance` first, then without `fix_original_bugs`, then without
+again. On refusal the host retries without `automation_allowed` first, then without `unit_rebalance`, then without `fix_original_bugs`, then without
 `retail_pathfinding`, then without No Harvester Auto-Attack, and finally without the queue.
-Omitting `retail_pathfinding` selects VERA20K. Retail games are unranked and ineligible
-for survival scores. The host may switch back to VERA20K before starting to restore
-normal eligibility.
+Omitting `retail_pathfinding` selects VERA20K. Games with `retail_pathfinding`,
+`unit_rebalance`, or `automation_allowed` are unranked and ineligible
+for survival scores; turning them back off before starting restores
+normal eligibility. `fix_original_bugs` and `wasm_budget` keep normal eligibility.
 `launch.options.no_harvester_auto_attack`, VERA's
 [No Harvester Auto-Attack](no-harvester-auto-attack.md), is `true` or left out while it
 is off, and every player's match plays it. A lobby from before it refuses options that
@@ -371,8 +374,12 @@ relay pacing off; bit 1: the relay orders this one-source match, below; bit 2:
 continuous pacing, never with bit 0, issued only when the relay and every admitted
 build read it; other bits zero), then HMAC-SHA256 over the first 35 bytes with
 domain `VERA20k relay ordering certificate v2\0`. Every grant of one match carries
-the same version and flags; clients reject a renewal whose flags differ. The signed
-mask includes all human sources (including observers); AI has no source. FPS
+the same version and flags. Clients reject a renewal whose flags differ.
+The official lobby selects bit 2 for new multiplayer matches only when all
+selected relay addresses have been enabled and all participants, including
+observers, identify as version 0.4.1 or newer. A spectator joining later must
+also support this flag. See [Networking](Networking.md).
+The signed mask includes all human sources, including observers. AI has no source. FPS
 follows launch speed `[60,45,30,20,15,12,10]` for stored settings 0–6;
 VERA's setting 8 selects 90 FPS. Setting 7 is not a selectable setup speed.
 `tests/fixtures/lobby/game_contract.json` lists these rows from the game's own table,
@@ -422,6 +429,9 @@ An HTTP reply alone never establishes a UDP peer connection. Each client sends
 `relay_ready` only after the authenticated UDP admission completes. The server emits
 `start_confirmed` after every admitted member has acknowledged that same match.
 Clients then measure actual peer round trips through their reliable UDP owner.
+If an unanswered measurement expires, a client can try that peer twice more
+within the original 30-second deadline. Each replacement has its own sequence
+and send time. Replies from earlier attempts cannot complete it.
 Every `latency_ready` report contains each other canonical source exactly once;
 the service sends the same per-source maxima in `timing_confirmed` to everyone.
 For one human playing against AI, there are no remote peers: the latency report
@@ -612,7 +622,10 @@ is `{mean,max,samples}` or null, `tick_ms_p50`, `tick_ms_p99`, `fps_p50`, `fps_p
 `platform` is a coarse OS/CPU tag such as `windows-x64`, `macos-arm64`, `linux-x64`,
 `android-arm64` or `wasm`; `game_speed` is the active simulation tick rate in frames per second.
 `started` says the relay's clock for the match started. `failure` is null, or names the
-error that ended the match on this game: `agreement_mismatch`, `start_cancelled`, `modified_retry`,
+error that ended the match on this game: `agreement_mismatch`, `start_cancelled`,
+`start_send_failed` (no readiness request could be sent), `start_no_reply`
+(readiness sent but no ordering status received), `start_reply_lost`
+(status replies stopped before the start), `modified_retry`,
 `invalid_cursor`, `refused`, `history_expired`, `invalid_timeline`, `desync`, `unavailable`,
 `federation_lost` (a marked game ended after its relays lost contact),
 `absent` (no answer from the relay for ten minutes), `queue_full`, `newer_client_required` or
@@ -1080,12 +1093,13 @@ spread of the middle half of the round trips, null without a reply, 0 or null wi
 else `0..=2000`. With three replies or more, both leave out the first `HELLO`'s, which may
 wait on the path setting up. An address no longer among the lobby's relays is ignored.
 
-The lobby keeps a session's last three reports of each relay for 30 minutes. They decide
-what is the player's alone: their federation home, the relay they watch from, and their
-room pings, 9999 at a relay they could not reach. Where players share a choice, as the
-match relay and whether a match federates, a report counts only as evidence that a relay
-is better for its player, so no report can rule a relay out or put another player on a
-relay whose country list leaves them out (lobby README, "Relay probes"). A request from
+The lobby keeps a session's last three reports per relay for 30 minutes. They help select
+the player's federation home and watch relay. Room pings show 9999 if the player could
+not reach the selected relay. A single miss cannot move a shared match. After two full
+checks fail at one relay while another answers, the lobby can choose an alternative
+that answered every player's latest check. The change must stay within 20 ms of the
+original route's score for each player without repeated failures. A reply ends the
+failure streak. Matches already in progress keep their routes. A request from
 another country than the last report, or 200 km or more from it, clears the session's
 reports; unless that request was the report, the lobby then sends the session
 `relay_probes_cleared`, and the game probes again without showing it.
@@ -1271,7 +1285,7 @@ The survival leaderboard is separate from seasons and OS. It uses existing
 `finish` reports from public online rooms where the host left **Ranked game**
 enabled. These games do not set `timing_confirmed.ranked`. Players sign in
 to accounts and play Battle or Team Game with the official Yuri's Revenge rules,
-without personal rules. The lobby matches the map's `source_sha256` to a reviewed
+without personal rules, Retail pathfinding, Unit Rebalance, or Allow Automation. The lobby matches the map's `source_sha256` to a reviewed
 library file. The defenders play on one team without shared starts, against a
 single AI in the map's designated starting position. Some maps require additional
 settings, such as Team D for the AI and zero starting units on Rubeno Tower.

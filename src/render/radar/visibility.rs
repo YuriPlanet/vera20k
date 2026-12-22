@@ -7,10 +7,10 @@ use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::Ability;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::combat::veterancy::has_weapon_ability;
+use crate::sim::combat::veterancy_state::has_weapon_ability;
 use crate::sim::intern::InternedId;
+use crate::sim::render_view::RadarControl;
 use crate::sim::vision::FogState;
-use crate::sim::world::ControlProjection;
 
 use super::helpers::world_to_minimap_pixel;
 use super::tracker::{RadarObjectUpdate, RadarProjectionFacts};
@@ -28,7 +28,7 @@ fn radar_fog_cell_from_leptons(x: i32, y: i32) -> Option<(u16, u16)> {
     (x >= 0 && y >= 0).then_some((x as u16, y as u16))
 }
 
-fn enemy_sensed_prefilter(entity: &crate::sim::game_entity::GameEntity) -> bool {
+fn enemy_sensed_prefilter(entity: &crate::sim::game_entity_state::GameEntity) -> bool {
     if entity.category() == EntityCategory::Structure {
         true
     } else if entity.category() == EntityCategory::Aircraft {
@@ -462,9 +462,9 @@ pub fn build_radar_object_update(
     entity: &impl crate::render::snapshot::SnapshotObject,
     local_owner: Option<InternedId>,
     fog: &FogState,
-    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    alliances: &crate::sim::house_diplomacy_state::HouseAlliances,
     full_visibility: bool,
-    control: &ControlProjection<'_>,
+    control: &impl RadarControl,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
     projection: RadarProjectionFacts,
@@ -476,7 +476,7 @@ pub fn build_radar_object_update(
     let object = rules
         .zip(interner)
         .and_then(|(rules, interner)| interner.object_type(entity.type_ref(), rules));
-    let [raw_x, raw_y] = crate::sim::movement::ground_pose::position_world_xy(entity.position());
+    let [raw_x, raw_y] = crate::sim::movement::position::position_world_xy(entity.position());
     let origin = projection.native_surface.map_or_else(
         || {
             let (screen_x, screen_y) = entity.screen_position();
@@ -645,10 +645,8 @@ pub fn build_radar_object_update(
     }
 }
 
-/// `0x0070DB0A..0x0070DB21`: `MapClass::Is_Cell_In_Playfield @ 0x00578540`
-/// (mode 1) on the object's GetCell (vt+0x1C4,
-/// [`crate::sim::movement::ground_pose::entity_navigation_cell_identity`]). Without
-/// the map the object stays off the radar, as it did before this step.
+/// Test the object's [navigation cell](RadarFacts::navigation_cell) against
+/// the height-aware playfield bounds. Without a map the object stays off radar.
 fn radar_edge_cell_in_playfield(
     facts: &RadarFacts,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
@@ -665,9 +663,9 @@ fn radar_edge_cell_in_playfield(
 mod tests {
     use super::*;
     use crate::map::tube_facts::TubeId;
-    use crate::sim::ammo::TechnoAmmo;
     use crate::sim::components::DriveCoord;
-    use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
+    use crate::sim_runtime::ammo::TechnoAmmo;
+    use crate::sim_runtime::movement::tube_movement::LowBridgeTubeMovementState;
 
     #[test]
     fn navigation_uses_the_captured_words_without_a_new_fallback_stamp() {
@@ -730,7 +728,7 @@ mod tests {
     #[test]
     fn enemy_sensed_prefilter_maps_native_foot_signed_684() {
         let mut entity =
-            crate::sim::game_entity::GameEntity::test_default(1, "MTNK", "Soviet", 4, 5);
+            crate::sim::game_entity_state::GameEntity::test_default(1, "MTNK", "Soviet", 4, 5);
         assert!(enemy_sensed_prefilter(&entity));
         entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
             TubeId(2),
@@ -971,20 +969,15 @@ impl RadarFacts {
         })
     }
 
+    /// `navigation_cell_words` is the cell the object's navigation coordinate
+    /// names (the runtime's `ground_pose::entity_navigation_cell_words`), when
+    /// it has one.
     pub fn capture(
-        entity: &crate::sim::game_entity::GameEntity,
-        interner: &crate::sim::intern::StringInterner,
-        rules: &crate::rules::ruleset::RuleSet,
+        entity: &crate::sim::game_entity_state::GameEntity,
+        navigation_cell_words: Option<(i16, i16)>,
         cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
         binary_frame: u32,
     ) -> Self {
-        let navigation_cell_words =
-            crate::sim::movement::ground_pose::entity_navigation_cell_words(
-                entity,
-                cells.map(|cells| cells.terrain()),
-                Some((rules, interner)),
-            )
-            .ok();
         Self {
             enemy_sensed_prefilter: enemy_sensed_prefilter(entity),
             mapped: cells.is_some(),

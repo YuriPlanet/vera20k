@@ -17,13 +17,13 @@ pub trait SnapshotObject: Sync {
     /// The object's location on the committed terrain, shared with the HUD.
     fn location(&self) -> crate::sim::components::DriveCoord;
     fn position(&self) -> &crate::sim::components::Position;
-    fn lifecycle(&self) -> &crate::sim::world::ObjectLifecycle;
-    fn disguise(&self) -> Option<&crate::sim::cloak_disguise::DisguiseRuntime>;
+    fn lifecycle(&self) -> &crate::sim::world::lifecycle_state::ObjectLifecycle;
+    fn disguise(&self) -> Option<&crate::sim::cloak_disguise_state::DisguiseRuntime>;
     /// The cloak's state (`CloakRuntime::state`), 0 without a cloak.
     fn cloak_state(&self) -> i32;
     /// The cloak's depth (`CloakRuntime::depth`), 0 without a cloak.
     fn cloak_depth(&self) -> i32;
-    fn veterancy(&self) -> &crate::sim::combat::veterancy::Veterancy;
+    fn veterancy(&self) -> &crate::sim::combat::veterancy_state::Veterancy;
     fn sinking(&self) -> bool;
     fn building_cloak_stage(&self) -> u8;
     fn is_warped_out(&self) -> bool;

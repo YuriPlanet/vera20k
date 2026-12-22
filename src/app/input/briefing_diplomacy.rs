@@ -101,9 +101,11 @@ pub fn prepare(
     let text = |key| strings.text(key);
     let briefing = match loaded_map_source {
         Some(LoadedMapSource::Loose { path, .. }) => {
-            crate::util::content_crypt::read(path).ok().and_then(|bytes| {
-                crate::map::basic::briefing_text_with_csf(&bytes, strings.table())
-            })
+            crate::util::content_crypt::read_bounded(path, crate::map::map_file::MAX_MAP_FILE_BYTES)
+                .ok()
+                .and_then(|bytes| {
+                    crate::map::basic::briefing_text_with_csf(&bytes, strings.table())
+                })
         }
         _ => None,
     }
@@ -124,7 +126,7 @@ pub fn prepare(
     }
     lines.push(text("VERA:CampaignRoles"));
     for row in role_rows(sim) {
-        let house = sim.resolve(row.house);
+        let house = sim.house_display_name(row.house);
         let access = text(match row.control {
             ControlScope::OwnFull => "VERA:CampaignOwnHouse",
             ControlScope::FullControl => "VERA:CampaignFullControl",

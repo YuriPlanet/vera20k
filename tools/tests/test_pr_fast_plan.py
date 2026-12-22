@@ -419,7 +419,7 @@ class TestPrFastPlan(unittest.TestCase):
 
     def test_motion_subgroup_keeps_the_existing_movement_gate_and_room_for_another_group(self):
         plan = pr_fast_plan.plan_for_files(
-            REPO_ROOT, ['src/sim/movement/motion_query.rs', 'src/sim/projectile.rs'])
+            REPO_ROOT, ['src/sim/movement/motion_query.rs', 'src/sim/passenger.rs'])
         run = plan.run_for('vera20k-sim-runtime')
         self.assertEqual(set(run.groups), {'sim-motion', 'sim-movement', 'sim-p-s'})
         self.assertIn('sim::movement', run.filters)

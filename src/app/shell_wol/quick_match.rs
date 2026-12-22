@@ -1088,13 +1088,13 @@ fn build_host_options(
     countries: &[crate::skirmish_launch::LaunchCountry],
     pairing: &MatchStart,
     map: MatchMap<'_>,
-    options: crate::skirmish_launch::SkirmishLaunchOptions,
+    mut options: crate::skirmish_launch::SkirmishLaunchOptions,
     map_metadata: impl FnOnce(
         &str,
     )
         -> anyhow::Result<crate::app::match_runtime::session::NetworkMapMetadata>,
 ) -> anyhow::Result<crate::app::shell_network_setup::HostOptions> {
-    use crate::app::frontend::skirmish_session::{RANDOM_ITEM_DATA, persona_seat};
+    use crate::app::frontend::skirmish_session::{RANDOM_ITEM_DATA, SetupProfile, persona_seat};
     use crate::app::match_runtime::session::NetworkVacancy;
     use crate::skirmish_launch::{NETWORK_PLAYER_SLOT_COUNT, SkirmishHumanSlot};
     let record = match map {
@@ -1116,6 +1116,8 @@ fn build_host_options(
         slot,
         role: Default::default(),
     };
+    // Quick Match starts from rules without loading the host's saved room.
+    options.game_speed = SetupProfile::Wol.default_game_speed(options.game_speed);
     let mut launch = crate::skirmish_launch::SkirmishLaunchSession::from_rows(
         crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode),
         Some(file.clone()),
@@ -2058,6 +2060,10 @@ mod tests {
         };
         assert!(finalize(&mut globals, pairing.seed + 1).is_none());
         let published = finalize(&mut globals, pairing.seed).unwrap();
+        assert_eq!(
+            crate::net::lockstep::frame_rate_for_game_speed(published.launch.options.game_speed),
+            60
+        );
         assert!(finalize(&mut globals, pairing.seed).is_none());
         assert_eq!(
             globals.start.as_deref().unwrap().launch.humans,
