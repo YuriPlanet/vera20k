@@ -22,7 +22,7 @@
 //!
 //! ## Dependency rules
 //! - Part of sim/ — depends on rules/, sim/aircraft, sim/cell_rect,
-//!   sim/mission, sim/world.
+//!   sim/combat, sim/mission, sim/movement, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
@@ -194,8 +194,8 @@ pub(super) fn overfly(
 }
 
 /// VERA ([`RuleSet::paradrops_beside_crowd`]): a plane whose pass dropped no
-/// one aims its next at the nearest ground with room for its passengers. Each
-/// drop restores the pass Approach took ([`super::drop_payload`]), so a plane
+/// one aims its next at ground near the last aim with room for its passengers,
+/// so a crowd that also fills the new spot moves the plane on again. Each drop restores the pass Approach took ([`super::drop_payload`]), so a plane
 /// that still lacks it dropped no one.
 fn aim_beside_crowd(
     sim: &mut Simulation,
@@ -228,9 +228,20 @@ fn aim_beside_crowd(
     ) else {
         return;
     };
-    let Some((x, y)) =
-        super::drop_payload::open_ground_near(sim, id, (center.x / 256, center.y / 256), rules)
-    else {
+    let Some((x, y)) = super::drop_payload::open_ground_near(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        &sim.interner,
+        &sim.map,
+        sim.session.binary_frame(),
+        rules,
+        id,
+        (center.x / 256, center.y / 256),
+    ) else {
         return;
     };
     let cell = TargetKind::Cell(x, y);

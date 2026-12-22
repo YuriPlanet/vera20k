@@ -1099,8 +1099,13 @@ fn a_negative_end_delay_flies_the_empty_plane_off_the_map() {
 
 /// One Overfly visit past `ParadropRadius=` of [`TARGET`] by a plane with
 /// `passes` left and two passengers, every cell `taken` answers for holding an
-/// infantryman: the plane's Target afterwards. The plane always turns back.
-fn target_after_a_pass(fix: bool, passes: i8, taken: impl Fn(u16, u16) -> bool) -> (u16, u16) {
+/// infantryman, in a world `prepare` changed: the plane's Target afterwards. The plane always turns back.
+fn target_after_a_pass(
+    fix: bool,
+    passes: i8,
+    prepare: impl FnOnce(&mut Simulation),
+    taken: impl Fn(u16, u16) -> bool,
+) -> (u16, u16) {
     let mut rules = retail_list_rules(1024);
     rules.general.fix_original_bugs = fix;
     let (rules, mut sim, americans) = paradrop_world(rules);
@@ -1113,6 +1118,7 @@ fn target_after_a_pass(fix: bool, passes: i8, taken: impl Fn(u16, u16) -> bool) 
             }
         }
     }
+    prepare(&mut sim);
     let plane = plane_at(&mut sim, &rules, (40, 46), 2);
     sim.assign_target_represented(
         plane,
@@ -1159,16 +1165,61 @@ fn target_after_a_pass(fix: bool, passes: i8, taken: impl Fn(u16, u16) -> bool) 
 fn a_pass_without_a_drop_aims_the_next_beside_the_crowd() {
     let away = |x: u16, y: u16| x.abs_diff(TARGET.0).max(y.abs_diff(TARGET.1));
     let crowd = |x, y| away(x, y) <= 6;
-    assert_eq!(target_after_a_pass(false, 4, crowd), TARGET);
+    assert_eq!(target_after_a_pass(false, 4, |_| (), crowd), TARGET);
     // The nearest three by three block clear of a crowd six cells deep.
-    let (x, y) = target_after_a_pass(true, 4, crowd);
+    let (x, y) = target_after_a_pass(true, 4, |_| (), crowd);
     assert_eq!(away(x, y), 8, "({x}, {y})");
     // A drop this pass restored all five: the clicked cell still has room.
-    assert_eq!(target_after_a_pass(true, 5, crowd), TARGET);
+    assert_eq!(target_after_a_pass(true, 5, |_| (), crowd), TARGET);
     // No block is clear, but one cell is.
     assert_eq!(
-        target_after_a_pass(true, 4, |x, y| (x, y) != (45, 40)),
+        target_after_a_pass(true, 4, |_| (), |x, y| (x, y) != (45, 40)),
         (45, 40)
     );
-    assert_eq!(target_after_a_pass(true, 4, |_, _| true), TARGET);
+    assert_eq!(target_after_a_pass(true, 4, |_| (), |_, _| true), TARGET);
+}
+
+/// Paradrop refuses a bridge cell and one outside the playfield, so neither is
+/// the middle of the block the plane aims at: an open cell beside it is.
+#[test]
+fn a_crowded_plane_aims_neither_at_a_bridge_nor_off_the_playfield() {
+    let block = |(x, y): (u16, u16)| move |cx: u16, cy: u16| cx.abs_diff(x).max(cy.abs_diff(y)) > 1;
+    let middle = (48, 34);
+    assert_eq!(target_after_a_pass(true, 4, |_| (), block(middle)), middle);
+    let bridge = |sim: &mut Simulation| {
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        let cell = terrain.cell_mut_for_test(middle.0, middle.1).unwrap();
+        cell.bridge_facts.raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+        cell.has_bridge_deck = true;
+        cell.bridge_deck_level = 4;
+    };
+    let beside = target_after_a_pass(true, 4, bridge, block(middle));
+    assert_ne!(beside, middle);
+    assert!(!block(middle)(beside.0, beside.1), "{beside:?}");
+
+    let (_, sim, _) = paradrop_world(retail_list_rules(1024));
+    let inside = |cell: u16| {
+        let at = i32::from(cell) * 256 + 128;
+        crate::sim::cell_rect::cell_is_in_playfield_leptons(
+            (at, at, 0),
+            sim.playfield_bounds(),
+            sim.map.resolved_terrain.as_ref(),
+        )
+    };
+    let last = (TARGET.0..63)
+        .take_while(|&cell| inside(cell))
+        .last()
+        .unwrap();
+    let outside = (last + 1, last + 1);
+    let aimed = target_after_a_pass(true, 4, |_| (), block(outside));
+    assert_ne!(aimed, outside);
+    assert!(!block(outside)(aimed.0, aimed.1), "{aimed:?}");
+}
+
+/// With no ground connected to the target open, any other will do.
+#[test]
+fn a_crowded_plane_takes_unconnected_ground_when_no_other_is_open() {
+    let no_zones = |sim: &mut Simulation| sim.map.zone_grid = None;
+    let single = |x, y| (x, y) != (45, 40);
+    assert_eq!(target_after_a_pass(true, 4, no_zones, single), (45, 40));
 }

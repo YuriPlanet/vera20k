@@ -68,7 +68,7 @@
 //!
 //! ## Dependency rules
 //! - Part of sim/ — depends on rules/, map/, util/native_trig, sim/cell_rect,
-//!   sim/movement, sim/passenger, sim/world.
+//!   sim/find_nearby_cell, sim/movement, sim/passenger, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::map::bridge_facts::{BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION};
@@ -96,7 +96,7 @@ use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::parachute_descent::attach_parachute_anim;
 use crate::sim::movement::parachute_descent::begin_parachute_descent;
 use crate::sim::movement::{ground_pose, walk_head};
-use crate::sim::occupancy::RawCellOccupationGrid;
+use crate::sim::occupancy::{OccupancyGrid, RawCellOccupationGrid};
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::passenger::PassengerRole;
 use crate::sim::passenger::{DepartureFailure, DepartureRoute, depart_cargo_head};
@@ -678,25 +678,31 @@ fn passenger_movement(
     ))
 }
 
-/// VERA ([`RuleSet::paradrops_beside_crowd`]): the cell nearest `target` with
-/// room for `plane`'s next passenger. A clear three by three block comes first,
-/// as the plane drops half a cell to the side of its course, then a single
-/// cell; ground connected to the target comes before ground that is not. The
-/// search is [`nearby_passable_cell`], whose cell test is the one [`paradrop`]
-/// makes, and draws no random number.
+/// VERA ([`RuleSet::paradrops_beside_crowd`]): a cell near `target` with room
+/// for `plane`'s next passenger. A clear three by three block comes first, as
+/// the plane drops half a cell to the side of its course, then a single cell;
+/// ground connected to `target` comes before ground that is not. The search is
+/// [`nearby_passable_cell`], whose cell test is the one [`paradrop`] makes, and
+/// draws no random number.
 pub(super) fn open_ground_near(
-    sim: &Simulation,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    interner: &StringInterner,
+    map: &WorldMap,
+    frame: u32,
+    rules: &RuleSet,
     plane: u64,
     target: (i32, i32),
-    rules: &RuleSet,
 ) -> Option<(u16, u16)> {
-    let entities = &sim.substrate.entities;
     let cargo = entities.get(plane)?.passenger_role().cargo()?;
     let passenger = *cargo.passengers().first()?;
-    let (speed_type, movement_zone) =
-        passenger_movement(entities, &sim.interner, rules, passenger)?;
-    let terrain = sim.map.resolved_terrain.as_ref()?;
-    let zone = sim.map.zone_grid.as_ref().and_then(|zones| {
+    let (speed_type, movement_zone) = passenger_movement(entities, interner, rules, passenger)?;
+    let terrain = map.resolved_terrain.as_ref()?;
+    let zone = map.zone_grid.as_ref().and_then(|zones| {
         zones.get_zone_id_native(
             terrain,
             (target.0 as u16, target.1 as u16),
@@ -708,17 +714,17 @@ pub(super) fn open_ground_near(
         // The search anchors a block at its corner; this centres it.
         let half = size / 2;
         nearby_passable_cell(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
+            playfield_bounds,
+            playfield_size_height,
+            occupancy,
+            raw_occupation,
             entities,
-            &sim.terrain_objects,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
+            terrain_objects,
+            map.zone_grid.as_ref(),
+            map.path_grid.as_deref(),
             Some(terrain),
-            sim.map.overlay_grid.as_ref(),
-            sim.session.binary_frame(),
+            map.overlay_grid.as_ref(),
+            frame,
             (target.0 - half, target.1 - half),
             NearbyArgs {
                 allow_bridge_cells: false,
@@ -735,6 +741,14 @@ pub(super) fn open_ground_near(
         )
         .filter(|&cell| cell != (0, 0))
         .map(|(x, y)| (x + half as u16, y + half as u16))
+        // The search tests a block's corner alone for the playfield and for a
+        // bridge; [`paradrop`] refuses its centre over either.
+        .filter(|&(x, y)| {
+            let (x, y) = (i32::from(x) * 256 + 128, i32::from(y) * 256 + 128);
+            let cell = NativeCellQuery::canonical(terrain).lookup_world(x, y);
+            terrain.native_cell_flags(cell) & BRIDGE_FLAG_STRUCTURAL == 0
+                && cell_is_in_playfield_leptons((x, y, 0), playfield_bounds, Some(terrain))
+        })
     };
     zone.and_then(|zone| search(Some(zone), 3).or_else(|| search(Some(zone), 1)))
         .or_else(|| search(None, 3))
