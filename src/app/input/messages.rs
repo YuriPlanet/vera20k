@@ -275,6 +275,12 @@ impl MatchMessagesState {
         self.chat_box_mode.is_some()
     }
 
+    /// The chat box on, as its option or a lobby turns it on.
+    #[cfg(test)]
+    pub(super) fn turn_chat_box_on(&mut self) {
+        self.chat_box_mode = Some(Default::default());
+    }
+
     /// The open edit line is the chat box's input.
     pub fn box_owns_edit(&self) -> bool {
         self.list.editing() && self.chat.target() == crate::app::input::chat::ChatTarget::Box

@@ -9,9 +9,10 @@
 use crate::app::presentation::text_hud::{TextHud, rgb};
 use crate::render::bit_font::BitFont;
 use crate::ui::chat_box::{
-    ALLIES_RGB, BACKING_RGB, BORDER_ALPHA, BoxRect, ChatBox, ChatBoxLayout, ChatBoxMetrics,
-    ChatDestination, ChatLine, ChatLineKind, ChatTab, GOLD_RGB, HISTORY_BACKING_ALPHA,
-    PROMPT_BORDER_ALPHA, TEXT_RGB, TIME_RGB, TYPING_BACKING_ALPHA, TYPING_BORDER_RGB, WHISPER_RGB,
+    ALLIES_RGB, BACKING_RGB, BORDER_ALPHA, BoxRect, CHAT_BOX_RECENT_LINES, ChatBox, ChatBoxLayout,
+    ChatBoxMetrics, ChatDestination, ChatLine, ChatLineKind, ChatTab, GOLD_RGB,
+    HISTORY_BACKING_ALPHA, PROMPT_BORDER_ALPHA, TEXT_RGB, TIME_RGB, TYPING_BACKING_ALPHA,
+    TYPING_BORDER_RGB, WHISPER_RGB,
 };
 
 const WHITE: [f32; 3] = [1.0; 3];
@@ -80,7 +81,7 @@ pub(crate) fn draw_chat_box(
     camera: [f32; 2],
     hud: &mut TextHud,
 ) -> ChatBoxDrawn {
-    let layout = chat_box.layout(tactical, metrics(font, chat_box), now_ms);
+    let mut layout = chat_box.layout(tactical, metrics(font, chat_box), now_ms);
     let mut names = Vec::new();
     if layout.alpha <= 0.0 {
         return ChatBoxDrawn { layout, names };
@@ -92,11 +93,13 @@ pub(crate) fn draw_chat_box(
     };
     let line_height = layout.line_height;
 
+    let rows = log_rows(font, chat_box, &layout, now_ms);
     if layout.full {
         draw_tabs(&pen, chat_box, &layout, hud);
         pen.panel(hud, layout.log, HISTORY_BACKING_ALPHA, WHITE, BORDER_ALPHA);
+    } else {
+        layout.fit_rows(rows.len());
     }
-    let rows = log_rows(font, chat_box, &layout, now_ms);
     let pad = if layout.full { 4 } else { 0 };
     let mut y = layout.log.y + layout.log.h - pad - line_height * rows.len() as i32;
     for row in &rows {
@@ -239,9 +242,9 @@ fn draw_tabs(pen: &Pen<'_>, chat_box: &ChatBox, layout: &ChatBoxLayout, hud: &mu
     }
 }
 
-/// The log's rows, oldest first, each its indent and runs: the open box's
-/// tab's newest lines, or the closed box's recent lines, wrapped to the
-/// box's width, as many rows as the log holds.
+/// The log's rows, oldest first, each its indent and runs, wrapped to the
+/// box's width: the open box's tab's newest rows, as many as the log holds;
+/// or the closed box's recent lines, each whole or not at all.
 fn log_rows(
     font: &BitFont,
     chat_box: &ChatBox,
@@ -252,12 +255,20 @@ fn log_rows(
     let lines = if layout.full {
         chat_box.lines(chat_box.tab(), layout.lines)
     } else {
-        chat_box.recent_lines(now_ms, layout.lines)
+        chat_box.recent_lines(now_ms, CHAT_BOX_RECENT_LINES)
     };
     let mut rows: Vec<(i32, Vec<Run>)> = Vec::new();
     for line in lines.iter().rev() {
         let mut wrapped = wrap_line(font, line, width);
-        wrapped.extend(rows.drain(..));
+        if !layout.full {
+            if rows.is_empty() {
+                // The newest line always shows, from its start and name.
+                wrapped.truncate(layout.lines);
+            } else if rows.len() + wrapped.len() > CHAT_BOX_RECENT_LINES.min(layout.lines) {
+                break;
+            }
+        }
+        wrapped.append(&mut rows);
         rows = wrapped;
         if rows.len() >= layout.lines {
             break;
@@ -326,6 +337,8 @@ fn line_runs(line: &ChatLine) -> (Vec<Run>, [f32; 3]) {
 
 /// One log line as rows: the time, tag and name lead the first; the text
 /// fills the rest and wraps under the name, a word at a time where it can.
+/// A word no row holds, such as a whole line of Thai or Chinese, breaks
+/// where each row ends, from the row it starts on.
 fn wrap_line(font: &BitFont, line: &ChatLine, width: i32) -> Vec<(i32, Vec<Run>)> {
     let (lead, body) = line_runs(line);
     let indent = font.text_width(&lead[0].text) as i32;
@@ -336,6 +349,7 @@ fn wrap_line(font: &BitFont, line: &ChatLine, width: i32) -> Vec<(i32, Vec<Run>)
     let fits = |text: &str, room: i32| font.text_width(text) as i32 <= room;
     // The text's pieces, a row each; the first goes after the lead.
     let mut pieces: Vec<String> = Vec::new();
+    let full_room = (width - indent).max(1);
     let mut room = (width - lead_width).max(1);
     let mut current = String::new();
     for word in line.text.split_inclusive(' ') {
@@ -344,24 +358,26 @@ fn wrap_line(font: &BitFont, line: &ChatLine, width: i32) -> Vec<(i32, Vec<Run>)
             current = candidate;
             continue;
         }
-        if !current.is_empty() || pieces.is_empty() {
-            pieces.push(std::mem::take(&mut current));
-            room = (width - indent).max(1);
+        if fits(word.trim_end(), full_room) {
+            pieces.push(std::mem::replace(&mut current, word.to_string()));
+            room = full_room;
+            continue;
         }
-        // A word wider than a row breaks where it must.
-        let mut rest = word.to_string();
+        let mut rest = candidate;
         while !fits(rest.trim_end(), room) && rest.chars().count() > 1 {
             let mut cut = String::new();
             for ch in rest.chars() {
                 let mut next = cut.clone();
                 next.push(ch);
-                if !fits(&next, room) && !cut.is_empty() {
+                // A whole row holds one letter, however wide.
+                if !fits(next.trim_end(), room) && (room < full_room || !cut.is_empty()) {
                     break;
                 }
                 cut = next;
             }
             rest = rest[cut.len()..].to_string();
             pieces.push(cut);
+            room = full_room;
         }
         current = rest;
     }
@@ -532,6 +548,101 @@ mod tests {
         }
         let all: String = rows.iter().map(row_text).collect::<Vec<_>>().join("");
         assert_eq!(all, "09:05 Ann: one two three four five six seven");
+    }
+
+    #[test]
+    fn a_text_without_spaces_starts_beside_the_name() {
+        let font = font();
+        let text = "x".repeat(60);
+        let rows = wrap_line(&font, &line(ChatLineKind::Public, Some("Ann"), &text), 200);
+        assert!(row_text(&rows[0]).starts_with("09:05 Ann: xxx"));
+        for row in &rows {
+            assert!(row.0 + font.text_width(&row_text(row)) as i32 <= 200);
+        }
+        let all: String = rows.iter().map(row_text).collect();
+        assert_eq!(all, format!("09:05 Ann: {text}"));
+    }
+
+    #[test]
+    fn a_name_as_wide_as_the_box_has_its_row_alone() {
+        let name = "A name as long as they come";
+        let rows = wrap_line(&font(), &line(ChatLineKind::Public, Some(name), "hi"), 150);
+        assert_eq!(row_text(&rows[0]), format!("09:05 {name}: "));
+        assert_eq!(row_text(&rows[1]), "hi");
+    }
+
+    /// The closed box's rows on a common battlefield.
+    fn closed_rows(chat_box: &ChatBox) -> Vec<String> {
+        let font = font();
+        let field = BoxRect::new(0, 0, 800, 600);
+        let layout = chat_box.layout(field, metrics(&font, chat_box), 0);
+        assert!(!layout.full);
+        log_rows(&font, chat_box, &layout, 0)
+            .iter()
+            .map(row_text)
+            .collect()
+    }
+
+    /// Chat that takes two rows of the box.
+    const TWO_ROWS: &str =
+        "we go in from the north as soon as your tanks get there, so wait for me at the bridge ok";
+
+    #[test]
+    fn the_closed_box_shows_a_long_line_from_its_name_to_its_end() {
+        let mut chat_box = ChatBox::new();
+        chat_box.push(line(ChatLineKind::Public, Some("Bob"), "gg"), 0);
+        chat_box.push(line(ChatLineKind::Public, Some("Ann"), TWO_ROWS), 0);
+        let rows = closed_rows(&chat_box);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0], "09:05 Bob: gg");
+        assert_eq!(rows[1..].concat(), format!("09:05 Ann: {TWO_ROWS}"));
+    }
+
+    #[test]
+    fn a_line_with_no_room_left_in_the_closed_box_is_dropped_whole() {
+        let mut chat_box = ChatBox::new();
+        for name in ["Bob", "Ann", "Cat"] {
+            chat_box.push(line(ChatLineKind::Public, Some(name), TWO_ROWS), 0);
+        }
+        let rows = closed_rows(&chat_box);
+        assert_eq!(rows.len(), 4, "three lines would take six rows");
+        assert!(rows[0].starts_with("09:05 Ann: "));
+        assert!(rows[2].starts_with("09:05 Cat: "));
+    }
+
+    #[test]
+    fn a_text_longer_than_the_closed_box_keeps_its_start() {
+        let mut chat_box = ChatBox::new();
+        let briefing = "Commander, the enemy has moved. ".repeat(40);
+        chat_box.push(line(ChatLineKind::System, None, &briefing), 0);
+        let rows = closed_rows(&chat_box);
+        assert_eq!(rows.len(), crate::ui::chat_box::CHAT_BOX_HISTORY_LINES);
+        assert!(rows[0].starts_with("09:05 Commander, "));
+    }
+
+    #[test]
+    fn the_closed_box_is_as_high_as_its_rows() {
+        let font = font();
+        let mut chat_box = ChatBox::new();
+        chat_box.push(line(ChatLineKind::Public, Some("Ann"), TWO_ROWS), 0);
+        let mut hud = TextHud::default();
+        hud.begin();
+        let drawn = draw_chat_box(
+            &font,
+            &chat_box,
+            BoxRect::new(0, 0, 800, 600),
+            None,
+            0,
+            [0.0; 2],
+            &mut hud,
+        );
+        hud.finish(&font);
+        let layout = drawn.layout;
+        assert_eq!(layout.lines, 2);
+        assert_eq!(layout.log.h, 2 * layout.line_height);
+        assert_eq!(layout.frame.y, layout.log.y);
+        assert!(layout.log.y + layout.log.h <= layout.button.y);
+        assert_eq!(drawn.names[0].0.y, layout.log.y, "its name comes first");
     }
 
     #[test]

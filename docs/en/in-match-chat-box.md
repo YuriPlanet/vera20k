@@ -24,8 +24,9 @@ ChatBoxTopLeft=system   ; system (default), classic or hidden
 The box has four states:
 
 - **Closed.** The lines of the last 20 seconds sit above the **Chat** button,
-  drawn without a backing. Beside the button, a prompt shows where Enter will
-  send: `[All] (press Enter to chat)`.
+  drawn without a backing. A long line shows whole, and older ones make room for
+  it. Beside the button, a prompt shows where Enter will send:
+  `[All] (press Enter to chat)`.
 - **Idle.** Once no line has been on show for 6 more seconds, the box fades out
   and draws nothing. Battlefield clicks pass straight through it.
 - **Open.** Hovering over the box, clicking **Chat** to pin it, or typing
@@ -48,21 +49,36 @@ Enter still opens the original top-left chat line.
 
 | Tab | Shows | Enter sends to |
 | --- | --- | --- |
-| All | every line | everyone |
+| All | everything players say, PMs included | everyone |
 | Allies | allied chat | your allies |
 | PM | private messages | the player you last messaged, or else the last one who messaged you |
 | System | game and chat box notices | nothing: the tab is read-only |
 
+Pressing Enter to start a line while the System tab shows takes you back to the
+last tab that takes text.
+
 ## Commands
 
-- `/w name text`, `/pm name text` or `/page name text`: a PM to `name`. The
-  label switches to `[name]` as soon as the name is typed.
-- `/r text`: a reply to the last player who sent you a PM.
+- `/w name text`: a PM to `name`. The label switches to `[name]` as soon as the
+  name is typed. `/whisper`, `/pm`, `/msg`, `/tell` and `/page` do the same.
+- `/r text` or `/reply text`: a reply to the last player who sent you a PM.
 - `/pause` and `/resume` (as the whole line, to everyone) work as before.
+
+A reply goes to the player you began it for, even when someone else sends you a
+PM while you type.
 
 If a line can't be sent, it stays in the input and a notice explains why: no
 such player, no name after `/w`, nobody to reply to, a PM to yourself, or two
 players with the same name.
+
+## On a touch screen
+
+In a network match, a line from the touch controls' **Chat** button goes where
+the box's prompt says and can use the commands above. So does one typed after a
+long press on the message area ([Android](android.md#touch-chat)). If such a
+line can't be sent, the notice explains why, but you have to type it again. The
+box gets the line only when you send it, so there `/r` answers whoever sent the
+last PM by then; `/w name` always reaches the player you name.
 
 ## PMs outside the match
 

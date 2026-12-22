@@ -690,6 +690,7 @@ pub fn right_button(
 /// same way for the line it sends ([`send_line`]). Returns whether the edit
 /// opened.
 #[cfg(any(
+    test,
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -723,6 +724,7 @@ pub fn open_touch_edit(
 /// (the phone's keyboard and input methods are the page's), sent as Enter
 /// sends the edit.
 #[cfg(any(
+    test,
     target_os = "android",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 ))]
@@ -738,6 +740,18 @@ pub fn send_line(
     effects: &mut ChatEffects,
 ) {
     let editing = ctx.messages.editing();
+    // VERA's chat box takes the line, unless it is a selected beacon's label.
+    let boxed = if editing {
+        ctx.messages.box_owns_edit()
+    } else {
+        ctx.messages.chat_box_on()
+            && session_mode.is_network()
+            && !beacons::own_selected(beacons, ctx.sim_runtime)
+    };
+    if boxed && !text.trim().is_empty() {
+        box_line(ctx, session, session_mode, strings, text, effects);
+        return;
+    }
     if text.trim().is_empty()
         || (!editing && !open_touch_edit(ctx, session, strings, skirmish_available, effects))
     {
@@ -858,8 +872,11 @@ fn open_edit(
         ctx.rules,
         local,
     );
+    // The chat box gets a touch screen's line whole (`apply_input`): no part
+    // of it may go out ahead, to everyone.
+    let splits = target == ChatTarget::Skirmish || !ctx.messages.chat_box_on();
     let (list, chat) = ctx.messages.list_and_chat_mut();
-    if list.add_edit(&prefix, rgb, true) {
+    if list.add_edit(&prefix, rgb, splits) {
         chat.target = target;
         chat.overflow = None;
         if target == ChatTarget::Skirmish {
@@ -973,6 +990,19 @@ fn apply_input(
         }
         return;
     }
+    let own = beacons::own_selected(beacons, ctx.sim_runtime);
+    // VERA's chat box is on, so only a touch screen's long press opened this
+    // line: it goes where the box says too.
+    if let EditInput::Sent(text) = &result
+        && chat.target == ChatTarget::Listeners
+        && ctx.messages.chat_box_on()
+        && session_mode.is_network()
+        && !own
+    {
+        ctx.messages.chat_mut().target = ChatTarget::None;
+        box_line(ctx, session, session_mode, strings, text, effects);
+        return;
+    }
     let typed = match &result {
         EditInput::Sent(text) => text.encode_utf16().collect(),
         _ => ctx
@@ -984,7 +1014,6 @@ fn apply_input(
     // 0x0055E642..0x0055E734: result 1 with an own beacon selected, results
     // 2 and 4 and an open composition update the first selected beacon;
     // Escape clears and sends its label instead.
-    let own = beacons::own_selected(beacons, ctx.sim_runtime);
     if (own && result == EditInput::Typed)
         || matches!(
             result,
@@ -1454,44 +1483,21 @@ fn box_input(
     result: EditInput,
     effects: &mut ChatEffects,
 ) {
-    let now_ms = ctx.now_ms;
     match result {
         EditInput::Ended => {
+            let now_ms = ctx.now_ms;
             ctx.messages.chat_box_mut().cancel(now_ms);
             ctx.messages.chat_mut().target = ChatTarget::None;
         }
         EditInput::Sent(text) | EditInput::Overflowed(text) => {
             ctx.messages.chat_mut().target = ChatTarget::None;
-            let players = box_players(session);
-            let names: Vec<&str> = players.iter().map(|(_, name)| name.as_str()).collect();
-            let chat_box = ctx.messages.chat_box_mut();
-            chat_box.set_own_name(&box_own_name(session));
             // The edit ends a sent line with a space; a line that comes back
             // after an error must not gain one each time.
-            chat_box.set_draft(text.trim_end());
-            match chat_box.submit(&names, now_ms) {
-                Ok(line) => {
-                    let public = line.to == ChatDestination::All;
-                    send_box(
-                        ctx,
-                        session,
-                        session_mode,
-                        strings,
-                        &mut effects.sounds,
-                        &mut effects.pages,
-                        &players,
-                        &line,
-                    );
-                    if public && let Some(want) = pause_command(&line.text) {
-                        effects.pause_commands.push(want);
-                    }
-                }
-                Err(error) => {
-                    box_error(ctx, &mut effects.sounds, &error);
-                    // The typed line stays: the edit opens again with it.
-                    let tab = Some(ctx.messages.chat_box().tab());
-                    open_box(ctx, session, strings, tab, effects);
-                }
+            ctx.messages.chat_box_mut().set_draft(text.trim_end());
+            if box_submit(ctx, session, session_mode, strings, effects).is_err() {
+                // The typed line stays: the edit opens again with it.
+                let tab = Some(ctx.messages.chat_box().tab());
+                open_box(ctx, session, strings, tab, effects);
             }
         }
         _ => {
@@ -1504,6 +1510,81 @@ fn box_input(
             ctx.messages.chat_box_mut().set_draft(typed);
         }
     }
+}
+
+/// VERA's chat box: a whole line from a touch screen's own keyboard, sent as
+/// one typed in the box is. A refused line is dropped, or it would lead the
+/// next one; a bare `/w Name` waits in the input for its text, as after a
+/// click on the name.
+fn box_line(
+    ctx: &mut MessageCtx<'_>,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    strings: &Strings,
+    text: &str,
+    effects: &mut ChatEffects,
+) {
+    if ctx.messages.box_owns_edit() {
+        ctx.messages.list_mut().input(EditKey::Escape, &|_| 0);
+        ctx.messages.chat_mut().target = ChatTarget::None;
+    }
+    let line = text.replace(char::is_control, " ");
+    ctx.messages.chat_box_mut().type_line(line.trim());
+    match box_submit(ctx, session, session_mode, strings, effects) {
+        Ok(()) => {}
+        Err(ChatBoxError::Empty) => {
+            let tab = Some(ctx.messages.chat_box().tab());
+            open_box(ctx, session, strings, tab, effects);
+        }
+        Err(_) => {
+            let now_ms = ctx.now_ms;
+            ctx.messages.chat_box_mut().cancel(now_ms);
+        }
+    }
+}
+
+/// Sends the chat box's draft where the box says, in as many messages as it
+/// takes, or says why it cannot go.
+fn box_submit(
+    ctx: &mut MessageCtx<'_>,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    strings: &Strings,
+    effects: &mut ChatEffects,
+) -> Result<(), ChatBoxError> {
+    let now_ms = ctx.now_ms;
+    let players = box_players(session);
+    let names: Vec<&str> = players.iter().map(|(_, name)| name.as_str()).collect();
+    let chat_box = ctx.messages.chat_box_mut();
+    chat_box.set_own_name(&box_own_name(session));
+    let line = match chat_box.submit(&names, now_ms) {
+        Ok(line) => line,
+        Err(error) => {
+            box_error(ctx, &mut effects.sounds, &error);
+            return Err(error);
+        }
+    };
+    for text in crate::ui::messages::submitted_lines(&line.text) {
+        send_box(
+            ctx,
+            session,
+            session_mode,
+            strings,
+            &mut effects.sounds,
+            &mut effects.pages,
+            &players,
+            &ChatSend {
+                to: line.to.clone(),
+                text: text.to_owned(),
+            },
+        );
+    }
+    if line.to == ChatDestination::All
+        && let Some(want) = pause_command(&line.text)
+    {
+        effects.pause_commands.push(want);
+    }
+    Ok(())
 }
 
 /// A chat box line to its recipients, and its echo.
@@ -1733,6 +1814,51 @@ mod tests {
             chat.skirmish_post(EditInput::Sent("/money 10000".into())),
             Some(SkirmishPost::CommandTooLong)
         );
+    }
+
+    #[test]
+    fn a_phones_line_goes_where_the_chat_box_says() {
+        let font = crate::render::bit_font::tests::make_test_font(&[], 5);
+        let sim_runtime = SimHost::without_drivers_for_test();
+        let house_colors = crate::map::houses::HouseColorMap::default();
+        let mut messages = MatchMessagesState::default();
+        messages.turn_chat_box_on();
+        messages.chat_box_mut().set_modes(true, true);
+        let mut effects = ChatEffects::default();
+        let mut ctx = MessageCtx {
+            messages: &mut messages,
+            bit_font: &font,
+            sim_runtime: &sim_runtime,
+            rules: None,
+            house_colors: &house_colors,
+            now_ms: 0,
+            lane: crate::app::presentation::sidebar_surface::MessageLaneView {
+                x: 0,
+                y: 0,
+                width: 600,
+                typing: false,
+            },
+            detailed_eva_text: false,
+        };
+        // Online, a name outside the match is paged: with no match running
+        // here, that is where a private line can go.
+        for line in ["/w Bob one\ttwo", "/w Bob", "three", "/w"] {
+            send_line(
+                &mut ctx,
+                &mut MatchSession::default(),
+                &mut BeaconManager::default(),
+                &ImeState::default(),
+                &Strings::new(None),
+                SessionMode::Wol,
+                false,
+                line,
+                &mut effects,
+            );
+        }
+        let to_bob = |text: &str| ("Bob".to_owned(), text.to_owned());
+        assert_eq!(effects.pages, [to_bob("one two"), to_bob("three")]);
+        assert!(!ctx.messages.editing() && !ctx.messages.chat_box().focused());
+        assert_eq!(ctx.messages.chat_box().draft(), "", "nothing waits");
     }
 
     #[test]

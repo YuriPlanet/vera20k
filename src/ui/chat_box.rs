@@ -30,9 +30,10 @@ pub const CHAT_BOX_FADE_MS: u64 = 20_000;
 pub const CHAT_BOX_IDLE_MS: u64 = 6_000;
 /// How long the box takes to appear or vanish.
 pub const CHAT_BOX_FADE_IN_MS: u64 = 400;
-/// The most lines the closed box shows.
+/// The rows the closed box's lines share. Its newest line alone may take
+/// more, up to [`CHAT_BOX_HISTORY_LINES`].
 pub const CHAT_BOX_RECENT_LINES: usize = 5;
-/// The open box's history height, in lines, the same under every tab.
+/// The open box's history height, in rows, the same under every tab.
 pub const CHAT_BOX_HISTORY_LINES: usize = 8;
 /// The box's widest width in pixels.
 pub const CHAT_BOX_WIDTH: i32 = 480;
@@ -225,14 +226,14 @@ enum Command<'a> {
 }
 
 fn command(draft: &str) -> Option<Command<'_>> {
-    let rest = draft.strip_prefix('/')?;
+    let rest = draft.trim_start().strip_prefix('/')?;
     let (word, tail) = match rest.find(' ') {
         Some(at) => (&rest[..at], &rest[at + 1..]),
         None => (rest, ""),
     };
     match word.to_ascii_lowercase().as_str() {
-        "w" | "pm" | "page" => Some(Command::Whisper(tail)),
-        "r" => Some(Command::Reply(tail)),
+        "w" | "whisper" | "pm" | "msg" | "tell" | "page" => Some(Command::Whisper(tail)),
+        "r" | "reply" => Some(Command::Reply(tail)),
         _ => None,
     }
 }
@@ -269,6 +270,15 @@ fn outside_player(rest: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then(|| (name, &tail[1..]))
 }
 
+/// How a line that names no player picks the one it is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReplyBy {
+    /// `/r`: whoever sent the last PM.
+    Command,
+    /// Text on the PM tab: the player last messaged, or else as `/r`.
+    PmTab,
+}
+
 /// The box: its log, tabs and states.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatBox {
@@ -276,6 +286,9 @@ pub struct ChatBox {
     /// When each line of `lines` arrived, on the box's clock.
     arrived: VecDeque<u64>,
     tab: ChatTab,
+    /// The last tab in view that takes text: where Enter types from the
+    /// System tab.
+    text_tab: ChatTab,
     unread: [u32; 4],
     /// Muted player names, lower-case.
     muted: BTreeSet<String>,
@@ -283,6 +296,9 @@ pub struct ChatBox {
     reply_to: Option<String>,
     /// Who the player last messaged or replied to, for the PM tab.
     partner: Option<String>,
+    /// Who the line being typed replies to, kept from when it began: a PM
+    /// that arrives meanwhile is for the next reply.
+    replying_to: Option<(ReplyBy, String)>,
     /// The input has focus: typing goes to the box and game hotkeys pause.
     focused: bool,
     /// The Chat button pinned the box open.
@@ -351,10 +367,24 @@ pub struct ChatBoxLayout {
     /// The box is open: hovered, pinned or typing.
     pub full: bool,
     pub line_height: i32,
-    /// Lines the log shows.
+    /// Rows the log has room for.
     pub lines: usize,
     /// How visible the box is, 0 (idle) to 1.
     pub alpha: f32,
+}
+
+impl ChatBoxLayout {
+    /// Brings the closed box's log down to the `rows` its lines wrapped to.
+    /// The log stands on the bottom row.
+    pub fn fit_rows(&mut self, rows: usize) {
+        let height = i32::try_from(rows).unwrap_or(0) * self.line_height;
+        let spare = self.log.h - height;
+        self.log.y += spare;
+        self.log.h = height;
+        self.frame.y += spare;
+        self.frame.h -= spare;
+        self.lines = rows;
+    }
 }
 
 /// What a click on the box landed on.
@@ -388,10 +418,12 @@ impl ChatBox {
             lines: VecDeque::new(),
             arrived: VecDeque::new(),
             tab: ChatTab::All,
+            text_tab: ChatTab::All,
             unread: [0; 4],
             muted: BTreeSet::new(),
             reply_to: None,
             partner: None,
+            replying_to: None,
             focused: false,
             pinned: false,
             hovered: false,
@@ -496,7 +528,8 @@ impl ChatBox {
     }
 
     /// The box's place on the battlefield `tactical`: anchored to its
-    /// bottom-left corner, growing up, and never past its edges.
+    /// bottom-left corner, growing up, and never past its edges. The closed
+    /// box's log still has its full room ([`ChatBoxLayout::fit_rows`]).
     pub fn layout(&self, tactical: BoxRect, metrics: ChatBoxMetrics, now_ms: u64) -> ChatBoxLayout {
         let line_height = metrics.line_height.max(1);
         let full = self.full(now_ms);
@@ -511,16 +544,16 @@ impl ChatBox {
         let input_x = button.x + button.w + CHAT_BOX_GAP;
         let input = BoxRect::new(input_x, bottom - bar, x + width - input_x, bar);
         let room = tactical.h - 2 * CHAT_BOX_MARGIN - bar - CHAT_BOX_GAP;
-        let lines = if full {
-            let most = usize::try_from((room - bar - 2 * CHAT_BOX_PAD) / line_height)
-                .unwrap_or(0)
-                .max(1);
-            CHAT_BOX_HISTORY_LINES.min(most)
+        // The open log's padding, under its tabs.
+        let (tabs_h, pad) = if full {
+            (bar, 2 * CHAT_BOX_PAD)
         } else {
-            self.recent_lines(now_ms, CHAT_BOX_RECENT_LINES).len()
+            (0, 0)
         };
-        let log_h = i32::try_from(lines).unwrap_or(0) * line_height
-            + if full { 2 * CHAT_BOX_PAD } else { 0 };
+        let lines = usize::try_from((room - tabs_h - pad) / line_height)
+            .unwrap_or(0)
+            .clamp(1, CHAT_BOX_HISTORY_LINES);
+        let log_h = i32::try_from(lines).unwrap_or(0) * line_height + pad;
         let log = BoxRect::new(x, button.y - CHAT_BOX_GAP - log_h, width, log_h);
         let tabs = full.then(|| {
             let y = log.y - bar;
@@ -556,10 +589,16 @@ impl ChatBox {
         self.own_name = name.to_string();
     }
 
-    /// Where the line being typed goes now.
+    /// Where the line being typed goes now, or before typing, where Enter
+    /// would start one.
     pub fn label(&self) -> ChatDestination {
         let players: Vec<&str> = self.players.iter().map(String::as_str).collect();
-        self.destination(&players)
+        let tab = if self.focused {
+            self.tab
+        } else {
+            self.text_tab
+        };
+        self.destination_on(tab, &players)
     }
 
     /// Keeps where the box was drawn, and its names, for clicks.
@@ -608,6 +647,55 @@ impl ChatBox {
 
     pub fn set_draft(&mut self, draft: impl Into<String>) {
         self.draft = draft.into();
+        self.hold_player();
+    }
+
+    /// A whole line from a phone's own keyboard. It follows what the open
+    /// input holds, such as the `/w` a click on a name starts, unless it is
+    /// such a command itself.
+    pub fn type_line(&mut self, line: &str) {
+        if !self.focused {
+            self.open(None);
+            // Text kept here is out of sight, but the prompt still says who
+            // a command is for.
+            if command(&self.draft).is_none() {
+                self.draft.clear();
+            }
+        }
+        self.set_draft(match command(line) {
+            // The space ends the name of a player outside the match.
+            Some(_) => format!("{line} "),
+            None => format!("{} {line}", self.draft.trim_end()),
+        });
+    }
+
+    /// How the input's line picks its player, if it is a reply. On the PM tab
+    /// that is from the moment the input opens.
+    fn reply_by(&self) -> Option<ReplyBy> {
+        match command(&self.draft) {
+            Some(Command::Reply(_)) => Some(ReplyBy::Command),
+            Some(Command::Whisper(_)) => None,
+            None => (self.tab == ChatTab::Pm && (self.focused || !self.draft.is_empty()))
+                .then_some(ReplyBy::PmTab),
+        }
+    }
+
+    /// Who a reply picked `by` goes to: the player it began with, or the one
+    /// it would begin with now.
+    fn reply_player(&self, by: ReplyBy) -> Option<&String> {
+        match (&self.replying_to, by) {
+            (Some((held, name)), _) if *held == by => Some(name),
+            (_, ReplyBy::Command) => self.reply_to.as_ref(),
+            (_, ReplyBy::PmTab) => self.partner.as_ref().or(self.reply_to.as_ref()),
+        }
+    }
+
+    /// Keeps the player the input's reply began with, or lets go of them once
+    /// the line is no reply.
+    fn hold_player(&mut self) {
+        self.replying_to = self
+            .reply_by()
+            .and_then(|by| Some((by, self.reply_player(by)?.clone())));
     }
 
     pub fn is_muted(&self, name: &str) -> bool {
@@ -641,6 +729,7 @@ impl ChatBox {
         if let ChatLineKind::PmTo { to } = &line.kind {
             self.partner = Some(to.clone());
         }
+        self.hold_player();
         for tab in ChatTab::ALL {
             if tab != self.tab && line.kind.shows_on(tab) {
                 self.unread[tab.index()] = self.unread[tab.index()].saturating_add(1);
@@ -687,25 +776,24 @@ impl ChatBox {
     /// Shows `tab` and clears its unread mark.
     pub fn select_tab(&mut self, tab: ChatTab) {
         self.tab = tab;
+        if tab.writable() {
+            self.text_tab = tab;
+        }
         self.unread[tab.index()] = 0;
+        self.hold_player();
     }
 
     /// A chat key or a click on the prompt: the open box, typing, on `tab`,
-    /// or on the last tab used when None.
+    /// or on the last tab used that takes text when None.
     pub fn open(&mut self, tab: Option<ChatTab>) {
-        self.select_tab(tab.unwrap_or(self.tab));
         self.focused = true;
+        self.select_tab(tab.unwrap_or(self.text_tab));
     }
 
     /// A click on a player's name: a PM to them, ready to type.
     pub fn click_name(&mut self, name: &str) {
-        let keep_tab = if self.tab.writable() {
-            self.tab
-        } else {
-            ChatTab::All
-        };
-        self.open(Some(keep_tab));
-        self.draft = format!("/w {name} ");
+        self.open(None);
+        self.set_draft(format!("/w {name} "));
     }
 
     /// Escape: the input loses focus and the draft goes.
@@ -726,15 +814,20 @@ impl ChatBox {
         let was = self.full(now_ms);
         self.focused = false;
         self.note_close(was, now_ms);
+        self.hold_player();
     }
 
     /// The label in front of the input for the current draft and tab, which
     /// follows a `/w Name ` or `/r ` as it is typed.
     pub fn destination(&self, players: &[&str]) -> ChatDestination {
+        self.destination_on(self.tab, players)
+    }
+
+    fn destination_on(&self, tab: ChatTab, players: &[&str]) -> ChatDestination {
         match command(&self.draft) {
             Some(Command::Whisper(rest)) => {
                 if match_player(rest, &[self.own_name.as_str()]).is_some() {
-                    return self.tab_destination();
+                    return self.tab_destination(tab);
                 }
                 if let Some((name, _)) = match_player(rest, players) {
                     return ChatDestination::Player(name.to_string());
@@ -746,22 +839,22 @@ impl ChatBox {
                 }
             }
             Some(Command::Reply(_)) => {
-                if let Some(name) = &self.reply_to {
+                if let Some(name) = self.reply_player(ReplyBy::Command) {
                     return ChatDestination::Player(name.clone());
                 }
             }
             None => {}
         }
-        self.tab_destination()
+        self.tab_destination(tab)
     }
 
-    /// Where the current tab sends plain text.
-    fn tab_destination(&self) -> ChatDestination {
-        match self.tab {
+    /// Where `tab` sends plain text.
+    fn tab_destination(&self, tab: ChatTab) -> ChatDestination {
+        match tab {
             ChatTab::All => ChatDestination::All,
             ChatTab::Allied => ChatDestination::Allied,
             ChatTab::System => ChatDestination::ReadOnly,
-            ChatTab::Pm => match self.partner.as_ref().or(self.reply_to.as_ref()) {
+            ChatTab::Pm => match self.reply_player(ReplyBy::PmTab) {
                 Some(name) => ChatDestination::Player(name.clone()),
                 None => ChatDestination::NoPartner,
             },
@@ -799,8 +892,10 @@ impl ChatBox {
                 (ChatDestination::Player(name.to_string()), text)
             }
             Some(Command::Reply(text)) => {
-                let name = self.reply_to.clone().ok_or(ChatBoxError::NoReplyTarget)?;
-                (ChatDestination::Player(name), text)
+                let name = self
+                    .reply_player(ReplyBy::Command)
+                    .ok_or(ChatBoxError::NoReplyTarget)?;
+                (ChatDestination::Player(name.clone()), text)
             }
             None => match self.destination(players) {
                 ChatDestination::ReadOnly => return Err(ChatBoxError::ReadOnly),
@@ -1081,6 +1176,161 @@ mod tests {
     }
 
     #[test]
+    fn every_usual_word_for_a_pm_or_a_reply_is_private() {
+        let mut chat = ChatBox::new();
+        for word in [
+            "/w", "/pm", "/page", "/whisper", "/msg", "/tell", "/Tell", " /w",
+        ] {
+            chat.set_draft(format!("{word} Bob hi"));
+            assert_eq!(
+                chat.submit(&PLAYERS, 0).unwrap().to,
+                ChatDestination::Player("Bob".into()),
+                "{word}"
+            );
+        }
+        chat.push(line(ChatLineKind::PmFrom, Some("Ann"), "psst"), 0);
+        for word in ["/r", "/reply", "/Reply"] {
+            chat.set_draft(format!("{word} hi"));
+            assert_eq!(
+                chat.submit(&PLAYERS, 0).unwrap().to,
+                ChatDestination::Player("Ann".into()),
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reply_keeps_its_player_while_it_is_typed() {
+        let mut chat = ChatBox::new();
+        chat.push(line(ChatLineKind::PmFrom, Some("Bob"), "psst"), 0);
+        chat.open(None);
+        chat.set_draft("/r on my");
+        chat.push(line(ChatLineKind::PmFrom, Some("Ann"), "hey"), 0);
+        assert_eq!(
+            chat.destination(&PLAYERS),
+            ChatDestination::Player("Bob".into())
+        );
+        chat.set_draft("/r on my way");
+        assert_eq!(
+            chat.submit(&PLAYERS, 0).unwrap().to,
+            ChatDestination::Player("Bob".into())
+        );
+        chat.open(None);
+        chat.set_draft("/r hi");
+        assert_eq!(
+            chat.submit(&PLAYERS, 0).unwrap().to,
+            ChatDestination::Player("Ann".into()),
+            "the next reply is to the newest PM"
+        );
+    }
+
+    #[test]
+    fn a_dropped_reply_lets_go_of_its_player() {
+        let mut chat = ChatBox::new();
+        chat.push(line(ChatLineKind::PmFrom, Some("Bob"), "psst"), 0);
+        chat.open(None);
+        chat.set_draft("/r");
+        chat.push(line(ChatLineKind::PmFrom, Some("Ann"), "hey"), 0);
+        chat.set_draft("/");
+        chat.set_draft("/r");
+        assert_eq!(
+            chat.destination(&PLAYERS),
+            ChatDestination::Player("Ann".into())
+        );
+        chat.push(line(ChatLineKind::PmFrom, Some("Bob"), "well?"), 0);
+        chat.cancel(0);
+        chat.open(None);
+        chat.set_draft("/r");
+        assert_eq!(
+            chat.destination(&PLAYERS),
+            ChatDestination::Player("Bob".into())
+        );
+    }
+
+    #[test]
+    fn the_pm_tab_keeps_the_player_its_input_opened_on() {
+        let mut chat = ChatBox::new();
+        chat.push(line(ChatLineKind::PmFrom, Some("Bob"), "psst"), 0);
+        chat.open(Some(ChatTab::Pm));
+        chat.push(line(ChatLineKind::PmFrom, Some("Ann"), "hey"), 0);
+        chat.set_draft("hello");
+        assert_eq!(
+            chat.destination(&PLAYERS),
+            ChatDestination::Player("Bob".into())
+        );
+        chat.set_draft("/r hello");
+        assert_eq!(
+            chat.destination(&PLAYERS),
+            ChatDestination::Player("Ann".into()),
+            "/r answers the newest PM on any tab"
+        );
+        chat.cancel(0);
+        chat.open(None);
+        assert_eq!(
+            chat.destination(&PLAYERS),
+            ChatDestination::Player("Ann".into())
+        );
+    }
+
+    #[test]
+    fn enter_leaves_the_system_tab_for_the_last_one_that_takes_text() {
+        let mut chat = ChatBox::new();
+        chat.select_tab(ChatTab::Allied);
+        chat.select_tab(ChatTab::System);
+        assert_eq!(
+            chat.label(),
+            ChatDestination::Allied,
+            "the prompt says where Enter goes"
+        );
+        chat.open(None);
+        assert_eq!(chat.tab(), ChatTab::Allied);
+        chat.set_draft("go");
+        chat.select_tab(ChatTab::System);
+        assert_eq!(
+            chat.label(),
+            ChatDestination::ReadOnly,
+            "picked while typing"
+        );
+        assert_eq!(chat.submit(&PLAYERS, 0), Err(ChatBoxError::ReadOnly));
+    }
+
+    #[test]
+    fn a_phones_line_follows_the_open_input_unless_it_is_a_command() {
+        let mut chat = ChatBox::new();
+        chat.set_players(PLAYERS.map(String::from).to_vec());
+        let send = |chat: &mut ChatBox, line: &str| {
+            chat.type_line(line);
+            chat.submit(&PLAYERS, 0)
+        };
+        let bob = |text: &str| ChatSend {
+            to: ChatDestination::Player("Bob".into()),
+            text: text.into(),
+        };
+        let all = |text: &str| ChatSend {
+            to: ChatDestination::All,
+            text: text.into(),
+        };
+        chat.click_name("Bob");
+        assert_eq!(send(&mut chat, "hi"), Ok(bob("hi")));
+        assert_eq!(send(&mut chat, "/w Bob"), Err(ChatBoxError::Empty));
+        assert_eq!(send(&mut chat, "hi"), Ok(bob("hi")), "the PM it began");
+        chat.open(None);
+        chat.set_draft("attack at");
+        assert_eq!(send(&mut chat, "noon"), Ok(all("attack at noon")));
+        chat.open(None);
+        chat.set_draft("attack at ");
+        assert_eq!(send(&mut chat, "/w Bob noon"), Ok(bob("noon")));
+        chat.open(None);
+        chat.set_draft("kept for later");
+        chat.lose_focus(0);
+        assert_eq!(send(&mut chat, "gg"), Ok(all("gg")), "nothing unseen joins");
+        chat.click_name("Bob");
+        chat.lose_focus(0);
+        assert_eq!(chat.label(), ChatDestination::Player("Bob".into()));
+        assert_eq!(send(&mut chat, "gg"), Ok(bob("gg")), "as the prompt says");
+    }
+
+    #[test]
     fn errors_keep_the_draft() {
         let mut chat = ChatBox::new();
         chat.open(None);
@@ -1128,9 +1378,11 @@ mod tests {
         let mut chat = ChatBox::new();
         let field = BoxRect::new(0, 20, 800, 580);
         chat.push(line(ChatLineKind::Public, Some("Ann"), "hi"), 0);
-        let closed = chat.layout(field, METRICS, 0);
+        let mut closed = chat.layout(field, METRICS, 0);
+        closed.fit_rows(1);
         assert!(!closed.full && closed.tabs.is_none());
-        assert_eq!(closed.lines, 1);
+        assert_eq!(closed.log.y + closed.log.h, closed.button.y - 4);
+        assert_eq!((closed.log.h, closed.frame.y), (19, closed.log.y));
         assert_eq!(closed.frame.x, 8);
         assert_eq!(closed.frame.w, CHAT_BOX_WIDTH);
         assert_eq!(closed.button.y + closed.button.h, 20 + 580 - 8);

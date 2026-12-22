@@ -665,6 +665,35 @@ impl MessageList {
     }
 }
 
+/// Pack a submitted draft into ordinary edit-sized messages. Avoid
+/// splitting a Unicode character or sending one packet per glyph when
+/// the player's window was especially narrow.
+pub fn submitted_lines(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let mut end = text.len();
+        if end > MESSAGE_OVERFLOW_END {
+            let mut units = 0;
+            let mut cut = 0;
+            for (index, ch) in text.char_indices() {
+                units += ch.len_utf16();
+                if units > MESSAGE_OVERFLOW_END {
+                    end = cut;
+                    break;
+                }
+                if units >= MESSAGE_OVERFLOW_START && (cut == 0 || ch <= ' ') {
+                    cut = index + ch.len_utf8();
+                }
+            }
+        }
+        let (line, rest) = text.split_at(end);
+        text = rest;
+        Some(line)
+    })
+}
+
 /// TrimMessage `0x005D4B20` with scandir 1: the cut is the largest length
 /// in `min..=max` (max capped at the text length) whose last unit is below
 /// `0x21`, else `min`. Native leaves a text shorter than `min` undefined;
@@ -828,6 +857,25 @@ mod tests {
         text.encode_utf16()
             .map(|unit| list.input(EditKey::Unit(unit), &mono))
             .collect()
+    }
+
+    #[test]
+    fn submitted_messages_preserve_utf16_pairs_around_word_and_size_limits() {
+        for lead in [0, 1, 18, 19, 20, 95, 96, 97] {
+            let text = format!("{}🌵{} 🌵中", "x".repeat(lead), "中".repeat(215));
+            let lines: Vec<_> = submitted_lines(&text).collect();
+            assert_eq!(lines.concat(), text);
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| (1..=97).contains(&line.encode_utf16().count()))
+            );
+        }
+        let line = format!("{} {}", "word ".repeat(12), "y".repeat(50));
+        assert_eq!(
+            submitted_lines(&line).next().unwrap(),
+            format!("{} ", "word ".repeat(12))
+        );
     }
 
     #[test]
