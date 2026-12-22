@@ -151,6 +151,10 @@ pub fn dispatch_sim_sound_events(
     );
 }
 
+/// Whether EVA Notification Compensation lets this line play. Lines a player
+/// must not miss never ask, so they neither wait nor use the budget: the match
+/// verdict, superweapon launch, storm and detection warnings, and a map's
+/// scripted speech.
 fn eva_audio_admitted(
     eva_gate: &mut Option<(&mut crate::app::match_audio::EvaNotificationThrottle, u64)>,
 ) -> bool {
@@ -197,12 +201,7 @@ pub fn dispatch_sim_sound_events_gated(
             SimSoundEvent::TriggerAudio { reference, target } => {
                 GameSoundEvent::TriggerAudio { reference, target }
             }
-            SimSoundEvent::TriggerEva { index } => {
-                if !eva_audio_admitted(&mut eva_gate) {
-                    continue;
-                }
-                GameSoundEvent::TriggerEva { index }
-            }
+            SimSoundEvent::TriggerEva { index } => GameSoundEvent::TriggerEva { index },
             SimSoundEvent::VocCenteredIndex { index } => GameSoundEvent::VocIndex { index },
             SimSoundEvent::UnitVoiceVisit { owner } => GameSoundEvent::UnitVoiceVisit { owner },
             SimSoundEvent::UnitVoiceRequested { owner, sound_id } => {
@@ -488,7 +487,6 @@ pub fn dispatch_sim_sound_events_gated(
                         superweapon_launch_cue(sw.kind, &rules.general, sw.start_sound.as_deref());
                     if let Some(event) =
                         superweapon_activation_eva(cue.eva_event, sim, local_owner_name)
-                        && eva_audio_admitted(&mut eva_gate)
                     {
                         output.push(event);
                     }
@@ -544,9 +542,7 @@ pub fn dispatch_sim_sound_events_gated(
                         cue.eva_event,
                         ares,
                     );
-                    if let Some(event) = superweapon_activation_eva(line, sim, local_owner_name)
-                        && eva_audio_admitted(&mut eva_gate)
-                    {
+                    if let Some(event) = superweapon_activation_eva(line, sim, local_owner_name) {
                         output.push(event);
                     }
                     // Cases 7, 9 and 11 retain the target coordinate with
@@ -605,9 +601,6 @@ pub fn dispatch_sim_sound_events_gated(
                 // player plays none (the line follows through
                 // `hud_messages`).
                 if !observer_view && local_owner_name.is_none() {
-                    continue;
-                }
-                if !eva_audio_admitted(&mut eva_gate) {
                     continue;
                 }
                 GameSoundEvent::Eva {
@@ -945,9 +938,6 @@ pub fn dispatch_sim_sound_events_gated(
                 else {
                     continue;
                 };
-                if !eva_audio_admitted(&mut eva_gate) {
-                    continue;
-                }
                 GameSoundEvent::SuperWeaponActivated {
                     sound_id: crate::rules::ruleset::SoundName::Static(""),
                     source: None,
@@ -1240,9 +1230,6 @@ pub fn dispatch_sim_sound_events_gated(
                 else {
                     continue;
                 };
-                if !eva_audio_admitted(&mut eva_gate) {
-                    continue;
-                }
                 GameSoundEvent::Eva {
                     event: event.to_string(),
                     type_override: None,
@@ -1261,13 +1248,14 @@ pub fn dispatch_sim_sound_events_gated(
             }
             SimSoundEvent::AllianceChanged { .. } => continue,
             SimSoundEvent::PlayerDefeated { house } => {
-                let event = if !is_watching && owner_is_local(sim.interner(), house, local_owner_name)
-                {
+                let you_lost =
+                    !is_watching && owner_is_local(sim.interner(), house, local_owner_name);
+                let event = if you_lost {
                     "EVA_YouHaveLost"
                 } else {
                     eva_producers::EVA_PLAYER_DEFEATED
                 };
-                if !eva_audio_admitted(&mut eva_gate) {
+                if !you_lost && !eva_audio_admitted(&mut eva_gate) {
                     continue;
                 }
                 GameSoundEvent::Eva {
@@ -2894,5 +2882,72 @@ mod tests {
             &verdict_events[0],
             GameSoundEvent::Eva { event, .. } if event == "EVA_MissionAccomplished"
         ));
+    }
+
+    /// With the budget spent, a superweapon launch, a map's scripted speech
+    /// and the player's own defeat still play; routine lines do not.
+    #[test]
+    fn critical_eva_lines_play_with_the_budget_spent() {
+        use crate::app::match_audio::EvaNotificationThrottle;
+
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[SuperWeaponTypes]\n0=Nuke\n1=Curtain\n[Nuke]\nType=MultiMissile\n\
+             [Curtain]\nType=IronCurtain\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        let other = sim.intern("Other");
+        let nuke = sim.intern("Nuke");
+        let curtain = sim.intern("Curtain");
+        let world = crate::sim::anim_class::AnimWorldCoord { x: 0, y: 0, z: 0 };
+        let mut throttle = EvaNotificationThrottle::default();
+        throttle.set_setting(3);
+        assert!(throttle.admit(0), "spend the only credit");
+
+        let mut output = SoundEventQueue::new();
+        dispatch_sim_sound_events_gated(
+            [
+                SimSoundEvent::CannotDeployHere { owner: local },
+                SimSoundEvent::SuperWeaponActivation {
+                    sw_type: nuke,
+                    world,
+                },
+                SimSoundEvent::SuperWeaponLaunched {
+                    owner: other,
+                    sw_type: curtain,
+                    world,
+                },
+                SimSoundEvent::TriggerEva { index: 3 },
+                SimSoundEvent::PlayerDefeated { house: other },
+                SimSoundEvent::PlayerDefeated { house: local },
+            ],
+            sim.client_world(),
+            &rules,
+            Some("Local"),
+            &mut |_| true,
+            &mut output,
+            None,
+            Some((&mut throttle, 0)),
+        );
+        let lines: Vec<String> = output
+            .drain()
+            .into_iter()
+            .filter_map(|event| match event {
+                GameSoundEvent::SuperWeaponActivated { eva_event, .. } => eva_event,
+                GameSoundEvent::Eva { event, .. } => Some(event),
+                GameSoundEvent::TriggerEva { index } => Some(format!("trigger {index}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "EVA_NuclearMissileLaunched",
+                "EVA_IronCurtainActivated",
+                "trigger 3",
+                "EVA_YouHaveLost",
+            ]
+        );
     }
 }

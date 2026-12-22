@@ -140,7 +140,7 @@ Launch
 
 Zoom, Right-Click Orders, Mouse Wheel Zoom, Mouse Wheel Unit Queue, Shift-Click Batch Queue and Widescreen Menus are shared across [Play Profiles](play-profiles.md). Each profile can hide any of the five checkboxes. Zoom remains visible.
 
-EVA Notification Compensation is off by default and keeps the current audio path unchanged. Low (4 per 10s), Medium (2 per 10s) and High (1 per 10s) throttle EVA voice lines and paired alert sounds (such as the base-under-attack siren) to the listed per-10-seconds budget while radar pings and text notifications stay visible; any non-Off level effectively enables Detailed EVA Text.
+EVA Notification Compensation is off by default and keeps the current audio path unchanged. Low (4 per 10s), Medium (2 per 10s) and High (1 per 10s) throttle EVA voice lines and paired alert sounds (such as the base-under-attack siren) to the listed per-10-seconds budget while radar pings and text notifications stay visible; any non-Off level effectively enables Detailed EVA Text. Victory and defeat lines, superweapon warnings and a map's scripted speech are never limited.
 
 High refresh rate in battle is off by default. Turn it on in Display or set `HighRefreshRateInBattle=yes` under `[VERA]` in `VERA.INI`. With VSync on or off, the battlefield can draw at the monitor's refresh rate when drawing is fast enough. This can make unit movement smoother and use more GPU time.
 
