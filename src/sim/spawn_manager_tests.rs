@@ -1075,6 +1075,78 @@ fn ares_own_detach_all_keeps_the_docked_missile() {
     assert!(sim.substrate.entities.is_object_alive(missile));
 }
 
+/// A carrier's aircraft deleted with Health left frees its slot when it leaves
+/// storage. The slot used to keep the missing id: the next recall steered it
+/// and stopped the game, the wing never left Returning, and a save naming it
+/// could not be loaded. Under Ares a cloak keeps the slots while the aircraft
+/// forget their carrier.
+#[test]
+fn a_hornet_removed_at_full_health_frees_its_slot_and_the_wing_recovers() {
+    for ares_cloak in [false, true] {
+        let _ares = ares_cloak.then(|| crate::rules::ares_switch::read_ares_way(true));
+        let rules = make_spawner_rules();
+        let mut sim = flat_sim();
+        let carrier = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .expect("spawn CARRIER");
+        if ares_cloak {
+            sim.detach_all_pointer_expired(carrier, &rules, &mut FrameEffects::default());
+        }
+        let hornet = sim
+            .substrate
+            .update_spawn_manager(carrier, |manager| {
+                manager.set_mode_for_test(SpawnManagerMode::Returning);
+                manager.slots_mut_for_test()[0].set_state_for_test(SpawnSlotState::Attacking);
+                manager.slots()[0].spawn().expect("a docked Hornet")
+            })
+            .expect("carrier manager");
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(hornet)
+                .and_then(|entity| entity.seldom.spawn_owner_id.owner()),
+            (!ares_cloak).then_some(carrier)
+        );
+        let slot = |sim: &Simulation| sim.substrate.spawn_manager(carrier).unwrap().slots()[0];
+        let others = |sim: &Simulation| {
+            sim.substrate.spawn_manager(carrier).unwrap().slots()[1..]
+                .iter()
+                .map(|slot| slot.spawn())
+                .collect::<Vec<_>>()
+        };
+        let wing = others(&sim);
+
+        sim.uninit(hornet);
+        assert_eq!(
+            slot(&sim).spawn(),
+            Some(hornet),
+            "the expiry alone keeps a healthy aircraft's slot"
+        );
+        sim.process_pending_delete();
+
+        assert!(!sim.substrate.entities.contains(hornet));
+        assert_eq!(slot(&sim).spawn(), None);
+        assert_eq!(slot(&sim).state(), SpawnSlotState::Regenerating);
+        let regen = sim.substrate.spawn_manager(carrier).unwrap().regen_rate();
+        assert_eq!(
+            slot(&sim).timer(),
+            CdTimer::started(sim.session.binary_frame() as i32, regen as i32)
+        );
+        assert_eq!(others(&sim), wing, "the rest of the wing is untouched");
+
+        for _ in 0..40 {
+            spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+            let frame = sim.session.binary_frame();
+            sim.session.set_binary_frame_for_test(frame + 1);
+        }
+        assert_eq!(
+            sim.substrate.spawn_manager(carrier).unwrap().mode(),
+            SpawnManagerMode::Idle,
+            "the carrier can launch again (Ares cloak: {ares_cloak})"
+        );
+    }
+}
+
 /// Phobos `BuildingExt::ApplyPoweredKillSpawns` (hook `0x0043FBEF`): a
 /// `Powered.KillSpawns=yes` spawner that is offline clears both targets and
 /// kills only its `Attacking` and `ComingHome` aircraft. The kill is the
@@ -1422,6 +1494,50 @@ fn missile_spawn_attack_cell_can_restore_the_object_destination() {
     );
 }
 
+#[test]
+fn moving_spawn_targets_use_the_launch_cell_for_aircraft_and_keep_buildings() {
+    let mut rules = make_spawner_rules();
+    rules.general.fix_original_bugs = true;
+    let (destination, _) = launched_missile_destination(&rules, "HORNET");
+    assert_eq!(destination, NavTargetRef::cell(20, 10));
+    let (destination, target) = launched_missile_destination(&rules, "TARGET");
+    assert_eq!(destination, NavTargetRef::Object { id: target });
+}
+
+#[test]
+fn moving_spawn_targets_must_stay_in_the_carriers_range() {
+    let mut rules = make_spawner_rules();
+    rules.general.fix_original_bugs = true;
+    for (distance, retained) in [(6401, true), (6656, false)] {
+        let mut sim = flat_sim();
+        let ship = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let tank = sim
+            .spawn_object("MOBILE", "Yuri", 20, 10, 0, &rules)
+            .unwrap();
+        let target = TargetKind::Entity(tank);
+        sim.substrate.update_spawn_manager(ship, |manager| {
+            manager.set_target(Some(target));
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+        assert_eq!(
+            sim.substrate.spawn_manager(ship).unwrap().current_target(),
+            Some(target)
+        );
+        move_target_to_x_distance(&mut sim, tank, distance);
+        sim.substrate.update_spawn_manager(ship, |manager| {
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+        assert_eq!(
+            sim.substrate.spawn_manager(ship).unwrap().current_target(),
+            retained.then_some(target)
+        );
+    }
+}
+
 /// The rocket deals the damage. An armed AI building hit by a missile
 /// turns its turret using one scenario draw. If the launcher caused the hit,
 /// the building would try to target it and make no draw at this distance.
@@ -1531,4 +1647,157 @@ fn v3_missile_hit_turns_armed_ai_building_and_draws_one_scenario_direction() {
         "the missile's Aircraft source turned the turret to the drawn direction \
          (before: {facing_before:#06x}, draw: {draw:#010x})"
     );
+}
+
+/// The spawner types of the conversion tests: a V3 with three rockets that
+/// regrow after 5 frames, and the stock fixture's V3 (one rocket), CARRIER
+/// (three Hornets) and MOBILE (no `Spawns=`).
+fn conversion_rules_text() -> String {
+    phobos_spawner_rules_text()
+        .replace("3=MOBILE\n", "3=MOBILE\n4=V3X\n")
+        .replace(
+            "[V3ROCKET]\n",
+            "[V3X]\nName=Triple V3\nStrength=150\nArmor=light\nSpeed=4\nSight=20\n\
+             Primary=V3Launcher\nSpawns=V3ROCKET\nSpawnsNumber=3\nSpawnRegenRate=5\n\
+             SpawnReloadRate=0\n\n[V3ROCKET]\n",
+        )
+}
+
+fn conversion_scene(text: &str, from: &str) -> (Simulation, RuleSet, u64) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(text))
+        .expect("conversion rules should parse");
+    let mut sim = flat_sim();
+    let unit = sim
+        .spawn_object(from, "Americans", 10, 10, 0, &rules)
+        .expect("spawn the spawner");
+    (sim, rules, unit)
+}
+
+fn convert(sim: &mut Simulation, rules: &RuleSet, unit: u64, to: &str) {
+    let target = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: to.to_owned(),
+    };
+    assert!(sim.convert_techno_type(unit, &target, rules, &mut FrameEffects::default()));
+}
+
+fn pool(sim: &Simulation, unit: u64) -> Vec<(Option<u64>, SpawnSlotState)> {
+    sim.substrate
+        .spawn_manager(unit)
+        .expect("the unit keeps a manager")
+        .slots()
+        .iter()
+        .map(|slot| (slot.spawn(), slot.state()))
+        .collect()
+}
+
+/// Phobos `FootExt::UpdateTypeData`: a V3 with one rocket converted into one
+/// with three keeps its rocket, and the two added slots get theirs after the
+/// new type's `SpawnRegenRate`.
+#[test]
+fn a_conversion_with_more_spawns_adds_slots_that_fill() {
+    let (mut sim, rules, unit) = conversion_scene(&conversion_rules_text(), "V3");
+    let rocket = pool(&sim, unit)[0].0;
+    convert(&mut sim, &rules, unit, "V3X");
+    assert_eq!(
+        pool(&sim, unit),
+        [
+            (rocket, SpawnSlotState::ReadyDocked),
+            (None, SpawnSlotState::Regenerating),
+            (None, SpawnSlotState::Regenerating),
+        ]
+    );
+
+    let start = sim.session.binary_frame();
+    let filled_at = |sim: &mut Simulation, frame: u32| {
+        sim.session.set_binary_frame_for_test(start + frame);
+        sim.substrate.update_spawn_manager(unit, |manager| {
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(sim, &rules, unit, &mut FrameEffects::default());
+        sim.substrate
+            .spawn_manager(unit)
+            .unwrap()
+            .count_docked_spawns()
+    };
+    assert_eq!(filled_at(&mut sim, 4), 1, "the regeneration is not over");
+    assert_eq!(filled_at(&mut sim, 5), 3, "every added slot holds a rocket");
+    let manager = sim.substrate.spawn_manager(unit).unwrap();
+    assert!(manager.slots().iter().all(|slot| slot.is_missile_spawn()));
+}
+
+/// Fewer spawns: the excess slots leave from the end with their children.
+#[test]
+fn a_conversion_with_fewer_spawns_removes_the_last_slots() {
+    let (mut sim, rules, unit) = conversion_scene(&conversion_rules_text(), "V3X");
+    let before = pool(&sim, unit);
+    assert_eq!(before.len(), 3);
+    convert(&mut sim, &rules, unit, "V3");
+    assert_eq!(pool(&sim, unit), before[..1]);
+    for (child, _) in &before[1..] {
+        assert!(
+            !sim.substrate.entities.is_object_alive(child.unwrap()),
+            "a docked child leaves with its slot"
+        );
+    }
+}
+
+/// Another `Spawns=` type: the old pool dies and a full one replaces it.
+/// A type that had none gets the constructor's pool as well.
+#[test]
+fn a_conversion_to_another_spawn_type_builds_a_full_pool() {
+    for from in ["V3", "MOBILE"] {
+        let (mut sim, rules, unit) = conversion_scene(&conversion_rules_text(), from);
+        let old = sim
+            .substrate
+            .spawn_manager(unit)
+            .and_then(|manager| manager.slots()[0].spawn());
+        convert(&mut sim, &rules, unit, "CARRIER");
+        let slots = pool(&sim, unit);
+        assert_eq!(slots.len(), 3, "{from}");
+        for (child, state) in slots {
+            assert_eq!(state, SpawnSlotState::ReadyDocked, "{from}");
+            let child = sim.substrate.entities.get(child.unwrap()).unwrap();
+            assert_eq!(sim.interner.resolve(child.type_ref()), "HORNET");
+            assert_eq!(child.seldom.spawn_owner_id.owner(), Some(unit));
+        }
+        if let Some(old) = old {
+            assert!(!sim.substrate.entities.is_object_alive(old), "{from}");
+        }
+    }
+}
+
+/// A type without `Spawns=`: the docked children stay, the ones that are
+/// out are lost, and the target is dropped.
+#[test]
+fn a_conversion_without_spawns_loses_only_the_launched_children() {
+    let (mut sim, rules, unit) = conversion_scene(&conversion_rules_text(), "V3X");
+    let before = pool(&sim, unit);
+    let target = sim
+        .spawn_object("TARGET", "Yuri", 20, 20, 0, &rules)
+        .expect("spawn target");
+    sim.substrate.update_spawn_manager(unit, |manager| {
+        manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
+        manager.slots_mut_for_test()[1].set_state_for_test(SpawnSlotState::KamikazeWait);
+    });
+    convert(&mut sim, &rules, unit, "MOBILE");
+    assert_eq!(
+        pool(&sim, unit),
+        [before[0], (None, SpawnSlotState::Regenerating), before[2],]
+    );
+    let launched = before[1].0.unwrap();
+    assert!(!sim.substrate.entities.is_object_alive(launched));
+    let manager = sim.substrate.spawn_manager(unit).unwrap();
+    assert_eq!(manager.current_target(), None);
+}
+
+/// Ares alone converts the type and leaves the pool.
+#[test]
+fn a_conversion_without_phobos_keeps_the_old_pool() {
+    let text = conversion_rules_text().replace("Phobos=yes\n", "");
+    let (mut sim, rules, unit) = conversion_scene(&text, "V3");
+    assert!(!rules.phobos());
+    let before = pool(&sim, unit);
+    convert(&mut sim, &rules, unit, "V3X");
+    assert_eq!(pool(&sim, unit), before);
 }

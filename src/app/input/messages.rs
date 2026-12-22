@@ -62,7 +62,7 @@ impl<'a> MessageEnv<'a> {
                 settings,
                 scroll_text,
             ),
-            detailed_eva_text: settings.detailed_eva_text(),
+            detailed_eva_text: detailed_eva_text_from_settings(settings),
             campaign_faction_colors: settings.campaign_faction_colors(),
         }
     }
@@ -102,6 +102,10 @@ impl<'a> MessageEnv<'a> {
             campaign_faction_colors: self.campaign_faction_colors,
         }
     }
+}
+
+fn detailed_eva_text_from_settings(settings: &RetailOptionsProfile) -> bool {
+    settings.effective_detailed_eva_text()
 }
 
 /// Borrowed context for posting and updating in-match messages (`Layer::Messages`).
@@ -149,7 +153,7 @@ impl<'a> MessageCtx<'a> {
                 settings,
                 scroll_text,
             ),
-            detailed_eva_text: settings.detailed_eva_text(),
+            detailed_eva_text: detailed_eva_text_from_settings(settings),
             campaign_faction_colors: settings.campaign_faction_colors(),
         }
     }
@@ -2441,6 +2445,70 @@ mod tests {
             expected(25),
             "TextLabel falls back to runtime0 for an invalid scheme"
         );
+    }
+
+    #[test]
+    fn message_ctx_enables_detailed_eva_text_when_compensation_is_active() {
+        let mut settings = RetailOptionsProfile::default();
+        assert!(!settings.detailed_eva_text());
+        assert!(!detailed_eva_text_from_settings(&settings));
+
+        settings.choose_eva_notification_compensation(2);
+        assert!(!settings.detailed_eva_text());
+        assert!(detailed_eva_text_from_settings(&settings));
+
+        let glyphs: Vec<_> = (0x20u16..=0x7E).map(|cp| (cp, 5)).collect();
+        let bit_font = crate::render::bit_font::tests::make_test_font(&glyphs, 5);
+        let sim_runtime = crate::app::match_runtime::sim_host::SimHost::without_drivers_for_test();
+        let house_colors = crate::map::houses::HouseColorMap::new();
+        let lane = crate::app::presentation::sidebar_surface::MessageLaneView {
+            x: 0,
+            y: 0,
+            width: 600,
+            typing: false,
+        };
+
+        let rules =
+            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::empty())
+                .unwrap();
+        let mut off_settings = RetailOptionsProfile::default();
+        off_settings.choose_eva_notification_compensation(0);
+        let mut off_messages = MatchMessagesState::default();
+        let mut off_ctx = MessageCtx {
+            messages: &mut off_messages,
+            bit_font: &bit_font,
+            sim_runtime: &sim_runtime,
+            rules: Some(&rules),
+            house_colors: &house_colors,
+            now_ms: 0,
+            replay_playback: false,
+            lane,
+            detailed_eva_text: detailed_eva_text_from_settings(&off_settings),
+            campaign_faction_colors: false,
+        };
+        off_ctx.sync_view();
+        assert!(!off_ctx.detailed_eva_text);
+        let mut sounds = UiSounds::default();
+        post_eva_new_construction(&mut off_ctx, &mut sounds);
+        assert!(off_messages.list.messages().is_empty());
+
+        let mut on_messages = MatchMessagesState::default();
+        let mut on_ctx = MessageCtx {
+            messages: &mut on_messages,
+            bit_font: &bit_font,
+            sim_runtime: &sim_runtime,
+            rules: Some(&rules),
+            house_colors: &house_colors,
+            now_ms: 0,
+            replay_playback: false,
+            lane,
+            detailed_eva_text: detailed_eva_text_from_settings(&settings),
+            campaign_faction_colors: false,
+        };
+        on_ctx.sync_view();
+        assert!(on_ctx.detailed_eva_text);
+        post_eva_new_construction(&mut on_ctx, &mut sounds);
+        assert_eq!(on_messages.list.messages().len(), 1);
     }
 }
 

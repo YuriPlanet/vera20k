@@ -755,7 +755,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 ### 5.2 Originalaktionen 0..145
 
-Parameter sind Felder von `ActionParams`. Wenn Retail-aktionen einen Wegpunkt annehmen, akzeptiert die API eine Zell- oder Wegpunktreferenz in `cell`.
+Parameter sind Felder von `ActionParams`. Wenn Retail-Aktionen einen Wegpunkt annehmen, akzeptiert die API eine Wegpunktreferenz, eine Zellreferenz oder ein Objekt (dessen Zelle) als Ziel oder, bei einem `House`-Ziel, in `cell`. Eine einfache Zelle funktioniert ab 0.6.13, zuvor kam `Unsupported`. Eine Zelle außerhalb der Karte ergibt `NotFound`.
 
 Siehe [section 9](#9-version-1-inventory) für Version 1-Stufen.
 
@@ -803,7 +803,7 @@ Siehe [section 9](#9-version-1-inventory) für Version 1-Stufen.
 | 39 | — | — | — | Nicht verfügbar |
 | 40 | `SetVisibleMapArea` | Cell (top left) | `value` width, `value2` height |  |
 | 41 | `PlayAnimAt` | Zelle | `id` Animation | Ares `MakeInfantry=` Eigentumsregeln |
-| 42 | `DetonateWeaponAt` | Zelle | `id` Waffe | Identisch mit `DetonateWeapon` ohne Quelle |
+| 42 | `DetonateWeaponAt` | Zelle | `id` Waffe | Die ursprüngliche Trigger-Aktion: nur Flächenschaden, Explosion und Blitz, ohne Strahlung, Splitter und Quelle. `DetonateWeapon` detoniert die Waffe vollständig |
 | 43 | `PlayVoxelAnimAt` | Cell | `id` voxel animation |  |
 | 44 | `IonStormStart` | — | `value` Dauer | `Refused` wenn ein Sturm im Gange ist |
 | 45 | `IonStormStop` | — | — | `Refused` wenn kein Sturm im Gange ist |
@@ -948,7 +948,7 @@ Nummern dienen der Identität und werden nur angehängt. 1041 und 1044 sind rese
 | 1022 | `Modify` | Objekt oder `House` | `id` Eigenschaft, `arg` Operation (`ModifierOp`), `arg2` Gruppe, `value` Operand, `value2` Frames, `other` optionale Quelle | Fügt einen Modifikator hinzu und gibt ihn zurück, wie in `modify` | keine | v1 |
 | 1023 | `RemoveModifiers` | Objekt oder `House` | `arg2` Gruppe, beschränkt auf Eigenschaft `id`, sofern nicht −1 | Entfernt die Modifikatoren dieses Modulursprungs in der Gruppe | keine | v1 |
 | 1024 | `SetVar` | Objekt, `House` oder – | `id` Variable, `value` neuer Wert | Schreibt wie in `var_set`. Der Objektbereich verwendet das Zielobjekt. Der Hausbereich verwendet das Ziel `House` (0 wird wie bei `ActionParams.house` aufgelöst). Der globale Bereich ignoriert das Ziel | keine | v1 |
-| 1025 | `DetonateWeapon` | Zelle | `id` Waffe, `other` optionale Quelle | Detoniert die Waffe in der Zellenmitte, ohne ein Projektil zu erzeugen | nativ | v1 |
+| 1025 | `DetonateWeapon` | Zelle | `id` Waffe, `other` optionale Quelle | Lässt ein Geschoss der Waffe ohne Flug in der Zellenmitte explodieren. Ab 0.6.12 eine vollständige Detonation: Flächenschaden, Strahlung (`RadLevel`) und `ShrapnelWeapon` des Projektils, unter den Bedingungen eines abgefeuerten Geschosses. Ein Objektziel ist das Ziel des Gefechtskopfs: Einer mit eigenem Effekt, etwa `MindControl` oder `Temporal`, wirkt darauf statt Flächenschaden zu verursachen und bleibt bei einer einfachen Zelle wirkungslos. `Parasite` befällt hier nie; `Airburst` und `Cluster` vervielfachen das Geschoss nicht. Nur für Flächenschaden dient `DetonateWarhead` | nativ | v1 |
 | 1026 | `DetonateWarhead` | Zelle | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Verursacht Flächenschaden durch Sprengköpfe | nativ | v1 |
 | 1027 | `CreateProjectile` | Objekt oder Zelle (Ursprung) | `extra` eine `ProjectileSpec`, `other` Quelle für Tötungs- und Erfahrungspunkte (kann 0 sein) | Erstellt ein Projektil und gibt es an der durch `origin` angegebenen Position zurück, oder 0 bei Fehler. Nur Code | nativ | später |
 | 1028 | `DetonateProjectile` | `Projectile` | — | Detoniert sofort | nativ | später |
@@ -957,7 +957,7 @@ Nummern dienen der Identität und werden nur angehängt. 1041 und 1044 sind rese
 | 1031 | `SetScore` | `House` | `value` Partitur | Legt die Punktzahl fest | keine | v1 |
 | 1032 | `AddScore` | `House` | `value` Partitur | Fügt der Partitur hinzu | keine | v1 |
 | 1033 | `Log` | — | `text` | Schreibt eine Zeile in das In-Game-Protokoll | keine | v1 |
-| 1034 | `Convert` | Objekt | `id` Typ, `value2` Frames (0 für dauerhaft, positiv, um bei Ablauf wiederherzustellen) | Ändert den Typ mithilfe der Ares-Konvertierungsregeln. Gegenseitig ausschließend mit Teleportation und Zwangsbewegung | nativ | v1 |
+| 1034 | `Convert` | Objekt | `id` Typ, `value2` Frames (0 für dauerhaft, positiv, um bei Ablauf wiederherzustellen) | Ändert den Typ mithilfe der Ares-Konvertierungsregeln. Mit aktiviertem Phobos folgen auch die Sklaven, der Vorrat an Spawn-Einheiten und die eigenen Phobos-AttachEffects dem neuen Typ (0.6.11). Gegenseitig ausschließend mit Teleportation und Zwangsbewegung | nativ | v1 |
 | 1035 | `Push` | Objekt | `cell` Richtungsziel, `value` Abstand in Leptonen (negativ stößt weg; höchstens 2.048; 0 beendet den Stoß), `value2` Frames (1..255; 0 oder weniger für einen pro 64 Leptonen) | Schiebt ein Fahrzeug oder einen Infanteristen auf einem Drive-, Ship-, Walk-, Mech- oder Hover-Locomotor zusätzlich zu seiner Bewegung über den Boden: Jeden Frame bewegt ihn bei der Locomotor-Verarbeitung ohne laufenden Schritt ein Anteil des Abstands wie ein `MoveFrame`-Schritt; ein verweigerter Schritt beendet den Stoß. Ein neuer Stoß ersetzt den alten; Teleportieren, Konvertieren oder Verlassen beendet ihn. Während er läuft, gespeichert und gehasht. `Refused` für andere Objekte und während des Warpens. Nicht in die Luft gestoßen | nativ | Vorschau |
 | 1036 | `Module` | Beliebig | `id` Dispatch-Schlüssel, `text` Argumenttext (optional) | Reiht eine Modulaktion für die Modulphase ein. `target` des Datensatzes ist die Zielwahl des Triggers und `args` die String-ID des Argumenttexts. INI-Schreibweise ist `Action=Wasm:name` oder `Action=Wasm:name(target,text)` in benannten Abschnitten, Aktion 1036 in Karten (ohne Argumente) | keine | v1 |
 | 1037 | `CreateTeamUnlimited` | `House` | `id` Teamtyp | Startet ein Team und gibt es zurück, ohne Max zu überprüfen, wie Skriptaktion 18 | nativ | später |

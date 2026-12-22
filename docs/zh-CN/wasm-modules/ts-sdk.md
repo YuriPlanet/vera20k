@@ -306,7 +306,7 @@ function nextWave(): void {
 | `addPassenger(transport, passenger)` | 运输工具会装载时立即上车 | v1 |
 | `setProperty(target, prop, value)` | `set` 的动作形式 | v1 |
 | `modify(target, prop, op, value, frames, group): Modifier`、`removeModifiers(target, group, prop = -1)` | 修饰器的动作形式；`prop` 为 −1 时移除这一组所有属性的修饰器 | v1 |
-| `detonateWeapon(at, weapon: TypeRef, source)` | 不发射抛射体，直接在地格或对象处引爆武器 | v1 |
+| `detonateWeapon(at, weapon: TypeRef, source)` | 在地格或对象处直接完整引爆武器（伤害、辐射、碎片和弹头效果），没有飞行过程 | v1 |
 | `detonateWarhead(at, warhead: TypeRef, damage)` | 弹头的范围伤害 | v1 |
 | `fireWeapon(shooter, slot, at = NO_HANDLE, cell = 0)` | 立即用 0 或 1 号武器向它的目标、对象 `at` 或地格 `cell` 开火；不能开火时返回 `Refused` | v1 |
 | `launchSuperWeapon(house, kind: TypeRef, at: Ref)` | 发射这一方的超级武器 | v1 |
@@ -327,8 +327,8 @@ function nextWave(): void {
 | 无 | `revealAll`、`timerStart`、`timerStop`、`growShroud`、`ionStormStop`、`lockInput`、`unlockInput`、`announceWin`、`announceLose`、`endScenario`、`toggleTrainCargo`、`clearSmudges`、`homeCamera` |
 | 字符串 | `declareWinner(country)`、`declareLoser(country)`、`showText(label)`、`destroyTrigger(id)`、`playTheme(theme)`、`playSpeech(eva)`、`forceTrigger(id)`、`enableTrigger(id)`、`disableTrigger(id)`、`destroyTag(id)`、`timerText(label)` |
 | 数字 | `playMovie`、`timerExtend(seconds)`、`timerShorten`、`timerSet`、`setGlobal(n)`、`clearGlobal`、`ionStormStart(duration)`、`setLocal(n)`、`clearLocal`、`setAmbientLight`、`wakeGroup`、`playRadarMovie`、`pauseGame`、`setSidebarTab`、`chronoScreenEffect` |
-| TeamType（`Rules.teamType`） | `createTeam(team)`、`destroyTeams(team)`、`reinforce(team)`、`reinforceAt(team, waypoint)`、`reinforceByChrono(team, waypoint)` |
-| 路径点 | `dropZoneFlare`、`revealAround`、`revealZone`、`lightningStrike`、`ionCannonStrike`、`nukeStrike`、`chemStrike`、`reshroudAt`、`ironCurtainAt`、`jumpCamera`；`playAnimAt(at, anim)`、`detonateWeaponAt(at, weaponId: i32)`、`centerCamera(at, speed)`、`meteorShower(at, intensity)`、`createCrate(at, kind)`、`lightningStormStrike(at, house)`、`createBuildingAt(at, kind: TypeRef, house)` |
+| TeamType（`Rules.teamType`） | `createTeam(team)`、`destroyTeams(team)`、`reinforce(team)`、`reinforceAt(team, at)`、`reinforceByChrono(team, at)` |
+| 路径点、地格或对象 | `dropZoneFlare`、`revealAround`、`revealZone`、`lightningStrike`、`ionCannonStrike`、`nukeStrike`、`chemStrike`、`reshroudAt`、`ironCurtainAt`、`jumpCamera`；`playAnimAt(at, anim)`、`detonateWeaponAt(at, weaponId: i32)`、`centerCamera(at, speed)`、`meteorShower(at, intensity)`、`createCrate(at, kind)`、`lightningStormStrike(at, house)`、`createBuildingAt(at, kind: TypeRef, house)` |
 | 类型 | `setTechLevel(kind, level)`、`flashCameo(kind, frames)` |
 | 所属方 | `autoBaseBuilding(house, on)`、`reshroud`、`wakeSleepers`、`wakeHarmless`、`radarBlackout(house, frames)`、`oneTimeSuperWeapon(house, kind)`、`repeatingSuperWeapon(house, kind)`、`superWeaponSetCharge(house, kind, percent)`、`superWeaponReset(house, kind)`、`teleportAll(house, to)`、`setAlternateBase(house, at)`、`clearAlternateBase(house)`、`flashBuildings(house, kind, frames)` |
 | 对象 | `changeHouse(target, house)`、`destroyObject`、`sellBuilding`、`turnOffBuilding`、`turnOnBuilding` |

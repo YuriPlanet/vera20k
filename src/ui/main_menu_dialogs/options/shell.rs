@@ -461,6 +461,12 @@ fn page_rows(
                 let width = if id.plaque_reserve() > 0 { 150 } else { 120 };
                 if width == 150 {
                     out.push((caption, dlu(ROW_X, top, 150, 10)));
+                } else if id == LauncherTrackbarId::EvaNotificationCompensation {
+                    // Place the caption above the track and the rate value label
+                    // directly below the track, both left-aligned to the track.
+                    out.push((caption, dlu(ROW_X, top, 130, 10)));
+                    let step = Control::Label(PageLabel::Step(id));
+                    out.push((step, dlu(ROW_X, top + 30, 120, 10)));
                 } else {
                     // A level number needs a narrow box; a step name, such
                     // as Visual Details' "Medium", half the track.
@@ -559,14 +565,16 @@ fn page_button(
     end: i32,
     px: impl Fn(RectPx) -> RectPx,
 ) -> Option<(Control, RectPx)> {
-    let id = match category {
-        Category::General if HAS_CHECK_FOR_UPDATES => LauncherButton::CheckForUpdates,
-        Category::Interface => LauncherButton::EditLayout,
+    let (id, gap) = match category {
+        Category::General if HAS_CHECK_FOR_UPDATES => (LauncherButton::CheckForUpdates, 6),
+        // Tighter 4-DLU gap keeps EditLayout clear of the 640x480 status line
+        // below Interface's EVA Notification Compensation slider.
+        Category::Interface => (LauncherButton::EditLayout, 4),
         #[cfg(target_os = "android")]
-        Category::Controls => LauncherButton::ResetPlacementOffset,
+        Category::Controls => (LauncherButton::ResetPlacementOffset, 6),
         _ => return None,
     };
-    Some((Control::Button(id), px(dlu_rect(ROW_X, end + 6, 83, 15))))
+    Some((Control::Button(id), px(dlu_rect(ROW_X, end + gap, 83, 15))))
 }
 
 impl LauncherOptionsLayout {
@@ -1349,6 +1357,8 @@ impl OptionsDialogState {
             PageLabel::Step(id) => {
                 let align = if inline {
                     ShellAlign::V_CENTER
+                } else if id == LauncherTrackbarId::EvaNotificationCompensation {
+                    ShellAlign::NONE
                 } else {
                     ShellAlign::H_RIGHT
                 };
@@ -1384,10 +1394,12 @@ impl OptionsDialogState {
             LauncherTrackbarId::WheelZoomSmoothness => {
                 return Cow::Owned(self.wheel_zoom_smoothness().to_string());
             }
-            _ => id
-                .steps()
-                .get(position)
-                .map_or("", |key| self.labels.get(key)),
+            _ => {
+                return id
+                    .steps()
+                    .get(position)
+                    .map_or(Cow::Borrowed(""), |key| self.text(key));
+            }
         })
     }
 
@@ -2564,6 +2576,57 @@ mod tests {
     }
 
     #[test]
+    fn enhancements_compensation_slider_fits_without_overlap() {
+        use LauncherTrackbarId::EvaNotificationCompensation;
+
+        let layout = LauncherOptionsLayout::new(800, 600, Category::Enhancements);
+        let track = layout.trackbar_rect(EvaNotificationCompensation).unwrap();
+        let step_label = layout
+            .controls
+            .iter()
+            .find(|(control, _)| {
+                *control == Control::Label(PageLabel::Step(EvaNotificationCompensation))
+            })
+            .unwrap()
+            .1;
+        assert!(
+            step_label.y >= track.y + track.h,
+            "compensation value label should sit below the slider track"
+        );
+        assert!(
+            step_label.y + step_label.h <= layout.status_help.y,
+            "compensation value label overlaps status_help"
+        );
+        assert!(
+            track.y + track.h <= layout.status_help.y,
+            "compensation slider track overlaps status_help"
+        );
+        for (other, rect) in layout.settings() {
+            if other != Setting::Slider(EvaNotificationCompensation) {
+                assert!(
+                    disjoint(track, rect),
+                    "{other:?} overlaps EvaNotificationCompensation at 800x600"
+                );
+            }
+        }
+
+        let compact = LauncherOptionsLayout::responsive(640, 480, Category::Enhancements);
+        let compact_track = compact.trackbar_rect(EvaNotificationCompensation).unwrap();
+        assert!(
+            compact_track.y + compact_track.h <= compact.status_help.y,
+            "compensation slider track overlaps status_help at 640x480"
+        );
+        for (other, rect) in compact.settings() {
+            if other != Setting::Slider(EvaNotificationCompensation) {
+                assert!(
+                    disjoint(compact_track, rect),
+                    "{other:?} overlaps EvaNotificationCompensation at 640x480"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn wheel_zoom_sliders_place_cleanly_format_values_and_emit_events() {
         use LauncherOptionsEvent as Event;
         use LauncherTrackbarId::{WheelZoomSmoothness, WheelZoomStep};
@@ -3443,6 +3506,65 @@ mod tests {
         }
     }
 
+    fn assert_placement_preview_layout(layout: &LauncherOptionsLayout) {
+        let preview = layout
+            .checkbox_rect(LauncherCheckboxId::PlacementPreview)
+            .unwrap();
+        let perimeter = layout
+            .checkbox_rect(LauncherCheckboxId::BuildPerimeter)
+            .unwrap();
+        let numbers = layout
+            .checkbox_rect(LauncherCheckboxId::LeftSupportPowerNumbers)
+            .unwrap();
+        let left_layout = layout
+            .combo_rect(LauncherComboId::LeftSupportPowerLayout)
+            .unwrap();
+        let left_scale = layout
+            .combo_rect(LauncherComboId::LeftSupportPowerScale)
+            .unwrap();
+        for (a, b) in [
+            (preview, perimeter),
+            (preview, numbers),
+            (preview, left_layout),
+            (preview, left_scale),
+        ] {
+            assert!(disjoint(a, b), "{a:?} overlaps {b:?}");
+        }
+        assert!(preview.y + preview.h <= layout.status_help.y);
+
+        let mut dialog = state();
+        dialog.select_category(Category::Experimental);
+        assert!(!dialog.shell_checkbox_checked(LauncherCheckboxId::PlacementPreview));
+        assert!(!dialog.checkbox_enabled(LauncherCheckboxId::PlacementPreview));
+        dialog.set_checkbox(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(dialog.checkbox_enabled(LauncherCheckboxId::PlacementPreview));
+        dialog.shell_mouse_down(preview.x + 5, preview.y + preview.h / 2, layout);
+        dialog.shell_mouse_up(preview.x + 5, preview.y + preview.h / 2, layout);
+        assert!(dialog.shell_checkbox_checked(LauncherCheckboxId::PlacementPreview));
+        assert!(
+            dialog
+                .drain_output()
+                .events
+                .contains(&LauncherOptionsEvent::Toggled(
+                    LauncherCheckboxId::PlacementPreview,
+                    true,
+                ))
+        );
+        assert!(dialog.shell_popup(layout).is_none());
+    }
+
+    #[test]
+    fn placement_preview_controls_fit_without_text_overlap() {
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+            in_game((1920, 1080), Category::Experimental, false),
+        ] {
+            assert_placement_preview_layout(&layout);
+        }
+    }
+
     #[test]
     fn launcher_main_slide_column_matches_top_button_count() {
         let layout = LauncherOptionsLayout::responsive(800, 600, Category::LauncherMain);
@@ -4126,6 +4248,17 @@ mod tests {
             in_game((640, 480), Category::Experimental, false),
         ] {
             assert_build_perimeter_layout(&layout);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    #[test]
+    fn android_placement_preview_controls_fit_without_text_overlap() {
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+        ] {
+            assert_placement_preview_layout(&layout);
         }
     }
 }

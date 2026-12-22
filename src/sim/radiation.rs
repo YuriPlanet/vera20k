@@ -485,7 +485,9 @@ pub struct RadiationState {
     /// Exactly positive-zero entries are omitted; negative results clamp to 0.
     cells: RadCells,
     /// Sparse retained Phobos CellExt::RadLevels contributions, keyed by the
-    /// site that wrote them. `serde(default)` accepts a stock save.
+    /// site that wrote them. Site ids allocate in creation order, so this
+    /// ordered map iterates in the same append order as native's vector
+    /// `CellExt::RadLevels`. `serde(default)` accepts a stock save.
     site_cells: RadSiteCells,
     /// Sites by stable identity. A stock game has at most one per center;
     /// Phobos keeps one per distinct (center, spread, type, invoker) field.
@@ -951,8 +953,10 @@ impl RadiationState {
         self.cells.get(&cell).copied().unwrap_or(0.0)
     }
 
-    /// Per-site levels of one cell, in site-ID order: the input the damage
-    /// path groups by radiation type, as native `CellExt::RadLevels` is.
+    /// Per-site levels of one cell in site-ID (creation) order, the input the
+    /// damage path groups by radiation type. Native `CellExt::RadLevels` is a
+    /// `std::vector<RadLevel>` appended when each site activates, so this is
+    /// the same order.
     pub fn cell_site_levels(
         &self,
         cell: (u16, u16),

@@ -728,6 +728,22 @@ pub fn subtitle_file() -> Option<Arc<[u8]>> {
     catalog().selected.subtitles.clone()
 }
 
+/// VERA's proofread English movie subtitles for this launch's edition, in the
+/// game's `subtitlemd.txt` format. English retail ships a mark-only file, so
+/// these give English installs their cinematic dialogue. Unlike
+/// [`subtitle_file`] they are not tied to the interface language: they are the
+/// last fallback in `movie_subtitles`, after the installation and the mod.
+/// RA2 Mode reads the 75-movie `subtitle.txt` table and other launches the
+/// 55-movie `subtitlemd.txt`; many movies share a name but not their lines,
+/// so each edition reads its own table and they are never merged.
+pub fn builtin_english_subtitles() -> &'static [u8] {
+    if crate::util::ra2_launch::enabled() {
+        shipped::BUILTIN_SUBTITLES_RA2
+    } else {
+        shipped::BUILTIN_SUBTITLES_MD
+    }
+}
+
 /// The name the language in use draws on cameo file `file` (`GTNKICON.SHP`),
 /// when it has one.
 pub fn cameo_label(file: &str) -> Option<Arc<CameoLabel>> {

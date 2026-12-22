@@ -1548,6 +1548,10 @@ pub enum ProjectileDetonationReason {
     /// Phobos `TechnoExt::FireWeaponAtSelf`: a grinder's `Grinding.Weapon`
     /// is created at the building and detonated there at once.
     GrindingWeapon,
+    /// A Wasm module's `DetonateWeapon`, exploded at once like an
+    /// [`Self::AttachEffectShot`]. The payload's source house counts with
+    /// any extension on or off.
+    ModuleWeapon,
 }
 
 /// One deferred `BulletClass::Detonate` handoff for combat to apply.

@@ -181,6 +181,18 @@ pub(crate) fn own_map_cell(
     packed_map_cell(terrain, coord.x, coord.y)
 }
 
+/// A Building's own cell: BuildingClass::GetCell reads its Location directly
+/// (a building has no Foot locomotor), then MapClass::Get_CellClass
+/// (`0x005657A0`) resolves the cell through [`packed_map_cell`]. None without
+/// terrain.
+pub(crate) fn building_own_map_cell(
+    entity: &crate::sim::game_entity::GameEntity,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<(u16, u16)> {
+    let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+    packed_map_cell(terrain, x, y)
+}
+
 /// `MapClass::Get_CellClass @ 0x005657A0` for world XY divided by 256
 /// toward zero and packed to 16 bits: the real cell, or the stamped shared
 /// Dummy. `None` only without terrain.

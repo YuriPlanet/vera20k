@@ -748,8 +748,9 @@ impl ObjectType {
 
     /// Phobos `BuildingClass_Mission_Unload_DeployFire` reaches its arm only
     /// when the building is neither a `GapGenerator=`, nor a `Factory=` (whose
-    /// primary-factory self action owns the click). Actual passengers keep the
-    /// stock unload arm ahead of it; an empty `Passengers=` capacity does not.
+    /// primary-factory self action owns the click). An absorber building with
+    /// actual cargo runs the stock absorber arm ahead of it; other passengers
+    /// and an empty `Passengers=` capacity do not block DeployFire.
     pub fn building_deploy_fire_admitted(&self) -> bool {
         self.deploy_fire && !self.gap_generator && !self.has_factory()
     }

@@ -9,9 +9,31 @@ VERA draws a movie's subtitle cue over the Bink frame with the game's own
 bitmap font (`GAME.FNT` plus its bundled fallback faces for Hangul, Hanzi and
 Thai). The text is measured and wrapped to a 640×255 band centred at the
 bottom of the movie, then copied to the frame through a scissor rectangle —
-the same path gamemd's `0x006C9D40`/`0x00433270` uses. A language's cues come
-from its `vera20k.<code>.subtitles.txt`, falling back to the game's
-`subtitlemd.txt` (see [the i18n README](../../src/i18n/README.md)).
+the same path gamemd's `0x006C9D40`/`0x00433270` uses. Cues are read in order:
+the interface language's `vera20k.<code>.subtitles.txt`, then the selected mod's
+`subtitlemd.txt` (`subtitle.txt` in RA2 Mode), then the installation's copy,
+then VERA's built-in English cues (see
+[the i18n README](../../src/i18n/README.md)). Each source is consulted per
+movie: one that does not name a movie never hides a lower source, so a mod
+that leaves a movie out simply falls through. The built-in cues are the retail
+movies' lines, so a movie the mod brings itself never gets them.
+
+## Built-in English cues
+
+English retail ships subtitle files that hold only the byte-order mark, so an
+English install has no dialogue by default. VERA bundles proofread English
+cues for every voiced cinematic as i18n data beside the language files:
+`src/i18n/vera20k.en.builtin-subtitles-ra2.txt` (RA2, 75 movies) and
+`vera20k.en.builtin-subtitles-md.txt` (YR, 55 movies), in the game's own
+UTF-16 `subtitlemd.txt` format. `i18n_build.rs` compiles them in and
+`i18n::builtin_english_subtitles` picks the table for the launch's edition.
+They are a separate fallback from a language's own `subtitles.txt`: they are
+consulted last, so a language pack's, the installation's or a mod's own cues
+still win. The two editions name many of the same movies differently —
+`A00_F00E` is Carville at the Pentagon in RA2 but the DEF-CON 2 briefing in
+YR — so each mode reads its own table and they are never merged. These were
+contributed for
+[issue 6058](https://github.com/YuriPlanet/vera20k/issues/6058).
 
 ## Clipped glyph tops (issue 5381)
 

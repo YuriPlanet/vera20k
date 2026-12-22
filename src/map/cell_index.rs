@@ -6,25 +6,16 @@
 //! rings native cell searches walk ([`square_ring_cells`]) live here too.
 //!
 //! ## Dependency rules
-//! - Part of map/; depends on nothing above std.
+//! - Part of map/; the cell identity and `MAX_CELL_SIDE` values are owned by
+//!   the neutral `vera20k-values` crate and re-exported here.
 
-/// Retained CellClass allocation identity after a fixed-stride lookup. A real
-/// index addresses the loaded terrain storage; Dummy always names the same
-/// process object even when a later failed lookup changes its coordinate.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum NativeCellIdentity {
-    Real(usize),
-    Dummy,
-}
+pub use vera20k_values::values::target_kind::NativeCellIdentity;
 
 /// Fixed cell-array stride — the engine indexes cells `y*0x200 + x` regardless of
 /// the loaded map's playfield width. The valid linear range is `[0, MAX_CELL_INDEX]`.
 /// This is NOT the loaded-map width index (that is `PathGrid`'s `y*width+x` cache).
 pub const CELL_ROW_STRIDE: i64 = 512;
-/// Capacity supported by this engine. A map chooses its addressing layout below.
-pub const MAX_CELL_SIDE: u16 = 1024;
+pub use vera20k_values::values::MAX_CELL_SIDE;
 pub const MAX_CELL_INDEX: i64 = CELL_ROW_STRIDE * CELL_ROW_STRIDE - 1;
 
 /// Addressing belongs to a map, never to a process-wide or thread-local switch.

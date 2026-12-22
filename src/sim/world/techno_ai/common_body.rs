@@ -1076,6 +1076,11 @@ pub(super) fn techno_common_steps(
     if rules.ares() {
         // Ares TechnoClass_Update_Veterancy1004F2E0 (hook6FA054..6FA14B).
         sim.update_ares_veterancy(id, false, true, rules, effects);
+        // Its promotion can convert the type, whose old AttachEffects can
+        // fire an expire weapon that kills the object.
+        if !ai_alive(&sim.substrate, id) {
+            return false;
+        }
     } else if !quiet
         && let Some(promotion) = veterancy_promotion_step(
             &mut sim.interner,

@@ -742,7 +742,7 @@ pub struct ReceiverRun<'a> {
     pub(crate) handled_deaths: Vec<u64>,
     pub(super) finalizing_terrain: BTreeSet<u64>,
     pub(crate) navigation_changed_cells: Vec<(u16, u16)>,
-    /// Units the local player had selected when their receiver was last
+    /// Units the human player had selected when their receiver was last
     /// entered: `UnitClass::ReceiveDamage` reads it first
     /// (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
     /// `HouseClass::IsHumanPlayer @ 0x0050B6F0`), before the kill's Destroy
@@ -1315,6 +1315,7 @@ fn commit_entity(
             &mut run.selected_units,
             &world.substrate.entities,
             &world.session,
+            &world.houses,
             target_id,
         );
         if target_is_structure {
@@ -2512,6 +2513,11 @@ fn commit_entity(
                 world.apply_call_follow_ups(rules, run.effects());
             }
         }
+        // The result switch's `0x00442905` re-test reads IsAlive (`+0x90`),
+        // not Health. A normal killing blow already UnInit-ed above and
+        // cleared it; a zero-fuse `Explodes=` or dying-while-Selling building
+        // outlives the blow (`building_outlives_blow`) and stays alive at
+        // Health 0, so it still enters the block.
         if receive_state != damage::DamageState::AlreadyDead
             && world.substrate.entities.category_of(target_id) == Some(EntityCategory::Structure)
             && world.substrate.entities.is_object_alive(target_id)
@@ -2752,6 +2758,7 @@ fn run_special_detonation_arm(
                 ares_ivan_bomb_detonation(
                     &mut world.substrate,
                     &world.interner,
+                    &world.houses,
                     &world.terrain_objects,
                     &world.house_alliances,
                     &mut world.sound_events,
@@ -2766,6 +2773,7 @@ fn run_special_detonation_arm(
                 bomb_attach(
                     &mut world.substrate,
                     &world.interner,
+                    &world.houses,
                     &world.house_alliances,
                     &mut world.sound_events,
                     world.map.resolved_terrain.as_ref(),

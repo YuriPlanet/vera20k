@@ -1139,6 +1139,13 @@ impl RuleSet {
         self.fixes_original_bugs()
     }
 
+    /// Whether a refinery rechecks a vehicle's eligibility on DOCKING
+    /// (0x0043C7F6), including orders copied from a miner's planning path.
+    #[inline]
+    pub fn checks_refinery_docking(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether a computer house on Original AI also takes VERA AI's two
     /// no-ore fixes (`sim::miner::no_ore_rescan::takes_no_ore_fixes`):
     /// under [`Self::fixes_original_bugs`] alone. Natively a new harvester's

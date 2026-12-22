@@ -32,6 +32,151 @@ fn valid_args(output: &Path) -> Vec<OsString> {
     ])
 }
 
+fn repeated_house_campaign_fixture() -> crate::sim::world::Simulation {
+    use crate::map::houses::parse_house_roster;
+    use crate::map::map_file::MapFile;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
+    use crate::sim::scenario_bootstrap::FreshScenarioPrefix;
+    use crate::sim::scenario_bootstrap::ScenarioBootstrapRng;
+    use crate::sim::scenario_session::ScenarioDescriptor;
+
+    let root = IniFile::from_str(
+        "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
+         [Countries]\n0=Americans\n[Americans]\nColor=Gold\n\
+         [General]\nTeamDelays=1,1,1\n",
+    );
+    let mut process = NativeRulesProcessOwner::from_cold_start_sources(
+        root,
+        None,
+        IniFile::empty(),
+        std::sync::Arc::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let map = MapFile::from_bytes(
+        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+          [Basic]\nPlayer=GDI\n\
+          [Houses]\n0=GDI\n1=GDI\n2=gdi\n3=Nod\n\
+          [GDI]\nCountry=Americans\nAllies=gdi,Nod\n\
+          [gdi]\nCountry=Americans\nAllies=GDI,Nod\n\
+          [Nod]\nCountry=Americans\nAllies=GDI,Nod\n",
+    )
+    .unwrap();
+    let (rules, _, _, receipt) = process
+        .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
+        .unwrap()
+        .into_parts();
+    let roster = parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
+    let (sim, _) = ScenarioBootstrapRng::new(31)
+        .into_fresh_staged_simulation(
+            &ScenarioDescriptor {
+                seed: 31,
+                ..Default::default()
+            },
+            FreshScenarioPrefix::Campaign {
+                network: None,
+                native_rules_receipt: receipt,
+                rules: &rules,
+                map_data: &map,
+                house_roster: &roster,
+                difficulty: 1,
+                mission_counter: 1,
+                game_options: None,
+                campaign_index: 0,
+                restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+            },
+        )
+        .unwrap();
+    sim
+}
+
+#[test]
+fn campaign_house_roster_receipt_uses_stored_names_for_repeated_houses() {
+    let sim = repeated_house_campaign_fixture();
+    let roster = movies::campaign_house_roster_receipt(&sim).unwrap();
+    assert_eq!(roster.len(), 4);
+    let names: Vec<_> = roster
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["GDI", "GDI", "gdi", "Nod"]);
+    assert!(roster.iter().all(|row| row["native_unique_id"].is_i64()));
+    let encoded = serde_json::to_string(&roster).unwrap();
+    assert!(!encoded.contains("HOUSE:") && !encoded.contains("\\u0000"));
+}
+
+#[test]
+fn campaign_fog_snapshots_receipt_uses_the_viewers_stored_name() {
+    use crate::sim::components::DriveCoord;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::vision::fog_objects_state::{FoggedDrawKind, FoggedDrawRecord, FrozenBuilding};
+    use crate::sim::world::Simulation;
+
+    let mut sim = Simulation::new();
+    let first = sim.intern("GDI");
+    let duplicate = sim.intern("\0HOUSE:1:GDI");
+    let type_ref = sim.intern("GAPOWR");
+    sim.houses_mut_for_test()
+        .register(HouseState::new(first, 0, None, true, 1000, 10));
+    let mut second = HouseState::new(duplicate, 0, None, true, 1000, 10);
+    second.initialize_scenario_name("GDI");
+    sim.houses_mut_for_test().register(second);
+    sim.fog_mut_for_test().insert_frozen_building(
+        duplicate,
+        42,
+        vec![(7, 8)],
+        FrozenBuilding {
+            owner: duplicate,
+            location: DriveCoord::cell(7, 8, 0),
+            level: 0,
+            visible: true,
+            records: vec![FoggedDrawRecord {
+                kind: FoggedDrawKind::Building,
+                type_ref,
+                frame: 3,
+                no_zshape: false,
+                z_adjust: 0,
+            }],
+        },
+    );
+    let snapshots = movies::campaign_fog_snapshots_receipt(&sim);
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0]["viewer"], "GDI");
+    assert_eq!(snapshots[0]["owner"], "GDI");
+    let encoded = serde_json::to_string(&snapshots).unwrap();
+    assert!(!encoded.contains("HOUSE:") && !encoded.contains("\\u0000"));
+}
+
+#[test]
+fn group_orders_receipt_uses_the_viewers_stored_name() {
+    use crate::sim::house_state::HouseState;
+    use crate::sim::world::Simulation;
+
+    let mut sim = Simulation::new();
+    let first = sim.intern("GDI");
+    let duplicate = sim.intern("\0HOUSE:1:GDI");
+    sim.houses_mut_for_test()
+        .register(HouseState::new(first, 0, None, true, 1000, 10));
+    let mut second = HouseState::new(duplicate, 0, None, true, 1000, 10);
+    second.initialize_scenario_name("GDI");
+    sim.houses_mut_for_test().register(second);
+    let receipt = movies::group_orders_receipt(
+        &sim,
+        17,
+        duplicate,
+        &[5, 9],
+        Some(3),
+        (40, 52),
+    );
+    assert_eq!(receipt["owner"], "GDI");
+    assert_eq!(receipt["tick"], 17);
+    assert_eq!(receipt["ids"], serde_json::json!([5, 9]));
+    assert_eq!(receipt["requested_native_group"], 3);
+    assert_eq!(receipt["attack_move_cell"], serde_json::json!([40, 52]));
+    assert!(!receipt.to_string().contains("HOUSE:"));
+}
+
 #[test]
 fn lan_desync_pair_writes_real_prefixes_without_online_credentials() {
     let output = new_output_path("lan-desync-prefix");

@@ -100,7 +100,7 @@ lang: zh-CN
 - 链（开放问题 17）：模块触发器自己的动作引发的触发最多嵌套 8 层，每帧 256 次；超过后连同记录等到下一个模块阶段（保存、哈希）；超过 4096 条等待会停止模块。
 - 决策（6f，开放问题 10）：`TakeDamage` 最终伤害（Object5F5390，在 Strength 写入前）、`ProductionQueued`（Begin_Production `0x004FA350`，Factory_AI 开始）和 `Defeat`（Blowup_All `0x004FC6D0` 前的所属方战败门控）。`on_decide` 同步运行，先 mod 链接后地图链接；每个写入导入都会禁用模块；每次调用 20,000 次操作，来自帧预算的一半（`ProductionAllowed` 从帧预算取，用完后保留上一次拒绝；`Defeat` 从自己的四分之一取，用完后否决）；`random` 使用 (seed, source, frame, subject, kind) 的子流，不消耗主流。模块调用内引发的决策可以在其池仍有时询问另一个模块。
 - INI 触发器：mod 的 `rulesmd.ini` 中 TechnoType 上的 `Wasm.Tags`、标签段和触发器段（`Event`、`Where`、`Action` 为 `Wasm:name` 或 `name(target,…)`、`Decide=Wasm:name`、`House`、`Difficulty`、`Repeat`）经 `trigger_create` 的路径变成模块触发器，绑定到标签类型，随注册表保存。错误会拒绝对局并指出段和键。
-- 更多经所有者的原子动作：`Heal`、`SetMission`（玩家的 MEGAMISSION 命令）、在地格上的 `SpawnAnim`/`DetonateWeapon`（原版 41/42 所有者）、`AddExperience`、`AddAmmo`、`Teleport`、`ClearDisguise`、`ClearMindControl`、`Convert`、`SetScore`、`AddScore`；`SetProperty`、`Modify`、`RemoveModifiers` 路由到 `set` 和修饰器所有者。写入 `Mission`、`Ammo`、`Online`。触发器动作保留其文本（`Log`、原版文本动作）。MP 校验和覆盖修饰器和声明变量。
+- 更多经所有者的原子动作：`Heal`、`SetMission`（玩家的 MEGAMISSION 命令）、在地格上的 `SpawnAnim`（原版 41 的所有者）和 `DetonateWeapon`（完整引爆）、`AddExperience`、`AddAmmo`、`Teleport`、`ClearDisguise`、`ClearMindControl`、`Convert`、`SetScore`、`AddScore`；`SetProperty`、`Modify`、`RemoveModifiers` 路由到 `set` 和修饰器所有者。写入 `Mission`、`Ammo`、`Online`。触发器动作保留其文本（`Log`、原版文本动作）。MP 校验和覆盖修饰器和声明变量。
 - 规则注册表：弹头和抛射体按固定顺序编号（`[Warheads]` 顺序；抛射体按武器顺序）。它们的 HashSet 顺序因进程而异，所以模块的 Warhead ID 也一样。
 
 - 阶段 1 收尾：
@@ -254,6 +254,11 @@ RFC 0001 第 6j 节：每个电脑座位可以放一个机器人模块，不同�
 - 状态哈希包含每个机器人的代码摘要（`Slot::code_digest`，由模块字节得出，不存档）；没有机器人的对局哈希与以前相同。存档保存 `SavedSlot::name` 和声明（存档布局 `0xDFF2CD6E`，带迁移和冻结存档 `bot-seats-05756bb86.sav`）。回放在蓝图里记录 `bot_seats`。
 - 启动：`SkirmishLaunchSession::bot_seats`（文件名和 SHA-256，只通过 `set_bot_seats` 写入，为空时不出现在 JSON 里）。`bot_files::read_verified` 读取设置文件夹的 `Bots`（浏览器中是 `import_bot_file` 填充的 `/bots`）并核对摘要。`spawn.ini` 的 `[HouseBots]` 与 `[HouseBotDigests]`（带 `[Relay] Room` 时按房间的 `bot_seats`，见 `SpawnRoom::apply`）；`--probe` 的 `house_bots` 和 `bots`；遭遇战的电脑行列出 `BotChoices`；`vera20k-play --bot`；`sim-bench --bot`（每个座位一份报告：停止、操作数、域和对自己阵营的帮助）；`tools/spawn` 的 `BOTS=`。
 - 测试：`ext_modules_bot_tests.rs`（零售对战中两个机器人上座、各种拒绝、存档读档、陷入陷阱的机器人；普通、冷酷和 VERA AI 座位上停止的机器人由原生 AI 接管；普通和冷酷机器人座位与原生电脑同场时按玩家的经济规则玩，读档后和更早的启动信息也验证）、`bot_seats_take_the_players_*` 和 `bot_seats_keep_the_players_*`（`scenario_vera_ai_retail_tests.rs`）、`spawn_ini_tests.rs` 的 `house_bots_seat_a_bot_with_its_digest`、探测的键列表。文档：RFC 6j、[机器人教程](bot-tutorial.md)、两份 SDK 参考的“机器人”一节、`spawn.md`。
+
+## 已完成（类型转换的 Phobos 部分，RFC 0.6.11）
+
+- 启用 Phobos 时，`convert_techno_type`（`src/sim/game_entity/type_conversion.rs`）最后更新奴隶（`convert_slave_manager`）、子机池（`convert_spawn_manager`）和类型自带的 AttachEffect（`convert_phobos_attach_effects`），对所有类型转换生效。
+- 待办：心灵控制、超时空和空袭管理器，以及寄生、运动器目标、炸弹探测和移动音效仍沿用旧类型。
 
 ## 已完成（读取机器人座位，RFC 0.6.10）
 

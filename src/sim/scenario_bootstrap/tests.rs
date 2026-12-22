@@ -2223,3 +2223,102 @@ fn lan_ai_only_observer_stays_network_timing_host_after_frame_one() {
         .mark_left_game();
     assert_eq!(sim.network_timing_host_house(), None);
 }
+
+#[test]
+fn repeated_skirmish_and_coop_house_names_survive_save_round_trip() {
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::skirmish_launch::{
+        AiDifficulty, LaunchCountry, LaunchTeam,
+    };
+
+    let rules = RuleSet::from_ini(&launch_fixture_ini("")).unwrap();
+    for coop in [false, true] {
+        let label = if coop { "co-op" } else { "skirmish" };
+        let mut session = one_player_battle_launch("repeated-houses.map")
+            .session()
+            .clone();
+        if coop {
+            session.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(3).unwrap();
+            let mut partner = session.humans[0].clone();
+            partner.name = "Partner".to_string();
+            partner.raw_slot_index = Some(1);
+            partner.slot.color_index = 1;
+            session.humans.push(partner);
+        }
+        let first_ai = if coop { 2 } else { 1 };
+        session.opponents = [LaunchCountry::Russia, LaunchCountry::Yuri]
+            .into_iter()
+            .enumerate()
+            .map(|(index, country)| crate::skirmish_launch::SkirmishAiSlot {
+                raw_slot_index: first_ai + index as u8,
+                country,
+                country_random: false,
+                color_index: first_ai + index as u8,
+                color_random: false,
+                start_position: LaunchStartPosition::Auto,
+                team: LaunchTeam::None,
+                difficulty: AiDifficulty::Normal,
+            })
+            .collect();
+        session.ai_player_count = 2;
+        let launch = MatchLaunchDescriptor::from_resolved(session).unwrap();
+
+        let mut sim = Simulation::with_seed(83);
+        sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+        initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &launch);
+        let before = sim.houses.order().to_vec();
+        let before_rows: Vec<_> = before
+            .iter()
+            .map(|id| {
+                (
+                    sim.interner.resolve(*id).to_owned(),
+                    sim.house_display_name(*id).to_owned(),
+                    sim.houses[id].native_scenario_name().map(str::to_owned),
+                )
+            })
+            .collect();
+        let computers: Vec<_> = before_rows
+            .iter()
+            .filter(|(_, _, scenario)| scenario.as_deref() == Some("Computer"))
+            .map(|(key, _, _)| key.clone())
+            .collect();
+        assert_eq!(computers.len(), 2, "{label}: two AI Houses share Computer");
+        let humans = before_rows
+            .iter()
+            .filter(|(_, _, scenario)| scenario.as_deref() == Some("<human player>"))
+            .count();
+        assert_eq!(humans, if coop { 2 } else { 1 }, "{label}: human Houses");
+        let current = sim.session.current_house().expect("launch current house");
+        // Stock in-scenario load restarts Scenario RNG from Seed(0).
+        *sim.scenario_rng_mut_for_test() = crate::sim::rng::SimRng::new(0);
+        let expected_hash = sim.state_hash();
+        let bytes = GameSnapshot::save_validated(&sim, 0, 0, label, 0);
+        let mut restored =
+            GameSnapshot::load_validated(&bytes, 0, 0, sim.session().map_name())
+                .unwrap()
+                .sim;
+        restored.restore_after_snapshot_load().unwrap();
+
+        assert_eq!(restored.state_hash(), expected_hash, "{label}: state hash");
+        assert_eq!(restored.houses.order(), before.as_slice(), "{label}: roster");
+        let after_rows: Vec<_> = restored
+            .houses
+            .order()
+            .iter()
+            .map(|id| {
+                (
+                    restored.interner.resolve(*id).to_owned(),
+                    restored.house_display_name(*id).to_owned(),
+                    restored.houses[id].native_scenario_name().map(str::to_owned),
+                )
+            })
+            .collect();
+        assert_eq!(after_rows, before_rows, "{label}: names and identities");
+        assert_eq!(
+            restored.session.current_house().map(|id| restored.interner.resolve(id)),
+            Some(sim.interner.resolve(current)),
+            "{label}: current house"
+        );
+    }
+}

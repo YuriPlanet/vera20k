@@ -104,6 +104,22 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(rows[3]['changes']['economy.credits']['after']['value'], 1250)
         self.assertEqual(rows[4]['changes']['ready']['after']['value'], False)
 
+    def test_repeated_stored_house_rows_keep_house_index_and_ambiguous_assertion_is_unobserved(self):
+        first = house()
+        first['house_index'] = 0
+        second = house(credits=1250, weapon=False)
+        second['house_index'] = 3
+        observed = observations([[]], [[first, second]])
+        checked = result(observed, expectation(
+            subject={'house': 'Computer1'}, field='economy.credits', value=1250))
+        self.assertEqual(checked['status'], 'UNOBSERVED')
+        self.assertEqual(checked['first_unobserved']['reason'], 'ambiguous_house')
+        timeline = [row for row in inspect_observations(observed)['timeline']['rows']
+                    if row['kind'] == 'house']
+        self.assertEqual([row['subject'].get('house_index') for row in timeline], [0, 3])
+        self.assertEqual([row['subject']['owner'] for row in timeline], ['Computer1', 'Computer1'])
+        self.assertEqual([row['values']['economy.credits']['value'] for row in timeline], [1000, 1250])
+
     def test_type_and_id_filters_suppress_unrelated_house_rows(self):
         observed = observations([[actor(), actor(2, type_id='E2')]], [[house()]])
         report = inspect_observations(observed, types=['E2'], stable_ids=[2])

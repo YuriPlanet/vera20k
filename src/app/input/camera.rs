@@ -646,6 +646,33 @@ fn whole_window_pixels(carry: &mut (f32, f32), movement: (f32, f32)) -> (f32, f3
     whole
 }
 
+/// Integrate a physical window velocity on the scroll clock, keeping fractional
+/// tactical pixels for the next pass. Return the step in world pixels.
+#[cfg(any(target_os = "horizon", all(test, tests_app_input_a_c)))]
+fn stick_scroll_step(
+    velocity: (f32, f32),
+    steps: ScrollSteps,
+    render_scale: f32,
+    zoom: f32,
+    carry: &mut (f32, f32),
+) -> (f32, f32) {
+    if velocity == (0.0, 0.0) {
+        *carry = (0.0, 0.0);
+        return (0.0, 0.0);
+    }
+    if !render_scale.is_finite() || render_scale <= 0.0 || !zoom.is_finite() || zoom <= 0.0 {
+        *carry = (0.0, 0.0);
+        return (0.0, 0.0);
+    }
+    let seconds_per_step = SCROLL_STEP_US as f32 / 1_000_000.0;
+    let time_per_scale = steps.owed() * seconds_per_step / render_scale;
+    let step = whole_window_pixels(
+        carry,
+        (velocity.0 * time_per_scale, velocity.1 * time_per_scale),
+    );
+    (step.0 / zoom, step.1 / zoom)
+}
+
 // ---------------------------------------------------------------------------
 // Edge auto-scroll — gamemd's CoastLevel ramp.
 // ---------------------------------------------------------------------------
@@ -720,6 +747,8 @@ pub struct EdgeScrollState {
     /// next pass ([`whole_window_pixels`]).
     mouse_carry: (f32, f32),
     key_carry: (f32, f32),
+    #[cfg(target_os = "horizon")]
+    stick_carry: (f32, f32),
     /// Radar-timer stamp of the last pass the mouse or the arrow keys
     /// scrolled in.
     last_scrolled: Option<u32>,
@@ -736,6 +765,8 @@ impl Default for EdgeScrollState {
             mouse_step: None,
             mouse_carry: (0.0, 0.0),
             key_carry: (0.0, 0.0),
+            #[cfg(target_os = "horizon")]
+            stick_carry: (0.0, 0.0),
             last_scrolled: None,
         }
     }
@@ -1826,6 +1857,40 @@ pub fn sample_mouse_scroll(
         (movement.0 * zoom, movement.1 * zoom),
     );
     Some((whole.0 / zoom, whole.1 / zoom))
+}
+
+/// Sample Horizon's right-stick camera pan over the same radar-timer `steps`
+/// used by mouse scrolling, returning world-pixel movement.
+#[cfg(target_os = "horizon")]
+pub fn sample_horizon_stick_scroll(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    input: &mut MatchInputState,
+    world: CameraWorld<'_>,
+    steps: ScrollSteps,
+    blocked: bool,
+) -> (f32, f32) {
+    let velocity = platform.window.horizon_camera_pan().velocity;
+    if blocked || scroll_input_locked(world) {
+        input.edge_scroll_mut().stick_carry = (0.0, 0.0);
+        return (0.0, 0.0);
+    }
+    let render_scale = renderer
+        .tactical_zoom(screen)
+        .map_or(1.0, crate::ui::main_menu_dialogs::options::ZoomGeometry::scale);
+    let zoom = input.zoom_level();
+    let movement = stick_scroll_step(
+        velocity,
+        steps,
+        render_scale,
+        zoom,
+        &mut input.edge_scroll_mut().stick_carry,
+    );
+    if movement != (0.0, 0.0) {
+        input.edge_scroll_mut().note_scrolled();
+    }
+    movement
 }
 
 /// The mouse's scroll step for radar-timer unit `unit`, in world pixels. A

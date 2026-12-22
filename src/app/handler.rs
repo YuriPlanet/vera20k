@@ -2030,8 +2030,10 @@ impl App {
         let locally_paused_at_event = in_game && state.match_state.local_paused();
         let modifiers = state.platform.modifiers.live();
         // A shared pause must be resumable without a simulation tick,
-        // including while the local Options dialog is open.
+        // including while the local Options dialog is open. On Switch, Pause
+        // is the controller's Deploy button; the menu pauses there.
         if in_game
+            && !cfg!(target_os = "horizon")
             && code == KeyCode::Pause
             && !(modifiers.shift_key()
                 || modifiers.control_key()
@@ -2687,6 +2689,19 @@ fn show_menu_bar_and_dock_after_full_screen() {
 }
 
 impl App {
+    /// Whether a menu or dialog covers the match and takes its input.
+    fn modal_or_menu_open(match_state: &MatchState, frontend: &FrontendState) -> bool {
+        match_state.menus.is_open()
+            || match_state.network_wait.dialog_open()
+            || crate::app::match_runtime::network_failure::pending(
+                frontend.chrome.screen(),
+                match_state.control.frame_stopped(),
+                &match_state.sim_runtime,
+            )
+            || Self::house_outcome_wait_pending(&match_state.sim_runtime)
+            || frontend.main_menu.keyboard_dialog().is_some()
+    }
+
     fn accept_initialization_step(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -3333,6 +3348,52 @@ impl ApplicationHandler for App {
                     );
                     state.match_state.input.touch_mapper_mut().set_touch_hud(hud);
                 }
+                #[cfg(target_os = "android")]
+                {
+                    // Camera Stick off ⇒ one-finger pan. Stay on left-button
+                    // Drag for the radar, placement/superweapon aim, and
+                    // whatever covers the match (dialogs, cheat panel, layout edit).
+                    let mut one_finger = in_game && state.settings.touch_one_finger_pan();
+                    if one_finger {
+                        if state.match_state.input.targeting_mode().is_some()
+                            || Self::modal_or_menu_open(&state.match_state, &state.frontend)
+                            || state.match_state.cheat_panel().is_open()
+                            || crate::app::input::layout_edit::active(
+                                &state.match_state.match_presentation,
+                            )
+                        {
+                            one_finger = false;
+                        } else {
+                            let rules = crate::app::shell_rules::active_rules(
+                                crate::app::shell_rules::RulesSource::of(
+                                    state.frontend.chrome.shell_route(),
+                                    state.frontend.chrome.screen(),
+                                ),
+                                &state.shell_rules,
+                                state.match_state.sim_runtime.rules(),
+                            );
+                            let over_radar =
+                                crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
+                                    &state.platform,
+                                    &state.renderer,
+                                    state.frontend.chrome.screen(),
+                                    &state.match_state.sim_runtime,
+                                    &state.match_state.input,
+                                    &state.match_state.match_presentation,
+                                    rules,
+                                    &state.settings,
+                                );
+                            if over_radar {
+                                one_finger = false;
+                            }
+                        }
+                    }
+                    state
+                        .match_state
+                        .input
+                        .touch_mapper_mut()
+                        .set_one_finger_pan(one_finger);
+                }
                 let output = state.match_state.input.touch_mapper_mut().translate(
                     touch,
                     Instant::now(),
@@ -3360,7 +3421,9 @@ impl ApplicationHandler for App {
                         touch.location.x as i32,
                         touch.location.y as i32,
                     );
-                    if in_game && right && inside {
+                    // A long press on the lane opens the chat edit; a
+                    // two-finger tap stays a right click there too.
+                    if in_game && right && !output.two_finger_tap && inside {
                         crate::app::input_driver::chat_open_touch_edit(state);
                         return;
                     }
@@ -3574,15 +3637,7 @@ impl ApplicationHandler for App {
                     .runtime()
                     .is_some_and(|rt| rt.simulation.session().replay_observer()));
         let observer_mouse = watching || replay_observer;
-        let modal_or_menu_open = state.match_state.menus.is_open()
-            || state.match_state.network_wait.dialog_open()
-            || crate::app::match_runtime::network_failure::pending(
-                state.frontend.chrome.screen(),
-                state.match_state.control.frame_stopped(),
-                &state.match_state.sim_runtime,
-            )
-            || Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
-            || state.frontend.main_menu.keyboard_dialog().is_some();
+        let modal_or_menu_open = Self::modal_or_menu_open(&state.match_state, &state.frontend);
         if (replay || watching) && !modal_or_menu_open {
             match &event {
                 WindowEvent::CloseRequested if replay && !state.frontend.replays.playing() => {
@@ -4623,6 +4678,71 @@ impl ApplicationHandler for App {
                     && state.match_state.sim_runtime.pass_may_run(false)
             });
         self.release_held_events(event_loop);
+        // Commands bound to Switch controller buttons run as the key events
+        // above do, once the tick is finished. Each may open a menu or stop
+        // the match for the next, so each is admitted on its own.
+        #[cfg(target_os = "horizon")]
+        if let Some(state) = self.state.as_mut()
+            && state.persistence.pending_load.is_none()
+            && state.match_state.sim_runtime.pass_may_run(false)
+        {
+            let actions = state.platform.window.horizon_take_pad_actions();
+            if !actions.is_empty() {
+                crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+            }
+            for id in actions {
+                let layer = crate::app::input::precedence::input_layer(
+                    &state.platform,
+                    &state.renderer,
+                    &state.shell_art,
+                    &state.frontend,
+                    &state.movie_player,
+                    &state.movies,
+                    &state.match_state,
+                    crate::app::shell_rules::active_rules(
+                        state.frontend.chrome.rules_source(),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    &state.settings,
+                    &state.saved_games,
+                    &state.exit,
+                );
+                if !crate::app::input_driver::pad_command_admitted(&state.match_state, layer) {
+                    break;
+                }
+                let Some(metadata) = crate::app::input::hotkeys::catalog::registered_commands()
+                    .iter()
+                    .find(|metadata| metadata.ini_name == id)
+                else {
+                    continue;
+                };
+                // As for a key: off-map lookups stay off the simulation's cell.
+                let _input = state.process_assets.shared_cell_dummy.detach();
+                crate::app::in_game_dispatch::hotkeys::handle_hotkey_pressed(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &mut state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.maps,
+                    &mut state.match_state,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.strings,
+                    &mut state.audio,
+                    &mut state.persistence,
+                    &mut state.settings,
+                    crate::app::input::hotkeys::HotkeyResolution::Command(metadata.command),
+                    // The key only reaches developer chords, which pad rows
+                    // never target; match the HUD's placeholder.
+                    KeyCode::F24,
+                );
+            }
+        }
         #[cfg(target_os = "linux")]
         if let Some(state) = self.state.as_mut()
             && state.platform.focus.take_due_x11_focus_recheck()
@@ -4667,14 +4787,16 @@ impl ApplicationHandler for App {
                 &mut state.settings,
             );
             #[cfg(target_os = "horizon")]
-            Self::apply_horizon_touch_pan(
-                &state.platform,
-                &state.renderer,
-                &state.frontend,
-                &mut state.match_state,
-                &state.settings,
-                &state.exit,
-            );
+            {
+                Self::apply_horizon_touch_pan(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend,
+                    &mut state.match_state,
+                    &state.settings,
+                    &state.exit,
+                );
+            }
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while
             // the window is focused. Presentation-only, never part of the sim.

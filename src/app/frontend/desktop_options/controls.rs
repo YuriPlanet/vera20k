@@ -320,6 +320,13 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
             i32::from(p.wheel_zoom_smoothness()),
             "",
         ),
+        EvaNotificationCompensation => (
+            i32::from(ui::EVA_NOTIFICATION_COMPENSATION_MIN),
+            i32::from(ui::EVA_NOTIFICATION_COMPENSATION_MAX),
+            1,
+            i32::from(p.eva_notification_compensation()),
+            "",
+        ),
         Detail => (0, 1, 1, i32::from(pos), ""),
         Scroll => (0, 6, 1, i32::from(pos), ""),
         GameSpeed => (
@@ -354,6 +361,7 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
             HouseColorStrength => p.choose_house_color_strength(n as u8),
             WheelZoomStep => p.choose_wheel_zoom_step(n as u8),
             WheelZoomSmoothness => p.choose_wheel_zoom_smoothness(n as u8),
+            EvaNotificationCompensation => p.choose_eva_notification_compensation(n as u8),
             Detail => {
                 p.choose_detail_level(n * 2);
             }
@@ -380,6 +388,7 @@ fn slider(id: Slider, p: &mut Profile, pos: u8, change: Option<&Value>) -> Resul
             "90/s",
             "Unlimited",
         ],
+        EvaNotificationCompensation => &["Off", "Low", "Medium", "High"],
         _ => &[],
     };
     Ok(

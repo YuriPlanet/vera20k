@@ -764,7 +764,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 ### 5.2 Stock actions 0..145
 
-Parameters are fields of `ActionParams`. Where stock actions take a waypoint, the API accepts a cell or waypoint reference in `cell`.
+Parameters are fields of `ActionParams`. Where stock actions take a waypoint, the API accepts a waypoint reference, a cell reference or an object (its cell), as the target or, for a `House` target, in `cell`. A plain cell works from 0.6.13; before that it answered `Unsupported`. A cell off the map is `NotFound`.
 
 See [section 9](#9-version-1-inventory) for version 1 tiers.
 
@@ -812,7 +812,7 @@ See [section 9](#9-version-1-inventory) for version 1 tiers.
 | 39 | — | — | — | Unavailable |
 | 40 | `SetVisibleMapArea` | Cell (top left) | `value` width, `value2` height | |
 | 41 | `PlayAnimAt` | Cell | `id` animation | Ares `MakeInfantry=` ownership rules |
-| 42 | `DetonateWeaponAt` | Cell | `id` weapon | Same as `DetonateWeapon` with no source |
+| 42 | `DetonateWeaponAt` | Cell | `id` weapon | The original trigger action: area damage, explosion and flash only, with no radiation or shrapnel and no source. `DetonateWeapon` detonates the weapon fully |
 | 43 | `PlayVoxelAnimAt` | Cell | `id` voxel animation | |
 | 44 | `IonStormStart` | — | `value` duration | `Refused` if a storm is in progress |
 | 45 | `IonStormStop` | — | — | `Refused` if no storm is in progress |
@@ -957,7 +957,7 @@ Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`)
 | 1022 | `Modify` | Object or `House` | `id` property, `arg` operation (`ModifierOp`), `arg2` group, `value` operand, `value2` frames, `other` optional source | Adds and returns a modifier, as in `modify` | none | v1 |
 | 1023 | `RemoveModifiers` | Object or `House` | `arg2` group, restricted to property `id` unless −1 | Removes this module origin's modifiers in the group | none | v1 |
 | 1024 | `SetVar` | Object, `House` or — | `id` variable, `value` new value | Writes as in `var_set`. Object scope uses the target object. House scope uses the `House` target (0 resolves as for `ActionParams.house`). Global scope ignores the target | none | v1 |
-| 1025 | `DetonateWeapon` | Cell | `id` weapon, `other` optional source | Detonates the weapon at cell center without spawning a projectile | native | v1 |
+| 1025 | `DetonateWeapon` | Cell | `id` weapon, `other` optional source | Explodes a round of the weapon at cell center without a flight. From 0.6.12 this is a full detonation: area damage, radiation (`RadLevel`) and the projectile's `ShrapnelWeapon`, under the conditions of a fired round. An object target is the warhead's target: a warhead with its own effect, such as `MindControl` or `Temporal`, acts on it instead of dealing area damage and does nothing at a plain cell. `Parasite` never infects here; `Airburst` and `Cluster` do not multiply the round. For area damage alone use `DetonateWarhead` | native | v1 |
 | 1026 | `DetonateWarhead` | Cell | `id` warhead, `value` damage, `other` optional source | Applies warhead area damage | native | v1 |
 | 1027 | `CreateProjectile` | Object or cell (origin) | `extra` one `ProjectileSpec`, `other` source for kill and experience credit (may be 0) | Creates and returns a projectile at the position given by `origin`, or 0 on failure. Code only | native | later |
 | 1028 | `DetonateProjectile` | `Projectile` | — | Detonates immediately | native | later |
@@ -966,7 +966,7 @@ Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`)
 | 1031 | `SetScore` | `House` | `value` score | Sets the score | none | v1 |
 | 1032 | `AddScore` | `House` | `value` score | Adds to the score | none | v1 |
 | 1033 | `Log` | — | `text` | Writes one line to the in-game log | none | v1 |
-| 1034 | `Convert` | Object | `id` type, `value2` frames (0 for permanent, positive to revert on expiry) | Changes type using Ares conversion rules. Mutually exclusive with teleportation and forced motion | native | v1 |
+| 1034 | `Convert` | Object | `id` type, `value2` frames (0 for permanent, positive to revert on expiry) | Changes type using Ares conversion rules. With Phobos on, the slaves, the spawn pool and the type's own Phobos AttachEffects follow the new type as well (0.6.11). Mutually exclusive with teleportation and forced motion | native | v1 |
 | 1035 | `Push` | Object | `cell` directional target, `value` distance in leptons (negative pushes away; at most 2,048; 0 ends the push), `value2` frames (1..255; 0 or less for one per 64 leptons) | Pushes a vehicle or infantryman on a Drive, Ship, Walk, Mech or Hover locomotor along the ground in addition to its movement: each frame, at its locomotor's processing with no step in flight, a share of the distance moves it as a `MoveFrame` step does; a refused step ends the push. A new push replaces the old one; teleporting, converting or leaving ends it. Saved and hashed while it runs. `Refused` for other objects and while warping. Not launched into the air | native | preview |
 | 1036 | `Module` | Any | `id` dispatch key, `text` argument text (optional) | Queues a module action for the module phase. The record's `target` is the trigger's target selection and `args` the string ID of the argument text. INI spelling is `Action=Wasm:name` or `Action=Wasm:name(target,text)` in named sections, action 1036 in maps (no arguments) | none | v1 |
 | 1037 | `CreateTeamUnlimited` | `House` | `id` TeamType | Starts and returns a team without checking Max, like script action 18 | native | later |
