@@ -91,3 +91,6 @@ pub mod lighting;
 
 #[cfg(all(test, tests_app_presentation))]
 mod lighting_gpu_tests;
+
+#[cfg(all(test, tests_app_presentation))]
+mod placement_preview_tests;

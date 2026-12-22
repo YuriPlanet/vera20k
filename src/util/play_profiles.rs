@@ -1495,6 +1495,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: None,
     },
     SettingSpec {
+        key: "PlacementPreview",
+        label_key: "VERA:PlacementPreview",
+        help_key: "VERA:PlacementPreviewHelp",
+        category: SettingCategory::HudAndWidgets,
+        scope: SettingScope::Local,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
+        skirmish_control: None,
+    },
+    SettingSpec {
         key: "Tooltips",
         label_key: "GUI:Tooltips",
         help_key: "STT:MainOptCBoxTooltips",
