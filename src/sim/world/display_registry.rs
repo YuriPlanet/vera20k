@@ -216,30 +216,38 @@ impl DrawView<'_> {
         self.terrain.get(&id).map(|object| object.world_coord().y)
     }
 
-    /// A slot animation or installed bunker occupant is part of its
-    /// building's Ground assembly. Its own GetYSort orders it among the
-    /// building's back, body, occupant and front pieces, but the assembly as a
-    /// whole sorts where the building stands, so a front wall does not reach
-    /// past a neighbouring building that is in front of it (#6771).
-    fn building_group(&self, id: u64) -> Option<u64> {
-        if let Some(entity) = self.entities.get(id) {
-            let building = entity.bunker.link().installed_in()?;
-            return (building != id && self.entities.get(building).is_some()).then_some(building);
-        }
-        let anim = self.anims.get(id)?;
-        let building = anim.building_slot().or_else(|| anim.damage_fire_slot())?.0;
-        (building != id && self.entities.get(building).is_some()).then_some(building)
+    /// The Tank Bunker (`Bunker=yes`) that `id` belongs to: a slot animation or
+    /// damage fire of it, or the vehicle installed in it. Its front wall sorts
+    /// 750 ahead of it, past a neighbour that stands in front of the bunker
+    /// (#6771), so the bunker and all it holds sort where the bunker stands,
+    /// and their own GetYSort orders them among themselves. Other buildings'
+    /// slot animations keep their own key: it draws a crane or a tower over a
+    /// vehicle standing behind the building, which nothing else does, since
+    /// these animations write no depth.
+    fn bunker_group(&self, id: u64) -> Option<u64> {
+        let building = match self.entities.get(id) {
+            Some(entity) => entity.bunker.link().installed_in()?,
+            None => {
+                let anim = self.anims.get(id)?;
+                anim.building_slot().or_else(|| anim.damage_fire_slot())?.0
+            }
+        };
+        let entity = self.entities.get(building)?;
+        self.interner
+            .object_type_in_category(entity.type_ref(), entity.category().into(), self.rules?)
+            .is_some_and(|object| object.bunker)
+            .then_some(building)
     }
 
-    /// Ground tuple for `DrawSlot`: external group key, depth tiebreak and
-    /// the member's own GetYSort inside its building assembly.
+    /// Ground tuple for `DrawSlot`: the key it sorts at, the depth tiebreak
+    /// and its own GetYSort, which only a bunker's members differ in.
     fn ground_sort_parts(&self, id: u64, fix_original_bugs: bool) -> (i32, i32, i32) {
         let own_key = self.key(id).unwrap_or(i32::MIN);
         if !fix_original_bugs {
             return (own_key, 0, 0);
         }
         let own_y = self.tiebreak_y(id).unwrap_or(i32::MIN);
-        let Some(building) = self.building_group(id) else {
+        let Some(building) = self.bunker_group(id) else {
             return (own_key, own_y, own_key);
         };
         let Some(key) = self.key(building) else {
@@ -697,15 +705,15 @@ mod tests {
 
     /// #6771: the occupied Tank Bunker front wall (`SpecialAnimYSort=750`)
     /// drew over an adjacent 1x1 Psychic Tower. The wall and the installed tank
-    /// belong to the bunker's Ground assembly: the assembly sorts at the
-    /// bunker's key, while the wall's own key keeps it in front of the tank.
+    /// sort at the bunker's key, while the wall's own key keeps it in front of
+    /// the tank. The same scene without `Bunker=yes` keeps the original order.
     #[test]
     fn fix_original_bugs_keeps_bunker_wall_and_occupant_at_the_bunkers_ground_key() {
         use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
         use crate::sim::docking::bunker_link::BunkerLink;
         let mut rules = RuleSet::from_ini(&IniFile::from_str(
             "[BuildingTypes]\n0=NATBNK\n1=YAPSYT\n\
-             [NATBNK]\nStrength=100\n[YAPSYT]\nStrength=100\n\
+             [NATBNK]\nStrength=100\nBunker=yes\n[YAPSYT]\nStrength=100\n\
              [UnitTypes]\n0=TANK\n[TANK]\nStrength=100\n",
         ))
         .unwrap();
@@ -787,6 +795,12 @@ mod tests {
             sim.ground_draw_order(Some(&rules)),
             [1, 3, 4, 2],
             "bunker, tank, wall, then the tower in front"
+        );
+        rules.object_mut_for_test("NATBNK").unwrap().bunker = false;
+        assert_eq!(
+            sim.ground_draw_order(Some(&rules)),
+            [1, 2, 3, 4],
+            "another building's front animation keeps its own place"
         );
     }
 

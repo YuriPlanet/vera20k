@@ -16,15 +16,14 @@ use crate::util::lookup_hash::LookupMap;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DisplayLayer(u8);
 
-/// A picture orders each layer by ground key, optional depth tiebreak,
-/// optional inside-assembly key, submission and stable ID. Only draws with a
-/// Display registration participate in picking. `ground_tiebreak` and
+/// A picture orders each layer by ground key, optional depth tiebreak and
+/// Tank Bunker order, submission and stable ID. Only draws with a Display
+/// registration participate in picking. `ground_tiebreak` and
 /// `ground_internal` are zero in stock games. With FixOriginalBugs,
 /// `ground_tiebreak` holds the ground object's Y coordinate, so objects with
-/// equal GetYSort values draw right to left instead of by submission; a
-/// building's slot animations and installed bunker occupant sort at the
-/// building's key and tiebreak, and `ground_internal` keeps their original
-/// GetYSort order inside that assembly.
+/// equal GetYSort values draw right to left instead of by submission; a Tank
+/// Bunker's slot animations and installed vehicle sort at the bunker's key and
+/// tiebreak, and `ground_internal` keeps their own GetYSort order there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DrawSlot {
     pub layer: DisplayLayer,
