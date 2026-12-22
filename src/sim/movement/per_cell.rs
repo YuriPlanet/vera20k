@@ -1408,8 +1408,8 @@ impl Simulation {
         };
         if object.harvester || object.weeder {
             // Fix Original Gameplay Bugs (#6778). A Drive product leaves on the
-            // factory's exit track with no NavCom. A Hover one drives to the
-            // exit cell instead, and its arrival cannot clear that NavCom while
+            // factory's exit track with no NavCom. A Hover or Mech one goes to
+            // the exit cell instead, and its arrival cannot clear that NavCom while
             // contact 0 is still the War Factory: the factory arm of the Unit
             // setter (`unit_factory_exit_arm`) returns first. The clearance
             // above has just dropped the contact, so NavCom would name the

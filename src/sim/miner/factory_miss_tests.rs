@@ -459,6 +459,10 @@ fn a_hover_harvester_stays_parked_at_its_war_factory_without_the_fix() {
     let cell = scene.cell(miner);
     let unit = scene.sim.substrate.entities.get(miner).unwrap();
     assert!(!scene.leaving_factory(miner), "the factory let it go");
+    assert!(
+        scene.on_factory(miner),
+        "it stands on the exit, at {cell:?}"
+    );
     assert_eq!(
         unit.navigation.nav_com(),
         Some(NavTargetRef::cell(cell.0, cell.1))
