@@ -823,6 +823,11 @@ pub fn driver() -> &'static crate::sim::drivers::TeamDriver {
                 sim, team_type, ship, persistent, owner, rules, registry, effects,
             )
         },
+        chrono_arrival: |sim, owner, units, cell, rules, registry, effects| {
+            super::passes::SimTeamReinforcements::warp_in_loadout(
+                sim, owner, units, cell, rules, registry, effects,
+            )
+        },
     };
     &DRIVER
 }

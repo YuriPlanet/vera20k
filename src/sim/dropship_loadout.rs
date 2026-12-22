@@ -32,6 +32,7 @@
 //! value and hashes as before.
 
 use crate::rules::object_type::{ObjectCategory, ObjectType};
+use crate::rules::ruleset::general::DropshipDeliveryMode;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::credit_income;
 use crate::sim::houses::Houses;
@@ -985,6 +986,88 @@ impl crate::sim::world::Simulation {
             }
             _ => loadouts.phase = Some(phase),
         }
+    }
+
+    /// `DropshipDelivery=Paradrop` and `Chrono`: on the battle's first frame,
+    /// the one after the closed loadout phase, every loadout arrives at its
+    /// player's start. The other modes leave it to the map's triggers.
+    /// Whether anything arrived.
+    pub(crate) fn deliver_dropship_loadouts(
+        &mut self,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> bool {
+        let mode = rules.general.dropship_delivery;
+        let loadouts = self.session.dropship_loadouts();
+        if !matches!(
+            mode,
+            DropshipDeliveryMode::Paradrop | DropshipDeliveryMode::Chrono
+        ) || loadouts.phase.is_some()
+            || loadouts.phase_length == 0
+            || self.session.tick() != u64::from(loadouts.phase_length)
+        {
+            return false;
+        }
+        let mut delivered = false;
+        for house in self.dropship_players() {
+            let Some(cell) = self.dropship_start_cell(house) else {
+                log::warn!(
+                    "Dropship delivery: {} has no start to deliver to",
+                    self.interner.resolve(house)
+                );
+                continue;
+            };
+            for ship in 0..MAX_DROPSHIPS {
+                let cargo = self.session.dropship_loadouts().loadout(house, ship).to_vec();
+                if cargo.is_empty() {
+                    continue;
+                }
+                let arrived = if mode == DropshipDeliveryMode::Paradrop {
+                    crate::sim::superweapon::paradrop::drop_loadout(
+                        self, rules, house, &cargo, cell, effects,
+                    )
+                } else {
+                    let cell = (cell.0 as i16, cell.1 as i16);
+                    self.chrono_loadout_arrival(house, &cargo, cell, rules, registry, effects)
+                };
+                if arrived {
+                    self.session
+                        .dropship_loadouts_mut()
+                        .take_ship(house, ship, false);
+                    delivered = true;
+                } else {
+                    log::warn!(
+                        "Dropship delivery: {}'s dropship {} could not arrive",
+                        self.interner.resolve(house),
+                        ship + 1
+                    );
+                }
+            }
+        }
+        delivered
+    }
+
+    /// Where `house`'s loadout is delivered: its start position; without one
+    /// (a campaign) its base centre, else the map's home waypoint.
+    fn dropship_start_cell(&self, house: InternedId) -> Option<(u16, u16)> {
+        /// The campaign player's home waypoint.
+        const HOME: i32 = 98;
+        let waypoint = |index: i32| {
+            let (x, y) = self
+                .session
+                .waypoint_is_valid(index)
+                .then(|| self.session.waypoint_cell(index))
+                .flatten()?;
+            Some((u16::try_from(x).ok()?, u16::try_from(y).ok()?))
+        };
+        self.session
+            .start_slot_houses()
+            .iter()
+            .find_map(|(&slot, &owner)| (owner == house).then_some(slot))
+            .and_then(|slot| waypoint(i32::try_from(slot).ok()?))
+            .or_else(|| self.houses.get(&house)?.base_center())
+            .or_else(|| waypoint(HOME))
     }
 
     /// Accept `house`'s picks, filling the slots in order

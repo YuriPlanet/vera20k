@@ -34,7 +34,21 @@ pub struct TeamDriver {
     /// this type, under `owner_override`'s House when given, with the cargo
     /// kept for the next delivery when `persistent`. Whether it arrived.
     pub dropship_transport: DropshipTransportFn,
+    /// VERA `DropshipDelivery=Chrono`: these units of this House warp in
+    /// around this cell, outside any team. Whether any arrived.
+    pub chrono_arrival: ChronoArrivalFn,
 }
+
+/// A loadout's chrono arrival ([`TeamDriver::chrono_arrival`]).
+pub type ChronoArrivalFn = fn(
+    &mut Simulation,
+    InternedId,
+    &[crate::sim::dropship_loadout::LoadoutType],
+    (i16, i16),
+    &RuleSet,
+    Option<&OverlayTypeRegistry>,
+    &mut FrameEffects<'_>,
+) -> bool;
 
 /// Phobos action 901's entry ([`TeamDriver::dropship_transport`]).
 pub type DropshipTransportFn = fn(

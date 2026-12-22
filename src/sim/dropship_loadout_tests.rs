@@ -1088,3 +1088,23 @@ fn draft_previews_show_picks_without_money_loadouts_or_hash() {
         "no drafts once the phase is over"
     );
 }
+
+#[test]
+fn the_delivery_key_reads_each_mode_and_unknown_values_as_the_default() {
+    use DropshipDeliveryMode as Mode;
+    for (value, mode) in [
+        ("Default", Mode::Default),
+        ("trigger", Mode::Trigger),
+        ("Triggers", Mode::Trigger),
+        ("Paradrop", Mode::Paradrop),
+        ("CHRONO", Mode::Chrono),
+        ("Chronosphere", Mode::Chrono),
+        ("Train", Mode::Default),
+    ] {
+        let ini = format!("{RULES}[General]\nDropshipDelivery={value}\n");
+        let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
+        assert_eq!(rules.general.dropship_delivery, mode, "{value}");
+    }
+    let rules = RuleSet::from_ini(&IniFile::from_str(RULES)).unwrap();
+    assert_eq!(rules.general.dropship_delivery, Mode::Default);
+}

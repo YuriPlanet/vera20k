@@ -38,7 +38,7 @@ It is off unless a map sets `StartingDropships`. Stock maps play as before.
 5. Press **Space** or **Enter**, or click the hint, to start the mission
    (after the start countdown; online, once every player is ready).
 6. Each time a dropship reinforcement fires, the next dropship arrives with
-   the units in its slots.
+   the units in its slots. A map can choose [another way](#how-the-loadout-arrives).
 
 The interaction, frames, tooltip and lights come from FS-21's Phobos pull
 request 2270 ("Dropship Loadout"); VERA20K uses them with or without Phobos
@@ -65,7 +65,44 @@ it, and any `RequiresStolen…Tech=` is met. The original screen checked
 Phobos's dropship work; see [Phobos dropship loadout](phobos-dropship-loadout.md)
 for the ones VERA20K reads and for trigger action 901.
 
+## How the loadout arrives
+
+`DropshipDelivery`, in `[General]` of the rules, the mode INI or the map,
+chooses it (a VERA20K key; it needs neither Ares nor Phobos):
+
+| Value | What happens |
+| --- | --- |
+| `Default` | Tiberian Sun's way. The map's own trigger fires a reinforcement team whose task force is one lone dropship, and it carries the next loadout. See [Making a dropship](#making-a-dropship) and [The team](#the-team). |
+| `Trigger` | Only trigger action 901 brings a loadout, so the map decides which dropship comes, where, when and how often. It works here in every game, online too, without Phobos. An ordinary dropship team flies in empty and uses no loadout up. |
+| `Paradrop` | Cargo planes fly in from the player's edge and drop the loadout at the player's start, one plane for each dropship with units in it. The plane is the player's paradrop plane (`PDPLANE`, or Ares's `ParaDrop.Aircraft=`). |
+| `Chrono` | Every unit warps in around the player's start, as a Chrono reinforcement does (`[General] ChronoReinfDelay=`). |
+
+`Paradrop` and `Chrono` deliver every loadout on the battle's first frame and
+need no aircraft, team or trigger on the map. The start is the player's start
+position; in a campaign it is the house's base centre, else waypoint 98.
+Unknown values count as `Default`.
+
+```ini
+[Basic]
+StartingDropships=2
+
+[General]
+DropshipDelivery=Paradrop
+```
+
+With `Trigger`, the action is
+`901,1,[TeamType],[DropshipIndex],[OverwriteOwner],[OwnerIndex],[PersistentCargo],A`
+([details](phobos-dropship-loadout.md#trigger-action-901-create-dropship-loadout-transport)).
+The dropship index counts from 0. In multiplayer, use one action for each
+start, with a team owned by `<Player @ A>`, `<Player @ B>` and so on.
+
+Yuri's Revenge itself (`gamemd.exe`) never delivers a loadout: it reads the
+keys and has the screen, but its reinforcement code (`0x0065D8E0`) has no
+dropship branch.
+
 ## Making a dropship
+
+`Default` and `Trigger` need this; `Paradrop` and `Chrono` do not.
 
 Yuri's Revenge has no dropship aircraft, so the map adds one. Any aircraft
 with `IsDropship=yes` works (an aircraft named `DSHP` works too, as in Tiberian
@@ -533,6 +570,7 @@ Phobos numbers them from 0.
 | `DropshipType` | Modern | `Modern` (the full-window dark-glass layout; see [Modern style](#modern-style)), `Legacy` (the TS hangar art fitted to the window; `Classic` is still accepted), or `Sidebar` (the side's sidebar art; see [Sidebar style](#sidebar-style)). Case-insensitive; an unknown value uses `Modern`. `Remastered` is still accepted for `Modern`. When `DropshipType` is absent, an old `DropshipStyle=Legacy`, `Classic`, `Sidebar`, `Modern` or `Remastered` is read as the screen type. |
 | `DropshipStyle` | Auto | Modern look and backdrop: `Auto`, `Flightline`, `CoastalAirbase`, `SignalCorps`, `RedAlert`, `WinterDepot`, `Dominion`, `PsiGrid`, `CliffsideDock`, `TransportHarbor` or `Hangar` (see [Modern styles and backdrops](#modern-styles-and-backdrops)). `Auto` picks by the player's side; unknown values use `Hangar`. `Legacy` and `Sidebar` ignore it. `DropshipRemasteredTheme` is the older look key, still accepted when `DropshipStyle` is absent. |
 | `DropshipTheme` | Auto | Opening music theme only; it never chooses a look. Absent, empty or `Auto` plays the active edition's `LOADING` music. Any other value names a music track from the active edition's theme file (RA2 Mode `THEME.INI`, Yuri's Revenge `THEMEMD.INI`), for example `Grinder`. |
+| `DropshipDelivery` | Default | `Default`, `Trigger`, `Paradrop` or `Chrono`: how the loadout reaches the battle (see [How the loadout arrives](#how-the-loadout-arrives)). |
 | `DropshipWait` | Countdown | `Countdown` ends the wait when everyone is ready or the timer runs out; `All` waits until every player presses Continue (offline, until the local player does; a player who leaves counts as ready). |
 | `DropshipCountdown` | 60 | Real seconds to choose, 5 to 300, with `DropshipWait=Countdown`: counted in frames at the match's frame rate (offline the phase runs at that rate). A slow network can make the wait longer, never shorter. |
 | `DropshipStartCountdown` | 5 | Real seconds for the 5-4-3-2-1 before battle, 0 to 10: counted in frames at the match's frame rate (offline the phase runs at that rate); 0 skips it. A slow network can make it longer, never shorter. |

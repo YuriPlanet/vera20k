@@ -47,7 +47,9 @@ The TeamType's team arrives at the TeamType's own waypoint with the loadout of
 dropship `DropshipIndex` (0-based) of the team's house. With
 `PersistentCargo=1` that loadout stays and the action can bring it again;
 otherwise it is emptied. An empty or missing dropship brings nothing. The
-action runs in campaign and skirmish games only.
+action runs in campaign and skirmish games only, unless VERA20K's
+[`DropshipDelivery=Trigger`](dropship-loadout.md#how-the-loadout-arrives)
+turns it on for every game.
 
 With `OverwriteOwner=1`, `OwnerIndex` names the house the team and its carrier
 belong to: a multiplayer slot (`<Player @ A>` and on) or a country index. The

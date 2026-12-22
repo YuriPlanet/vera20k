@@ -385,6 +385,9 @@ impl Simulation {
             .then(crate::sim::frame_profile::FrameClock::start);
         self.apply_debug_tools(rules);
         self.begin_dropship_phase();
+        if self.deliver_dropship_loadouts(rules, overlay_registry, effects) {
+            self.mission_spawned_entities = true;
+        }
         let mut inputs = FrameInputs::new(rules, overlay_registry, tick_ms, effects.reborrow());
         // A failed earlier frame never reached collection; drop its value.
         self.frame_sync_checksum = None;

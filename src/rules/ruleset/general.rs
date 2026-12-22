@@ -21,6 +21,37 @@ pub const DROPSHIP_COUNTDOWN_DEFAULT: i32 = 60;
 /// `[General] DropshipStartCountdown=` when absent.
 pub const DROPSHIP_START_COUNTDOWN_DEFAULT: i32 = 5;
 
+/// VERA: `[General] DropshipDelivery=`, how a dropship loadout reaches the
+/// battle ([docs/en/dropship-loadout.md]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DropshipDeliveryMode {
+    /// Tiberian Sun's way: each reinforcement team of one lone dropship
+    /// takes the next dropship's loadout.
+    #[default]
+    Default,
+    /// Only the map's trigger action 901 brings a dropship's loadout.
+    Trigger,
+    /// Cargo planes drop every loadout at the player's start.
+    Paradrop,
+    /// Every loadout warps in around the player's start.
+    Chrono,
+}
+
+impl DropshipDeliveryMode {
+    fn from_ini_value(text: &str) -> Self {
+        let named = |names: &[&str]| names.iter().any(|name| text.eq_ignore_ascii_case(name));
+        if named(&["Trigger", "Triggers"]) {
+            Self::Trigger
+        } else if named(&["Paradrop"]) {
+            Self::Paradrop
+        } else if named(&["Chrono", "Chronosphere"]) {
+            Self::Chrono
+        } else {
+            Self::Default
+        }
+    }
+}
+
 /// VERA: the selectable looks for `[General] DropshipStyle=Remastered`
 /// ([docs/en/dropship-loadout.md]). Each look pairs a colour palette with
 /// its own original backdrop scene; it changes only presentation, never the
@@ -810,6 +841,8 @@ pub struct GeneralRules {
     /// `DropshipCountdown` deadline applies. Rules, mode INI and map set it
     /// ([docs/en/dropship-loadout.md]).
     pub dropship_wait_all: bool,
+    /// VERA: `[General] DropshipDelivery=`. Rules, mode INI and map set it.
+    pub dropship_delivery: DropshipDeliveryMode,
     /// VERA: `[General] DropshipCountdown=` seconds (default 60, clamped to
     /// 5..=300): with `DropshipWait=Countdown`, offline the selection screen
     /// accepts the picks made so far when it runs out; online the loadout
@@ -2820,6 +2853,7 @@ impl Default for GeneralRules {
             ai_mass_team_phase: false,
             vera_ai: true,
             dropship_wait_all: false,
+            dropship_delivery: DropshipDeliveryMode::Default,
             dropship_countdown: DROPSHIP_COUNTDOWN_DEFAULT,
             dropship_sidebar: false,
             dropship_remastered: true,
@@ -3650,6 +3684,10 @@ impl GeneralRules {
             s.read_string("DropshipWait", "Countdown", 32)
                 .eq_ignore_ascii_case("All")
         });
+        let dropship_delivery = general_section.map_or(Default::default(), |s| {
+            let text = s.read_string("DropshipDelivery", "Default", 32);
+            DropshipDeliveryMode::from_ini_value(text.trim())
+        });
         let dropship_type_key = general_section.and_then(|s| {
             s.is_present("DropshipType")
                 .then(|| s.read_string("DropshipType", "Modern", 32))
@@ -3984,6 +4022,7 @@ impl GeneralRules {
                 ai_mass_team_phase,
                 vera_ai,
                 dropship_wait_all,
+                dropship_delivery,
                 dropship_countdown,
                 dropship_start_countdown,
                 dropship_sidebar,
@@ -4410,6 +4449,7 @@ impl GeneralRules {
             ai_mass_team_phase,
             vera_ai,
             dropship_wait_all,
+            dropship_delivery,
             dropship_countdown,
             dropship_start_countdown,
             dropship_sidebar,

@@ -2680,8 +2680,11 @@ impl Simulation {
             // Phobos PR 2270 action 901, Create Dropship Loadout Transport:
             // `901,1,TeamType,DropshipIndex,OverwriteOwner,OwnerIndex,PersistentCargo,A`
             // (`TActionExt::CreateDropshipLoadoutTransport`). Only while
-            // Phobos plays.
-            901 if rules.phobos() => {
+            // Phobos plays, or with VERA `DropshipDelivery=Trigger`.
+            901 if rules.phobos()
+                || rules.general.dropship_delivery
+                    == crate::rules::ruleset::general::DropshipDeliveryMode::Trigger =>
+            {
                 let Some(DefinitionReference::Team(team)) = reference else {
                     return true;
                 };

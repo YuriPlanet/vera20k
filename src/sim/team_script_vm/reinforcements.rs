@@ -16,6 +16,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::ruleset::general::DropshipDeliveryMode;
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::components::DriveCoord;
 use crate::sim::dropship_loadout::{DropshipDelivery, LoadoutType};
@@ -259,6 +260,25 @@ pub(crate) trait SimTeamReinforcements {
         effects: &mut FrameEffects<'_>,
     ) -> (bool, Option<(i16, i16)>);
 
+    fn warp_in_members(
+        &mut self,
+        members: Vec<u64>,
+        origin: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool;
+
+    fn warp_in_loadout(
+        &mut self,
+        owner: InternedId,
+        units: &[LoadoutType],
+        cell: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool;
+
     fn place_paradrop_reinforcement_members(
         &mut self,
         team_type: InternedId,
@@ -354,7 +374,12 @@ impl SimTeamReinforcements for Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if !rules.phobos() || self.session().execution_topology().is_lockstep() {
+        // VERA `DropshipDelivery=Trigger` plays the action in every game;
+        // Phobos keeps it to its own, offline.
+        let by_trigger = rules.general.dropship_delivery == DropshipDeliveryMode::Trigger;
+        if !by_trigger
+            && (!rules.phobos() || self.session().execution_topology().is_lockstep())
+        {
             return true;
         }
         let Ok(ship) = usize::try_from(ship) else {
@@ -472,6 +497,7 @@ impl SimTeamReinforcements for Simulation {
             dropship_cargo = cargo;
             carrier_owner = owner;
         } else if self.session().dropship_loadouts().enabled()
+            && rules.general.dropship_delivery == DropshipDeliveryMode::Default
             && let Some(entry) = lone_entry
             && is_loadout_dropship(entry, self.interner(), rules)
         {
@@ -737,6 +763,39 @@ impl SimTeamReinforcements for Simulation {
             waypoint_override
         };
         let origin = self.session().waypoint_cell(waypoint).unwrap_or((0, 0));
+        if !self.warp_in_members(members, origin, rules, registry, effects) {
+            return (false, None);
+        }
+        let review = team_type_house(
+            self.interner(),
+            self.session(),
+            self.team_script_vm().vm(),
+            self.houses(),
+            team_type,
+            rules,
+        )
+        .and_then(|owner| {
+            self.session()
+                .current_house()
+                .filter(|&current| {
+                    self.house_alliances()
+                        .is_allied(self.interner(), owner, current)
+                })
+                .map(|_| origin)
+        });
+        (true, review)
+    }
+
+    /// 65EC30's placement of its constructed members around `origin`, each
+    /// warping in. Whether any was placed.
+    fn warp_in_members(
+        &mut self,
+        members: Vec<u64>,
+        origin: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
         let frame = self.session().binary_frame();
         let mut successes = Vec::with_capacity(members.len());
         for member in members {
@@ -870,7 +929,7 @@ impl SimTeamReinforcements for Simulation {
         if successes.is_empty() {
             //65F281 similarly dereferences a null success head before its test.
             log::warn!("Chrono reinforcement placed no members (native invalid state)");
-            return (false, None);
+            return false;
         }
         for member in successes.into_iter().rev() {
             //65F29F publishes pending3 after Mark0 and before Commence5B3570.
@@ -880,24 +939,30 @@ impl SimTeamReinforcements for Simulation {
             // has commenced its warp in.
             self.raise_module_event(rules, effects, ModuleEvent::birth(member, None));
         }
-        let review = team_type_house(
-            self.interner(),
-            self.session(),
-            self.team_script_vm().vm(),
-            self.houses(),
-            team_type,
-            rules,
-        )
-        .and_then(|owner| {
-            self.session()
-                .current_house()
-                .filter(|&current| {
-                    self.house_alliances()
-                        .is_allied(self.interner(), owner, current)
-                })
-                .map(|_| origin)
-        });
-        (true, review)
+        true
+    }
+
+    /// VERA `DropshipDelivery=Chrono`: `units` of `owner` warp in around
+    /// `cell` as a Chrono reinforcement's members do, outside any Team, so
+    /// they wait for their player's orders. Whether any arrived.
+    fn warp_in_loadout(
+        &mut self,
+        owner: InternedId,
+        units: &[LoadoutType],
+        cell: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let mut members = Vec::with_capacity(units.len());
+        for object in units.iter().filter_map(|unit| unit.object(rules)) {
+            let bracket = self.open_object_placement_scope();
+            members.extend(self.construct_resolved_object_limbo_at_height(
+                object, owner, 0, 0, 0, 0, rules, effects,
+            ));
+            self.close_object_placement_scope(bracket);
+        }
+        !members.is_empty() && self.warp_in_members(members, cell, rules, registry, effects)
     }
 
     /// SpawnReinforcements65DBA6..65DD08: Droppod is an ordinary PDPLANE

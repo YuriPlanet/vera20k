@@ -361,6 +361,24 @@ impl Simulation {
     }
 }
 
+impl Simulation {
+    /// VERA `DropshipDelivery=Chrono` ([`crate::sim::drivers::TeamDriver::chrono_arrival`]):
+    /// whether any unit arrived. Without the team scripts none does.
+    pub(crate) fn chrono_loadout_arrival(
+        &mut self,
+        owner: InternedId,
+        units: &[crate::sim::dropship_loadout::LoadoutType],
+        cell: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> bool {
+        team_scripts(self.team_driver, &*self.team_script_vm).is_some_and(|teams| {
+            (teams.chrono_arrival)(self, owner, units, cell, rules, registry, frame_effects)
+        })
+    }
+}
+
 /// The attached team scripts, once they hold the world's teams.
 #[inline]
 fn team_scripts(

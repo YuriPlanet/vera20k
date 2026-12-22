@@ -860,6 +860,57 @@ pub(crate) fn send_planes(
     placed.is_some()
 }
 
+/// VERA `DropshipDelivery=Paradrop`: one of `owner`'s paradrop planes
+/// ([`house_paradrop_plane`]) flies in from its edge and drops `cargo` at
+/// `cell`, moved off water as a paradrop's target is ([`drop_cell`]).
+/// Whether the plane took off.
+pub(crate) fn drop_loadout(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    cargo: &[crate::sim::dropship_loadout::LoadoutType],
+    cell: (u16, u16),
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some(target) = drop_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        cell,
+    ) else {
+        return false;
+    };
+    let types: Vec<_> = cargo
+        .iter()
+        .map(|unit| TechnoTypeReference {
+            category: unit.category,
+            id: unit.id.clone(),
+        })
+        .collect();
+    let counts = vec![1; types.len()];
+    let plane = house_paradrop_plane(&sim.interner, &sim.houses, rules, owner);
+    let flown = send_planes(
+        sim,
+        rules,
+        owner,
+        plane,
+        MissionType::ParadropApproach,
+        target,
+        Payload::Ares(&types, &counts),
+        frame_effects,
+    );
+    sim.apply_call_follow_ups(rules, frame_effects);
+    flown
+}
+
 /// VERA's bound on the passengers one type puts in one plane. The counts come
 /// raw from `[General] *ParaDropNum=` and Ares' `[Side]`/`[Country]`/
 /// superweapon `ParaDrop.Num=` lists; their values are read only by this

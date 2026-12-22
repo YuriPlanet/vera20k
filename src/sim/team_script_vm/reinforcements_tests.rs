@@ -1905,3 +1905,100 @@ fn phobos_action_901_brings_a_chosen_dropship_and_clears_it_unless_persistent() 
     let american = rules.country_index("Americans").unwrap().0 as i32;
     assert_eq!(overwrite(&mut sim, american), 3);
 }
+
+/// VERA `DropshipDelivery=Chrono`: the loadout's units warp in around the
+/// cell as their player's own, in no Team.
+#[test]
+fn a_dropship_loadout_warps_in_outside_any_team() {
+    use crate::rules::object_type::ObjectCategory;
+    use crate::sim::dropship_loadout::LoadoutType;
+
+    let ini = IniFile::from_str(
+        "[Countries]\n0=Americans\n[InfantryTypes]\n0=E1\n[VehicleTypes]\n0=MTNK\n\
+         [E1]\nStrength=125\nSpeed=4\n[MTNK]\nStrength=300\nSpeed=7\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let terrain_rules = TerrainRules::from_ini(&ini);
+    let input = serde_json::json!({"entries": [["MTNK", 1]], "origin": [40, 20]});
+    let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
+    let house = sim.interner().get("Americans").unwrap();
+    let unit = |category, id: &str| LoadoutType {
+        category,
+        id: id.to_owned(),
+    };
+    let units = [
+        unit(ObjectCategory::Infantry, "E1"),
+        unit(ObjectCategory::Vehicle, "MTNK"),
+        unit(ObjectCategory::Vehicle, "MTNK"),
+    ];
+    let mut effects = FrameEffects::default();
+    assert!(sim.warp_in_loadout(house, &units, (40, 20), &rules, None, &mut effects));
+    let arrived: Vec<_> = sim
+        .entities()
+        .values_with_status()
+        .map(|(entity, status)| {
+            assert_eq!(entity.owner(), house);
+            assert!(!status.in_limbo());
+            sim.interner().resolve(entity.type_ref()).to_owned()
+        })
+        .collect();
+    assert_eq!(arrived, ["E1", "MTNK", "MTNK"]);
+    assert_eq!(sim.team_script_vm().vm().teams.len(), 0);
+    assert!(!sim.warp_in_loadout(house, &[], (40, 20), &rules, None, &mut effects));
+}
+
+/// The way a loadout reaches a lone dropship team, without Phobos and
+/// without the retail files: by default the team takes it; with VERA
+/// `DropshipDelivery=Trigger` the team flies in empty and only action 901
+/// brings it, online too.
+#[test]
+fn a_dropship_team_or_action_901_brings_the_loadout_as_the_delivery_key_says() {
+    use crate::sim::dropship_loadout::LoadoutType;
+
+    // The passengers aboard each dropship, after a plain dropship team and
+    // after action 901.
+    let play = |delivery: &str| {
+        let ini = IniFile::from_str(&format!(
+            "[Countries]\n0=Americans\n[InfantryTypes]\n0=E1\n[AircraftTypes]\n0=TDROP\n\
+             [E1]\nStrength=125\nSpeed=4\nOwner=Americans\n\
+             [TDROP]\nStrength=200\nSpeed=12\nPassengers=5\nIsDropship=yes\n\
+             Owner=Americans\nLocomotor={{4A582746-9839-11D1-B709-00A024DDAFD1}}\n\
+             [General]\nDropshipDelivery={delivery}\n",
+        ));
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        assert!(!rules.phobos());
+        let terrain_rules = TerrainRules::from_ini(&ini);
+        let input = serde_json::json!({"entries":[["TDROP",1]],"origin":[40,20],"script":"3,4"});
+        let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+        assert!(sim.session().execution_topology().is_lockstep());
+        let house = sim.interner().get("Americans").unwrap();
+        sim.read_map_dropship_loadouts(
+            &crate::map::basic::parse_basic_section(&IniFile::from_str(
+                "[Basic]\nStartingDropships=1\nAllowableUnits=E1\n",
+            )),
+            &rules,
+        );
+        let gi = LoadoutType {
+            category: crate::rules::object_type::ObjectCategory::Infantry,
+            id: "E1".into(),
+        };
+        assert_eq!(sim.commit_dropship_loadout(house, &[gi], &rules), 1);
+        let team_type = sim.interner().get("TT").unwrap();
+        let aboard = |sim: &Simulation| -> Vec<_> {
+            sim.entities()
+                .values()
+                .filter(|entity| sim.interner().resolve(entity.type_ref()) == "TDROP")
+                .map(|entity| entity.passenger_role().passenger_count())
+                .collect()
+        };
+        let mut effects = FrameEffects::default();
+        sim.spawn_team_reinforcements(team_type, -1, &rules, None, &mut effects);
+        let by_team = aboard(&sim);
+        sim.spawn_dropship_loadout_transport(team_type, 0, false, None, &rules, None, &mut effects);
+        (by_team, aboard(&sim))
+    };
+    assert_eq!(play("Default"), (vec![1], vec![1]));
+    assert_eq!(play("Trigger"), (vec![0], vec![0, 1]));
+}
