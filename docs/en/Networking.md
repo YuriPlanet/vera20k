@@ -802,8 +802,8 @@ of the game does not reproduce the recording, it names the first tick that
 differs and writes nothing. It never changes the recording and never replaces an
 existing file. The new file also holds the map and one restorable world a
 minute, so playback can jump. Convert while the bots are still installed.
-Solo campaigns, mid-match segments and matches with mod or map modules cannot be
-converted. `--replay` and `--replay-verify` open `.vrep` files too, and the
+Solo campaigns, mid-match segments, matches with mod or map modules and
+recordings in an older replay format cannot be converted. `--replay` and `--replay-verify` open `.vrep` files too, and the
 replay list shows those in `replays/`.
 
 Diagnostic JSON checks the log and startup versions before decoding the body.

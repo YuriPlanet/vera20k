@@ -363,8 +363,8 @@ fn controllers_launch(
     (launch, codes)
 }
 
-/// An ordinary recording: a hash every 300 frames and a pause at the first
-/// minute, whose bots are needed once more, to convert it.
+/// An ordinary recording: a hash every 300 frames, and a pause and a cheat at
+/// the first minute, whose bots are needed once more, to convert it.
 #[test]
 #[ignore = "requires RA2_DIR"]
 fn an_ordinary_recording_converts_and_then_plays_without_its_controllers() {
@@ -390,6 +390,11 @@ fn check_conversion() {
     for service in [ScenarioServiceInput::Pause, ScenarioServiceInput::Resume] {
         log.apply_scenario_service(&mut scene.runtime.simulation, service);
     }
+    // Unlike the pause, this leaves a different world after the frame.
+    let resources = scene.runtime.resources.clone();
+    let cheat = crate::sim::skirmish_cheats::SkirmishCheat::Money(5000);
+    log.apply_skirmish_cheat(&mut scene.runtime.simulation, &resources.rules, cheat)
+        .unwrap();
     let mut log = headless::record_frames(&mut scene.runtime, log, 60, &[]).unwrap();
     for entry in &mut log.ticks {
         entry.state_hash = entry.state_hash.filter(|_| entry.tick.is_multiple_of(300));
