@@ -1460,59 +1460,16 @@ fn suppress_key_during_chrono_screen(
     true
 }
 
-/// Runs the hotkey commands bound to Switch controller buttons. Presses
-/// wait while a tick holds the key events too.
+/// Whether a command bound to a Switch controller button runs now, as a key
+/// press would run its hotkey: the player is in the match, on the
+/// battlefield, with nothing paused, locked or being typed.
 #[cfg(target_os = "horizon")]
-pub(crate) fn run_pad_commands(state: &mut AppState) {
-    if state.match_state.sim_runtime.is_lent() {
-        return;
-    }
-    for id in state.platform.window.horizon_take_pad_actions() {
-        // Each command may open a menu or stop the match for the next.
-        if !pad_command_admitted(state) {
-            return;
-        }
-        let Some(metadata) = hotkeys::catalog::registered_commands()
-            .iter()
-            .find(|metadata| metadata.ini_name == id)
-        else {
-            continue;
-        };
-        // As for a key: off-map lookups stay off the simulation's cell.
-        let _input = state.process_assets.shared_cell_dummy.detach();
-        crate::app::in_game_dispatch::hotkeys::handle_hotkey_pressed(
-            &mut state.platform,
-            &state.config,
-            &mut state.renderer,
-            &mut state.diag,
-            &mut state.shell_art,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &mut state.maps,
-            &mut state.match_state,
-            &state.shell_rules,
-            &state.process_assets,
-            &mut state.strings,
-            &mut state.audio,
-            &mut state.persistence,
-            &mut state.settings,
-            hotkeys::HotkeyResolution::Command(metadata.command),
-            // The key only reaches developer chords, which pad rows never
-            // target; match the HUD's placeholder.
-            winit::keyboard::KeyCode::F24,
-        );
-    }
-}
-
-/// Whether a key press would run its hotkey now: the player is in the
-/// match, on the battlefield, with nothing paused, locked or being typed.
-#[cfg(target_os = "horizon")]
-fn pad_command_admitted(state: &AppState) -> bool {
-    use crate::app::input::precedence;
-    let match_state = &state.match_state;
-    *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame
-        && state.persistence.pending_load.is_none()
+pub(crate) fn pad_command_admitted(
+    match_state: &MatchState,
+    layer: crate::app::input::precedence::InputLayer,
+) -> bool {
+    use crate::app::input::precedence::{InputLayer, ScreenPage};
+    layer == InputLayer::Screen(ScreenPage::Battlefield)
         && !match_state.paused()
         && !match_state.is_input_locked()
         && !match_state.is_watching()
@@ -1523,23 +1480,6 @@ fn pad_command_admitted(state: &AppState) -> bool {
             .sim_runtime
             .runtime()
             .is_some_and(|rt| rt.simulation.session().chrono_screen_active())
-        && precedence::input_layer(
-            &state.platform,
-            &state.renderer,
-            &state.shell_art,
-            &state.frontend,
-            &state.movie_player,
-            &state.movies,
-            match_state,
-            crate::app::shell_rules::active_rules(
-                state.frontend.chrome.rules_source(),
-                &state.shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
-            &state.settings,
-            &state.saved_games,
-            &state.exit,
-        ) == precedence::InputLayer::Screen(precedence::ScreenPage::Battlefield)
 }
 
 pub(crate) fn in_game_key_edge(
