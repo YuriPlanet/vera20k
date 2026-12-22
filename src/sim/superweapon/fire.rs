@@ -63,17 +63,15 @@ impl Simulation {
         overlays: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        // A manual stop needs neither a new target nor another payment.
-        // ClickFire handles deactivation and reports no launch in state 2.
+        // SPECIAL_PLACE follows the cameo's manual policy. Script Fire_SW
+        // also supplies a "Manual" cell, but is not a player click.
         if rules.ares_form()
             && let Some(sw) = rules.super_weapon(self.interner.resolve(sw_type_id))
-            && super_instance(&mut self.super_weapons, owner, sw_type_id)
-                .is_some_and(|instance| instance.can_stop_paid_battery(rules, sw))
+            && sw.kind == SuperWeaponKind::Battery
+            && sw.money_amount != 0
+            && super::ai_fire::manual_fire_disabled(rules, sw)
         {
-            click_fire(
-                self, rules, owner, sw_type_id, None, sw, cell, overlays, effects, None, false,
-            );
-            return true;
+            return false;
         }
         // The building chosen on the left support powers bar may be lost or
         // have fired by the time its launch runs (another launch inside the
@@ -122,8 +120,8 @@ impl Simulation {
     }
 
     /// `HouseClass::Fire_SW @ 0x004FAE50` for `owner`'s Super of type
-    /// `sw_type_id` at `cell`. Returns whether ClickFire called Launch, a
-    /// VERA answer: native Fire_SW returns 1 either way.
+    /// `sw_type_id` at `cell`. Returns whether ClickFire called Launch or
+    /// accepted a paid Battery stop. Native Fire_SW returns 1 either way.
     /// Manual commands and AI share this transaction; `automatic` selects
     /// the extension target requirements before any charge is consumed.
     pub fn fire_super_weapon(
@@ -187,6 +185,31 @@ impl Simulation {
         // forged rule records.
         if !ares && (selection.is_some() || sw.kind.is_extension()) {
             return false;
+        }
+        // All Fire_SW producers can stop a drain without selecting a new
+        // target, spending a shot or settling Money.Amount again.
+        if ares && inst.draining_paid_battery(sw) {
+            if selection.is_some()
+                || !inst.can_stop_paid_battery(rules, sw)
+                || !self.houses.contains_key(&owner)
+            {
+                return false;
+            }
+            // State 2 converts the timer and deactivates without Launch.
+            click_fire(
+                self,
+                rules,
+                owner,
+                sw_type_id,
+                None,
+                sw,
+                cell,
+                overlay_registry,
+                frame_effects,
+                None,
+                false,
+            );
+            return true;
         }
         // Burn a well-formed explicit source request's ID even if admission
         // later refuses (e.g. funds changed while queued). Otherwise an old
@@ -864,10 +887,11 @@ fn click_fire_admission(
     };
     if sw.use_charge_drain {
         // Paid Battery powers enter here before ClickFire mutates the timer.
-        // Only state 1 may start a new drain.
+        // Reset clears IsReady but leaves state 1 clickable. ClickFire
+        // converts the elapsed recharge into the new drain duration.
         return ares
             && sw.kind == SuperWeaponKind::Battery
-            && instance.click_fire_admits()
+            && instance.is_active()
             && !instance.is_suspended()
             && instance.charge_drain_state() == 1;
     }

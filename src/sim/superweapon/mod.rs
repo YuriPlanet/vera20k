@@ -1442,17 +1442,20 @@ impl SuperWeaponInstance {
         }
     }
 
-    // A manual stop reverses the power effect without a second transaction.
-    // Use the same decision for the sidebar and the queued command.
-    fn can_stop_paid_battery(&self, rules: &RuleSet, sw: &SuperWeaponType) -> bool {
-        sw.kind == crate::rules::superweapon_type::SuperWeaponKind::Battery
+    fn draining_paid_battery(&self, sw: &SuperWeaponType) -> bool {
+        self.charge_drain_state == 2
+            && sw.kind == crate::rules::superweapon_type::SuperWeaponKind::Battery
             && sw.use_charge_drain
             && sw.money_amount != 0
+    }
+
+    // Stopping reverses the power effect without a second transaction.
+    fn can_stop_paid_battery(&self, rules: &RuleSet, sw: &SuperWeaponType) -> bool {
+        self.draining_paid_battery(sw)
             && !sw.pre_click
             && !sw.post_click
             && self.is_active
             && !self.is_suspended
-            && self.charge_drain_state == 2
             && rules
                 .super_weapon_metadata(&sw.id)
                 .is_some_and(|metadata| !metadata.charge().unstoppable())

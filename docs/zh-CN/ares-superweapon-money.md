@@ -36,7 +36,7 @@ Money.Amount=-500
 - 正金额走 Add_Credits 及其现有的回绕 i32 语义。奖励不增加支出或得分。
 - 就绪、配置受支持、所需建筑与目标/载荷准入都在结算之前。AI 在搜索目标之前检查可负担性，最终命令在任何输入延迟之后重新核对当前钱包。
 - GenericWarhead、UnitDelivery 与 HunterSeeker 在 Activate 成功后结算一次，跟随 Ares 的 `SWTypeExt::Launch`（`0x10032EEF..0x10032FF6`）。效果被拒绝不收费；普通的就绪消耗仍按 ClickFire 执行。UnitDelivery 以入队表示接受：之后提供者丢失、着陆受阻或存读档都不会重复结算。
-- 已充满且在线的 `Type=Battery` 在启动前检查余额。激活成功后，`Money.Amount` 只结算一次。手动关闭无需额外资金，也不会再次发放奖励。若设置了 `SW.Unstoppable=yes`，生效期间重复点击无效。`Money.DrainAmount` 仍按周期单独结算。
+- 已获得且在线的临时供电或建筑强化技能（`Type=Battery`）在充放电状态为 1 时可以启动。重置后若仍处于状态 1，点击会把已充能的时间换算成效果持续时间。启动前检查余额，成功后只结算一次 `Money.Amount`。玩家、脚本或自动指令提前关闭效果时都无需额外资金，也不会再次获得奖励。玩家操作仍受仅限自动释放和 `SW.UseAITargeting` 的条件限制。`SW.Unstoppable=yes` 禁止提前关闭。`Money.DrainAmount` 仍按周期单独结算。
 - 原版的重定向超级武器保留现有的 Launch 之前结算路径；它们的激活成功边界仍需单独移植。
 - 所有者本地拒绝提示音默认取固定 EVA 目录的 `EVA_InsufficientFunds`，可替换为已注册提示音，也可静音。后续名称未知时保留先前解析出的提示音。已处理的 INI 历史在恢复后给出相同结果。
 

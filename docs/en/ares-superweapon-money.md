@@ -57,11 +57,14 @@ sole owner of balances, spending and score:
   A declined effect does not pay a fee; ordinary readiness consumption still
   follows ClickFire. UnitDelivery accepts by enqueueing: later provider loss,
   blocked landing or save/reload cannot repeat settlement.
-- A charged, online `Type=Battery` checks the balance before starting its
-  drain. A successful activation settles `Money.Amount` once. A manual
-  stop needs no additional funds and gives no reward. With
-  `SW.Unstoppable=yes`, another click during drain has no effect.
-  `Money.DrainAmount` remains a separate periodic transaction.
+- An active, online `Type=Battery` in charge-drain state 1 checks the
+  balance before starting its drain. After a reset, clicking in state 1
+  converts the elapsed recharge time into drain time. Activation settles
+  `Money.Amount` once. Stopping via a click, script or automatic fire
+  command needs no funds and gives no reward. Player commands still
+  respect automatic-only mode and `SW.UseAITargeting` constraints.
+  `SW.Unstoppable=yes` prevents an early stop. `Money.DrainAmount`
+  remains a separate periodic transaction.
 - Stock redirected powers retain the existing before-Launch settlement path;
   their activation-success boundaries still need separate ports.
 - The owner-local refusal cue defaults to the fixed EVA catalog's
