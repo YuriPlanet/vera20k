@@ -80,6 +80,29 @@ fn lightning_strike_action_creates_one_cloud_bolt_over_the_waypoint() {
     assert_eq!(sim.lightning_storm.count_occupied(), 0);
 }
 
+/// A module's action 90 at a plain cell: the same bolt, with no waypoint
+/// there, and the cell does not outlive the action.
+#[test]
+fn a_module_lightning_strike_takes_a_plain_cell() {
+    let Some((rules, mut sim, _)) = world() else {
+        return;
+    };
+    let call = StockActionCall {
+        kind: 90,
+        waypoint: Some(StockActionCall::CELL_WAYPOINT as u32),
+        cell: Some((20, 24)),
+        ..StockActionCall::default()
+    };
+    assert!(sim.run_stock_action(call, &rules, None, &mut FrameEffects::default()));
+    let (present, _) = sim.lightning_storm.clouds_for_test();
+    let cloud = sim.anim(present[0]).unwrap().world_coord();
+    assert_eq!((cloud.x, cloud.y), (20 * 256 + 128, 24 * 256 + 128));
+    assert_eq!(
+        sim.session.waypoint_cell(StockActionCall::CELL_WAYPOINT),
+        None
+    );
+}
+
 #[test]
 fn lightning_storm_action_starts_once_for_the_incoming_house() {
     let Some((rules, mut sim, americans)) = world() else {

@@ -769,7 +769,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 ### 5.2 原版动作 0..145
 
-参数为 `ActionParams` 字段；原版用路径点处，API 用 `cell` 中的格子或路径点引用。
+参数为 `ActionParams` 字段；原版用路径点处，API 接受路径点引用、格子引用或对象（取其所在格子），写在目标中；目标为 `House` 时写在 `cell` 中。普通格子从 0.6.13 起可用，此前返回 `Unsupported`。地图外的格子返回 `NotFound`。
 
 版本 1 的层级见[第 9 节](#9-版本-1-清单)。
 

@@ -949,6 +949,11 @@ pub struct ScenarioSession {
     /// `install_waypoints` resets it.
     #[serde(skip)]
     waypoint_cells: std::sync::OnceLock<BTreeMap<(i16, i16), u32>>,
+    /// The cell [`Self::ACTION_CELL_WAYPOINT`] names while a stock action a
+    /// module aimed at a plain cell runs; `None` between actions, so it is
+    /// neither saved nor hashed.
+    #[serde(skip)]
+    action_cell: Option<(i16, i16)>,
     /// Start waypoint index -> owning house, filled during launch application
     /// (after the random-assignment draws), before tick 0.
     start_slot_houses: BTreeMap<u32, InternedId>,
@@ -1966,9 +1971,22 @@ impl ScenarioSession {
             .copied()
     }
 
+    /// The waypoint number of a stock action's plain cell, past every slot a
+    /// map can hold ([`Self::set_action_cell`]).
+    pub(crate) const ACTION_CELL_WAYPOINT: i32 = i32::MAX;
+
+    /// Lets [`Self::ACTION_CELL_WAYPOINT`] name `cell` for one stock action
+    /// and answers the cell it named before, which the caller puts back.
+    pub(crate) fn set_action_cell(&mut self, cell: Option<(i16, i16)>) -> Option<(i16, i16)> {
+        std::mem::replace(&mut self.action_cell, cell)
+    }
+
     /// Scenario::GetWaypointCoords68BCC0 copies the packed signed words. An
     /// unset slot inside VERA's waypoint allocation is `(0, 0)`.
     pub fn waypoint_cell(&self, index: i32) -> Option<(i16, i16)> {
+        if index == Self::ACTION_CELL_WAYPOINT {
+            return self.action_cell;
+        }
         let index = crate::map::waypoints::waypoint_slot(index)?;
         Some(self.waypoints.get(&index).copied().unwrap_or((0, 0)))
     }
@@ -1976,6 +1994,9 @@ impl ScenarioSession {
     /// Scenario IsWaypointValid68BD80: a bounded slot whose packed pair is
     /// different from the initialized empty cell B05458=(0,0).
     pub fn waypoint_is_valid(&self, index: i32) -> bool {
+        if index == Self::ACTION_CELL_WAYPOINT {
+            return self.action_cell.is_some_and(|cell| cell != (0, 0));
+        }
         crate::map::waypoints::waypoint_is_defined(index, |index| {
             self.waypoints.get(&index).copied()
         })
@@ -2575,6 +2596,7 @@ impl ScenarioSession {
             mp_start_waypoints: desc.mp_start_waypoints.clone(),
             waypoints: BTreeMap::new(),
             waypoint_cells: std::sync::OnceLock::new(),
+            action_cell: None,
             start_slot_houses: BTreeMap::new(),
             victory_requested: false,
             defeat_requested: false,

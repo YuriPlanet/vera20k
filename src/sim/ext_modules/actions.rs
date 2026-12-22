@@ -105,9 +105,10 @@
 //! | 131 | `House` target, `id` TechnoType inline name, `value` duration |
 //! | 92, 93 / 148 / 149 | Ares: `House` target / `value` / object target as the Spring actor |
 //!
-//! A waypoint comes from the target or, for a `House` target, `cell`, and
-//! must be a waypoint reference: the executor addresses waypoints, so a cell
-//! or object reference answers `Unsupported`.
+//! A waypoint comes from the target or, for a `House` target, `cell`. A cell
+//! reference, or an object's cell, works as well: the executor addresses
+//! waypoints, so the call carries the cell as a waypoint of its own
+//! (`StockActionCall::cell`). A cell off the map is `NotFound`.
 //!
 //! These stock actions call the executor's owners directly for an object
 //! target, since the executor walks the live trigger's tagged objects:
@@ -541,17 +542,21 @@ impl Run<'_, '_, '_, '_> {
         }
     }
 
-    /// A stock waypoint operand: a waypoint reference that names a waypoint.
-    fn waypoint(&self, reference: i64) -> Act<i32> {
+    /// A stock waypoint operand of `call`: a waypoint reference that names a
+    /// waypoint, or a cell on the map or an object's cell, which `call`
+    /// carries.
+    fn waypoint(&self, reference: i64, call: &mut StockActionCall) -> Act<i32> {
         match decode(reference)? {
             Target::Waypoint(number) if self.sim.session().waypoint_cell(number).is_some() => {
                 Ok(number)
             }
             Target::Waypoint(_) => status(Status::NotFound),
-            // The executor addresses waypoints; a plain cell has none.
-            Target::Cell(..) | Target::Object(_) => status(Status::Unsupported),
-            Target::None => invalid("a stock action needs a waypoint".into()),
-            other => invalid(format!("{other:?} is not a waypoint")),
+            Target::Cell(..) | Target::Object(_) => {
+                call.cell = Some(self.map_cell(reference)?);
+                Ok(StockActionCall::CELL_WAYPOINT)
+            }
+            Target::None => invalid("a stock action needs a cell or waypoint".into()),
+            other => invalid(format!("{other:?} is not a cell or waypoint")),
         }
     }
 
@@ -1653,25 +1658,25 @@ impl Run<'_, '_, '_, '_> {
                     call.reference = Some(StockReference::Team(team));
                 }
                 if waypoint {
-                    call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                    call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 }
                 call.value = Some(self.value_i32("value")?);
             }
-            Operands::Waypoint => call.waypoint = Some(self.waypoint(self.place(target))? as u32),
-            Operands::WaypointValue => call.value = Some(self.waypoint(self.place(target))?),
+            Operands::Waypoint => call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32),
+            Operands::WaypointValue => call.value = Some(self.waypoint(self.place(target), &mut call)?),
             Operands::WaypointId { house } => {
-                call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 call.value = Some(params.id);
                 if house && params.house != 0 {
                     call.house = Some(self.house(params.house)?);
                 }
             }
             Operands::WaypointOperand => {
-                call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 call.value = Some(self.value_i32("value")?);
             }
             Operands::WaypointHouse { type_name } => {
-                call.waypoint = Some(self.waypoint(self.place(target))? as u32);
+                call.waypoint = Some(self.waypoint(self.place(target), &mut call)? as u32);
                 call.house = Some(self.house(params.house)?);
                 if type_name {
                     let name = techno_type(self.ctx.rules, params.id)?.id.clone();
@@ -1703,7 +1708,7 @@ impl Run<'_, '_, '_, '_> {
             Operands::HouseWaypoint => {
                 call.house = Some(self.house(target)?);
                 if matches!(kind, 128 | 135 | 137 | 140) {
-                    call.waypoint = Some(self.waypoint(params.cell)? as u32);
+                    call.waypoint = Some(self.waypoint(params.cell, &mut call)? as u32);
                 }
             }
             Operands::HouseType => {
@@ -1792,3 +1797,7 @@ impl Run<'_, '_, '_, '_> {
 #[cfg(all(test, tests_sim_ext))]
 #[path = "routine_tests.rs"]
 mod routine_tests;
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "stock_cell_tests.rs"]
+mod stock_cell_tests;

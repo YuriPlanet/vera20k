@@ -764,7 +764,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 ### 5.2 Stock actions 0..145
 
-Parameters are fields of `ActionParams`. Where stock actions take a waypoint, the API accepts a cell or waypoint reference in `cell`.
+Parameters are fields of `ActionParams`. Where stock actions take a waypoint, the API accepts a waypoint reference, a cell reference or an object (its cell), as the target or, for a `House` target, in `cell`. A plain cell works from 0.6.13; before that it answered `Unsupported`. A cell off the map is `NotFound`.
 
 See [section 9](#9-version-1-inventory) for version 1 tiers.
 

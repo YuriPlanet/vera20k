@@ -4,7 +4,7 @@
 
 | | |
 | --- | --- |
-| RFC version | 0.6.10 |
+| RFC version | 0.6.13 |
 | Status | Preview: implemented, not frozen |
 | Created | 2026-11-16 |
 | APIs | `vera:sim@1.0`, `vera:client@1.0` (preview) |
@@ -1213,6 +1213,7 @@ Question numbers are unchanged so earlier discussion still resolves. **Decided**
 
 ## Revision history
 
+- **0.6.13** (2026-12-22): Stock actions that take a waypoint, such as `LightningStrike` (90), `NukeStrike` (95) and `ReinforceAt` (80), accept a plain cell or an object as [appendix 5.2](0001-wasm-extension-modules-api.md#52-stock-actions-0145) promised; they answered `Unsupported`. No import, ID or layout changes.
 - **0.6.10** (2026-12-20): Bot seat reads (section 6j, "Reading the seats"; [appendix 7.5](0001-wasm-extension-modules-api.md#75-houses)). New house properties `BotStatus` (243: 0 no bot, 1 waiting for its first frame, 2 playing, 3 stopped), `BotSeat` (244: the seat's `raw_slot_index`, −1 for no bot), `BotFile` (245, string: the launch's file name), `BotDigest` (246, string: the SHA-256 of the bot's bytes, 64 lowercase hex digits) and `BotFrameOps` (247: operations its last completed `on_frame` used), read by every simulation module through `get`, `get_many`, `find` clauses and `name_of(String, id)`. A bot reads its own seat during its own call. `Difficulty` (133) now also reads on a house reference: the difficulty the house plays with, 0 easy, 1 normal, 2 hard (a computer seat's level after any `CompEasyBonus=` step; a campaign player's chosen difficulty); client modules read it for every house, while the `Bot*` properties are `sim`. The state hash covers each bot’s file name, code and last completed frame cost. No new import, export or fixed layout; process step 6 now prefers table entries to new functions and layouts. No save or replay layout changes.
 - **0.6.9** (2026-12-20) — While a bot holds `Forces`, its units retain orders to attack their own or allied targets (section 6j). Releasing `Forces` restores the usual computer targeting rules. The change leaves ordinary AI and map or mod claims alone. Save, replay and state hash layouts are unchanged.
 - **0.6.8** (2026-12-19) — A module may order a computer-controlled Construction Yard to redeploy when a module holds the house's `Production` domain (sections 6i and 6j, [appendix 8.3](0001-wasm-extension-modules-api.md#83-enums)). The yard must be on the map. The match must allow MCV redeployment, and the usual mind-control restrictions apply. An accepted order completes even if the module releases control. Ordinary AI orders are unchanged. Older replays containing this order may play differently. Save and state hash layouts are unchanged.
