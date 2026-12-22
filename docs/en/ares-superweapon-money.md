@@ -57,6 +57,11 @@ sole owner of balances, spending and score:
   A declined effect does not pay a fee; ordinary readiness consumption still
   follows ClickFire. UnitDelivery accepts by enqueueing: later provider loss,
   blocked landing or save/reload cannot repeat settlement.
+- A charged, online `Type=Battery` checks the balance before starting its
+  drain. A successful activation settles `Money.Amount` once. A manual
+  stop needs no additional funds and gives no reward. With
+  `SW.Unstoppable=yes`, another click during drain has no effect.
+  `Money.DrainAmount` remains a separate periodic transaction.
 - Stock redirected powers retain the existing before-Launch settlement path;
   their activation-success boundaries still need separate ports.
 - The owner-local refusal cue defaults to the fixed EVA catalog's
@@ -98,7 +103,7 @@ Money-bearing two-stage configurations require a `PreClick=yes` source and a
 native mapping: `PreDependent`'s type/kind index selects an entry in
 `[SuperWeaponTypes]`. If several destinations match, registry order selects the
 first matching pair with money on either definition. Malformed half-pairs and
-charge-drain configurations remain refused; clearing a Chronosphere/Warp's
+two-stage charge-drain configurations remain refused; clearing a Chronosphere/Warp's
 phase flags does not turn its nonzero money setting into a supported single
 stage. Both source and destination clicks must be on the map.
 
@@ -144,8 +149,9 @@ and hash stream. The added nondefault state is hashed only for a paid workflow.
 This closes the mechanism described in [#2107](https://github.com/YuriPlanet/vera20k/issues/2107),
 subject to the evidence boundary below.
 
-Also excluded: charge-drain activation with `Money.Amount`, the reported
-donor's legacy SW.Money alias/test-range bypass and country restrictions.
+Other charge-drain types still reject activation with `Money.Amount`.
+The reported donor's legacy SW.Money alias, test-range bypass and country
+restrictions remain excluded.
 `Money.DrainAmount`/`Money.DrainDelay`, the common messages and
 `SW.AlwaysGranted` are described in [common keys](ares-superweapon-common.md).
 
