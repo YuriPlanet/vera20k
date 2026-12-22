@@ -241,6 +241,8 @@ pub(crate) trait SimTeamReinforcements {
         effects: &mut FrameEffects<'_>,
     ) -> bool;
 
+    fn map_has_dropship_team(&self, rules: &RuleSet) -> bool;
+
     fn spawn_team_reinforcements_with(
         &mut self,
         team_type: InternedId,
@@ -375,9 +377,17 @@ impl SimTeamReinforcements for Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         // VERA `DropshipDelivery=Trigger` plays the action in every game;
-        // Phobos keeps it to its own, offline.
+        // Phobos keeps it to its own, offline. The engine's own dropship
+        // comes when the map has none.
+        let default_dropship = crate::map::default_dropship::is_team_type(
+            self.interner().resolve(team_type),
+        );
+        if default_dropship && self.map_has_dropship_team(rules) {
+            return true;
+        }
         let by_trigger = rules.general.dropship_delivery == DropshipDeliveryMode::Trigger;
         if !by_trigger
+            && !default_dropship
             && (!rules.phobos() || self.session().execution_topology().is_lockstep())
         {
             return true;
@@ -437,6 +447,21 @@ impl SimTeamReinforcements for Simulation {
             effects,
         );
         true
+    }
+
+    /// Whether the map or its rules author a team of one lone dropship, so
+    /// the engine's own ([`crate::map::default_dropship`]) stays away.
+    fn map_has_dropship_team(&self, rules: &RuleSet) -> bool {
+        let definitions = &self.team_script_vm().vm().definitions;
+        definitions.team_types().any(|team| {
+            !crate::map::default_dropship::is_team_type(self.interner().resolve(team.id))
+                && definitions
+                    .task_force(team.task_force_id)
+                    .is_some_and(|task_force| match task_force.entries.as_slice() {
+                        [entry] => is_loadout_dropship(*entry, self.interner(), rules),
+                        _ => false,
+                    })
+        })
     }
 
     fn spawn_team_reinforcements_with(
@@ -572,7 +597,21 @@ impl SimTeamReinforcements for Simulation {
         } else {
             waypoint_override
         };
-        let origin = self.session().waypoint_cell(waypoint).unwrap_or((0, 0));
+        // The engine's own dropship has no waypoint: it comes from its
+        // House's edge, as the paradrop planes do.
+        let from_edge = crate::map::default_dropship::is_team_type(
+            self.interner().resolve(team_type),
+        );
+        let origin = if from_edge {
+            let (authored, waypoint) = self.houses().get(&owner).map_or((-1, 0), |house| {
+                (house.authored_edge(), house.waypoint_edge())
+            });
+            let edge = crate::sim::world::edge_cell::Edge::authored_or_waypoint(authored, waypoint);
+            self.aircraft_edge_cell(edge)
+                .map_or((0, 0), |(x, y)| (x as i16, y as i16))
+        } else {
+            self.session().waypoint_cell(waypoint).unwrap_or((0, 0))
+        };
         //65D9E6..65DB20: before ordinary placement, an all-Infantry chain
         //with a nonzero origin can leave through a nearby building. This is
         //the live-game47C520 query; keep its ground-list and last-match order.

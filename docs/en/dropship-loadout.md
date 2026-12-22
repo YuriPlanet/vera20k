@@ -72,7 +72,7 @@ chooses it (a VERA20K key; it needs neither Ares nor Phobos):
 
 | Value | What happens |
 | --- | --- |
-| `Default` | Tiberian Sun's way. The map's own trigger fires a reinforcement team whose task force is one lone dropship, and it carries the next loadout. See [Making a dropship](#making-a-dropship) and [The team](#the-team). |
+| `Default` | Tiberian Sun's way. The map's own trigger fires a reinforcement team whose task force is one lone dropship, and it carries the next loadout. See [Making a dropship](#making-a-dropship) and [The team](#the-team). A map with no such team gets [the engine's own dropship](#the-engines-own-dropship). |
 | `Trigger` | Only trigger action 901 brings a loadout, so the map decides which dropship comes, where, when and how often. It works here in every game, online too, without Phobos. A plain dropship team does not come. |
 | `Paradrop` | Cargo planes fly in from the player's edge and drop the loadout at the player's start, one plane for each dropship with units in it. The plane is the player's paradrop plane (`PDPLANE`, or Ares's `ParaDrop.Aircraft=`). |
 | `Chrono` | Every unit warps in around the player's start, as a Chrono reinforcement does (`[General] ChronoReinfDelay=`). |
@@ -100,13 +100,35 @@ With `Trigger`, the action is
 The dropship index counts from 0. In multiplayer, use one action for each
 start, with a team owned by `<Player @ A>`, `<Player @ B>` and so on.
 
+### The engine's own dropship
+
+A map needs only `StartingDropships=1` (to `3`) in `[Basic]`. When no team on
+the map is one lone dropship, the engine sends its own: a dropship in the
+Nighthawk Transport's look flies in from the player's edge, lands at the
+player's start, unloads and leaves. The first comes as the battle starts, the
+next ones 600 frames apart. In a campaign it lands at waypoint 98, for the
+`[Basic] Player=` house.
+
+The aircraft is `VERADROP`. A map may change it in that section, for example
+its look or its strength; a key the map leaves out keeps the engine's value:
+
+```ini
+[VERADROP]
+Image=PDPLANE
+Strength=1000
+```
+
+A dropship team of the map's own turns all of this off, whether or not a
+trigger ever fires it.
+
 Yuri's Revenge itself (`gamemd.exe`) never delivers a loadout: it reads the
 keys and has the screen, but its reinforcement code (`0x0065D8E0`) has no
 dropship branch.
 
 ## Making a dropship
 
-`Default` and `Trigger` need this; `Paradrop` and `Chrono` do not.
+`Trigger` needs this, and so does a `Default` map that wants its own dropship
+instead of [the engine's](#the-engines-own-dropship).
 
 Yuri's Revenge has no dropship aircraft, so the map adds one. Any aircraft
 with `IsDropship=yes` works (an aircraft named `DSHP` works too, as in Tiberian

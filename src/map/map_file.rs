@@ -410,6 +410,7 @@ impl MapFile {
         // before any scenario readers; both matched and stale digests admit
         // the file. Metadata readers use the unchecked physical INI instead.
         ini.remove_digest_for_checked_load();
+        crate::map::default_dropship::add(&mut ini);
         let header: MapHeader = parse_header(&ini)?;
         if !header.fits_cell_grid() {
             return Err(MapError::InvalidDimensions {

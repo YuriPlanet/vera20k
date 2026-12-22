@@ -40,6 +40,9 @@ use crate::sim::intern::{InternedId, StringInterner};
 
 /// `DropshipLoadoutClass DropshipLoadouts[3]` in each House.
 pub const MAX_DROPSHIPS: usize = 3;
+/// Frames between the engine's own dropships, so each has left the landing
+/// before the next comes: 20 seconds at 30 frames a second.
+const DEFAULT_DROPSHIP_INTERVAL: u64 = 600;
 /// `DropshipLoadoutClass::MAX_ENTRIES`.
 pub const SLOTS_PER_DROPSHIP: usize = 5;
 /// `Dropship_Screen`'s `_minimum_cost`: without `AllowableUnits`, a type
@@ -996,7 +999,8 @@ impl crate::sim::world::Simulation {
 
     /// `DropshipDelivery=Paradrop` and `Chrono`: on the battle's first frame,
     /// the one after the closed loadout phase, every loadout arrives at its
-    /// player's start. The other modes leave it to the map's triggers.
+    /// player's start. `Trigger` leaves it to the map; `Default` does too
+    /// when the map has a dropship ([`Self::bring_default_dropships`]).
     /// Whether anything arrived.
     pub(crate) fn deliver_dropship_loadouts(
         &mut self,
@@ -1005,6 +1009,9 @@ impl crate::sim::world::Simulation {
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> bool {
         let mode = rules.general.dropship_delivery;
+        if mode == DropshipDeliveryMode::Default {
+            return self.bring_default_dropships(rules, registry, effects);
+        }
         let loadouts = self.session.dropship_loadouts();
         if !matches!(
             mode,
@@ -1054,11 +1061,59 @@ impl crate::sim::world::Simulation {
         delivered
     }
 
+    /// `DropshipDelivery=Default` on a map without a dropship team: the
+    /// engine's own dropship ([`crate::map::default_dropship`]) brings each
+    /// player's first loadout as the battle starts and the next ones
+    /// [`DEFAULT_DROPSHIP_INTERVAL`] frames apart. Whether anything arrived.
+    fn bring_default_dropships(
+        &mut self,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> bool {
+        let loadouts = self.session.dropship_loadouts();
+        if loadouts.phase.is_some() || loadouts.phase_length == 0 {
+            return false;
+        }
+        let Some(frame) = self
+            .session
+            .tick()
+            .checked_sub(u64::from(loadouts.phase_length))
+        else {
+            return false;
+        };
+        let ship = (frame / DEFAULT_DROPSHIP_INTERVAL) as usize;
+        if frame % DEFAULT_DROPSHIP_INTERVAL != 0 || ship >= MAX_DROPSHIPS {
+            return false;
+        }
+        let mut delivered = false;
+        for house in self.dropship_players() {
+            let loaded = |sim: &Self| {
+                !sim.session.dropship_loadouts().loadout(house, ship).is_empty()
+            };
+            if !loaded(self) {
+                continue;
+            }
+            let slot = self
+                .session
+                .start_slot_houses()
+                .iter()
+                .find_map(|(&slot, &owner)| (owner == house).then_some(slot));
+            let team = crate::map::default_dropship::team_type(slot);
+            // Only a loadout map has these teams.
+            let Some(team) = self.interner.get(&team) else {
+                continue;
+            };
+            self.dropship_transport(team, ship as i32, false, None, rules, registry, effects);
+            delivered |= !loaded(self);
+        }
+        delivered
+    }
+
     /// Where `house`'s loadout is delivered: its start position; without one
     /// (a campaign) its base centre, else the map's home waypoint.
     fn dropship_start_cell(&self, house: InternedId) -> Option<(u16, u16)> {
-        /// The campaign player's home waypoint.
-        const HOME: i32 = 98;
+        const HOME: i32 = crate::map::default_dropship::HOME_WAYPOINT as i32;
         let waypoint = |index: i32| {
             let (x, y) = self
                 .session
