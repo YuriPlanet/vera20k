@@ -23,8 +23,8 @@ Cloakable=no                        ; 载体获得隐形能力
 ForceDecloak=no                     ; 附着时解除载体隐形
 Unkillable=no                       ; 钳制致命伤害；载体存活
 PenetratesIronCurtain=no
-AllowTransfer=                      ; 保留；尚无转移点消费
-AllowTransfer.Convert=              ; 保留；尚无转移点消费
+AllowTransfer=                      ; 类型转换时保留效果；类型自带的默认 no，其他来源默认 yes
+AllowTransfer.Convert=              ; 类型转换时覆盖 AllowTransfer
 Animation=                          ; 在载体上显示的 AnimType
 Animation.ResetOnReapply=no         ; 刷新时销毁并重建 AnimClass
 Animation.TemporalAction=none       ; none/hides/temporal/paused/pausedtemporal
@@ -220,6 +220,6 @@ BunkerWallsDownSound=                ; 缺省继承 [AudioVisual]
 ## 残留
 
 - `LaserTrail.Type` 只保留原始键文本：VERA20K 还没有 LaserTrail 目录或尾迹所有者，因此不绘制尾迹。
-- `AllowTransfer` 会被保留（`Nullable<bool>`，另有 `AllowTransfer.Convert`），但还没有转移点消费它。
+- `AllowTransfer` 和 `AllowTransfer.Convert` 只作用于类型转换：旧类型自带的效果会移除，除非该键要求保留，或新类型也附加它；其他来源的效果会保留，除非该键或 `AffectTypes`/`IgnoreTypes`/`AffectsTarget` 排除了新类型；随后附加新类型的 `AttachEffect.AttachTypes` 列表。效果还不会从一个单位转移到另一个单位。
 - `Duration.ApplyFirepowerMult` 与 `Duration.ApplyArmorMultOnTarget` 会把调用者当前火力与目标当前护甲折算进 `RefreshDuration`（包括覆盖 Duration）。刷新后的动画遵循 `Animation.ResetOnReapply`；被超时空冻结的目标在其 temporal 趟应用 `Animation.TemporalAction`；`CumulativeAnimations.RestartOnChange=no` 的累积列表会原地修改现有 AnimClass 的类型，并保留穿过 `End` 的百分比。`DiscardOn.OwnerChange.IgnoreRevertOnExit` 读取运输卸载回退闩锁，但 VERA20K 目前还没有设置 `Passengers.SyncOwner_RevertOnExit` 的位置，因此在生产者落地前该分支保持休眠。
 - 时长护甲因子现在折入实体护甲、所属国家的类别护甲、无条件附着护甲与 STRONGER 等级；构造时还会把新类型自身非受限的 `ArmorMultiplier` 乘进该除数，重挂载时本次 `DurationOverrides` 覆盖值生效。受限附着的护甲分支（按弹头与来源阵营逐个抽取机会）仍未建模。火力因子现在折入驻军建筑、地堡与按类型开顶/运输阶段及其全局默认。

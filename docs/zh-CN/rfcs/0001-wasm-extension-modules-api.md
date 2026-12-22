@@ -971,7 +971,7 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 | 1031 | `SetScore` | `House` | `value` 分数 | 设定分数 | none | v1 |
 | 1032 | `AddScore` | `House` | `value` 分数 | 增加分数 | none | v1 |
 | 1033 | `Log` | — | `text` | 写一行游戏内日志 | none | v1 |
-| 1034 | `Convert` | 对象 | `id` 类型，`value2` 帧数（0 永久；大于 0 时到期变回） | 改变类型，同 Ares 类型转换；与传送和运动互斥 | native | v1 |
+| 1034 | `Convert` | 对象 | `id` 类型，`value2` 帧数（0 永久；大于 0 时到期变回） | 改变类型，同 Ares 类型转换；启用 Phobos 时，奴隶、子机池和类型自带的 Phobos AttachEffect 也随新类型更新（0.6.11）；与传送和运动互斥 | native | v1 |
 | 1035 | `Push` | 对象 | `cell` 方向目标，`value` 距离（lepton；负数为远离；至多 2,048；0 结束推动），`value2` 帧数（1..255；0 或负数为每 64 lepton 一帧） | 沿地面推动使用 Drive、Ship、Walk、Mech 或 Hover 移动方式的车辆或步兵，叠加到它自己的移动上：每帧在移动方式的处理处、没有进行中的一步时，按 `MoveFrame` 一步的方式移动一份距离；某一步被拒绝时推动结束。新的推动替换旧的；传送、变形或离开游戏时结束。进行中时存档并计入哈希。其他对象和正在传送时为 `Refused`；不抛起 | native | preview |
 | 1036 | `Module` | 不限 | `id` 分派键；`text` 参数文本（可省略） | 运行模块动作，在模块阶段排队；记录的 `target` 为触发器中的目标选择，`args` 为参数文本的字符串 ID；具名节写作 `Action=Wasm:name` 或 `Action=Wasm:name(目标,文本)`，地图写作动作 1036（不带参数） | none | v1 |
 | 1037 | `CreateTeamUnlimited` | `House` | `id` TeamType | 启动小队，不受 Max 限制（同脚本动作 18）；返回小队 | native | later |
