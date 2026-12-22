@@ -221,11 +221,11 @@ impl DrawView<'_> {
     /// damage fire of it, or the vehicle installed in it. Its front wall sorts
     /// 750 ahead of it, past a neighbour that stands in front of the bunker
     /// (#6771), so these members sort where the bunker stands, and their own
-    /// GetYSort orders them among themselves. The walls also rise before the
-    /// vehicle is installed and fall after it is released: until both can sort
-    /// together, each keeps its own key and the wall stays in front. So do
-    /// other buildings' slot animations: that key draws a crane or a tower over
-    /// a vehicle standing behind the building, which nothing else does, since
+    /// GetYSort orders them among themselves. The walls start to rise before
+    /// the vehicle is installed and fall after it is released: then each keeps
+    /// its own key, and the wall stays in front. Other buildings' slot
+    /// animations always keep theirs: it draws a crane or a tower over a
+    /// vehicle standing behind the building, which nothing else does, since
     /// these animations write no depth.
     fn bunker_group(&self, id: u64) -> Option<u64> {
         let building = match self.entities.get(id) {
