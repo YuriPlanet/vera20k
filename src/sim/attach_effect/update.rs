@@ -1050,6 +1050,9 @@ fn update_phobos_attach_animations(
     // the instance that holds it and picks another only when none does: the
     // longest duration in list order, where a negative one replaces any
     // earlier pick and a later positive one replaces it again.
+    // Residual: the holder is the instance with a live anim, not Phobos's
+    // sticky `HasCumulativeAnim`, so a holder that waits in a delay or loses
+    // its anim to `ResetOnReapply` can pass it to another layer.
     for index in 0..records.len() {
         let type_index = list.instances()[index].type_index();
         if !records[index].can_show
