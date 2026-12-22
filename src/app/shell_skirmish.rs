@@ -2724,6 +2724,9 @@ mod tests {
             shell.opponents_mut()[slot].row_type =
                 crate::ui::skirmish_shell::SkirmishAiRowType::Easy;
         }
+        shell.set_player_start_position(crate::skirmish_launch::LaunchStartPosition::Position(3));
+        shell.opponents_mut()[0].start_position =
+            crate::skirmish_launch::LaunchStartPosition::Position(2);
         assert!(crate::ui::skirmish_shell::ai_rows_beyond_limit_occupied(
             shell.opponents(),
             2
@@ -2759,6 +2762,16 @@ mod tests {
         assert!(
             !crate::ui::skirmish_shell::ai_rows_beyond_limit_occupied(shell.opponents(), 2),
             "hidden AI rows beyond the fallback map's capacity must be cleared"
+        );
+        assert_eq!(
+            shell.player_start_position(),
+            crate::skirmish_launch::LaunchStartPosition::Auto,
+            "the player's start past the fallback map's capacity must reset"
+        );
+        assert_eq!(
+            shell.opponents()[0].start_position,
+            crate::skirmish_launch::LaunchStartPosition::Auto,
+            "an AI start past the fallback map's capacity must reset"
         );
     }
 
