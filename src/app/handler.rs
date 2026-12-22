@@ -3419,7 +3419,9 @@ impl ApplicationHandler for App {
                         touch.location.x as i32,
                         touch.location.y as i32,
                     );
-                    if in_game && right && inside {
+                    // A long press on the lane opens the chat edit; a
+                    // two-finger tap stays a right click there too.
+                    if in_game && right && !output.two_finger_tap && inside {
                         crate::app::input_driver::chat_open_touch_edit(state);
                         return;
                     }

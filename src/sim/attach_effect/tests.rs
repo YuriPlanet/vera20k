@@ -1563,6 +1563,7 @@ fn temporal_action_pauses_the_effect_animation() {
 
 /// `CumulativeAnimations.RestartOnChange=no` keeps one anim and swaps its type
 /// through `ChangeAnimType(restart=false)`, preserving the frame percentage.
+/// The first permanent layer keeps the anim when a second one lands.
 #[test]
 fn cumulative_restart_off_changes_the_animation_in_place() {
     let (mut sim, rules) = art_scene(
@@ -1571,7 +1572,7 @@ fn cumulative_restart_off_changes_the_animation_in_place() {
          [Warheads]\n0=HIT\n\
          [HIT]\nAttachEffect.AttachTypes=STACK\n\
          [AttachEffectTypes]\n0=STACK\n\
-         [STACK]\nDuration=100\nCumulative=yes\nCumulative.MaxCount=2\n\
+         [STACK]\nDuration=-1\nCumulative=yes\nCumulative.MaxCount=2\n\
          CumulativeAnimations=ONE,TWO\nCumulativeAnimations.RestartOnChange=no\n",
         "[ONE]\nRate=900\nEnd=10\n[TWO]\nRate=900\nEnd=20\n",
         &[("ONE", 10), ("TWO", 20)],
@@ -1614,14 +1615,6 @@ fn cumulative_restart_off_changes_the_animation_in_place() {
     sim.substrate.anims.get_mut(first).unwrap().jump_to_frame(5);
 
     attach(&mut sim);
-    sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
-        .phobos_attach_effects_mut()
-        .instance_mut(1)
-        .unwrap()
-        .set_remaining_for_test(10);
     sim.update_phobos_attach_effects(target, &rules);
     let second = sim
         .entities()
@@ -1694,6 +1687,97 @@ fn reset_on_reapply_recreates_the_animation() {
         .anim()
         .expect("the recreated effect animation");
     assert_ne!(second, first, "the fresh AnimClass is a new instance");
+}
+
+/// `Duration=-1` never runs out: `RefreshDuration` keeps the negative value,
+/// `HasExpired` is `!Duration` and `IsActiveIgnorePowered` is `Duration`, so
+/// a warhead's effect (`Delay` -1) lasts, and a finite hit replaces it
+/// because `CreateAndAttach` compares `duration >= Duration` as plain ints.
+#[test]
+fn a_warheads_permanent_effect_stays_active_with_its_animation() {
+    let (mut sim, rules) = art_scene(
+        "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         [Warheads]\n0=HIT\n1=BRIEF\n\
+         [HIT]\nAttachEffect.AttachTypes=GLOW\n\
+         [BRIEF]\nAttachEffect.AttachTypes=GLOW\nAttachEffect.DurationOverrides=2\n\
+         [AttachEffectTypes]\n0=GLOW\n\
+         [GLOW]\nDuration=-1\nFirepowerMultiplier=1.5\nAnimation=PULSE\n",
+        "[PULSE]\nRate=900\nEnd=4\n",
+        &[("PULSE", 4)],
+        48,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    let hit = sim.interner.intern("HIT");
+    let brief = sim.interner.intern("BRIEF");
+    attach_by_warhead(&mut sim, &rules, target, hit);
+    for frame in 0..30 {
+        sim.update_phobos_attach_effects(target, &rules);
+        let entity = sim.entities().get(target).unwrap();
+        let instances = entity.phobos_attach_effects().instances();
+        assert_eq!(instances.len(), 1, "frame {frame}: still attached");
+        assert!(instances[0].anim().is_some(), "frame {frame}: animation");
+        assert_eq!(entity.phobos_stat_multipliers().firepower, 1.5);
+    }
+
+    attach_by_warhead(&mut sim, &rules, target, brief);
+    sim.update_phobos_attach_effects(target, &rules);
+    assert_eq!(attach_count(&sim.substrate.entities, target), 1);
+    sim.update_phobos_attach_effects(target, &rules);
+    assert_eq!(attach_count(&sim.substrate.entities, target), 0);
+}
+
+/// A permanent effect behind a warhead's `InitialDelays` does nothing until
+/// the delay ends.
+#[test]
+fn a_permanent_effect_waits_for_its_initial_delay() {
+    let permanent = effect(-1);
+    let mut list = AttachEffectList::default();
+    list.attach(
+        0,
+        AttachEffectParams {
+            delay: -1,
+            initial_delay: 2,
+            ..AttachEffectParams::default()
+        },
+        &permanent,
+        AttachPolicy::default(),
+        Some(AttachSource::default()),
+        &[],
+        AttachEffectDurationFactors::default(),
+    );
+    let effects = std::slice::from_ref(&permanent);
+    assert_eq!(list.active_count(0), 0, "the delay has not run");
+    list.tick_all(effects, &[], |_, _, _| false);
+    assert_eq!(list.active_count(0), 0, "one delay frame is left");
+    for _ in 0..2 {
+        list.tick_all(effects, &[], |_, _, _| false);
+    }
+    assert_eq!(list.active_count(0), 1);
+}
+
+/// A type's own `Duration=-1` effect shows its animation and does not enter
+/// its re-creation `Delays`, which `AI` arms only at `Duration == 0`.
+#[test]
+fn a_types_own_permanent_effect_shows_its_animation() {
+    let (mut sim, rules) = art_scene(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=TARGET\n\
+         [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+         AttachEffect.AttachTypes=GLOW\nAttachEffect.Delays=5\n\
+         [AttachEffectTypes]\n0=GLOW\n\
+         [GLOW]\nDuration=-1\nFirepowerMultiplier=1.5\nAnimation=PULSE\n",
+        "[PULSE]\nRate=900\nEnd=4\n",
+        &[("PULSE", 4)],
+        49,
+    );
+    let target = spawn(&mut sim, &rules, "TARGET", "Americans", 20, 20);
+    for frame in 0..10 {
+        sim.update_phobos_attach_effects(target, &rules);
+        let entity = sim.entities().get(target).unwrap();
+        let instance = &entity.phobos_attach_effects().instances()[0];
+        assert!(instance.anim().is_some(), "frame {frame}: animation");
+        assert_eq!(entity.phobos_stat_multipliers().firepower, 1.5);
+    }
 }
 
 /// `DiscardOn.OwnerChange.IgnoreRevertOnExit` skips a discard that an

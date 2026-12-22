@@ -1266,8 +1266,13 @@ fn update_phobos_attach_animations(
         record.can_show = instance.animation_phase() && record.anim_state.show && !hidden;
     }
     // One cumulative type shows one animation no matter how many layers it
-    // has: `UpdateCumulativeAttachEffects` keeps the instance with the
-    // longest remaining duration (any negative duration wins, last seen).
+    // has. `UpdateCumulativeAttachEffects` (`Body.Update.cpp:1086`) leaves it on
+    // the instance that holds it and picks another only when none does: the
+    // longest duration in list order, where a negative one replaces any
+    // earlier pick and a later positive one replaces it again.
+    // Residual: the holder is the instance with a live anim, not Phobos's
+    // sticky `HasCumulativeAnim`, so a holder that waits in a delay or loses
+    // its anim to `ResetOnReapply` can pass it to another layer.
     for index in 0..records.len() {
         let type_index = list.instances()[index].type_index();
         if !records[index].can_show
@@ -1282,6 +1287,10 @@ fn update_phobos_attach_animations(
         for (other_index, other) in list.instances().iter().enumerate() {
             if other.type_index() != type_index || !records[other_index].can_show {
                 continue;
+            }
+            if other.anim().is_some() {
+                best = Some(other_index);
+                break;
             }
             let current = other.remaining();
             if current < 0 || current > duration {
