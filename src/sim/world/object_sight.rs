@@ -385,13 +385,12 @@ fn update_object_sight_for_viewers_source(
     if fog_state.width() == 0 || fog_state.height() == 0 {
         return;
     }
-    let terrain = resolved_terrain;
     let geometry = vision::entity_sight_geometry(
         entity,
         status.on_bridge(),
         owner,
         config,
-        terrain,
+        resolved_terrain,
         config.sight_ability(entity, interner, context.rules()),
         override_radius,
     );
@@ -441,7 +440,7 @@ fn update_object_sight_for_viewers_source(
             geometry,
             config,
             heights.and_then(|heights| heights.cell_levels(resolved_terrain)),
-            terrain,
+            resolved_terrain,
             cells,
         )
     };

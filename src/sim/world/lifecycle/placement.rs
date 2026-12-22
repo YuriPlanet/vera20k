@@ -648,7 +648,6 @@ pub(super) fn reveal_position_is_in_playfield(
     playfield_bounds: Option<PlayfieldBounds>,
     terrain: Option<&ResolvedTerrainGrid>,
     position: RevealPosition,
-    context: UninitContext<'_>,
 ) -> bool {
     let Some(bounds) = playfield_bounds else {
         return true;
@@ -684,7 +683,6 @@ pub(super) fn mark_building_base_reservation_with_arg(
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     stable_id: u64,
     repair_only: bool,
-    context: UninitContext<'_>,
 ) -> bool {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
@@ -722,7 +720,6 @@ pub(super) fn mark_building_base_reservation_with_arg(
             owner,
             house_index,
             rect,
-            context,
         );
     }
     #[cfg(any(test, feature = "test-support"))]
@@ -741,7 +738,6 @@ impl Simulation {
         owner: InternedId,
         house_index: i32,
         rect: CellRect,
-        context: UninitContext<'_>,
     ) {
         scan_cell_rect(base_reservation_perimeter_rect(rect), |x, y| {
             let neighbor_mask = substrate.base_reservations.house_reservation_neighbor_mask(
@@ -772,7 +768,6 @@ impl Simulation {
         owner: InternedId,
         house_index: i32,
         rect: CellRect,
-        context: UninitContext<'_>,
     ) {
         scan_cell_rect(base_reservation_perimeter_rect(rect), |x, y| {
             let neighbor_mask = substrate.base_reservations.house_reservation_neighbor_mask(
@@ -851,7 +846,6 @@ pub(super) fn clear_building_base_reservation_and_repair(
     houses: &mut Houses,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     stable_id: u64,
-    mut context: UninitContext<'_>,
 ) -> bool {
     if resolved_terrain
         .as_ref()
@@ -925,7 +919,6 @@ pub(super) fn clear_building_base_reservation_and_repair(
                 resolved_terrain,
                 neighbor_id,
                 true,
-                context.reborrow(),
             );
         }
         true
@@ -937,7 +930,6 @@ pub(super) fn clear_building_base_reservation_and_repair(
         owner,
         house_index,
         rect,
-        context,
     );
     true
 }

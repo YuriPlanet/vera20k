@@ -951,7 +951,6 @@ impl Simulation {
                 &mut self.houses,
                 &self.map.resolved_terrain,
                 stable_id,
-                context.reborrow(),
             );
         }
         // 445AC6 tests GameActive before wall cleanup. The departing building

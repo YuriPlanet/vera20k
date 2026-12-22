@@ -3,7 +3,6 @@
 
 #[cfg(all(test, tests_sim_world_p_s))]
 use super::Simulation;
-use super::UninitContext;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
@@ -78,7 +77,6 @@ pub(super) fn establish_entity_playfield_membership_on_unlimbo(
     entities: &mut EntityStore,
     terrain: Option<&ResolvedTerrainGrid>,
     stable_id: u64,
-    context: UninitContext<'_>,
 ) {
     let Some(member) =
         entity_playfield_membership_mode_one(playfield_bounds, &*entities, stable_id, terrain)

@@ -207,7 +207,6 @@ pub(crate) fn clean_fog(
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     viewer: InternedId,
     cell: (u16, u16),
-    context: UninitContext<'_>,
 ) {
     // Native reveal callers admit CleanFog only for Scenario FogOfWar.
     if !session.game_options().fog_of_war {
@@ -732,7 +731,6 @@ mod tests {
             sim.map.resolved_terrain.as_ref(),
             viewer,
             (12, 12),
-            UninitContext::new(&rules),
         );
         assert!(!sim.fog.is_cell_object_fogged(viewer, (12, 12), None));
         let mut context = UninitContext::new(&rules);
@@ -856,7 +854,6 @@ mod tests {
             restored.map.resolved_terrain.as_ref(),
             viewer,
             (12, 12),
-            context,
         );
         assert!(restored.fog.fogged_objects().is_empty());
         assert!(!restored.fog.is_object_fogged(viewer, replacement));
@@ -907,7 +904,6 @@ mod tests {
             sim.map.resolved_terrain.as_ref(),
             viewer,
             (12, 12),
-            context,
         );
         assert!(!sim.fog.is_object_fogged(viewer, building));
         assert!(sim.fog.fogged_objects().is_empty());

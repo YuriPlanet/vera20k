@@ -428,7 +428,6 @@ impl ConcealArea {
         &mut self,
         fog: &mut FogState,
         resolved_terrain: Option<&ResolvedTerrainGrid>,
-        context: &UninitContext<'_>,
     ) -> Option<InternedId> {
         let viewer = self
             .viewers
@@ -642,7 +641,6 @@ impl Simulation {
                         &self.fog,
                         self.map.resolved_terrain.as_ref(),
                         &mut self.map.native_allocated_cell_cursor,
-                        &context,
                     );
                     while let Some(cell) = next_allocated_map_cell_of(
                         self.playfield_bounds(),
@@ -650,7 +648,6 @@ impl Simulation {
                         self.map.resolved_terrain.as_ref(),
                         &mut self.map.native_allocated_cell_cursor,
                         &mut cells,
-                        &context,
                     ) {
                         if let Some(change) = Self::visit_edge_cell(
                             &mut self.fog,
@@ -658,7 +655,6 @@ impl Simulation {
                             viewer,
                             cell,
                             refresh,
-                            context.reborrow(),
                         ) {
                             notify(self, change, &mut context);
                         }
@@ -690,7 +686,6 @@ impl Simulation {
         viewer: crate::sim::intern::InternedId,
         cell: (u16, u16),
         refresh: bool,
-        context: UninitContext<'_>,
     ) -> Option<vision::MapCellNotification> {
         #[cfg(any(test, feature = "test-support"))]
         REVEAL_CALLS.with_borrow_mut(|trace| {
@@ -746,7 +741,6 @@ impl Simulation {
                 viewer,
                 order.cell(rank),
                 refresh,
-                context.reborrow(),
             ) else {
                 continue;
             };
@@ -758,7 +752,6 @@ impl Simulation {
                     order,
                     notified,
                     rank,
-                    context.reborrow(),
                 );
             }
             let cursor = order.cursor_after(rank);
@@ -777,7 +770,6 @@ impl Simulation {
                     self.playfield_size_height(),
                     self.map.resolved_terrain.as_ref(),
                     &mut self.map.native_allocated_cell_cursor,
-                    &context,
                 ) {
                     if let Some(change) = Self::visit_edge_cell(
                         &mut self.fog,
@@ -785,7 +777,6 @@ impl Simulation {
                         viewer,
                         cell,
                         refresh,
-                        context.reborrow(),
                     ) {
                         notify(self, change, &mut context);
                     }
@@ -803,7 +794,6 @@ impl Simulation {
                 order,
                 notified,
                 last,
-                context,
             );
         }
         self.map.native_allocated_cell_cursor = Some(order.end());
@@ -821,7 +811,6 @@ fn restamp_edge_dummy(
     order: &AllocatedCellOrder,
     after: Option<u32>,
     through: u32,
-    context: UninitContext<'_>,
 ) {
     let Some(terrain) = resolved_terrain else {
         return;
@@ -1549,7 +1538,6 @@ pub(crate) fn apply_reveal_map_cell(
                 terrain,
                 viewer,
                 notify.cell,
-                context,
             );
         }
     }
@@ -1928,7 +1916,6 @@ fn reveal_allocated_map_cells(
         &*fog,
         terrain,
         native_allocated_cell_cursor_slot,
-        &context,
     );
     while let Some(cell) = next_allocated_map_cell_of(
         playfield_bounds,
@@ -1936,7 +1923,6 @@ fn reveal_allocated_map_cells(
         terrain,
         native_allocated_cell_cursor_slot,
         &mut cells,
-        &context,
     ) {
         reveal_allocated_map_cell(
             object_placement_scope_depth,
@@ -1972,7 +1958,6 @@ pub(crate) fn allocated_map_cells(
     native_allocated_cell_cursor_slot: &mut Option<
         crate::map::resolved_terrain::NativeAllocatedCellCursor,
     >,
-    context: &UninitContext<'_>,
 ) -> AllocatedMapCells {
     if reset_allocated_map_cell_cursor(
         playfield_bounds,
@@ -1997,7 +1982,6 @@ pub(crate) fn next_allocated_map_cell_of(
         crate::map::resolved_terrain::NativeAllocatedCellCursor,
     >,
     walk: &mut AllocatedMapCells,
-    context: &UninitContext<'_>,
 ) -> Option<(u16, u16)> {
     match walk {
         AllocatedMapCells::Native => next_allocated_map_cell(
@@ -2005,7 +1989,6 @@ pub(crate) fn next_allocated_map_cell_of(
             playfield_size_height,
             terrain,
             &mut *native_allocated_cell_cursor_slot,
-            context,
         ),
         AllocatedMapCells::Listed(cells) => cells.next(),
     }
@@ -2043,7 +2026,6 @@ pub(super) fn next_allocated_map_cell(
     native_allocated_cell_cursor_slot: &mut Option<
         crate::map::resolved_terrain::NativeAllocatedCellCursor,
     >,
-    context: &UninitContext<'_>,
 ) -> Option<(u16, u16)> {
     let (width, _) = map_size_diamond(playfield_bounds, playfield_size_height)?;
     let terrain = resolved_terrain?;
@@ -2114,7 +2096,6 @@ fn reveal_allocated_map_cell(
                 terrain,
                 player,
                 notify.cell,
-                context,
             );
         }
     }
@@ -2205,7 +2186,6 @@ pub(crate) fn reset_shroud_keeping_counters(
         &*fog,
         resolved_terrain.as_ref(),
         native_allocated_cell_cursor_slot,
-        &context,
     );
     while let Some(cell) = next_allocated_map_cell_of(
         playfield_bounds,
@@ -2213,7 +2193,6 @@ pub(crate) fn reset_shroud_keeping_counters(
         resolved_terrain.as_ref(),
         native_allocated_cell_cursor_slot,
         &mut walk,
-        &context,
     ) {
         cells.push(cell);
     }
@@ -2578,7 +2557,6 @@ pub(super) fn tick_fog_regrowth(
             &*fog,
             resolved_terrain.as_ref(),
             native_allocated_cell_cursor_slot,
-            &context,
         );
         {
             let cells = resolved_terrain
@@ -2593,7 +2571,6 @@ pub(super) fn tick_fog_regrowth(
                         resolved_terrain.as_ref(),
                         native_allocated_cell_cursor_slot,
                         &mut walk,
-                        &context,
                     )
                 }),
                 cells.as_ref(),
@@ -2629,7 +2606,6 @@ pub(super) fn tick_fog_regrowth(
             &*fog,
             resolved_terrain.as_ref(),
             native_allocated_cell_cursor_slot,
-            &context,
         );
         let pending_cells = {
             let cells = resolved_terrain
@@ -2644,7 +2620,6 @@ pub(super) fn tick_fog_regrowth(
                         resolved_terrain.as_ref(),
                         native_allocated_cell_cursor_slot,
                         &mut walk,
-                        &context,
                     )
                 }),
                 cells.as_ref(),
@@ -3003,7 +2978,6 @@ pub(crate) fn initialize_fog_of_war(
             &*fog,
             terrain,
             native_allocated_cell_cursor_slot,
-            &context,
         );
         while let Some(cell) = next_allocated_map_cell_of(
             playfield_bounds,
@@ -3011,7 +2985,6 @@ pub(crate) fn initialize_fog_of_war(
             terrain,
             native_allocated_cell_cursor_slot,
             &mut walk,
-            &context,
         ) {
             let initialized = {
                 let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
@@ -3124,7 +3097,6 @@ fn reveal_fog_map_cell(
                 terrain,
                 viewer,
                 notify.cell,
-                context,
             );
         }
     }

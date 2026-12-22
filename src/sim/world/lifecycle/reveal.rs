@@ -135,7 +135,7 @@ fn unlimbo_z(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     stable_id: u64,
     position: RevealPosition,
-    mut context: UninitContext<'_>,
+    context: UninitContext<'_>,
 ) -> Option<i32> {
     use crate::sim::movement::ground_pose::ground_surface_z_at;
 
@@ -174,12 +174,7 @@ fn unlimbo_z(
             let object = aircraft_type?;
             return Some(
                 if !entity.is_mission_only()
-                    && reveal_position_is_in_playfield(
-                        playfield_bounds,
-                        resolved_terrain,
-                        position,
-                        context.reborrow(),
-                    )
+                    && reveal_position_is_in_playfield(playfield_bounds, resolved_terrain, position)
                 {
                     ground_z
                 } else {
@@ -500,7 +495,6 @@ impl Simulation {
             &mut self.substrate.entities,
             self.map.resolved_terrain.as_ref(),
             stable_id,
-            context.reborrow(),
         );
         // `ObjectClass::Unlimbo` walks the techno's occupy list after Mark
         // and layer/Logic submission, then calls `CellClass::Trigger_Veins`
@@ -1131,7 +1125,6 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 stable_id,
                 false,
-                context.reborrow(),
             );
             light_building_at_unlimbo(
                 &mut self.substrate.entities,
