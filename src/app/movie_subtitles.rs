@@ -42,7 +42,7 @@ use crate::util::native_string::{
 
 /// The file `Subtitle_LookupByKey` `0x006C9B70` opens through the loose-file
 /// and MIX search. YR ships `subtitlemd.txt`; an original-RA2 launch reads the
-/// base `subtitle.txt` and falls back to the MD file when it has no cues.
+/// base `subtitle.txt`.
 const SUBTITLE_FILE: &str = "subtitlemd.txt";
 const SUBTITLE_FILE_RA2: &str = "subtitle.txt";
 
@@ -50,35 +50,24 @@ const SUBTITLE_FILE_RA2: &str = "subtitle.txt";
 /// kilobytes; this only guards against a corrupt or oversized file.
 const MAX_SUBTITLE_FILE: usize = 16 * 1024 * 1024;
 
-/// The subtitle table one source holds for this launch's edition. RA2 mode
-/// prefers `subtitle.txt` and keeps `subtitlemd.txt` as a file-level fallback;
-/// YR mode reads only `subtitlemd.txt`.
+/// The subtitle table one source holds for this launch's edition, and never
+/// the other edition's: the two name many movies alike, with other lines.
 ///
 /// `from_mod = false` reads the installation's copy — even when a mod shadows
 /// its loose file, `base_asset_candidates` yields the saved installation copy.
 /// `from_mod = true` reads the selected mod's copy.
 fn source_subtitle_file<'a>(assets: &'a AssetManager, from_mod: bool) -> Option<&'a [u8]> {
-    // The two candidate iterators are distinct opaque types, so collapse each
-    // branch to its first `&[u8]` before choosing between them.
-    let table = |name: &'static str| -> Option<&'a [u8]> {
-        let bytes = if from_mod {
-            assets
-                .mod_asset_candidates(name, MAX_SUBTITLE_FILE)
-                .next()
-                .map(|(bytes, _)| bytes)
-        } else {
-            assets
-                .base_asset_candidates(name, MAX_SUBTITLE_FILE)
-                .next()
-                .map(|(bytes, _)| bytes)
-        };
-        bytes
-    };
-    if crate::util::ra2_launch::enabled() {
-        table(SUBTITLE_FILE_RA2).or_else(|| table(SUBTITLE_FILE))
+    let name = if crate::util::ra2_launch::enabled() {
+        SUBTITLE_FILE_RA2
     } else {
-        table(SUBTITLE_FILE)
-    }
+        SUBTITLE_FILE
+    };
+    let table = if from_mod {
+        assets.mod_asset_candidates(name, MAX_SUBTITLE_FILE).next()
+    } else {
+        assets.base_asset_candidates(name, MAX_SUBTITLE_FILE).next()
+    };
+    table.map(|(bytes, _)| bytes)
 }
 
 /// The subtitle surface `0x006C99D0` allocates (`BSurface(640, 255, 2)`).
@@ -628,6 +617,10 @@ mod tests {
         // loose file shadowed it in the winning lookup.
         assert_eq!(line(source_subtitle_file(&assets, false)), "game");
         assert_eq!(line(source_subtitle_file(&assets, true)), "mod");
+        // RA2 mode leaves YR's table alone, whoever supplies it.
+        crate::util::ra2_launch::set_override(true);
+        assert!(source_subtitle_file(&assets, false).is_none());
+        assert!(source_subtitle_file(&assets, true).is_none());
         crate::util::ra2_launch::clear_override();
     }
 
