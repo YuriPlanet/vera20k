@@ -554,6 +554,13 @@ impl Simulation {
                 .iter()
                 .any(|name| catalog.index_of(name) == Some(type_index))
         };
+        let country_effects = self
+            .houses
+            .get(&owner_house)
+            .and_then(|house| house.country())
+            .map_or(&[][..], |country| {
+                rules.country_attach_effect_types(self.interner.resolve(country))
+            });
         let mut list = self
             .substrate
             .entities
@@ -571,8 +578,13 @@ impl Simulation {
                 continue;
             };
             // A country's effect also has no source, but Phobos attaches it
-            // as not self-owned; only the old type's own list is.
-            let self_owned = instance.is_self_owned() && attaches(source, type_index);
+            // as not self-owned. The type's list attaches first, so an effect
+            // on both lists is the type's.
+            let self_owned = instance.is_self_owned()
+                && (attaches(source, type_index)
+                    || !country_effects
+                        .iter()
+                        .any(|name| catalog.index_of(name) == Some(type_index)));
             let stays = effect_admits_type(category.into(), destination, effect)
                 && (effect.allows_transfer(self_owned, true) || attaches(destination, type_index));
             if stays {
@@ -596,6 +608,78 @@ impl Simulation {
             .expect("the gated entity still exists");
         entity.set_phobos_attach_effects(list);
         entity.recalculate_phobos_stat_multipliers(effects);
+        let factors_of = |invoker: Option<u64>| {
+            attach_effect_duration_factors(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                id,
+                invoker,
+                rules,
+            )
+        };
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        let existing_factors: Vec<_> = entity
+            .phobos_attach_effects()
+            .instances()
+            .iter()
+            .map(|instance| factors_of(instance.source().and_then(|held| held.invoker)))
+            .collect();
+        let incoming = factors_of(None);
+        let frame = self.session.binary_frame();
+        let entity = self
+            .substrate
+            .entities
+            .get_mut(id)
+            .expect("the entity was just read");
+        let mut list = entity.take_phobos_attach_effects();
+        let listed = attach_initial_effects(
+            &mut list,
+            category.into(),
+            invulnerability.as_ref(),
+            destination,
+            rules,
+            frame,
+            None,
+            &existing_factors,
+            incoming,
+        );
+        // `RefreshDuration` restarts the animation of an effect the new type
+        // attaches again.
+        for index in listed.refreshed {
+            let instance = list.instance_mut(index).expect("a refreshed instance");
+            if effects
+                .get(instance.type_index())
+                .is_some_and(|effect| effect.animation_reset_on_reapply)
+            {
+                anims.extend(instance.take_anim());
+            }
+        }
+        // The added effects work at once: the expire weapons below meet them,
+        // and an object in a transport, which gets no `AI()`, has them too.
+        let mut rof_multiplier = 1.0;
+        let added = list.len() - listed.attached;
+        for instance in list.instances_mut().skip(added) {
+            if instance.initialize_undelayed()
+                && let Some(effect) = effects.get(instance.type_index())
+                && effect.rof_multiplier > 0.0
+                && effect.rof_multiplier_apply_on_current_timer
+            {
+                rof_multiplier *= effect.rof_multiplier;
+            }
+        }
+        entity.set_phobos_attach_effects(list);
+        entity.recalculate_phobos_stat_multipliers(effects);
+        if rof_multiplier != 1.0
+            && let Some(rearm_timer) = self.substrate.entities.rearm_timer_mut(id)
+        {
+            let remaining = rearm_timer.remaining(frame as i32);
+            if remaining > 0 {
+                rearm_timer.start(frame as i32, scale_i32(remaining, rof_multiplier));
+            }
+        }
         for anim in anims {
             destroy_anim_with_context(
                 self.object_placement_scope_depth(),
@@ -626,46 +710,6 @@ impl Simulation {
             );
         }
 
-        let factors_of = |invoker: Option<u64>| {
-            attach_effect_duration_factors(
-                &self.substrate.entities,
-                &self.interner,
-                &self.houses,
-                id,
-                invoker,
-                rules,
-            )
-        };
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return;
-        };
-        let existing_factors: Vec<_> = entity
-            .phobos_attach_effects()
-            .instances()
-            .iter()
-            .map(|instance| factors_of(instance.source().and_then(|held| held.invoker)))
-            .collect();
-        let incoming = factors_of(None);
-        let frame = self.session.binary_frame();
-        let entity = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .expect("the entity was just read");
-        let mut list = entity.take_phobos_attach_effects();
-        attach_initial_effects(
-            &mut list,
-            category.into(),
-            invulnerability.as_ref(),
-            destination,
-            rules,
-            frame,
-            None,
-            &existing_factors,
-            incoming,
-        );
-        entity.set_phobos_attach_effects(list);
-        entity.recalculate_phobos_stat_multipliers(effects);
 
         if !expire_shots.is_empty() {
             let detonations: Vec<_> = expire_shots

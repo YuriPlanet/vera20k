@@ -140,7 +140,7 @@ pub(crate) fn attach_initial_effects(
     source: Option<AttachSource>,
     existing_factors: &[AttachEffectDurationFactors],
     incoming: AttachEffectDurationFactors,
-) -> usize {
+) -> ListedEffects {
     attach_named_effects(
         list,
         object.attach_effect_attach_types(),
@@ -172,7 +172,7 @@ pub(crate) fn attach_country_effects(
     country: &str,
     existing_factors: &[AttachEffectDurationFactors],
     incoming: AttachEffectDurationFactors,
-) -> usize {
+) -> ListedEffects {
     attach_named_effects(
         list,
         rules.country_attach_effect_types(country),
@@ -191,6 +191,15 @@ pub(crate) fn attach_country_effects(
     )
 }
 
+/// What attaching a type's or a country's list did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListedEffects {
+    /// How many effects were added, at the end of the list.
+    pub(crate) attached: usize,
+    /// The instances that took a refresh instead.
+    pub(crate) refreshed: Vec<usize>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn attach_named_effects(
     list: &mut AttachEffectList,
@@ -207,16 +216,16 @@ fn attach_named_effects(
     source: Option<AttachSource>,
     existing_factors: &[AttachEffectDurationFactors],
     incoming: AttachEffectDurationFactors,
-) -> usize {
+) -> ListedEffects {
+    let mut listed = ListedEffects::default();
     if !rules.phobos() || names.is_empty() {
-        return 0;
+        return listed;
     }
     let policy = AttachPolicy {
         replace_longer_duration: rules.attach_effect_globals().replace_longer_duration,
         ..AttachPolicy::default()
     };
     let catalog = rules.attach_effect_types();
-    let mut attached = 0;
     let mut factors = existing_factors.to_vec();
     for (index, name) in names.iter().enumerate() {
         let Some(type_index) = catalog.index_of(name) else {
@@ -236,11 +245,14 @@ fn attach_named_effects(
             type_index, params, effect, policy, source, &factors, incoming,
         );
         if outcome.attached_index().is_some() {
-            attached += 1;
+            listed.attached += 1;
             factors.push(incoming);
         }
+        listed
+            .refreshed
+            .extend_from_slice(outcome.refreshed_indices());
     }
-    attached
+    listed
 }
 
 /// Phobos `EnumFunctions::CanTargetHouse` with a nullable source: the

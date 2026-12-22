@@ -842,7 +842,8 @@ fn the_runtime_switch_keeps_stock_games_free_of_effects() {
             None,
             &[],
             AttachEffectDurationFactors::default(),
-        ),
+        )
+        .attached,
         0
     );
     assert!(list.is_empty());
@@ -858,7 +859,8 @@ fn the_runtime_switch_keeps_stock_games_free_of_effects() {
             None,
             &[],
             AttachEffectDurationFactors::default(),
-        ),
+        )
+        .attached,
         1
     );
     assert_eq!(list.instances().len(), 1);
@@ -2020,14 +2022,67 @@ fn a_type_conversion_swaps_the_types_own_effects() {
     assert_eq!(
         attach_count(&sim.substrate.entities, unit),
         5,
-        "the shared effect is refreshed, not added again"
+        "the shared effect is not added again"
     );
     assert_eq!(health(&sim, unit), 995, "OWN's expire weapon went off");
-    sim.update_phobos_attach_effects(unit, &rules);
-    assert_eq!(firepower(&sim), 3.0, "the new type's effect works");
+    assert_eq!(
+        firepower(&sim),
+        3.0,
+        "the new type's effect works before the unit's next frame"
+    );
 
     assert_eq!(
         convert(&mut sim, &rules, unit, "A"),
         ["OWN", "KEPT", "SHARED", "COUNTRY", "OUTSIDE"]
     );
+}
+
+/// The expire weapon fires under the new type's effects, a running reload
+/// takes a new `ROFMultiplier.ApplyOnCurrentTimer` once, and an effect the
+/// country attached is not taken for the old type's own.
+#[test]
+fn a_type_conversion_applies_the_new_effects_at_once() {
+    let text = format!(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=A\n1=B\n\
+         [Americans]\nAttachEffect.AttachTypes=COUNTRY\n\
+         [A]\nStrength=100\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=OWN\n\
+         [B]\nStrength=100\nSpeed=6\nArmor=none\nDamageSelf=yes\n\
+         AttachEffect.AttachTypes=GUARD\n\
+         [HIT]\n{ALL_HIT}\
+         [EXPW]\nDamage=500\nRange=1\nWarhead=HIT\n\
+         [AttachEffectTypes]\n0=OWN\n1=GUARD\n2=COUNTRY\n\
+         [OWN]\nDuration=-1\nExpireWeapon=EXPW\nExpireWeapon.TriggerOn=expire\n\
+         [GUARD]\nDuration=-1\nArmorMultiplier=10\nROFMultiplier=0.5\n\
+         ROFMultiplier.ApplyOnCurrentTimer=yes\n\
+         [COUNTRY]\nDuration=-1\n"
+    );
+    let (mut sim, rules) = arena_scene(&text, 17);
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .get_mut(&owner)
+        .expect("arena house")
+        .set_country_for_test(Some(owner));
+    let unit = spawn(&mut sim, &rules, "A", "Americans", 20, 20);
+    sim.update_phobos_attach_effects(unit, &rules);
+    let frame = sim.session.binary_frame() as i32;
+    sim.substrate
+        .entities
+        .rearm_timer_mut(unit)
+        .expect("live unit")
+        .start(frame, 80);
+
+    assert_eq!(convert(&mut sim, &rules, unit, "B"), ["COUNTRY"]);
+    assert!(sim.substrate.entities.is_object_alive(unit));
+    assert_eq!(health(&sim, unit), 50, "GUARD's armor covers the blast");
+    let reload = |sim: &mut Simulation| {
+        sim.substrate
+            .entities
+            .rearm_timer_mut(unit)
+            .expect("live unit")
+            .remaining(frame)
+    };
+    assert_eq!(reload(&mut sim), 40);
+    sim.update_phobos_attach_effects(unit, &rules);
+    assert_eq!(reload(&mut sim), 40, "the first frame does not scale it again");
 }

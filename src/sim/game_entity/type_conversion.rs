@@ -223,8 +223,9 @@ impl Simulation {
         // differ in them (retail sets none); the surface keys fire on each
         // shoreline crossing. Effect: the object keeps the old type's values;
         // converting a transport is the visible case, keeping its old capacity.
-        // The mind-control, temporal and airstrike managers, which Phobos also
-        // rebuilds, stay the old type's too.
+        // Of what Phobos also updates, the mind-control, temporal and airstrike
+        // managers, the parasite, the locomotor target, the bomb sight and the
+        // move sound stay the old type's too.
         self.substrate.change_miner_type(id, destination);
         health.apply_in_store(&mut self.substrate.entities, id);
         let shield_idle_anim = crate::sim::shield::convert_shield_for_type_change(

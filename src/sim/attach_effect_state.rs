@@ -221,6 +221,17 @@ impl AttachEffectInstance {
         self.has_initialized
     }
 
+    /// The constructor's `HasInitialized` with no initial delay
+    /// (`AttachEffectClass.cpp:58`): the effect works at once, before its
+    /// first `AI()` frame. `false` when it waits or already works.
+    pub fn initialize_undelayed(&mut self) -> bool {
+        if self.initial_delay > 0 || self.has_initialized {
+            return false;
+        }
+        self.has_initialized = true;
+        true
+    }
+
     /// `IsSelfOwned`: the attach site said the effect belongs to the type
     /// itself (only the type/country list entry does so today); an effect
     /// attached from outside carries its invoker/source pair instead.
