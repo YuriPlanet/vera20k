@@ -84,11 +84,31 @@ pub fn list(root: &Path) -> Vec<RecentReplay> {
     }
     // Older builds stored both plain and compressed diagnostic segments.
     // A published history copy takes precedence over that same segment.
+    // Packed recordings carry any name, so their file time orders them.
+    let mut imported: Vec<(SortKey, PathBuf)> = Vec::new();
     let mut candidates: BTreeMap<_, _> = std::fs::read_dir(root)
         .into_iter()
         .flatten()
         .filter_map(|entry| {
             let entry = entry.ok()?;
+            if entry
+                .path()
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("vrep"))
+            {
+                if entry.file_type().ok()?.is_file() {
+                    let modified = entry
+                        .metadata()
+                        .ok()?
+                        .modified()
+                        .ok()?
+                        .duration_since(crate::util::time::UNIX_EPOCH)
+                        .ok()?
+                        .as_secs();
+                    imported.push(((modified, 0, 0), entry.path()));
+                }
+                return None;
+            }
             let key = segment_age(entry.file_name().to_str()?)?;
             entry
                 .file_type()
@@ -102,20 +122,36 @@ pub fn list(root: &Path) -> Vec<RecentReplay> {
             .into_iter()
             .map(|(key, directory)| (key, directory.join(RECORDING))),
     );
-    candidates
-        .into_iter()
-        .rev()
-        .filter_map(|((seconds, _, _), path)| {
-            let (map, mode) = ReplayLog::inspect(&path).ok()?;
-            records_mode(mode).then_some(RecentReplay {
+    let row = |((seconds, tick, n), path): (SortKey, PathBuf)| {
+        let (map, mode) = ReplayLog::inspect(&path).ok()?;
+        records_mode(mode).then_some((
+            (seconds, tick, n),
+            RecentReplay {
                 path,
                 map,
                 mode,
                 seconds,
-            })
-        })
-        .take(LIMIT)
-        .collect()
+            },
+        ))
+    };
+    imported.sort();
+    newest_first(
+        candidates.into_iter().rev().filter_map(row),
+        imported.into_iter().filter_map(row).collect(),
+    )
+}
+
+/// The limit belongs to the automatic history, which comes newest first. A
+/// packed recording is the player's own file and stays listed however many
+/// matches follow it.
+fn newest_first<T>(
+    automatic: impl Iterator<Item = (SortKey, T)>,
+    packed: Vec<(SortKey, T)>,
+) -> Vec<T> {
+    let mut rows = packed;
+    rows.extend(automatic.take(LIMIT));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.0));
+    rows.into_iter().map(|(_, row)| row).collect()
 }
 
 fn archives(history: &Path) -> BTreeMap<SortKey, PathBuf> {
@@ -248,6 +284,18 @@ mod tests {
             list(root.path()).is_empty(),
             "diagnostics without startup stay out of history"
         );
+    }
+
+    #[test]
+    fn packed_recordings_are_listed_beside_the_ten_automatic_ones() {
+        let automatic = |seconds| ((seconds, 0, 0), format!("match{seconds}"));
+        let packed = |seconds| ((seconds, 0, 0), format!("packed{seconds}"));
+        let listed = newest_first((1..=11).rev().map(automatic), vec![packed(0), packed(6)]);
+        assert_eq!(listed.len(), LIMIT + 2);
+        assert_eq!(listed[0], "match11");
+        assert_eq!(&listed[5..7], ["packed6", "match6"]);
+        assert!(!listed.contains(&"match1".to_owned()));
+        assert_eq!(listed.last().unwrap(), "packed0");
     }
 }
 

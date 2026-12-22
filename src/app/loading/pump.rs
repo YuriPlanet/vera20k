@@ -202,11 +202,7 @@ impl ReplayLaunch {
     ) -> anyhow::Result<Self> {
         let (replay, digest) = crate::sim::replay::ReplayLog::load_bound(path)?;
         let startup = replay.standalone_startup()?;
-        let map = crate::app::frontend::launch::map_beside_replay(
-            path,
-            startup.map_name(),
-            startup.map_sha256(),
-        )?;
+        let map = crate::app::frontend::launch::replay_map_file(path, &replay)?;
         let loading = LoadingRequest::replay(startup, map.as_deref())?;
         Ok(Self {
             from,

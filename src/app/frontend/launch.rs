@@ -25,37 +25,55 @@ use crate::app::diagnostics::replay_video::REPLAY_VIDEO_FLAG;
 #[cfg(feature = "video")]
 pub use crate::app::diagnostics::replay_video::ReplayVideoRequest;
 
-/// Standalone replay verification runs before window, audio, profile or online
-/// service startup. Retail bytes are opened read-only by the existing loader.
+/// Standalone replay verification and conversion run before window, audio,
+/// profile or online service startup. Retail bytes are opened read-only by the
+/// existing loader.
 pub fn try_replay_verify<I>(args: I) -> Option<Result<i32>>
 where
     I: IntoIterator<Item = OsString>,
 {
     let mut args = args.into_iter();
-    if args.next().as_deref() != Some(OsStr::new("--replay-verify")) {
-        return None;
-    }
+    let convert = match args.next()?.to_str()? {
+        "--replay-verify" => false,
+        "--replay-convert" => true,
+        _ => return None,
+    };
     Some((|| {
-        let path = PathBuf::from(args.next().context("--replay-verify needs a replay file")?);
+        let usage = if convert {
+            "usage: vera20k --replay-convert <recording> <new.vrep> --ra2-dir <retail-directory>"
+        } else {
+            "usage: vera20k --replay-verify <recording> --ra2-dir <retail-directory>"
+        };
+        let path = PathBuf::from(args.next().context(usage)?);
+        let output = if convert {
+            Some(PathBuf::from(args.next().context(usage)?))
+        } else {
+            None
+        };
         ensure!(
             args.next().as_deref() == Some(OsStr::new("--ra2-dir")),
-            "usage: vera20k --replay-verify <replay.json> --ra2-dir <retail-directory>"
+            usage
         );
-        let retail_dir = PathBuf::from(args.next().context("--ra2-dir needs a retail directory")?);
-        ensure!(
-            args.next().is_none(),
-            "unexpected replay verification argument"
-        );
-        // Verification precedes desktop initialization. Only an explicitly
+        let retail_dir = PathBuf::from(args.next().context(usage)?);
+        ensure!(args.next().is_none(), usage);
+        if let Some(output) = &output {
+            ensure!(output.extension() == Some(OsStr::new("vrep")), usage);
+            ensure!(!output.exists(), "{} already exists", output.display());
+        }
+        // These modes precede desktop initialization. Only an explicitly
         // selected profile can supply bot code, never the replay directory.
         if let Some(profile) = crate::util::config::requested_settings_dir() {
             crate::bot_files::set_bots_dir(Some(profile.join("Bots")));
         }
         let replay = crate::sim::replay::ReplayLog::load(&path)?;
-        let map_sha256 = replay.standalone_startup()?.map_sha256();
-        let map_beside = map_beside_replay(&path, &replay.header.map_name, map_sha256)?;
-        let receipt =
-            crate::headless_scenario::verify_replay(&retail_dir, &replay, map_beside.as_deref())?;
+        let map = replay_map_file(&path, &replay)?;
+        let receipt = match &output {
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            Some(output) => {
+                crate::headless_scenario::pack_replay(&retail_dir, replay, map.as_deref(), output)?
+            }
+            _ => crate::headless_scenario::verify_replay(&retail_dir, &replay, map.as_deref())?,
+        };
         println!("{}", serde_json::to_string(&receipt)?);
         Ok(0)
     })())
@@ -499,6 +517,19 @@ pub struct ReplayLaunchRequest {
     pub(crate) video: Option<ReplayVideoRequest>,
 }
 
+/// The map file to load instead of the installed one: the map a packed
+/// recording carries, else [`map_beside_replay`].
+pub(crate) fn replay_map_file(
+    path: &Path,
+    replay: &crate::sim::replay::ReplayLog,
+) -> Result<Option<String>> {
+    let startup = replay.standalone_startup()?;
+    if let Some(map) = replay.embedded_map() {
+        return Ok(Some(map.to_owned()));
+    }
+    map_beside_replay(path, startup.map_name(), startup.map_sha256())
+}
+
 /// The replay's own folder, then the one above it. A `-SPAWN` launch keeps
 /// its map beside `spawn.ini` in the folder it runs in (`resolve_client_map`),
 /// and the game writes its replays to `replays/` there.
@@ -573,8 +604,7 @@ fn parse_replay_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
     };
     ensure!(args.next().is_none(), "unexpected replay argument");
     let (replay, replay_sha256) = crate::sim::replay::ReplayLog::load_bound(&path)?;
-    let map_sha256 = replay.standalone_startup()?.map_sha256();
-    let map_beside = map_beside_replay(&path, &replay.header.map_name, map_sha256)?;
+    let map_beside = replay_map_file(&path, &replay)?;
     Ok(AppLaunchMode::Replay(ReplayLaunchRequest {
         map_beside,
         replay: std::sync::Arc::new(replay),

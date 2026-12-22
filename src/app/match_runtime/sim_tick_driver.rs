@@ -2533,7 +2533,7 @@ fn advance_one_simulation_frame(
     }
 
     sim_tick::prepare_replay_recording(
-        &state.match_state.sim_runtime,
+        &mut state.match_state.sim_runtime,
         &state.match_state.session,
         &state.match_state.startup,
         &mut state.match_state.match_diagnostics,
@@ -4313,6 +4313,23 @@ fn finish_simulation_frame(
     frame_committed
 }
 
+// Local viewer. Replay Bot diagnostics already have a file sink. Keep
+// scenario messages, load warnings, and ExtModuleStopped on the HUD.
+fn replay_bot_trace(text: &str, playback: bool) -> bool {
+    if !playback {
+        return false;
+    }
+    let Some((file, rest)) = text.split_once(" (seat ") else {
+        return false;
+    };
+    let Some((seat, _)) = rest.split_once("): ") else {
+        return false;
+    };
+    file.rsplit_once('.')
+        .is_some_and(|(name, ext)| !name.is_empty() && ext.eq_ignore_ascii_case("wasm"))
+        && seat.parse::<u16>().is_ok_and(|n| n > 0)
+}
+
 pub(crate) fn apply_trigger_effects(
     state: &mut AppState,
     effects: &[TriggerEffect],
@@ -4589,6 +4606,12 @@ pub(crate) fn apply_trigger_effects(
                 );
             }
             TriggerEffect::ExtModuleNotice { text } => {
+                if replay_bot_trace(
+                    text,
+                    state.match_state.match_diagnostics.is_replay_playback(),
+                ) {
+                    continue;
+                }
                 let name = crate::i18n::tr("VERA:ModuleSender");
                 let mut sounds = UiSounds::default();
                 let rules_source = crate::app::shell_rules::RulesSource::of(
