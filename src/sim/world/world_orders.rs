@@ -2509,6 +2509,10 @@ fn techno_controllable_for(
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
         return false;
     };
+    // VERA: a Wasm module's `IgnoreOrders` (`ext_state::modifiers`).
+    if actor.module_ignores_orders() {
+        return false;
+    }
     if actor.category() == EntityCategory::Structure {
         // Steam gamemd: Building44F5C0, complete original control
         // vectors in procedural_drawing_oracle/factory_destination.py --control.

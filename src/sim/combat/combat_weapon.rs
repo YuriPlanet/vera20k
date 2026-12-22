@@ -513,6 +513,57 @@ pub fn weapon_for_index(obj: &ObjectType, veterancy: u16, index: i32) -> Option<
     })
 }
 
+/// [`weapon_for_index`] of `entity`, whose type is `obj`, at its live rank:
+/// `TechnoClass::GetWeapon @ 0x0070E140` before the building override. A Wasm
+/// module's `PrimaryWeapon` or `SecondaryWeapon` modifier
+/// (`ext_state::modifiers`) takes the weapon's place at every rank and keeps
+/// the slot's FLH.
+#[inline]
+pub fn own_weapon<'r>(
+    entity: &GameEntity,
+    obj: &'r ObjectType,
+    index: i32,
+    rules: &'r RuleSet,
+) -> Option<WeaponRecord<'r>> {
+    let record = weapon_for_index(obj, entity.veterancy.rank(), index);
+    let Some(weapon) = module_weapon(entity, index, rules) else {
+        return record;
+    };
+    Some(WeaponRecord {
+        weapon_id: Some(&weapon.id),
+        flh: record.map_or_else(Default::default, |record| record.flh),
+        resolved: rules.resolve_weapon(&weapon.id),
+        air_garrison: None,
+    })
+}
+
+/// [`own_weapon`]'s WeaponType in slot 0.
+#[inline]
+pub fn own_primary<'r>(
+    entity: &GameEntity,
+    obj: &'r ObjectType,
+    rules: &'r RuleSet,
+) -> Option<&'r WeaponType> {
+    foot_weapon_type_for_index(entity, obj, 0, rules)
+}
+
+/// Whether [`own_weapon`]'s slot 0 names a weapon.
+pub fn own_primary_named(entity: &GameEntity, obj: &ObjectType, rules: &RuleSet) -> bool {
+    own_weapon(entity, obj, 0, rules).is_some_and(|record| record.weapon_id.is_some())
+}
+
+/// The weapon a module modifier puts in `entity`'s own slot `index`.
+#[inline]
+fn module_weapon<'r>(
+    entity: &GameEntity,
+    index: i32,
+    rules: &'r RuleSet,
+) -> Option<&'r WeaponType> {
+    entity
+        .module_weapon(index)
+        .and_then(|weapon| rules.weapon_at(weapon))
+}
+
 /// `TechnoClass::IsNotSprayAttack @ 0x0070DD70`: the type's `SprayAttack`
 /// byte at `+0x691`, negated. `GetDeployWeapon @ 0x0070E120` consumes this
 /// full 0/1 result as its `GetWeapon @ 0x0070E140` index.
@@ -626,9 +677,8 @@ pub fn is_armed(
 
 /// Aircraft auxiliary+18/41B7F0: the primary projectile selects the attack
 /// approach and release branches. All callers use the live weapon tier.
-pub fn aircraft_strafes(rules: &RuleSet, obj: &ObjectType, veterancy: u16) -> bool {
-    weapon_for_index(obj, veterancy, 0)
-        .and_then(|record| record.weapon(rules))
+pub fn aircraft_strafes(rules: &RuleSet, obj: &ObjectType, entity: &GameEntity) -> bool {
+    own_primary(entity, obj, rules)
         .and_then(|weapon| rules.weapon_projectile(weapon))
         .is_some_and(|projectile| projectile.rot <= 1 && !projectile.inviso)
 }
@@ -856,11 +906,9 @@ pub fn passive_scan_class_bits<'r>(
 pub fn primary_warhead_spares_medium_and_wood(
     rules: &RuleSet,
     obj: &ObjectType,
-    veterancy: u16,
+    entity: &GameEntity,
 ) -> bool {
-    let warhead = weapon_for_index(obj, veterancy, 0)
-        .and_then(|record| record.weapon(rules))
-        .and_then(|weapon| rules.weapon_warhead(weapon));
+    let warhead = own_primary(entity, obj, rules).and_then(|weapon| rules.weapon_warhead(weapon));
     warhead.is_some_and(WarheadType::uses_medium_wood_target_mask)
 }
 
@@ -1244,11 +1292,10 @@ pub fn resolve_selected_weapon<'a>(
     interner: &StringInterner,
 ) -> Option<SelectedWeapon<'a>> {
     if entity.category() != EntityCategory::Structure && !attacker.is_occupied_building {
-        let vet = entity.veterancy.rank();
         let index = what_weapon_should_i_use(rules, obj, attacker, target, |index| {
-            foot_weapon_type_for_index(obj, vet, index, rules)
+            foot_weapon_type_for_index(entity, obj, index, rules)
         });
-        let weapon = foot_weapon_type_for_index(obj, vet, index, rules)?;
+        let weapon = foot_weapon_type_for_index(entity, obj, index, rules)?;
         return selected_weapon_from_type(rules, index, weapon);
     }
     let record = |index| {
@@ -1296,7 +1343,7 @@ pub fn resolve_weapon_index_against<'a>(
     target: Option<TargetKind>,
 ) -> Option<SelectedWeapon<'a>> {
     if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
-        let weapon = foot_weapon_type_for_index(obj, entity.veterancy.rank(), index, rules)?;
+        let weapon = foot_weapon_type_for_index(entity, obj, index, rules)?;
         return selected_weapon_from_type(rules, index, weapon);
     }
     let record = weapon_record_against(entity, obj, index, entities, rules, interner, target)?;
@@ -1786,8 +1833,12 @@ fn select_weapon_index_against_in_query_resolved(
 /// elite occupant without `EliteOccupyWeapon=` therefore fires its elite
 /// primary, never the normal `OccupyWeapon`. No target is read; whether the
 /// weapon may fire is GetFireError's.
-fn occupant_weapon_record(occupant: &ObjectType, veterancy: u16) -> Option<WeaponRecord<'_>> {
-    let elite = veterancy >= RANK_ELITE_U16;
+fn occupant_weapon_record<'r>(
+    entity: &GameEntity,
+    occupant: &'r ObjectType,
+    rules: &'r RuleSet,
+) -> Option<WeaponRecord<'r>> {
+    let elite = entity.veterancy.rank() >= RANK_ELITE_U16;
     let occupy = if elite {
         occupant.elite_occupy_weapon.as_deref()
     } else {
@@ -1803,7 +1854,7 @@ fn occupant_weapon_record(occupant: &ObjectType, veterancy: u16) -> Option<Weapo
             air_garrison: None,
         })
     } else {
-        weapon_for_index(occupant, veterancy, 0)
+        own_weapon(entity, occupant, 0, rules)
     }
 }
 
@@ -1859,11 +1910,10 @@ fn bunker_air_weapon<'r>(
                     crate::rules::object_type::ObjectCategory::Infantry,
                     rules,
                 )?;
-                let rank = occupant.veterancy.rank();
                 let gun = [
-                    occupant_weapon_record(kind, rank),
-                    weapon_for_index(kind, rank, 0),
-                    weapon_for_index(kind, rank, 1),
+                    occupant_weapon_record(occupant, kind, rules),
+                    own_weapon(occupant, kind, 0, rules),
+                    own_weapon(occupant, kind, 1, rules),
                 ]
                 .into_iter()
                 .flatten()
@@ -2027,11 +2077,14 @@ pub fn garrison_shooter_id(entity: &GameEntity, obj: &ObjectType) -> Option<u64>
 /// Kratos crawling offsets (which `get_weapon` / `get_weapon_against` discard).
 #[inline]
 fn foot_weapon_type_for_index<'r>(
+    entity: &GameEntity,
     obj: &'r ObjectType,
-    veterancy: u16,
     index: i32,
     rules: &'r RuleSet,
 ) -> Option<&'r WeaponType> {
+    if let Some(weapon) = module_weapon(entity, index, rules) {
+        return Some(weapon);
+    }
     if index < 0 {
         return None;
     }
@@ -2039,7 +2092,7 @@ fn foot_weapon_type_for_index<'r>(
     if slot_index >= obj.weapon_record_count() {
         return None;
     }
-    let elite = uses_elite_weapon(obj, veterancy, slot_index);
+    let elite = uses_elite_weapon(obj, entity.veterancy.rank(), slot_index);
     let weapon_id = if elite {
         obj.elite_weapon_at(slot_index)
     } else {
@@ -2060,7 +2113,7 @@ pub fn get_weapon<'r>(
     interner: &StringInterner,
 ) -> Option<&'r WeaponType> {
     if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
-        return foot_weapon_type_for_index(obj, entity.veterancy.rank(), index, rules);
+        return foot_weapon_type_for_index(entity, obj, index, rules);
     }
     get_weapon_record(entity, obj, index, entities, rules, interner)?.weapon(rules)
 }
@@ -2078,7 +2131,7 @@ pub fn get_weapon_against<'r>(
     target: Option<TargetKind>,
 ) -> Option<&'r WeaponType> {
     if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
-        return foot_weapon_type_for_index(obj, entity.veterancy.rank(), index, rules);
+        return foot_weapon_type_for_index(entity, obj, index, rules);
     }
     weapon_record_against(entity, obj, index, entities, rules, interner, target)?.weapon(rules)
 }
@@ -2168,8 +2221,8 @@ fn weapon_record_for_armor<'r>(
                 // The occupant only supplies the trigger; its own weapon dict is
                 // not consulted. Resolve through the building's slot so the
                 // native Per Index selection and FLH stay intact.
-                return weapon_for_index(obj, entity.veterancy.rank(), index)
-                    .or_else(|| weapon_for_index(obj, entity.veterancy.rank(), 0));
+                return own_weapon(entity, obj, index, rules)
+                    .or_else(|| own_weapon(entity, obj, 0, rules));
             }
             let occupant = entities.get(id)?;
             let kind = interner.object_type_in_category(
@@ -2177,10 +2230,10 @@ fn weapon_record_for_armor<'r>(
                 crate::rules::object_type::ObjectCategory::Infantry,
                 rules,
             )?;
-            return occupant_weapon_record(kind, occupant.veterancy.rank());
+            return occupant_weapon_record(occupant, kind, rules);
         }
     }
-    let mut record = weapon_for_index(obj, entity.veterancy.rank(), index)?;
+    let mut record = own_weapon(entity, obj, index, rules)?;
     // Kratos PP v0.2.4 CrawlingFLH::OnUpdate, dispatched at the entry to
     // TechnoClass::AI 0x006F9E50 (stock prologue resumes at 0x006F9E55),
     // selects by the man's rank even when GetWeapon 0x0070E140 falls back to

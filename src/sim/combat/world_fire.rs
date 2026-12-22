@@ -177,8 +177,11 @@ pub(super) fn admit_attacker_fire<'r>(
     // Wave on either slot) keep the same protection for other layouts.
     if snap.category == EntityCategory::Unit
         && has_active_wave
-        && combat_weapon::weapon_for_index(obj, snap.veterancy, 0)
-            .and_then(|record| record.weapon(rules))
+        && world
+            .substrate
+            .entities
+            .get(snap.stable_id)
+            .and_then(|entity| combat_weapon::own_primary(entity, obj, rules))
             .is_some_and(|weapon| weapon.is_sonic)
     {
         return None;

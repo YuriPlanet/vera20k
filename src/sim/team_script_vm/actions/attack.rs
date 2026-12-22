@@ -665,12 +665,9 @@ impl SimTeamAttack for Simulation {
                     && self
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|object| {
-                            crate::sim::combat::combat_weapon::primary_for_tier(
-                                object,
-                                entity.veterancy.rank(),
-                            )
-                            .is_some()
-                                && member_ammo(entity, object) <= 0
+                            crate::sim::combat::combat_weapon::own_primary_named(
+                                entity, object, rules,
+                            ) && member_ammo(entity, object) <= 0
                         });
                 busy |= !spent_aircraft;
             }

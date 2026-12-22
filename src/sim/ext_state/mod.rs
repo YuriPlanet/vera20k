@@ -51,11 +51,11 @@ pub use client_outbox::{ClientNotify, ClientOutbox, ClientSimEvent};
 pub(crate) use control::{
     crush_allowed_ask, deploy_allowed_ask, destination_set_answer, destination_set_ask,
     fire_allowed_ask, harvest_cell_answer, harvest_cell_ask, module_decides_deploy,
-    module_target_before, retaliate_ask,
+    module_target_before, retaliate_ask, target_changed_answer, target_changed_ask,
 };
 pub(crate) use decide::{
     CommandAdmission, command_admission, command_allowed_asks, defeat_ask,
-    module_grants_production, module_refuses_production, production_queued_ask,
+    module_grants_production, module_refuses_production, obeying_actors, production_queued_ask,
 };
 pub use decide::{DecideAsk, Decided};
 pub(crate) use event_types::ModuleShot;

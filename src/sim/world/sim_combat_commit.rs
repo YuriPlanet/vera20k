@@ -1254,14 +1254,11 @@ fn wave_cell_hit<'r>(
     let weapon_name = if let Some(weapon) = request.ares_weapon {
         Some(interner.resolve(weapon))
     } else if let Some(index) = emitting() {
-        crate::sim::combat::combat_weapon::weapon_for_index(
-            object_type,
-            firer.veterancy.rank(),
-            index,
-        )
-        .and_then(|record| record.weapon_id)
+        crate::sim::combat::combat_weapon::own_weapon(firer, object_type, index, rules)
+            .and_then(|record| record.weapon_id)
     } else {
-        crate::sim::combat::combat_weapon::primary_for_tier(object_type, firer.veterancy.rank())
+        crate::sim::combat::combat_weapon::own_weapon(firer, object_type, 0, rules)
+            .and_then(|record| record.weapon_id)
     };
     let weapon = rules.weapon(weapon_name?)?;
     // Phobos `WaveClass_DamageAI_AmbientDamageWarhead` (0x75F39D):

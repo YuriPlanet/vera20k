@@ -1144,6 +1144,7 @@ impl SimHost for Host<'_, '_> {
                 "Online" => return Ok(self.write_online(id, value)),
                 "DoorOpen" => return self.write_door(id, value),
                 "ImageOverride" => return self.write_image_override(id, value),
+                "TurretFacing" => return self.write_turret_facing(id, value),
                 _ => {}
             }
         }
@@ -1216,6 +1217,11 @@ impl SimHost for Host<'_, '_> {
         // A mask (`ImmunityFlags`) takes only an override of its bits.
         if !stat.admits(op, value) {
             return Ok((0, Status::Refused));
+        }
+        if matches!(stat, Stat::PrimaryWeapon | Stat::SecondaryWeapon)
+            && self.rules.weapon_at(value as u32).is_none()
+        {
+            return Ok((0, Status::NotFound));
         }
         let frame = self.sim.session().binary_frame();
         let modifier = Modifier {
@@ -1813,6 +1819,16 @@ impl Reader<'_> {
                 Some(object) => entity.immunity_flags(object, self.rules),
                 None => return (0, Status::Unsupported),
             },
+            // The weapon the object's own slot holds now, -1 for none.
+            "PrimaryWeapon" | "SecondaryWeapon" => match object() {
+                Some(object) => {
+                    let slot = i32::from(name == "SecondaryWeapon");
+                    crate::sim::combat::combat_weapon::own_weapon(entity, object, slot, self.rules)
+                        .and_then(|record| self.rules.weapon_index(record.weapon_id?))
+                        .map_or(-1, i64::from)
+                }
+                None => return (0, Status::NotFound),
+            },
             _ => match Stat::wired_property(name) {
                 Some(stat) => entity.effective_stat(stat),
                 None => return self.more_object_property(entity, status, name),
@@ -2089,6 +2105,32 @@ impl Host<'_, '_> {
             }
         };
         Ok(self.sim.set_module_door(id, open, self.rules))
+    }
+
+    /// `TurretFacing` (appendix 7.1, 0.6.11): starts the turret's turn to
+    /// `value`, 0..=255, at its own rate and within `TurretTurnLimit`. A
+    /// building's turret is its body facing. The next aim or idle return
+    /// takes over once the turn is done. `Unsupported` without a turret.
+    fn write_turret_facing(&mut self, id: u64, value: i64) -> Result<Status, Invalid> {
+        let Ok(facing) = u8::try_from(value) else {
+            return Err(Invalid(format!("TurretFacing {value}")));
+        };
+        let frame = self.sim.session().binary_frame();
+        let (_, status) = {
+            let reader = self.reader();
+            let Some((entity, _)) = reader.entities.get_with_status(id) else {
+                return Ok(Status::Gone);
+            };
+            reader.more_object_property(
+                entity,
+                reader.entities.status(id).unwrap_or_default(),
+                "TurretFacing",
+            )
+        };
+        if status == Status::Ok {
+            self.sim.turn_module_turret(id, facing, frame);
+        }
+        Ok(status)
     }
 
     /// `ImageOverride` (appendix 7.1): 0 draws the object as itself; a

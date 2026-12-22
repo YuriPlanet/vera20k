@@ -22,7 +22,8 @@ const SEED: u32 = 0x1269;
 /// draw `random(0, 999_999)` into memory and halve; answer 0; answer 0 to
 /// the first request whose `value` is 2 (`CommandAllowed`'s Stop) and leave
 /// the others alone, counting those requests at 696; draw
-/// `random(0, i32::MAX)` into memory and halve.
+/// `random(0, i32::MAX)` into memory and halve; answer
+/// [`module_answering`]'s constant.
 pub(super) const HALVE: i32 = 1;
 pub(super) const IGNORE: i32 = 2;
 const WRITE: i32 = 3;
@@ -30,6 +31,7 @@ const DRAW: i32 = 4;
 pub(super) const REFUSE: i32 = 5;
 const REFUSE_FIRST_STOP: i32 = 6;
 const DRAW_WIDE: i32 = 7;
+const ANSWER: i32 = 8;
 
 fn scenario() -> Option<HeadlessScenario> {
     let (retail, _) = crate::rules::retail_ini_fixture::retail_assets()?;
@@ -54,6 +56,15 @@ fn decide_def(kind: i32, key: i32) -> Vec<u8> {
 /// them at 696.
 /// Its delivery area is one `DecideRecord` at 1024.
 pub(super) fn module(kind: i32, key: i32, target: i64) -> Vec<u8> {
+    build_module(kind, key, target, 0)
+}
+
+/// [`module`] whose decider answers `answer` every time.
+pub(super) fn module_answering(kind: i32, target: i64, answer: i64) -> Vec<u8> {
+    build_module(kind, ANSWER, target, answer)
+}
+
+fn build_module(kind: i32, key: i32, target: i64, answer: i64) -> Vec<u8> {
     let def = decide_def(kind, key);
     let bytes = def.iter().map(|b| format!("\\{b:02x}")).collect::<String>();
     wat::parse_str(format!(
@@ -91,6 +102,10 @@ pub(super) fn module(kind: i32, key: i32, target: i64) -> Vec<u8> {
     (if (i32.eq (local.get $key) (i32.const {DRAW_WIDE}))
       (then (call $draw (i32.const 2147483647)) (call $halve (local.get $ptr))))
     (if (i32.eq (local.get $key) (i32.const {REFUSE})) (then (call $refuse (local.get $ptr))))
+    (if (i32.eq (local.get $key) (i32.const {ANSWER}))
+      (then
+        (i64.store offset=136 (local.get $ptr) (i64.const {answer}))
+        (i32.store offset=144 (local.get $ptr) (i32.const 1))))
     (if (i32.and
           (i32.eq (local.get $key) (i32.const {REFUSE_FIRST_STOP}))
           (i64.eq (i64.load offset=72 (local.get $ptr)) (i64.const 2)))

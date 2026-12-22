@@ -379,7 +379,14 @@ fn bot_seat_properties_keep_their_appendix_ids() {
     for (id, name) in (243..).zip(names) {
         assert_eq!(crate::property_id(name), Some(id), "{name}");
     }
-    assert_eq!(crate::PROPERTIES.len(), 248);
+}
+
+#[test]
+fn turret_properties_keep_their_appendix_ids() {
+    for (id, name) in (248..).zip(["TurretIdleFacing", "TurretTurnLimit"]) {
+        assert_eq!(crate::property_id(name), Some(id), "{name}");
+    }
+    assert_eq!(crate::PROPERTIES.len(), 250);
 }
 
 #[test]

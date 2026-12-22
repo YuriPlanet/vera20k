@@ -291,6 +291,9 @@ pub const PROPERTIES: &[&str] = &[
     "BotFile",
     "BotDigest",
     "BotFrameOps",
+    // 0.6.11: 7.2 modifiable properties, a unit's turret
+    "TurretIdleFacing",
+    "TurretTurnLimit",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.

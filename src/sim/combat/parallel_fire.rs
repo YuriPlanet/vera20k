@@ -1082,8 +1082,7 @@ fn compute_pure_unit(
 
     if let Some(target) = shot_target(world.entities.attack_target_at(slot), None) {
         let sonic_blocked = world.active_wave_links.wave_of(stable_id).is_some()
-            && combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
-                .and_then(|record| record.weapon(view.rules))
+            && combat_weapon::own_primary(entity, obj, view.rules)
                 .is_some_and(|weapon| weapon.is_sonic);
         if !sonic_blocked {
             let Some(((target_rx, target_ry, target_sub_x, target_sub_y), resolved_entity)) =
@@ -1241,11 +1240,7 @@ fn compute_pure_unit(
     // without a code it takes the no-target arm whatever slot 0 holds, so
     // slot 0's weapon is looked up only for a code that update reads.
     let outcome = match fire_code {
-        Some(code)
-            if combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
-                .and_then(|record| record.weapon_id)
-                .is_some() =>
-        {
+        Some(code) if combat_weapon::own_primary_named(entity, obj, view.rules) => {
             UnitFireOutcome::Code(code)
         }
         _ => UnitFireOutcome::NoTarget,
