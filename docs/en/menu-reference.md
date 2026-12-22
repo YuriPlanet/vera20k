@@ -132,7 +132,7 @@ Launch
 | Page | Settings【storage】 |
 |---|---|
 | **Display** | Zoom【[VERA] Zoom】, Display (monitor)【[VERA] Display】, Graphics API【[VERA] GraphicsAPI】*(Windows only, next start)*, Color Vision【[VERA] ColorVisionMode】, Team Color Strength 1–10【[VERA] HouseColorStrength】*(locked in a match)*, Visual Details (Low/High)【[Options] DetailLevel】, Full Screen【[VERA] FullScreen】, VSync【[VERA] VSync】*(not in the web build)*, High refresh rate in battle【[VERA] HighRefreshRateInBattle】*(not in the web build)*, Original 4:3 Shape【[VERA] OriginalShape】, Performance Stats *(not saved)* |
-| **Game Options** | Shift-Click Batch Queue【[VERA] ShiftQueue】, Building Production Queue【[VERA] BuildingProductionQueue】*(next game)*, Auto Repair【[VERA] AutoRepair】, Ares (Auto/On/Off)【[VERA] Ares】*(next launch)*, Custom End Game Banner / Score / Movie【[VERA] CustomEndGameBanner / Score / Movie】, Commander Clips【[VERA] CommanderFeedback】 |
+| **Game Options** | Shift-Click Batch Queue【[VERA] ShiftQueue】, Building Production Queue【[VERA] BuildingProductionQueue】*(next game)*, Auto Repair【[VERA] AutoRepair】, Ares (Auto/On/Off)【[VERA] Ares】*(next launch)* |
 | **UI Options** | Sidebar size (Normal/Large/XL)【[VERA] Sidebar】, Sidebar Columns 2–5【[VERA] SidebarColumns】, HD Radar【[VERA] HdRadar】, Smooth Sidebar【[VERA] SmoothSidebar】, Health Bars (Original/All/Damaged Only)【[VERA] HealthBars】, Tooltips【[Options] ToolTips】, Target Lines【[Options] UnitActionLines】, See Hidden Objects【[Options] ShowHidden】, Compact Super Timers【[VERA] CompactSuperTimers】, Grouped Super Timers【[VERA] GroupedSuperTimers】, Detailed EVA Text【[VERA] DetailedEvaText】, EVA Notification Compensation (Off/Low 4 per 10s/Medium 2 per 10s/High 1 per 10s)【[VERA] EvaNotificationCompensation】, Convenience Help【[VERA] ConvenienceHelp】; button: Edit Layout *(match only)* |
 | **Audio Options** | Output Device【[VERA] AudioOutput】*(not in the web build)*, Music Volume【[Audio] ScoreVolume】, Sound Volume【[Audio] SoundVolume】, Voice Volume【[Audio] VoiceVolume】, Mix Edition Playlists【[VERA] MixEditionPlaylists】*(off by default: Yuri's Revenge plays only `THEMEMD.INI`'s songs and RA2 Mode only `THEME.INI`'s; on, each also plays the other edition's songs)* |
 | **Controls** | Scroll Rate【[Options] ScrollRate】, Right-Click Orders【[VERA] RightClickOrders】, Minimap Beacons【[VERA] MinimapBeacons】, Mouse Wheel Zoom【[VERA] MouseWheelZoom】, Mouse Wheel Unit Queue【[VERA] ScrollWheelQueue】, Touch Controls【[VERA] TouchControls】*(Android only, next battle)*, Lock Cursor to Window【[VERA] LockCursorInMatch】*(during a match, freed while the in-game menu is open; the browser page's `?lock-cursor=on|off`, or `VERA20K_LOCK_CURSOR=on|off` when the game starts, sets it and saves it)* |
@@ -145,6 +145,8 @@ EVA Notification Compensation is off by default and keeps the current audio path
 High refresh rate in battle is off by default. Turn it on in Display or set `HighRefreshRateInBattle=yes` under `[VERA]` in `VERA.INI`. With VSync on or off, the battlefield can draw at the monitor's refresh rate when drawing is fast enough. This can make unit movement smoother and use more GPU time.
 
 Set `GroupCreditsDigits=yes` under `[VERA]` in `VERA.INI` to group the sidebar money counter in threes (for example, `12 345 678`). The setting defaults to `no`.
+
+Four `[VERA]` keys in `VERA.INI` need a mod's or map's own data and have no menu control: `CustomEndGameBanner`, `CustomEndGameScore` and `CustomEndGameMovie` (default `no`, see [End-game screens](ini-end-game-screens.md)) and `CommanderFeedback` (default `yes`, see [Commander personalities](ini-commander-personalities.md)).
 
 The following campaign options in `[VERA]` in `VERA.INI` all default to `no`:
 
@@ -233,7 +235,6 @@ Remove an item here once it is fixed.
 **No effect, or developer features shown to players**
 
 - Ares, Skip Intro, Original YR Style, HD Map Previews and Smooth Online Menus can be changed in a match but do nothing there.
-- Commander Clips only matters in skirmish but shows in the LAN in-game menu too.
 - Performance Stats, Show String Keys and Skip Intro are developer-oriented but sit in player menus.
 - The main menu's 4 hidden typed codes (PENGO, THETEAM, HIRES, TOGGLE) play a sound but have no effect.
 

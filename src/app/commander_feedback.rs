@@ -16,11 +16,10 @@
 //! * Presentation only. The queue, the clip choice and the subtitle are local:
 //!   they consume no simulation RNG, are not synchronised and never touch a
 //!   save. Two clients legitimately show different clips.
-//! * `[VERA] CommanderFeedback=no` (Commander Clips, on the Gameplay page)
-//!   silences every commander. Turning it off leaves the personality — and
-//!   therefore the AI's trigger weights — intact, and the layer keeps
-//!   watching: each moment is spent unsaid, so ticking the box again in a match
-//!   says nothing about what happened while it was off.
+//! * `[VERA] CommanderFeedback=no` in VERA.INI silences every commander.
+//!   Turning it off leaves the personality — and therefore the AI's trigger
+//!   weights — intact, and the layer keeps watching: each moment is spent
+//!   unsaid.
 //!
 //! The events come from the world's own observable state rather than from new
 //! simulation events, so nothing in the simulation knows this exists:
@@ -441,8 +440,8 @@ pub(crate) fn may_speak(
 /// Whether a finished match's card and score page wait for the clip that
 /// earned it.
 ///
-/// `Custom End Game Movie` owns this, and [`may_speak`] keeps it to a
-/// skirmish. The two picture switches next to it in Options only paint and
+/// `[VERA] CustomEndGameMovie=` owns this, and [`may_speak`] keeps it to a
+/// skirmish. The two picture switches next to it in VERA.INI only paint and
 /// play, so a LAN or WOL game uses them too. This one changes when the exit
 /// router takes the result, never when the simulation publishes it.
 pub(crate) fn holds_terminal_outcome(
