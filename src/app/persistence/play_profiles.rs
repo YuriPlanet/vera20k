@@ -2026,6 +2026,7 @@ pub fn read_live_setting(
         }
         "ConvenienceHelp" => SettingValue::Bool(options.convenience_help()),
         "BuildPerimeter" => SettingValue::Bool(options.build_perimeter()),
+        "PlacementPreview" => SettingValue::Bool(options.placement_preview()),
         "Tooltips" => SettingValue::Bool(options.tooltips()),
         "UnitActionLines" => SettingValue::Bool(options.unit_action_lines()),
         "ShowHidden" => SettingValue::Bool(options.show_hidden()),
@@ -2212,6 +2213,7 @@ pub fn write_live_setting(
         }
         "ConvenienceHelp" => tick(options, C::ConvenienceHelp, value),
         "BuildPerimeter" => tick(options, C::BuildPerimeter, value),
+        "PlacementPreview" => tick(options, C::PlacementPreview, value),
         "Tooltips" => tick(options, C::Tooltips, value),
         "UnitActionLines" => tick(options, C::TargetLines, value),
         "ShowHidden" => tick(options, C::ShowHidden, value),

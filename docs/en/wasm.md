@@ -446,7 +446,7 @@ in place of the sidebar and the command bar. The engine offers four calls:
 
 With the HUD on, a finger on the battlefield plays it this way: a tap clicks,
 two taps on an own unit type select every one of them on the screen, a drag
-draws the select box, two fingers pan and pinch, and a long press shows what is under it (`info`) or, on empty
+draws the select box, two fingers pan and pinch, a two-finger tap right-clicks, and a long press shows what is under it (`info`) or, on empty
 ground, starts the select box. While a building or a superweapon is aimed
 (`aim`), the aim starts at the middle of the screen, a tap only moves it and
 `confirm` places or fires. Without the HUD none of this applies.
