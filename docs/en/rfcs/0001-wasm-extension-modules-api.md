@@ -933,7 +933,7 @@ Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`)
 | # | Name | Target | Parameters | Effect and nonzero result | RNG | Tier |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1000 | `FireWeapon` | Object (shooter) | `id` weapon, or −1 to use slot `value` (default 0, primary). Aim at `cell`, then `other`, then the current target in that order. No target gives `Gone` | Fires, or returns `Refused` if unable to fire now | native | v1 |
-| 1001 | `LaunchSuperWeapon` | `House` | `id` superweapon type, `cell` (required, omission is an invalid argument) | Launches this house's superweapon | native | v1 |
+| 1001 | `LaunchSuperWeapon` | `House` | `id` superweapon type, `cell` (required, omission is an invalid argument) | Launches this house's superweapon. On a running `Type=Battery` with `Money.Amount` it stops the effect and succeeds | native | v1 |
 | 1002 | `SpawnAnim` | Cell | `id` animation | Creates an animation | native | v1 |
 | 1003 | `AttachAnim` | Object | `id` animation, `value2` frames (0 one pass; positive keeps it looping that many frames; negative until `DetachAnim`) | Attaches the animation to the object (as team script action 51). A kept animation loops as a Phobos AttachEffect's does, follows the object, is taken off while the object is in a transport or fully cloaked and put back after, and goes when the object leaves the game. At 65,536 held animations in the match, further holds return `Refused` | native | preview |
 | 1004 | `Remove` | Object | — | Removes without death, survivors or kill credit | none | v1 |

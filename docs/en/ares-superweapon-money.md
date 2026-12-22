@@ -61,7 +61,8 @@ sole owner of balances, spending and score:
   balance before starting its drain. After a reset, clicking in state 1
   converts the elapsed recharge time into drain time. Activation settles
   `Money.Amount` once. Stopping via a click, script or automatic fire
-  command needs no funds and gives no reward. Player commands still
+  command needs no funds and gives no reward (Ares refuses a click that the
+  owner could not pay for again). Player commands still
   respect automatic-only mode and `SW.UseAITargeting` constraints.
   `SW.Unstoppable=yes` prevents an early stop. `Money.DrainAmount`
   remains a separate periodic transaction.

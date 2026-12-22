@@ -924,7 +924,7 @@ Nummern dienen der Identität und werden nur angehängt. 1041 und 1044 sind rese
 | # | Name | Ziel | Parameter | Wirkung und Ergebnis ungleich Null | RNG | Stufe |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1000 | `FireWeapon` | Objekt (Schütze) | `id` weapon, or −1 to use slot `value` (default 0, primary). Aim at `cell`, then `other`, then the current target in that order. No target gives `Gone` | Wird ausgelöst oder gibt `Refused` zurück, wenn es jetzt nicht ausgelöst werden kann | nativ | v1 |
-| 1001 | `LaunchSuperWeapon` | `House` | `id` Superwaffentyp, `cell` (erforderlich, Auslassung ist ein ungültiges Argument) | Startet die Superwaffe dieses Hauses | nativ | v1 |
+| 1001 | `LaunchSuperWeapon` | `House` | `id` Superwaffentyp, `cell` (erforderlich, Auslassung ist ein ungültiges Argument) | Startet die Superwaffe dieses Hauses. Bei einem laufenden `Type=Battery` mit `Money.Amount` schaltet es die Wirkung ab und gelingt | nativ | v1 |
 | 1002 | `SpawnAnim` | Zelle | `id` Animation | Erstellt eine Animation | nativ | v1 |
 | 1003 | `AttachAnim` | Objekt | `id` Animation, `value2` Frames (0 ein Durchlauf; positiv hält sie so viele Frames in Schleife; negativ bis `DetachAnim`) | Hängt die Animation an das Objekt (wie Teamskriptaktion 51). Eine gehaltene Animation läuft in Schleife wie die eines Phobos-AttachEffect, folgt dem Objekt, wird abgenommen, solange das Objekt in einem Transporter oder vollständig getarnt ist, und danach wieder angelegt, und sie geht, wenn das Objekt das Spiel verlässt. Bei 65.536 gehaltenen Animationen im Match geben weitere Holds `Refused` zurück | nativ | Vorschau |
 | 1004 | `Remove` | Objekt | — | Entfernt ohne Todes-, Überlebens- oder Tötungsgutschrift | keine | v1 |
