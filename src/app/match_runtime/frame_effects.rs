@@ -3,10 +3,11 @@
 //! both use the same queue, and no client borrow survives advance_frame.
 
 use super::deferred_effects::{DeferredClientEffects, DeferredEffect};
-use super::sound_dispatch::dispatch_sim_sound_events;
+use super::sound_dispatch::dispatch_sim_sound_events_gated;
 use crate::app::input::messages::HudMessage;
 use crate::app::input::planning_mode::PlanningInputState;
 use crate::app::input::state::BandBoxState;
+use crate::app::match_audio::EvaNotificationThrottle;
 use crate::app::presentation::building_anim::SoundPlaybackInputs;
 use crate::app::sidebar_projection::SidebarModel;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue};
@@ -160,6 +161,8 @@ pub(crate) struct FrameClientBoundary<'a> {
     /// Sounds of the player's own automatic orders this game skips
     /// ([`crate::app::match_audio::QuietSounds`]).
     quiet: Option<&'a mut crate::app::match_audio::QuietSounds>,
+    /// Per-match EVA notification audio throttle and frame presentation clock.
+    eva_gate: Option<(&'a mut EvaNotificationThrottle, u64)>,
     /// True while a watcher is fast-forwarding with audio muted: skip
     /// synchronous one-shot sound/radar dispatch mid-tick (the frame tail
     /// syncs persistent looping handles in order instead).
@@ -192,6 +195,7 @@ impl<'a> FrameClientBoundary<'a> {
             defer_verdict_to_clip: false,
             eva_text: None,
             quiet: None,
+            eva_gate: None,
             catch_up_muted: false,
         }
     }
@@ -218,6 +222,15 @@ impl<'a> FrameClientBoundary<'a> {
     /// is what every headless and test frame uses.
     pub(crate) fn with_eva_text(mut self, sink: Option<&'a mut Vec<HudMessage>>) -> Self {
         self.eva_text = sink;
+        self
+    }
+
+    /// Gate EVA notification audio through the per-match compensation throttle.
+    pub(crate) fn with_eva_throttle(
+        mut self,
+        gate: Option<(&'a mut EvaNotificationThrottle, u64)>,
+    ) -> Self {
+        self.eva_gate = gate;
         self
     }
 
@@ -561,7 +574,11 @@ impl SoundBoundary for FrameClientBoundary<'_> {
         let defer_verdict_to_clip = self.defer_verdict_to_clip;
         let admit_radar = &mut *self.admit_radar;
         let mut quiet = self.quiet.as_deref_mut();
-        dispatch_sim_sound_events(
+        let eva_gate = self
+            .eva_gate
+            .as_mut()
+            .map(|(throttle, now_ms)| (&mut **throttle, *now_ms));
+        dispatch_sim_sound_events_gated(
             pending.iter().cloned().filter(|event| {
                 // The router says this line after the clip: see
                 // [`FrameClientBoundary::defer_verdict_to_clip`].
@@ -574,6 +591,7 @@ impl SoundBoundary for FrameClientBoundary<'_> {
             &mut |request| admit_radar(request, sim.session().tick(), rules),
             self.output,
             self.eva_text.as_deref_mut(),
+            eva_gate,
         );
         self.consume_queued_audio(sim, rules);
         self.delivered = delivered + pending.len();
