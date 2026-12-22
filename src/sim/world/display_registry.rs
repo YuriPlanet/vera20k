@@ -195,7 +195,8 @@ impl DrawView<'_> {
     /// a screen row: the smaller Y is farther right and draws first. A
     /// building's shadow falls to the right, so it then darkens its
     /// neighbour's pad instead of rejecting it. A building's slot anims and
-    /// damage fires share its place in the row, in submission order.
+    /// damage fires share its place in the row, in submission order; those of
+    /// an occupied Tank Bunker go by their own key ([`Self::bunker_group`]).
     fn tiebreak_y(&self, id: u64) -> Option<i32> {
         if let Some(entity) = self.entities.get(id) {
             return Some(entity_tiebreak_y(entity));
@@ -216,13 +217,15 @@ impl DrawView<'_> {
         self.terrain.get(&id).map(|object| object.world_coord().y)
     }
 
-    /// The Tank Bunker (`Bunker=yes`) that `id` belongs to: a slot animation or
+    /// The occupied Tank Bunker that `id` belongs to: a slot animation or
     /// damage fire of it, or the vehicle installed in it. Its front wall sorts
     /// 750 ahead of it, past a neighbour that stands in front of the bunker
-    /// (#6771), so the bunker and all it holds sort where the bunker stands,
-    /// and their own GetYSort orders them among themselves. Other buildings'
-    /// slot animations keep their own key: it draws a crane or a tower over a
-    /// vehicle standing behind the building, which nothing else does, since
+    /// (#6771), so these members sort where the bunker stands, and their own
+    /// GetYSort orders them among themselves. The walls also rise before the
+    /// vehicle is installed and fall after it is released: until both can sort
+    /// together, each keeps its own key and the wall stays in front. So do
+    /// other buildings' slot animations: that key draws a crane or a tower over
+    /// a vehicle standing behind the building, which nothing else does, since
     /// these animations write no depth.
     fn bunker_group(&self, id: u64) -> Option<u64> {
         let building = match self.entities.get(id) {
@@ -232,11 +235,8 @@ impl DrawView<'_> {
                 anim.building_slot().or_else(|| anim.damage_fire_slot())?.0
             }
         };
-        let entity = self.entities.get(building)?;
-        self.interner
-            .object_type_in_category(entity.type_ref(), entity.category().into(), self.rules?)
-            .is_some_and(|object| object.bunker)
-            .then_some(building)
+        self.entities.get(building)?.bunker.occupant()?;
+        Some(building)
     }
 
     /// Ground tuple for `DrawSlot`: the key it sorts at, the depth tiebreak
@@ -706,14 +706,15 @@ mod tests {
     /// #6771: the occupied Tank Bunker front wall (`SpecialAnimYSort=750`)
     /// drew over an adjacent 1x1 Psychic Tower. The wall and the installed tank
     /// sort at the bunker's key, while the wall's own key keeps it in front of
-    /// the tank. The same scene without `Bunker=yes` keeps the original order.
+    /// the tank. A bunker whose tank has just been released keeps the original
+    /// order, so its falling wall still hides the tank driving out.
     #[test]
     fn fix_original_bugs_keeps_bunker_wall_and_occupant_at_the_bunkers_ground_key() {
         use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
         use crate::sim::docking::bunker_link::BunkerLink;
         let mut rules = RuleSet::from_ini(&IniFile::from_str(
             "[BuildingTypes]\n0=NATBNK\n1=YAPSYT\n\
-             [NATBNK]\nStrength=100\nBunker=yes\n[YAPSYT]\nStrength=100\n\
+             [NATBNK]\nStrength=100\n[YAPSYT]\nStrength=100\n\
              [UnitTypes]\n0=TANK\n[TANK]\nStrength=100\n",
         ))
         .unwrap();
@@ -737,6 +738,9 @@ mod tests {
             );
             entity.position.set_sub_x_for_test(SimFixed::from_num(128));
             entity.position.set_sub_y_for_test(SimFixed::from_num(128));
+            if id == 1 {
+                entity.bunker.set_bunker_occupant_for_test(Some(3));
+            }
             sim.substrate.entities.insert_pair((entity, hot));
         }
         // Installed tank key 8192 = 7680 + 512, between the bunker and wall.
@@ -796,11 +800,14 @@ mod tests {
             [1, 3, 4, 2],
             "bunker, tank, wall, then the tower in front"
         );
-        rules.object_mut_for_test("NATBNK").unwrap().bunker = false;
+        let entities = &mut sim.substrate.entities;
+        let bunker = entities.get_mut(1).unwrap();
+        bunker.bunker.set_bunker_occupant_for_test(None);
+        entities.get_mut(3).unwrap().bunker.leave_bunker();
         assert_eq!(
             sim.ground_draw_order(Some(&rules)),
             [1, 2, 3, 4],
-            "another building's front animation keeps its own place"
+            "the falling wall stays in front of the tank driving out"
         );
     }
 

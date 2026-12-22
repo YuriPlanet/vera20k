@@ -21,9 +21,9 @@ pub struct DisplayLayer(u8);
 /// registration participate in picking. `ground_tiebreak` and
 /// `ground_internal` are zero in stock games. With FixOriginalBugs,
 /// `ground_tiebreak` holds the ground object's Y coordinate, so objects with
-/// equal GetYSort values draw right to left instead of by submission; a Tank
-/// Bunker's slot animations and installed vehicle sort at the bunker's key and
-/// tiebreak, and `ground_internal` keeps their own GetYSort order there.
+/// equal GetYSort values draw right to left instead of by submission; an
+/// occupied Tank Bunker's slot animations and vehicle sort at the bunker's key
+/// and tiebreak, and `ground_internal` keeps their own GetYSort order there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DrawSlot {
     pub layer: DisplayLayer,
