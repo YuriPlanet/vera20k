@@ -331,19 +331,16 @@ impl ProcessedRulesLayers {
 
     /// Campaign houses can introduce a country after the last rules pass.
     /// Retain the constructor defaults, even if a map section has the same
-    /// name. Its ID is spent immediately before the first referring house.
+    /// name. Its ID is spent immediately before the first referring house,
+    /// whose `[Houses]` row keys it here.
     pub(crate) fn register_campaign_countries(
         &mut self,
         map: &IniFile,
-    ) -> std::collections::BTreeMap<String, crate::rules::ruleset::CountryIdx> {
+    ) -> std::collections::BTreeMap<usize, crate::rules::ruleset::CountryIdx> {
         let state = &mut self.native_type_construction_trace.registry_state;
         let _ares = crate::rules::ares_switch::read_ares_way(state.reads_ares_way());
         let mut constructors = std::collections::BTreeMap::new();
-        let mut seen = std::collections::BTreeSet::new();
-        for (_, house, country) in super::scenario_house_rows(map) {
-            if !seen.insert(house.to_ascii_uppercase()) {
-                continue;
-            }
+        for (row, (_, _, country)) in super::scenario_house_rows(map).enumerate() {
             let family = RulesTypeFamily::Country;
             let Some(name) = country else {
                 // A missing key requires a first country at this point in
@@ -376,7 +373,7 @@ impl ProcessedRulesLayers {
             );
             if !events.is_empty() {
                 let slot = u16::try_from(index).expect("country limit fits in u16");
-                constructors.insert(house.to_owned(), crate::rules::ruleset::CountryIdx(slot));
+                constructors.insert(row, crate::rules::ruleset::CountryIdx(slot));
             }
         }
         constructors

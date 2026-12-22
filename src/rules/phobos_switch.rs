@@ -218,12 +218,13 @@
 //! `Psychedelic.StackingMode`). Phobos also reads the Ares-owned
 //! `Damage.Deployed` through its own parser for Temporal helpers; that read is
 //! kept out of the switch recorder so the Ares key still belongs to Ares.
-//! The mind-control threat delay (`[General]` and a WarheadType's
-//! `MindControl.ThreatDelay`), nonprovocative warheads (`Nonprovocative`),
-//! allied berserk (`[CombatDamage] AllowBerzerkOnAllies`), and the dropship
-//! loadout's `[Basic] DropshipLoadout.*` keys (`rules::phobos_dropship_loadout`).
-//! `AllowParallelAIQueues`, which
-//! Ares reads too, turns neither switch on.
+//! Phobos also turns on from the mind-control threat delay (`[General]` and a
+//! WarheadType's `MindControl.ThreatDelay`), nonprovocative warheads
+//! (`Nonprovocative`), allied berserk
+//! (`[CombatDamage] AllowBerzerkOnAllies`) and the dropship loadout's
+//! `[Basic] DropshipLoadout.*` keys (`rules::phobos_dropship_loadout`),
+//! whereas `AllowParallelAIQueues`, which Ares reads too, turns neither
+//! switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
 //! one, and the resolver's owner clears the aliases again if the master switch

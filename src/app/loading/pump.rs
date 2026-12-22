@@ -3018,14 +3018,12 @@ pub(crate) fn ensure_native_loading_atlas(
             wide,
             presentation.theme,
         );
-        if atlas.is_none() && !presentation.background_name.is_empty() {
-            anyhow::bail!(
-                "campaign loading assets unavailable for {}",
-                presentation.background_name
-            );
+        if atlas.is_some() {
+            log::info!("Native campaign loading atlas ready");
+        } else if !presentation.background_name.is_empty() {
+            log::warn!("Campaign loading screen unavailable; loading continues on a blank frame");
         }
         loading.show_campaign_art(presentation, ares_text_rgb, names, atlas);
-        log::info!("Native campaign loading atlas ready");
         return Ok(());
     }
     let variant = selected_loading_art_variant(frontend.chrome.screen(), loading);

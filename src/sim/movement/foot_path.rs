@@ -3009,7 +3009,7 @@ impl Simulation {
             })
             .map(|e| {
                 json!({"id":e.stable_id(),"type_name":self.interner.resolve(e.type_ref()),
-                    "owner_name":self.interner.resolve(e.owner()),"entity":e,
+                    "owner_name":self.house_display_name(e.owner()),"entity":e,
                     "team_present":self.team_script_vm.team_for_member(e.stable_id()).is_some(),
                     "type":format!("{:?}",self.interner.object_type(e.type_ref(), rules)),
                 })

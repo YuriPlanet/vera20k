@@ -189,10 +189,20 @@ pub fn ensure_skirmish_shell_chrome(
     let yr_original_style = options_profile.plays_yr_original_style();
     // VERA: the wide pages' art comes and goes with `[VERA] WideMainMenu=`.
     let wide = options_profile.wide_main_menu();
-    if shell_art
-        .skirmish_chrome()
-        .is_some_and(|atlas| atlas.yr_original_style == yr_original_style && atlas.wide == wide)
-    {
+    // Ares' country flags join the atlas when Ares.dll is loaded.
+    let extra_flags = process_assets
+        .native_rules()
+        .filter(|_| process_assets.reads_ares_way())
+        .map(|rules| rules.country_flag_files())
+        .unwrap_or_default();
+    if shell_art.skirmish_chrome().is_some_and(|atlas| {
+        atlas.yr_original_style == yr_original_style
+            && atlas.wide == wide
+            && crate::render::skirmish_shell_chrome::same_country_flag_files(
+                &atlas.country_flag_files,
+                &extra_flags,
+            )
+    }) {
         return true;
     }
 
@@ -206,16 +216,6 @@ pub fn ensure_skirmish_shell_chrome(
         return false;
     };
 
-    // Ares' country flags join the atlas when Ares.dll is loaded.
-    let ares = process_assets.reads_ares_way();
-    let extra_flags = if ares {
-        process_assets
-            .native_rules()
-            .map(|rules| rules.country_flag_files())
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
     // The player's pictures sit beside VERA.INI.
     let config = wide
         .then(|| crate::util::config::GameConfig::load().ok())

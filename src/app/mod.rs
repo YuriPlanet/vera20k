@@ -42,6 +42,11 @@ pub use vera20k_app_leaf::app::app_bundle;
 pub(crate) use vera20k_app_leaf::app::audio_runtime;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 mod browser_lifecycle;
+#[cfg(any(
+    all(test, tests_app),
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) mod browser_local_house;
 pub(crate) mod campaign_defeat;
 pub mod content_decoder;
 pub(crate) mod campaign_victory;

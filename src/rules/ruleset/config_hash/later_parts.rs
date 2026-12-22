@@ -13,13 +13,10 @@ use std::hash::{Hash, Hasher};
 
 use crate::util::state_hasher::StateHasher;
 
-use super::super::RuleSet;
+use super::super::{RadiationRules, RuleSet};
 
 /// One later part of the rules digest.
-#[allow(
-    dead_code,
-    reason = "the table starts empty, and only the key probe test reads `keys`"
-)]
+#[allow(dead_code, reason = "only the key probe test reads `keys`")]
 pub(in crate::rules) struct DigestPart {
     /// Folded before the part's first value: unique, ending in its version
     /// (`-v1`).
@@ -39,7 +36,28 @@ pub(in crate::rules) struct DigestPart {
 
 /// The later parts, oldest first. Append only: every entry folds into the
 /// digest peers and saves compare.
-pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[];
+pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[DigestPart {
+    tag: "phobos-radiation-building-damage-max-count-v1",
+    under: 0xE6BC_4DF9,
+    keys: &["RadBuildingDamageMaxCount"],
+    fold: fold_radiation_building_damage_max_count,
+}];
+
+/// How many hits one radiation site may land on a building in one pass: the
+/// `[Radiation]` limit and each type's own.
+fn fold_radiation_building_damage_max_count(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    let global = rules.radiation.building_damage_max_count;
+    let types: Vec<(&str, i32)> = rules
+        .radiation
+        .radiation_types
+        .building_damage_max_counts()
+        .collect();
+    let unset = global == RadiationRules::default().building_damage_max_count && types.is_empty();
+    if rules.phobos() && !unset {
+        global.hash(hasher);
+        types.hash(hasher);
+    }
+}
 
 /// The hasher a [`DigestPart`] folds into. The part's tag goes in before its
 /// first value, so a part that folds nothing leaves the digest as it was.

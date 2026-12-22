@@ -769,7 +769,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 
 ### 5.2 原版动作 0..145
 
-参数为 `ActionParams` 字段；原版用路径点处，API 用 `cell` 中的格子或路径点引用。
+参数为 `ActionParams` 字段；原版用路径点处，API 接受路径点引用、格子引用或对象（取其所在格子），写在目标中；目标为 `House` 时写在 `cell` 中。普通格子从 0.6.13 起可用，此前返回 `Unsupported`。地图外的格子返回 `NotFound`。
 
 版本 1 的层级见[第 9 节](#9-版本-1-清单)。
 
@@ -817,7 +817,7 @@ enum ActionTarget { Subject = 0, Other = 1, TagHolder = 2, Projectile = 3, House
 | 39 | — | — | — | 不开放 |
 | 40 | `SetVisibleMapArea` | 格子（左上角） | `value` 宽，`value2` 高 | |
 | 41 | `PlayAnimAt` | 格子 | `id` 动画 | Ares `MakeInfantry=` 所属规则 |
-| 42 | `DetonateWeaponAt` | 格子 | `id` 武器 | 同 `DetonateWeapon`，无来源 |
+| 42 | `DetonateWeaponAt` | 格子 | `id` 武器 | 原版触发动作：只有范围伤害、爆炸动画和闪光，没有辐射和碎片，无来源。完整引爆用 `DetonateWeapon` |
 | 43 | `PlayVoxelAnimAt` | 格子 | `id` 体素动画 | |
 | 44 | `IonStormStart` | — | `value` 持续时间 | 风暴进行中为 `Refused` |
 | 45 | `IonStormStop` | — | — | 无风暴为 `Refused` |
@@ -962,7 +962,7 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 | 1022 | `Modify` | 对象或 `House` | `id` 属性，`arg` 运算（`ModifierOp`），`arg2` 组，`value` 值，`value2` 帧数；`other` 来源（可选） | 加修饰器，同 `modify`；返回修饰器 | none | v1 |
 | 1023 | `RemoveModifiers` | 对象或 `House` | `arg2` 组；`id` 非 −1 时只限该属性 | 移除本模块来源在该组的修饰器 | none | v1 |
 | 1024 | `SetVar` | 对象、`House` 或 — | `id` 变量，`value` 值 | 写变量：对象作用域取目标对象，所属方作用域取 `House` 目标（为 0 时同 `ActionParams.house`），全局作用域忽略目标；同 `var_set` | none | v1 |
-| 1025 | `DetonateWeapon` | 格子 | `id` 武器；`other` 来源（可选） | 在格子中心直接引爆武器，不生成抛射体 | native | v1 |
+| 1025 | `DetonateWeapon` | 格子 | `id` 武器；`other` 来源（可选） | 在格子中心直接引爆一发该武器，没有飞行过程。从 0.6.12 起为完整引爆：范围伤害、辐射（`RadLevel`）和抛射体的 `ShrapnelWeapon`，条件与正常开火命中相同。目标是对象时，它就是弹头的目标：`MindControl`、`Temporal` 等自带效果的弹头作用于该对象，不再造成范围伤害，目标是普通格子时则不起作用。`Parasite` 不会寄生，`Airburst` 和 `Cluster` 不会增加弹数。只要范围伤害时用 `DetonateWarhead` | native | v1 |
 | 1026 | `DetonateWarhead` | 格子 | `id` 弹头，`value` 伤害；`other` 来源（可选） | 弹头范围伤害 | native | v1 |
 | 1027 | `CreateProjectile` | 对象或格子（起点） | `extra` 一个 `ProjectileSpec`；`other` 来源（击杀和经验归属，可为 0） | 从 `origin` 给出的位置创建抛射体，失败为 0；仅代码；返回抛射体 | native | later |
 | 1028 | `DetonateProjectile` | `Projectile` | — | 立即引爆 | native | later |
@@ -971,7 +971,7 @@ Ares 动作（未启用 Ares 时为 `Unsupported`）：
 | 1031 | `SetScore` | `House` | `value` 分数 | 设定分数 | none | v1 |
 | 1032 | `AddScore` | `House` | `value` 分数 | 增加分数 | none | v1 |
 | 1033 | `Log` | — | `text` | 写一行游戏内日志 | none | v1 |
-| 1034 | `Convert` | 对象 | `id` 类型，`value2` 帧数（0 永久；大于 0 时到期变回） | 改变类型，同 Ares 类型转换；与传送和运动互斥 | native | v1 |
+| 1034 | `Convert` | 对象 | `id` 类型，`value2` 帧数（0 永久；大于 0 时到期变回） | 改变类型，同 Ares 类型转换；启用 Phobos 时，奴隶、子机池和类型自带的 Phobos AttachEffect 也随新类型更新（0.6.11）；与传送和运动互斥 | native | v1 |
 | 1035 | `Push` | 对象 | `cell` 方向目标，`value` 距离（lepton；负数为远离；至多 2,048；0 结束推动），`value2` 帧数（1..255；0 或负数为每 64 lepton 一帧） | 沿地面推动使用 Drive、Ship、Walk、Mech 或 Hover 移动方式的车辆或步兵，叠加到它自己的移动上：每帧在移动方式的处理处、没有进行中的一步时，按 `MoveFrame` 一步的方式移动一份距离；某一步被拒绝时推动结束。新的推动替换旧的；传送、变形或离开游戏时结束。进行中时存档并计入哈希。其他对象和正在传送时为 `Refused`；不抛起 | native | preview |
 | 1036 | `Module` | 不限 | `id` 分派键；`text` 参数文本（可省略） | 运行模块动作，在模块阶段排队；记录的 `target` 为触发器中的目标选择，`args` 为参数文本的字符串 ID；具名节写作 `Action=Wasm:name` 或 `Action=Wasm:name(目标,文本)`，地图写作动作 1036（不带参数） | none | v1 |
 | 1037 | `CreateTeamUnlimited` | `House` | `id` TeamType | 启动小队，不受 Max 限制（同脚本动作 18）；返回小队 | native | later |

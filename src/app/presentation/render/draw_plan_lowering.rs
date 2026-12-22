@@ -535,6 +535,7 @@ impl NativeDisplayOrder {
             layer,
             id,
             ground_key,
+            ground_tiebreak: 0,
             registered,
             submission: self.ordered.len() as u64,
         });

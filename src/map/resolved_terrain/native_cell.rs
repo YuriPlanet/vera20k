@@ -1784,6 +1784,18 @@ impl ResolvedTerrainGrid {
     }
 }
 
+impl vera20k_values::values::target_kind::TargetTerrain for ResolvedTerrainGrid {
+    #[inline]
+    fn native_fixed_cell_index(&self, x: i16, y: i16) -> Option<usize> {
+        ResolvedTerrainGrid::native_fixed_cell_index(self, x, y)
+    }
+
+    #[inline]
+    fn shared_cell_dummy_coord(&self) -> (i32, i32) {
+        self.shared_cell_dummy().snapshot().coord
+    }
+}
+
 #[cfg(all(test, tests_map))]
 mod tests {
     use super::*;

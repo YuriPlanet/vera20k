@@ -313,7 +313,7 @@ module (merge timers into one function).
   `trigger_create`'s path, bound to the tagged types, saved with the registry. A
   mistake refuses the match with the section and key named.
 - More atomic actions through their owners: `Heal`, `SetMission` (the player's
-  MEGAMISSION order), `SpawnAnim`/`DetonateWeapon` at a cell (stock 41/42 owners),
+  MEGAMISSION order), `SpawnAnim` (stock 41's owner) and `DetonateWeapon` (a full detonation) at a cell,
   `AddExperience`, `AddAmmo`, `Teleport`, `ClearDisguise`, `ClearMindControl`,
   `Convert`, `SetScore`, `AddScore`; `SetProperty`, `Modify`, `RemoveModifiers` route
   to the `set` and modifier owners. Writes `Mission`, `Ammo`, `Online`. Trigger
@@ -1022,6 +1022,14 @@ each other while people watch.
   `src/app/frontend/desktop_options/tests.rs`, `src/ui/skirmish_shell/page.rs`,
   `src/ui/multiplayer_setup/tests.rs`, `src/app/spawn_probe.rs`, and
   `src/app/ui_modules/mod.rs`.
+
+## Done (Phobos parts of a type conversion, RFC 0.6.11)
+
+- With Phobos on, `convert_techno_type` (`src/sim/game_entity/type_conversion.rs`) ends
+  with the slaves (`convert_slave_manager`), the spawn pool (`convert_spawn_manager`) and
+  the type's own AttachEffects (`convert_phobos_attach_effects`), for every conversion.
+- Still open: the mind-control, temporal and airstrike managers, the parasite, the
+  locomotor target, the bomb sight and the move sound stay the old type's.
 
 ## Done (bot seat reads, RFC 0.6.10)
 
