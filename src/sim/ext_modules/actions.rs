@@ -33,7 +33,7 @@
 //! | 1022 | `Modify` | `SimHost::modify`, the modifier store's one entry |
 //! | 1023 | `RemoveModifiers` | `Simulation::remove_module_modifier_group` for the calling module's origin |
 //! | 1024 | `SetVar` | `write_module_var`, the writer `var_set` uses (`Simulation::set_module_var` for a declared variable, `Simulation::set_scenario_variable` for a Red Alert 2 one): global scope ignores the target, house scope takes the `House` target (0 the trigger house), object scope the target object |
-//! | 1025 | `DetonateWeapon` | `Simulation::detonate_weapon_at_cell`, stock action 42's owner (DoExplosionAt `0x006E2390`) at a cell, with the optional source for credit |
+//! | 1025 | `DetonateWeapon` | `Simulation::detonate_weapon_at_cell`: a bullet of the weapon exploding in place, with its radiation and shrapnel, and the optional source for credit. Stock action 42 (DoExplosionAt `0x006E2390`) stays area damage only |
 //! | 1026 | `DetonateWarhead` | `Simulation::detonate_warhead_at`, Apply_area_damage (`0x00489280`) at the cell center |
 //! | 1030 | `EndFor` | `Simulation::flag_house_to_win` / `flag_house_to_lose` (`0x004FC9E0` / `0x004FCBD0`) |
 //! | 1031 | `SetScore` | `Simulation::set_house_score` (`+0x54E8`) |
@@ -1318,8 +1318,8 @@ impl Run<'_, '_, '_, '_> {
         }
     }
 
-    /// DetonateWeapon: stock action 42's owner at a cell, crediting the
-    /// source.
+    /// DetonateWeapon: a full detonation of the weapon at a cell, crediting
+    /// the source.
     fn detonate_weapon(&mut self, target: i64) -> Act<i64> {
         let cell = self.map_cell(target)?;
         let rules = self.ctx.rules;
@@ -1331,10 +1331,14 @@ impl Run<'_, '_, '_, '_> {
         };
         let source = self.source()?;
         // The damage lands before the module reads on.
-        if self
-            .sim
-            .detonate_weapon_at_cell(rules, weapon, cell, source, self.ctx.frame_effects)
-        {
+        if self.sim.detonate_weapon_at_cell(
+            rules,
+            self.ctx.overlay_registry,
+            weapon,
+            cell,
+            source,
+            self.ctx.frame_effects,
+        ) {
             Ok(0)
         } else {
             status(Status::Refused)

@@ -803,7 +803,7 @@ Siehe [section 9](#9-version-1-inventory) für Version 1-Stufen.
 | 39 | — | — | — | Nicht verfügbar |
 | 40 | `SetVisibleMapArea` | Cell (top left) | `value` width, `value2` height |  |
 | 41 | `PlayAnimAt` | Zelle | `id` Animation | Ares `MakeInfantry=` Eigentumsregeln |
-| 42 | `DetonateWeaponAt` | Zelle | `id` Waffe | Identisch mit `DetonateWeapon` ohne Quelle |
+| 42 | `DetonateWeaponAt` | Zelle | `id` Waffe | Die ursprüngliche Trigger-Aktion: nur Flächenschaden, Explosion und Blitz, ohne Strahlung, Splitter und Quelle. `DetonateWeapon` detoniert die Waffe vollständig |
 | 43 | `PlayVoxelAnimAt` | Cell | `id` voxel animation |  |
 | 44 | `IonStormStart` | — | `value` Dauer | `Refused` wenn ein Sturm im Gange ist |
 | 45 | `IonStormStop` | — | — | `Refused` wenn kein Sturm im Gange ist |
@@ -948,7 +948,7 @@ Nummern dienen der Identität und werden nur angehängt. 1041 und 1044 sind rese
 | 1022 | `Modify` | Objekt oder `House` | `id` Eigenschaft, `arg` Operation (`ModifierOp`), `arg2` Gruppe, `value` Operand, `value2` Frames, `other` optionale Quelle | Fügt einen Modifikator hinzu und gibt ihn zurück, wie in `modify` | keine | v1 |
 | 1023 | `RemoveModifiers` | Objekt oder `House` | `arg2` Gruppe, beschränkt auf Eigenschaft `id`, sofern nicht −1 | Entfernt die Modifikatoren dieses Modulursprungs in der Gruppe | keine | v1 |
 | 1024 | `SetVar` | Objekt, `House` oder – | `id` Variable, `value` neuer Wert | Schreibt wie in `var_set`. Der Objektbereich verwendet das Zielobjekt. Der Hausbereich verwendet das Ziel `House` (0 wird wie bei `ActionParams.house` aufgelöst). Der globale Bereich ignoriert das Ziel | keine | v1 |
-| 1025 | `DetonateWeapon` | Zelle | `id` Waffe, `other` optionale Quelle | Detoniert die Waffe in der Zellenmitte, ohne ein Projektil zu erzeugen | nativ | v1 |
+| 1025 | `DetonateWeapon` | Zelle | `id` Waffe, `other` optionale Quelle | Lässt ein Geschoss der Waffe ohne Flug in der Zellenmitte explodieren. Ab 0.6.12 eine vollständige Detonation: Flächenschaden, Strahlung (`RadLevel`), `ShrapnelWeapon` des Projektils und Sondereffekte des Gefechtskopfs. `Airburst` teilt sich nicht. Nur für Flächenschaden dient `DetonateWarhead` | nativ | v1 |
 | 1026 | `DetonateWarhead` | Zelle | `id` Sprengkopf, `value` Schaden, `other` optionale Quelle | Verursacht Flächenschaden durch Sprengköpfe | nativ | v1 |
 | 1027 | `CreateProjectile` | Objekt oder Zelle (Ursprung) | `extra` eine `ProjectileSpec`, `other` Quelle für Tötungs- und Erfahrungspunkte (kann 0 sein) | Erstellt ein Projektil und gibt es an der durch `origin` angegebenen Position zurück, oder 0 bei Fehler. Nur Code | nativ | später |
 | 1028 | `DetonateProjectile` | `Projectile` | — | Detoniert sofort | nativ | später |

@@ -812,7 +812,7 @@ See [section 9](#9-version-1-inventory) for version 1 tiers.
 | 39 | — | — | — | Unavailable |
 | 40 | `SetVisibleMapArea` | Cell (top left) | `value` width, `value2` height | |
 | 41 | `PlayAnimAt` | Cell | `id` animation | Ares `MakeInfantry=` ownership rules |
-| 42 | `DetonateWeaponAt` | Cell | `id` weapon | Same as `DetonateWeapon` with no source |
+| 42 | `DetonateWeaponAt` | Cell | `id` weapon | The original trigger action: area damage, explosion and flash only, with no radiation or shrapnel and no source. `DetonateWeapon` detonates the weapon fully |
 | 43 | `PlayVoxelAnimAt` | Cell | `id` voxel animation | |
 | 44 | `IonStormStart` | — | `value` duration | `Refused` if a storm is in progress |
 | 45 | `IonStormStop` | — | — | `Refused` if no storm is in progress |
@@ -957,7 +957,7 @@ Numbers are the identity and are appended only. 1041 is reserved (`ApplyEffect`)
 | 1022 | `Modify` | Object or `House` | `id` property, `arg` operation (`ModifierOp`), `arg2` group, `value` operand, `value2` frames, `other` optional source | Adds and returns a modifier, as in `modify` | none | v1 |
 | 1023 | `RemoveModifiers` | Object or `House` | `arg2` group, restricted to property `id` unless −1 | Removes this module origin's modifiers in the group | none | v1 |
 | 1024 | `SetVar` | Object, `House` or — | `id` variable, `value` new value | Writes as in `var_set`. Object scope uses the target object. House scope uses the `House` target (0 resolves as for `ActionParams.house`). Global scope ignores the target | none | v1 |
-| 1025 | `DetonateWeapon` | Cell | `id` weapon, `other` optional source | Detonates the weapon at cell center without spawning a projectile | native | v1 |
+| 1025 | `DetonateWeapon` | Cell | `id` weapon, `other` optional source | Explodes a round of the weapon at cell center without a flight. From 0.6.12 this is a full detonation: area damage, radiation (`RadLevel`), the projectile's `ShrapnelWeapon` and the warhead's special effects. `Airburst` does not split. For area damage alone use `DetonateWarhead` | native | v1 |
 | 1026 | `DetonateWarhead` | Cell | `id` warhead, `value` damage, `other` optional source | Applies warhead area damage | native | v1 |
 | 1027 | `CreateProjectile` | Object or cell (origin) | `extra` one `ProjectileSpec`, `other` source for kill and experience credit (may be 0) | Creates and returns a projectile at the position given by `origin`, or 0 on failure. Code only | native | later |
 | 1028 | `DetonateProjectile` | `Projectile` | — | Detonates immediately | native | later |

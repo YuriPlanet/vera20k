@@ -337,7 +337,7 @@ module; a game refusal is `Err(Refused)`.
 | `add_passenger(transport, passenger)` | Boards at once if the transport would load it | v1 |
 | `set_property(target, prop, value)` | The action form of `set` | v1 |
 | `modify(target, prop, op, value, frames, group) -> Modifier`, `remove_modifiers(target, group, prop)` | Action forms of modifiers | v1 |
-| `detonate_weapon(at, weapon, source)` | Detonates a weapon at a cell or object without a projectile | v1 |
+| `detonate_weapon(at, weapon, source)` | Fully detonates a weapon at a cell or object without a flight: damage, radiation, shrapnel and warhead effects | v1 |
 | `detonate_warhead(at, warhead, damage)` | A warhead's area damage | v1 |
 | `fire_weapon(shooter, slot)`, `fire_weapon_at(shooter, slot, at)`, `fire_weapon_at_cell(shooter, slot, at)` | Fires weapon slot 0 or 1 now; `Refused` when it cannot fire (reloading, out of range) | v1 |
 | `launch_super_weapon(house, kind, at)` | Launches the house's superweapon | v1 |

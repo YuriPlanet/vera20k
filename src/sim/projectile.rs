@@ -1535,7 +1535,8 @@ pub enum ProjectileDetonationReason {
     /// the BulletClass cluster loop and its draws.
     DeathWeapon,
     /// Phobos `BulletExt::Detonate` (an AttachEffect `ExpireWeapon`,
-    /// `RevengeWeapon` or `ReflectDamage` shot): the bullet is created at the
+    /// `RevengeWeapon` or `ReflectDamage` shot, or a Wasm module's
+    /// `DetonateWeapon`): the bullet is created at the
     /// shot's coordinates and exploded at once, so it takes no cluster loop
     /// but keeps its real impact coordinate.
     AttachEffectShot,
