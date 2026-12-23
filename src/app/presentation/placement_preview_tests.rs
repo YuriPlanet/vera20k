@@ -188,6 +188,59 @@ fn a_buildup_that_is_the_body_previews_the_body_only_for_the_vera_option() {
 }
 
 #[test]
+fn a_shared_fallback_only_counts_when_it_is_the_loaded_body() {
+    let art = IniFile::from_str("[UXART]\nFoundation=1x1\nBuildup=UGART\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str("[BuildingTypes]\n0=SHARED\n[SHARED]\nImage=UXART\n"),
+        &art,
+    )
+    .unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+    let files: &[(&str, &[(u16, u16)])] = &[
+        ("UXART.SHP", &[(55, 30)]),
+        ("UGART.SHP", &[(10, 10), (20, 10), (10, 10), (20, 10)]),
+    ];
+    assert_eq!(
+        preview_of("distinct-buildup", files, &rules, "SHARED", true),
+        Some((1..2, Some((20, 10))))
+    );
+    assert_eq!(
+        preview_of("shared-buildup", &files[1..], &rules, "SHARED", true),
+        Some((0..1, Some((10, 10))))
+    );
+}
+
+#[test]
+fn upgrade_previews_use_the_installed_animations_theater_lookup() {
+    let art = IniFile::from_str("[GAUP]\nNewTheater=no\nStart=1\nLoopCount=1\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[BuildingTypes]\n0=HOST\n1=UPGRADE\n[Animations]\n0=GAUP\n\
+             [HOST]\nUpgrades=1\n[UPGRADE]\nImage=GAUP\nPowersUpBuilding=HOST\n",
+        ),
+        &art,
+    )
+    .unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+    let files: &[(&str, &[(u16, u16)])] = &[
+        ("GAUP.SHP", &[(10, 10), (20, 10)]),
+        ("GTUP.SHP", &[(30, 10), (40, 10)]),
+    ];
+    assert_eq!(
+        preview_of("anim-preferred", files, &rules, "UPGRADE", true),
+        Some((1..2, Some((20, 10))))
+    );
+    assert_eq!(
+        preview_of("body-only", files, &rules, "UPGRADE", false),
+        Some((0..1, Some((30, 10))))
+    );
+    assert_eq!(
+        preview_of("anim-missing", &files[1..], &rules, "UPGRADE", true),
+        Some((1..2, Some((40, 10))))
+    );
+}
+
+#[test]
 fn an_upgrade_previews_the_frame_its_host_shows_only_for_the_vera_option() {
     let art = IniFile::from_str(
         "[UGHELD]\nStart=3\nLoopStart=3\nLoopEnd=3\nLoopCount=-1\n\
