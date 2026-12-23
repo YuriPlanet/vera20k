@@ -574,26 +574,26 @@ pub(crate) fn lifted_z_adjust(lift_px: i32, class_term: i32) -> f32 {
 /// Only correct recessed pad pixels in columns covered by adjacent cliffs.
 /// Moving the whole building can hide its production animation, and raising
 /// the pad on flat ground can cover infantry walking past a corner.
-pub(super) fn building_z_gradient(
-    gradient: u32,
+/// Draw the correction read-only after the ordinary body so later units
+/// and animations still test against the original depth buffer.
+pub(super) fn yard_pad_overlay(
+    body: &crate::render::batch::SpriteInstance,
     fixes_original_bugs: bool,
     construction_yard: bool,
     foundation: (u16, u16),
     art: Option<&crate::rules::art_data::ArtEntry>,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     (x, y): (u16, u16),
-) -> u32 {
+) -> Option<crate::render::batch::SpriteInstance> {
     if !fixes_original_bugs
         || !construction_yard
         || foundation != (4, 4)
-        || gradient & native_z::Z_GRADIENT_ZSHAPE_FLAG == 0
+        || body.z_gradient & native_z::Z_GRADIENT_ZSHAPE_FLAG == 0
         || !art.is_some_and(|a| a.normal_z_adjust == 0 && a.z_shape_point_move == (0, 0))
     {
-        return gradient;
+        return None;
     }
-    let Some(terrain) = terrain else {
-        return gradient;
-    };
+    let terrain = terrain?;
     let cliff = |dx, dy| {
         terrain
             .cell(x.saturating_add(dx), y.saturating_add(dy))
@@ -614,7 +614,11 @@ pub(super) fn building_z_gradient(
             columns |= 0b11 << (8 - i);
         }
     }
-    gradient | (columns << native_z::Z_GRADIENT_YARD_PAD_SHIFT)
+    (columns != 0).then(|| {
+        let mut overlay = *body;
+        overlay.z_gradient |= columns << native_z::Z_GRADIENT_YARD_PAD_SHIFT;
+        overlay
+    })
 }
 
 /// Extra depth bias carried by every anim SHP draw in the original engine's
@@ -911,27 +915,34 @@ mod tests {
             tile
         });
         let normal = native_z::pack_building_z_gradient(true, true);
-        let gradient = |base, on, is_yard, size, entry, cell| {
-            building_z_gradient(base, on, is_yard, size, entry, Some(&terrain), cell)
+        let overlay = |base, on, is_yard, size, entry, cell| {
+            let body = crate::render::batch::SpriteInstance {
+                z_gradient: base,
+                z_adjust: -2.0,
+                ..Default::default()
+            };
+            let pad = yard_pad_overlay(&body, on, is_yard, size, entry, Some(&terrain), cell)?;
+            assert_eq!(pad.z_adjust, body.z_adjust);
+            Some(pad.z_gradient)
         };
-        let pad = |cell| gradient(normal, true, true, (4, 4), yard, cell);
+        let pad = |cell| overlay(normal, true, true, (4, 4), yard, cell);
         let shift = native_z::Z_GRADIENT_YARD_PAD_SHIFT;
-        assert_eq!(pad((2, 2)), normal | (0b0110000110 << shift));
-        assert_eq!(pad((2, 3)), normal | (0b1100000000 << shift));
-        assert_eq!(pad((3, 2)), normal | (0b0000000011 << shift));
-        assert_eq!(pad((8, 8)), normal, "flat ground");
-        assert_eq!(pad((12, 12)), normal, "map edge");
+        assert_eq!(pad((2, 2)), Some(normal | (0b0110000110 << shift)));
+        assert_eq!(pad((2, 3)), Some(normal | (0b1100000000 << shift)));
+        assert_eq!(pad((3, 2)), Some(normal | (0b0000000011 << shift)));
+        assert_eq!(pad((8, 8)), None, "flat ground");
+        assert_eq!(pad((12, 12)), None, "map edge");
         let cell = (2, 2);
-        assert_eq!(gradient(normal, false, true, (4, 4), yard, cell), normal);
-        assert_eq!(gradient(normal, true, false, (4, 4), yard, cell), normal);
-        assert_eq!(gradient(normal, true, true, (2, 2), yard, cell), normal);
+        assert!(overlay(normal, false, true, (4, 4), yard, cell).is_none());
+        assert!(overlay(normal, true, false, (4, 4), yard, cell).is_none());
+        assert!(overlay(normal, true, true, (2, 2), yard, cell).is_none());
         for name in ["DEPTH", "MOVED"] {
             let custom = Some(art.get(name).expect("custom yard art"));
-            assert_eq!(gradient(normal, true, true, (4, 4), custom, cell), normal);
+            assert!(overlay(normal, true, true, (4, 4), custom, cell).is_none());
         }
         for (mask, extended) in [(false, true), (true, false), (false, false)] {
             let base = native_z::pack_building_z_gradient(mask, extended);
-            assert_eq!(gradient(base, true, true, (4, 4), yard, cell), base);
+            assert!(overlay(base, true, true, (4, 4), yard, cell).is_none());
         }
     }
 

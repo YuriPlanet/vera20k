@@ -1148,19 +1148,9 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             );
             (
                 lifted_z_adjust(lift_px, normal_z_adjust + SHP_DRAW_Z_ADJUST_PX),
-                super::helpers::building_z_gradient(
-                    native_z::pack_building_z_gradient(
-                        zshape,
-                        entry.is_some_and(|entry| entry.extended),
-                    ),
-                    rules.is_some_and(|rules| rules.fixes_original_bugs()),
-                    !draws_buildup
-                        && door_body.is_none()
-                        && object_type.is_some_and(|o| o.construction_yard),
-                    foundation,
-                    structure_entry,
-                    terrain,
-                    (pos.rx(), pos.ry()),
+                native_z::pack_building_z_gradient(
+                    zshape,
+                    entry.is_some_and(|entry| entry.extended),
                 ),
                 [origin.0 as f32, origin.1 as f32],
             )
@@ -1251,6 +1241,26 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                     target,
                     instance,
                 });
+                if !draws_buildup
+                    && door_body.is_none()
+                    && let Some(object) = object_type
+                    && let Some(pad) = super::helpers::yard_pad_overlay(
+                        &instance,
+                        rules.is_some_and(|rules| rules.fixes_original_bugs()),
+                        object.construction_yard,
+                        object.foundation.dimensions(),
+                        structure_entry,
+                        terrain,
+                        (pos.rx(), pos.ry()),
+                    )
+                {
+                    building_pieces.push(PlannedBuildingPieceInstance {
+                        kind: BuildingPieceKind::Body,
+                        policy: BlitPolicy::z_read(SpriteEncoding::Plain),
+                        target,
+                        instance: pad,
+                    });
+                }
                 // DrawSHP's shadow arm (`0x00705E00`) follows whichever
                 // image GetImage returned, the Buildup included.
                 if let Some(body_entry) = entry

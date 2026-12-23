@@ -653,25 +653,37 @@ fn yard_pad_beats_the_cliff_without_covering_its_animation_or_nearer_units() {
     for fixed in [false, true] {
         let mut yard = Layer::solid(Shader::SpriteWrite, BLUE, -2.0);
         yard.instance.z_gradient = super::native_z::pack_building_z_gradient(true, true);
-        if fixed {
-            // Only the left half of this eight-pixel mask meets the cliff.
-            yard.instance.z_gradient |= 1 << (super::native_z::Z_GRADIENT_YARD_PAD_SHIFT + 4);
-        }
         // The eight-row body starts at -9 relative to the default depth.
-        // Recessed corners lose to a cliff at -8. A raised detail at -13
+        // Recessed corners lose to a cliff at -6. A raised detail at -13
         // must keep its depth against an animation at -14.
         yard.z_bytes.fill(128 - 14);
         yard.z_bytes[1] = 128 + 4;
         yard.z_bytes[2] = 128 + 4;
-        let cliff = Layer::solid(Shader::Terrain, RED, -8.0);
+        let cliff = Layer::solid(Shader::Terrain, RED, -6.0);
+        let mut layers = vec![cliff, yard.clone()];
+        if fixed {
+            // Only the left half of this eight-pixel mask meets the cliff.
+            yard.shader = Shader::SpriteRead;
+            yard.instance.z_gradient |= 1 << (super::native_z::Z_GRADIENT_YARD_PAD_SHIFT + 4);
+            layers.push(yard);
+        }
         let mut front = Layer::solid(Shader::SpriteRead, GREEN, -14.0);
         front.hole(0, 0);
         front.hole(2, 0);
+        front.hole(3, 0);
         front.hole(4, 0);
         let mut behind_detail = Layer::solid(Shader::SpriteRead, RED, -11.0);
         behind_detail.hole(0, 0);
         behind_detail.hole(4, 0);
-        let pixels = gpu.render(&[cliff, yard, behind_detail, front]);
+        behind_detail.hole(3, 0);
+        // This unit beats the cliff but would lose to the corrected corner
+        // if the overlay wrote its own depth.
+        let mut unit = Layer::solid(Shader::SpriteRead, GREEN, -8.0);
+        for x in [0, 1, 2, 4] {
+            unit.hole(x, 0);
+        }
+        layers.extend([behind_detail, front, unit]);
+        let pixels = gpu.render(&layers);
         assert_eq!(pixels[0], if fixed { BLUE } else { RED }, "pad corner");
         assert_eq!(pixels[1], GREEN, "animation over the body");
         assert_eq!(pixels[2], BLUE, "raised detail");

@@ -310,15 +310,8 @@ fn frozen_building_pieces(
         instance.z_gradient = if body.no_zshape {
             pack_z_gradient(ZGradient::Flat, false)
         } else {
-            super::helpers::building_z_gradient(
-                native_z::pack_building_z_gradient(mask.is_some(), entry.extended),
-                input.rules.fixes_original_bugs(),
-                object.construction_yard,
-                foundation,
-                art,
-                input.terrain,
-                cell,
-            ) | native_z::shp_frame_flag(entry.extended)
+            native_z::pack_building_z_gradient(mask.is_some(), entry.extended)
+                | native_z::shp_frame_flag(entry.extended)
         };
         if let Some((frame, anchor)) = mask {
             let origin = native_z::zshape_origin(
@@ -335,6 +328,17 @@ fn frozen_building_pieces(
             instance.draw_state.fx_params[3] = skips.slot(input.atlas, &body_key, entry, skip);
         }
         pieces.push(piece(entry, instance, RenderZPolicy::ReadWrite));
+        if let Some(pad) = super::helpers::yard_pad_overlay(
+            &instance,
+            input.rules.fixes_original_bugs(),
+            object.construction_yard,
+            foundation,
+            art,
+            input.terrain,
+            cell,
+        ) {
+            pieces.push(piece(entry, pad, RenderZPolicy::ReadOnly));
+        }
     }
     //4D1FCB..4D200A always attempts frame + image-frame-count/2. It does
     // not ask the live Techno shadow/visual-state predicate (705E00).
