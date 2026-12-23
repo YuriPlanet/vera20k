@@ -256,6 +256,38 @@ fn an_upgrade_previews_the_frame_its_host_shows_only_for_the_vera_option() {
     }
 }
 
+#[test]
+fn upgrade_previews_follow_the_animation_counter_and_direction() {
+    let units = IniFile::from_str(
+        "[BuildingTypes]\n0=HOST\n1=UPGRADE\n[Animations]\n0=UPART\n\
+         [HOST]\nUpgrades=1\n[UPGRADE]\nImage=UPART\nPowersUpBuilding=HOST\n",
+    );
+    let frames = [(10, 10), (11, 10), (12, 10), (13, 10), (14, 10), (15, 10)];
+    for (settings, expected) in [
+        // The animation counter keeps the low byte. Both 0 and 1 play once.
+        ("LoopCount=256", 1),
+        ("LoopCount=257", 1),
+        ("LoopCount=258", 2),
+        ("LoopCount=-1\nPingPong=yes", 1),
+        ("Reverse=yes\nLoopEnd=3\nLoopCount=1", 3),
+        ("Reverse=yes\nLoopEnd=3\nLoopCount=-1", 4),
+        ("Reverse=yes\nLoopEnd=-1\nEnd=4\nLoopCount=2", 5),
+        ("Reverse=yes\nShadow=yes\nLoopCount=256", 3),
+    ] {
+        let art = IniFile::from_str(&format!("[UPART]\nStart=1\nLoopStart=2\n{settings}\n"));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&units, &art).unwrap();
+        let mut registry = ArtRegistry::from_ini(&art);
+        registry.bind_anim_frame_count_for_test("UPART", frames.len() as i32);
+        rules.install_art_data(registry);
+        let files: &[(&str, &[(u16, u16)])] = &[("UPART.SHP", &frames)];
+        assert_eq!(
+            preview_of("playback", files, &rules, "UPGRADE", true),
+            Some((expected..expected + 1, Some(frames[expected]))),
+            "{settings}"
+        );
+    }
+}
+
 /// The building's own art draws where this is `None`.
 #[test]
 fn a_custom_shape_that_does_not_load_leaves_the_buildings_own_art() {

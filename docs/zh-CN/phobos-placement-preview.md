@@ -48,7 +48,7 @@ PlacementPreview.Translucency=          ; 0|25|50|75；未设置继承全局
 
 - 没有自身美术的围墙使用其 `ToOverlay=` 覆盖物的美术。
 - `Buildup=` 指向自身主体 SHP 的建筑（例如某些带动画的闸门）显示主体的第 0 帧，而不是该 SHP 的中间帧。建筑升级则显示下一条所述的帧。
-- 没有单独建造动画的建筑升级（`PowersUpBuilding=`）显示其 `Image=` 所指动画（由宿主建筑播放）的一帧：该动画会循环时为 `LoopStart=`，否则为 `Start=`。若动画会结束，或会接着播放其 `Next=`，宿主建筑之后显示的画面可能不同。`PlacementPreview.ShapeFrame=` 仍可覆盖该帧。
+- 没有单独建造动画的建筑升级（`PowersUpBuilding=`）使用 `Image=` 指定的动画。预览显示循环重新开始时的帧，通常是 `LoopStart=`。只播放一次或来回播放的动画显示首帧。倒放动画从另一端开始播放和循环。`PlacementPreview.ShapeFrame=` 仍然优先。预览不会切换到 `Next=` 指定的后续动画。
 
 使用 `Picture=` 绘制的建筑不适用以上各项。
 

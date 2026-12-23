@@ -146,6 +146,28 @@ pub(crate) fn bounce_spawn_count(
     roll_a.wrapping_add(roll_b)
 }
 
+/// Physical SHP frame for a preview of an installed building animation.
+/// Building slots request one cycle of the type's own loop count. Use the
+/// restart frame to skip a construction lead-in. A one-shot or ping-pong
+/// animation has no regular restart, so show its initial frame.
+pub fn building_anim_preview_frame(config: &crate::rules::art_data::AnimTypeRuntimeConfig) -> i32 {
+    let restarts = !config.ping_pong && ai::native_loop_remaining(config.loop_count, 1) > 1;
+    if config.reverse {
+        // Reverse playback starts one stage before the loop end and
+        // restarts at the end itself. The building draws stages relative
+        // to Start. Unbound art has no reliable end yet.
+        let Some((_, end)) = spawn::effective_bounds(config) else {
+            return config.start;
+        };
+        let stage = if restarts { end } else { end.wrapping_sub(1) };
+        config.start.wrapping_add(stage)
+    } else if restarts {
+        config.loop_start
+    } else {
+        config.start
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnimDrawDetailInput {
     pub frame_rate_below_minimum: bool,

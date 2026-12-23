@@ -336,13 +336,8 @@ pub(crate) fn building_preview_shp(
         .or_else(|| first_preview_shp(assets, &body, |_| body_frame, explicit_frame))
 }
 
-/// The frame a building upgrade (`PowersUpBuilding=`) previews at, 0 for any
-/// other building. The host plays the upgrade's `Image=` as an animation
-/// (`sim::building_upgrades::try_install_building_upgrade`), which starts at
-/// `Start=` and, when it repeats, returns to `LoopStart=`
-/// (`0x0042477B..0x004247AB`). The frames before that can be the upgrade
-/// still being built. An animation that ends or goes on to its `Next=` leaves
-/// this frame; what the host shows after it is not followed here.
+/// An installed upgrade plays its Image as a building animation. The
+/// preview shows a single frame and does not follow a later `Next=`.
 fn installed_upgrade_frame(rules: &RuleSet, object: &ObjectType) -> usize {
     if object.building_upgrade().host().is_none() {
         return 0;
@@ -350,16 +345,9 @@ fn installed_upgrade_frame(rules: &RuleSet, object: &ObjectType) -> usize {
     rules
         .art()
         .anim_runtime_config(&object.image)
-        .map_or(0, |config| {
-            // A count of 0 plays once, as 1 does (`0x004226BF`).
-            let repeats = !matches!(config.loop_count, 0 | 1);
-            let frame = if repeats {
-                config.loop_start
-            } else {
-                config.start
-            };
-            usize::try_from(frame).unwrap_or(0)
-        })
+        .map(crate::sim::anim_class::building_anim_preview_frame)
+        .and_then(|frame| usize::try_from(frame).ok())
+        .unwrap_or(0)
 }
 
 /// The body SHP names a preview tries in order. `vera_fallbacks` adds

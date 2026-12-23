@@ -50,7 +50,7 @@ Mit dieser Option nehmen drei Arten von Gebäuden eine andere Grafik als unten b
 
 - Eine Mauer ohne eigene Grafik nimmt die Grafik ihres `ToOverlay=`-Overlays.
 - Ein Gebäude, dessen `Buildup=` sein eigenes Gebäude-SHP nennt, etwa ein animiertes Tor, zeigt dessen Frame 0 und nicht die Mitte dieses SHP. Eine Erweiterung zeigt stattdessen den im nächsten Punkt genannten Frame.
-- Eine Gebäudeerweiterung (`PowersUpBuilding=`) ohne separaten Aufbau zeigt einen Frame der in ihrem `Image=` genannten Animation, die das Trägergebäude abspielt: `LoopStart=`, wenn diese sich wiederholt, sonst `Start=`. Endet die Animation oder geht sie in ihr `Next=` über, kann das Trägergebäude danach etwas anderes zeigen. `PlacementPreview.ShapeFrame=` überschreibt den Frame weiterhin.
+- Eine Erweiterung (`PowersUpBuilding=`) ohne eigene Aufbauanimation nutzt die unter `Image=` angegebene Animation. Die Vorschau zeigt das Bild, bei dem die Schleife neu beginnt, normalerweise `LoopStart=`. Bei einmaligen und Pingpong-Animationen zeigt sie das erste Bild. Rückwärts laufende Animationen beginnen am anderen Ende. `PlacementPreview.ShapeFrame=` hat Vorrang. Eine Folgeanimation unter `Next=` wird nicht angezeigt.
 
 Für Gebäude, die aus einem `Picture=` gezeichnet werden, gilt nichts davon.
 

@@ -66,11 +66,12 @@ With this option on, three kinds of building take other art than below:
 - A building whose `Buildup=` names its own body SHP, as an animated gate's
   can, shows the body's frame 0, not the middle of that SHP. An upgrade shows
   the frame below instead.
-- A building upgrade (`PowersUpBuilding=`) without a separate buildup shows a
-  frame of the animation its `Image=` names, which its host plays: `LoopStart=`
-  when that repeats, else `Start=`. An animation that ends or goes on to its
-  `Next=` can leave the host showing something else.
-  `PlacementPreview.ShapeFrame=` still overrides the frame.
+- An upgrade (`PowersUpBuilding=`) without a separate buildup uses the animation
+  named by `Image=`. The preview shows the frame where the animation restarts,
+  normally `LoopStart=`. One-shot and ping-pong animations show their first
+  frame. Reverse animations start and restart from the other end.
+  `PlacementPreview.ShapeFrame=` overrides this choice. The preview does not
+  follow a later `Next=` animation.
 
 Buildings drawn from a `Picture=` take none of these.
 
