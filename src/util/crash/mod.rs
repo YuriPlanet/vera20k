@@ -385,6 +385,13 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         dump_status,
         system_evidence_hint(),
     ));
+    let integrity = crate::util::logging::log_integrity();
+    report.push_str(&format!(
+        "log_incomplete={}\nlog_dropped_records={}\nlog_error_overflow={}\n",
+        integrity.incomplete(),
+        integrity.dropped,
+        integrity.error_overflow,
+    ));
     report.push_str("heartbeat=");
     report.push_str(&heartbeat);
     report.push('\n');

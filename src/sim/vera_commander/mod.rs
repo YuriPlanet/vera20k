@@ -65,11 +65,11 @@ const REPAIR_ENGINEERS_MOST: usize = 3;
 /// Whether VERA AI decision logging is active.
 ///
 /// Unit tests always capture lines into their local `Vec<String>` buffers,
-/// while production builds skip all log formatting unless `vera_ai=info` is
+/// while production builds skip all log formatting unless `vera_ai=debug` is
 /// enabled. Simulation state and orders never depend on this flag.
 #[inline]
 pub(crate) fn logging_enabled() -> bool {
-    cfg!(test) || log::log_enabled!(target: "vera_ai", log::Level::Info)
+    cfg!(test) || log::log_enabled!(target: "vera_ai", log::Level::Debug)
 }
 
 /// The commander's dice for one think, from one draw of the match's
@@ -1997,10 +1997,10 @@ fn rebuilds_barracks(
 }
 
 fn report(sim: &Simulation, owner: InternedId, frame: u32, log: Vec<String>) {
-    if log::log_enabled!(target: "vera_ai", log::Level::Info) {
+    if log::log_enabled!(target: "vera_ai", log::Level::Debug) {
         let name = sim.house_display_name(owner);
         for line in log {
-            log::info!(target: "vera_ai", "{name} f={frame}: {line}");
+            log::debug!(target: "vera_ai", "{name} f={frame}: {line}");
         }
     }
 }

@@ -165,6 +165,7 @@ pub fn initialize() {
     let console = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let error = format!("Runtime error: {info}");
+        crate::util::logging::append_memory_log(&format!("[panic] {error}"));
         // A worker reaches neither the host nor the page: its message waits
         // for the main thread, which panics with it (`SimHost`).
         #[cfg(feature = "wasm-threads")]
@@ -185,7 +186,7 @@ pub fn initialize() {
         status(&error);
         console(info);
     }));
-    let _ = console_log::init_with_level(log::Level::Info);
+    let _ = crate::util::logging::init_memory_logger("info", browser_console_line);
     // The page's first status lines come before the engine reads its
     // settings: they follow the browser's languages until then.
     crate::i18n::init(None, None);
@@ -223,6 +224,22 @@ pub fn initialize() {
             })
         },
     );
+}
+
+fn browser_console_line(line: &str) {
+    web_sys::console::log_1(&JsValue::from_str(line));
+}
+
+/// The browser build's bounded in-memory log text for the page's diagnostics
+/// and error UI. It never reads a local file or creates crash directories.
+#[wasm_bindgen]
+pub fn wasm_log_text() -> String {
+    crate::util::logging::memory_log_text()
+}
+
+#[wasm_bindgen]
+pub fn clear_wasm_log() {
+    crate::util::logging::clear_memory_log();
 }
 
 fn relative_path(name: &str) -> Result<(), JsValue> {

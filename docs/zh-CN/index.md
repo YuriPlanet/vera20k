@@ -80,6 +80,7 @@ lang: zh-CN
 - [大厅玩家颜色](skirmish-colors.md)：大厅列出的三十种颜色，以及供 mod 自定义的 `[SkirmishColors]`。
 - [界面布局](interface-layout.md)：`veraui.ini`，供 mod 自定义侧边栏、命令栏及其各部件的位置。
 - [VERA AI](vera-ai.md)：遭遇战与联机对局所玩的更强电脑对手，以及把原版游戏 AI 换回来的选项框。
+- [日志与崩溃诊断](logging.md)：日志行格式、队列上限、紧急日志、崩溃报告与浏览器日志导出。
 - [电脑玩家选择最近的敌人](ai-nearest-enemy.md)：`[General] AINearestEnemy=` 让混战中的电脑玩家不把人类选为敌人。
 - [跳跃喷气机降落在被占格旁](jumpjet-land-nearby.md)：`[JumpjetControls] LandNearby=` 让被拒绝降落的夜鹰改降最近的空格。
 - [平滑 Jumpjet 朝向](jumpjet-smooth-facing.md)：`[JumpjetControls] SmoothFacing=` 让夜鹰起飞与卸载时不再甩动躯体。

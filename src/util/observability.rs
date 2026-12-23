@@ -303,6 +303,21 @@ pub fn snapshot() -> StallSnapshot {
     HEARTBEATS.snapshot(now_stamp())
 }
 
+/// Milliseconds since the process-wide monotonic origin used by heartbeats.
+/// Log lines carry this beside the wall clock so stalls can be matched to
+/// watchdog reports without depending on wall-clock adjustments.
+pub fn monotonic_millis() -> u64 {
+    origin().elapsed().as_millis() as u64
+}
+
+/// Frame and simulation-tick context for a log record, if either has advanced.
+/// Startup records and background work before a frame or tick return `None`.
+pub fn log_context() -> Option<(u64, u64)> {
+    let frame = read_counter(&HEARTBEATS.main_frame_seq);
+    let tick = read_counter(&HEARTBEATS.sim_ticks);
+    (frame != 0 || tick != 0).then_some((frame, tick))
+}
+
 /// The current heartbeat snapshot as one compact JSON object for `report.txt`.
 pub fn heartbeat_json() -> String {
     let snapshot = snapshot();
@@ -789,6 +804,8 @@ fn start_native_watchdog() {
         .spawn(move || {
             let thresholds = Thresholds::default();
             let mut tracker = WatchdogTracker::new(&thresholds);
+            let mut log_backlog_since: Option<Instant> = None;
+            let mut last_log_alert: Option<Instant> = None;
             let (lock, wake) = &*thread_stop;
             loop {
                 let guard = lock
@@ -824,6 +841,28 @@ fn start_native_watchdog() {
                         );
                     }
                     None => {}
+                }
+                let backlog = crate::util::logging::log_queue_backlog();
+                if backlog > 0 {
+                    let since = *log_backlog_since.get_or_insert(now);
+                    let stalled_for = now.saturating_duration_since(since);
+                    let due = last_log_alert.is_none_or(|last| {
+                        now.saturating_duration_since(last) >= thresholds.repeat
+                    });
+                    if stalled_for >= Duration::from_secs(2) && due {
+                        let message = format!(
+                            "log writer stalled: {backlog} queued records pending for {:.1}s",
+                            stalled_for.as_secs_f64()
+                        );
+                        // The writer thread itself may be the stalled component;
+                        // bypass it so the report reaches disk.
+                        crate::util::logging::write_watchdog_emergency(&message);
+                        last_log_alert = Some(now);
+                        log::error!(target: "watchdog", "{message}");
+                    }
+                } else {
+                    log_backlog_since = None;
+                    last_log_alert = None;
                 }
             }
         });

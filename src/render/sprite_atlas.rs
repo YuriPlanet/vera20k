@@ -1647,7 +1647,7 @@ impl SpriteAtlas {
                 pages.push(texture);
                 let page = pages.len() - 1;
                 growth_indices.insert(page, source_indices);
-                log::info!("Sprite atlas growth page {page} ({}x{})", size[0], size[1]);
+                log::debug!("Sprite atlas growth page {page} ({}x{})", size[0], size[1]);
                 (page, size)
             },
         );

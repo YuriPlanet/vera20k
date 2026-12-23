@@ -822,7 +822,7 @@ impl SimWorker {
         let (jobs, returned) = (Arc::new(Handoff::default()), Arc::new(Handoff::default()));
         let (job_queue, send_back) = (Arc::clone(&jobs), Arc::clone(&returned));
         std::thread::Builder::new()
-            .name("simulation".into())
+            .name("sim".into())
             // The main thread's size: a tick recurses as deep there.
             .stack_size(crate::util::GAME_STACK_BYTES)
             .spawn(move || run_jobs(&job_queue, &send_back))

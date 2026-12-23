@@ -1,30 +1,46 @@
 //! Logging initialization helpers.
 //!
 //! Binaries route `log` records into a file under `logs/` in the current
-//! working directory, or to stderr. Each record is one line,
-//! `[2026-10-18T20:44:36Z INFO  module::path] message`, with the time in UTC.
-//! The live log stays at `logs/<name>.log`, like Forge's `latest.log`, so
-//! readers that follow one path keep working. Each start-up slices the
-//! previous run into `logs/<name>-<UTC stamp>.log.gz`; a log that grows past
-//! 10 MB is sliced the same way mid-run. Only a bounded number of archives
-//! is kept, and the oldest are deleted.
+//! working directory, or to stderr. Each record is one line:
+//!
+//! ```text
+//! [2026-12-22T21:24:31.482Z +8493.412 I main f=234772 t=119252 vera_ai] message
+//! ```
+//!
+//! The wall-clock timestamp is UTC with milliseconds, the second field is
+//! monotonic seconds since the process origin, the letter is the level
+//! (`E`/`W`/`I`/`D`/`T`), followed by the thread name and optional frame/tick
+//! context when a frame or simulation tick has run. The live log stays at
+//! `logs/<name>.log`, like Forge's `latest.log`, so readers that follow one
+//! path keep working. Each start-up slices the previous run into
+//! `logs/<name>-<UTC stamp>.log.gz`; a log that grows past 10 MB is sliced the
+//! same way mid-run. Only a bounded number of archives is kept, and the oldest
+//! are deleted.
+//!
+//! Records enter a bounded queue. When it fills, `Info`/`Debug`/`Trace` lines
+//! are dropped and summarised later as `dropped N`; `Error`/`Fatal` use a
+//! separate priority queue and, if that is full too, are appended directly to
+//! `logs/<name>-emergency.log` and flagged via `error_overflow=true`.
 //!
 //! `RUST_LOG` filters records as env_logger did: comma-separated directives,
 //! each a level (`warn`), a target prefix (`vera20k_core::sim`, all levels) or
 //! both (`wgpu_hal=error`); the longest matching prefix wins. A `/text` suffix
 //! keeps only messages containing `text`.
 
-use crate::util::time::{SystemTime, UNIX_EPOCH};
+use crate::util::time::{Instant, SystemTime, UNIX_EPOCH};
 use std::backtrace::Backtrace;
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{OnceLock, mpsc};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::thread::{JoinHandle, ThreadId};
 use std::time::Duration;
 
-use log::{LevelFilter, Log, Metadata, Record};
+use log::{Level, LevelFilter, Log, Metadata, Record};
 
 /// Panics currently inside the hook; independent of the thread-local recursion
 /// guard so one stuck panic cannot disable the 5-second flush timeout for
@@ -37,6 +53,14 @@ static LOG_INSTANCE_LOCK: OnceLock<crate::util::single_instance::LogLock> = Once
 /// The file [`init_file_logger`] opened, for messages that point the player
 /// at it.
 static LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
+/// Direct overflow path for records that could not enter the bounded queues.
+static EMERGENCY_LOG: OnceLock<PathBuf> = OnceLock::new();
+/// Queue counters of the installed file logger, read by crash reports and the
+/// watchdog.
+static LOG_QUEUE_STATS: OnceLock<Arc<QueueStats>> = OnceLock::new();
+/// Thread that initialized the logger; unnamed threads checking this id are
+/// reported as `main`, while unnamed third-party threads stay `unnamed`.
+static MAIN_THREAD_ID: OnceLock<ThreadId> = OnceLock::new();
 
 #[cfg(feature = "telemetry")]
 #[path = "logging_telemetry.rs"]
@@ -52,6 +76,7 @@ pub use telemetry::{enable_telemetry_capture, ring};
 /// rotating the live log; a second main game process gets an `AlreadyExists`-style
 /// refusal reported as `io::ErrorKind::WouldBlock`.
 pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<PathBuf> {
+    mark_main_thread();
     // A platform that hands the engine a data directory (Android) keeps its
     // logs there; desktop launches keep the working-directory convention.
     let mut log_dir = match crate::util::platform_dir::get() {
@@ -98,7 +123,10 @@ pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<Path
                 }
             }
         });
-    let writer = LineWriter::spawn_with_tail(file, tail)?;
+    let emergency_path = log_dir.join(format!("{name}-emergency.log"));
+    let _ = EMERGENCY_LOG.set(emergency_path.clone());
+    let writer = LineWriter::spawn_with_tail(file, tail, emergency_path)?;
+    let _ = LOG_QUEUE_STATS.set(Arc::clone(&writer.queues.stats));
 
     // Suppress wgpu_hal's per-frame "Suboptimal present" warnings which
     // flood the log (~100K+ lines per session on AMD Vulkan).
@@ -246,6 +274,23 @@ impl RollingFile {
         Ok(())
     }
 
+    /// Write a batch with one `write_all` per rollover slice. A line that
+    /// crosses the limit closes the slice exactly as [`Self::write_line`] does.
+    fn write_lines(&mut self, lines: &[String]) -> io::Result<()> {
+        let mut chunk = Vec::new();
+        for line in lines {
+            chunk.extend_from_slice(line.as_bytes());
+            if self.len.saturating_add(chunk.len() as u64) > self.limit {
+                self.write_line(&chunk)?;
+                chunk.clear();
+            }
+        }
+        if !chunk.is_empty() {
+            self.write_line(&chunk)?;
+        }
+        Ok(())
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         self.file.as_mut().map_or(Ok(()), |file| file.flush())
     }
@@ -283,6 +328,16 @@ fn install(default_filter: &str, destination: Destination) -> Result<(), log::Se
 /// How long the panic hook waits for queued log records to drain so a stalled
 /// disk or file scanner cannot hang crash reporting indefinitely.
 const PANIC_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bounded wait for ordinary flush/stop requests.
+const NORMAL_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+/// Fixed capacity of the normal queue; overflow drops `Info`/`Debug`/`Trace`.
+const NORMAL_QUEUE_LINES: usize = 8192;
+/// Separate priority queue for `Error`/`Fatal` records.
+const PRIORITY_QUEUE_LINES: usize = 64;
+const WRITER_BATCH_LINES: usize = 128;
+const WRITER_BATCH_BYTES: usize = 32 * 1024;
+const WRITER_FLUSH_INTERVAL: Duration = Duration::from_millis(50);
+const WRITER_IDLE_WAIT: Duration = Duration::from_millis(50);
 
 thread_local! {
     /// True on the `log-writer` thread itself so `flush()` never waits on itself.
@@ -296,87 +351,232 @@ enum Destination {
     /// included, and a file write on the caller's thread stalls whichever
     /// thread logged.
     File(LineWriter),
+    /// Browser/embedded bounded ring plus console callback.
+    Memory(MemorySink),
 }
 
-/// One record for the writer thread.
-enum LineMsg {
-    Line(String),
-    /// Everything sent before this has been written and flushed.
-    Flush(mpsc::SyncSender<()>),
-    /// Close the file and exit the writer thread.
-    Stop(mpsc::SyncSender<()>),
+#[derive(Default)]
+struct QueueStats {
+    /// Records accepted by either bounded queue (the writer's flush target).
+    enqueued: AtomicU64,
+    /// Records processed by the writer (accepted minus still queued).
+    written: AtomicU64,
+    /// Normal records dropped since the last `dropped N` summary.
+    dropped: AtomicUsize,
+    /// Normal records dropped for the lifetime of this logger.
+    total_dropped: AtomicU64,
+    /// Error overflow pending a summary on the writer path.
+    error_overflow: AtomicBool,
+    /// Error overflow ever happened; crash reports mark the log incomplete.
+    ever_error_overflow: AtomicBool,
+    /// First stderr notice for a failed emergency append.
+    emergency_failed: AtomicBool,
+}
+
+/// Bounded queues and counters shared by logging threads and the writer.
+struct LogQueues {
+    normal: mpsc::SyncSender<String>,
+    priority: mpsc::SyncSender<String>,
+    wake: mpsc::SyncSender<()>,
+    stats: Arc<QueueStats>,
+    emergency_path: PathBuf,
+}
+
+struct QueueReceivers {
+    normal: mpsc::Receiver<String>,
+    priority: mpsc::Receiver<String>,
+    wake: mpsc::Receiver<()>,
+}
+
+impl LogQueues {
+    fn new(
+        normal_capacity: usize,
+        priority_capacity: usize,
+        emergency_path: PathBuf,
+    ) -> (Self, QueueReceivers) {
+        let (normal_tx, normal_rx) = mpsc::sync_channel(normal_capacity.max(1));
+        let (priority_tx, priority_rx) = mpsc::sync_channel(priority_capacity.max(1));
+        let (wake_tx, wake_rx) = mpsc::sync_channel(1);
+        (
+            Self {
+                normal: normal_tx,
+                priority: priority_tx,
+                wake: wake_tx,
+                stats: Arc::new(QueueStats::default()),
+                emergency_path,
+            },
+            QueueReceivers {
+                normal: normal_rx,
+                priority: priority_rx,
+                wake: wake_rx,
+            },
+        )
+    }
+
+    fn enqueue(&self, level: Level, line: String) {
+        if level <= Level::Error {
+            match self.priority.try_send(line) {
+                Ok(()) => {
+                    self.stats.enqueued.fetch_add(1, Ordering::Relaxed);
+                    self.wake();
+                }
+                Err(mpsc::TrySendError::Full(line) | mpsc::TrySendError::Disconnected(line)) => {
+                    self.emergency(&line);
+                }
+            }
+        } else {
+            match self.normal.try_send(line) {
+                Ok(()) => {
+                    self.stats.enqueued.fetch_add(1, Ordering::Relaxed);
+                    self.wake();
+                }
+                Err(_) => {
+                    self.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                    self.stats.total_dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    fn wake(&self) {
+        let _ = self.wake.try_send(());
+    }
+
+    /// Error/Fatal overflow bypasses the queues and appends directly.
+    fn emergency(&self, line: &str) {
+        self.stats.error_overflow.store(true, Ordering::Release);
+        self.stats
+            .ever_error_overflow
+            .store(true, Ordering::Release);
+        if append_emergency(&self.emergency_path, line).is_err() {
+            if !self.stats.emergency_failed.swap(true, Ordering::AcqRel) {
+                let _ = writeln!(
+                    io::stderr(),
+                    "VERA20k could not write the emergency log {}; writing records to stderr",
+                    self.emergency_path.display()
+                );
+            }
+            let _ = writeln!(io::stderr(), "{}", line.trim_end());
+        }
+    }
+}
+
+enum LineControl {
+    /// Everything with this enqueued sequence or earlier is flushed.
+    Flush {
+        target: u64,
+        ack: mpsc::SyncSender<()>,
+    },
+    /// Drain queued records, flush and exit the writer thread.
+    Stop { ack: mpsc::SyncSender<()> },
 }
 
 /// Writes the file log on its own thread, so `log!` never waits for the disk.
 struct LineWriter {
-    tx: mpsc::Sender<LineMsg>,
+    queues: Arc<LogQueues>,
+    control: mpsc::Sender<LineControl>,
+    thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl LineWriter {
     #[cfg(test)]
     fn spawn(file: RollingFile) -> io::Result<Self> {
-        Self::spawn_with_tail(file, None)
+        let emergency = file
+            .path
+            .with_file_name(format!("{}-emergency.log", file.name));
+        Self::spawn_with_tail(file, None, emergency)
     }
 
     fn spawn_with_tail(
-        mut file: RollingFile,
-        mut tail: Option<crate::util::crash::TailMirror>,
+        file: RollingFile,
+        tail: Option<crate::util::crash::TailMirror>,
+        emergency_path: PathBuf,
     ) -> io::Result<Self> {
-        let (tx, rx) = mpsc::channel::<LineMsg>();
-        std::thread::Builder::new()
+        Self::spawn_inner(
+            file,
+            tail,
+            emergency_path,
+            NORMAL_QUEUE_LINES,
+            PRIORITY_QUEUE_LINES,
+            false,
+        )
+    }
+
+    fn spawn_inner(
+        file: RollingFile,
+        tail: Option<crate::util::crash::TailMirror>,
+        emergency_path: PathBuf,
+        normal_capacity: usize,
+        priority_capacity: usize,
+        panic_first: bool,
+    ) -> io::Result<Self> {
+        let (queues, receivers) =
+            LogQueues::new(normal_capacity, priority_capacity, emergency_path);
+        let queues = Arc::new(queues);
+        let (control_tx, control_rx) = mpsc::channel::<LineControl>();
+        let writer_queues = Arc::clone(&queues);
+        let thread = std::thread::Builder::new()
             .name("log-writer".to_owned())
             .spawn(move || {
                 IN_LOG_WRITER.set(true);
-                while let Ok(message) = rx.recv() {
-                    match message {
-                        LineMsg::Line(line) => {
-                            let bytes = line.as_bytes();
-                            let _ = file.write_line(bytes);
-                            if let Some(tail) = tail.as_mut() {
-                                tail.write_line(bytes);
-                            }
-                            crate::util::observability::bump_log_writer();
-                        }
-                        LineMsg::Flush(written) => {
-                            let _ = file.flush();
-                            if let Some(tail) = tail.as_mut() {
-                                let _ = tail.flush();
-                            }
-                            let _ = written.send(());
-                        }
-                        LineMsg::Stop(stopped) => {
-                            let _ = file.flush();
-                            if let Some(tail) = tail.as_mut() {
-                                let _ = tail.flush();
-                            }
-                            drop(tail);
-                            drop(file);
-                            drop(rx);
-                            let _ = stopped.send(());
-                            return;
-                        }
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    if panic_first {
+                        panic!("simulated log writer panic");
                     }
+                    run_writer(file, tail, receivers, control_rx, &writer_queues);
+                }));
+                if result.is_err() {
+                    let notice = format_log_line(
+                        Level::Error,
+                        "log-writer",
+                        "vera20k::log_writer",
+                        "log writer panicked; later records go to the emergency log",
+                        SystemTime::now(),
+                        crate::util::observability::monotonic_millis(),
+                        crate::util::observability::log_context(),
+                    );
+                    let path = &writer_queues.emergency_path;
+                    if append_emergency(path, &notice).is_err() {
+                        let _ = writeln!(io::stderr(), "{}", notice.trim_end());
+                    }
+                    let _ = writeln!(
+                        io::stderr(),
+                        "VERA20k log writer panicked; see {}",
+                        path.display()
+                    );
                 }
             })?;
-        Ok(Self { tx })
+        Ok(Self {
+            queues,
+            control: control_tx,
+            thread: Mutex::new(Some(thread)),
+        })
     }
 
-    /// An unbounded channel never blocks; a closed one drops the line.
-    fn send(&self, line: String) {
-        let _ = self.tx.send(LineMsg::Line(line));
+    /// Bounded enqueue: normal records drop when full; errors go to the
+    /// priority queue and finally to the emergency file.
+    fn send(&self, level: Level, line: String) {
+        self.queues.enqueue(level, line);
     }
 
     fn flush(&self) {
         if IN_LOG_WRITER.get() {
             return;
         }
-        let (written, wait) = mpsc::sync_channel(1);
-        if self.tx.send(LineMsg::Flush(written)).is_ok() {
-            if PANIC_ACTIVE_COUNT.load(Ordering::Acquire) > 0 {
-                let _ = wait.recv_timeout(PANIC_FLUSH_TIMEOUT);
+        let target = self.queues.stats.enqueued.load(Ordering::Relaxed);
+        let (ack, wait) = mpsc::sync_channel(1);
+        if self
+            .control
+            .send(LineControl::Flush { target, ack })
+            .is_ok()
+        {
+            self.queues.wake();
+            let timeout = if PANIC_ACTIVE_COUNT.load(Ordering::Acquire) > 0 {
+                PANIC_FLUSH_TIMEOUT
             } else {
-                let _ = wait.recv();
-            }
+                NORMAL_FLUSH_TIMEOUT
+            };
+            let _ = wait.recv_timeout(timeout);
         }
     }
 
@@ -384,11 +584,536 @@ impl LineWriter {
         if IN_LOG_WRITER.get() {
             return;
         }
-        let (stopped, wait) = mpsc::sync_channel(1);
-        if self.tx.send(LineMsg::Stop(stopped)).is_ok() {
-            let _ = wait.recv();
+        let (ack, wait) = mpsc::sync_channel(1);
+        if self.control.send(LineControl::Stop { ack }).is_ok() {
+            self.queues.wake();
+            let _ = wait.recv_timeout(NORMAL_FLUSH_TIMEOUT);
+        }
+        if let Some(thread) = self
+            .thread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            let _ = thread.join();
         }
     }
+}
+
+fn append_emergency(path: &Path, line: &str) -> io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut data = Vec::with_capacity(line.len() + 1);
+    data.extend_from_slice(line.as_bytes());
+    if !line.ends_with('\n') {
+        data.push(b'\n');
+    }
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    file.write_all(&data)?;
+    file.flush()
+}
+
+fn flush_output(
+    file: &mut RollingFile,
+    tail: &mut Option<crate::util::crash::TailMirror>,
+    last_flush: &mut Instant,
+    dirty: &mut bool,
+) {
+    if let Err(error) = file.flush() {
+        let _ = writeln!(io::stderr(), "Could not flush the log file: {error}");
+    }
+    if let Some(tail) = tail.as_mut() {
+        let _ = tail.flush();
+    }
+    *last_flush = Instant::now();
+    *dirty = false;
+}
+
+fn run_writer(
+    mut file: RollingFile,
+    mut tail: Option<crate::util::crash::TailMirror>,
+    receivers: QueueReceivers,
+    control_rx: mpsc::Receiver<LineControl>,
+    queues: &LogQueues,
+) {
+    let QueueReceivers {
+        normal,
+        priority,
+        wake,
+    } = receivers;
+    let mut written = 0u64;
+    let mut stop_ack: Option<mpsc::SyncSender<()>> = None;
+    let mut flush_requests: Vec<(u64, mpsc::SyncSender<()>)> = Vec::new();
+    let mut last_flush = Instant::now();
+    let mut dirty = false;
+    let mut write_error_reported = false;
+    loop {
+        while let Ok(control) = control_rx.try_recv() {
+            match control {
+                LineControl::Flush { target, ack } => flush_requests.push((target, ack)),
+                LineControl::Stop { ack } => stop_ack = Some(ack),
+            }
+        }
+
+        let mut records: Vec<String> = Vec::new();
+        let mut batch_bytes = 0usize;
+        let mut lines = 0usize;
+        let mut urgent = false;
+        while lines < WRITER_BATCH_LINES && batch_bytes < WRITER_BATCH_BYTES {
+            let line = match priority.try_recv() {
+                Ok(line) => {
+                    urgent = true;
+                    line
+                }
+                Err(mpsc::TryRecvError::Empty) => match normal.try_recv() {
+                    Ok(line) => line,
+                    Err(_) => break,
+                },
+                Err(mpsc::TryRecvError::Disconnected) => break,
+            };
+            batch_bytes += line.len();
+            records.push(line);
+            lines += 1;
+        }
+
+        let mut notices = 0usize;
+        let dropped = queues.stats.dropped.swap(0, Ordering::AcqRel);
+        if dropped > 0 {
+            let notice = format!("dropped {dropped} log records (log queue full)");
+            records.push(format_log_line(
+                Level::Warn,
+                "log-writer",
+                "vera20k::log_writer",
+                &notice,
+                SystemTime::now(),
+                crate::util::observability::monotonic_millis(),
+                crate::util::observability::log_context(),
+            ));
+            notices += 1;
+        }
+        if queues.stats.error_overflow.swap(false, Ordering::AcqRel) {
+            let notice = format!(
+                "error queue overflowed; overflow records were written to {}",
+                queues.emergency_path.display()
+            );
+            records.push(format_log_line(
+                Level::Warn,
+                "log-writer",
+                "vera20k::log_writer",
+                &notice,
+                SystemTime::now(),
+                crate::util::observability::monotonic_millis(),
+                crate::util::observability::log_context(),
+            ));
+            notices += 1;
+        }
+
+        if !records.is_empty() {
+            match file.write_lines(&records) {
+                Ok(()) => write_error_reported = false,
+                Err(error) => {
+                    if !write_error_reported {
+                        write_error_reported = true;
+                        let _ = writeln!(
+                            io::stderr(),
+                            "Could not write the log file {}: {error}",
+                            file.path.display()
+                        );
+                    }
+                }
+            }
+            if let Some(tail) = tail.as_mut() {
+                for line in &records {
+                    tail.write_line(line.as_bytes());
+                }
+            }
+            written = written.saturating_add(lines as u64);
+            queues.stats.written.store(written, Ordering::Relaxed);
+            crate::util::observability::bump_log_writer();
+            dirty = true;
+            if urgent {
+                flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty);
+            }
+        }
+
+        if !flush_requests.is_empty() {
+            let ready: Vec<bool> = flush_requests
+                .iter()
+                .map(|(target, _)| written >= *target)
+                .collect();
+            if ready.iter().any(|ready| *ready) {
+                flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty);
+            }
+            let mut remaining = Vec::with_capacity(flush_requests.len());
+            for ((target, ack), is_ready) in flush_requests.into_iter().zip(ready) {
+                if is_ready {
+                    let _ = ack.send(());
+                } else {
+                    remaining.push((target, ack));
+                }
+            }
+            flush_requests = remaining;
+        }
+
+        if dirty && last_flush.elapsed() >= WRITER_FLUSH_INTERVAL {
+            flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty);
+        }
+
+        if stop_ack.is_some() && lines == 0 && notices == 0 {
+            flush_output(&mut file, &mut tail, &mut last_flush, &mut dirty);
+            for (_, pending) in flush_requests.drain(..) {
+                let _ = pending.send(());
+            }
+            if let Some(ack) = stop_ack.take() {
+                let _ = ack.send(());
+            }
+            return;
+        }
+
+        if lines == 0 && notices == 0 {
+            match wake.recv_timeout(WRITER_IDLE_WAIT) {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    if stop_ack.is_none() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn mark_main_thread() {
+    let _ = MAIN_THREAD_ID.set(std::thread::current().id());
+}
+
+fn current_thread_name() -> String {
+    if let Some(name) = std::thread::current().name()
+        && !name.is_empty()
+    {
+        return sanitize_thread_name(name);
+    }
+    if MAIN_THREAD_ID.get() == Some(&std::thread::current().id()) {
+        "main".to_owned()
+    } else {
+        "unnamed".to_owned()
+    }
+}
+
+fn sanitize_thread_name(name: &str) -> String {
+    name.chars()
+        .take(32)
+        .map(|character| {
+            if character.is_ascii_whitespace() {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
+fn level_tag(level: Level) -> char {
+    match level {
+        Level::Error => 'E',
+        Level::Warn => 'W',
+        Level::Info => 'I',
+        Level::Debug => 'D',
+        Level::Trace => 'T',
+    }
+}
+
+/// One log line in the format documented at the top of this module.
+pub(crate) fn format_log_line(
+    level: Level,
+    thread: &str,
+    target: &str,
+    message: &str,
+    now: SystemTime,
+    monotonic_millis: u64,
+    context: Option<(u64, u64)>,
+) -> String {
+    let thread = if thread.is_empty() {
+        "unnamed".to_owned()
+    } else {
+        sanitize_thread_name(thread)
+    };
+    let seconds = monotonic_millis / 1000;
+    let millis = monotonic_millis % 1000;
+    let mut line = format!(
+        "[{} +{seconds}.{millis:03} {} {thread} ",
+        utc_timestamp_millis(now),
+        level_tag(level),
+    );
+    if let Some((frame, tick)) = context {
+        if frame != 0 {
+            line.push_str(&format!("f={frame} "));
+        }
+        if tick != 0 {
+            line.push_str(&format!("t={tick} "));
+        }
+    }
+    line.push_str(target);
+    line.push_str("] ");
+    line.push_str(message);
+    line.push('\n');
+    line
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.mmmZ` in UTC, matching the order of
+/// [`utc_timestamp`].
+pub(crate) fn utc_timestamp_millis(time: SystemTime) -> String {
+    let millis = time
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_millis());
+    let seconds = utc_timestamp(time);
+    let base = seconds.strip_suffix('Z').unwrap_or(&seconds);
+    format!("{base}.{millis:03}Z")
+}
+
+/// Lightweight rate limiter for repeated warnings: the first call and one call
+/// per `interval_ms` pass, and each passing call reports how many calls were
+/// suppressed since the previous one. Atomic and allocation-free so a hot path
+/// can call it without formatting a message.
+pub struct RateLimited {
+    interval_ms: u64,
+    last_ms: AtomicU64,
+    suppressed: AtomicUsize,
+}
+
+impl RateLimited {
+    pub const fn new(interval_ms: u64) -> Self {
+        Self {
+            interval_ms,
+            last_ms: AtomicU64::new(0),
+            suppressed: AtomicUsize::new(0),
+        }
+    }
+
+    /// Returns `Some(suppressed_since_last)` when a line should be logged.
+    pub fn check(&self, now_ms: u64) -> Option<usize> {
+        loop {
+            let last = self.last_ms.load(Ordering::Relaxed);
+            if last != 0 && now_ms.saturating_sub(last) < self.interval_ms {
+                self.suppressed.fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
+            if self
+                .last_ms
+                .compare_exchange_weak(last, now_ms.max(1), Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                return Some(self.suppressed.swap(0, Ordering::AcqRel));
+            }
+        }
+    }
+
+    pub fn suppressed(&self) -> usize {
+        self.suppressed.load(Ordering::Relaxed)
+    }
+}
+
+/// Logs a one-time warning without formatting the message on later calls.
+pub struct LogOnce {
+    logged: AtomicBool,
+}
+
+impl LogOnce {
+    pub const fn new() -> Self {
+        Self {
+            logged: AtomicBool::new(false),
+        }
+    }
+
+    pub fn should_log(&self) -> bool {
+        !self.logged.swap(true, Ordering::AcqRel)
+    }
+}
+
+/// Fixed-size browser/embedded log ring. Unlike the desktop file logger it
+/// never touches the filesystem or starts a thread.
+pub struct LogRing {
+    max_bytes: usize,
+    max_lines: usize,
+    inner: Mutex<LogRingInner>,
+}
+
+struct LogRingInner {
+    lines: VecDeque<String>,
+    bytes: usize,
+}
+
+impl LogRing {
+    pub const fn new(max_bytes: usize, max_lines: usize) -> Self {
+        Self {
+            max_bytes,
+            max_lines,
+            inner: Mutex::new(LogRingInner {
+                lines: VecDeque::new(),
+                bytes: 0,
+            }),
+        }
+    }
+
+    pub fn push(&self, line: &str) {
+        let max_bytes = self.max_bytes.max(1);
+        let mut text = line.trim_end_matches(['\r', '\n']).to_owned();
+        if text.len() > max_bytes {
+            let mut end = max_bytes;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+        }
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.bytes = inner.bytes.saturating_add(text.len() + 1);
+        inner.lines.push_back(text);
+        let max_lines = self.max_lines.max(1);
+        while inner.bytes > max_bytes || inner.lines.len() > max_lines {
+            let Some(removed) = inner.lines.pop_front() else {
+                break;
+            };
+            inner.bytes = inner.bytes.saturating_sub(removed.len() + 1);
+        }
+    }
+
+    pub fn text(&self) -> String {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut text = String::with_capacity(inner.bytes);
+        for line in &inner.lines {
+            text.push_str(line);
+            text.push('\n');
+        }
+        text
+    }
+
+    pub fn clear(&self) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.lines.clear();
+        inner.bytes = 0;
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .bytes
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .lines
+            .len()
+    }
+}
+
+static MEMORY_LOG: LogRing = LogRing::new(256 * 1024, 4096);
+
+/// Copy of the browser log ring for the page's diagnostics UI.
+pub fn memory_log_text() -> String {
+    MEMORY_LOG.text()
+}
+
+pub fn clear_memory_log() {
+    MEMORY_LOG.clear();
+}
+
+/// Append a line to the browser log ring without going through `log` (the
+/// panic hook uses this so a panic is visible in the page's exported log).
+pub fn append_memory_log(line: &str) {
+    MEMORY_LOG.push(line);
+}
+
+/// Install the memory-ring logger for browser builds. `console` receives each
+/// complete line; the same line is kept in the bounded ring.
+pub fn init_memory_logger(
+    default_filter: &str,
+    console: fn(&str),
+) -> Result<(), log::SetLoggerError> {
+    mark_main_thread();
+    let filter = Filter::parse(default_filter);
+    let max_level = filter.max_level();
+    let logger = Box::leak(Box::new(Logger {
+        filter,
+        destination: Destination::Memory(MemorySink { console }),
+    }));
+    log::set_logger(logger)?;
+    log::set_max_level(max_level);
+    Ok(())
+}
+
+/// What the writer had to drop for this process, for crash reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LogIntegrity {
+    pub dropped: u64,
+    pub error_overflow: bool,
+}
+
+impl LogIntegrity {
+    pub fn incomplete(self) -> bool {
+        self.dropped > 0 || self.error_overflow
+    }
+}
+
+pub fn log_integrity() -> LogIntegrity {
+    LOG_QUEUE_STATS
+        .get()
+        .map_or_else(LogIntegrity::default, |stats| LogIntegrity {
+            dropped: stats.total_dropped.load(Ordering::Relaxed),
+            error_overflow: stats.ever_error_overflow.load(Ordering::Relaxed),
+        })
+}
+
+/// Accepted records still waiting for the writer thread.
+pub fn log_queue_backlog() -> u64 {
+    LOG_QUEUE_STATS.get().map_or(0, |stats| {
+        let enqueued = stats.enqueued.load(Ordering::Relaxed);
+        let written = stats.written.load(Ordering::Relaxed);
+        enqueued.saturating_sub(written)
+    })
+}
+
+/// Watchdog fallback: append straight to the emergency file, bypassing every
+/// queue and the writer thread (stderr when no file logger owns a path).
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn write_watchdog_emergency(message: &str) {
+    let line = format_log_line(
+        Level::Error,
+        "watchdog",
+        "watchdog",
+        message,
+        SystemTime::now(),
+        crate::util::observability::monotonic_millis(),
+        crate::util::observability::log_context(),
+    );
+    match EMERGENCY_LOG.get() {
+        Some(path) => {
+            if append_emergency(path, &line).is_err() {
+                let _ = writeln!(io::stderr(), "{}", line.trim_end());
+            }
+        }
+        None => {
+            let _ = writeln!(io::stderr(), "{}", line.trim_end());
+        }
+    }
+}
+
+struct MemorySink {
+    console: fn(&str),
 }
 
 struct Logger {
@@ -457,16 +1182,25 @@ impl Log for Logger {
         }
         #[cfg(feature = "telemetry")]
         telemetry::record(record.level(), &target, &message);
-        let line = format!(
-            "[{} {:<5} {target}] {message}\n",
-            utc_timestamp(SystemTime::now()),
+        let line = format_log_line(
             record.level(),
+            &current_thread_name(),
+            &target,
+            &message,
+            SystemTime::now(),
+            crate::util::observability::monotonic_millis(),
+            crate::util::observability::log_context(),
         );
         // A failed log write has nowhere to be reported.
         let _ = match &self.destination {
             Destination::Stderr => io::stderr().lock().write_all(line.as_bytes()),
             Destination::File(writer) => {
-                writer.send(line);
+                writer.send(record.level(), line);
+                Ok(())
+            }
+            Destination::Memory(sink) => {
+                MEMORY_LOG.push(&line);
+                (sink.console)(&line);
                 Ok(())
             }
         };
@@ -478,6 +1212,7 @@ impl Log for Logger {
                 let _ = io::stderr().flush();
             }
             Destination::File(writer) => writer.flush(),
+            Destination::Memory(_) => {}
         }
     }
 }
@@ -735,13 +1470,16 @@ fn normalize_crlf(text: &str) -> String {
 
 #[cfg(all(test, tests_util))]
 mod tests {
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use log::LevelFilter;
+    use log::{Level, LevelFilter};
+
+    use crate::util::time::Instant;
 
     use super::{
-        Filter, RollingFile, archive_live_log, claim_exception_dump, prune_old_logs, utc_timestamp,
+        Filter, LogOnce, LogQueues, LogRing, RateLimited, RollingFile, archive_live_log,
+        claim_exception_dump, format_log_line, prune_old_logs, utc_timestamp, utc_timestamp_millis,
     };
 
     fn pinned_time() -> SystemTime {
@@ -990,6 +1728,40 @@ mod tests {
     }
 
     #[test]
+    fn log_lines_carry_millis_monotonic_time_thread_and_context() {
+        let line = format_log_line(
+            Level::Info,
+            "main",
+            "vera_ai",
+            "hello",
+            pinned_time() + Duration::from_millis(482),
+            8_493_412,
+            Some((234_772, 119_252)),
+        );
+        assert_eq!(
+            line,
+            "[2026-10-18T20:24:36.482Z +8493.412 I main f=234772 t=119252 vera_ai] hello\n"
+        );
+        let plain = format_log_line(
+            Level::Warn,
+            "third party",
+            "target",
+            "msg",
+            pinned_time(),
+            1_000,
+            None,
+        );
+        assert_eq!(
+            plain,
+            "[2026-10-18T20:24:36.000Z +1.000 W third_party target] msg\n"
+        );
+        assert_eq!(
+            utc_timestamp_millis(pinned_time() + Duration::from_millis(7)),
+            "2026-10-18T20:24:36.007Z"
+        );
+    }
+
+    #[test]
     fn line_writer_writes_rolls_over_and_stops_cleanly() {
         use super::{IN_LOG_WRITER, LineWriter};
         use std::io::Read;
@@ -1009,12 +1781,12 @@ mod tests {
             RollingFile::open_with_clock(live.clone(), "ra2".to_owned(), 8, writer_clock).unwrap();
         let writer = LineWriter::spawn(file).unwrap();
 
-        writer.send("12345678".to_owned());
+        writer.send(Level::Info, "12345678".to_owned());
         writer.flush();
         assert_eq!(std::fs::read(&live).unwrap(), b"12345678");
 
-        writer.send("9".to_owned());
-        writer.send("next".to_owned());
+        writer.send(Level::Info, "9".to_owned());
+        writer.send(Level::Info, "next".to_owned());
         writer.flush();
         assert!(SAW_WRITER_FLAG.load(Ordering::Relaxed));
 
@@ -1027,7 +1799,7 @@ mod tests {
         assert_eq!(std::fs::read(&live).unwrap(), b"next");
 
         writer.stop();
-        writer.send("after-stop".to_owned());
+        writer.send(Level::Info, "after-stop".to_owned());
         writer.flush();
         assert_eq!(std::fs::read(&live).unwrap(), b"next");
 
@@ -1037,7 +1809,6 @@ mod tests {
     #[test]
     fn line_writer_flush_does_not_deadlock_on_the_writer_thread() {
         use super::{IN_LOG_WRITER, LineWriter};
-        use std::sync::mpsc::{self, TryRecvError};
 
         struct ResetWriterFlag;
         impl Drop for ResetWriterFlag {
@@ -1046,14 +1817,149 @@ mod tests {
             }
         }
 
-        let (tx, rx) = mpsc::channel();
-        let writer = LineWriter { tx };
+        let dir =
+            std::env::temp_dir().join(format!("vera20k-log-self-flush-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = RollingFile::open(dir.join("ra2.log"), "ra2".to_owned(), 1 << 20).unwrap();
+        let writer = LineWriter::spawn(file).unwrap();
         let _reset = ResetWriterFlag;
         IN_LOG_WRITER.set(true);
 
-        // With `rx` still alive and never drained, a self-flush would block
-        // forever if it waited on the channel.
+        // A self-flush must return immediately instead of waiting for the
+        // writer thread (which may be blocked or already gone).
+        let started = Instant::now();
         writer.flush();
-        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+        assert!(started.elapsed() < Duration::from_millis(200));
+        drop(_reset);
+        writer.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn full_normal_queue_drops_info_but_keeps_priority_errors_and_writes_emergency() {
+        let dir = std::env::temp_dir().join(format!("vera20k-log-queue-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let emergency = dir.join("ra2-emergency.log");
+        let (queues, receivers) = LogQueues::new(2, 1, emergency.clone());
+
+        queues.enqueue(Level::Info, "info 1\n".to_owned());
+        queues.enqueue(Level::Debug, "debug 2\n".to_owned());
+        queues.enqueue(Level::Trace, "trace 3 dropped\n".to_owned());
+        assert_eq!(queues.stats.dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(queues.stats.total_dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(receivers.normal.try_recv().unwrap(), "info 1\n");
+        assert_eq!(receivers.normal.try_recv().unwrap(), "debug 2\n");
+        assert!(receivers.normal.try_recv().is_err());
+
+        queues.enqueue(Level::Error, "error 1\n".to_owned());
+        queues.enqueue(Level::Error, "error 2 emergency\n".to_owned());
+        assert_eq!(receivers.priority.try_recv().unwrap(), "error 1\n");
+        assert!(receivers.priority.try_recv().is_err());
+        assert!(queues.stats.error_overflow.load(Ordering::Acquire));
+        assert!(queues.stats.ever_error_overflow.load(Ordering::Acquire));
+        assert_eq!(
+            std::fs::read_to_string(&emergency).unwrap(),
+            "error 2 emergency\n"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn writer_mirrors_tail_drains_on_stop_and_summarises_drops() {
+        let dir = std::env::temp_dir().join(format!("vera20k-log-tail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("ra2.log");
+        let tail_path = dir.join("ra2-tail.log");
+        let emergency = dir.join("ra2-emergency.log");
+        let file = RollingFile::open(live.clone(), "ra2".to_owned(), 1 << 20).unwrap();
+        let tail = crate::util::crash::TailMirror::open(&tail_path).unwrap();
+        let writer = super::LineWriter::spawn_with_tail(file, Some(tail), emergency).unwrap();
+
+        writer.queues.stats.dropped.store(3, Ordering::Relaxed);
+        for index in 0..300 {
+            writer.send(Level::Info, format!("line {index}\n"));
+        }
+        writer.stop();
+
+        let contents = std::fs::read_to_string(&live).unwrap();
+        let mut log_lines: Vec<&str> = contents.lines().collect();
+        // Writer notices use the live formatting path, so compare structure
+        // and content rather than reconstructing the monotonic clock.
+        let notice_index = log_lines
+            .iter()
+            .position(|line| line.contains("dropped 3 log records (log queue full)"))
+            .expect("drop summary line");
+        let notice = log_lines.remove(notice_index);
+        assert!(notice.contains(" W log-writer "));
+        assert_eq!(log_lines.len(), 300);
+        for (index, line) in log_lines.iter().enumerate() {
+            assert_eq!(*line, format!("line {index}"));
+        }
+        assert_eq!(std::fs::read_to_string(&tail_path).unwrap(), contents);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn writer_panic_appends_emergency_and_later_errors_do_not_hang() {
+        let dir = std::env::temp_dir().join(format!("vera20k-log-panic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("ra2.log");
+        let emergency = dir.join("ra2-emergency.log");
+        let file = RollingFile::open(live, "ra2".to_owned(), 1 << 20).unwrap();
+        let writer =
+            super::LineWriter::spawn_inner(file, None, emergency.clone(), 2, 1, true).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !emergency.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        writer.send(Level::Error, "after panic\n".to_owned());
+        let contents = std::fs::read_to_string(&emergency).unwrap();
+        assert!(contents.contains("log writer panicked"));
+        assert!(contents.contains("after panic"));
+        // Ordinary records are counted as dropped once the writer is gone.
+        writer.send(Level::Info, "dropped after panic\n".to_owned());
+        writer.flush();
+        assert!(writer.queues.stats.total_dropped.load(Ordering::Relaxed) >= 1);
+        writer.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rate_limited_and_log_once_count_suppressed_lines() {
+        let throttle = RateLimited::new(1000);
+        assert_eq!(throttle.check(100), Some(0));
+        assert_eq!(throttle.check(200), None);
+        assert_eq!(throttle.check(300), None);
+        assert_eq!(throttle.suppressed(), 2);
+        assert_eq!(throttle.check(1100), Some(2));
+        assert_eq!(throttle.check(1200), None);
+        assert_eq!(throttle.suppressed(), 1);
+
+        let once = LogOnce::new();
+        assert!(once.should_log());
+        assert!(!once.should_log());
+        assert!(!once.should_log());
+    }
+
+    #[test]
+    fn memory_log_ring_stays_bounded() {
+        let ring = LogRing::new(48, 4);
+        for index in 0..100 {
+            ring.push(&format!("record {index} with extra text"));
+        }
+        assert!(ring.bytes() <= 48, "ring bytes {}", ring.bytes());
+        assert!(ring.line_count() <= 4);
+        assert!(ring.text().len() <= 48);
+        assert!(ring.text().contains("record 99") || ring.text().contains("record 9"));
+        ring.push(&"x".repeat(1000));
+        assert!(ring.bytes() <= 48);
+        ring.clear();
+        assert_eq!(ring.bytes(), 0);
+        assert_eq!(ring.line_count(), 0);
+        assert!(ring.text().is_empty());
     }
 }
