@@ -1319,7 +1319,8 @@ pub fn post_chat_line(
 }
 
 /// VERA: a chat line whose kind the chat box sorts into its tabs. With the
-/// box on, the top-left area shows player chat only in its Classic setting.
+/// box on, the top-left area shows player chat only in its Classic setting,
+/// and a player the box has muted nowhere.
 pub fn post_chat_line_kind(
     ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
@@ -1332,7 +1333,7 @@ pub fn post_chat_line_kind(
         return;
     };
     if let Some(mode) = ctx.messages.chat_box_mode {
-        ctx.messages.chat_box.push(
+        let heard = ctx.messages.chat_box.push(
             crate::ui::chat_box::ChatLine {
                 kind,
                 sender: Some(name.to_string()),
@@ -1342,6 +1343,9 @@ pub fn post_chat_line_kind(
             },
             ctx.now_ms,
         );
+        if !heard {
+            return;
+        }
         if mode != crate::ui::main_menu_dialogs::options::ChatBoxTopLeft::Classic {
             sounds.push(UiSound::IncomingMessage);
             return;

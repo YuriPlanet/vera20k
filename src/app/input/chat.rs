@@ -502,6 +502,14 @@ pub fn key_edge(
         ctx.messages.chat_box_mut().select_tab(next);
         return true;
     }
+    // Page Up and Page Down scroll its history while a line is typed.
+    if ctx.messages.box_owns_edit()
+        && let Key::Named(page @ (NamedKey::PageUp | NamedKey::PageDown)) = edge.logical
+    {
+        let older = *page == NamedKey::PageUp;
+        ctx.messages.chat_box_mut().page(older);
+        return true;
+    }
     for key in edit_keys(edge) {
         apply_input(
             ctx,
@@ -1301,7 +1309,8 @@ fn route_houses(
 
 /// Receive `0x0048D8DD..0x0048D9B8`: the line under the sender's name in its
 /// colour, then one more IncomingMessage (`0x0048D995`) on top of
-/// Add_Message's own. No mask, alliance or defeat filter applies. Native
+/// Add_Message's own. No mask, alliance or defeat filter applies, but VERA's
+/// chat box drops a player it has muted, with no sound and no units. Native
 /// takes both from the packet; VERA's caller takes an admitted sender's from
 /// the roster ([`chat_sender`](crate::app::match_runtime::network_match::chat_sender)).
 /// Returns the UTF-16 units for optional WOL translation.
@@ -1315,6 +1324,9 @@ pub fn receive_packet(
     text: &str,
     scope: crate::net::lan_messages::ingame::ChatScope,
 ) -> Vec<u16> {
+    if ctx.messages.chat_box_on() && ctx.messages.chat_box().is_muted(name) {
+        return Vec::new();
+    }
     let rgb = crate::app::input::messages::packet_player_line_rgb(ctx.rules, color);
     let kind = match scope {
         crate::net::lan_messages::ingame::ChatScope::Unknown
@@ -1405,13 +1417,20 @@ pub fn box_pointer(
         ctx.messages.chat_box_mut().toggle_pinned(now_ms);
         return;
     }
+    if hit == ChatBoxHit::Newest {
+        ctx.messages.chat_box_mut().show_newest();
+        return;
+    }
     // Outside a network match the box only shows lines: nothing typed in
     // it could be sent.
     if !session_mode.is_network() {
         match hit {
             ChatBoxHit::Tab(tab) => ctx.messages.chat_box_mut().select_tab(tab),
             ChatBoxHit::Input => ctx.messages.chat_box_mut().toggle_pinned(now_ms),
-            ChatBoxHit::Button | ChatBoxHit::Name(_) | ChatBoxHit::Frame => {}
+            ChatBoxHit::Button
+            | ChatBoxHit::Newest
+            | ChatBoxHit::Name(_)
+            | ChatBoxHit::Frame => {}
         }
         return;
     }
@@ -1430,8 +1449,35 @@ pub fn box_pointer(
             ctx.messages.chat_box_mut().click_name(&name);
             open_box(ctx, session, strings, None, effects);
         }
-        ChatBoxHit::Button | ChatBoxHit::Frame => {}
+        ChatBoxHit::Button | ChatBoxHit::Newest | ChatBoxHit::Frame => {}
     }
+}
+
+/// A right click on a player's name in the chat box: mutes them, or lets
+/// them be heard again, and says so.
+pub fn box_mute(
+    ctx: &mut MessageCtx<'_>,
+    session: &MatchSession,
+    name: &str,
+    sounds: &mut UiSounds,
+) {
+    let chat_box = ctx.messages.chat_box_mut();
+    chat_box.set_own_name(&box_own_name(session));
+    match chat_box.toggle_mute(name) {
+        Some(muted) => box_mute_notice(ctx, sounds, name, muted),
+        None => box_error(ctx, sounds, &ChatBoxError::MuteYourself),
+    }
+}
+
+/// Says that `name` is muted now, and how to undo it, or no longer.
+fn box_mute_notice(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, name: &str, muted: bool) {
+    let key = if muted {
+        "VERA:ChatBoxMuted"
+    } else {
+        "VERA:ChatBoxUnmuted"
+    };
+    let text = crate::i18n::tr(key).replace("{name}", name);
+    box_system_line(ctx, sounds, &text);
 }
 
 /// Types `text` into the open edit, as if keyed.
@@ -1564,6 +1610,10 @@ fn box_submit(
             return Err(error);
         }
     };
+    if let ChatDestination::Mute { name, on } = &line.to {
+        box_mute_notice(ctx, &mut effects.sounds, name, *on);
+        return Ok(());
+    }
     for text in crate::ui::messages::submitted_lines(&line.text) {
         send_box(
             ctx,
@@ -1685,7 +1735,7 @@ fn send_box(
                 ChatLineKind::PmTo { to: to.clone() },
             );
         }
-        ChatDestination::NoPartner | ChatDestination::ReadOnly => {}
+        ChatDestination::Mute { .. } | ChatDestination::NoPartner | ChatDestination::ReadOnly => {}
     }
 }
 
@@ -1699,6 +1749,11 @@ fn box_error(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, error: &ChatBoxErr
         ChatBoxError::MissingPlayer => crate::i18n::tr("VERA:ChatBoxMissingPlayer"),
         ChatBoxError::NoReplyTarget => crate::i18n::tr("VERA:ChatBoxNoReply"),
         ChatBoxError::NoPmPartner => crate::i18n::tr("VERA:ChatBoxNoPmPartner"),
+        ChatBoxError::MuteNoName => crate::i18n::tr("VERA:ChatBoxMuteNoName"),
+        ChatBoxError::MuteYourself => crate::i18n::tr("VERA:ChatBoxMuteYourself"),
+        ChatBoxError::NotMuted(name) => {
+            crate::i18n::tr("VERA:ChatBoxNotMuted").replace("{name}", name)
+        }
         ChatBoxError::ReadOnly => crate::i18n::tr("VERA:ChatBoxReadOnly"),
         ChatBoxError::Empty => return,
     };
@@ -1859,6 +1914,31 @@ mod tests {
         assert_eq!(effects.pages, [to_bob("one two"), to_bob("three")]);
         assert!(!ctx.messages.editing() && !ctx.messages.chat_box().focused());
         assert_eq!(ctx.messages.chat_box().draft(), "", "nothing waits");
+
+        // A mute is carried out here, and nothing goes to anyone.
+        send_line(
+            &mut ctx,
+            &mut MatchSession::default(),
+            &mut BeaconManager::default(),
+            &ImeState::default(),
+            &Strings::new(None),
+            SessionMode::Wol,
+            false,
+            "/mute Bob",
+            &mut effects,
+        );
+        assert_eq!(effects.pages.len(), 2);
+        assert!(ctx.messages.chat_box().is_muted("Bob"));
+        let mut hear = |ctx: &mut MessageCtx<'_>, name: &str| {
+            let mut sounds = UiSounds::default();
+            let scope = crate::net::lan_messages::ingame::ChatScope::All;
+            let units = receive_packet(ctx, &mut sounds, name, 0, "hi", scope);
+            (units.len(), !sounds.as_slice().is_empty())
+        };
+        assert_eq!(hear(&mut ctx, "bob"), (0, false), "not a sound");
+        assert_eq!(hear(&mut ctx, "Ann"), (2, true));
+        box_mute(&mut ctx, &MatchSession::default(), "Bob", &mut effects.sounds);
+        assert_eq!(hear(&mut ctx, "Bob"), (2, true));
     }
 
     #[test]

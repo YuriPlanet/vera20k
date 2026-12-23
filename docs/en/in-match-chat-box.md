@@ -45,6 +45,22 @@ The box can take typing only in a network match (LAN or online). In a skirmish
 or campaign it only shows lines, and its button reads **Messages**. There,
 Enter still opens the original top-left chat line.
 
+## Reading older lines
+
+The open box keeps the last 200 lines. Turn the mouse wheel over it to scroll
+back; while you type, Page Up and Page Down do too. What you are reading stays in
+place when new lines arrive. A **Newest** button beside the tabs, gold once there
+are newer lines, takes you back down. So does sending a line, picking another
+tab or letting the box close.
+
+## Muting a player
+
+Right-click a player's name in the open box, or type `/mute name`, to stop seeing
+and hearing their chat and PMs for the rest of the match. Lines already in the box
+stay. Right-click the name again or type `/unmute name` to undo it. The player is
+not told. Online, `/mute name` also works on someone outside the match who pages
+you.
+
 ## Tabs and where a line goes
 
 | Tab | Shows | Enter sends to |
@@ -62,6 +78,7 @@ last tab that takes text.
 - `/w name text`: a PM to `name`. The label switches to `[name]` as soon as the
   name is typed. `/whisper`, `/pm`, `/msg`, `/tell` and `/page` do the same.
 - `/r text` or `/reply text`: a reply to the last player who sent you a PM.
+- `/mute name` and `/unmute name`: see [Muting a player](#muting-a-player).
 - `/pause` and `/resume` (as the whole line, to everyone) work as before.
 
 A reply goes to the player you began it for, even when someone else sends you a

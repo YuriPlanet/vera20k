@@ -5,7 +5,8 @@
 //! match chat panel (docs: chat box design handoff, 2026-12-14).
 //!
 //! This is the box's model: its lines, tabs, unread marks, per-player mute,
-//! the destination label, the `/w`, `/pm` and `/r` commands, and its states:
+//! the destination label, how far its history is scrolled back, the `/w`,
+//! `/pm`, `/r` and `/mute` commands, and its states:
 //! - closed: the lines of the last [`CHAT_BOX_FADE_MS`] with no backing, over
 //!   the bottom row (the Chat button and the prompt);
 //! - open: hovered, pinned or typing; the tabs and the selected tab's history
@@ -35,6 +36,8 @@ pub const CHAT_BOX_FADE_IN_MS: u64 = 400;
 pub const CHAT_BOX_RECENT_LINES: usize = 5;
 /// The open box's history height, in rows, the same under every tab.
 pub const CHAT_BOX_HISTORY_LINES: usize = 8;
+/// How many rows a notch of the mouse wheel scrolls the open box's history.
+pub const CHAT_BOX_WHEEL_ROWS: f32 = 3.0;
 /// The box's widest width in pixels.
 pub const CHAT_BOX_WIDTH: i32 = 480;
 
@@ -185,6 +188,9 @@ pub enum ChatDestination {
     Allied,
     /// A private message to this player.
     Player(String),
+    /// `/mute` or `/unmute`: nothing is sent, and `name` (empty while it is
+    /// typed) is no longer heard, or heard again.
+    Mute { name: String, on: bool },
     /// The PM tab with no one to message yet.
     NoPartner,
     /// The System tab.
@@ -206,6 +212,12 @@ pub enum ChatBoxError {
     NoReplyTarget,
     /// Plain text on the PM tab with no one messaged yet.
     NoPmPartner,
+    /// `/mute` or `/unmute` without a name.
+    MuteNoName,
+    /// `/mute` naming the local player.
+    MuteYourself,
+    /// `/unmute` naming someone who is not muted.
+    NotMuted(String),
     /// Text typed on the System tab.
     ReadOnly,
     /// Nothing to send after the command.
@@ -223,6 +235,8 @@ pub struct ChatSend {
 enum Command<'a> {
     Whisper(&'a str),
     Reply(&'a str),
+    /// `/mute`, or `/unmute` when not `on`.
+    Mute { rest: &'a str, on: bool },
 }
 
 fn command(draft: &str) -> Option<Command<'_>> {
@@ -234,8 +248,21 @@ fn command(draft: &str) -> Option<Command<'_>> {
     match word.to_ascii_lowercase().as_str() {
         "w" | "whisper" | "pm" | "msg" | "tell" | "page" => Some(Command::Whisper(tail)),
         "r" | "reply" => Some(Command::Reply(tail)),
+        "mute" => Some(Command::Mute {
+            rest: tail,
+            on: true,
+        }),
+        "unmute" => Some(Command::Mute {
+            rest: tail,
+            on: false,
+        }),
         _ => None,
     }
+}
+
+/// Whether two names are one player's to the mute list, which ignores case.
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 /// The player that `rest` starts with, by the longest name followed by a
@@ -290,6 +317,15 @@ pub struct ChatBox {
     /// System tab.
     text_tab: ChatTab,
     unread: [u32; 4],
+    /// Rows the open box's history is scrolled up from its newest.
+    scroll: usize,
+    /// The part of a row the wheel has turned so far.
+    wheel: f32,
+    /// Lines the scrolled history got since it was last drawn: it scrolls by
+    /// their rows too, so what is being read stays in place.
+    fresh: usize,
+    /// The scrolled history has lines that came after it was scrolled.
+    newer: bool,
     /// Muted player names, lower-case.
     muted: BTreeSet<String>,
     /// Who last sent the player a PM, for `/r`.
@@ -349,6 +385,8 @@ pub struct ChatBoxMetrics {
     pub button_text: i32,
     /// Each tab's label width, unread dot included.
     pub tab_text: [i32; 4],
+    /// The "Newest" button's label width.
+    pub newest_text: i32,
 }
 
 /// Where the box's parts land on the screen this frame.
@@ -364,6 +402,11 @@ pub struct ChatBoxLayout {
     /// The bottom row's Chat button and prompt (the input while typing).
     pub button: BoxRect,
     pub input: BoxRect,
+    /// While the history is scrolled back, the button right of the tabs that
+    /// brings its newest lines back, where there is room for it.
+    pub newest: Option<BoxRect>,
+    /// Rows the history is scrolled up, as drawn: never past its first line.
+    pub scroll: usize,
     /// The box is open: hovered, pinned or typing.
     pub full: bool,
     pub line_height: i32,
@@ -391,6 +434,8 @@ impl ChatBoxLayout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatBoxHit {
     Tab(ChatTab),
+    /// Back to the history's newest lines.
+    Newest,
     /// The Chat button: pins the box open, or unpins it.
     Button,
     Input,
@@ -420,6 +465,10 @@ impl ChatBox {
             tab: ChatTab::All,
             text_tab: ChatTab::All,
             unread: [0; 4],
+            scroll: 0,
+            wheel: 0.0,
+            fresh: 0,
+            newer: false,
             muted: BTreeSet::new(),
             reply_to: None,
             partner: None,
@@ -491,6 +540,7 @@ impl ChatBox {
     fn note_close(&mut self, was_open: bool, now_ms: u64) {
         if was_open && !self.full(now_ms) {
             self.closed_at_ms = Some(now_ms);
+            self.show_newest();
         }
     }
 
@@ -564,6 +614,12 @@ impl ChatBox {
                 rect
             })
         });
+        // The Newest button, right-aligned on the tabs' row, never over a tab.
+        let newest = tabs.filter(|_| self.scroll > 0).and_then(|tabs| {
+            let w = metrics.newest_text + 4 * CHAT_BOX_PAD;
+            let rect = BoxRect::new(x + width - w, tabs[0].y, w, bar);
+            (rect.x >= tabs[3].x + tabs[3].w + CHAT_BOX_GAP).then_some(rect)
+        });
         let top = tabs.map_or(log.y, |tabs| tabs[0].y);
         let frame = BoxRect::new(x, top, width, bottom - top);
         ChatBoxLayout {
@@ -572,6 +628,8 @@ impl ChatBox {
             log,
             button,
             input,
+            newest,
+            scroll: self.scroll,
             full,
             line_height,
             lines,
@@ -603,6 +661,11 @@ impl ChatBox {
 
     /// Keeps where the box was drawn, and its names, for clicks.
     pub fn set_drawn(&mut self, layout: ChatBoxLayout, names: Vec<(BoxRect, String)>) {
+        if layout.full {
+            self.scroll = layout.scroll;
+            self.fresh = 0;
+            self.newer &= self.scroll > 0;
+        }
         self.layout = Some(layout);
         self.names = names;
     }
@@ -629,6 +692,9 @@ impl ChatBox {
         }
         if !layout.full || !layout.frame.contains(x, y) {
             return None;
+        }
+        if layout.newest.is_some_and(|newest| newest.contains(x, y)) {
+            return Some(ChatBoxHit::Newest);
         }
         if let Some(tabs) = layout.tabs
             && let Some(n) = tabs.iter().position(|tab| tab.contains(x, y))
@@ -674,7 +740,7 @@ impl ChatBox {
     fn reply_by(&self) -> Option<ReplyBy> {
         match command(&self.draft) {
             Some(Command::Reply(_)) => Some(ReplyBy::Command),
-            Some(Command::Whisper(_)) => None,
+            Some(Command::Whisper(_) | Command::Mute { .. }) => None,
             None => (self.tab == ChatTab::Pm && (self.focused || !self.draft.is_empty()))
                 .then_some(ReplyBy::PmTab),
         }
@@ -711,6 +777,70 @@ impl ChatBox {
         }
     }
 
+    /// Mutes `name`, or lets them be heard again; whether they are muted now.
+    /// None for the local player, who cannot be.
+    pub fn toggle_mute(&mut self, name: &str) -> Option<bool> {
+        if same_name(name, &self.own_name) {
+            return None;
+        }
+        let muted = !self.is_muted(name);
+        self.set_muted(name, muted);
+        Some(muted)
+    }
+
+    /// Rows the open box's history is scrolled up from its newest. It may be
+    /// more than there are until the box is drawn.
+    pub fn scroll(&self) -> usize {
+        self.scroll
+    }
+
+    /// How many of the newest lines came since the scrolled history was
+    /// drawn, whose rows add to [`Self::scroll`].
+    pub fn fresh(&self) -> usize {
+        self.fresh
+    }
+
+    /// The scrolled history has newer lines the player has not seen.
+    pub fn newer(&self) -> bool {
+        self.newer
+    }
+
+    /// The mouse wheel over the open box, in notches, away from the player
+    /// (older lines) positive. A trackpad's small steps add up.
+    pub fn turn_wheel(&mut self, notches: f32) {
+        if !notches.is_finite() {
+            return;
+        }
+        self.wheel += notches * CHAT_BOX_WHEEL_ROWS;
+        let rows = self.wheel.trunc();
+        self.wheel -= rows;
+        self.scroll_by(rows as isize);
+    }
+
+    /// Scrolls the history `rows` rows, to older ones when positive.
+    fn scroll_by(&mut self, rows: isize) {
+        self.scroll = self.scroll.saturating_add_signed(rows);
+        if self.scroll == 0 {
+            self.fresh = 0;
+            self.newer = false;
+        }
+    }
+
+    /// Page Up or Page Down: a boxful of rows, less one to read on from.
+    pub fn page(&mut self, older: bool) {
+        let rows = self.layout.map_or(1, |layout| layout.lines);
+        let rows = isize::try_from(rows.saturating_sub(1).max(1)).unwrap_or(1);
+        self.scroll_by(if older { rows } else { -rows });
+    }
+
+    /// Back to the newest lines.
+    pub fn show_newest(&mut self) {
+        self.scroll = 0;
+        self.wheel = 0.0;
+        self.fresh = 0;
+        self.newer = false;
+    }
+
     /// Adds a line that arrived at `now_ms`, unless its sender is muted
     /// (system lines always show). Tabs other than the one in view that show
     /// it are marked unread.
@@ -734,6 +864,10 @@ impl ChatBox {
             if tab != self.tab && line.kind.shows_on(tab) {
                 self.unread[tab.index()] = self.unread[tab.index()].saturating_add(1);
             }
+        }
+        if self.scroll > 0 && line.kind.shows_on(self.tab) {
+            self.fresh += 1;
+            self.newer = true;
         }
         if self.lines.len() == CHAT_BOX_SCROLLBACK {
             self.lines.pop_front();
@@ -773,8 +907,12 @@ impl ChatBox {
         out
     }
 
-    /// Shows `tab` and clears its unread mark.
+    /// Shows `tab`, another one from its newest line, and clears its unread
+    /// mark.
     pub fn select_tab(&mut self, tab: ChatTab) {
+        if tab != self.tab {
+            self.show_newest();
+        }
         self.tab = tab;
         if tab.writable() {
             self.text_tab = tab;
@@ -843,6 +981,12 @@ impl ChatBox {
                     return ChatDestination::Player(name.clone());
                 }
             }
+            Some(Command::Mute { on, .. }) => {
+                return ChatDestination::Mute {
+                    name: String::new(),
+                    on,
+                };
+            }
             None => {}
         }
         self.tab_destination(tab)
@@ -861,17 +1005,42 @@ impl ChatBox {
         }
     }
 
-    /// Enter: where the draft goes and its text. On success the draft clears
+    /// Enter: where the draft goes and its text; a mute command is carried
+    /// out here and has none. On success the draft clears
     /// and the input loses focus; on an error the draft stays, focused.
     /// `players` are the other players' names in the match.
     pub fn submit(&mut self, players: &[&str], now_ms: u64) -> Result<ChatSend, ChatBoxError> {
         let send = self.parse(players)?;
-        if let ChatDestination::Player(name) = &send.to {
-            self.partner = Some(name.clone());
+        match &send.to {
+            ChatDestination::Player(name) => self.partner = Some(name.clone()),
+            ChatDestination::Mute { name, on } => self.set_muted(name, *on),
+            _ => {}
         }
+        self.show_newest();
         self.draft.clear();
         self.unfocus(now_ms);
         Ok(send)
+    }
+
+    /// Whom `/mute name` or `/unmute name` is about. Online that may be
+    /// anyone, as anyone can page; a muted player may have left the match.
+    fn mute_name(&self, name: &str, on: bool, players: &[&str]) -> Result<String, ChatBoxError> {
+        if name.is_empty() {
+            return Err(ChatBoxError::MuteNoName);
+        }
+        if same_name(name, &self.own_name) {
+            return Err(ChatBoxError::MuteYourself);
+        }
+        let known = players.iter().find(|player| same_name(name, player));
+        let named = known.map_or(name, |player| *player).to_string();
+        if on {
+            if known.is_none() && !self.online_pm {
+                return Err(ChatBoxError::UnknownPlayer(named));
+            }
+        } else if !self.is_muted(name) {
+            return Err(ChatBoxError::NotMuted(named));
+        }
+        Ok(named)
     }
 
     fn parse(&self, players: &[&str]) -> Result<ChatSend, ChatBoxError> {
@@ -896,6 +1065,13 @@ impl ChatBox {
                     .reply_player(ReplyBy::Command)
                     .ok_or(ChatBoxError::NoReplyTarget)?;
                 (ChatDestination::Player(name.clone()), text)
+            }
+            Some(Command::Mute { rest, on }) => {
+                let name = self.mute_name(rest.trim(), on, players)?;
+                return Ok(ChatSend {
+                    to: ChatDestination::Mute { name, on },
+                    text: String::new(),
+                });
             }
             None => match self.destination(players) {
                 ChatDestination::ReadOnly => return Err(ChatBoxError::ReadOnly),
@@ -933,6 +1109,7 @@ mod tests {
         line_height: 19,
         button_text: 30,
         tab_text: [20, 40, 20, 50],
+        newest_text: 40,
     };
 
     #[test]
@@ -1438,5 +1615,183 @@ mod tests {
         let open = chat.layout(field, METRICS, 0);
         assert!(open.frame.y >= 0 && open.frame.x + open.frame.w <= 300 - 8);
         assert!(open.lines >= 1 && open.lines < CHAT_BOX_HISTORY_LINES);
+    }
+
+    const FIELD: BoxRect = BoxRect::new(0, 0, 800, 600);
+
+    /// The pinned box with `count` lines from Ann, drawn once.
+    fn read_box(count: usize) -> ChatBox {
+        let mut chat = ChatBox::new();
+        chat.toggle_pinned(0);
+        for n in 0..count {
+            chat.push(line(ChatLineKind::Public, Some("Ann"), &n.to_string()), 0);
+        }
+        draw(&mut chat);
+        chat
+    }
+
+    /// Draws the box as the app does, where every line takes one row.
+    fn draw(chat: &mut ChatBox) {
+        let mut layout = chat.layout(FIELD, METRICS, 0);
+        let most = chat
+            .lines(chat.tab(), usize::MAX)
+            .len()
+            .saturating_sub(layout.lines);
+        layout.scroll = if chat.scroll() > 0 {
+            (chat.scroll() + chat.fresh()).min(most)
+        } else {
+            0
+        };
+        chat.set_drawn(layout, Vec::new());
+    }
+
+    #[test]
+    fn the_wheel_scrolls_back_and_stops_at_the_first_line() {
+        let mut chat = read_box(20);
+        chat.turn_wheel(1.0);
+        assert_eq!(chat.scroll(), 3);
+        chat.turn_wheel(-1.0);
+        assert_eq!(chat.scroll(), 0);
+        chat.turn_wheel(-1.0);
+        assert_eq!(chat.scroll(), 0, "nothing is newer than the newest");
+        chat.turn_wheel(50.0);
+        draw(&mut chat);
+        assert_eq!(chat.scroll(), 20 - CHAT_BOX_HISTORY_LINES);
+        chat.turn_wheel(f32::NAN);
+        chat.turn_wheel(-1.0);
+        assert_eq!(chat.scroll(), 20 - CHAT_BOX_HISTORY_LINES - 3);
+    }
+
+    #[test]
+    fn a_trackpads_small_steps_add_up_to_rows() {
+        let mut chat = read_box(20);
+        for _ in 0..3 {
+            chat.turn_wheel(0.125);
+        }
+        assert_eq!(chat.scroll(), 1);
+    }
+
+    #[test]
+    fn page_keys_move_a_boxful_less_a_row() {
+        let mut chat = read_box(40);
+        chat.page(true);
+        assert_eq!(chat.scroll(), CHAT_BOX_HISTORY_LINES - 1);
+        chat.page(false);
+        assert_eq!(chat.scroll(), 0);
+    }
+
+    #[test]
+    fn a_new_line_leaves_the_scrolled_history_in_place() {
+        let mut chat = read_box(20);
+        chat.push(line(ChatLineKind::Public, Some("Ann"), "unscrolled"), 0);
+        assert!(!chat.newer() && chat.fresh() == 0);
+        chat.turn_wheel(1.0);
+        draw(&mut chat);
+        chat.push(line(ChatLineKind::System, None, "on another tab"), 0);
+        assert!(!chat.newer());
+        chat.push(line(ChatLineKind::Public, Some("Bob"), "new"), 0);
+        assert!(chat.newer());
+        draw(&mut chat);
+        assert_eq!((chat.scroll(), chat.fresh()), (4, 0));
+        chat.show_newest();
+        assert_eq!(chat.scroll(), 0);
+        assert!(!chat.newer());
+    }
+
+    #[test]
+    fn another_tab_closing_the_box_and_sending_show_the_newest_lines() {
+        let mut chat = read_box(20);
+        chat.turn_wheel(1.0);
+        chat.select_tab(ChatTab::All);
+        assert_eq!(chat.scroll(), 3, "the same tab stays where it was");
+        chat.select_tab(ChatTab::Pm);
+        assert_eq!(chat.scroll(), 0);
+
+        chat.turn_wheel(1.0);
+        chat.toggle_pinned(0);
+        assert_eq!(chat.scroll(), 0);
+
+        let mut chat = read_box(20);
+        chat.open(None);
+        chat.turn_wheel(1.0);
+        chat.set_draft("hi");
+        chat.submit(&PLAYERS, 0).unwrap();
+        assert!(chat.full(0), "still pinned");
+        assert_eq!(chat.scroll(), 0);
+    }
+
+    #[test]
+    fn the_newest_button_shows_only_while_scrolled_back() {
+        let mut chat = read_box(20);
+        assert_eq!(chat.layout(FIELD, METRICS, 0).newest, None);
+        chat.turn_wheel(1.0);
+        draw(&mut chat);
+        let layout = chat.layout(FIELD, METRICS, 0);
+        let (newest, tabs) = (layout.newest.unwrap(), layout.tabs.unwrap());
+        assert_eq!(newest.y, tabs[3].y);
+        assert_eq!(newest.x + newest.w, layout.frame.x + layout.frame.w);
+        chat.set_drawn(layout, Vec::new());
+        assert_eq!(
+            chat.hit(newest.x + 2, newest.y + 2),
+            Some(ChatBoxHit::Newest)
+        );
+        let narrow = chat.layout(BoxRect::new(0, 0, 220, 600), METRICS, 0);
+        assert_eq!(narrow.newest, None, "it never covers a tab");
+    }
+
+    #[test]
+    fn mute_commands_hide_a_player_and_bring_them_back() {
+        let mut chat = ChatBox::new();
+        chat.set_own_name("Me");
+        chat.open(None);
+        chat.set_draft("/mute bobby tables ");
+        assert!(matches!(
+            chat.destination(&PLAYERS),
+            ChatDestination::Mute { on: true, .. }
+        ));
+        let sent = chat.submit(&PLAYERS, 0).unwrap();
+        let bobby = |on| ChatDestination::Mute {
+            name: "Bobby Tables".into(),
+            on,
+        };
+        assert_eq!(sent.to, bobby(true));
+        assert!(chat.is_muted("Bobby Tables") && !chat.is_muted("Bob"));
+        assert_eq!(chat.draft(), "");
+        chat.open(None);
+        // They may have left the match since.
+        chat.set_draft("/unmute Bobby Tables");
+        assert_eq!(chat.submit(&[], 0).unwrap().to, bobby(false));
+        assert!(!chat.is_muted("Bobby Tables"));
+    }
+
+    #[test]
+    fn a_mute_command_that_names_no_one_says_so_and_sends_nothing() {
+        let mut chat = ChatBox::new();
+        chat.set_own_name("Me");
+        chat.open(None);
+        for (draft, error) in [
+            ("/mute", ChatBoxError::MuteNoName),
+            ("/unmute ", ChatBoxError::MuteNoName),
+            ("/mute me", ChatBoxError::MuteYourself),
+            ("/mute Zed", ChatBoxError::UnknownPlayer("Zed".into())),
+            ("/unmute Bob", ChatBoxError::NotMuted("Bob".into())),
+        ] {
+            chat.set_draft(draft);
+            assert_eq!(chat.submit(&PLAYERS, 0), Err(error), "{draft}");
+        }
+        chat.set_modes(true, true);
+        chat.set_draft("/mute Zed");
+        chat.submit(&PLAYERS, 0).unwrap();
+        assert!(chat.is_muted("zed"), "online, anyone can page");
+    }
+
+    #[test]
+    fn a_name_mutes_and_unmutes_but_never_your_own() {
+        let mut chat = ChatBox::new();
+        chat.set_own_name("Me");
+        assert_eq!(chat.toggle_mute("Bob"), Some(true));
+        assert_eq!(chat.toggle_mute("bob"), Some(false));
+        assert_eq!(chat.toggle_mute("me"), None);
+        assert!(!chat.is_muted("Me"));
     }
 }

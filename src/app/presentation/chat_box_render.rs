@@ -66,6 +66,7 @@ fn metrics(font: &BitFont, chat_box: &ChatBox) -> ChatBoxMetrics {
             let dot = if chat_box.unread(tab) > 0 { DOT_ROOM } else { 0 };
             width(&tab_name(tab)) + dot
         }),
+        newest_text: width(&crate::i18n::tr("VERA:ChatBoxNewest")),
     }
 }
 
@@ -93,7 +94,11 @@ pub(crate) fn draw_chat_box(
     };
     let line_height = layout.line_height;
 
-    let rows = log_rows(font, chat_box, &layout, now_ms);
+    let (rows, scroll) = log_rows(font, chat_box, &layout, now_ms);
+    layout.scroll = scroll;
+    if scroll == 0 {
+        layout.newest = None;
+    }
     if layout.full {
         draw_tabs(&pen, chat_box, &layout, hud);
         pen.panel(hud, layout.log, HISTORY_BACKING_ALPHA, WHITE, BORDER_ALPHA);
@@ -213,7 +218,8 @@ impl Pen<'_> {
     }
 }
 
-/// The tabs, each its own framed box; the selected one in gold on a darker
+/// The tabs, and right of them, while the history is scrolled back, the
+/// Newest button, in gold once there are newer lines. Each tab its own box; the selected one in gold on a darker
 /// backing, one with unread lines with a gold dot after its name.
 fn draw_tabs(pen: &Pen<'_>, chat_box: &ChatBox, layout: &ChatBoxLayout, hud: &mut TextHud) {
     let Some(tabs) = layout.tabs else {
@@ -240,26 +246,41 @@ fn draw_tabs(pen: &Pen<'_>, chat_box: &ChatBox, layout: &ChatBoxLayout, hud: &mu
             );
         }
     }
+    if let Some(newest) = layout.newest {
+        let rgb = if chat_box.newer() { GOLD_RGB } else { TEXT_RGB };
+        pen.panel(hud, newest, 0.5, WHITE, BORDER_ALPHA);
+        pen.centred(hud, newest, &crate::i18n::tr("VERA:ChatBoxNewest"), rgb);
+    }
 }
 
 /// The log's rows, oldest first, each its indent and runs, wrapped to the
-/// box's width: the open box's tab's newest rows, as many as the log holds;
-/// or the closed box's recent lines, each whole or not at all.
+/// box's width: the open box's tab's newest rows, as many as the log holds,
+/// or those as far above them as it is scrolled; or the closed box's recent
+/// lines, each whole or not at all. Then how many rows it is scrolled, no
+/// further than its first line.
 fn log_rows(
     font: &BitFont,
     chat_box: &ChatBox,
     layout: &ChatBoxLayout,
     now_ms: u64,
-) -> Vec<(i32, Vec<Run>)> {
+) -> (Vec<(i32, Vec<Run>)>, usize) {
     let width = layout.log.w - 8;
+    let mut scroll = if layout.full { chat_box.scroll() } else { 0 };
+    let fresh = if scroll > 0 { chat_box.fresh() } else { 0 };
     let lines = if layout.full {
-        chat_box.lines(chat_box.tab(), layout.lines)
+        // A line takes a row at least.
+        let count = layout.lines.saturating_add(scroll).saturating_add(fresh);
+        chat_box.lines(chat_box.tab(), count)
     } else {
         chat_box.recent_lines(now_ms, CHAT_BOX_RECENT_LINES)
     };
     let mut rows: Vec<(i32, Vec<Run>)> = Vec::new();
-    for line in lines.iter().rev() {
+    for (n, line) in lines.iter().rev().enumerate() {
         let mut wrapped = wrap_line(font, line, width);
+        if n < fresh {
+            // It came below the rows being read, which stay in place.
+            scroll += wrapped.len();
+        }
         if !layout.full {
             if rows.is_empty() {
                 // The newest line always shows, from its start and name.
@@ -270,13 +291,15 @@ fn log_rows(
         }
         wrapped.append(&mut rows);
         rows = wrapped;
-        if rows.len() >= layout.lines {
+        if n + 1 >= fresh && rows.len() >= layout.lines.saturating_add(scroll) {
             break;
         }
     }
+    let scroll = scroll.min(rows.len().saturating_sub(layout.lines));
+    rows.truncate(rows.len() - scroll);
     let extra = rows.len().saturating_sub(layout.lines);
     rows.drain(..extra);
-    rows
+    (rows, scroll)
 }
 
 /// A line's lead runs and its text's colour: the grey time, then
@@ -407,6 +430,8 @@ fn label_text(destination: &ChatDestination) -> String {
         ChatDestination::Player(name) => {
             crate::i18n::tr("VERA:ChatBoxToPlayer").replace("{name}", name)
         }
+        ChatDestination::Mute { on: true, .. } => crate::i18n::tr("VERA:ChatBoxToMute"),
+        ChatDestination::Mute { on: false, .. } => crate::i18n::tr("VERA:ChatBoxToUnmute"),
         ChatDestination::NoPartner => crate::i18n::tr("VERA:ChatBoxNoPartnerLabel"),
         ChatDestination::ReadOnly => crate::i18n::tr("VERA:ChatBoxReadOnlyLabel"),
     }
@@ -416,7 +441,9 @@ fn label_color(destination: &ChatDestination) -> [f32; 3] {
     match destination {
         ChatDestination::All | ChatDestination::Allied => ALLIES_RGB,
         ChatDestination::Player(_) => WHISPER_RGB,
-        ChatDestination::NoPartner | ChatDestination::ReadOnly => TIME_RGB,
+        ChatDestination::Mute { .. }
+        | ChatDestination::NoPartner
+        | ChatDestination::ReadOnly => TIME_RGB,
     }
 }
 
@@ -578,6 +605,7 @@ mod tests {
         let layout = chat_box.layout(field, metrics(&font, chat_box), 0);
         assert!(!layout.full);
         log_rows(&font, chat_box, &layout, 0)
+            .0
             .iter()
             .map(row_text)
             .collect()
@@ -674,6 +702,62 @@ mod tests {
                 .log
                 .contains(drawn.names[0].0.x, drawn.names[0].0.y)
         );
+    }
+
+    /// The pinned box as drawn on a common battlefield: its layout and the
+    /// text of its log's rows.
+    fn open_rows(chat_box: &mut ChatBox) -> (ChatBoxLayout, Vec<String>) {
+        let font = font();
+        let field = BoxRect::new(0, 0, 800, 600);
+        let layout = chat_box.layout(field, metrics(&font, chat_box), 0);
+        let rows = log_rows(&font, chat_box, &layout, 0).0;
+        let mut hud = TextHud::default();
+        hud.begin();
+        let drawn = draw_chat_box(&font, chat_box, field, None, 0, [0.0; 2], &mut hud);
+        hud.finish(&font);
+        chat_box.set_drawn(drawn.layout, drawn.names);
+        (drawn.layout, rows.iter().map(row_text).collect())
+    }
+
+    #[test]
+    fn the_scrolled_history_stays_in_place_as_wrapped_lines_arrive() {
+        let mut chat_box = ChatBox::new();
+        chat_box.toggle_pinned(0);
+        for n in 0..12 {
+            chat_box.push(line(ChatLineKind::Public, Some("Ann"), &format!("no {n}")), 0);
+        }
+        let (layout, newest) = open_rows(&mut chat_box);
+        assert_eq!((layout.scroll, layout.newest), (0, None));
+        assert_eq!(newest.last().unwrap(), "09:05 Ann: no 11");
+        chat_box.turn_wheel(1.0);
+        let (layout, read) = open_rows(&mut chat_box);
+        assert_eq!(layout.scroll, 3);
+        assert!(layout.newest.is_some());
+        assert_eq!(read.last().unwrap(), "09:05 Ann: no 8");
+        chat_box.push(line(ChatLineKind::Public, Some("Bob"), TWO_ROWS), 0);
+        chat_box.push(line(ChatLineKind::Public, Some("Bob"), "gg"), 0);
+        let (layout, after) = open_rows(&mut chat_box);
+        assert_eq!(layout.scroll, 3 + 2 + 1);
+        assert_eq!(after, read);
+        assert_eq!(open_rows(&mut chat_box).1, read, "and in the next frame");
+        chat_box.turn_wheel(90.0);
+        let (layout, oldest) = open_rows(&mut chat_box);
+        assert_eq!(oldest.len(), layout.lines, "the log stays full");
+        assert_eq!(oldest[0], "09:05 Ann: no 0");
+        chat_box.show_newest();
+        assert_eq!(open_rows(&mut chat_box).1.last().unwrap(), "09:05 Bob: gg");
+    }
+
+    #[test]
+    fn a_history_that_fits_has_nothing_to_scroll() {
+        let mut chat_box = ChatBox::new();
+        chat_box.toggle_pinned(0);
+        chat_box.push(line(ChatLineKind::Public, Some("Ann"), "hi"), 0);
+        chat_box.turn_wheel(2.0);
+        let (layout, rows) = open_rows(&mut chat_box);
+        assert_eq!((layout.scroll, layout.newest), (0, None));
+        assert_eq!(rows, ["09:05 Ann: hi"]);
+        assert_eq!(chat_box.scroll(), 0);
     }
 
     #[test]

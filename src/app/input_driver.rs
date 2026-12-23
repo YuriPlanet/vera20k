@@ -570,6 +570,10 @@ pub(crate) fn chat_receive_packet(
         );
         chat::receive_packet(&mut ctx, sounds, name, color, text, scope)
     };
+    if units.is_empty() {
+        // Nothing to translate: the chat box has muted the player.
+        return;
+    }
     crate::app::shell_wol::translation::received(
         frontend.wol.as_mut(),
         settings,
@@ -2733,6 +2737,22 @@ pub(crate) fn begin_replay_observer_view(
     }
 }
 
+/// The mouse wheel over the open chat box scrolls its history; true when the
+/// box took it.
+pub(crate) fn handle_chat_box_wheel(match_state: &mut MatchState, lines: f32) -> bool {
+    if !match_state.messages.chat_box_on() {
+        return false;
+    }
+    let x = match_state.input.cursor_x() as i32;
+    let y = match_state.input.cursor_y() as i32;
+    let chat_box = match_state.messages.chat_box_mut();
+    if chat_box.hit(x, y).is_none() {
+        return false;
+    }
+    chat_box.turn_wheel(lines);
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 /// The experimental chat box's share of a mouse press: true when the box
 /// took it. Over the idle box only the input bar takes clicks; the rest of
@@ -2747,9 +2767,12 @@ fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton) -> bool {
     let Some(hit) = state.match_state.messages.chat_box().hit(x, y) else {
         return false;
     };
-    if button != MouseButton::Left {
-        return true;
-    }
+    // A right click takes only a player's name, to mute them.
+    let mute = match (&hit, button) {
+        (_, MouseButton::Left) => None,
+        (crate::ui::chat_box::ChatBoxHit::Name(name), MouseButton::Right) => Some(name.clone()),
+        _ => return true,
+    };
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
@@ -2782,14 +2805,19 @@ fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton) -> bool {
             &mut match_state.messages,
             &state.settings,
         );
-        chat::box_pointer(
-            &mut ctx,
-            &match_state.session,
-            &state.strings,
-            session_mode,
-            hit,
-            &mut effects,
-        );
+        match mute {
+            Some(name) => {
+                chat::box_mute(&mut ctx, &match_state.session, &name, &mut effects.sounds);
+            }
+            None => chat::box_pointer(
+                &mut ctx,
+                &match_state.session,
+                &state.strings,
+                session_mode,
+                hit,
+                &mut effects,
+            ),
+        }
     }
     apply_chat_effects(state, effects);
     true
