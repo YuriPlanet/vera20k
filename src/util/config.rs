@@ -67,6 +67,54 @@ pub struct GameConfig {
     pub gameplay: GameplayConfig,
     /// Local player profile (name pre-filled into skirmish/multiplayer setup).
     pub profile: ProfileConfig,
+    /// How finished diagnostic replay segments are retained on disk.
+    pub replay: ReplayConfig,
+}
+
+/// How finished diagnostic replay segments under `replays/` are retained.
+///
+/// The engine always writes each segment as plain JSON first. This setting
+/// only controls what happens to *older* segments afterwards: gzip them and
+/// delete the oldest. It is app-owned bookkeeping, never simulation input.
+///
+/// `[VERA] CompressReplays=` is explicit so a player can keep every finished
+/// match plainly readable. When compression is off no primary segment in the
+/// `replays/` root is archived or deleted, so the newest one is always
+/// identifiable by its file name and modification time. The separate `replays/recent/` history
+/// index (used by the in-game replay list) is unaffected and stays compressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayConfig {
+    /// Gzip older segments and prune beyond `keep_segments`, or keep every
+    /// segment as plain JSON. Defaults to `true` for compatibility.
+    pub compress: bool,
+    /// Total segments kept when `compress` is on (gzip included).
+    pub keep_segments: usize,
+    /// Newest segments left as plain JSON when `compress` is on.
+    pub keep_plain_segments: usize,
+}
+
+impl Default for ReplayConfig {
+    fn default() -> Self {
+        Self {
+            compress: true,
+            keep_segments: 20,
+            keep_plain_segments: 5,
+        }
+    }
+}
+
+impl ReplayConfig {
+    /// Clamp counts to a safe range: at least one segment is kept, and the
+    /// plain count never exceeds the total. Applied at load time so a bad
+    /// hand-edited value cannot delete the segment just written.
+    pub fn normalized(mut self) -> Self {
+        self.keep_segments = self.keep_segments.max(1);
+        // Keep at least the newest segment plain: the replay-history archive
+        // reads that exact .json path right after the flush, so gzipping it
+        // here would make the archive step fail.
+        self.keep_plain_segments = self.keep_plain_segments.clamp(1, self.keep_segments);
+        self
+    }
 }
 
 /// Local player profile settings.
@@ -1750,6 +1798,58 @@ mod tests {
         assert_eq!(
             join_folder(Path::new("sdmc:/switch/vera20k"), Path::new("sdmc:/game")),
             Path::new("sdmc:/game")
+        );
+    }
+
+    #[test]
+    fn replay_retention_defaults_and_explicit_values() {
+        // No key: compatibility defaults.
+        let cfg = StartupIni::new(b"")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(
+            cfg.replay,
+            ReplayConfig {
+                compress: true,
+                keep_segments: 20,
+                keep_plain_segments: 5,
+            }
+        );
+
+        // Explicit off plus custom counts.
+        let cfg = StartupIni::new(
+            b"[VERA]\nCompressReplays=no\nReplayKeepSegments=50\nReplayKeepPlain=40\n",
+        )
+        .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+        .unwrap();
+        assert_eq!(
+            cfg.replay,
+            ReplayConfig {
+                compress: false,
+                keep_segments: 50,
+                keep_plain_segments: 40,
+            }
+        );
+
+        // Counts are clamped so a bad value cannot delete the just-written
+        // segment or leave more "plain" than "total".
+        let cfg = StartupIni::new(b"[VERA]\nReplayKeepSegments=0\nReplayKeepPlain=9\n")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(cfg.replay.keep_segments, 1);
+        assert_eq!(cfg.replay.keep_plain_segments, 1);
+        // keep_plain has a floor of 1 so the just-written segment stays plain
+        // for the replay-history archive step.
+        let cfg = StartupIni::new(b"[VERA]\nReplayKeepPlain=0\n")
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap();
+        assert_eq!(cfg.replay.keep_plain_segments, 1);
+
+        // A bad boolean is rejected, not silently defaulted.
+        assert!(
+            StartupIni::new(b"[VERA]\nCompressReplays=maybe\n")
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .is_err()
         );
     }
 }

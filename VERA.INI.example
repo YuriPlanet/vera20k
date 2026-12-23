@@ -28,6 +28,14 @@ TranslucentFog=no
 HighTerrainBuildingLift=no
 InputDelayTicks=15
 PauseOnFocusLoss=no
+; Retain finished diagnostic replays in replays/. When no, every segment in
+; replays/ stays plain .json (never gzipped, never deleted) so the newest match
+; is easy to spot in Explorer by name and modification time. When yes, older
+; segments are gzipped and the oldest pruned. The separate replays/recent/
+; history used by the in-game replay list is unaffected and stays compressed.
+CompressReplays=yes
+;ReplayKeepSegments=20       ; total segments kept when CompressReplays=yes
+;ReplayKeepPlain=5           ; newest segments left as plain .json
 ;PlayerName=Commander
 ; These need a mod or map with its own end-game screens or computer commanders.
 ; No menu shows them. Edit them here while the game is closed.
