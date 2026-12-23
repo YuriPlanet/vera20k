@@ -689,7 +689,7 @@ pub fn commit_text(
     // VERA: the label shows the committed text now (see the module notes).
     if !matches!(
         ctx.messages.chat().target,
-        ChatTarget::Skirmish | ChatTarget::Watcher
+        ChatTarget::Skirmish | ChatTarget::Watcher | ChatTarget::Box
     ) && beacons::own_selected(beacons, ctx.sim_runtime)
     {
         follow_label(
@@ -719,7 +719,7 @@ pub fn composition_changed(
 ) {
     if !matches!(
         messages.chat().target,
-        ChatTarget::Skirmish | ChatTarget::Watcher
+        ChatTarget::Skirmish | ChatTarget::Watcher | ChatTarget::Box
     ) && messages.editing()
         && ime.composition(ImeTarget::InGameChat).is_some()
     {
@@ -2097,6 +2097,23 @@ fn box_submit(
     effects: &mut ChatEffects,
 ) -> Result<(), ChatBoxError> {
     let now_ms = ctx.now_ms;
+    let draft = ctx.messages.chat_box().draft().to_owned();
+    // The watchers' mute is this game's own command, as on the plain line.
+    if let Some(muted) = watcher_mute_command(&draft) {
+        ctx.messages.chat_box_mut().cancel(now_ms);
+        apply_watcher_mute(ctx, muted);
+        return Ok(());
+    }
+    // A lobby command the box does not carry out itself, such as a page
+    // under the string table's own word, is private: it never goes out as
+    // chat (the plain line refuses it the same way).
+    if ChatTarget::All.online_chat(session_mode)
+        && !ctx.messages.chat_box().draft_is_command()
+        && lobby_command(strings, &draft, false)
+    {
+        lobby_notice(ctx);
+        return Err(ChatBoxError::LobbyCommand);
+    }
     let players = box_players(session);
     let names: Vec<&str> = players.iter().map(|(_, name)| name.as_str()).collect();
     let chat_box = ctx.messages.chat_box_mut();
@@ -2253,7 +2270,8 @@ fn box_error(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, error: &ChatBoxErr
             crate::i18n::tr("VERA:ChatBoxNotMuted").replace("{name}", name)
         }
         ChatBoxError::ReadOnly => crate::i18n::tr("VERA:ChatBoxReadOnly"),
-        ChatBoxError::Empty => return,
+        // `box_submit` has said why.
+        ChatBoxError::Empty | ChatBoxError::LobbyCommand => return,
     };
     box_system_line(ctx, sounds, &text);
 }
@@ -2420,6 +2438,54 @@ mod tests {
         assert!(!ctx.messages.editing() && !ctx.messages.chat_box().focused());
         assert_eq!(ctx.messages.chat_box().draft(), "", "nothing waits");
 
+        // A private lobby command the box does not know never goes out as
+        // chat, and a full-width space ends a command's word too.
+        let strings = Strings::new(None);
+        for line in ["/on Bob", "/w\u{3000}Bob secret", "/ON  Bob"] {
+            send_line(
+                &mut ctx,
+                &mut MatchSession::default(),
+                &mut BeaconManager::default(),
+                &ImeState::default(),
+                &strings,
+                SessionMode::Wol,
+                false,
+                None,
+                false,
+                line,
+                &mut effects,
+            );
+        }
+        let paged = [to_bob("one two"), to_bob("three"), to_bob("secret")];
+        assert_eq!(effects.pages, paged);
+        let all = crate::ui::chat_box::ChatTab::All;
+        let shown = ctx.messages.chat_box().lines(all, 50);
+        assert!(
+            shown.iter().all(|line| !line.text.contains("Bob")),
+            "nothing went to the match"
+        );
+        assert_eq!(ctx.messages.chat_box().draft(), "", "nothing waits");
+
+        // The watchers' mute is carried out here as well.
+        for (line, muted) in [("/mutewatchers", true), ("/unmute watchers", false)] {
+            send_line(
+                &mut ctx,
+                &mut MatchSession::default(),
+                &mut BeaconManager::default(),
+                &ImeState::default(),
+                &strings,
+                SessionMode::Wol,
+                false,
+                None,
+                false,
+                line,
+                &mut effects,
+            );
+            assert_eq!(ctx.messages.chat().watchers_muted(), muted);
+            assert!(!ctx.messages.chat_box().is_muted("watchers"));
+        }
+        assert_eq!(effects.pages.len(), 3);
+
         // A mute is carried out here, and nothing goes to anyone.
         send_line(
             &mut ctx,
@@ -2434,7 +2500,7 @@ mod tests {
             "/mute Bob",
             &mut effects,
         );
-        assert_eq!(effects.pages.len(), 2);
+        assert_eq!(effects.pages.len(), 3);
         assert!(ctx.messages.chat_box().is_muted("Bob"));
         let mut hear = |ctx: &mut MessageCtx<'_>, name: &str| {
             let mut sounds = UiSounds::default();

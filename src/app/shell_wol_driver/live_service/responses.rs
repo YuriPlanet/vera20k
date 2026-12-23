@@ -601,6 +601,10 @@ fn room(
             // VERA: asked from the match's chat box. A guest cannot be added.
             "add_buddy" if frontend.wol_buddies.adding() => {
                 let refused = frontend.wol_buddies.take_refused();
+                // The match it was asked in is over: say it as any refusal.
+                if *frontend.chrome.screen() != crate::ui::game_screen::GameScreen::InGame {
+                    return vec![Effect::Notice(tr("VERA:OnlineRequestRefused"))];
+                }
                 let line = |name: String| {
                     let text = tr("VERA:ChatBoxFriendRefused").replace("{name}", &name);
                     Effect::Events(super::events::Step::WatcherLine {

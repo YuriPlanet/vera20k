@@ -225,6 +225,9 @@ pub enum ChatBoxError {
     ReadOnly,
     /// Nothing to send after the command.
     Empty,
+    /// A lobby command the match cannot carry out; sent as chat it would
+    /// show others a private line.
+    LobbyCommand,
 }
 
 /// A line ready to send.
@@ -244,8 +247,9 @@ enum Command<'a> {
 
 fn command(draft: &str) -> Option<Command<'_>> {
     let rest = draft.trim_start().strip_prefix('/')?;
-    let (word, tail) = match rest.find(' ') {
-        Some(at) => (&rest[..at], &rest[at + 1..]),
+    // Any space ends the word: an input method types a full-width one.
+    let (word, tail) = match rest.char_indices().find(|(_, c)| c.is_whitespace()) {
+        Some((at, space)) => (&rest[..at], &rest[at + space.len_utf8()..]),
         None => (rest, ""),
     };
     match word.to_ascii_lowercase().as_str() {
@@ -897,6 +901,12 @@ impl ChatBox {
 
     pub fn draft(&self) -> &str {
         &self.draft
+    }
+
+    /// Whether the draft is one of the box's own commands (`/w`, `/r`,
+    /// `/mute` and their other words), which never go out as chat.
+    pub fn draft_is_command(&self) -> bool {
+        command(&self.draft).is_some()
     }
 
     pub fn set_draft(&mut self, draft: impl Into<String>) {
@@ -1616,6 +1626,19 @@ mod tests {
                 "{word}"
             );
         }
+    }
+
+    #[test]
+    fn a_full_width_space_ends_a_commands_word() {
+        let mut chat = ChatBox::new();
+        chat.set_draft("/w\u{3000}Bob hi");
+        assert!(chat.draft_is_command());
+        assert_eq!(
+            chat.submit(&PLAYERS, 0).unwrap().to,
+            ChatDestination::Player("Bob".into())
+        );
+        chat.set_draft("/wave hi");
+        assert!(!chat.draft_is_command());
     }
 
     #[test]
