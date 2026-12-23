@@ -387,6 +387,10 @@ impl TrackStop {
 enum PureMove {
     /// Admitted, no component mutations required.
     NoOp,
+    /// Idle Fly/Jumpjet whose Process gate advances nothing. Kept distinct
+    /// from NoOp so the commit can check pending world call follow-ups before
+    /// skipping the exclusive Process call.
+    AirRest,
     /// Locomotor resting fast path (counts toward `idle_sleep.locomotor`).
     RestingSlope { slope: Option<u8> },
     /// Idle Walk tail (`walk_step::finish_idle`).
@@ -510,6 +514,9 @@ const COMMIT_AHEAD: usize = 4;
 pub(crate) struct MovementScratch {
     pages: Vec<stream::Page>,
     deferred: Vec<usize>,
+    /// Air-rest ids that were left for the serial loop because an earlier
+    /// deferred mover or a pending follow-up may need its Process wrapper.
+    deferred_air_rests: LookupSet<u64>,
     ground_edits: Vec<u32>,
     claimed_vehicle_cells: LookupSet<(u16, u16)>,
 }
@@ -543,17 +550,20 @@ impl MovementScratch {
         resolved_terrain: Option<&ResolvedTerrainGrid>,
         overlay_grid: Option<&OverlayGrid>,
         ares_form: bool,
+        follow_ups_clear: bool,
         binary_frame: u32,
         candidates: &mut [MoveCandidate],
     ) {
         let Self {
             pages,
             deferred,
+            deferred_air_rests,
             ground_edits,
             claimed_vehicle_cells,
         } = self;
         let mut local = GroundSteps::for_batch(entities, candidates.len(), ground_edits);
         deferred.clear();
+        deferred_air_rests.clear();
         claimed_vehicle_cells.clear();
         for (page_idx, page) in pages.iter().enumerate() {
             *locomotor_rests += u64::from(page.rests);
@@ -641,6 +651,19 @@ impl MovementScratch {
                         let idx = base + usize::from(offset);
                         let candidate = &mut candidates[idx];
                         let (slot, update) = &page.ordered[ordered_pos];
+                        // An idle air mover skips Process only when no earlier
+                        // serial mover could have left world follow-ups for its
+                        // wrapper to apply. Otherwise keep it for the ordered
+                        // loop, where an unchanged actor may still skip after
+                        // the live follow-up check.
+                        if matches!(update, PureMove::AirRest)
+                            && (!follow_ups_clear || !deferred.is_empty())
+                        {
+                            candidate.outcome = Motion::Skipped;
+                            deferred_air_rests.insert(candidate.id);
+                            deferred.push(idx);
+                            continue;
+                        }
                         if !apply_pure_one(
                             entities,
                             occupancy,
@@ -677,6 +700,12 @@ impl MovementScratch {
     pub(crate) fn deferred(&self) -> &[usize] {
         &self.deferred
     }
+
+    /// Whether `id` is an idle air mover left in the deferred list only
+    /// because an earlier mover or pending follow-up may need its wrapper.
+    pub(crate) fn deferred_air_rest(&self, id: u64) -> bool {
+        self.deferred_air_rests.contains(&id)
+    }
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -711,13 +740,13 @@ pub(crate) fn apply_post_move_batch(
 // Per-entity pure movement classification
 // ---------------------------------------------------------------------------
 
-fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_file: bool) -> Decision {
+fn compute_one_mover(
+    view: &ParallelMoveView<'_>,
+    candidate: MoveCandidate,
+    in_file: bool,
+) -> Decision {
     let non_pure = |plan| {
-        if in_file {
-            MovePlan::Deferred
-        } else {
-            plan
-        }
+        if in_file { MovePlan::Deferred } else { plan }
     };
     let id = candidate.id;
     let Some((slot, entity)) = view.entry.entities.get_at_slot(candidate.slot, id) else {
@@ -751,7 +780,12 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
     let kind = loco.active_kind();
     if !matches!(
         kind,
-        LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Walk | LocomotorKind::Mech
+        LocomotorKind::Drive
+            | LocomotorKind::Ship
+            | LocomotorKind::Walk
+            | LocomotorKind::Mech
+            | LocomotorKind::Fly
+            | LocomotorKind::Jumpjet
     ) {
         return Decision::Ordered(MovePlan::Deferred);
     }
@@ -780,6 +814,15 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
     if !quiet && entity.navigation.destination_setter_owed() {
         return Decision::Ordered(MovePlan::Deferred);
     }
+    if matches!(kind, LocomotorKind::Fly | LocomotorKind::Jumpjet) {
+        if air_process_rests(view, slot, entity, &status, kind) {
+            return Decision::Ordered(MovePlan::Pure {
+                slot,
+                update: PureMove::AirRest,
+            });
+        }
+        return Decision::Ordered(MovePlan::Deferred);
+    }
     let plan = match kind {
         LocomotorKind::Mech => MovePlan::Deferred,
         LocomotorKind::Walk => {
@@ -802,6 +845,142 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
         _ => MovePlan::Deferred,
     };
     Decision::Ordered(plan)
+}
+
+/// Whether an idle Fly/Jumpjet's serial Process would do no writes beyond the
+/// already-checked wrapper invariants. Any phase transition, RNG consumer,
+/// world callback or playfield write returns false and stays deferred.
+fn air_process_rests(
+    view: &ParallelMoveView<'_>,
+    slot: EntitySlot,
+    entity: &GameEntity,
+    status: &HotStatus,
+    kind: LocomotorKind,
+) -> bool {
+    let Some(loco) = entity.locomotor.as_ref() else {
+        return false;
+    };
+    if entity.navigation.destination_setter_owed() && !view.entry.entities.is_quiet_at(slot) {
+        return false;
+    }
+    match kind {
+        LocomotorKind::Jumpjet => {
+            let Some(runtime) = loco.jumpjet_runtime() else {
+                return false;
+            };
+            !runtime.moving()
+                && matches!(
+                    runtime.phase(),
+                    crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_GROUND
+                        | crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD
+                )
+        }
+        LocomotorKind::Fly => fly_process_rests(view, slot, entity, status, loco),
+        _ => false,
+    }
+}
+
+fn fly_process_rests(
+    view: &ParallelMoveView<'_>,
+    slot: EntitySlot,
+    entity: &GameEntity,
+    status: &HotStatus,
+    loco: &crate::sim::movement::locomotor::LocomotorState,
+) -> bool {
+    let Some(state) = loco.fly_runtime() else {
+        return false;
+    };
+    let rules = view.entry.rules;
+    let entities = view.entry.entities;
+    let mission = entities.mission_at(slot);
+    let effective = mission.effective();
+    let enter = crate::sim::mission::MissionId::from_known(MissionType::Enter);
+    let guard = crate::sim::mission::MissionId::from_known(MissionType::Guard);
+    let retreat = crate::sim::mission::MissionId::from_known(MissionType::Retreat);
+
+    // `ensure_fly_secondary_facing` inserts the secondary controller when an
+    // old/headless fixture lacks one; that insertion is a write.
+    if entity.barrel_facing.is_none()
+        || entities.core_at(slot).health().current() <= 0
+        || state.has_phase_callback()
+        || state.moving()
+        || state.is_moving_now()
+        || entity.flight_attitude().blocks_landing()
+        || state.spin().is_some()
+    {
+        return false;
+    }
+    let object = view.entry.interner.object_type(entity.type_ref(), rules);
+    let flight_level = object.map_or(rules.general.flight_level, |object| {
+        object.flight_level(rules.general.flight_level)
+    });
+    if state.restore_flight_level_changes(flight_level) {
+        return false;
+    }
+    // Enter drops cruise mode; a landed Fly already clear is unchanged.
+    if effective == enter && state.cruise_mode() {
+        return false;
+    }
+    // Commencing an empty queue is a no-op, but an aircraft action latch is
+    // cleared before the shared base call. Keep any non-empty queue or armed
+    // aircraft action on the exclusive path.
+    if mission.queued() != crate::sim::mission::MissionId::NONE
+        || entity
+            .mission_leaf
+            .as_aircraft()
+            .is_some_and(|aircraft| aircraft.action_latch() != 0)
+    {
+        return false;
+    }
+    // Ares HunterSeeker Process can reacquire (RNG/assign target) and land.
+    if rules.ares() && object.is_some_and(|object| object.hunter_seeker) {
+        return false;
+    }
+    // Guard with a NavCom queues Move unless AirportBound.
+    if effective == guard && entity.navigation.nav_com().is_some() && !state.airport_bound() {
+        return false;
+    }
+    // Horizontal_Step needs a non-empty destination above the ground.
+    let null_destination = state.destination() == DriveCoord { x: 0, y: 0, z: 0 };
+    if !null_destination
+        && crate::sim::movement::air_movement::current_fly_height(
+            entity,
+            status.on_bridge(),
+            view.entry.terrain,
+        ) > 0
+    {
+        return false;
+    }
+    // complete_fly_phase forces non-Landable aircraft back to their type
+    // FlightLevel before returning. Accept only the already-forced state.
+    if loco.is_powered()
+        && entity.category() == EntityCategory::Aircraft
+        && object.is_some_and(|object| !object.landable)
+        && (!state.cruise_mode() || state.target_height() != flight_level)
+    {
+        return false;
+    }
+    // fly_playfield_latch promotes an inside object and pushes a teardown for
+    // a retreating one outside. An already-promoted inside object is a no-op.
+    if let Some(bounds) = view.entry.playfield_bounds {
+        let location = crate::sim::movement::ground_pose::object_location(
+            entity,
+            status.on_bridge(),
+            view.entry.terrain,
+        );
+        if crate::sim::cell_rect::cell_is_in_playfield_leptons(
+            (location.x, location.y, location.z),
+            Some(bounds),
+            view.entry.terrain,
+        ) {
+            if !status.in_playfield() {
+                return false;
+            }
+        } else if effective == retreat {
+            return false;
+        }
+    }
+    true
 }
 
 fn sampled_slope_change(
@@ -902,17 +1081,13 @@ fn unit_turn_complete_per_cell_is_noop(
     let Some(list) = view.entry.occupancy.get(at.0, at.1) else {
         return true;
     };
-    let mut others = list
-        .iter_layer(layer)
-        .filter(|occ| occ.entity_id != id);
+    let mut others = list.iter_layer(layer).filter(|occ| occ.entity_id != id);
     let Some(first) = others.next() else {
         return true;
     };
     let facts = view.entry.entities.mover_facts_at(slot);
-    let capability = super::bump_crush::CrushCapability::new(
-        facts.regular_crusher(),
-        facts.omni_crusher(),
-    );
+    let capability =
+        super::bump_crush::CrushCapability::new(facts.regular_crusher(), facts.omni_crusher());
     if !capability.can_crush_units() {
         return true;
     }
@@ -1460,7 +1635,10 @@ fn compute_track(
                     let Some(terrain) = view.entry.terrain else {
                         return MovePlan::Deferred;
                     };
-                    if terrain.native_fixed_cell_index(rx as i16, ry as i16).is_none() {
+                    if terrain
+                        .native_fixed_cell_index(rx as i16, ry as i16)
+                        .is_none()
+                    {
                         return MovePlan::Deferred;
                     }
                     let cells = NativeCellQuery::canonical(terrain);
@@ -2449,7 +2627,10 @@ fn compute_track_fresh_accept(
                     // Second-stage code 2 retries the exact same first cell with
                     // `force_single = true`, taking the 1-cell straight track.
                     if install_batched_path
-                        && matches!(entity.navigation.nav_com(), Some(NavTargetRef::Object { .. }))
+                        && matches!(
+                            entity.navigation.nav_com(),
+                            Some(NavTargetRef::Object { .. })
+                        )
                     {
                         return MovePlan::Deferred;
                     }
@@ -2904,7 +3085,7 @@ fn apply_pure_one(
         hidden_occupation.entry_count() == 0 || hidden_occupation.count(cell.0, cell.1) == 0
     };
     match update {
-        PureMove::NoOp => {}
+        PureMove::NoOp | PureMove::AirRest => {}
         &PureMove::RestingSlope { slope } => {
             *locomotor_rests += 1;
             if let Some(sampled) = slope {

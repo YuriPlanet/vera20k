@@ -105,6 +105,7 @@ impl Simulation {
         };
         scratch.plan(&view, candidates);
         let arrival_inputs = self.map.arrival_inputs();
+        let follow_ups_clear = self.substrate.call_follow_ups.is_empty();
         self.substrate.entities.begin_pass();
         scratch.commit(
             &mut self.substrate.entities,
@@ -116,6 +117,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             rules.ares_form(),
+            follow_ups_clear,
             self.session.binary_frame(),
             candidates,
         );
@@ -145,6 +147,21 @@ impl Simulation {
                 candidates[idx].finish(false, true);
                 continue;
             };
+            // An idle air mover whose classification stayed pure needs the
+            // wrapper only to apply follow-ups left by earlier serial movers.
+            // If none are pending and nobody wrote this actor, skip Process.
+            if scratch.deferred_air_rest(stable_id)
+                && self.substrate.call_follow_ups.is_empty()
+                && !self.substrate.entities.written_this_pass_at(actual_slot)
+                && !module_motion_active(&self.trigger_runtime, &self.ext_modules)
+                && !has_world_follow_ups(
+                    &self.substrate.anims,
+                    &self.substrate.discovery_follow_ups,
+                )
+            {
+                candidates[idx].finish(true, false);
+                continue;
+            }
             #[cfg(any(test, feature = "test-support"))]
             let _draw_context = crate::sim::rng::observe_logic_object(stable_id);
             self.substrate.entities.focus_slot(actual_slot, stable_id);

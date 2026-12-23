@@ -23,6 +23,7 @@ fn commit(
     rests: &mut u64,
 ) -> (Vec<bool>, Vec<usize>) {
     let mut candidates = candidates.to_vec();
+    let follow_ups_clear = sim.substrate.call_follow_ups.is_empty();
     plans.commit(
         &mut sim.substrate.entities,
         &mut sim.substrate.occupancy,
@@ -33,6 +34,7 @@ fn commit(
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         ares_form,
+        follow_ups_clear,
         sim.session.binary_frame(),
         &mut candidates,
     );
@@ -747,10 +749,7 @@ fn turn_completed_cell_occupant_defers_only_when_crushable() {
         "a non-crushable occupant must not defer the completed turn"
     );
     assert!(
-        !matches!(
-            plans_with_occupant("E1", 0xA9),
-            MovePlan::Pure { .. }
-        ),
+        !matches!(plans_with_occupant("E1", 0xA9), MovePlan::Pure { .. }),
         "a crushable occupant must keep the completed turn on the serial path"
     );
 }
@@ -1518,4 +1517,136 @@ fn rest_and_idle_steps_leave_only_skips_and_world_visits() {
     assert_eq!(rests, 1);
     assert_eq!(admitted, vec![true, true, true, true, false, false]);
     assert_eq!(deferred, vec![5]);
+}
+
+#[test]
+fn idle_jumpjet_is_pure_air_rest() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=JUMPJETTEST\n\
+         [JUMPJETTEST]\nStrength=100\nSpeed=10\nSight=5\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB1);
+    let id = sim
+        .spawn_object("JUMPJETTEST", "Americans", 10, 10, 0, &rules)
+        .expect("jumpjet");
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    {
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
+        let runtime = loco.jumpjet_runtime_mut().expect("jumpjet runtime");
+        runtime.link(&crate::rules::jumpjet_params::JumpjetParams {
+            turn_rate: 4,
+            speed: crate::util::fixed_math::SimFixed::from_num(14),
+            climb: 5.0,
+            crash: 5.0,
+            height: 500,
+            accel: 2.0,
+            wobbles: 0.15,
+            deviation: 40,
+            no_wobbles: false,
+        });
+        *runtime = runtime
+            .clone()
+            .with_phase_for_test(crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD)
+            .with_moving_for_test(false);
+        sim.substrate.entities.get_mut(id).unwrap().locomotor = Some(loco);
+    }
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "idle holding Jumpjet must not enter the serial deferred loop"
+    );
+}
+
+#[test]
+fn idle_fly_is_pure_air_rest() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[AircraftTypes]\n0=FLYTEST\n\
+         [FLYTEST]\nStrength=100\nSpeed=10\nSight=5\nLandable=yes\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB2);
+    let id = sim
+        .spawn_object("FLYTEST", "Americans", 10, 10, 0, &rules)
+        .expect("fly");
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Fly));
+        entity.barrel_facing = Some(FacingClass::new(0, 5));
+        entity.navigation.set_nav_com_for_test(None);
+    }
+    sim.substrate
+        .entities
+        .status_mut(id)
+        .unwrap()
+        .set_in_playfield_for_test(true);
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true]);
+    assert!(
+        deferred.is_empty(),
+        "idle Fly must not enter the serial deferred loop"
+    );
+}
+
+#[test]
+fn moving_air_movers_stay_deferred() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=JUMPJETMOV\n\
+         [JUMPJETMOV]\nStrength=100\nSpeed=10\nSight=5\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB3);
+    let id = sim
+        .spawn_object("JUMPJETMOV", "Americans", 10, 10, 0, &rules)
+        .expect("jumpjet");
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    {
+        let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
+        let runtime = loco.jumpjet_runtime_mut().expect("jumpjet runtime");
+        runtime.link(&crate::rules::jumpjet_params::JumpjetParams {
+            turn_rate: 4,
+            speed: crate::util::fixed_math::SimFixed::from_num(14),
+            climb: 5.0,
+            crash: 5.0,
+            height: 500,
+            accel: 2.0,
+            wobbles: 0.15,
+            deviation: 40,
+            no_wobbles: false,
+        });
+        *runtime = runtime
+            .clone()
+            .with_phase_for_test(
+                crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE,
+            )
+            .with_moving_for_test(true);
+        sim.substrate.entities.get_mut(id).unwrap().locomotor = Some(loco);
+    }
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "an active Jumpjet still needs its ordered serial Process"
+    );
 }
