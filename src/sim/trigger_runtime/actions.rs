@@ -1002,7 +1002,7 @@ impl Simulation {
             14 => {
                 //6E0AA0 ->6E0B40 dynamic Techno array;8997 is only726910's
                 //live+2C. Never substitute the authored incoming House.
-                let Some(live_index) = context.live_index else {
+                let (Some(live_index), Some(value)) = (context.live_index, value) else {
                     return Some(false);
                 };
                 let Some(target) = live_action_house(
@@ -1011,7 +1011,7 @@ impl Simulation {
                     &self.houses,
                     &self.trigger_runtime,
                     live_index,
-                    value?,
+                    value,
                     rules,
                 ) else {
                     return Some(false);
