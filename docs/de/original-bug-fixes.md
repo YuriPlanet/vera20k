@@ -90,6 +90,7 @@ Was das Original jeweils tut, was die Korrektur ändert und woher sie stammt, st
 - Gebäude im Nebel werden richtig angezeigt
 - Panzerbunker-Boden wird ganz gezeichnet
 - Panzerbunker-Wand verdeckt keine Nachbargebäude
+- Die Ecken der Bauhöfe bleiben neben Klippen sichtbar
 
 ### Computerspieler
 
