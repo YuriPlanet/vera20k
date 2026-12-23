@@ -283,7 +283,7 @@ fn show_fatal(title: &str, message: &str) {
     if !FATAL_MESSAGES.load(Ordering::Acquire) || FATAL_MESSAGE_SHOWN.swap(true, Ordering::AcqRel) {
         return;
     }
-    show_error(title, message);
+    crate::util::observability::with_user_modal(|| show_error(title, message));
 }
 
 /// Show an error box and wait until the player closes it.
@@ -343,6 +343,7 @@ pub fn alert(
     use objc2_app_kit::NSAlert;
     use objc2_foundation::NSString;
 
+    let _modal = crate::util::observability::ModalGuard::enter();
     let alert = NSAlert::new(mtm);
     alert.setAlertStyle(style);
     alert.setMessageText(&NSString::from_str(title));

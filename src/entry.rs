@@ -47,6 +47,7 @@ pub fn init_logging() -> Option<PathBuf> {
         log_path.as_deref(),
         Some(crate::app::system_dialog::report_panic),
     );
+    crate::util::observability::start_watchdog();
 
     log_path
 }
@@ -240,6 +241,13 @@ fn run_with(
     event_loop: EventLoop<()>,
     mut mod_switch: Option<crate::app::mods::ModSwitch>,
 ) -> Result<RunEnd> {
+    struct StopWatchdogOnDrop;
+    impl Drop for StopWatchdogOnDrop {
+        fn drop(&mut self) {
+            crate::util::observability::stop_watchdog();
+        }
+    }
+    let _watchdog_stop = StopWatchdogOnDrop;
     crate::app::startup_timing::mark("event loop ready");
     // Android reaches here without `main`; on the desktop `main` started it.
     #[cfg(not(target_arch = "wasm32"))]
@@ -341,6 +349,7 @@ fn run_with(
     match ran {
         Ok(result) => result?,
         Err(panic) => {
+            crate::util::observability::stop_watchdog();
             app.save_replay_after_panic();
             log::logger().flush();
             // resume_unwind skips the hook: a worker's panic gets its box here.
@@ -351,6 +360,7 @@ fn run_with(
     // Written for failed launches too, before the failure returns below.
     let spawn_status = app.finish_spawn_launch();
     let restart = app.finish_run()?;
+    crate::util::observability::stop_watchdog();
 
     log::info!("VERA20k shut down cleanly");
     Ok(RunEnd {
@@ -363,6 +373,7 @@ fn run_with(
 /// A successful shutdown starts the next copy when the Mods page or the
 /// edition switch asked.
 pub fn finish(result: Result<RunEnd>) -> Result<i32> {
+    crate::util::observability::stop_watchdog();
     if let Err(error) = &result {
         log::error!("VERA20k exited with an error: {error:#}");
     }

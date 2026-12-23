@@ -818,7 +818,13 @@ impl GpuContext {
         let index = Arc::new(std::sync::OnceLock::new());
         let submitted = Arc::clone(&index);
         self.handoff.send(move || {
+            crate::util::observability::handoff_stage(
+                crate::util::observability::HandoffStage::Submit,
+            );
             let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
+            crate::util::observability::handoff_stage(
+                crate::util::observability::HandoffStage::Present,
+            );
             frame.present(&queue);
         });
         super::frame_handoff::FrameSubmission::new(index, self.handoff.waiter())
@@ -1063,6 +1069,7 @@ impl GpuContext {
     /// occlusion skip this redraw. Validation failures remain errors.
     /// https://docs.rs/wgpu/31.0.1/wgpu/enum.CurrentSurfaceTexture.html
     pub fn acquire_frame(&self) -> Result<Option<GpuFrame>> {
+        let _acquire = crate::util::observability::enter_acquire();
         // The canvas has no context to draw into until the graphics are built
         // again on a new device (`web::graphics_loss`).
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

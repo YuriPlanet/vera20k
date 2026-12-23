@@ -286,6 +286,7 @@ impl LineWriter {
                     match message {
                         LineMsg::Line(line) => {
                             let _ = file.write_line(line.as_bytes());
+                            crate::util::observability::bump_log_writer();
                         }
                         LineMsg::Flush(written) => {
                             let _ = file.flush();

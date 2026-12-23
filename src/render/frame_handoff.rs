@@ -41,6 +41,9 @@ impl Shared {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn finish(&self, panic: Option<Panic>) {
         let mut slot = self.lock();
+        // Finish the heartbeat before waking a waiter that may send the next
+        // frame right away; otherwise this Done could clear the new Queued.
+        crate::util::observability::handoff_finished();
         match panic {
             // Left outstanding, so the next wait takes the slow path and sees it.
             Some(panic) => *slot = Some(panic),
@@ -84,6 +87,9 @@ impl HandoffWaiter {
     /// continues here.
     pub fn wait(&self) {
         if self.0.outstanding.load(Ordering::Acquire) {
+            let _phase = crate::util::observability::PhaseGuard::enter(
+                crate::util::observability::Phase::HandoffWait,
+            );
             self.0.block();
         }
     }
@@ -158,6 +164,9 @@ impl FrameHandoff {
             .name("frame-handoff".into())
             .spawn(move || {
                 for job in inbox {
+                    crate::util::observability::handoff_stage(
+                        crate::util::observability::HandoffStage::Submit,
+                    );
                     let run = std::panic::AssertUnwindSafe(|| run_job(job));
                     finished.finish(std::panic::catch_unwind(run).err());
                 }
@@ -181,13 +190,19 @@ impl FrameHandoff {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Some(worker) = &self.worker {
             self.shared.outstanding.store(true, Ordering::Release);
+            crate::util::observability::handoff_queued();
             worker
                 .jobs
                 .send(Box::new(job))
                 .expect("the frame hand-off thread outlives its sender");
             return;
         }
-        job();
+        crate::util::observability::handoff_queued();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+        crate::util::observability::handoff_finished();
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
     }
 }
 

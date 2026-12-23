@@ -61,6 +61,7 @@ pub mod native_string;
 pub mod native_trig;
 pub mod native_x87;
 pub mod npatch_launch;
+pub mod observability;
 pub mod phobos_launch;
 pub mod pixel_conversion;
 pub mod platform_dir;

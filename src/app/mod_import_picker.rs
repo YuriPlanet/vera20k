@@ -27,6 +27,7 @@ pub fn available() -> bool {
 
 #[cfg(target_os = "macos")]
 pub fn pick(_window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
+    let _modal = crate::util::observability::ModalGuard::enter();
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
     use objc2_foundation::{NSArray, NSString};
@@ -89,6 +90,7 @@ fn pick_kind(
     title: &str,
     selection: Selection,
 ) -> io::Result<Vec<PathBuf>> {
+    let _modal = crate::util::observability::ModalGuard::enter();
     use raw_window_handle::RawWindowHandle;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
@@ -173,6 +175,7 @@ fn pick_kind(
     title: &str,
     selection: Selection,
 ) -> io::Result<Vec<PathBuf>> {
+    let _modal = crate::util::observability::ModalGuard::enter();
     use super::system_dialog::DialogTool;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
