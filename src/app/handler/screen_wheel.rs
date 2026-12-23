@@ -1,4 +1,7 @@
 //! Screen-specific wheel routing extracted from the winit handler.
+//!
+//! The routing table stays in the Entry layer (`app/handler`) and delegates
+//! each branch to the screen module that owns its state.
 
 use super::*;
 
