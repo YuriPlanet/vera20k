@@ -643,8 +643,17 @@ fn translucent_fog_extends_mobile_sight_only_in_a_local_skirmish_on_known_ground
         sim.prepare_skirmish_unit_fog("Americans", &rules);
         assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
     }
-    sim.session_mut_for_test()
-        .set_game_mode(ScenarioGameMode::Skirmish);
+    // A slot-based launch can still have campaign discovery rules.
+    let skirmish = ScenarioGameMode::Skirmish;
+    sim.session_mut_for_test().install_admission(
+        skirmish,
+        None,
+        skirmish.stock_rule_policy(None).with_uses_campaign_discovery(true),
+    );
+    sim.prepare_skirmish_unit_fog("Americans", &rules);
+    assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
+
+    sim.session_mut_for_test().set_game_mode(skirmish);
     assert!(hidden(&sim, near) && hidden(&sim, building));
     sim.prepare_skirmish_unit_fog("Americans", &rules);
     assert!(sim.fog().is_cell_visible(viewer, 30, 32));
