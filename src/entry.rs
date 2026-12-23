@@ -19,22 +19,44 @@ use winit::event_loop::EventLoop;
 
 use crate::app::frontend::launch::{AppLaunchMode, parse_launch_args};
 
+static STARTUP_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether startup was refused because another VERA20k copy owns `ra2.lock`.
+pub fn startup_refused() -> bool {
+    STARTUP_REFUSED.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Open the file logger, fall back to stderr, and install the panic hook.
 ///
 /// Returns the log file path when a file logger opened. A platform without a
-/// writable working directory still gets diagnostics on stderr.
+/// writable working directory still gets diagnostics on stderr. When another
+/// main game copy owns `logs/ra2.lock`, startup is refused: the existing
+/// window is raised on Windows and callers exit non-zero without opening logs.
 pub fn init_logging() -> Option<PathBuf> {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     // A hidden map-picture run, which the menus start while the game is
     // running, keeps its own log beside the game's.
-    let name = if crate::app::map_picture::is_invocation(std::env::args_os().skip(1)) {
-        "map-picture"
-    } else {
-        "ra2"
-    };
-    let log_path = match crate::util::logging::init_file_logger(name) {
+    let is_map_picture = crate::app::map_picture::is_invocation(args.iter().cloned());
+    let name = if is_map_picture { "map-picture" } else { "ra2" };
+    // Capture harnesses are automation-only and stay ungated so parallel
+    // captures can run (docs/en/spawn.md). Map-picture is likewise a helper
+    // of the running game, not a second main game.
+    let is_capture = args.iter().any(|arg| {
+        arg.to_str().is_some_and(|arg| {
+            arg == "--shell-capture" || arg == "--tactical-capture" || arg == "--replay-video"
+        })
+    });
+    let take_instance_lock = name == "ra2" && !is_capture;
+    let log_path = match crate::util::logging::init_file_logger(name, take_instance_lock) {
         Ok(path) => {
             eprintln!("Logging to {}", path.display());
             Some(path)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+            STARTUP_REFUSED.store(true, std::sync::atomic::Ordering::Release);
+            eprintln!("VERA20k is already running");
+            crate::util::single_instance::raise_existing_window(crate::app::WINDOW_TITLE);
+            return None;
         }
         Err(err) => {
             eprintln!("Failed to initialize file logger: {err}");
@@ -47,6 +69,7 @@ pub fn init_logging() -> Option<PathBuf> {
         log_path.as_deref(),
         Some(crate::app::system_dialog::report_panic),
     );
+    crate::util::crash::install_native_handlers();
     crate::util::observability::start_watchdog();
 
     log_path
@@ -248,6 +271,25 @@ fn run_with(
         }
     }
     let _watchdog_stop = StopWatchdogOnDrop;
+    struct CleanSessionOnDrop {
+        armed: bool,
+    }
+    impl CleanSessionOnDrop {
+        fn disarm(&mut self) {
+            self.armed = false;
+        }
+    }
+    impl Drop for CleanSessionOnDrop {
+        fn drop(&mut self) {
+            if self.armed {
+                crate::util::crash::mark_run_clean();
+            }
+        }
+    }
+    // Every ordinary return (including an early validation error or the
+    // already-running bailout) ends the session cleanly; the panic branch
+    // disarms this guard before `resume_unwind`.
+    let mut clean_session = CleanSessionOnDrop { armed: true };
     crate::app::startup_timing::mark("event loop ready");
     // Android reaches here without `main`; on the desktop `main` started it.
     #[cfg(not(target_arch = "wasm32"))]
@@ -349,6 +391,7 @@ fn run_with(
     match ran {
         Ok(result) => result?,
         Err(panic) => {
+            clean_session.disarm();
             crate::util::observability::stop_watchdog();
             app.save_replay_after_panic();
             log::logger().flush();
@@ -374,6 +417,9 @@ fn run_with(
 /// edition switch asked.
 pub fn finish(result: Result<RunEnd>) -> Result<i32> {
     crate::util::observability::stop_watchdog();
+    if result.is_ok() {
+        crate::util::crash::mark_run_clean();
+    }
     if let Err(error) = &result {
         log::error!("VERA20k exited with an error: {error:#}");
     }

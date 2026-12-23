@@ -1,0 +1,1079 @@
+//! Windows native crash capture: a pre-started helper writes the minidump.
+//!
+//! `install` creates named shared memory and two events, starts the game's own
+//! executable with `--crash-helper <pid> <crash-dir>` and installs an
+//! unhandled-exception filter. The filter writes a minimal signal line,
+//! publishes the exception code/address in shared memory, signals the helper,
+//! waits for completion (bounded), and only falls back to in-process
+//! `MiniDumpWriteDump` when the helper is missing, fails, or times out.
+//! Everything here is best-effort and never takes the logger lock.
+
+use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+
+const INVALID_HANDLE_VALUE: *mut c_void = !0usize as *mut c_void;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+const FILE_APPEND_DATA: u32 = 0x0000_0004;
+const FILE_SHARE_READ: u32 = 0x0000_0001;
+const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+const CREATE_ALWAYS: u32 = 2;
+const OPEN_ALWAYS: u32 = 4;
+const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+
+const PROCESS_VM_READ: u32 = 0x0010;
+const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
+const SYNCHRONIZE: u32 = 0x0010_0000;
+const EVENT_ALL_ACCESS: u32 = 0x001F_0003;
+const FILE_MAP_ALL_ACCESS: u32 = 0x000F_001F;
+const PAGE_READWRITE: u32 = 0x04;
+const WAIT_OBJECT_0: u32 = 0;
+const FILE_END: u32 = 2;
+const INFINITE: u32 = 0xFFFF_FFFF;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const STARTF_USESHOWWINDOW: u32 = 1;
+const MOVEFILE_REPLACE_EXISTING: u32 = 1;
+
+const MINIDUMP_NORMAL: u32 = 0;
+const MINIDUMP_WITH_UNLOADED_MODULES: u32 = 0x20;
+const MINIDUMP_WITH_THREAD_INFO: u32 = 0x1000;
+const HELPER_WAIT_MS: u32 = 10_000;
+const CRASH_SHARED_MAGIC: u32 = 0x5645_5241; // "VERA"
+const CRASH_SHARED_SIZE: usize = 4096;
+
+static SIGNAL_HANDLE: AtomicIsize = AtomicIsize::new(0);
+static REPORT_HANDLE: AtomicIsize = AtomicIsize::new(0);
+static HANDLER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static HELPER_AVAILABLE: AtomicBool = AtomicBool::new(false);
+static SHARED_VIEW: AtomicIsize = AtomicIsize::new(0);
+static SIGNAL_EVENT: AtomicIsize = AtomicIsize::new(0);
+static DONE_EVENT: AtomicIsize = AtomicIsize::new(0);
+static MINIDUMP_PATH: OnceLock<Vec<u16>> = OnceLock::new();
+static HELPER_MINIDUMP_TEMP: OnceLock<Vec<u16>> = OnceLock::new();
+static HELPER_MINIDUMP_FINAL: OnceLock<Vec<u16>> = OnceLock::new();
+
+#[repr(C)]
+struct ExceptionRecord {
+    exception_code: u32,
+    exception_flags: u32,
+    exception_record: *mut ExceptionRecord,
+    exception_address: *mut c_void,
+    number_parameters: u32,
+    exception_information: [usize; 15],
+}
+
+#[repr(C)]
+struct ExceptionPointers {
+    exception_record: *mut ExceptionRecord,
+    context_record: *mut c_void,
+}
+
+#[repr(C)]
+struct StartupInfoW {
+    cb: u32,
+    reserved: *mut u16,
+    desktop: *mut u16,
+    title: *mut u16,
+    x: u32,
+    y: u32,
+    x_size: u32,
+    y_size: u32,
+    x_count_chars: u32,
+    y_count_chars: u32,
+    fill_attribute: u32,
+    flags: u32,
+    show_window: u16,
+    cb_reserved2: u16,
+    reserved2: *mut u8,
+    std_input: *mut c_void,
+    std_output: *mut c_void,
+    std_error: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct ProcessInformation {
+    process: *mut c_void,
+    thread: *mut c_void,
+    process_id: u32,
+    thread_id: u32,
+}
+
+/// Fixed layout shared with the pre-started helper. All fields are plain
+/// integers so the crash handler can update them with volatile stores.
+#[repr(C)]
+struct CrashShared {
+    magic: u32,
+    state: u32, // 0 idle, 1 requested, 2 done
+    exception_code: u32,
+    tid: u32,
+    exception_address: u64,
+    dump_status: i32, // >0 success (1 full, 2 lite), -1 failed, 3 skipped size limit
+    dump_flags: u32,
+    last_error: u32,
+    dump_size: u64,
+    reserved: u64,
+}
+
+type UnhandledExceptionFilter = Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>;
+
+unsafe extern "system" {
+    fn SetUnhandledExceptionFilter(filter: UnhandledExceptionFilter) -> UnhandledExceptionFilter;
+    fn GetCurrentThreadId() -> u32;
+    fn GetCurrentProcess() -> *mut c_void;
+    fn GetCurrentProcessId() -> u32;
+    fn CreateFileW(
+        name: *const u16,
+        access: u32,
+        share: u32,
+        security: *mut c_void,
+        creation: u32,
+        flags: u32,
+        template: *mut c_void,
+    ) -> *mut c_void;
+    fn WriteFile(
+        handle: *mut c_void,
+        buffer: *const u8,
+        bytes: u32,
+        written: *mut u32,
+        overlapped: *mut c_void,
+    ) -> i32;
+    fn FlushFileBuffers(handle: *mut c_void) -> i32;
+    fn CloseHandle(handle: *mut c_void) -> i32;
+    fn DeleteFileW(path: *const u16) -> i32;
+    fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    fn GetFileSizeEx(handle: *mut c_void, size: *mut i64) -> i32;
+    fn SetFilePointerEx(
+        handle: *mut c_void,
+        distance: i64,
+        new_position: *mut i64,
+        method: u32,
+    ) -> i32;
+    fn GetLastError() -> u32;
+    fn Sleep(milliseconds: u32);
+
+    fn CreateFileMappingW(
+        file: *mut c_void,
+        security: *mut c_void,
+        protect: u32,
+        size_high: u32,
+        size_low: u32,
+        name: *const u16,
+    ) -> *mut c_void;
+    fn OpenFileMappingW(access: u32, inherit: i32, name: *const u16) -> *mut c_void;
+    fn MapViewOfFile(
+        mapping: *mut c_void,
+        access: u32,
+        offset_high: u32,
+        offset_low: u32,
+        bytes: usize,
+    ) -> *mut c_void;
+    fn UnmapViewOfFile(view: *const c_void) -> i32;
+    fn CreateEventW(
+        security: *mut c_void,
+        manual_reset: i32,
+        initial_state: i32,
+        name: *const u16,
+    ) -> *mut c_void;
+    fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> *mut c_void;
+    fn SetEvent(event: *mut c_void) -> i32;
+    fn ResetEvent(event: *mut c_void) -> i32;
+    fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+    fn WaitForMultipleObjects(
+        count: u32,
+        handles: *const *mut c_void,
+        wait_all: i32,
+        milliseconds: u32,
+    ) -> u32;
+    fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> *mut c_void;
+    fn CreateProcessW(
+        application: *const u16,
+        command_line: *mut u16,
+        process_attributes: *mut c_void,
+        thread_attributes: *mut c_void,
+        inherit_handles: i32,
+        creation_flags: u32,
+        environment: *mut c_void,
+        current_directory: *const u16,
+        startup_info: *mut StartupInfoW,
+        process_info: *mut ProcessInformation,
+    ) -> i32;
+}
+
+#[link(name = "dbghelp")]
+unsafe extern "system" {
+    fn MiniDumpWriteDump(
+        process: *mut c_void,
+        process_id: u32,
+        file: *mut c_void,
+        dump_type: u32,
+        exception_param: *mut c_void,
+        user_stream_param: *mut c_void,
+        callback_param: *mut c_void,
+    ) -> i32;
+}
+
+pub fn current_tid() -> u64 {
+    unsafe { GetCurrentThreadId() as u64 }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
+}
+
+fn wide_path(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain(Some(0)).collect()
+}
+
+fn open_append(path: &Path, truncate: bool) -> Option<*mut c_void> {
+    if truncate {
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(path);
+    } else {
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path);
+    }
+    let path = wide_path(path);
+    let handle = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            GENERIC_WRITE | FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null_mut(),
+            OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        None
+    } else {
+        Some(handle)
+    }
+}
+
+fn handle_from_atomic(value: &AtomicIsize) -> Option<*mut c_void> {
+    let raw = value.load(Ordering::Acquire);
+    if raw == 0 || raw == -1 {
+        None
+    } else {
+        Some(raw as *mut c_void)
+    }
+}
+
+fn write_raw(handle: Option<*mut c_void>, bytes: &[u8]) {
+    let Some(handle) = handle else {
+        return;
+    };
+    let mut written = 0u32;
+    unsafe {
+        // The report file is shared with the log writer, which may truncate
+        // and rewrite it between crash-handler appends; always seek to EOF.
+        let _ = SetFilePointerEx(handle, 0, std::ptr::null_mut(), FILE_END);
+        let _ = WriteFile(
+            handle,
+            bytes.as_ptr(),
+            bytes.len() as u32,
+            &mut written,
+            std::ptr::null_mut(),
+        );
+    }
+}
+
+fn push_bytes(buffer: &mut [u8; 512], len: &mut usize, bytes: &[u8]) {
+    let remaining = buffer.len().saturating_sub(*len);
+    let count = bytes.len().min(remaining);
+    buffer[*len..*len + count].copy_from_slice(&bytes[..count]);
+    *len += count;
+}
+
+fn push_u64(buffer: &mut [u8; 512], len: &mut usize, mut value: u64) {
+    let mut digits = [0u8; 20];
+    let mut count = 0;
+    loop {
+        digits[count] = b'0' + (value % 10) as u8;
+        count += 1;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    while count > 0 {
+        count -= 1;
+        push_bytes(buffer, len, &digits[count..count + 1]);
+    }
+}
+
+fn push_hex(buffer: &mut [u8; 512], len: &mut usize, value: u64) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    push_bytes(buffer, len, b"0x");
+    let mut started = false;
+    for shift in (0..16).rev() {
+        let nibble = ((value >> (shift * 4)) & 0xf) as usize;
+        if nibble != 0 || started || shift == 0 {
+            started = true;
+            push_bytes(buffer, len, &HEX[nibble..nibble + 1]);
+        }
+    }
+}
+
+/// Returns `(status, flags, last_error, size)`; status is 1 for full flags,
+/// 2 for lite flags, 3 for a dump over the size limit, and -1 on failure.
+unsafe fn write_minidump_to(
+    wide_path: &[u16],
+    process: *mut c_void,
+    process_id: u32,
+    exception_param: *mut c_void,
+) -> (i32, u32, u32, u64) {
+    let mut flags = MINIDUMP_NORMAL | MINIDUMP_WITH_UNLOADED_MODULES | MINIDUMP_WITH_THREAD_INFO;
+    for pass in 0..2 {
+        if pass == 1 {
+            flags = MINIDUMP_NORMAL;
+        }
+        let file = unsafe {
+            CreateFileW(
+                wide_path.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ,
+                std::ptr::null_mut(),
+                CREATE_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if file == INVALID_HANDLE_VALUE {
+            return (-1, flags, unsafe { GetLastError() }, 0);
+        }
+        let ok = unsafe {
+            MiniDumpWriteDump(
+                process,
+                process_id,
+                file,
+                flags,
+                exception_param,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        let error = if ok == 0 {
+            unsafe { GetLastError() }
+        } else {
+            0
+        };
+        let mut size = 0i64;
+        let sized = ok != 0 && unsafe { GetFileSizeEx(file, &mut size) } != 0;
+        unsafe {
+            let _ = CloseHandle(file);
+        }
+        if ok == 0 {
+            unsafe {
+                let _ = DeleteFileW(wide_path.as_ptr());
+            }
+            return (-1, flags, error, 0);
+        }
+        if sized && size as u64 > super::MAX_MINIDUMP_BYTES {
+            unsafe {
+                let _ = DeleteFileW(wide_path.as_ptr());
+            }
+            if pass == 0 {
+                continue;
+            }
+            return (3, flags, 0, size.max(0) as u64);
+        }
+        return (if pass == 0 { 1 } else { 2 }, flags, 0, size.max(0) as u64);
+    }
+    (-1, flags, 0, 0)
+}
+
+unsafe fn write_minidump(exception_info: *mut ExceptionPointers) -> (i32, u32, u32, u64) {
+    let Some(wide_path) = MINIDUMP_PATH.get() else {
+        return (-1, 0, 0, 0);
+    };
+    unsafe {
+        write_minidump_to(
+            wide_path,
+            GetCurrentProcess(),
+            GetCurrentProcessId(),
+            exception_info.cast(),
+        )
+    }
+}
+
+fn shared_names(pid: u32) -> (Vec<u16>, Vec<u16>, Vec<u16>) {
+    (
+        wide(&format!("Local\\VERA20K-crash-shm-{pid}")),
+        wide(&format!("Local\\VERA20K-crash-signal-{pid}")),
+        wide(&format!("Local\\VERA20K-crash-done-{pid}")),
+    )
+}
+
+fn spawn_helper(crash_dir: &Path) -> bool {
+    let exe = std::env::current_exe().ok();
+    let Some(exe) = exe else {
+        return false;
+    };
+    let pid = unsafe { GetCurrentProcessId() };
+    let (shm_name, signal_name, done_name) = shared_names(pid);
+    let mapping = unsafe {
+        CreateFileMappingW(
+            INVALID_HANDLE_VALUE,
+            std::ptr::null_mut(),
+            PAGE_READWRITE,
+            0,
+            CRASH_SHARED_SIZE as u32,
+            shm_name.as_ptr(),
+        )
+    };
+    if mapping.is_null() {
+        return false;
+    }
+    let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, CRASH_SHARED_SIZE) };
+    if view.is_null() {
+        unsafe {
+            let _ = CloseHandle(mapping);
+        }
+        return false;
+    }
+    let signal_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, signal_name.as_ptr()) };
+    let done_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, done_name.as_ptr()) };
+    if signal_event.is_null() || done_event.is_null() {
+        unsafe {
+            if !signal_event.is_null() {
+                let _ = CloseHandle(signal_event);
+            }
+            if !done_event.is_null() {
+                let _ = CloseHandle(done_event);
+            }
+            let _ = UnmapViewOfFile(view);
+            let _ = CloseHandle(mapping);
+        }
+        return false;
+    }
+    unsafe {
+        let shared = &mut *(view as *mut CrashShared);
+        shared.magic = CRASH_SHARED_MAGIC;
+        shared.state = 0;
+    }
+    let exe_wide = wide_path(&exe);
+    let crash_dir_text = crash_dir.to_string_lossy();
+    let command = format!(
+        "\"{}\" --crash-helper {} \"{}\"",
+        exe.display(),
+        pid,
+        crash_dir_text
+    );
+    let mut command_wide: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
+    let mut startup: StartupInfoW = unsafe { std::mem::zeroed() };
+    startup.cb = std::mem::size_of::<StartupInfoW>() as u32;
+    startup.flags = STARTF_USESHOWWINDOW;
+    startup.show_window = 0;
+    let mut process_info = ProcessInformation::default();
+    let created = unsafe {
+        CreateProcessW(
+            exe_wide.as_ptr(),
+            command_wide.as_mut_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+            CREATE_NO_WINDOW,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            &mut startup,
+            &mut process_info,
+        )
+    };
+    if created == 0 {
+        unsafe {
+            let _ = CloseHandle(signal_event);
+            let _ = CloseHandle(done_event);
+            let _ = UnmapViewOfFile(view);
+            let _ = CloseHandle(mapping);
+        }
+        return false;
+    }
+    unsafe {
+        let _ = CloseHandle(process_info.thread);
+        let _ = CloseHandle(process_info.process);
+    }
+    // Keep the mapping and event handles open for the lifetime of the game;
+    // the OS closes them on exit. Raw handles are stored without Drop wrappers.
+    SHARED_VIEW.store(view as isize, Ordering::Release);
+    SIGNAL_EVENT.store(signal_event as isize, Ordering::Release);
+    DONE_EVENT.store(done_event as isize, Ordering::Release);
+    HELPER_AVAILABLE.store(true, Ordering::Release);
+    true
+}
+
+fn read_shared_u32(view: *mut CrashShared, offset: usize) -> u32 {
+    unsafe {
+        let pointer = (view as *const u8).add(offset) as *const u32;
+        std::ptr::read_volatile(pointer)
+    }
+}
+
+fn read_shared_i32(view: *mut CrashShared, offset: usize) -> i32 {
+    unsafe {
+        let pointer = (view as *const u8).add(offset) as *const i32;
+        std::ptr::read_volatile(pointer)
+    }
+}
+
+fn read_shared_u64(view: *mut CrashShared, offset: usize) -> u64 {
+    unsafe {
+        let pointer = (view as *const u8).add(offset) as *const u64;
+        std::ptr::read_volatile(pointer)
+    }
+}
+
+fn write_shared_u32(view: *mut CrashShared, offset: usize, value: u32) {
+    unsafe {
+        let pointer = (view as *mut u8).add(offset) as *mut u32;
+        std::ptr::write_volatile(pointer, value);
+    }
+}
+
+fn write_shared_i32(view: *mut CrashShared, offset: usize, value: i32) {
+    unsafe {
+        let pointer = (view as *mut u8).add(offset) as *mut i32;
+        std::ptr::write_volatile(pointer, value);
+    }
+}
+
+fn write_shared_u64(view: *mut CrashShared, offset: usize, value: u64) {
+    unsafe {
+        let pointer = (view as *mut u8).add(offset) as *mut u64;
+        std::ptr::write_volatile(pointer, value);
+    }
+}
+
+const OFF_STATE: usize = 4;
+const OFF_CODE: usize = 8;
+const OFF_TID: usize = 12;
+const OFF_ADDR: usize = 16;
+const OFF_STATUS: usize = 24;
+const OFF_FLAGS: usize = 28;
+const OFF_ERROR: usize = 32;
+const OFF_SIZE: usize = 40;
+
+unsafe extern "system" fn unhandled_exception_filter(info: *mut ExceptionPointers) -> i32 {
+    if HANDLER_ACTIVE
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        loop {
+            unsafe {
+                Sleep(1000);
+            }
+        }
+    }
+    let (code, address) = if info.is_null() {
+        (0u32, std::ptr::null_mut::<c_void>())
+    } else {
+        let record = unsafe { (*info).exception_record };
+        if record.is_null() {
+            (0u32, std::ptr::null_mut())
+        } else {
+            unsafe { ((*record).exception_code, (*record).exception_address) }
+        }
+    };
+    let tid = current_tid();
+    let mut buffer = [0u8; 512];
+    let mut len = 0usize;
+    push_bytes(&mut buffer, &mut len, b"event=native-crash code=");
+    push_hex(&mut buffer, &mut len, code as u64);
+    push_bytes(&mut buffer, &mut len, b" addr=");
+    push_hex(&mut buffer, &mut len, address as usize as u64);
+    push_bytes(&mut buffer, &mut len, b" tid=");
+    push_u64(&mut buffer, &mut len, tid);
+    push_bytes(&mut buffer, &mut len, b"\n");
+    write_raw(handle_from_atomic(&SIGNAL_HANDLE), &buffer[..len]);
+
+    let mut helper_attempted = false;
+    let mut helper_ok = false;
+    let mut helper_status = 0i32;
+    let mut helper_flags = 0u32;
+    let mut helper_error = 0u32;
+    let mut helper_size = 0u64;
+    let mut helper_timeout = false;
+    let view_raw = SHARED_VIEW.load(Ordering::Acquire);
+    if HELPER_AVAILABLE.load(Ordering::Acquire)
+        && view_raw != 0
+        && let (Some(signal_event), Some(done_event)) = (
+            handle_from_atomic(&SIGNAL_EVENT),
+            handle_from_atomic(&DONE_EVENT),
+        )
+    {
+        helper_attempted = true;
+        let view = view_raw as *mut CrashShared;
+        unsafe {
+            ResetEvent(done_event);
+            write_shared_u32(view, OFF_CODE, code);
+            write_shared_u32(view, OFF_TID, tid as u32);
+            write_shared_u64(view, OFF_ADDR, address as usize as u64);
+            write_shared_i32(view, OFF_STATUS, 0);
+            write_shared_u32(view, OFF_FLAGS, 0);
+            write_shared_u32(view, OFF_ERROR, 0);
+            write_shared_u64(view, OFF_SIZE, 0);
+            write_shared_u32(view, OFF_STATE, 1);
+            std::sync::atomic::fence(Ordering::SeqCst);
+            SetEvent(signal_event);
+            let waited = WaitForSingleObject(done_event, HELPER_WAIT_MS);
+            if waited == WAIT_OBJECT_0 {
+                helper_status = read_shared_i32(view, OFF_STATUS);
+                helper_flags = read_shared_u32(view, OFF_FLAGS);
+                helper_error = read_shared_u32(view, OFF_ERROR);
+                helper_size = read_shared_u64(view, OFF_SIZE);
+                helper_ok = helper_status == 1 || helper_status == 2;
+            } else {
+                helper_timeout = true;
+            }
+        }
+    }
+    let helper_size_skipped = helper_attempted && !helper_timeout && helper_status == 3;
+
+    let (status, flags, error, size) = if helper_ok {
+        (helper_status, helper_flags, 0u32, helper_size)
+    } else if helper_size_skipped {
+        (3, helper_flags, 0u32, helper_size)
+    } else {
+        unsafe { write_minidump(info) }
+    };
+    let mut report = [0u8; 512];
+    let mut report_len = 0usize;
+    push_bytes(&mut report, &mut report_len, b"event=native-crash code=");
+    push_hex(&mut report, &mut report_len, code as u64);
+    push_bytes(&mut report, &mut report_len, b" addr=");
+    push_hex(&mut report, &mut report_len, address as usize as u64);
+    push_bytes(&mut report, &mut report_len, b" tid=");
+    push_u64(&mut report, &mut report_len, tid);
+    match status {
+        1 | 2 if helper_ok => {
+            push_bytes(
+                &mut report,
+                &mut report_len,
+                b" dump_status=ok (helper, flags=",
+            );
+            push_hex(&mut report, &mut report_len, flags as u64);
+            push_bytes(&mut report, &mut report_len, b", size=");
+            push_u64(&mut report, &mut report_len, size);
+            push_bytes(&mut report, &mut report_len, b")\n");
+        }
+        1 | 2 => {
+            push_bytes(
+                &mut report,
+                &mut report_len,
+                b" dump_status=ok (in-process best-effort fallback",
+            );
+            if helper_attempted {
+                if helper_timeout {
+                    push_bytes(&mut report, &mut report_len, b"; helper timeout");
+                } else if helper_status < 0 {
+                    push_bytes(
+                        &mut report,
+                        &mut report_len,
+                        b"; helper failed reason=GetLastError ",
+                    );
+                    push_hex(&mut report, &mut report_len, helper_error as u64);
+                } else {
+                    push_bytes(&mut report, &mut report_len, b"; helper unavailable");
+                }
+            }
+            push_bytes(&mut report, &mut report_len, b", flags=");
+            push_hex(&mut report, &mut report_len, flags as u64);
+            push_bytes(&mut report, &mut report_len, b")\n");
+        }
+        3 => {
+            push_bytes(
+                &mut report,
+                &mut report_len,
+                b" dump_status=skipped_size_limit reason=exceeds 64MB",
+            );
+            if helper_attempted {
+                push_bytes(&mut report, &mut report_len, b" helper_status=");
+                push_u32(&mut report, &mut report_len, helper_status as u32);
+            }
+            push_bytes(&mut report, &mut report_len, b"\n");
+        }
+        _ => {
+            push_bytes(
+                &mut report,
+                &mut report_len,
+                b" dump_status=failed reason=GetLastError ",
+            );
+            push_hex(&mut report, &mut report_len, error as u64);
+            if helper_attempted {
+                if helper_timeout {
+                    push_bytes(&mut report, &mut report_len, b" helper=timeout");
+                } else if helper_status < 0 {
+                    push_bytes(&mut report, &mut report_len, b" helper=GetLastError ");
+                    push_hex(&mut report, &mut report_len, helper_error as u64);
+                }
+            }
+            push_bytes(&mut report, &mut report_len, b"\n");
+        }
+    }
+    let report_handle = handle_from_atomic(&REPORT_HANDLE);
+    write_raw(report_handle, &report[..report_len]);
+    if let Some(handle) = handle_from_atomic(&SIGNAL_HANDLE) {
+        unsafe {
+            let _ = FlushFileBuffers(handle);
+        }
+    }
+    if let Some(handle) = report_handle {
+        unsafe {
+            let _ = FlushFileBuffers(handle);
+        }
+    }
+    EXCEPTION_CONTINUE_SEARCH
+}
+
+fn push_u32(buffer: &mut [u8; 512], len: &mut usize, value: u32) {
+    push_u64(buffer, len, value as u64);
+}
+
+pub fn install(crash_dir: &Path) {
+    let signal_path = crash_dir.join("signal.txt");
+    let report_path = crash_dir.join("report.txt");
+    let _ = MINIDUMP_PATH.set(wide_path(&crash_dir.join("minidump.dmp")));
+    if let Some(handle) = open_append(&signal_path, true) {
+        SIGNAL_HANDLE.store(handle as isize, Ordering::Release);
+    }
+    if let Some(handle) = open_append(&report_path, false) {
+        REPORT_HANDLE.store(handle as isize, Ordering::Release);
+    }
+    let _ = spawn_helper(crash_dir);
+    unsafe {
+        let _ = SetUnhandledExceptionFilter(Some(unhandled_exception_filter));
+    }
+}
+
+/// Entry point for `vera20k --crash-helper <pid> <crash-dir>`.
+pub fn run_helper(parent_pid: u32, crash_dir: &Path) -> i32 {
+    let temp_path = wide_path(&crash_dir.join("minidump-helper.tmp"));
+    let final_path = wide_path(&crash_dir.join("minidump.dmp"));
+    let _ = HELPER_MINIDUMP_TEMP.set(temp_path);
+    let _ = HELPER_MINIDUMP_FINAL.set(final_path);
+    let (shm_name, signal_name, done_name) = shared_names(parent_pid);
+    let mapping = unsafe { OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, shm_name.as_ptr()) };
+    let signal_event = unsafe { OpenEventW(EVENT_ALL_ACCESS, 0, signal_name.as_ptr()) };
+    let done_event = unsafe { OpenEventW(EVENT_ALL_ACCESS, 0, done_name.as_ptr()) };
+    if mapping.is_null() || signal_event.is_null() || done_event.is_null() {
+        unsafe {
+            if !mapping.is_null() {
+                let _ = CloseHandle(mapping);
+            }
+            if !signal_event.is_null() {
+                let _ = CloseHandle(signal_event);
+            }
+            if !done_event.is_null() {
+                let _ = CloseHandle(done_event);
+            }
+        }
+        return 2;
+    }
+    let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, CRASH_SHARED_SIZE) };
+    if view.is_null() {
+        unsafe {
+            let _ = CloseHandle(mapping);
+            let _ = CloseHandle(signal_event);
+            let _ = CloseHandle(done_event);
+        }
+        return 2;
+    }
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE,
+            0,
+            parent_pid,
+        )
+    };
+    let open_error = if process.is_null() {
+        unsafe { GetLastError() }
+    } else {
+        0
+    };
+    let handles = [signal_event as *mut c_void, process as *mut c_void];
+    let count = if process.is_null() { 1 } else { 2 };
+    let wait = unsafe { WaitForMultipleObjects(count, handles.as_ptr(), 0, INFINITE) };
+    if wait == WAIT_OBJECT_0 {
+        let shared = view as *mut CrashShared;
+        let (status, flags, error, size) = if process.is_null() {
+            (-1, 0u32, open_error, 0u64)
+        } else if let (Some(temp), Some(final_path)) =
+            (HELPER_MINIDUMP_TEMP.get(), HELPER_MINIDUMP_FINAL.get())
+        {
+            let result =
+                unsafe { write_minidump_to(temp, process, parent_pid, std::ptr::null_mut()) };
+            if result.0 == 1 || result.0 == 2 {
+                let moved = unsafe {
+                    MoveFileExW(
+                        temp.as_ptr(),
+                        final_path.as_ptr(),
+                        MOVEFILE_REPLACE_EXISTING,
+                    )
+                };
+                if moved == 0 {
+                    let move_error = unsafe { GetLastError() };
+                    unsafe {
+                        let _ = DeleteFileW(temp.as_ptr());
+                    }
+                    (-1, result.1, move_error, 0)
+                } else {
+                    result
+                }
+            } else {
+                result
+            }
+        } else {
+            (-1, 0u32, 0, 0)
+        };
+        unsafe {
+            write_shared_i32(shared, OFF_STATUS, status);
+            write_shared_u32(shared, OFF_FLAGS, flags);
+            write_shared_u32(shared, OFF_ERROR, error);
+            write_shared_u64(shared, OFF_SIZE, size);
+            write_shared_u32(shared, OFF_STATE, 2);
+            std::sync::atomic::fence(Ordering::SeqCst);
+            let _ = SetEvent(done_event);
+            if !process.is_null() {
+                let _ = CloseHandle(process);
+            }
+            let _ = UnmapViewOfFile(view);
+            let _ = CloseHandle(mapping);
+            let _ = CloseHandle(signal_event);
+            let _ = CloseHandle(done_event);
+        }
+        return 0;
+    }
+    unsafe {
+        if !process.is_null() {
+            let _ = CloseHandle(process);
+        }
+        let _ = UnmapViewOfFile(view);
+        let _ = CloseHandle(mapping);
+        let _ = CloseHandle(signal_event);
+        let _ = CloseHandle(done_event);
+    }
+    0
+}
+
+/// Parse `--crash-helper <pid> <crash-dir>` from the helper invocation.
+pub fn helper_request_from_args() -> Option<(u32, std::path::PathBuf)> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()?.to_str()? != "--crash-helper" {
+        return None;
+    }
+    let pid = args.next()?.to_str()?.parse::<u32>().ok()?;
+    let dir = args.next()?;
+    Some((pid, std::path::PathBuf::from(dir)))
+}
+
+#[cfg(all(test, tests_util))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_memory_offsets_match_the_raw_accessors() {
+        assert_eq!(std::mem::offset_of!(CrashShared, state), OFF_STATE);
+        assert_eq!(std::mem::offset_of!(CrashShared, exception_code), OFF_CODE);
+        assert_eq!(std::mem::offset_of!(CrashShared, tid), OFF_TID);
+        assert_eq!(
+            std::mem::offset_of!(CrashShared, exception_address),
+            OFF_ADDR
+        );
+        assert_eq!(std::mem::offset_of!(CrashShared, dump_status), OFF_STATUS);
+        assert_eq!(std::mem::offset_of!(CrashShared, dump_flags), OFF_FLAGS);
+        assert_eq!(std::mem::offset_of!(CrashShared, last_error), OFF_ERROR);
+        assert_eq!(std::mem::offset_of!(CrashShared, dump_size), OFF_SIZE);
+    }
+
+    #[test]
+    fn in_process_minidump_writes_a_bounded_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-minidump-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("minidump.dmp");
+        let wide = wide_path(&path);
+        let (status, _flags, error, size) = unsafe {
+            write_minidump_to(
+                &wide,
+                GetCurrentProcess(),
+                GetCurrentProcessId(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(
+            status == 1 || status == 2,
+            "MiniDumpWriteDump failed: status={status} error={error}"
+        );
+        assert!(size > 0);
+        assert!(size <= super::super::MAX_MINIDUMP_BYTES);
+        assert_eq!(size, std::fs::metadata(&path).unwrap().len());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn append_handle_keeps_existing_report_text() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-append-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("report.txt");
+        std::fs::write(&path, b"header\n").unwrap();
+        let handle = open_append(&path, false).expect("open report for append");
+        write_raw(Some(handle), b"first\n");
+        write_raw(Some(handle), b"second\n");
+        unsafe {
+            let _ = FlushFileBuffers(handle);
+            let _ = CloseHandle(handle);
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "header\nfirst\nsecond\n"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn crash_helper_child_entry() {
+        let Ok(spec) = std::env::var("VERA20K_TEST_CRASH_HELPER_CHILD") else {
+            return;
+        };
+        let (pid, dir) = spec.split_once('|').expect("pid|dir");
+        let code = run_helper(pid.parse().expect("parent pid"), Path::new(dir));
+        std::process::exit(code);
+    }
+
+    #[test]
+    fn helper_process_writes_a_minidump_through_the_shared_protocol() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-helper-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid = unsafe { GetCurrentProcessId() };
+        let (shm_name, signal_name, done_name) = shared_names(pid);
+        let mapping = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                std::ptr::null_mut(),
+                PAGE_READWRITE,
+                0,
+                CRASH_SHARED_SIZE as u32,
+                shm_name.as_ptr(),
+            )
+        };
+        assert!(!mapping.is_null());
+        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, CRASH_SHARED_SIZE) };
+        assert!(!view.is_null());
+        let signal_event =
+            unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, signal_name.as_ptr()) };
+        let done_event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, done_name.as_ptr()) };
+        assert!(!signal_event.is_null() && !done_event.is_null());
+
+        let exe = std::env::current_exe().unwrap();
+        let mut child = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "util::crash::windows::tests::crash_helper_child_entry",
+                "--nocapture",
+            ])
+            .env(
+                "VERA20K_TEST_CRASH_HELPER_CHILD",
+                format!("{}|{}", pid, dir.display()),
+            )
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn helper test process");
+
+        let shared = view as *mut CrashShared;
+        unsafe {
+            (*shared).magic = CRASH_SHARED_MAGIC;
+            (*shared).state = 0;
+            write_shared_u32(shared, OFF_CODE, 0xC000_0005);
+            write_shared_u32(shared, OFF_TID, current_tid() as u32);
+            write_shared_u64(shared, OFF_ADDR, 0x1234);
+            write_shared_i32(shared, OFF_STATUS, 0);
+            write_shared_u32(shared, OFF_STATE, 1);
+            std::sync::atomic::fence(Ordering::SeqCst);
+            let _ = SetEvent(signal_event);
+        }
+        let waited = unsafe { WaitForSingleObject(done_event, 15_000) };
+        let status = if waited == WAIT_OBJECT_0 {
+            read_shared_i32(shared, OFF_STATUS)
+        } else {
+            -1
+        };
+        let size = read_shared_u64(shared, OFF_SIZE);
+        let _ = child.kill();
+        let _ = child.wait();
+        unsafe {
+            let _ = UnmapViewOfFile(view);
+            let _ = CloseHandle(mapping);
+            let _ = CloseHandle(signal_event);
+            let _ = CloseHandle(done_event);
+        }
+        let dump = dir.join("minidump.dmp");
+        assert!(
+            waited == WAIT_OBJECT_0 && (status == 1 || status == 2),
+            "helper did not finish a dump: wait={waited} status={status}"
+        );
+        assert!(dump.is_file());
+        assert_eq!(std::fs::metadata(&dump).unwrap().len(), size);
+        assert!(!dir.join("minidump-helper.tmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn named_shared_memory_opens_with_the_map_view_access() {
+        let name = wide(&format!(
+            "Local\\VERA20K-crash-test-shm-{}",
+            std::process::id()
+        ));
+        let mapping = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                std::ptr::null_mut(),
+                PAGE_READWRITE,
+                0,
+                CRASH_SHARED_SIZE as u32,
+                name.as_ptr(),
+            )
+        };
+        assert!(!mapping.is_null());
+        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, CRASH_SHARED_SIZE) };
+        assert!(!view.is_null(), "MapViewOfFile failed: {}", unsafe {
+            GetLastError()
+        });
+        unsafe {
+            let _ = UnmapViewOfFile(view);
+            let _ = CloseHandle(mapping);
+        }
+    }
+}

@@ -24,6 +24,7 @@ pub mod bit_span;
 pub mod case_insensitive_path;
 pub mod config;
 pub mod content_crypt;
+pub mod crash;
 pub mod device_identity;
 pub mod direction;
 pub mod direction_tables;

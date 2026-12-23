@@ -74,6 +74,24 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 #[cfg(windows)]
+const LOCKFILE_FAIL_IMMEDIATELY: u32 = 0x0000_0001;
+#[cfg(windows)]
+const LOCKFILE_EXCLUSIVE_LOCK: u32 = 0x0000_0002;
+#[cfg(any(windows, test))]
+const ERROR_LOCK_VIOLATION: u32 = 33;
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct LockOverlapped {
+    internal: usize,
+    internal_high: usize,
+    offset: u32,
+    offset_high: u32,
+    event: *mut core::ffi::c_void,
+}
+
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CreateMutexW(
@@ -83,6 +101,155 @@ unsafe extern "system" {
     ) -> *mut core::ffi::c_void;
     fn GetLastError() -> u32;
     fn CloseHandle(object: *mut core::ffi::c_void) -> i32;
+    fn LockFileEx(
+        file: *mut core::ffi::c_void,
+        flags: u32,
+        reserved: u32,
+        bytes_low: u32,
+        bytes_high: u32,
+        overlapped: *mut LockOverlapped,
+    ) -> i32;
+    fn UnlockFileEx(
+        file: *mut core::ffi::c_void,
+        reserved: u32,
+        bytes_low: u32,
+        bytes_high: u32,
+        overlapped: *mut LockOverlapped,
+    ) -> i32;
+}
+
+/// Holds `logs/ra2.lock` for the lifetime of the main game process.
+///
+/// Unlike the Windows-only named mutex [`acquire`] this is a real file lock on
+/// every desktop platform, so it also protects development copies on Linux and
+/// macOS. The hidden map-picture helper and automation capture modes do not
+/// take it.
+#[derive(Debug)]
+pub struct LogLock {
+    #[cfg(any(unix, windows))]
+    file: std::fs::File,
+}
+
+impl Drop for LogLock {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: the descriptor belongs to `self.file` and is open here.
+            unsafe {
+                let _ = libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            // SAFETY: the handle is the open file's handle; the overlapped
+            // structure is stack-owned for this synchronous unlock.
+            unsafe {
+                let handle = self.file.as_raw_handle() as *mut core::ffi::c_void;
+                let mut overlapped = LockOverlapped::default();
+                let _ = UnlockFileEx(handle, 0, u32::MAX, u32::MAX, &mut overlapped);
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = self;
+        }
+    }
+}
+
+/// Acquire the main game's exclusive `logs/ra2.lock`.
+///
+/// Returns an `io::ErrorKind::WouldBlock` error when another copy holds the
+/// lock. This is a non-blocking lock: startup never waits for the other copy.
+#[cfg(any(unix, windows))]
+pub fn acquire_log_lock(log_dir: &std::path::Path) -> std::io::Result<LogLock> {
+    use std::fs::OpenOptions;
+    let path = log_dir.join("ra2.lock");
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: `file` owns the descriptor for the duration of the call.
+        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if result != 0 {
+            let error = std::io::Error::last_os_error();
+            let kind = match error.raw_os_error() {
+                Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN => {
+                    std::io::ErrorKind::WouldBlock
+                }
+                _ => std::io::ErrorKind::Other,
+            };
+            return Err(std::io::Error::new(
+                kind,
+                format!("VERA20K is already running ({path:?}): {error}"),
+            ));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        let handle = file.as_raw_handle() as *mut core::ffi::c_void;
+        // SAFETY: `handle` is the open file's handle; `overlapped` is a valid
+        // stack-owned structure and the call is synchronous.
+        let result = unsafe {
+            let mut overlapped = LockOverlapped::default();
+            LockFileEx(
+                handle,
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                u32::MAX,
+                u32::MAX,
+                &mut overlapped,
+            )
+        };
+        if result == 0 {
+            let error = std::io::Error::last_os_error();
+            let kind = if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) {
+                std::io::ErrorKind::WouldBlock
+            } else {
+                std::io::ErrorKind::Other
+            };
+            return Err(std::io::Error::new(
+                kind,
+                format!("VERA20K is already running ({path:?}): {error}"),
+            ));
+        }
+    }
+    Ok(LogLock { file })
+}
+
+/// Non-desktop platforms (the browser preview) have no process file lock.
+#[cfg(not(any(unix, windows)))]
+pub fn acquire_log_lock(_log_dir: &std::path::Path) -> std::io::Result<LogLock> {
+    Ok(LogLock {})
+}
+
+/// Raise an already-running copy's main window on Windows; no-op elsewhere.
+pub fn raise_existing_window(window_title: &str) {
+    #[cfg(windows)]
+    {
+        let title = wide(window_title);
+        // SAFETY: a null class name matches any class; `title` is NUL-terminated
+        // and outlives the call. A null result means no such window, which is
+        // tolerated by skipping the raise.
+        unsafe {
+            let existing = FindWindowW(std::ptr::null(), title.as_ptr());
+            if !existing.is_null() {
+                SetForegroundWindow(existing);
+                ShowWindow(existing, SW_RESTORE);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window_title;
+    }
 }
 
 #[cfg(windows)]
@@ -153,5 +320,25 @@ mod tests {
         assert!(!another_copy_owns_gate(5)); // ERROR_ACCESS_DENIED
         assert!(!another_copy_owns_gate(0xb6)); // adjacent status, not the gate
         assert!(!another_copy_owns_gate(0xb8));
+    }
+
+    #[test]
+    fn log_lock_blocks_a_second_owner_until_released() {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-lock-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = acquire_log_lock(&dir).expect("first owner takes the lock");
+        let second = acquire_log_lock(&dir).expect_err("second owner must be refused");
+        assert_eq!(second.kind(), std::io::ErrorKind::WouldBlock);
+        drop(first);
+        let _third = acquire_log_lock(&dir).expect("released lock can be taken again");
+        drop(_third);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

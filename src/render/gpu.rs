@@ -357,6 +357,12 @@ impl GpuContext {
             adapter_info.driver,
             adapter_info.driver_info
         );
+        crate::util::crash::set_gpu_info(
+            &adapter_info.name,
+            &format!("{:?}", adapter_info.backend),
+            &adapter_info.driver,
+            &adapter_info.driver_info,
+        );
         let texture_dim = requested_texture_dim(
             adapter_info.backend,
             adapter_info.device_type,
@@ -489,6 +495,12 @@ impl GpuContext {
             adapter_info.backend,
             adapter_info.driver,
             adapter_info.driver_info
+        );
+        crate::util::crash::set_gpu_info(
+            &adapter_info.name,
+            &format!("{:?}", adapter_info.backend),
+            &adapter_info.driver,
+            &adapter_info.driver_info,
         );
         // wgpu compiles DirectX 12 shaders with Microsoft's DXC when
         // dxcompiler.dll sits beside the game, where the Windows installer puts

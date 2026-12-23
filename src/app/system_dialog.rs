@@ -273,9 +273,16 @@ const GRAPHICS_ADVICE: &str = "VERA:GraphicsAdviceMac";
 const GRAPHICS_ADVICE: &str = "VERA:GraphicsAdviceLinux";
 
 fn log_note() -> String {
-    match crate::util::logging::log_file() {
+    let log_line = match crate::util::logging::log_file() {
         Some(path) => crate::i18n::tr_fill("VERA:LogFileDetails", &[("path", &path.display())]),
         None => crate::i18n::tr("VERA:NoLogFile"),
+    };
+    match crate::util::crash::crash_directory() {
+        Some(dir) => format!(
+            "{log_line}\n{}",
+            crate::i18n::tr_fill("VERA:DiagnosticsDirectory", &[("path", &dir.display())])
+        ),
+        None => log_line,
     }
 }
 

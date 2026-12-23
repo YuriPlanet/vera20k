@@ -298,6 +298,54 @@ pub fn current_phase() -> Phase {
     Phase::from_u8(HEARTBEATS.main_phase.load(Ordering::Acquire))
 }
 
+/// A read-only snapshot used by crash reports and the diagnostics exporter.
+pub fn snapshot() -> StallSnapshot {
+    HEARTBEATS.snapshot(now_stamp())
+}
+
+/// The current heartbeat snapshot as one compact JSON object for `report.txt`.
+pub fn heartbeat_json() -> String {
+    let snapshot = snapshot();
+    format!(
+        concat!(
+            "{{",
+            "\"main_phase\":\"{}\",",
+            "\"main_turn_age_ns\":{},",
+            "\"main_frame_age_ns\":{},",
+            "\"frame_seq\":{},",
+            "\"tick_seq\":{},",
+            "\"handoff_outstanding\":{},",
+            "\"handoff_stage\":\"{}\",",
+            "\"handoff_age_ns\":{},",
+            "\"acquire_active\":{},",
+            "\"acquire_age_ns\":{},",
+            "\"sim_running\":{},",
+            "\"sim_expected_long\":{},",
+            "\"sim_age_ns\":{},",
+            "\"sim_progress_age_ns\":{},",
+            "\"audio_state\":\"{}\",",
+            "\"log_writer_seq\":{}",
+            "}}"
+        ),
+        snapshot.main_phase.label(),
+        snapshot.main_turn_age_ns,
+        snapshot.main_frame_age_ns,
+        snapshot.frame_seq,
+        snapshot.tick_seq,
+        snapshot.handoff_outstanding,
+        snapshot.handoff_stage.label(),
+        snapshot.handoff_age_ns,
+        snapshot.acquire_active,
+        snapshot.acquire_age_ns,
+        snapshot.sim_running,
+        snapshot.sim_expected_long,
+        snapshot.sim_age_ns,
+        snapshot.sim_progress_age_ns,
+        snapshot.audio_state.label(),
+        snapshot.log_writer_seq,
+    )
+}
+
 /// Restores the previous main-loop phase on drop, including early returns and
 /// unwinding.
 pub struct PhaseGuard {

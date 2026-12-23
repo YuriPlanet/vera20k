@@ -41,6 +41,11 @@ fn run() -> Result<i32> {
     // anything else runs, so no process this game starts inherits it.
     // SAFETY: nothing has started a thread yet; the worker pool starts below.
     unsafe { vera20k::util::launch_ticket::take_from_env() };
+    // The Windows crash helper is the game executable in a hidden mode. It
+    // must never initialize logging, open a window or touch the main session.
+    if let Some(code) = vera20k::util::crash::run_crash_helper_from_args() {
+        return Ok(code);
+    }
     // Training starts its own simulation pool. The final installer build
     // has neither this switch nor the benchmark code.
     #[cfg(vera20k_pgo_train)]
@@ -127,6 +132,11 @@ fn run() -> Result<i32> {
     // app's data folder. Enter it before the logger opens logs/ there.
     let app_bundle = vera20k::app::app_bundle::enter_data_folder();
     let log_path = vera20k::entry::init_logging();
+    if vera20k::entry::startup_refused() {
+        // Another main game copy owns logs/ra2.lock; the existing window was
+        // raised on Windows and stderr says why where a console exists.
+        return Ok(1);
+    }
     vera20k::entry::log_banner(log_path.as_deref());
 
     vera20k::entry::finish(vera20k::entry::run_with_args(app_bundle, args))

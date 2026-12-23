@@ -1,0 +1,945 @@
+//! Per-run crash capture, session markers and crash-directory maintenance.
+//!
+//! The runtime records one `logs/session.json` (or `<log-name>-session.json`
+//! for the hidden map-picture process) per launch and writes crash artifacts
+//! below `logs/crashes/<run-id>/`. Rust panics arrive through
+//! [`record_panic`]; native signal/SEH handlers live in the platform modules.
+//!
+//! Everything here is best-effort: a read-only or full disk makes a warning
+//! in the log, never a failed startup.
+
+mod tail;
+
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+pub use tail::TailMirror;
+
+use crate::util::time::{SystemTime, UNIX_EPOCH};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+/// Crash directories kept for the main game before the oldest are removed.
+pub const KEPT_CRASH_DIRS: usize = 10;
+/// Total crash-directory bytes kept before the oldest are removed.
+pub const MAX_CRASH_BYTES: u64 = 200 * 1024 * 1024;
+/// Size cap for a single minidump file.
+pub const MAX_MINIDUMP_BYTES: u64 = 64 * 1024 * 1024;
+
+/// GPU fields recorded in `meta.json` and `session.json` once graphics starts.
+#[derive(Clone, Debug, Default)]
+pub struct GpuInfo {
+    pub name: String,
+    pub backend: String,
+    pub driver: String,
+    pub driver_info: String,
+}
+
+struct Runtime {
+    run_id: String,
+    log_name: String,
+    log_path: PathBuf,
+    session_path: PathBuf,
+    crash_dir: PathBuf,
+    tail_path: PathBuf,
+    started_at: String,
+    gpu: Mutex<Option<GpuInfo>>,
+    panic_files: Mutex<Vec<String>>,
+    panic_seq: AtomicU64,
+    clean_marked: AtomicBool,
+}
+
+/// Result of opening the current run's logging/session state.
+pub struct RunStart {
+    pub run_id: Option<String>,
+    pub crash_dir: Option<PathBuf>,
+    pub tail_path: Option<PathBuf>,
+    pub warnings: Vec<String>,
+}
+
+static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+static STARTUP_WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn session_path_for(log_dir: &Path, log_name: &str) -> PathBuf {
+    if log_name == "ra2" {
+        log_dir.join("session.json")
+    } else {
+        log_dir.join(format!("{log_name}-session.json"))
+    }
+}
+
+fn utc_compact(time: SystemTime) -> String {
+    crate::util::logging::utc_timestamp(time)
+        .chars()
+        .filter(|c| *c != '-' && *c != ':')
+        .collect()
+}
+
+fn utc_compact_with_millis(time: SystemTime) -> String {
+    let millis = time
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_millis());
+    format!("{}-{millis:03}", utc_compact(time))
+}
+
+fn build_hash() -> &'static str {
+    option_env!("VERA20K_NETWORK_BUILD").unwrap_or("unknown")
+}
+
+fn build_meta_json(runtime: &Runtime) -> serde_json::Value {
+    let gpu = runtime
+        .gpu
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let gpu_json = gpu.as_ref().map_or(serde_json::Value::Null, |gpu| {
+        serde_json::json!({
+            "name": gpu.name,
+            "backend": gpu.backend,
+            "driver": gpu.driver,
+            "driver_info": gpu.driver_info,
+        })
+    });
+    serde_json::json!({
+        "run_id": runtime.run_id,
+        "log_name": runtime.log_name,
+        "started_at": runtime.started_at,
+        "version": crate::util::version::GAME_VERSION,
+        "build_hash": build_hash(),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "pid": std::process::id(),
+        "log_file": runtime.log_path.file_name().and_then(|n| n.to_str()),
+        "executable": std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
+        "gpu": gpu_json,
+    })
+}
+
+fn build_session_json(runtime: &Runtime, clean: bool, ended_at: Option<&str>) -> serde_json::Value {
+    let gpu = runtime
+        .gpu
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let mut document = serde_json::json!({
+        "run_id": runtime.run_id,
+        "log_name": runtime.log_name,
+        "pid": std::process::id(),
+        "started_at": runtime.started_at,
+        "clean": clean,
+        "build_version": crate::util::version::GAME_VERSION,
+        "build_hash": build_hash(),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "log_file": runtime.log_path.file_name().and_then(|n| n.to_str()),
+        "diagnostic": false,
+        "environment": environment_summary(),
+        "gpu": gpu.map(|gpu| serde_json::json!({
+            "name": gpu.name,
+            "backend": gpu.backend,
+            "driver": gpu.driver,
+            "driver_info": gpu.driver_info,
+        })),
+    });
+    if let Some(ended_at) = ended_at
+        && let Some(object) = document.as_object_mut()
+    {
+        object.insert(
+            "ended_at".to_owned(),
+            serde_json::Value::String(ended_at.to_owned()),
+        );
+    }
+    document
+}
+
+fn environment_summary() -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for key in [
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+        "WAYLAND_DISPLAY",
+        "DISPLAY",
+        "SESSIONNAME",
+    ] {
+        if let Ok(value) = std::env::var(key) {
+            map.insert(key.to_owned(), serde_json::Value::String(value));
+        }
+    }
+    serde_json::Value::Object(map)
+}
+
+fn atomic_write(path: &Path, content: &[u8]) -> io::Result<()> {
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "session".to_owned());
+    let temp = path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&temp)?;
+        file.write_all(content)?;
+        file.flush()?;
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+fn read_previous_session(path: &Path) -> PreviousSession {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return PreviousSession::Missing,
+        Err(error) => return PreviousSession::Corrupt(error.to_string()),
+    };
+    let value: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(error) => return PreviousSession::Corrupt(error.to_string()),
+    };
+    let Some(run_id) = value.get("run_id").and_then(|v| v.as_str()) else {
+        return PreviousSession::Corrupt("missing run_id".to_owned());
+    };
+    if value.get("clean").and_then(|v| v.as_bool()) == Some(true) {
+        PreviousSession::Clean(run_id.to_owned())
+    } else {
+        PreviousSession::Unclean(run_id.to_owned())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PreviousSession {
+    Missing,
+    Clean(String),
+    Unclean(String),
+    Corrupt(String),
+}
+
+fn ensure_previous_crash_artifacts(
+    crashes_dir: &Path,
+    run_id: &str,
+    log_name: &str,
+    warnings: &mut Vec<String>,
+) {
+    if run_id.is_empty() || run_id.contains('/') || run_id.contains('\\') || run_id.contains("..") {
+        warnings.push(format!(
+            "previous session has an unusable run_id {run_id:?}"
+        ));
+        return;
+    }
+    let dir = crashes_dir.join(run_id);
+    if let Err(error) = fs::create_dir_all(&dir) {
+        warnings.push(format!(
+            "could not create previous crash directory {}: {error}",
+            dir.display()
+        ));
+        return;
+    }
+    let meta = dir.join("meta.json");
+    if !meta.exists() {
+        let document = serde_json::json!({
+            "run_id": run_id,
+            "log_name": log_name,
+            "inferred": "unclean session; no runtime metadata was written",
+        });
+        if let Err(error) = atomic_write(
+            &meta,
+            serde_json::to_string_pretty(&document)
+                .unwrap_or_default()
+                .as_bytes(),
+        ) {
+            warnings.push(format!(
+                "could not write previous meta.json {}: {error}",
+                meta.display()
+            ));
+        }
+    }
+    let report = dir.join("report.txt");
+    let note = "status=unclean\nsummary=Previous run did not exit cleanly; no native crash report was written before exit.\n";
+    if !report.exists() {
+        if let Err(error) = fs::write(&report, note) {
+            warnings.push(format!(
+                "could not write previous report.txt {}: {error}",
+                report.display()
+            ));
+        }
+    } else if let Ok(existing) = fs::read_to_string(&report)
+        && !existing.contains("status=unclean")
+        && !existing.contains("event=native-crash")
+        && !existing.contains("event=panic")
+    {
+        if let Err(error) = OpenOptions::new().append(true).open(&report).and_then(|mut f| {
+            writeln!(f, "\nstatus=unclean\nsummary=Previous run did not exit cleanly; see signal.txt if present.")?;
+            f.flush()
+        }) {
+            warnings.push(format!("could not update previous report.txt {}: {error}", report.display()));
+        }
+    }
+}
+
+fn directory_size(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total: u64 = 0;
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_file() {
+            total = total.saturating_add(meta.len());
+        } else if meta.is_dir() {
+            total = total.saturating_add(directory_size(&entry.path()));
+        }
+    }
+    total
+}
+
+fn prune_crash_dirs(dir: &Path, keep_count: usize, max_bytes: u64) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return warnings;
+    };
+    let mut dirs: Vec<(PathBuf, u64, std::time::SystemTime)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let meta = entry.metadata().ok()?;
+            if !meta.is_dir() {
+                return None;
+            }
+            let size = directory_size(&path);
+            Some((path, size, meta.modified().unwrap_or(std::time::UNIX_EPOCH)))
+        })
+        .collect();
+    dirs.sort_by_key(|(path, _, modified)| (*modified, path.file_name().map(|n| n.to_owned())));
+    let mut total: u64 = dirs.iter().map(|(_, size, _)| *size).sum();
+    while dirs.len() > keep_count || (total > max_bytes && !dirs.is_empty()) {
+        if dirs.len() <= 1 && total <= max_bytes {
+            break;
+        }
+        let (path, size, _) = dirs.remove(0);
+        match fs::remove_dir_all(&path) {
+            Ok(()) => total = total.saturating_sub(size),
+            Err(error) => {
+                warnings.push(format!(
+                    "could not remove old crash directory {}: {error}",
+                    path.display()
+                ));
+                break;
+            }
+        }
+    }
+    warnings
+}
+
+fn system_evidence_hint() -> &'static str {
+    #[cfg(windows)]
+    {
+        "%LOCALAPPDATA%\\CrashDumps and %ProgramData%\\Microsoft\\Windows\\WER"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "~/Library/Logs/DiagnosticReports"
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        "coredumpctl list / coredumpctl info <pid>"
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        "none on this platform"
+    }
+}
+
+fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary: &str) -> String {
+    let heartbeat = crate::util::observability::heartbeat_json();
+    let panics = runtime
+        .panic_files
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let mut report = String::new();
+    report.push_str(&format!(
+        "run_id={}\nlog_name={}\nstarted_at={}\nversion={}\nbuild_hash={}\nos={}\narch={}\npid={}\nstatus={}\nevent={}\ndump_status={}\ntail_note=tail mirror is appended by the log writer and may miss the last buffered batch\nsystem_events=pending (collected on next startup when available)\nsystem_evidence={}\nreplay=none (only a replay path is recorded by default)\n",
+        runtime.run_id,
+        runtime.log_name,
+        runtime.started_at,
+        crate::util::version::GAME_VERSION,
+        build_hash(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        std::process::id(),
+        if event == "panic" { "panic" } else { "crash" },
+        event,
+        dump_status,
+        system_evidence_hint(),
+    ));
+    report.push_str("heartbeat=");
+    report.push_str(&heartbeat);
+    report.push('\n');
+    if !panic_summary.is_empty() {
+        report.push_str("panic_summary=\n");
+        report.push_str(panic_summary);
+        if !panic_summary.ends_with('\n') {
+            report.push('\n');
+        }
+    }
+    report.push_str(&format!("panic_files={}\n", panics.join(",")));
+    report
+}
+
+fn refresh_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary: &str) {
+    if let Err(error) = fs::create_dir_all(&runtime.crash_dir) {
+        let _ = error;
+        return;
+    }
+    let report = build_report(runtime, event, dump_status, panic_summary);
+    if let Err(error) = fs::write(runtime.crash_dir.join("report.txt"), report) {
+        let _ = error;
+    }
+}
+
+impl Runtime {
+    fn write_meta(&self) {
+        let document = build_meta_json(self);
+        if let Ok(text) = serde_json::to_string_pretty(&document)
+            && let Err(error) = atomic_write(&self.crash_dir.join("meta.json"), text.as_bytes())
+        {
+            log::warn!("Could not write crash metadata: {error}");
+        }
+    }
+
+    fn write_session(&self, clean: bool) {
+        let ended = if clean {
+            Some(crate::util::logging::utc_timestamp(SystemTime::now()))
+        } else {
+            None
+        };
+        let document = build_session_json(self, clean, ended.as_deref());
+        if let Ok(text) = serde_json::to_string_pretty(&document)
+            && let Err(error) = atomic_write(&self.session_path, text.as_bytes())
+        {
+            log::warn!(
+                "Could not write session record {}: {error}",
+                self.session_path.display()
+            );
+        }
+    }
+
+    fn record_panic_file(
+        &self,
+        info: &str,
+        backtrace: &str,
+        thread_name: &str,
+        first: bool,
+    ) -> Option<PathBuf> {
+        if fs::create_dir_all(&self.crash_dir).is_err() {
+            return None;
+        }
+        let now = SystemTime::now();
+        let tid = current_tid();
+        let seq = self.panic_seq.fetch_add(1, Ordering::Relaxed);
+        let stamp = utc_compact_with_millis(now);
+        let file_name = if seq == 0 {
+            format!("panic-{tid}-{stamp}.txt")
+        } else {
+            format!("panic-{tid}-{stamp}-{seq}.txt")
+        };
+        let path = self.crash_dir.join(&file_name);
+        let gpu = self.gpu.try_lock().ok().and_then(|gpu| gpu.clone());
+        let gpu_text = gpu.map_or_else(
+            || "unknown".to_owned(),
+            |gpu| {
+                format!(
+                    "{} ({}, driver {} {})",
+                    gpu.name, gpu.backend, gpu.driver, gpu.driver_info
+                )
+            },
+        );
+        let body = format!(
+            "VERA20k panic\nrun_id={}\nlog_name={}\ntime={}\nthread={}\ntid={}\ngpu={}\nheartbeat={}\nfirst_panic={}\n\n{}\n\n{}",
+            self.run_id,
+            self.log_name,
+            crate::util::logging::utc_timestamp(now),
+            if thread_name.is_empty() {
+                "unnamed"
+            } else {
+                thread_name
+            },
+            tid,
+            gpu_text,
+            crate::util::observability::heartbeat_json(),
+            first,
+            info,
+            backtrace,
+        );
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        let written = options
+            .open(&path)
+            .and_then(|mut file| {
+                file.write_all(body.as_bytes())?;
+                file.flush()
+            })
+            .is_ok();
+        if !written {
+            // A same-millisecond collision must not drop the record.
+            let fallback = self.crash_dir.join(format!(
+                "panic-{tid}-{stamp}-{seq}-{}.txt",
+                std::process::id()
+            ));
+            if OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&fallback)
+                .and_then(|mut file| {
+                    file.write_all(body.as_bytes())?;
+                    file.flush()
+                })
+                .is_err()
+            {
+                return None;
+            }
+            self.panic_files
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(
+                    fallback
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            return Some(fallback);
+        }
+        self.panic_files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(file_name);
+        Some(path)
+    }
+
+    fn write_except_copy(&self, report: &str) {
+        let path = self.crash_dir.join("except.txt");
+        let _ = fs::create_dir_all(&self.crash_dir);
+        let _ = fs::write(path, report.as_bytes());
+    }
+
+    fn mark_clean(&self) {
+        if self
+            .clean_marked
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        self.write_session(true);
+    }
+}
+
+/// Numeric OS thread id for panic filenames and signal reports.
+pub fn current_tid() -> u64 {
+    #[cfg(windows)]
+    {
+        return windows::current_tid();
+    }
+    #[cfg(unix)]
+    {
+        return unix::current_tid();
+    }
+    #[allow(unreachable_code)]
+    0
+}
+
+fn start_in(
+    log_dir: &Path,
+    log_name: &str,
+    log_path: &Path,
+    now: SystemTime,
+) -> (Runtime, RunStart) {
+    let session_path = session_path_for(log_dir, log_name);
+    let crashes_dir = log_dir.join("crashes");
+    let mut warnings = Vec::new();
+    if crashes_dir.exists() {
+        warnings.extend(prune_crash_dirs(
+            &crashes_dir,
+            KEPT_CRASH_DIRS,
+            MAX_CRASH_BYTES,
+        ));
+    }
+    match read_previous_session(&session_path) {
+        PreviousSession::Missing | PreviousSession::Clean(_) => {}
+        PreviousSession::Unclean(run_id) => {
+            warnings.push(format!("Previous run {run_id} did not exit cleanly"));
+            ensure_previous_crash_artifacts(&crashes_dir, &run_id, log_name, &mut warnings);
+        }
+        PreviousSession::Corrupt(error) => {
+            warnings.push(format!(
+                "Previous session record could not be read ({error}); treating the previous exit as unknown"
+            ));
+        }
+    }
+    let started_at = crate::util::logging::utc_timestamp(now);
+    let run_id = format!("{log_name}-{}-{}", utc_compact(now), std::process::id());
+    let crash_dir = crashes_dir.join(&run_id);
+    if let Err(error) = fs::create_dir_all(&crash_dir) {
+        warnings.push(format!(
+            "Could not create crash directory {}: {error}",
+            crash_dir.display()
+        ));
+    }
+    let tail_path = crash_dir.join(format!("{log_name}-tail.log"));
+    let runtime = Runtime {
+        run_id,
+        log_name: log_name.to_owned(),
+        log_path: log_path.to_path_buf(),
+        session_path,
+        crash_dir,
+        tail_path,
+        started_at,
+        gpu: Mutex::new(None),
+        panic_files: Mutex::new(Vec::new()),
+        panic_seq: AtomicU64::new(0),
+        clean_marked: AtomicBool::new(false),
+    };
+    runtime.write_meta();
+    refresh_report(&runtime, "running", "pending", "");
+    runtime.write_session(false);
+    let run_start = RunStart {
+        run_id: Some(runtime.run_id.clone()),
+        crash_dir: Some(runtime.crash_dir.clone()),
+        tail_path: Some(runtime.tail_path.clone()),
+        warnings: warnings.clone(),
+    };
+    *STARTUP_WARNINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = warnings;
+    (runtime, run_start)
+}
+
+/// Open the current run's session and crash directory before rotating the log.
+pub fn begin_run(log_dir: &Path, log_name: &str, log_path: &Path, now: SystemTime) -> RunStart {
+    let (runtime, start) = start_in(log_dir, log_name, log_path, now);
+    let _ = RUNTIME.set(runtime);
+    start
+}
+
+/// Warnings gathered before the logger existed; log them once a logger is installed.
+pub fn take_startup_warnings() -> Vec<String> {
+    std::mem::take(
+        &mut *STARTUP_WARNINGS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
+}
+
+/// Record a Rust panic in this run's crash directory. Returns the per-panic file.
+pub fn record_panic(
+    info: &str,
+    backtrace: &str,
+    thread_name: &str,
+    first: bool,
+) -> Option<PathBuf> {
+    let runtime = RUNTIME.get()?;
+    let path = runtime.record_panic_file(info, backtrace, thread_name, first);
+    let summary = format!(
+        "thread={} first={} file={}",
+        if thread_name.is_empty() {
+            "unnamed"
+        } else {
+            thread_name
+        },
+        first,
+        path.as_ref().and_then(|p| p.file_name()).map_or_else(
+            || "unwritten".to_owned(),
+            |n| n.to_string_lossy().into_owned()
+        ),
+    );
+    refresh_report(
+        runtime,
+        "panic",
+        "skipped: rust panic (no minidump requested)",
+        &summary,
+    );
+    path
+}
+
+/// Copy the retail-compatible `except.txt` text into the crash directory.
+pub fn write_except_copy(report: &str) {
+    if let Some(runtime) = RUNTIME.get() {
+        runtime.write_except_copy(report);
+    }
+}
+
+/// Record GPU identity in `meta.json` and `session.json`.
+pub fn set_gpu_info(name: &str, backend: &str, driver: &str, driver_info: &str) {
+    let Some(runtime) = RUNTIME.get() else {
+        return;
+    };
+    *runtime
+        .gpu
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(GpuInfo {
+        name: name.to_owned(),
+        backend: backend.to_owned(),
+        driver: driver.to_owned(),
+        driver_info: driver_info.to_owned(),
+    });
+    runtime.write_meta();
+    let clean = runtime.clean_marked.load(Ordering::Acquire);
+    runtime.write_session(clean);
+}
+
+/// Mark this run's session file clean and record its end time.
+pub fn mark_run_clean() {
+    if let Some(runtime) = RUNTIME.get() {
+        runtime.mark_clean();
+    }
+}
+
+/// Directory for the current run's crash artifacts, when one is active.
+pub fn crash_directory() -> Option<PathBuf> {
+    RUNTIME.get().map(|runtime| runtime.crash_dir.clone())
+}
+
+/// Install the platform native crash handler for the current run.
+pub fn install_native_handlers() {
+    let Some(runtime) = RUNTIME.get() else {
+        return;
+    };
+    #[cfg(unix)]
+    unix::install(&runtime.crash_dir);
+    #[cfg(windows)]
+    windows::install(&runtime.crash_dir);
+    #[cfg(not(any(unix, windows)))]
+    let _ = runtime;
+}
+
+/// Run the Windows pre-started crash helper when the process was launched
+/// with `--crash-helper <pid> <crash-dir>`. Returns the helper exit code, or
+/// `None` for an ordinary launch. Other platforms never have a helper.
+pub fn run_crash_helper_from_args() -> Option<i32> {
+    #[cfg(windows)]
+    {
+        let (parent_pid, crash_dir) = windows::helper_request_from_args()?;
+        return Some(windows::run_helper(parent_pid, &crash_dir));
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+#[cfg(all(test, tests_util))]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::time::{Duration, SystemTime};
+
+    fn temp_log_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "vera20k-crash-{tag}-{}-{}",
+            std::process::id(),
+            utc_compact_with_millis(SystemTime::now()).replace([':', '-', '.'], "")
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn session_paths_are_isolated_for_the_hidden_map_picture_run() {
+        let dir = Path::new("/tmp/logs");
+        assert_eq!(session_path_for(dir, "ra2"), dir.join("session.json"));
+        assert_eq!(
+            session_path_for(dir, "map-picture"),
+            dir.join("map-picture-session.json")
+        );
+    }
+
+    #[test]
+    fn previous_clean_and_unclean_sessions_are_distinguished() {
+        let dir = temp_log_dir("session-read");
+        let path = dir.join("session.json");
+        assert_eq!(read_previous_session(&path), PreviousSession::Missing);
+
+        atomic_write(&path, br#"{"run_id":"ra2-1","clean":true}"#).unwrap();
+        assert_eq!(
+            read_previous_session(&path),
+            PreviousSession::Clean("ra2-1".to_owned())
+        );
+        atomic_write(&path, br#"{"run_id":"ra2-2","clean":false}"#).unwrap();
+        assert_eq!(
+            read_previous_session(&path),
+            PreviousSession::Unclean("ra2-2".to_owned())
+        );
+        atomic_write(&path, b"{not json").unwrap();
+        assert!(matches!(
+            read_previous_session(&path),
+            PreviousSession::Corrupt(_)
+        ));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unclean_start_creates_the_previous_crash_directory_and_warns() {
+        let dir = temp_log_dir("unclean");
+        let log_path = dir.join("ra2.log");
+        let session = session_path_for(&dir, "ra2");
+        atomic_write(
+            &session,
+            br#"{"run_id":"ra2-20260101T000000Z-99","clean":false}"#,
+        )
+        .unwrap();
+        let (_runtime, start) = start_in(&dir, "ra2", &log_path, SystemTime::now());
+        assert!(
+            start
+                .warnings
+                .iter()
+                .any(|w| w.contains("did not exit cleanly"))
+        );
+        let previous = dir.join("crashes/ra2-20260101T000000Z-99");
+        assert!(previous.join("meta.json").exists());
+        assert!(previous.join("report.txt").exists());
+        let current: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&session).unwrap()).unwrap();
+        assert_eq!(current["clean"], false);
+        assert_eq!(current["run_id"], start.run_id.unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_panics_write_independent_files_and_except_copy() {
+        let dir = temp_log_dir("panic");
+        let log_path = dir.join("ra2.log");
+        let (runtime, _start) = start_in(&dir, "ra2", &log_path, SystemTime::now());
+        let runtime = Arc::new(runtime);
+        let handles: Vec<_> = (0..2)
+            .map(|index| {
+                let runtime = Arc::clone(&runtime);
+                std::thread::spawn(move || {
+                    runtime.record_panic_file(
+                        &format!("panic number {index}"),
+                        "backtrace",
+                        "worker",
+                        index == 0,
+                    )
+                })
+            })
+            .collect();
+        let paths: Vec<_> = handles
+            .into_iter()
+            .map(|h| h.join().unwrap().unwrap())
+            .collect();
+        assert_eq!(paths.len(), 2);
+        assert_ne!(paths[0], paths[1]);
+        for path in &paths {
+            assert!(path.exists());
+            let text = fs::read_to_string(path).unwrap();
+            assert!(text.contains("run_id="));
+            assert!(text.contains("heartbeat="));
+        }
+        runtime.write_except_copy("exception\r\n");
+        assert_eq!(
+            fs::read_to_string(runtime.crash_dir.join("except.txt")).unwrap(),
+            "exception\r\n"
+        );
+        refresh_report(&runtime, "panic", "skipped: rust panic", "summary");
+        let report = fs::read_to_string(runtime.crash_dir.join("report.txt")).unwrap();
+        assert!(report.contains("event=panic"));
+        assert!(report.contains("panic_files="));
+        assert!(report.contains("panic-"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn main_and_map_picture_runs_keep_separate_sessions() {
+        let dir = temp_log_dir("isolation");
+        let now = SystemTime::now();
+        let (main, main_start) = start_in(&dir, "ra2", &dir.join("ra2.log"), now);
+        let (picture, picture_start) =
+            start_in(&dir, "map-picture", &dir.join("map-picture.log"), now);
+        assert!(main_start.warnings.is_empty());
+        assert!(picture_start.warnings.is_empty());
+        let main_session: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(main.session_path.clone()).unwrap()).unwrap();
+        let picture_session: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(picture.session_path.clone()).unwrap())
+                .unwrap();
+        assert_eq!(main_session["log_name"], "ra2");
+        assert_eq!(picture_session["log_name"], "map-picture");
+        assert_ne!(main_start.run_id, picture_start.run_id);
+        assert!(main.crash_dir.join("meta.json").exists());
+        assert!(picture.crash_dir.join("meta.json").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clean_exit_is_not_reported_as_unclean_on_the_next_start() {
+        let dir = temp_log_dir("clean");
+        let log_path = dir.join("ra2.log");
+        let now = SystemTime::now();
+        let (runtime, start) = start_in(&dir, "ra2", &log_path, now);
+        runtime.mark_clean();
+        let session: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&runtime.session_path).unwrap()).unwrap();
+        assert_eq!(session["clean"], true);
+        assert!(session.get("ended_at").is_some());
+        assert_eq!(session["run_id"], start.run_id.unwrap());
+
+        let (_next, next_start) = start_in(&dir, "ra2", &log_path, now + Duration::from_secs(2));
+        assert!(
+            next_start
+                .warnings
+                .iter()
+                .all(|warning| !warning.contains("did not exit cleanly"))
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn atomic_session_write_replaces_without_leaving_temp_files() {
+        let dir = temp_log_dir("atomic");
+        let path = dir.join("session.json");
+        atomic_write(&path, b"first").unwrap();
+        atomic_write(&path, b"second").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("session.json")]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn crash_directories_are_pruned_by_count_and_size() {
+        let dir = temp_log_dir("prune");
+        let crashes = dir.join("crashes");
+        for index in 0..3 {
+            let run = crashes.join(format!("ra2-0{index}"));
+            fs::create_dir_all(&run).unwrap();
+            fs::write(run.join("report.txt"), vec![b'x'; 64]).unwrap();
+        }
+        assert!(prune_crash_dirs(&crashes, 2, 1_000_000).is_empty());
+        assert_eq!(fs::read_dir(&crashes).unwrap().count(), 2);
+        assert!(!crashes.join("ra2-00").exists());
+
+        let warnings = prune_crash_dirs(&crashes, 10, 100);
+        assert!(warnings.is_empty());
+        assert!(directory_size(&crashes) <= 100);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

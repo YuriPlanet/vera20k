@@ -20,16 +20,20 @@ use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
 use log::{LevelFilter, Log, Metadata, Record};
 
-/// Whether a panic is writing `except.txt`: the panic hook has no receiver
-/// and runs on whichever thread panicked, so the claim is a process-wide
-/// atomic.
-static EXCEPTION_DUMP_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Panics currently inside the hook; independent of the thread-local recursion
+/// guard so one stuck panic cannot disable the 5-second flush timeout for
+/// another thread's panic.
+static PANIC_ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
+/// Only the first panic writes the retail-compatible root `except.txt`.
+static FIRST_PANIC_CLAIMED: AtomicBool = AtomicBool::new(false);
+/// Held for the lifetime of the process once the main game takes `ra2.lock`.
+static LOG_INSTANCE_LOCK: OnceLock<crate::util::single_instance::LogLock> = OnceLock::new();
 /// The file [`init_file_logger`] opened, for messages that point the player
 /// at it.
 static LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
@@ -43,8 +47,11 @@ pub use telemetry::{enable_telemetry_capture, ring};
 /// Install a logger that appends to `logs/<name>.log`.
 ///
 /// Honors `RUST_LOG` and defaults to `info` when the variable is unset.
-/// Returns the resolved log file path on success.
-pub fn init_file_logger(name: &str) -> io::Result<PathBuf> {
+/// Returns the resolved log file path on success. When `take_instance_lock`
+/// is true, acquires `logs/ra2.lock` before touching the previous session or
+/// rotating the live log; a second main game process gets an `AlreadyExists`-style
+/// refusal reported as `io::ErrorKind::WouldBlock`.
+pub fn init_file_logger(name: &str, take_instance_lock: bool) -> io::Result<PathBuf> {
     // A platform that hands the engine a data directory (Android) keeps its
     // logs there; desktop launches keep the working-directory convention.
     let mut log_dir = match crate::util::platform_dir::get() {
@@ -54,17 +61,44 @@ pub fn init_file_logger(name: &str) -> io::Result<PathBuf> {
     log_dir.push("logs");
     fs::create_dir_all(&log_dir)?;
 
+    if take_instance_lock {
+        let lock = crate::util::single_instance::acquire_log_lock(&log_dir)?;
+        if LOG_INSTANCE_LOCK.set(lock).is_err() {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "VERA20k is already running",
+            ));
+        }
+    }
+
+    let log_path = log_dir.join(format!("{name}.log"));
+    // Read the previous session and create this run's crash directory before
+    // the live log is rotated so a crash during startup still has an owner.
+    let start = crate::util::crash::begin_run(&log_dir, name, &log_path, SystemTime::now());
+
     // `ra2.log` is the live file, like Forge's `latest.log`: every reader in
     // the game, the docs and the tooling follows this one path. Slice the
     // previous run aside before opening a fresh one so the name is stable.
-    let log_path = log_dir.join(format!("{name}.log"));
     if let Err(error) = archive_live_log(&log_path, name, SystemTime::now()) {
         eprintln!("Could not archive the previous log: {error}");
     }
     prune_old_logs(&log_dir, name, KEPT_LOG_RUNS);
 
     let file = RollingFile::open(log_path.clone(), name.to_owned(), LOG_ROLL_OVER_BYTES)?;
-    let writer = LineWriter::spawn(file)?;
+    let tail =
+        start.tail_path.as_deref().and_then(|path| {
+            match crate::util::crash::TailMirror::open(path) {
+                Ok(tail) => Some(tail),
+                Err(error) => {
+                    eprintln!(
+                        "Could not open the crash tail log {}: {error}",
+                        path.display()
+                    );
+                    None
+                }
+            }
+        });
+    let writer = LineWriter::spawn_with_tail(file, tail)?;
 
     // Suppress wgpu_hal's per-frame "Suboptimal present" warnings which
     // flood the log (~100K+ lines per session on AMD Vulkan).
@@ -72,6 +106,9 @@ pub fn init_file_logger(name: &str) -> io::Result<PathBuf> {
         .map_err(|error| io::Error::other(error.to_string()))?;
 
     let _ = LOG_FILE.set(log_path.clone());
+    for warning in crate::util::crash::take_startup_warnings() {
+        log::warn!(target: "crash", "{warning}");
+    }
     Ok(log_path)
 }
 
@@ -276,7 +313,15 @@ struct LineWriter {
 }
 
 impl LineWriter {
-    fn spawn(mut file: RollingFile) -> io::Result<Self> {
+    #[cfg(test)]
+    fn spawn(file: RollingFile) -> io::Result<Self> {
+        Self::spawn_with_tail(file, None)
+    }
+
+    fn spawn_with_tail(
+        mut file: RollingFile,
+        mut tail: Option<crate::util::crash::TailMirror>,
+    ) -> io::Result<Self> {
         let (tx, rx) = mpsc::channel::<LineMsg>();
         std::thread::Builder::new()
             .name("log-writer".to_owned())
@@ -285,14 +330,26 @@ impl LineWriter {
                 while let Ok(message) = rx.recv() {
                     match message {
                         LineMsg::Line(line) => {
-                            let _ = file.write_line(line.as_bytes());
+                            let bytes = line.as_bytes();
+                            let _ = file.write_line(bytes);
+                            if let Some(tail) = tail.as_mut() {
+                                tail.write_line(bytes);
+                            }
                             crate::util::observability::bump_log_writer();
                         }
                         LineMsg::Flush(written) => {
                             let _ = file.flush();
+                            if let Some(tail) = tail.as_mut() {
+                                let _ = tail.flush();
+                            }
                             let _ = written.send(());
                         }
                         LineMsg::Stop(stopped) => {
+                            let _ = file.flush();
+                            if let Some(tail) = tail.as_mut() {
+                                let _ = tail.flush();
+                            }
+                            drop(tail);
                             drop(file);
                             drop(rx);
                             let _ = stopped.send(());
@@ -315,7 +372,7 @@ impl LineWriter {
         }
         let (written, wait) = mpsc::sync_channel(1);
         if self.tx.send(LineMsg::Flush(written)).is_ok() {
-            if EXCEPTION_DUMP_ACTIVE.load(Ordering::Acquire) {
+            if PANIC_ACTIVE_COUNT.load(Ordering::Acquire) > 0 {
                 let _ = wait.recv_timeout(PANIC_FLUSH_TIMEOUT);
             } else {
                 let _ = wait.recv();
@@ -512,7 +569,7 @@ impl Filter {
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` for `time`, in UTC; the epoch for earlier times.
-fn utc_timestamp(time: SystemTime) -> String {
+pub(crate) fn utc_timestamp(time: SystemTime) -> String {
     let seconds = time
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
@@ -540,12 +597,37 @@ fn utc_timestamp(time: SystemTime) -> String {
     )
 }
 
+thread_local! {
+    /// True while this thread is inside the panic hook; recursive hook entry
+    /// skips the reporting work and forwards to the previous hook.
+    static IN_PANIC_HOOK: Cell<bool> = const { Cell::new(false) };
+}
+
+struct PanicRecursionGuard;
+
+impl Drop for PanicRecursionGuard {
+    fn drop(&mut self) {
+        IN_PANIC_HOOK.with(|flag| flag.set(false));
+    }
+}
+
+struct PanicActiveGuard;
+
+impl Drop for PanicActiveGuard {
+    fn drop(&mut self) {
+        PANIC_ACTIVE_COUNT.fetch_sub(1, Ordering::Release);
+    }
+}
+
 /// Register a panic hook that writes the panic info and backtrace to the log
-/// file when one is available. Each outermost panic creates or replaces
-/// retail's `except.txt` report in the current working directory; recursive
-/// hook entry is suppressed. The default stderr hook is preserved so terminal
-/// users still see output. `notify` runs last, once all of that is written,
-/// so a player without a terminal can be told; it must not panic.
+/// file when one is available. Every panic writes its own timestamped file in
+/// the current run's crash directory; the first panic also creates retail's
+/// root `except.txt` report in the current working directory and copies it to
+/// the crash directory. Recursive hook entry on one thread is suppressed while
+/// panics on different threads write independent files. The default stderr
+/// hook is preserved so terminal users still see output. `notify` runs last,
+/// once all of that is written, so a player without a terminal can be told;
+/// it must not panic.
 pub fn install_panic_hook(
     log_path: Option<&Path>,
     notify: Option<fn(&std::panic::PanicHookInfo<'_>)>,
@@ -554,10 +636,13 @@ pub fn install_panic_hook(
     let log_path = log_path.map(Path::to_owned);
 
     std::panic::set_hook(Box::new(move |info| {
-        let Some(_guard) = claim_exception_dump(&EXCEPTION_DUMP_ACTIVE) else {
+        if IN_PANIC_HOOK.with(|flag| flag.replace(true)) {
             prev_hook(info);
             return;
-        };
+        }
+        let _thread_guard = PanicRecursionGuard;
+        PANIC_ACTIVE_COUNT.fetch_add(1, Ordering::AcqRel);
+        let _active_guard = PanicActiveGuard;
 
         // Capture while the panic stack is still live.
         let backtrace = Backtrace::force_capture();
@@ -575,7 +660,24 @@ pub fn install_panic_hook(
             let _ = file.flush();
         }
 
-        let _ = write_exception_dump(info, &backtrace);
+        let first = FIRST_PANIC_CLAIMED
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok();
+        let report = exception_dump_report(info, &backtrace);
+        if first {
+            let _ = write_exception_dump_text(&report);
+            crate::util::crash::write_except_copy(&report);
+        }
+        let thread_name = std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .to_owned();
+        crate::util::crash::record_panic(
+            &info.to_string(),
+            &backtrace.to_string(),
+            &thread_name,
+            first,
+        );
 
         // Preserve default stderr output for terminal users.
         prev_hook(info);
@@ -586,6 +688,7 @@ pub fn install_panic_hook(
     }));
 }
 
+#[allow(dead_code)]
 struct ExceptionDumpGuard<'a> {
     active: &'a AtomicBool,
 }
@@ -596,6 +699,7 @@ impl Drop for ExceptionDumpGuard<'_> {
     }
 }
 
+#[allow(dead_code)]
 #[inline]
 fn claim_exception_dump(active: &AtomicBool) -> Option<ExceptionDumpGuard<'_>> {
     active
@@ -604,15 +708,14 @@ fn claim_exception_dump(active: &AtomicBool) -> Option<ExceptionDumpGuard<'_>> {
         .map(|_| ExceptionDumpGuard { active })
 }
 
-fn write_exception_dump(
-    info: &std::panic::PanicHookInfo<'_>,
-    backtrace: &Backtrace,
-) -> io::Result<()> {
-    let report = normalize_crlf(&format!(
+fn exception_dump_report(info: &std::panic::PanicHookInfo<'_>, backtrace: &Backtrace) -> String {
+    normalize_crlf(&format!(
         "{info}\nInternal Version {}\n\n{backtrace}\n",
         crate::util::version::retail_internal_version()
-    ));
+    ))
+}
 
+fn write_exception_dump_text(report: &str) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(windows)]
@@ -790,7 +893,9 @@ mod tests {
             LevelFilter::Info
         );
         assert_eq!(
-            canonical_target("vera20k_app_tactical_capture::app::diagnostics::tactical_capture::session"),
+            canonical_target(
+                "vera20k_app_tactical_capture::app::diagnostics::tactical_capture::session"
+            ),
             "vera20k::app::diagnostics::tactical_capture::session"
         );
         assert_eq!(
