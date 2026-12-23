@@ -585,6 +585,21 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
                 insert(name);
             }
         }
+        // Phobos `AttachEffectTypes` construction roots. `Animation=`,
+        // `CumulativeAnimations=` and `ArmorMultiplier.HitAnim=` each create
+        // an AnimClass at runtime; an image alias whose type is not named by
+        // any stock root otherwise has no physical frame bounds and the
+        // constructor refuses it. The keys are ignored while Phobos is off.
+        for effect in rules.attach_effect_types().types() {
+            insert(effect.animation.as_deref().unwrap_or(""));
+            for name in effect
+                .cumulative_animations
+                .iter()
+                .chain(&effect.armor_multiplier_hit_anim)
+            {
+                insert(name);
+            }
+        }
         // Phobos `TerrainTypeExt::DestroyAnim=` constructs one of these on
         // the lethal path, even when no other producer names the anim.
         for terrain in rules.terrain_object_types.values() {
