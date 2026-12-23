@@ -629,6 +629,24 @@ fn building_depth_mask_trims_the_extent_without_moving_the_draw_point() {
 }
 
 #[test]
+fn yard_pad_flag_matches_the_production_sprite_shader() {
+    use super::native_z::Z_GRADIENT_YARD_PAD_FLAG;
+
+    // Check the instance/shader contract even on machines without an adapter.
+    let source = Shader::SpriteWrite.source();
+    let source =
+        format!("{source}\nconst_assert Z_GRADIENT_YARD_PAD_FLAG == {Z_GRADIENT_YARD_PAD_FLAG}u;");
+    let module = naga::front::wgsl::parse_str(&source)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .expect("validate the assembled SHP shader");
+}
+
+#[test]
 #[ignore = "requires a wgpu adapter"]
 fn yard_pad_beats_the_cliff_without_covering_its_animation_or_nearer_units() {
     let gpu = Gpu::new();
