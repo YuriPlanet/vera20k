@@ -1195,6 +1195,7 @@ pub struct MatchEffectsPresentation {
     unit_motion: crate::app::presentation::unit_motion::UnitMotion,
     lighting: crate::app::presentation::lighting::MatchLighting,
     line_trails: crate::app::presentation::line_trails::LineTrails,
+    laser_trails: crate::app::presentation::laser_trails::LaserTrails,
     lasers: crate::app::presentation::lasers::Lasers,
     talk_bubble: crate::app::presentation::talk_bubble::TalkBubble,
     electric_bolts: crate::app::presentation::electric_bolts::ElectricBolts,
@@ -1226,6 +1227,7 @@ impl MatchEffectsPresentation {
             unit_motion: Default::default(),
             lighting: Default::default(),
             line_trails: Default::default(),
+            laser_trails: Default::default(),
             lasers: Default::default(),
             talk_bubble: Default::default(),
             electric_bolts: Default::default(),
@@ -1255,6 +1257,7 @@ impl MatchEffectsPresentation {
         self.airstrike_shades = Default::default();
         self.pixel_fx.clear_on_load();
         self.line_trails.clear_on_load();
+        self.laser_trails.clear();
     }
 
     pub fn reset_pause_and_narrative(&mut self) {
@@ -1298,6 +1301,24 @@ impl MatchEffectsPresentation {
 
     pub fn lasers_mut(&mut self) -> &mut crate::app::presentation::lasers::Lasers {
         &mut self.lasers
+    }
+
+    /// Phobos LaserTrail history and the three effect stores it submits
+    /// segments to, borrowed together for the per-tick update.
+    pub fn laser_trail_parts_mut(
+        &mut self,
+    ) -> (
+        &mut crate::app::presentation::laser_trails::LaserTrails,
+        &mut crate::app::presentation::lasers::Lasers,
+        &mut crate::app::presentation::electric_bolts::ElectricBolts,
+        &mut crate::app::presentation::radiation_beams::RadiationBeams,
+    ) {
+        (
+            &mut self.laser_trails,
+            &mut self.lasers,
+            &mut self.electric_bolts,
+            &mut self.radiation_beams,
+        )
     }
 
     pub fn talk_bubble(&self) -> &crate::app::presentation::talk_bubble::TalkBubble {

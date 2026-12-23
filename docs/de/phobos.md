@@ -86,6 +86,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Bodeneinheiten bei Luftangriffen zerstreuen](phobos-firing-force-scatter.md)
 - [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
+- [Laser-Spuren (LaserTrail)](phobos-laser-trail.md) (`[LaserTrailTypes]`, `LaserTrailN.*`, `LaserTrail.Types`)
 - [Landeanimationen und Drehung beim Absturz](phobos-fly-landing-and-crash-spin.md)
 - [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
 - [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md)

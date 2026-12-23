@@ -78,6 +78,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Ground units scattering under air attack](phobos-firing-force-scatter.md)
 - [Firing animation updates](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser Z adjust](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
+- [Laser trails](phobos-laser-trail.md) (`[LaserTrailTypes]`, `LaserTrailN.*`, `LaserTrail.Types`)
 - [Landing animations and crash spin](phobos-fly-landing-and-crash-spin.md)
 - [Jumpjet climb and turning](phobos-jumpjet-climb.md)
 - [Warhead Jumpjet overrides](phobos-jumpjet-overrides.md)

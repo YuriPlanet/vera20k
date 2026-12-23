@@ -3980,14 +3980,25 @@ fn finish_simulation_frame(
                 LifecycleOutput::LaserUpdate { frame } => {
                     let _laser = state.process_assets.shared_cell_dummy.detach();
                     let runtime = state.match_state.sim_runtime.runtime();
-                    let lasers = state
+                    let (effects, colors) = state
                         .match_state
                         .match_presentation
-                        .effects_mut()
-                        .lasers_mut();
+                        .effects_and_colors_mut();
+                    let colors = colors.house_color_map();
+                    let (laser_trails, lasers, electric_bolts, radiation_beams) =
+                        effects.laser_trail_parts_mut();
                     if let Some(runtime) = runtime {
                         let rules = &runtime.resources.rules;
                         let sim = &runtime.simulation;
+                        laser_trails.update_from_sim(
+                            sim,
+                            rules,
+                            frame,
+                            &|owner| house_laser_rgb(Some(runtime), colors, owner),
+                            lasers,
+                            electric_bolts,
+                            radiation_beams,
+                        );
                         let dummy = sim.effective_shared_cell_dummy();
                         lasers.update_tracking(frame, |follow| {
                             crate::sim::combat::laser::laser_tracking_update(
@@ -4002,6 +4013,7 @@ fn finish_simulation_frame(
                             )
                         });
                     } else {
+                        laser_trails.clear();
                         lasers.update(frame);
                     }
                 }

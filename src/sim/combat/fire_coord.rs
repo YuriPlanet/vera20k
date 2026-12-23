@@ -614,6 +614,59 @@ pub fn fire_coordinate(
     }
 }
 
+/// Phobos `TechnoExt::GetFLHAbsoluteCoords(pThis, flh, isOnTurret)`
+/// (`Ext/Techno/Body.Internal.cpp`): an arbitrary ART FLH point in world
+/// leptons for a laser trail. Unlike weapon `GetFLH`, it adds no weapon
+/// offset, garrison muzzle port or `PrimaryFirePixelOffset`; it only applies
+/// the object's `FireBase`, optional turret-space transform and the native
+/// FLH rotation. `flh` is in the ART `X,Y,Z` forward/lateral/height order.
+pub fn laser_trail_coordinate(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    snap: &FireSource,
+    obj: &ObjectType,
+    flh: [i32; 3],
+    on_turret: bool,
+) -> ProjectileCoord {
+    let base = fire_coordinate_base(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        rules,
+        snap,
+        obj,
+    );
+    let flh = Flh::from(flh);
+    let turret_space = flh_turret_space(rules, obj, snap.category, on_turret);
+    let turret_offset = flh_turret_offset(rules, obj, &base, turret_space, 0);
+    let (turret_offset, flh_facings) = flh_space_transform(&base, turret_space, turret_offset);
+    let (dx, dy, dz) = crate::util::flh_transform::native_flh_world_delta_xyz(
+        flh.forward,
+        flh.lateral,
+        flh.height,
+        [
+            turret_offset.forward as f32,
+            turret_offset.lateral as f32,
+            turret_offset.height as f32,
+        ],
+        flh_facings,
+        0,
+        base.locomotor_basis,
+    )
+    .unwrap_or((0, 0, 0));
+    ProjectileCoord::new(
+        base.x.wrapping_add(dx),
+        base.y.wrapping_add(dy),
+        base.z.wrapping_add(dz),
+    )
+}
+
 /// What every GetFLH arm starts from: the object coordinate (`vtable+0xAC`),
 /// the facings its transform reads, FireAt's fire facing and the object's art.
 struct FireBase<'r> {
@@ -1578,6 +1631,45 @@ mod tests {
 
     /// The target line starts from the same GetFLH pivot, so the selected
     /// extra turret must move that pivot with the current burst.
+    #[test]
+    fn laser_trail_coordinate_uses_flh_body_space_and_turret_space() {
+        let rules = extended_flh_rules("[General]\nPhobos=yes\n");
+        let world = Simulation::new();
+        let mut snap = source(EntityCategory::Unit);
+        snap.exact_z_leptons = Some(0);
+        snap.hull_facing = crate::sim::movement::FacingClass::new(0x3FFF, 0);
+        snap.barrel_facing = Some(crate::sim::movement::FacingClass::new(0xBE00, 0));
+        let obj = rules.object("SHIP_MULTI").unwrap();
+        let sample = |flh: [i32; 3], on_turret: bool| {
+            laser_trail_coordinate(
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.map.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
+                &rules,
+                &snap,
+                obj,
+                flh,
+                on_turret,
+            )
+        };
+        // Hull space keeps the unrotated +100 and never applies TurretOffset;
+        // turret space rotates both the port and the +50 TurretOffset to -49.
+        assert_eq!(
+            sample([100, 0, 0], false),
+            ProjectileCoord::new(X + 100, Y, 0)
+        );
+        assert_eq!(
+            sample([100, 0, 0], true),
+            ProjectileCoord::new(X - 49, Y, 0)
+        );
+        // A zero FLH on SHIP_MULTI still leaves its first burst slot's
+        // turret pivot at +50 (`alternate_flh5_and_up_are_optional_ports`).
+        assert_eq!(sample([0, 0, 0], false), ProjectileCoord::new(X, Y, 0));
+        assert_eq!(sample([0, 0, 0], true), ProjectileCoord::new(X + 50, Y, 0));
+    }
+
     #[test]
     fn alternate_flh_burst_moves_the_target_line_pivot() {
         let rules = extended_flh_rules("[General]\n");
@@ -2949,11 +3041,8 @@ mod control_link_port_tests {
                 )
                 .unwrap();
             let actor_target = sim.substrate.entities.attack_target_of(id);
-            let (actor, actor_facing) = sim
-                .substrate
-                .entities
-                .get_mut_with_body_facing(id)
-                .unwrap();
+            let (actor, actor_facing) =
+                sim.substrate.entities.get_mut_with_body_facing(id).unwrap();
             actor.position.put_world_xy([2688, 2688]);
             actor.position.set_exact_z_leptons_for_test(Some(416));
             let pose = crate::sim::movement::ground_pose::position_world_coord(&actor.position);
