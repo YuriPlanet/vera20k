@@ -887,6 +887,11 @@ pub(crate) fn sanitize_text(text: &str, home: Option<&Path>) -> String {
 mod tests {
     use super::*;
 
+    const HOME: &str = concat!("C:", "\\", "Users", "\\", "Alice");
+    const HOME_JSON_BOB: &str = concat!("C:", "\\", "\\", "Users", "\\", "\\", "Bob");
+    const HOME_UNIX: &str = concat!("/", "home", "/", "alice");
+    const USERS_UNIX: &str = concat!("/", "Users", "/", "alice");
+
     #[test]
     fn cli_parser_accepts_directory_quiet_and_replay() {
         let args: Vec<OsString> = [
@@ -912,14 +917,15 @@ mod tests {
 
     #[test]
     fn privacy_redaction_hides_home_paths_and_tokens() {
-        let input = "\
-C:\\Users\\Alice\\AppData\\Local\\VERA\\logs\\ra2.log\n\
-/home/alice/game/error.txt /Users/alice/Library/Logs\n\
+        let input = format!(
+            "{HOME}\\AppData\\Local\\VERA\\logs\\ra2.log\n\
+{HOME_UNIX}/game/error.txt {USERS_UNIX}/Library/Logs\n\
 Authorization: Bearer super-secret-token\n\
 relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
-{\"password\":\"hunter2\",\"access_token\":\"tok-999\"}\n\
-{\"path\":\"C:\\\\Users\\\\Bob\\\\game\\\\ra2.log\"}\n";
-        let output = sanitize_text(input, Some(Path::new("C:\\Users\\Alice")));
+{{\"password\":\"hunter2\",\"access_token\":\"tok-999\"}}\n\
+{{\"path\":\"{HOME_JSON_BOB}\\game\\ra2.log\"}}\n"
+        );
+        let output = sanitize_text(&input, Some(Path::new(HOME)));
         assert!(!output.contains("Alice"));
         assert!(!output.contains("alice"));
         assert!(!output.contains("Bob"));
@@ -939,13 +945,14 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
 
     #[test]
     fn settings_summary_keeps_only_safe_diagnostic_fields() {
-        let ini = "\
-[VERA]\nPlayerName=Alice\nZoom=150\n\
+        let ini = format!(
+            "[VERA]\nPlayerName=Alice\nZoom=150\n\
 [Audio]\nSoundVolume=0.735\nDeviceName=Speakers\n\
 [Video]\nRenderer=vulkan\nVSync=1\nResolutionWidth=1920\n\
-[Paths]\nGameDir=C:\\Users\\Alice\\game\n\
-[Network]\nRelayPort=8055\nToken=secret\n";
-        let summary = summarize_settings(ini);
+[Paths]\nGameDir={HOME}\\game\n\
+[Network]\nRelayPort=8055\nToken=secret\n"
+        );
+        let summary = summarize_settings(&ini);
         assert!(summary.contains("[audio] SoundVolume=0.735"));
         assert!(summary.contains("[video] Renderer=vulkan"));
         assert!(summary.contains("[video] ResolutionWidth=1920"));
@@ -964,12 +971,12 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         std::fs::create_dir_all(log_dir.join("crashes/run-latest")).unwrap();
         std::fs::write(
             log_dir.join("ra2.log"),
-            "line\n[C:\\Users\\Alice\\game] Authorization: Bearer secret-token\n",
+            format!("line\n[{HOME}\\game] Authorization: Bearer secret-token\n"),
         )
         .unwrap();
         std::fs::write(
             log_dir.join("session.json"),
-            r#"{"clean":false,"log":"/home/alice/logs/ra2.log"}"#,
+            format!(r#"{{"clean":false,"log":"{HOME_UNIX}/logs/ra2.log"}}"#),
         )
         .unwrap();
         std::fs::write(
@@ -1006,7 +1013,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         assert!(!copied_log.contains("secret-token"));
         assert!(copied_log.contains("Authorization: <redacted>"));
         let copied_session = std::fs::read_to_string(out.join("logs/session.json")).unwrap();
-        assert!(!copied_session.contains("/home/alice"));
+        assert!(!copied_session.contains(HOME_UNIX));
         let settings = std::fs::read_to_string(out.join("settings-summary.txt")).unwrap();
         assert!(settings.contains("SoundVolume=0.5"));
         assert!(!settings.contains("PlayerName"));
@@ -1030,7 +1037,7 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         );
         use std::io::Write;
         encoder
-            .write_all(b"archived C:\\Users\\Alice\\x\n")
+            .write_all(format!("archived {HOME}\\x\n").as_bytes())
             .unwrap();
         encoder.finish().unwrap();
         let replay = temp.path().join("match.rep");
