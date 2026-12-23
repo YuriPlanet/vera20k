@@ -113,7 +113,10 @@ fn queued(session: &mut MatchSession) -> Vec<(Vec<usize>, String)> {
         .take_network_send_requests()
         .into_iter()
         .map(|request| {
-            let NetworkSendRequest::Chat { recipients, text } = request else {
+            let NetworkSendRequest::Chat {
+                recipients, text, ..
+            } = request
+            else {
                 panic!("unexpected match request")
             };
             (recipients, text)

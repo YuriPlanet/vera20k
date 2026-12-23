@@ -2502,7 +2502,7 @@ mod tests {
         );
         assert_eq!(effects.pages.len(), 3);
         assert!(ctx.messages.chat_box().is_muted("Bob"));
-        let mut hear = |ctx: &mut MessageCtx<'_>, name: &str| {
+        let hear = |ctx: &mut MessageCtx<'_>, name: &str| {
             let mut sounds = UiSounds::default();
             let scope = crate::net::lan_messages::ingame::ChatScope::All;
             let units = receive_packet(ctx, &mut sounds, name, 0, "hi", scope);
