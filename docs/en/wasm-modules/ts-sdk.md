@@ -579,7 +579,8 @@ the object or cell whose tag holds the trigger), `subject`, `other`, `house`,
 | Stock events 1..61 (`EnteredBy`, `DestroyedByAnyHouse`, `CreditsExceed`, `ElapsedTime`, `ComesNearWaypoint`, ...) | `StockEvent`: `subject`, `other`, `house`, `boundCell` | v1 |
 | Ares events 62..88 | `StockEvent` | only when Ares is on |
 | `MissionChanged` | `MissionChangedEvent`: `object`, `mission` | later: not raised |
-| `HitByWarhead`, `SpawnFire`, `HitTarget`, `ProjectileIncoming`, `HouseTransfer`, `ProductionCancelled` | — | later: not raised |
+| `HitByWarhead`, `HitTarget`, `ProjectileIncoming` | `EventRecord` ([appendix 4.3](../rfcs/0001-wasm-extension-modules-api.md#43-new-delivered-events)) | preview, RFC 0.6.14 |
+| `SpawnFire`, `HouseTransfer`, `ProductionCancelled` | — | later: not raised |
 
 `IniEntry` and `IniKey` records are delivered without a trigger
 ([INI registration](#ini-registration)).

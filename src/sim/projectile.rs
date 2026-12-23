@@ -44,10 +44,10 @@
 //!
 //! All flight arms retain one binary64 velocity authority.
 //! `launch` owns the native scalar FireAt math; combat resolves its receivers.
-//! RESIDUAL (GSI-08.06/07): FLH/pivot slope translation and directed Building
-//! heading remain open. Those producers can still change the inputs delivered
-//! to this exact motion/collision consumer; the complete projectile row
-//! remains open.
+//! The FLH/pivot slope translation and directed Building heading are resolved
+//! by the shared `sim::combat::fire_coord` producer. The remaining flat-basis
+//! limitation for locomotor tilt arms outside Drive/Ship/Hover/Fly lives with
+//! `util::flh_transform::native_flh_world_delta`.
 
 pub use crate::sim::projectile_state::{ProjectileCollisionMotion, ProjectileVelocity};
 pub mod coord;
@@ -1757,9 +1757,41 @@ pub struct ProjectileStore {
     /// compared or hashed.
     #[serde(skip)]
     touched: TouchLog,
+    /// The bullets whose detonation is being committed, innermost last: a
+    /// module action a hit runs neither detonates nor removes one of them.
+    /// Transient: empty between frames.
+    #[serde(skip)]
+    detonating: Vec<u64>,
 }
 
 impl ProjectileStore {
+    /// Marks `id` as detonating until the matching [`Self::end_detonation`].
+    pub fn begin_detonation(&mut self, id: u64) {
+        self.detonating.push(id);
+    }
+
+    pub fn end_detonation(&mut self) {
+        self.detonating.pop();
+    }
+
+    pub fn is_detonating(&self, id: u64) -> bool {
+        self.detonating.contains(&id)
+    }
+
+    /// A Wasm module's write to `Target`: bullet `id` flies on toward
+    /// `target` at `aim`. The coordinates Fire froze (the launch target and
+    /// the proximity detector's reference with its watermark) move with it,
+    /// so the bullet neither bursts at the old target nor passes the new one.
+    pub fn retarget(&mut self, id: u64, target: ProjectileTarget, aim: ProjectileCoord) {
+        if let Some(projectile) = self.get_mut(id) {
+            projectile.target = target;
+            projectile.launch_target = aim;
+            projectile.last_target_position = aim;
+            projectile.proximity_reference = aim;
+            projectile.last_distance_half = proximity_initial_distance(projectile.position, aim);
+        }
+    }
+
     /// Unit741439 calls InitScalable46B280 only for its non-null returned
     /// Bullet whose CURRENT retained type is Scalable. Generic construction
     /// and Fire do not enroll. No RNG/timer or per-Bullet cadence is added.

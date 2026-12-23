@@ -168,8 +168,7 @@ fn strike_facts<'r>(
     let state = crate::sim::aircraft::attack_state(entity, entities.mission_at(slot))
         .filter(|state| (4..=9).contains(state))?;
     let obj = interner.object_type(entity.type_ref(), rules)?;
-    let weapon0 = combat_weapon::primary_for_tier(obj, entity.veterancy.rank())
-        .and_then(|name| rules.weapon(name));
+    let weapon0 = combat_weapon::own_primary(entity, obj, rules);
     let facts = StrikeFacts {
         state,
         target: crate::sim::combat::target_present(
@@ -178,7 +177,7 @@ fn strike_facts<'r>(
             terrain_objects,
         ),
         ammo: live_ammo(entities, id),
-        strafe: combat_weapon::aircraft_strafes(rules, obj, entity.veterancy.rank()),
+        strafe: combat_weapon::aircraft_strafes(rules, obj, entity),
         fighter: obj.fighter,
         curley_shuffle: rules.curley_shuffle_for(obj),
         weapon0_rof: weapon0.map_or(0, |weapon| weapon.rof),
@@ -478,7 +477,7 @@ fn kicks_out_passengers(
     let Some((index, entity)) = weapon_index.zip(aircraft) else {
         return true;
     };
-    let Some(weapon) = combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), index)
+    let Some(weapon) = combat_weapon::own_weapon(entity, obj, index, rules)
         .and_then(|record| record.weapon(rules))
     else {
         return true;
@@ -551,8 +550,7 @@ fn strike_target_coords(
 /// scales to 0.
 fn weapon0_speed(rules: &RuleSet, obj: &ObjectType, aircraft: Option<&GameEntity>) -> i32 {
     aircraft
-        .and_then(|entity| combat_weapon::primary_for_tier(obj, entity.veterancy.rank()))
-        .and_then(|name| rules.weapon(name))
+        .and_then(|entity| combat_weapon::own_primary(entity, obj, rules))
         .map_or(0, |weapon| weapon.speed)
 }
 

@@ -154,6 +154,16 @@ impl MatchPresentationState {
         &mut self.atlases
     }
 
+    /// Install the shell cursors built after the first frame.
+    pub fn install_shell_cursors(
+        &mut self,
+        software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+        ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    ) {
+        self.atlases
+            .install_shell_cursors(software_cursor, ra2_shell_cursor);
+    }
+
     pub fn map_view(&self) -> &MapTerrainPresentation {
         &self.map_view
     }

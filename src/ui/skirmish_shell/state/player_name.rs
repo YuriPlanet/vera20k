@@ -441,10 +441,12 @@ fn admitted_player_rows(capacity: i32) -> usize {
 
 /// Close the computer rows past what the selected map admits now, as an
 /// accepted map does: after the player stops observing, the computer row
-/// the observer's extra row held closes on a map with no start for it.
+/// the observer's extra row held closes on a map with no start for it. Also
+/// reset start positions past the selected map's capacity when a reload remaps
+/// or replaces the map.
 pub fn fit_rows_to_selected_map(state: &mut SkirmishShellState, maps: &[MapMenuEntry]) {
     if let Some(map) = maps.get(state.selected_map_idx) {
-        reset_rows_hidden_by_capacity(state, map.player_capacity);
+        apply_map_capacity(state, map.player_capacity);
     }
 }
 
@@ -461,8 +463,30 @@ fn reset_rows_hidden_by_capacity(state: &mut SkirmishShellState, capacity: i32) 
     }
 }
 
-/// Apply the accepted map's capacity to the opponent rows. SkirmishDialog
-/// (`0x006ADDF0`) refreshes the rows even when both maps are `RandMap.Sed`.
+fn reset_start_positions_outside_capacity(state: &mut SkirmishShellState, capacity: i32) {
+    let limit = admitted_player_rows(capacity);
+    let fits = |position: LaunchStartPosition| match position {
+        LaunchStartPosition::Auto => true,
+        LaunchStartPosition::Position(index) => usize::from(index) < limit,
+    };
+    if !fits(state.player_start_position) {
+        state.player_start_position = LaunchStartPosition::Auto;
+    }
+    for opponent in &mut state.opponents {
+        if !fits(opponent.start_position) {
+            opponent.start_position = LaunchStartPosition::Auto;
+        }
+    }
+}
+
+fn apply_map_capacity(state: &mut SkirmishShellState, capacity: i32) {
+    reset_rows_hidden_by_capacity(state, capacity);
+    reset_start_positions_outside_capacity(state, capacity);
+}
+
+/// Apply the accepted map's capacity to the opponent rows and start positions.
+/// SkirmishDialog (`0x006ADDF0`) refreshes the rows even when both maps are
+/// `RandMap.Sed`.
 pub fn accept_selected_map(
     state: &mut SkirmishShellState,
     maps: &[MapMenuEntry],
@@ -473,7 +497,7 @@ pub fn accept_selected_map(
     };
     // Generating another random map replaces the selected entry in place, so
     // reading its old index here would already give the new capacity.
-    reset_rows_hidden_by_capacity(state, new_map.player_capacity);
+    apply_map_capacity(state, new_map.player_capacity);
     state.selected_map_idx = map_idx;
     true
 }
@@ -481,14 +505,15 @@ pub fn accept_selected_map(
 /// Apply the native first-open row hide pass for the initially selected map
 /// and scroll back to the first rows. Native runs the pass only below eight
 /// players; at eight or more it would reset none of the retail rows, so
-/// running it always changes only VERA's rows past the map's capacity.
+/// running it always changes only VERA's rows past the map's capacity. Any
+/// start position past that capacity is reset too.
 pub fn initialize_rows_for_selected_map(state: &mut SkirmishShellState, maps: &[MapMenuEntry]) {
     state.first_opponent = 0;
     let capacity = maps
         .get(state.selected_map_idx)
         .map(|map| map.player_capacity)
         .unwrap_or(SKIRMISH_PLAYER_SLOT_COUNT as i32);
-    reset_rows_hidden_by_capacity(state, capacity);
+    apply_map_capacity(state, capacity);
 }
 
 #[cfg(all(test, tests_ui))]

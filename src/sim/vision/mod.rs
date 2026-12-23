@@ -1902,28 +1902,15 @@ impl FogState {
 
     /// Native `FootClass::AddSensorsAt @ 0x004DE7B0`: outer-Y/inner-X strict
     /// circle and signed-word increment. Returned cells are the exact ordered
-    /// boundary where native forces resident objects through virtual `+0x420`.
-    /// RESIDUAL (GSI-12.06) — the deposit walk is right; everything around it is
-    /// missing, and the radius pass 1 named is the wrong key.
-    /// - The radius is `SensorsSight=` (`TechnoTypeClass+0x5F0`), not `Sensors=`.
-    ///   `Sensors=` is a separate rule: an adjacent enemy carrying it forces a
-    ///   cloaked object to surface.
-    /// - The callers are FootClass-only: `Unlimbo @ 0x004D7318`, `Limbo @
-    ///   0x004DB376`, `PerCellProcess` removing the old cell at `0x004D8611` and
-    ///   adding the new one at `0x004D8621`, and `ChangeOwner @ 0x004DBEFB` /
-    ///   `0x004DBF81`. Buildings deposit through their own
-    ///   `BuildingClass::AddSensorArrayAt @ 0x00455820`. VERA's production
-    ///   lifecycle now routes these writers through `sim::sensor_lifecycle`.
-    /// - The detection rule is: a cloaked object is visible to house H when H
-    ///   has a sensor count at the object's OWN cell, or when H and the owner
-    ///   are mutually allied. `DetectDisguise=` is a separate predicate and is
-    ///   not parsed.
-    /// - Trigger: any `SensorsSight=` unit near a submerged submarine.
-    /// - Player effect: live radar registration consumes this plane; tactical
-    ///   cloak rendering still has separately owned presentation work.
-    /// - Frequency: continuous around stock submarines and detector units.
-    /// - Downstream risk: sensor-driven resident-object `+0x420` reevaluation
-    ///   and cloak-generator ownership remain separate mechanisms.
+    /// boundary where native forces resident objects through virtual `+0x420`;
+    /// production writers run this walk through `sim::sensor_lifecycle`, which
+    /// also calls each resident callback in that order. This test-support
+    /// helper mirrors only the counter deposits.
+    ///
+    /// `SensorsSight=` sets the radius. `Sensors=` detects adjacent cloaked
+    /// enemies. `DetectDisguise=` has its own counter. A cloaked object is
+    /// visible to house H when H has a sensor count at the object's own cell,
+    /// or when H and the object's owner are mutually allied.
     #[cfg(any(test, feature = "test-support"))]
     pub fn sensors_add_at(
         &mut self,

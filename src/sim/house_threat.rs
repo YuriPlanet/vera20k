@@ -267,12 +267,11 @@ pub fn house_threat_at_cell(
 
 fn spatial_threat_current_cell(
     entities: &EntityStore,
-    resolved_terrain_grid: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    id: u64,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    id: u64,
 ) -> Option<(i16, i16)> {
     let actor = entities.get(id)?;
-    let terrain = terrain.or(resolved_terrain_grid)?;
+    let terrain = terrain?;
     let coord = (actor.position.rx() as i16, actor.position.ry() as i16);
     Some(terrain.native_cell_coord(terrain.native_cell_identity(coord)))
 }
@@ -393,13 +392,11 @@ pub(crate) fn spatial_threat_after_unlimbo(
     interner: &StringInterner,
     alliances: &HouseAlliances,
     houses: &mut Houses,
-    resolved_terrain_grid: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
-    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) {
-    if let Some(cell) = spatial_threat_current_cell(&*entities, resolved_terrain_grid, id, terrain)
-    {
+    if let Some(cell) = spatial_threat_current_cell(&*entities, terrain, id) {
         add_spatial_threat_at(entities, interner, alliances, houses, id, cell, rules);
     }
 }
@@ -412,10 +409,9 @@ pub(crate) fn spatial_threat_before_limbo(
     interner: &StringInterner,
     alliances: &HouseAlliances,
     houses: &mut Houses,
-    resolved_terrain_grid: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
-    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) {
     let Some((actor, status)) = substrate.entities.get_with_status(id) else {
         return;
@@ -427,9 +423,9 @@ pub(crate) fn spatial_threat_before_limbo(
         return;
     }
     let cell = if actor.category() == EntityCategory::Structure {
-        spatial_threat_current_cell(&substrate.entities, resolved_terrain_grid, id, terrain)
+        spatial_threat_current_cell(&substrate.entities, terrain, id)
     } else {
-        terrain.or(resolved_terrain_grid).map(|terrain| {
+        terrain.map(|terrain| {
             terrain.native_cell_coord(
                 terrain.native_cell_identity(actor.navigation.neighbor_state().cell()),
             )
@@ -464,7 +460,7 @@ pub(crate) fn spatial_threat_before_owner_change(
         return None;
     }
     let cell = if actor.category() == EntityCategory::Structure {
-        spatial_threat_current_cell(&substrate.entities, resolved_terrain, id, None)
+        spatial_threat_current_cell(&substrate.entities, resolved_terrain, id)
     } else {
         resolved_terrain.map(|terrain| {
             terrain.native_cell_coord(
@@ -553,14 +549,11 @@ pub(crate) fn refresh_spatial_threat(
     interner: &StringInterner,
     alliances: &HouseAlliances,
     houses: &mut Houses,
-    resolved_terrain_grid: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
-    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) {
-    if let Some(cell) =
-        spatial_threat_current_cell(&substrate.entities, resolved_terrain_grid, id, terrain)
-    {
+    if let Some(cell) = spatial_threat_current_cell(&substrate.entities, terrain, id) {
         Simulation::remove_spatial_threat_at(
             interner,
             alliances,
@@ -632,7 +625,7 @@ fn spatial_threat_contributions(
             live_spatial_threat(entities, interner, id, rules).filter(|value| *value > 0)?;
         let cell = if actor.category() == EntityCategory::Structure {
             // Native non-Foot arm intentionally has no house/ally filter.
-            spatial_threat_current_cell(entities, resolved_terrain, id, None)?
+            spatial_threat_current_cell(entities, resolved_terrain, id)?
         } else {
             let cell = actor.navigation.neighbor_state().cell();
             if cell == (0, 0)

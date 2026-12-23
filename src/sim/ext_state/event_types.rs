@@ -1,8 +1,9 @@
 //! Pure event payload types and follow-up raisers for `ExtModules`.
 
 use vera20k_wasm_ext_abi::triggers::{
-    EVENT_BIRTH, EVENT_CRUSHED, EVENT_DETONATED, EVENT_HOUSE_TRANSFERRED, EVENT_PASSENGER_ADDED,
-    EVENT_PASSENGER_REMOVED, EVENT_SUPER_WEAPON_LAUNCHED, EVENT_TRANSPORT_ENTERED,
+    EVENT_BIRTH, EVENT_CRUSHED, EVENT_DETONATED, EVENT_HIT_BY_WARHEAD, EVENT_HIT_TARGET,
+    EVENT_HOUSE_TRANSFERRED, EVENT_PASSENGER_ADDED, EVENT_PASSENGER_REMOVED,
+    EVENT_PROJECTILE_INCOMING, EVENT_SUPER_WEAPON_LAUNCHED, EVENT_TRANSPORT_ENTERED,
     EVENT_TRANSPORT_EXITED,
 };
 
@@ -49,7 +50,52 @@ pub struct ModuleEvent {
     pub modifier: u64,
 }
 
+/// The projectile whose detonation is being committed, for the module events
+/// of the objects it hits (`ReceiverRun::shot`). Damage that a hit sets off in
+/// turn keeps its own warhead or source, so [`Self::dealt`] tells the two
+/// apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ModuleShot {
+    /// 0 for a detonation without a flown projectile (a death weapon).
+    projectile: u64,
+    source: u64,
+    warhead: InternedId,
+    projectile_type: Option<InternedId>,
+    weapon: Option<InternedId>,
+}
+
+impl ModuleShot {
+    pub(crate) fn of(
+        detonation: &crate::sim::projectile::ProjectileDetonation,
+        flown: bool,
+    ) -> Self {
+        let payload = &detonation.payload;
+        Self {
+            projectile: if flown { detonation.projectile_id } else { 0 },
+            source: detonation.source_id,
+            warhead: payload.warhead,
+            projectile_type: payload.projectile_type(),
+            weapon: payload.installed_weapon(),
+        }
+    }
+
+    /// Whether this shot dealt the damage of `warhead` from `attacker`.
+    fn dealt(&self, attacker: u64, warhead: InternedId) -> bool {
+        self.source == attacker && self.warhead == warhead
+    }
+}
+
 impl ModuleEvent {
+    /// `ProjectileIncoming` on `target`: `projectile`, just admitted, aims at
+    /// it; `source` fired it (0 for none).
+    pub(crate) fn projectile_incoming(projectile: u64, target: u64, source: u64) -> Self {
+        Self {
+            other: source,
+            projectile,
+            ..Self::new(EVENT_PROJECTILE_INCOMING, target)
+        }
+    }
+
     pub const fn new(kind: i32, subject: u64) -> Self {
         Self {
             kind,
@@ -381,6 +427,67 @@ impl ModuleEvent {
             projectile_type,
             ..Self::new(EVENT_DETONATED, detonation.source_id)
         })
+    }
+
+    /// `HitByWarhead` on the object `event` struck and, when `shot` dealt it,
+    /// `HitTarget` on the shooter: once per object, warhead and detonation,
+    /// after the damage is written and before the object dies of it. `damage`
+    /// is the packet the object took: negative when it healed, 0 when Verses,
+    /// a shield or a module left nothing, a `Psychedelic=` warhead's berserk
+    /// frames. An immune object raises neither, and a warhead fired with
+    /// `Damage=0` finds no objects at all (`Apply_area_damage` 0x00489280
+    /// returns at once), so only its `Detonated` is raised.
+    ///
+    /// Both bind the weapon, warhead and projectile types beside the object.
+    /// Damage without a projectile (radiation, waves, a module's own `Damage`)
+    /// has no weapon to name and raises only `HitByWarhead`.
+    #[must_use = "raise them (Simulation::raise_module_event)"]
+    pub(crate) fn hits(
+        trigger_runtime: &TriggerRuntime,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        event: &crate::sim::combat::EntityDamageEvent,
+        shot: Option<ModuleShot>,
+        damage: i32,
+    ) -> [Option<Self>; 2] {
+        let by_warhead = trigger_runtime.module_listens(EVENT_HIT_BY_WARHEAD);
+        let on_target = trigger_runtime.module_listens(EVENT_HIT_TARGET);
+        if !by_warhead && !on_target {
+            return [None, None];
+        }
+        let index = |found: Option<u32>| found.map_or(-1, |index| index as i32);
+        let warhead = index(rules.warhead_index(interner.resolve(event.warhead_ref)));
+        let shot = shot.filter(|shot| shot.dealt(event.attacker_id, event.warhead_ref));
+        let weapon = index(
+            shot.and_then(|shot| shot.weapon)
+                .and_then(|id| rules.weapon_index(interner.resolve(id))),
+        );
+        let projectile_type = index(
+            shot.and_then(|shot| shot.projectile_type)
+                .and_then(|id| rules.projectile_index(interner.resolve(id))),
+        );
+        let hit = Self {
+            other: event.attacker_id,
+            projectile: shot.map_or(0, |shot| shot.projectile),
+            value: i64::from(damage),
+            id: warhead,
+            at_subject: true,
+            weapon,
+            warhead,
+            projectile_type,
+            ..Self::new(EVENT_HIT_BY_WARHEAD, event.target_id)
+        };
+        [
+            by_warhead.then_some(hit),
+            (on_target && shot.is_some()).then_some(Self {
+                kind: EVENT_HIT_TARGET,
+                subject: event.attacker_id,
+                other: event.target_id,
+                id: weapon,
+                at_subject: false,
+                ..hit
+            }),
+        ]
     }
 
     /// `Crushed` on `victim`, `other` its crusher and `x`, `y`, `z` its

@@ -38,3 +38,6 @@ tools/spatial_oracle/ground_transport_deploy.json -text
 tools/rules_oracle/session_country_starting_ownership.json -text
 tools/rules_oracle/country_veterancy.json -text
 tools/spatial_oracle/no_manual_fire.json -text
+# UTF-16LE subtitle tables are hashed/parsed byte-for-byte; never CRLF-convert them.
+src/i18n/vera20k.en.builtin-subtitles-ra2.txt -text
+src/i18n/vera20k.en.builtin-subtitles-md.txt -text

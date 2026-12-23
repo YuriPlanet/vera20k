@@ -244,6 +244,20 @@ impl Startup {
         self.splash.is_some()
     }
 
+    /// The splash reached the screen, so its minimum hold is counting down.
+    pub fn splash_hold_armed(&self) -> bool {
+        self.splash.as_ref().is_some_and(|splash| splash.hold_armed())
+    }
+
+    /// Shell work deferred past startup can run: the startup logo has ended
+    /// and, when a splash exists, it has reached the screen and its hold is
+    /// counting. This does not wait for a logo that failed to play; the
+    /// splash present alone is enough to cover the work, and without a splash
+    /// the menu must not draw before it.
+    pub fn deferred_shell_ready(&self, movie_playing: bool) -> bool {
+        deferred_shell_ready(movie_playing, self.shows_splash(), self.splash_hold_armed())
+    }
+
     /// The active splash reached the screen at `now`; its hold counts from
     /// here.
     pub fn mark_splash_presented(&mut self, now: Instant) {
@@ -301,5 +315,29 @@ impl Startup {
     /// log looks broken.
     pub fn set_unopened_folder(&mut self, folder: std::path::PathBuf) {
         self.unopened_folder = Some(folder);
+    }
+}
+
+/// Whether shell work deferred past startup can run: the startup logo has
+/// ended and, when a splash exists, it has reached the screen and its hold is
+/// counting.
+fn deferred_shell_ready(
+    movie_playing: bool,
+    shows_splash: bool,
+    splash_hold_armed: bool,
+) -> bool {
+    !movie_playing && (!shows_splash || splash_hold_armed)
+}
+
+#[cfg(all(test, tests_app_leaf))]
+mod tests {
+    use super::deferred_shell_ready;
+
+    #[test]
+    fn deferred_shell_waits_for_the_logo_and_an_armed_splash() {
+        assert!(!deferred_shell_ready(true, true, true));
+        assert!(!deferred_shell_ready(false, true, false));
+        assert!(deferred_shell_ready(false, true, true));
+        assert!(deferred_shell_ready(false, false, false));
     }
 }

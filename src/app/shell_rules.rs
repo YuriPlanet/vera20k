@@ -44,6 +44,11 @@ impl ShellRules {
         }
     }
 
+    /// Replace the startup rules loaded after the first frame.
+    pub fn install_startup_rules(&mut self, startup: Option<RuleSet>) {
+        self.rules = startup;
+    }
+
     /// The shell's rules, whatever world is installed.
     pub fn rules(&self) -> Option<&RuleSet> {
         self.rules.as_ref()

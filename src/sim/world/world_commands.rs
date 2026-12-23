@@ -589,6 +589,37 @@ impl Simulation {
         {
             return Err(CommandRefusal::Other);
         }
+        // VERA extension, a Wasm module's `IgnoreOrders` modifier
+        // (`ext_state::modifiers`): the actors that hold it drop out of the
+        // order, a player's or a module's. The legs of a path it already
+        // follows are no new order.
+        let obeying;
+        let admission = if planned {
+            crate::sim::ext_modules::CommandAdmission::Allowed
+        } else {
+            crate::sim::ext_modules::obeying_actors(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.interner,
+                &self.session,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                &self.substrate.entities,
+                self.ext_modules.modifiers(),
+                rules,
+                cmd,
+            )
+        };
+        let cmd = match admission {
+            crate::sim::ext_modules::CommandAdmission::Allowed => cmd,
+            crate::sim::ext_modules::CommandAdmission::Refused => {
+                return Err(CommandRefusal::IgnoresOrders);
+            }
+            crate::sim::ext_modules::CommandAdmission::Narrowed(command) => {
+                obeying = command;
+                &obeying
+            }
+        };
         // VERA extension, Wasm module `CommandAllowed` (RFC 0001 appendix
         // 4.5, `sim::ext_modules::decide`): EventClass::Execute @ 0x004C6CB0
         // has no such check. A module may refuse the command for a bound
@@ -624,14 +655,6 @@ impl Simulation {
             }
         };
         let ordinary_actor = match cmd {
-            Command::Stop { entity_id }
-            | Command::Scatter { entity_id }
-            | Command::DeployMcv { entity_id }
-            | Command::UndeployBuilding { entity_id }
-            | Command::ToggleRepair { entity_id }
-            | Command::SellBuilding { entity_id }
-            | Command::SetBuildingOnLine { entity_id, .. }
-            | Command::ArchiveObject { entity_id, .. } => Some(*entity_id),
             // The bunker-eject record is a deploy order on the bunker's
             // occupant, so detach that unit from planning mode.
             Command::EjectBunker { bunker_id } => self
@@ -639,7 +662,7 @@ impl Simulation {
                 .entities
                 .get(*bunker_id)
                 .and_then(|bunker| bunker.bunker.occupant()),
-            _ => cmd.megamission_actor(),
+            _ => cmd.ordered_object(),
         };
         if !planned && let Some(actor) = ordinary_actor {
             planning_detach_actor(
@@ -1193,8 +1216,8 @@ impl Simulation {
             Command::DeployMcv { entity_id } => {
                 // Phobos `DeployCommandClass_Execute` (hook 0x730B09): a
                 // BuildingType with DeployFire enters the Unload mission.
-                // Factory, GapGenerator, passengers and every other Unload
-                // arm keep their priority inside Mission_Unload.
+                // Factory, GapGenerator, a loaded absorber and every other
+                // Unload arm keep their priority inside Mission_Unload.
                 let building_deploy = rules.phobos()
                     && self
                         .substrate

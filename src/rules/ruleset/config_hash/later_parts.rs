@@ -48,7 +48,7 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
     },
     DigestPart {
         tag: "vera-dropship-loadout-v1",
-        under: 0xC27B_2873,
+        under: 0x9105_1694,
         keys: &[
             "DropshipLoadout.StartingDropships",
             "DropshipLoadout.Money",

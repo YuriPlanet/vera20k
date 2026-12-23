@@ -1257,7 +1257,6 @@ pub fn add_garrison_occupant(
         sim.map.resolved_terrain.as_ref(),
         building_id,
         rules,
-        None,
     );
     // Wasm module `TransportEntered` and `PassengerAdded` in their garrison
     // form (RFC 0001 appendix 4.3, `value2` 1).

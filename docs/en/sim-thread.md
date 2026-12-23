@@ -191,6 +191,12 @@ placement preview, which the passes beside the tick keep: all are one tick
 late at most. An atlas refresh asked beside a tick (a growth published
 then) waits for the tick's tail.
 
+Client extension modules (`ui.wasm`) read the live world. If the simulation
+thread owns it when the client draws a frame, the client defers the module
+callbacks until the tick finishes. It runs them before handing the world
+back for another tick (`ui_modules::FrameCall::BeforeTick`). This keeps the
+interface responsive even when every tick takes longer than its interval.
+
 The live world and its presentation copy share `SimResources` while the
 match runs. It holds the rules and the terrain template. The rules own the
 overlay types used by simulation and drawing. After an offline Skirmish, the

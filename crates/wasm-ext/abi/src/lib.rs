@@ -179,7 +179,8 @@ pub const SCOPE_CELLS: i32 = 2;
 pub const SCOPE_TYPES: i32 = 3;
 pub const SCOPE_MODIFIERS: i32 = 7;
 pub const SCOPE_SUPER_WEAPONS: i32 = 8;
-pub const SCOPES: i32 = 9;
+pub const SCOPE_PROJECTILES: i32 = 9;
+pub const SCOPES: i32 = 10;
 
 /// Every property name of appendix section 7, deduplicated (properties with
 /// the same name share an ID), in order of first appearance; the ID is the
@@ -290,6 +291,9 @@ pub const PROPERTIES: &[&str] = &[
     "BotFile",
     "BotDigest",
     "BotFrameOps",
+    // 0.6.14: 7.2 modifiable properties, a unit's turret
+    "TurretIdleFacing",
+    "TurretTurnLimit",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.
@@ -669,7 +673,8 @@ pub struct ActionParams {
     pub house: i64,
     pub other: i64,
     /// `text` and `extra`: pointer and length into module memory. The
-    /// sandbox reads `text` for `action`; `extra` is not used yet.
+    /// sandbox reads `text` for `action`, and `extra` for
+    /// [`triggers::ACTION_CREATE_PROJECTILE`] ([`SimHost::create_projectile`]).
     pub text: i32,
     pub text_len: i32,
     pub extra: i32,
@@ -818,6 +823,16 @@ pub trait SimHost {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid>;
+    /// Runs action [`triggers::ACTION_CREATE_PROJECTILE`] with `params.extra`
+    /// read as `spec`; returns the projectile or 0, and the status.
+    fn create_projectile(
+        &mut self,
+        _origin: i64,
+        _params: &ActionParams,
+        _spec: &decide::ProjectileSpec,
+    ) -> Result<(i64, Status), Invalid> {
+        Ok((0, Status::Unsupported))
+    }
     /// Creates a trigger (`trigger_create`); returns its handle or 0, and
     /// the status. A host without triggers answers `Unsupported`.
     fn trigger_create(&mut self, _def: &TriggerDef) -> Result<(i64, Status), Invalid> {

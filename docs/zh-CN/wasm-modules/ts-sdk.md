@@ -453,7 +453,8 @@ function nextWave(): void {
 | 原版事件 1..61（`EnteredBy`、`DestroyedByAnyHouse`、`CreditsExceed`、`ElapsedTime`、`ComesNearWaypoint`……） | `StockEvent`：`subject`、`other`、`house`、`boundCell` | v1 |
 | Ares 事件 62..88 | `StockEvent` | 只在开启 Ares 时 |
 | `MissionChanged` | `MissionChangedEvent`：`object`、`mission` | later：不会触发 |
-| `HitByWarhead`、`SpawnFire`、`HitTarget`、`ProjectileIncoming`、`HouseTransfer`、`ProductionCancelled` | — | later：不会触发 |
+| `HitByWarhead`、`HitTarget`、`ProjectileIncoming` | `EventRecord`（[附录 4.3](../rfcs/0001-wasm-extension-modules-api.md)） | preview，RFC 0.6.14 |
+| `SpawnFire`、`HouseTransfer`、`ProductionCancelled` | — | later：不会触发 |
 
 `IniEntry` 和 `IniKey` 记录不经过触发器投递（[INI 注册](#ini-注册)）。
 

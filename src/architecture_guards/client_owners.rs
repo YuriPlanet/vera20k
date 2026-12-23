@@ -528,6 +528,8 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/presentation/upgrade_icons.rs", "LazyLock", 1, BUILT_ONCE),
     ("app/process_stats.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/spawn_launch.rs", "OnceLock", 5, PROCESS_INPUT),
+    ("app/startup_timing.rs", "Atomic*", 1, LOG_ONCE),
+    ("app/startup_timing.rs", "Mutex", 1, LOG_ONCE),
     ("app/system_dialog.rs", "Atomic*", 2, PANIC_HOOK),
     ("app/system_dialog.rs", "Mutex", 1, PANIC_HOOK),
     ("app/system_dialog.rs", "OnceLock", 1, PANIC_HOOK),

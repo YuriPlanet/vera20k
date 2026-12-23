@@ -52,7 +52,7 @@ pub(crate) fn fog_cell(
     }
     for rung in 0..8i16 {
         let candidate = {
-            let Some(terrain) = context.terrain().or(resolved_terrain) else {
+            let Some(terrain) = resolved_terrain else {
                 return;
             };
             let cells = NativeCellQuery::canonical(terrain);
@@ -136,7 +136,7 @@ pub(super) fn freeze_building_in_fog(
         return;
     };
     let footprint = entity_occupancy_cells(entity);
-    let Some(terrain) = context.terrain().or(resolved_terrain) else {
+    let Some(terrain) = resolved_terrain else {
         return;
     };
     let cells = NativeCellQuery::canonical(terrain);
@@ -207,7 +207,6 @@ pub(crate) fn clean_fog(
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     viewer: InternedId,
     cell: (u16, u16),
-    context: UninitContext<'_>,
 ) {
     // Native reveal callers admit CleanFog only for Scenario FogOfWar.
     if !session.game_options().fog_of_war {
@@ -216,7 +215,7 @@ pub(crate) fn clean_fog(
     fog.note_shared_write();
     for rung in 0..7i16 {
         let candidate = {
-            let Some(terrain) = context.terrain().or(resolved_terrain) else {
+            let Some(terrain) = resolved_terrain else {
                 return;
             };
             let cells = NativeCellQuery::canonical(terrain);
@@ -240,7 +239,7 @@ pub(crate) fn clean_fog(
             // FoggedObject destructor4D17D2 looks up the CURRENT ground
             // building at saved XYZ. It never follows the old source ID.
             let current = {
-                let terrain = context.terrain().or(resolved_terrain).unwrap();
+                let terrain = resolved_terrain.unwrap();
                 let cells = NativeCellQuery::canonical(terrain);
                 let identity = cells.lookup_world(drawing.location.x, drawing.location.y);
                 let coord = cells.coord(identity);
@@ -732,7 +731,6 @@ mod tests {
             sim.map.resolved_terrain.as_ref(),
             viewer,
             (12, 12),
-            UninitContext::new(&rules),
         );
         assert!(!sim.fog.is_cell_object_fogged(viewer, (12, 12), None));
         let mut context = UninitContext::new(&rules);
@@ -856,7 +854,6 @@ mod tests {
             restored.map.resolved_terrain.as_ref(),
             viewer,
             (12, 12),
-            context,
         );
         assert!(restored.fog.fogged_objects().is_empty());
         assert!(!restored.fog.is_object_fogged(viewer, replacement));
@@ -907,7 +904,6 @@ mod tests {
             sim.map.resolved_terrain.as_ref(),
             viewer,
             (12, 12),
-            context,
         );
         assert!(!sim.fog.is_object_fogged(viewer, building));
         assert!(sim.fog.fogged_objects().is_empty());

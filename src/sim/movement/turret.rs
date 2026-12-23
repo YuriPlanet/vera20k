@@ -98,6 +98,9 @@ pub struct UnitFacingUpdate {
     pub hull_destination: Option<u16>,
     /// An idle return starts after the rotation latch is sampled.
     pub turret_destination_is_idle_return: bool,
+    /// A Wasm module's turret terms (`ext_state::modifiers`): the turret
+    /// stays within their limit of the hull.
+    pub held: Option<crate::sim::ext_state::modifiers::ModuleTurret>,
 }
 
 /// `UnitClass::Facing_Update @ 0x00736990` — verified this session by
@@ -252,6 +255,7 @@ fn facing_update_with_hot(
         turret_spins: false,
         hull_destination: None,
         turret_destination_is_idle_return: false,
+        held: entity.module_turret(),
     };
     let obj = interner.object_type(entity.type_ref(), rules);
     let has_turret = entity.barrel_facing.is_some();
@@ -276,7 +280,24 @@ fn facing_update_with_hot(
                 )
             });
             if !selected.is_some_and(|weapon| weapon.omni_fire) {
-                out.turret_destination = Some(tgt);
+                out.turret_destination = Some(match (out.held, &entity.barrel_facing) {
+                    (Some(held), Some(barrel)) => {
+                        let hull = body_facing.current(binary_frame);
+                        // VERA: a standing unit turns its hull until the
+                        // target is inside the turret's limit, unless a tank
+                        // bunker or its deployment holds the hull.
+                        if held.within(hull, tgt) != tgt
+                            && entity.bunker.link().installed_in().is_none()
+                            && !entity.is_fully_deployed()
+                            && entity.navigation.nav_com().is_none()
+                            && super::motion_query::is_moving(entity) != Some(true)
+                        {
+                            out.hull_destination = Some(tgt);
+                        }
+                        held.aim(hull, barrel.current(binary_frame), tgt)
+                    }
+                    _ => tgt,
+                });
             }
         } else if obj
             .is_some_and(|o| o.speed_type == crate::rules::locomotor_type::SpeedType::Track)
@@ -360,12 +381,20 @@ fn facing_update_with_hot(
                     && !deployed_simple_deployer
                     && !lifted_with_destination);
             if idle_return_allowed {
-                out.turret_destination = Some(
-                    match nav_destination_facing(entity, entity_store, terrain_objects, terrain) {
-                        Some(nav) => nav,
-                        None => body_facing.current(binary_frame),
-                    },
-                );
+                let hull = body_facing.current(binary_frame);
+                let native = || {
+                    nav_destination_facing(entity, entity_store, terrain_objects, terrain)
+                        .unwrap_or(hull)
+                };
+                out.turret_destination = Some(match out.held {
+                    Some(held) => {
+                        let rest = held
+                            .rest
+                            .map_or_else(native, |rest| hull.wrapping_add(rest));
+                        held.aim(hull, barrel.current(binary_frame), rest)
+                    }
+                    None => native(),
+                });
                 // `Set` at `0x00736BDD`, which native reaches only AFTER the
                 // `+0x6AF` store — so the arc this starts leaves the latch
                 // clear on its first frame.
@@ -587,6 +616,7 @@ mod tests {
             turret_spins: true,
             hull_destination: None,
             turret_destination_is_idle_return: false,
+            held: None,
         };
         let expected = turret_spin_destination(0x4000);
         let reset = |sim: &mut Simulation| {
