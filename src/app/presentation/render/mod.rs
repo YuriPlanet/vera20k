@@ -598,6 +598,7 @@ pub fn render_game<S>(
             state.renderer.batch_renderer.camera_uniform().zoom,
             cells.as_ref(),
             fog_options,
+            times.radar_ms,
         );
     }
 

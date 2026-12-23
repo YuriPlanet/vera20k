@@ -871,6 +871,14 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         runtime
             .simulation
             .set_input_delay_ticks(state.match_state.control.configured_input_delay_ticks());
+        if let Some(owner) = owner.as_deref() {
+            crate::app::match_runtime::tactical_queries::prepare_fog_view(
+                &mut runtime.simulation,
+                &runtime.resources.rules,
+                &state.config,
+                owner,
+            );
+        }
     }
 
     // Map load hands over a world anchor point; the transition applies the
