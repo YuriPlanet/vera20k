@@ -29,3 +29,9 @@ HighTerrainBuildingLift=no
 InputDelayTicks=15
 PauseOnFocusLoss=no
 ;PlayerName=Commander
+; These need a mod or map with its own end-game screens or computer commanders.
+; No menu shows them. Edit them here while the game is closed.
+CommanderFeedback=yes
+CustomEndGameBanner=no
+CustomEndGameScore=no
+CustomEndGameMovie=no

@@ -112,10 +112,9 @@ pub(super) fn approach(
 /// `Mission_ParadropOverfly @ 0x00415960`. It latches `+0x6D2` first
 /// (`0x0041596C`).
 /// - No Target, or no first passenger (`+0x118`): [`give_up`].
-/// - Past `ParadropRadius=` of the Target: the latch cleared
-///   (`0x004159A5`), then Approach queued again while a pass remains (the
-///   signed byte above 0, `0x004159AC`), else [`give_up`]. With Fix Original
-///   Gameplay Bugs that Approach may take a new Target ([`aim_beside_crowd`]).
+/// - Outside `ParadropRadius=`, clear the latch. With no passes left, call
+///   [`give_up`]. Otherwise queue another approach. The optional fix may
+///   change the target for that approach ([`aim_beside_crowd`]).
 /// - Within it: one Drop_Payload (`0x004159FB`) while the plane's Location
 ///   (`+0x9C`) is over the playfield (`MapClass::IsCoordInPlayfield @
 ///   0x005785F0`).
@@ -193,10 +192,9 @@ pub(super) fn overfly(
     OVERFLY_FRAMES
 }
 
-/// VERA ([`RuleSet::paradrops_beside_crowd`]): a plane whose pass dropped no
-/// one aims its next at ground near the last aim with room for its passengers,
-/// so a crowd that also fills the new spot moves the plane on again. Each drop restores the pass Approach took ([`super::drop_payload`]), so a plane
-/// that still lacks it dropped no one.
+/// A successful drop restores the pass used on approach. If the plane is
+/// still short a pass, look for open ground near its last target. A crowd
+/// that follows the plane can therefore make it change targets again.
 fn aim_beside_crowd(
     sim: &mut Simulation,
     id: u64,

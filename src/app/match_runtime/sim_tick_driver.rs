@@ -357,8 +357,9 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     }
     // The match's own verdict presentation (`[EndGameScreens]`): the country's
     // banner picture on the battlefield and its banner music start together,
-    // and both answer to the in-game switch. This reads the banner half only;
-    // the score page reads its own `Score*` half (`build_score_screen_model`).
+    // and both answer to `[VERA] CustomEndGameBanner=`. This reads the banner
+    // half only; the score page reads its own `Score*` half
+    // (`build_score_screen_model`).
 
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
@@ -662,10 +663,10 @@ fn build_score_screen_model(
     // the half is the same one the native theme selection reads, so an observer
     // — which has no result of its own — keeps the retail page.
     //
-    // This is the *score page's* switch (`[VERA] CustomEndGameScore=`,
-    // Options' Custom End Game Score Screen): its background and its theme
-    // move together. The battlefield verdict — a picture over the tactical
-    // view a beat earlier — answers to its own switch and its own keys
+    // This is the *score page's* switch (`[VERA] CustomEndGameScore=`): its
+    // background and its theme move together. The battlefield verdict — a
+    // picture over the tactical view a beat earlier — answers to its own switch
+    // and its own keys
     // (`VictoryArt=`/`VictoryMusic=`), resolved in
     // `drive_local_player_outcome_exit`, so a player can keep one and drop the
     // other.

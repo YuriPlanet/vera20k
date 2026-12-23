@@ -1182,26 +1182,25 @@ fn projectile_lost_target(
         crate::util::lepton::lepton_to_cell_packed(x),
         crate::util::lepton::lepton_to_cell_packed(y),
     );
-    let terrain = context.terrain().or(resolved_terrain);
     if object_placement_scope_active(object_placement_scope_depth)
         || entity_with_status.is_some_and(|(entity, status)| {
             crate::sim::movement::air_movement::is_high_flying(
                 entity,
                 status,
-                terrain,
+                resolved_terrain,
                 Some((context.rules(), interner)),
             )
         })
         || terrain_objects
             .objects()
             .get(&target_id)
-            .is_some_and(|tree| tree.is_in_air(terrain))
+            .is_some_and(|tree| tree.is_in_air(resolved_terrain))
         || (rx, ry) == NULL_TARGET_CELL_SENTINEL
     {
         return ProjectileTarget::None;
     }
     // Real worlds query MapClass and retain its returned identity.
-    ProjectileTarget::looked_up_cell(terrain, rx as u16, ry as u16)
+    ProjectileTarget::looked_up_cell(resolved_terrain, rx as u16, ry as u16)
 }
 
 impl Simulation {

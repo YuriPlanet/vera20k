@@ -1086,7 +1086,6 @@ mod tests {
             &sim.map.resolved_terrain,
             id,
             &rules,
-            None,
         );
         let e = sim.substrate.entities.get_mut(id).unwrap();
         e.position

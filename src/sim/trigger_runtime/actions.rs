@@ -1,5 +1,6 @@
 //! Trigger action execution: TAction's House selection and helpers, the
-//! talk bubble, and `execute_live_trigger_action`, the per-kind action body.
+//! talk bubble, and the action-family handlers behind
+//! `execute_live_trigger_action`.
 
 use super::{
     ACTION_ANNOUNCE_LOSE, ACTION_ANNOUNCE_WIN, ACTION_CENTER_CAMERA,
@@ -139,6 +140,66 @@ pub(super) fn live_action_house(
     } else {
         house_by_trigger_selector(interner, session, houses, value, rules)
     }
+}
+
+/// Resolves the live Trigger's numeric House selector (`6E45E0`) for a live
+/// Trigger index already admitted by the caller.
+fn selected_action_house(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    context: TriggerActionContext,
+    value: Option<i32>,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<crate::sim::intern::InternedId> {
+    live_action_house(
+        interner,
+        session,
+        houses,
+        triggers,
+        context.live_index?,
+        value?,
+        rules,
+    )
+}
+
+/// Result of one stock action-family match: `Some(result)` is the arm's
+/// explicit early return; `None` is an arm that completed and reaches
+/// Execute's trailing `true`.
+type TriggerActionOutcome = Option<bool>;
+
+/// Values every stock Execute arm reads, destructured under its original local
+/// names by the action-family handlers.
+#[derive(Clone, Copy)]
+struct TriggerActionInput<'a> {
+    context: TriggerActionContext,
+    entry: &'a crate::map::actions::ActionEntry,
+    reference: Option<DefinitionReference>,
+    value: Option<i32>,
+    sound: Option<&'a crate::rules::sound_ini::SoundReference>,
+    rules: &'a crate::rules::ruleset::RuleSet,
+    overlay_registry: Option<&'a crate::rules::overlay_types::OverlayTypeRegistry>,
+}
+
+/// Owners the scenario-action family reads or writes, so the handler does not
+/// take the whole simulation.
+struct ScenarioActionOwners<'a> {
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    session: &'a mut ScenarioSession,
+    fog: &'a FogState,
+    house_alliances: &'a crate::sim::house_diplomacy::HouseAlliances,
+    trigger_effects: &'a mut FrameChannel<TriggerEffect>,
+    sound_events: &'a mut FrameChannel<SimSoundEvent>,
+    houses: &'a mut Houses,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    super_weapons: &'a crate::sim::superweapon::SuperWeapons,
+    ore_growth_config: &'a mut crate::sim::ore_growth::OreGrowthConfig,
+    type_tech_levels: &'a mut crate::sim::world::TypeTechLevels,
+    lighting_sources: &'a mut crate::sim::light_sources::LightingSources,
+    lightning_storm: &'a mut crate::sim::superweapon::lightning_storm::LightningStorm,
+    psychic_dominator: &'a mut crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
 }
 
 impl Simulation {
@@ -374,6 +435,9 @@ impl Simulation {
         handled
     }
 
+    /// `Execute` for one stock action kind. Ares hooks run first; each
+    /// action family keeps the native arm order, early returns and comments
+    /// in its own handler.
     // Keep this frame out of the Force22 recursion path, also in optimized
     // builds. The common dispatcher above owns tracing, forced dispatch and
     // the drain of the notes an arm's calls leave; an arm drains only between
@@ -390,8 +454,7 @@ impl Simulation {
     ) -> bool {
         // Ares 3.0 TActionExt::Execute (100396C0, hook 0x6DD8D7) answers its
         // own kinds before the stock switch.
-        let ares = rules.ares_form();
-        if ares
+        if rules.ares_form()
             && let Some(handled) = ares_execute_action(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
@@ -411,29 +474,194 @@ impl Simulation {
         {
             return handled;
         }
-        let reference = action.reference;
-        let value = action.value;
-        let sound = action.sound.as_ref();
-        let action = &action.entry;
+        let input = TriggerActionInput {
+            context,
+            entry: &action.entry,
+            reference: action.reference,
+            value: action.value,
+            sound: action.sound.as_ref(),
+            rules,
+            overlay_registry,
+        };
+        let outcome = match action.entry.kind {
+            6
+            | 74
+            | 75
+            | 9
+            | 38
+            | 3
+            | 13
+            | 113
+            | 126
+            | 130
+            | 119..=122
+            | 37
+            | 123
+            | 124
+            | 36
+            | 14 => self.execute_house_selector_action(input, effects, frame_effects),
+            128
+            | 131
+            | 30
+            | 35
+            | 76..=79
+            | ACTION_SET_ALTERNATE_BASE
+            | ACTION_CLEAR_ALTERNATE_BASE => {
+                self.execute_house_action(input, effects, frame_effects)
+            }
+            12
+            | 70
+            | 5
+            | 104
+            | 4
+            | 7
+            | 80
+            | 107
+            | ACTION_ENABLE_TRIGGER
+            | ACTION_DISABLE_TRIGGER
+            | ACTION_SET_GLOBAL
+            | ACTION_CLEAR_GLOBAL
+            | ACTION_SET_LOCAL
+            | ACTION_CLEAR_LOCAL => self.execute_trigger_team_action(input, effects, frame_effects),
+            52 | 60 | 61 | 62 | 111 => {
+                self.execute_building_tag_action(input, effects, frame_effects)
+            }
+            91 | 81..=84 | 32 => self.execute_unit_tag_action(input, effects, frame_effects),
+            31
+            | 51
+            | 118
+            | 125
+            | 16
+            | 17
+            | 108
+            | 101
+            | 18
+            | 59
+            | 64..=66
+            | ACTION_CHANGE_VISIBLE_MAP_AREA => {
+                self.execute_map_action(input, effects, frame_effects)
+            }
+            88 | 89 | 8 | 41 | 43 | 58 | 42 | ACTION_DAMAGE_AT_WAYPOINT => {
+                self.execute_waypoint_spawn_action(input, effects, frame_effects)
+            }
+            103
+            | 20
+            | 10
+            | 11
+            | ACTION_PLAY_SOUND
+            | 55
+            | 100
+            | 117
+            | 114
+            | 115
+            | 127
+            | 21
+            | 116
+            | 98
+            | ACTION_PLAY_SOUND_AT_WAYPOINT
+            | 145
+            | ACTION_CENTER_CAMERA
+            | ACTION_JUMP_CAMERA
+            | 105 => self.execute_presentation_action(input, effects, frame_effects),
+            23..=27
+            | 0
+            | 85
+            | 110
+            | 87
+            | 97
+            | 86
+            | 46
+            | 47
+            | 142..=144
+            | 73
+            | 71
+            | 72
+            | 106
+            | 1
+            | 2
+            | ACTION_ANNOUNCE_WIN
+            | ACTION_ANNOUNCE_LOSE
+            | ACTION_END_SCENARIO => Self::execute_scenario_action(
+                ScenarioActionOwners {
+                    entities: &self.substrate.entities,
+                    interner: &self.interner,
+                    session: &mut self.session,
+                    fog: &self.fog,
+                    house_alliances: &self.house_alliances,
+                    trigger_effects: &mut self.trigger_effects,
+                    sound_events: &mut self.sound_events,
+                    houses: &mut self.houses,
+                    terrain: self.map.resolved_terrain.as_ref(),
+                    super_weapons: &self.super_weapons,
+                    ore_growth_config: &mut self.ore_growth_config,
+                    type_tech_levels: &mut self.type_tech_levels,
+                    lighting_sources: &mut self.lighting_sources,
+                    lightning_storm: &mut self.lightning_storm,
+                    psychic_dominator: &mut self.psychic_dominator,
+                },
+                input,
+                effects,
+                frame_effects,
+            ),
+            139
+            | 33
+            | 34
+            | ACTION_SET_SUPER_CHARGE_PERCENTAGE
+            | 132..=134
+            | 135
+            | 136
+            | 140
+            | 141
+            | 90
+            | 44
+            | 45
+            | 102
+            | 94
+            | 95
+            | 96
+            | 109 => self.execute_superweapon_action(input, effects, frame_effects),
+            // RESIDUAL (dormant, no retail map uses action 49 or 50): action 49, Zoom In (`0x006DEEB8`),
+            // sets Tactical's zoom factor from Rules, locks input (0x00A8ED9C), hides the cursor,
+            // cancels the drag (0x006938C0) and sleeps 1000 ms; action 50, Zoom Out (`0x006DEF35`),
+            // puts the factor back to 1.0 and restores the lock and cursor. VERA has no handler.
+            _ => return false,
+        };
+        outcome.unwrap_or(true)
+    }
+
+    /// Stock Execute arms that resolve a House through the live Trigger
+    /// selector (`6E45E0`): house AI, diplomacy, ownership, sell/blowup/restore
+    /// and scripted flags.
+    fn execute_house_selector_action(
+        &mut self,
+        input: TriggerActionInput<'_>,
+        _effects: &mut Vec<TriggerEffect>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> TriggerActionOutcome {
+        let TriggerActionInput {
+            entry: action,
+            context,
+            value,
+            rules,
+            overlay_registry,
+            ..
+        } = input;
         match action.kind {
             6 => {
                 // Steam gamemd, Execute6DEBF9..6DEC3B:
                 // shared6E45E0 selects the House, then IHouse vt+38 is
                 // AllToHunt501400. A NULL Trigger/House is rejected.
                 // Native evidence: trigger_action_values --all-to-hunt.
-                let (Some(live), Some(value)) = (context.live_index, value) else {
-                    return false;
-                };
-                let Some(owner) = live_action_house(
+                let Some(owner) = selected_action_house(
                     &self.interner,
                     &self.session,
                     &self.houses,
                     &self.trigger_runtime,
-                    live,
+                    context,
                     value,
                     rules,
                 ) else {
-                    return false;
+                    return Some(false);
                 };
                 crate::sim::house_strategy::all_to_hunt(
                     self,
@@ -448,20 +676,17 @@ impl Simulation {
                 // then only House+1F2=1/0 at6DF2FA/6DF339. No immediate
                 // timer, Team, sibling-latch or RNG change belongs here.
                 // Native actions/consumer streams: --ai-activation corpus.
-                let (Some(live), Some(value)) = (context.live_index, value) else {
-                    return false;
-                };
-                let Some(house) = live_action_house(
+                let Some(house) = selected_action_house(
                     &self.interner,
                     &self.session,
                     &self.houses,
                     &self.trigger_runtime,
-                    live,
+                    context,
                     value,
                     rules,
                 )
                 .and_then(|owner| self.houses.get_mut(&owner)) else {
-                    return false;
+                    return Some(false);
                 };
                 house.set_ai_triggers_active(action.kind == 74);
             }
@@ -471,23 +696,529 @@ impl Simulation {
                 // no strategy timer reset. Those remain with house_strategy.
                 // The shared6E45E0 selector rejects a null Trigger.
                 // Steam gamemd, --no-factories-events Action9 controls.
-                let (Some(live), Some(value)) = (context.live_index, value) else {
-                    return false;
-                };
-                let Some(house) = live_action_house(
+                let Some(house) = selected_action_house(
                     &self.interner,
                     &self.session,
                     &self.houses,
                     &self.trigger_runtime,
-                    live,
+                    context,
                     value,
                     rules,
                 )
                 .and_then(|owner| self.houses.get_mut(&owner)) else {
-                    return false;
+                    return Some(false);
                 };
                 house.strategy_emergency_mut().set_state_four();
             }
+            38 => {
+                // Execute6DE189..6DE1C8 resolves6E45E0 once, then calls
+                // House4F9F90(source,target,0), followed by the reverse call.
+                // The diplomacy owner retains anger, fog and threat updates.
+                let Some(source) = context.incoming_house else {
+                    return Some(false);
+                };
+                let Some(target) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
+                    return Some(false);
+                };
+                make_enemy(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.house_alliances,
+                    &mut self.sound_events,
+                    &self.projectiles,
+                    &*self.team_script_vm,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    source,
+                    target,
+                    rules,
+                    frame_effects,
+                    false,
+                );
+                make_enemy(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.session,
+                    &mut self.fog,
+                    &mut self.house_alliances,
+                    &mut self.sound_events,
+                    &self.projectiles,
+                    &*self.team_script_vm,
+                    &mut self.houses,
+                    &mut self.reveal_viewers,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.dirty_cells,
+                    &mut self.power_states,
+                    &self.trigger_runtime,
+                    target,
+                    source,
+                    rules,
+                    frame_effects,
+                    false,
+                );
+            }
+            3 | 13 => {
+                //3:6DEA97 ->6E45E0 writes only selected House+1EE;
+                //13:6DEB18 ->same selector writes only +1EF at6DEB41.
+                //The retained live selector owns8997 and Country/Player lookup.
+                let Some(owner) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
+                    return Some(false);
+                };
+                if let Some(house) = self.houses.get_mut(&owner) {
+                    if action.kind == 13 {
+                        house.enable_scripted_autocreate();
+                    } else {
+                        house.enable_scripted_production();
+                    }
+                }
+            }
+            113 => {
+                //6DF848 selects +90 through the retained live House selector,
+                //then House50C8C0 captures the initial Techno count and visits
+                //the live array forward. No alive/limbo/health gate precedes
+                //virtual388(0); the Infantry owner decides CanCheer.
+                let Some(owner) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
+                    return Some(false);
+                };
+                house_cheer(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &*self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.super_weapons,
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    owner,
+                    rules,
+                    frame_effects,
+                );
+            }
+            126 | 130 => {
+                //126/6E30C0 and130/6E3120 use the same live-trigger
+                // country selector as119..122;50D440/50D320 consume the
+                // existing House history, with different restoration modes.
+                let owner = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                );
+                let Some(owner) = owner else {
+                    return Some(false);
+                };
+                self.restore_initial_house_technos(
+                    owner,
+                    action.kind == 126,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
+            }
+            119..=122 => {
+                //6E3180/31E0/3240/32A0 require a live Trigger context.
+                //8997 resolves its retained House via726910; other values
+                //use the existing510F60/510ED0/502D30 selector owner.
+                let owner = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                );
+                let Some(owner) = owner else {
+                    return Some(false);
+                };
+                use crate::sim::world::HouseBlowupSubset;
+                let subset = match action.kind {
+                    119 => HouseBlowupSubset::All,
+                    120 => HouseBlowupSubset::Buildings,
+                    121 => HouseBlowupSubset::Land,
+                    122 => HouseBlowupSubset::Naval,
+                    _ => unreachable!(),
+                };
+                self.house_blowup(owner, subset, rules, overlay_registry, frame_effects);
+            }
+            37 => {
+                // Active Execute37 6DE136..6DE17A: resolve the selected
+                // House through the same live6E45E0 owner, then MakeAlly
+                // incoming->selected and selected->incoming, in that order.
+                // Both calls ignore CanAlly's refusal; Execute still AL1.
+                let Some(owner) = context.incoming_house else {
+                    return Some(false);
+                };
+                let Some(selected) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
+                    return Some(false);
+                };
+                // 0x006DE168/0x006DE171 push EBP, null here: no announcement.
+                self.make_ally(
+                    owner,
+                    selected,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                    false,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
+                self.make_ally(
+                    selected,
+                    owner,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                    false,
+                );
+            }
+            123 | 124 => {
+                // Actual active table entries6DFA0B/6DFA38 dispatch
+                // 6E0CA0/6E0D00 ->House50D290/50D2D0. A live Trigger is
+                // required even for a literal Country;8997 uses retained House.
+                let Some(owner) = context.incoming_house else {
+                    return Some(false);
+                };
+                let Some(selected) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
+                    return Some(false);
+                };
+                // 50D290/50D2D0 walk the source House's buildings backwards:
+                // ChangeOwner, then the +2E0/+2CC writes, for each one.
+                let mut walk = crate::sim::capture_manager::HouseControlWalk::new(
+                    &self.houses,
+                    owner,
+                    selected,
+                    action.kind == 124,
+                );
+                while let Some((id, destination)) =
+                    walk.next(&self.houses, &self.substrate.entities)
+                {
+                    self.change_owner_with_rules(
+                        id,
+                        destination,
+                        rules,
+                        overlay_registry,
+                        frame_effects,
+                    );
+                    walk.after_change_owner(&mut self.substrate.entities, id);
+                }
+            }
+            36 => {
+                let Some(owner) = context.incoming_house else {
+                    return Some(false);
+                };
+                let Some(target) = selected_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    context,
+                    value,
+                    rules,
+                ) else {
+                    return Some(false);
+                };
+                return Some(self.trigger_change_all_house_objects(
+                    owner,
+                    target,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                ));
+            }
+            14 => {
+                //6E0AA0 ->6E0B40 dynamic Techno array;8997 is only726910's
+                //live+2C. Never substitute the authored incoming House.
+                let (Some(live_index), Some(value)) = (context.live_index, value) else {
+                    return Some(false);
+                };
+                let Some(target) = live_action_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.trigger_runtime,
+                    live_index,
+                    value,
+                    rules,
+                ) else {
+                    return Some(false);
+                };
+                let mut found = false;
+                let mut ordinal = 0;
+                while let Some(id) = self.substrate.entities.techno_registry_at(ordinal) {
+                    let eligible = self.substrate.entities.status(id).is_some_and(|status| {
+                        status.is_object_alive() && status.cell_marked() && !status.in_limbo()
+                    });
+                    let attached = tag_contains_live_trigger(
+                        &self.trigger_runtime,
+                        TagAttachment::Object(id),
+                        live_index,
+                    );
+                    if eligible && attached {
+                        //Native announce=false; same-owner early return still
+                        //counts as a matched candidate. Shared owner updates
+                        //House counts, power, lists, discovery and cleanup.
+                        self.change_owner_with_rules(
+                            id,
+                            target,
+                            rules,
+                            overlay_registry,
+                            frame_effects,
+                        );
+                        found = true;
+                    }
+                    ordinal += 1;
+                }
+                return Some(found);
+            }
+            _ => return Some(false), // routed only execute_house_selector_action
+        }
+        None
+    }
+
+    /// Stock Execute arms that act on the incoming House directly:
+    /// chronoshift, building flash/create, superweapon target kind, team ratios
+    /// and alternate base.
+    fn execute_house_action(
+        &mut self,
+        input: TriggerActionInput<'_>,
+        _effects: &mut Vec<TriggerEffect>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> TriggerActionOutcome {
+        let TriggerActionInput {
+            entry: action,
+            context,
+            value,
+            rules,
+            overlay_registry,
+            ..
+        } = input;
+        match action.kind {
+            128 => {
+                //Execute6DFAD9 ->6E1A40 ->House50D6D0. Only +44 waypoint
+                //and incoming House are read: the numeric +90 is ignored.
+                let (Some(owner), Some(waypoint)) = (context.incoming_house, action.waypoint_index)
+                else {
+                    return Some(false);
+                };
+                let Some(cell) = self.session.waypoint_cell(waypoint as i32) else {
+                    return Some(false);
+                };
+                let shifted =
+                    self.chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects);
+                return Some(shifted.map_or_else(
+                    |error| {
+                        log::debug!("Action128: {error}");
+                        false
+                    },
+                    |_| true,
+                ));
+            }
+            131 => {
+                // FlashBuildings6E4560..6E45DE: incoming House's live
+                // Building list, reverse order, exact inline type ID; raw
+                // Techno+F0 write, without Building::Flash's disguise gate.
+                let Some(owner) = context.incoming_house else {
+                    return Some(false);
+                };
+                let ids: Vec<_> = self
+                    .houses
+                    .get(&owner)
+                    .map(|house| {
+                        house
+                            .base_projection()
+                            .buildings()
+                            .iter()
+                            .rev()
+                            .copied()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for id in ids {
+                    let matches = self.substrate.entities.get(id).is_some_and(|entity| {
+                        self.resolve(entity.type_ref()) == action.inline_type_name()
+                    });
+                    if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {
+                        flashing.start(value.unwrap_or(0));
+                    }
+                }
+            }
+            30 => {
+                let (Some(owner), Some(value)) = (context.incoming_house, value) else {
+                    return Some(false);
+                };
+                return Some(self.trigger_auto_base_building(
+                    owner,
+                    value,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                ));
+            }
+            35 => {
+                // Execute35 6DE1DC..6DE203 uses the incoming House, not
+                // the live selector. A null House succeeds without writes;
+                // only its existing superweapon-target owner changes.
+                let Some(owner) = context.incoming_house else {
+                    return Some(true);
+                };
+                let Some(value) = value else {
+                    return Some(false);
+                };
+                let Some(house) = self.houses.get_mut(&owner) else {
+                    return Some(false);
+                };
+                house.set_preferred_super_weapon_target_kind(value);
+            }
+            76..=79 => {
+                // Active76..79 at6DF34F/379/3A3/3CD: a null incoming House
+                // succeeds without reading +90. Each stores that signed dword
+                // in its existing House owner: +565C/5660/5664/5668 respectively.
+                // No immediate selection, timer reset, RNG draw or detach.
+                let Some(owner) = context.incoming_house else {
+                    return Some(true);
+                };
+                let Some(value) = value else {
+                    return Some(false);
+                };
+                let Some(house) = self.houses.get_mut(&owner) else {
+                    return Some(false);
+                };
+                match action.kind {
+                    76 => house.team_creation_mut().set_trigger_ratio(value),
+                    77 => house.set_aircraft_team_ratio(value),
+                    78 => house.set_infantry_team_ratio(value),
+                    79 => house.set_unit_team_ratio(value),
+                    _ => unreachable!(),
+                }
+            }
+            ACTION_SET_ALTERNATE_BASE => {
+                let Some(house_id) = context.incoming_house else {
+                    return Some(false);
+                };
+                let Some(waypoint_index) = action.waypoint_index else {
+                    return Some(false);
+                };
+                let Some(cell) = self.session.waypoint_cell(waypoint_index as i32) else {
+                    return Some(false);
+                };
+                if cell == (0, 0) {
+                    return Some(false);
+                }
+                // gamemd-derived: `TriggerAction__Execute @ 0x006DD8B0`
+                // case 137 calls `FUN_006E44E0`, which rejects the packed-zero
+                // waypoint and writes only `HouseClass+0x5494` through
+                // `FUN_0050DFE0`.
+                if let Some(house) = self.houses.get_mut(&house_id) {
+                    house.set_alternate_base((cell.0 as u16, cell.1 as u16));
+                }
+            }
+            ACTION_CLEAR_ALTERNATE_BASE => {
+                let Some(house_id) = context.incoming_house else {
+                    return Some(false);
+                };
+                // gamemd-derived: `TriggerAction__Execute @ 0x006DD8B0`
+                // case 138 calls `FUN_006E4540`, which writes packed zero only
+                // to `HouseClass+0x5494` through `FUN_0050DFF0`.
+                if let Some(house) = self.houses.get_mut(&house_id) {
+                    house.clear_alternate_base();
+                }
+            }
+            _ => return Some(false), // routed only execute_house_action
+        }
+        None
+    }
+
+    /// Stock Execute arms over Trigger/Tag/Team tables and scenario
+    /// variables.
+    fn execute_trigger_team_action(
+        &mut self,
+        input: TriggerActionInput<'_>,
+        effects: &mut Vec<TriggerEffect>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> TriggerActionOutcome {
+        let TriggerActionInput {
+            entry: action,
+            reference,
+            value,
+            rules,
+            overlay_registry,
+            ..
+        } = input;
+        match action.kind {
             12 => {
                 // Steam gamemd, Execute6DF051..6DF08F: reverse
                 // live Trigger array, then726720's deferred marker. No
@@ -531,231 +1262,148 @@ impl Simulation {
                     }
                 }
             }
-            38 => {
-                // Execute6DE189..6DE1C8 resolves6E45E0 once, then calls
-                // House4F9F90(source,target,0), followed by the reverse call.
-                // The diplomacy owner retains anger, fog and threat updates.
-                let (Some(live), Some(source), Some(value)) =
-                    (context.live_index, context.incoming_house, value)
-                else {
-                    return false;
+            5 => {
+                let Some(DefinitionReference::Team(team)) = reference else {
+                    return Some(false);
                 };
-                let Some(target) = live_action_house(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    live,
-                    value,
-                    rules,
-                ) else {
-                    return false;
+                // Execute6DEB8D..6DEBAB, TeamType6F0A70. The original
+                // removes matching teams, releasing rather than killing members.
+                let type_id = self
+                    .interner
+                    .intern(&self.trigger_runtime.tables().team_types[team]);
+                self.destroy_teams_of_type(type_id, rules);
+            }
+            104 => {
+                //6DF562 ->6F1F30 ->6EF5F0: signed+90 writes each member's
+                //flash counter, filtering only TeamType identity. A null
+                //Team reference still returns AL1 in the original.
+                if let Some(DefinitionReference::Team(team)) = reference {
+                    let team_id = self
+                        .interner
+                        .intern(&self.trigger_runtime.tables().team_types[team]);
+                    self.flash_teams_of_type(team_id, value.unwrap_or(0));
+                }
+            }
+            4 | 7 | 80 | 107 => {
+                let Some(DefinitionReference::Team(team)) = reference else {
+                    return Some(false);
                 };
-                make_enemy(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.session,
-                    &mut self.fog,
-                    &mut self.house_alliances,
-                    &mut self.sound_events,
-                    &self.projectiles,
-                    &*self.team_script_vm,
-                    &mut self.houses,
-                    &mut self.reveal_viewers,
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.dirty_cells,
-                    &mut self.power_states,
-                    &self.trigger_runtime,
-                    source,
-                    target,
-                    rules,
-                    frame_effects,
-                    false,
-                );
-                make_enemy(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.session,
-                    &mut self.fog,
-                    &mut self.house_alliances,
-                    &mut self.sound_events,
-                    &self.projectiles,
-                    &*self.team_script_vm,
-                    &mut self.houses,
-                    &mut self.reveal_viewers,
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.dirty_cells,
-                    &mut self.power_states,
-                    &self.trigger_runtime,
-                    target,
-                    source,
-                    rules,
-                    frame_effects,
-                    false,
-                );
-            }
-            23..=27 => {
-                use crate::sim::scenario_session::ScenarioTimerAction;
-                let seconds = value.unwrap_or(0);
-                self.session.change_scenario_timer(match action.kind {
-                    23 => ScenarioTimerAction::Start,
-                    24 => ScenarioTimerAction::Stop,
-                    25 => ScenarioTimerAction::Extend(seconds),
-                    26 => ScenarioTimerAction::Shorten(seconds),
-                    27 => ScenarioTimerAction::Set(seconds),
-                    _ => unreachable!(),
-                });
-            }
-            103 => self.session.set_scenario_timer_caption(action.csf_label()),
-            20 => {
-                // Steam gamemd: Execute6DE8E4..6DE903 passes +90
-                // to Theme720B20 and returns AL1, even when audio is gated.
-                // Offline type8 reads retain From_Name's index. Network
-                // playback keeps the authored name independent of the local
-                // playlist. Numeric sentinels pass unchanged. No RNG/timer/detach.
-                let request = if (self.session.execution_topology().is_lockstep()
-                    || value.is_none())
-                    && action.params.first().map_or(0, |v| crt_atoi(v)) == 8
-                {
-                    ThemeRequest::Name(action.params.get(1).cloned().unwrap_or_default())
+                let team_id = self
+                    .interner
+                    .intern(&self.trigger_runtime.tables().team_types[team]);
+                if action.kind == 4 {
+                    return Some(self.trigger_create_team(team_id, rules).is_some());
+                }
+                // Action7@6DEBAE calls65D8E0 with the TeamType waypoint. Action80
+                //6DEBD0 passes its+44 override to the same65D8E0 owner;
+                //null Team or waypoint-1 is rejected before that call.
+                let waypoint = if matches!(action.kind, 80 | 107) {
+                    let Some(waypoint) = action.waypoint_index else {
+                        return Some(false);
+                    };
+                    waypoint as i32
                 } else {
-                    ThemeRequest::Index(value.unwrap_or(-1))
+                    -1
                 };
-                effects.push(TriggerEffect::MusicTheme { request });
-            }
-            0 => {
-                //Unsigned kind-1 falls through6DFDDD with the Execute
-                //entry's AL1. ALL01 has nine authored no-op tail records.
-            }
-            3 | 13 => {
-                //3:6DEA97 ->6E45E0 writes only selected House+1EE;
-                //13:6DEB18 ->same selector writes only +1EF at6DEB41.
-                //The retained live selector owns8997 and Country/Player lookup.
-                let (Some(live), Some(value)) = (context.live_index, value) else {
-                    return false;
-                };
-                let Some(owner) = live_action_house(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    live,
-                    value,
+                if matches!(action.kind, 80 | 107) && waypoint == -1 {
+                    return Some(false);
+                }
+                //1076DF672..6DF698 shares the same resolved Team/+44 gate,
+                //then calls chrono65EC30 instead of ordinary65D8E0. Only -1
+                //is rejected, not every signed negative (original execution).
+                let (result, recent_event) = self.team_reinforcements(
+                    action.kind == 107,
+                    team_id,
+                    waypoint,
                     rules,
-                ) else {
-                    return false;
-                };
-                if let Some(house) = self.houses.get_mut(&owner) {
-                    if action.kind == 13 {
-                        house.enable_scripted_autocreate();
-                    } else {
-                        house.enable_scripted_production();
+                    overlay_registry,
+                    frame_effects,
+                );
+                if let Some(cell) = recent_event {
+                    effects.push(TriggerEffect::RecentEventCell { cell });
+                }
+                return Some(result);
+            }
+            ACTION_ENABLE_TRIGGER | ACTION_DISABLE_TRIGGER => {
+                if let Some(DefinitionReference::Trigger(target)) = reference {
+                    let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
+                    let mut ordinal = 0;
+                    while ordinal < self.trigger_runtime.trigger_order.len() {
+                        let live = self.trigger_runtime.trigger_order[ordinal];
+                        if self
+                            .trigger_runtime
+                            .trigger(live)
+                            .is_some_and(|t| t.type_index == target)
+                        {
+                            match action.kind {
+                                ACTION_ENABLE_TRIGGER => {
+                                    if self.trigger_runtime.tables().trigger_types[target]
+                                        .admits_difficulty(difficulty)
+                                    {
+                                        self.trigger_runtime.triggers[live]
+                                            .as_mut()
+                                            .expect("the scan read this live Trigger just above")
+                                            .enabled = true;
+                                        Self::reset_trigger_timers(
+                                            &self.session,
+                                            &mut self.scenario_rng,
+                                            &mut self.trigger_runtime,
+                                            live,
+                                        );
+                                    }
+                                }
+                                ACTION_DISABLE_TRIGGER => {
+                                    self.trigger_runtime.triggers[live]
+                                        .as_mut()
+                                        .expect("the scan read this live Trigger just above")
+                                        .enabled = false;
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        ordinal += 1;
                     }
                 }
             }
-            10 => {
-                //6DE72F..6DE76C brackets Movie5BF260(index,-1,1,1,1)
-                //with the existing input/display/audio service boundaries.
-                //Movie admission belongs to that shared app owner; Execute
-                //still returns AL1 even for an absent movie name.
-                if frame_effects.holds_for_trigger_movie()
-                    && self.session.can_suspend_for_campaign_movie()
-                    && self.trigger_runtime.spring_depth != 0
-                {
-                    self.trigger_runtime.movie.waiting = true;
+            ACTION_SET_GLOBAL | ACTION_CLEAR_GLOBAL | ACTION_SET_LOCAL | ACTION_CLEAR_LOCAL => {
+                let global = matches!(action.kind, ACTION_SET_GLOBAL | ACTION_CLEAR_GLOBAL);
+                if let Some(index) = value {
+                    Self::set_trigger_variable(
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.trigger_runtime,
+                        global,
+                        index,
+                        matches!(action.kind, ACTION_SET_GLOBAL | ACTION_SET_LOCAL),
+                    );
                 }
-                effects.push(TriggerEffect::FullscreenMovie {
-                    index: value.unwrap_or(0),
-                });
             }
-            31 => grow_shroud(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &self.substrate.display,
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &mut self.substrate.discovery_follow_ups,
-                &self.interner,
-                &self.session,
-                &mut self.fog,
-                &self.house_alliances,
-                &mut self.houses,
-                &mut self.reveal_viewers,
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &mut self.dirty_cells,
-                &mut self.power_states,
-                &self.trigger_runtime,
-                crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
-            ),
-            51 => {
-                //6DEF9B calls the incoming House's577C90 map transition,
-                //then returns AL1 independently of the void service result.
-                self.house_maps().reshroud(context.incoming_house, rules);
-            }
-            113 => {
-                //6DF848 selects +90 through the retained live House selector,
-                //then House50C8C0 captures the initial Techno count and visits
-                //the live array forward. No alive/limbo/health gate precedes
-                //virtual388(0); the Infantry owner decides CanCheer.
-                let (Some(live), Some(value)) = (context.live_index, value) else {
-                    return false;
-                };
-                let Some(owner) = live_action_house(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    live,
-                    value,
-                    rules,
-                ) else {
-                    return false;
-                };
-                house_cheer(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    self.map.zone_grid.as_ref(),
-                    &self.map.path_grid,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    self.map.overlay_grid.as_ref(),
-                    &self.super_weapons,
-                    &self.ares_firestorm,
-                    &self.trigger_runtime,
-                    owner,
-                    rules,
-                    frame_effects,
-                );
-            }
+            _ => return Some(false), // routed only execute_trigger_team_action
+        }
+        None
+    }
+
+    /// Stock Execute arms that scan live Buildings by live Tag membership:
+    /// sellback, online/offline and occupant sale.
+    fn execute_building_tag_action(
+        &mut self,
+        input: TriggerActionInput<'_>,
+        _effects: &mut Vec<TriggerEffect>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> TriggerActionOutcome {
+        let TriggerActionInput {
+            entry: action,
+            context,
+            value,
+            rules,
+            overlay_registry,
+            ..
+        } = input;
+        match action.kind {
             52 => {
                 //Execute6DEFBC..6DF04E: forward live Building array; no House filter.
                 let Some(live) = context.live_index else {
-                    return false;
+                    return Some(false);
                 };
                 let mut matched = false;
                 let mut ordinal = 0;
@@ -798,14 +1446,14 @@ impl Simulation {
                     }
                     ordinal += 1;
                 }
-                return matched;
+                return Some(matched);
             }
             60 => {
                 //6DDEF5 scans the live Building registry forward and calls
                 //its unique447110 SellBack(1) owner for tagged candidates.
                 //A matched candidate makes AL1 even when SellBack refuses.
                 let Some(live) = context.live_index else {
-                    return false;
+                    return Some(false);
                 };
                 let mut matched = false;
                 let mut ordinal = 0;
@@ -837,14 +1485,14 @@ impl Simulation {
                     }
                     ordinal += 1;
                 }
-                return matched;
+                return Some(matched);
             }
             61 | 62 => {
                 // Execute6DDF65/6DDFD9: live BuildingClass array order,
                 // ObjectAlive+90, Marked+74, !Limbo81 and TagContains6E5380.
                 // Receipt is true once the callee is invoked, even a no-op.
                 let Some(live) = context.live_index else {
-                    return false;
+                    return Some(false);
                 };
                 let online = action.kind == 62;
                 let mut matched = false;
@@ -903,15 +1551,75 @@ impl Simulation {
                     }
                     ordinal += 1;
                 }
-                return matched;
+                return Some(matched);
             }
+            111 => {
+                //Execute6DF717 scans Building constructors in forward order;
+                //first live+marked+nonlimbo match gets SellBuilding457DE0(0,0).
+                let Some(live) = context.live_index else {
+                    return Some(false);
+                };
+                let mut ordinal = 0;
+                while let Some(id) = self.substrate.entities.techno_registry_at(ordinal) {
+                    let eligible =
+                        self.substrate
+                            .entities
+                            .get_with_status(id)
+                            .is_some_and(|(e, status)| {
+                                e.category() == crate::map::entities::EntityCategory::Structure
+                                    && status.is_object_alive()
+                                    && status.cell_marked()
+                                    && !status.in_limbo()
+                            });
+                    if eligible
+                        && tag_contains_live_trigger(
+                            &self.trigger_runtime,
+                            TagAttachment::Object(id),
+                            live,
+                        )
+                    {
+                        crate::sim::passenger::garrison_eject::sell_building_occupants(
+                            self,
+                            rules,
+                            id,
+                            crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
+                            frame_effects,
+                        );
+                        return Some(true);
+                    }
+                    ordinal += 1;
+                }
+                return Some(false);
+            }
+            _ => return Some(false), // routed only execute_building_tag_action
+        }
+    }
+
+    /// Stock Execute arms that scan live Infantry/Techno registries by live Tag
+    /// membership, group state or C4 attachments.
+    fn execute_unit_tag_action(
+        &mut self,
+        input: TriggerActionInput<'_>,
+        effects: &mut Vec<TriggerEffect>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> TriggerActionOutcome {
+        let TriggerActionInput {
+            entry: action,
+            context,
+            value,
+            rules,
+            overlay_registry,
+            ..
+        } = input;
+        let ares = rules.ares_form();
+        match action.kind {
             91 => {
                 // Steam gamemd:6DDAF9..6DDB5A walks
                 // Infantry A83DEC/A83DF8, NOT Foot. Only Alive90,
                 // Marked74,!Limbo81 and TagContains6E5380 of this live
                 // Trigger gate virtual514/5220F0. Health/House/value do not.
                 let Some(live) = context.live_index else {
-                    return false;
+                    return Some(false);
                 };
                 let mut found = false;
                 let mut ordinal = 0;
@@ -939,7 +1647,7 @@ impl Simulation {
                     }
                     ordinal += 1;
                 }
-                return found;
+                return Some(found);
             }
             81..=84 => {
                 use crate::map::entities::EntityCategory;
@@ -1028,13 +1736,13 @@ impl Simulation {
                 //Repeated forward scans re-read the dynamic registry after
                 //every direct C4 receiver, including nested trigger effects.
                 let Some(live) = context.live_index else {
-                    return false;
+                    return Some(false);
                 };
                 let Some(c4_name) = rules
                     .warhead(&rules.bridge_warheads.c4_name)
                     .map(|warhead| warhead.id.as_str())
                 else {
-                    return false;
+                    return Some(false);
                 };
                 let c4 = self.interner.intern(c4_name);
                 let mut matched = false;
@@ -1138,16 +1846,55 @@ impl Simulation {
                     //6E213D..6E21AF invalidates a256px rectangle; the app's
                     //normal draw rebuilds the whole tactical scene each frame.
                 }
-                return matched;
+                return Some(matched);
             }
-            116 => {
-                //6E1980 clears the first Building/Terrain's custom handle;
-                //otherwise750F40 detaches matching coordinate requests,flags1.
-                return self.trigger_stop_sound_at_waypoint(
-                    action.waypoint_index,
-                    rules,
-                    frame_effects,
-                );
+            _ => return Some(false), // routed only execute_unit_tag_action
+        }
+        None
+    }
+
+    /// Stock Execute arms over shroud, map reveal/conceal, smudges, crate
+    /// placement, terrain, visible map area and map lighting.
+    fn execute_map_action(
+        &mut self,
+        input: TriggerActionInput<'_>,
+        _effects: &mut Vec<TriggerEffect>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> TriggerActionOutcome {
+        let TriggerActionInput {
+            entry: action,
+            context,
+            value,
+            rules,
+            overlay_registry,
+            ..
+        } = input;
+        match action.kind {
+            31 => grow_shroud(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                self.object_placement_scope_depth(),
+                &self.substrate.display,
+                &self.substrate.occupancy,
+                &mut self.substrate.entities,
+                &mut self.substrate.discovery_follow_ups,
+                &self.interner,
+                &self.session,
+                &mut self.fog,
+                &self.house_alliances,
+                &mut self.houses,
+                &mut self.reveal_viewers,
+                &self.map.path_grid,
+                &self.map.resolved_terrain,
+                &mut self.dirty_cells,
+                &mut self.power_states,
+                &self.trigger_runtime,
+                crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
+            ),
+            51 => {
+                //6DEF9B calls the incoming House's577C90 map transition,
+                //then returns AL1 independently of the void service result.
+                self.house_maps().reshroud(context.incoming_house, rules);
             }
             118 => {
                 //6E2C20 ->Map588AC0 clears smudge identities, preserving
@@ -1160,345 +1907,27 @@ impl Simulation {
             125 => {
                 let (Some(owner), Some(waypoint)) = (context.incoming_house, action.waypoint_index)
                 else {
-                    return false;
+                    return Some(false);
                 };
-                return self.trigger_create_building_at_waypoint(
+                return Some(self.trigger_create_building_at_waypoint(
                     owner,
                     waypoint as i32,
                     action.inline_type_name(),
                     rules,
                     overlay_registry,
                     frame_effects,
-                );
-            }
-            111 => {
-                //Execute6DF717 scans Building constructors in forward order;
-                //first live+marked+nonlimbo match gets SellBuilding457DE0(0,0).
-                let Some(live) = context.live_index else {
-                    return false;
-                };
-                let mut ordinal = 0;
-                while let Some(id) = self.substrate.entities.techno_registry_at(ordinal) {
-                    let eligible =
-                        self.substrate
-                            .entities
-                            .get_with_status(id)
-                            .is_some_and(|(e, status)| {
-                                e.category() == crate::map::entities::EntityCategory::Structure
-                                    && status.is_object_alive()
-                                    && status.cell_marked()
-                                    && !status.in_limbo()
-                            });
-                    if eligible
-                        && tag_contains_live_trigger(
-                            &self.trigger_runtime,
-                            TagAttachment::Object(id),
-                            live,
-                        )
-                    {
-                        crate::sim::passenger::garrison_eject::sell_building_occupants(
-                            self,
-                            rules,
-                            id,
-                            crate::sim::passenger::garrison_eject::GarrisonEjectMode::Release,
-                            frame_effects,
-                        );
-                        return true;
-                    }
-                    ordinal += 1;
-                }
-                return false;
-            }
-            126 | 130 => {
-                //126/6E30C0 and130/6E3120 use the same live-trigger
-                // country selector as119..122;50D440/50D320 consume the
-                // existing House history, with different restoration modes.
-                let (Some(live), Some(value)) = (context.live_index, value) else {
-                    return false;
-                };
-                let owner = live_action_house(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    live,
-                    value,
-                    rules,
-                );
-                let Some(owner) = owner else {
-                    return false;
-                };
-                self.restore_initial_house_technos(
-                    owner,
-                    action.kind == 126,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
-                );
-            }
-            119..=122 => {
-                //6E3180/31E0/3240/32A0 require a live Trigger context.
-                //8997 resolves its retained House via726910; other values
-                //use the existing510F60/510ED0/502D30 selector owner.
-                let (Some(live), Some(value)) = (context.live_index, value) else {
-                    return false;
-                };
-                let owner = live_action_house(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    live,
-                    value,
-                    rules,
-                );
-                let Some(owner) = owner else {
-                    return false;
-                };
-                use crate::sim::world::HouseBlowupSubset;
-                let subset = match action.kind {
-                    119 => HouseBlowupSubset::All,
-                    120 => HouseBlowupSubset::Buildings,
-                    121 => HouseBlowupSubset::Land,
-                    122 => HouseBlowupSubset::Naval,
-                    _ => unreachable!(),
-                };
-                self.house_blowup(owner, subset, rules, overlay_registry, frame_effects);
-            }
-            37 => {
-                // Active Execute37 6DE136..6DE17A: resolve the selected
-                // House through the same live6E45E0 owner, then MakeAlly
-                // incoming->selected and selected->incoming, in that order.
-                // Both calls ignore CanAlly's refusal; Execute still AL1.
-                let (Some(live), Some(owner), Some(value)) =
-                    (context.live_index, context.incoming_house, value)
-                else {
-                    return false;
-                };
-                let Some(selected) = live_action_house(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    live,
-                    value,
-                    rules,
-                ) else {
-                    return false;
-                };
-                // 0x006DE168/0x006DE171 push EBP, null here: no announcement.
-                self.make_ally(
-                    owner,
-                    selected,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
-                    false,
-                );
-                self.apply_call_follow_ups(rules, frame_effects);
-                self.make_ally(
-                    selected,
-                    owner,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
-                    false,
-                );
-            }
-            123 | 124 => {
-                // Actual active table entries6DFA0B/6DFA38 dispatch
-                // 6E0CA0/6E0D00 ->House50D290/50D2D0. A live Trigger is
-                // required even for a literal Country;8997 uses retained House.
-                let (Some(live), Some(owner), Some(value)) =
-                    (context.live_index, context.incoming_house, value)
-                else {
-                    return false;
-                };
-                let Some(selected) = live_action_house(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    live,
-                    value,
-                    rules,
-                ) else {
-                    return false;
-                };
-                // 50D290/50D2D0 walk the source House's buildings backwards:
-                // ChangeOwner, then the +2E0/+2CC writes, for each one.
-                let mut walk = crate::sim::capture_manager::HouseControlWalk::new(
-                    &self.houses,
-                    owner,
-                    selected,
-                    action.kind == 124,
-                );
-                while let Some((id, destination)) =
-                    walk.next(&self.houses, &self.substrate.entities)
-                {
-                    self.change_owner_with_rules(
-                        id,
-                        destination,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    );
-                    walk.after_change_owner(&mut self.substrate.entities, id);
-                }
-            }
-            36 => {
-                let (Some(live), Some(owner), Some(value)) =
-                    (context.live_index, context.incoming_house, value)
-                else {
-                    return false;
-                };
-                let Some(target) = live_action_house(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    live,
-                    value,
-                    rules,
-                ) else {
-                    return false;
-                };
-                return self.trigger_change_all_house_objects(
-                    owner,
-                    target,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
-                );
-            }
-            14 => {
-                //6E0AA0 ->6E0B40 dynamic Techno array;8997 is only726910's
-                //live+2C. Never substitute the authored incoming House.
-                let (Some(live_index), Some(value)) = (context.live_index, value) else {
-                    return false;
-                };
-                let target = live_action_house(
-                    &self.interner,
-                    &self.session,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    live_index,
-                    value,
-                    rules,
-                );
-                let Some(target) = target else {
-                    return false;
-                };
-                let mut found = false;
-                let mut ordinal = 0;
-                while let Some(id) = self.substrate.entities.techno_registry_at(ordinal) {
-                    let eligible = self.substrate.entities.status(id).is_some_and(|status| {
-                        status.is_object_alive() && status.cell_marked() && !status.in_limbo()
-                    });
-                    let attached = tag_contains_live_trigger(
-                        &self.trigger_runtime,
-                        TagAttachment::Object(id),
-                        live_index,
-                    );
-                    if eligible && attached {
-                        //Native announce=false; same-owner early return still
-                        //counts as a matched candidate. Shared owner updates
-                        //House counts, power, lists, discovery and cleanup.
-                        self.change_owner_with_rules(
-                            id,
-                            target,
-                            rules,
-                            overlay_registry,
-                            frame_effects,
-                        );
-                        found = true;
-                    }
-                    ordinal += 1;
-                }
-                return found;
+                ));
             }
             16 => {
-                return self.trigger_reveal_entire_map(
+                return Some(self.trigger_reveal_entire_map(
                     crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
-                );
-            }
-            5 => {
-                let Some(DefinitionReference::Team(team)) = reference else {
-                    return false;
-                };
-                // Execute6DEB8D..6DEBAB, TeamType6F0A70. The original
-                // removes matching teams, releasing rather than killing members.
-                let type_id = self
-                    .interner
-                    .intern(&self.trigger_runtime.tables().team_types[team]);
-                self.destroy_teams_of_type(type_id, rules);
-            }
-            104 => {
-                //6DF562 ->6F1F30 ->6EF5F0: signed+90 writes each member's
-                //flash counter, filtering only TeamType identity. A null
-                //Team reference still returns AL1 in the original.
-                if let Some(DefinitionReference::Team(team)) = reference {
-                    let team_id = self
-                        .interner
-                        .intern(&self.trigger_runtime.tables().team_types[team]);
-                    self.flash_teams_of_type(team_id, value.unwrap_or(0));
-                }
-            }
-            4 | 7 | 80 | 107 => {
-                let Some(DefinitionReference::Team(team)) = reference else {
-                    return false;
-                };
-                let team_id = self
-                    .interner
-                    .intern(&self.trigger_runtime.tables().team_types[team]);
-                if action.kind == 4 {
-                    return self.trigger_create_team(team_id, rules).is_some();
-                }
-                // Action7@6DEBAE calls65D8E0 with the TeamType waypoint. Action80
-                //6DEBD0 passes its+44 override to the same65D8E0 owner;
-                //null Team or waypoint-1 is rejected before that call.
-                let waypoint = if matches!(action.kind, 80 | 107) {
-                    let Some(waypoint) = action.waypoint_index else {
-                        return false;
-                    };
-                    waypoint as i32
-                } else {
-                    -1
-                };
-                if matches!(action.kind, 80 | 107) && waypoint == -1 {
-                    return false;
-                }
-                //1076DF672..6DF698 shares the same resolved Team/+44 gate,
-                //then calls chrono65EC30 instead of ordinary65D8E0. Only -1
-                //is rejected, not every signed negative (original execution).
-                let (result, recent_event) = self.team_reinforcements(
-                    action.kind == 107,
-                    team_id,
-                    waypoint,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
-                );
-                if let Some(cell) = recent_event {
-                    effects.push(TriggerEffect::RecentEventCell { cell });
-                }
-                return result;
-            }
-            11 => {
-                // Execute6DE0A8 skips an empty inline label. CSF resolution
-                // and MessageList5D3BA0 remain ordered presentation consumers.
-                let label = action.csf_label();
-                if !label.is_empty() {
-                    effects.push(TriggerEffect::LocalizedMessage {
-                        csf_label: label.to_string(),
-                    });
-                }
+                ));
             }
             17 => {
                 let Some(waypoint) = value else {
-                    return false;
+                    return Some(false);
                 };
-                return trigger_reveal_at_waypoint(
+                return Some(trigger_reveal_at_waypoint(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
                     self.object_placement_scope_depth(),
@@ -1516,7 +1945,7 @@ impl Simulation {
                     &self.trigger_runtime,
                     waypoint,
                     crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
-                );
+                ));
             }
             108 => {
                 //Steam gamemd: active Execute6DF69B..6DF6CD ->68BCC0
@@ -1527,46 +1956,48 @@ impl Simulation {
                 let (Some(registry), Some(value), Some(waypoint)) =
                     (overlay_registry, value, action.waypoint_index)
                 else {
-                    return false;
+                    return Some(false);
                 };
                 let Some(cell) = self.session.waypoint_cell(waypoint as i32) else {
-                    return false;
+                    return Some(false);
                 };
-                return crate::sim::crates::place_crate(
-                    self.playfield_bounds(),
-                    self.playfield_size_height(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &self.debug_tools,
-                    &mut self.object_placement_scope,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.load_objects,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.lighting_sources,
-                    &mut self.projectiles,
-                    &self.houses,
-                    &mut self.map,
-                    &mut self.dirty_cells,
-                    &mut self.alpha_shapes,
-                    rules,
-                    registry,
-                    cell,
-                    (value != 20).then_some(value as u8),
-                )
-                .unwrap_or_else(|error| {
-                    log::error!("Trigger crate placement failed: {error}");
-                    false
-                });
+                return Some(
+                    crate::sim::crates::place_crate(
+                        self.playfield_bounds(),
+                        self.playfield_size_height(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &self.debug_tools,
+                        &mut self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.load_objects,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.lighting_sources,
+                        &mut self.projectiles,
+                        &self.houses,
+                        &mut self.map,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        registry,
+                        cell,
+                        (value != 20).then_some(value as u8),
+                    )
+                    .unwrap_or_else(|error| {
+                        log::error!("Trigger crate placement failed: {error}");
+                        false
+                    }),
+                );
             }
             101 => {
                 let Some(waypoint) = value else {
-                    return false;
+                    return Some(false);
                 };
                 // Execute1016DE8B7 ->6E1A70: Map567F70 conceals each
                 // represented map's circle, then Map578100 updates that map
@@ -1582,196 +2013,29 @@ impl Simulation {
                     &conceal_context,
                 ) {
                     std::ops::ControlFlow::Continue(area) => area,
-                    std::ops::ControlFlow::Break(handled) => return handled,
+                    std::ops::ControlFlow::Break(handled) => return Some(handled),
                 };
-                while let Some(viewer) = area.conceal_next_map(
-                    &mut self.fog,
-                    self.map.resolved_terrain.as_ref(),
-                    &conceal_context,
-                ) {
+                while let Some(viewer) =
+                    area.conceal_next_map(&mut self.fog, self.map.resolved_terrain.as_ref())
+                {
                     self.update_shroud_edges(viewer, conceal_context.reborrow());
                 }
-                return true;
+                return Some(true);
             }
             18 => {
                 let Some(waypoint) = value else {
-                    return false;
+                    return Some(false);
                 };
-                return self.trigger_reveal_zone_at_waypoint(
+                return Some(self.trigger_reveal_zone_at_waypoint(
                     waypoint,
                     crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
-                );
-            }
-            ACTION_PLAY_SOUND => {
-                // Execute6DD8B0 case19 (6DE780..6DE791): Voc PlayAtPos750920
-                // of +90, centre pan2000, volume1.0, no handle. -1 returns at
-                //75093B.
-                if let Some(sound_id) = sound {
-                    emit_trigger_sound(
-                        &mut self.sound_events,
-                        sound_id,
-                        super::super::world::TriggerSoundTarget::Centered,
-                    );
-                    frame_effects.flush_sound(|| self.client_world(), rules);
-                }
-            }
-            55 => {
-                // Execute6DF1AD: +44 waypoint, +90 native radar-event type.
-                // Client65FA70 owns admission/dedup; no House filter here.
-                let Some(cell) = action
-                    .waypoint_index
-                    .and_then(|waypoint| self.session.waypoint_cell(waypoint as i32))
-                else {
-                    return false;
-                };
-                if let Ok(kind) = crate::sim::radar::RadarEventType::try_from(value.unwrap_or(0)) {
-                    self.sound_events.emit(SimSoundEvent::RadarEvent {
-                        radar: crate::sim::radar::RadarEventRequest::new(
-                            kind,
-                            cell.0 as u16,
-                            cell.1 as u16,
-                        ),
-                    });
-                    frame_effects.flush_sound(|| self.client_world(), rules);
-                }
-            }
-            100 | 117 => {
-                // Execute6DF546/6DF90E -> radar movie5BF390. Preparation,
-                // the game-mode gate and missing-media handling are app-owned;
-                // the action returns success independently of queue admission.
-                effects.push(TriggerEffect::RadarMovie {
-                    index: value.unwrap_or(0),
-                    pause_simulation: action.kind == 117,
-                });
-            }
-            114 => {
-                let index = value.unwrap_or(0);
-                if !(0..4).contains(&index) {
-                    return false;
-                }
-                effects.push(TriggerEffect::SelectSidebarTab { index });
-                //6E4100 ->6ABAC0/6A7590: presentation checks retained strip
-                //membership. Native's empty-strip AL0 is only a client
-                //receipt: all three Tag callers6E5439/6E5450/6E546D ignore
-                //Spring's AL, as does ForceTrigger. Keep that client result
-                //out of deterministic simulation; the UI owns actual admission.
-            }
-            115 => {
-                // TAction::FlashCameo6E4150, original instructions: reverse
-                // exact-name search of the global constructor chronology.
-                // Sidebar6AC5F0 consumes that selected type's class/index;
-                // retain those facts instead of resolving its name again.
-                let Some(object) = rules.native_techno_type_exact(action.inline_type_name()) else {
-                    return false;
-                };
-                let Some(type_index) = rules.type_array_index(object.category, &object.id) else {
-                    return true;
-                };
-                effects.push(TriggerEffect::FlashSidebarCameo {
-                    category: crate::sim::production::category_for_object(object),
-                    type_index,
-                    duration: value.unwrap_or(0),
-                    frame: self.session.binary_frame() as i32,
-                });
-            }
-            139 => {
-                // Execute6DFCE3 -> TAction6E3B40 uses the incoming House,
-                // not Action.value as a selector. House50BCD0 owns the raw
-                // frame-duration timer and5779 dirty flag; reuse that port.
-                // Native Steam gamemd; timer/availability goldens:
-                // tools/superweapon_oracle.json::radar_outage.
-                let Some(owner) = context.incoming_house else {
-                    return false;
-                };
-                self.power_states
-                    .house_mut(owner)
-                    .start_radar_outage(self.session.binary_frame(), value.unwrap_or(0));
-            }
-            128 => {
-                //Execute6DFAD9 ->6E1A40 ->House50D6D0. Only +44 waypoint
-                //and incoming House are read: the numeric +90 is ignored.
-                let (Some(owner), Some(waypoint)) = (context.incoming_house, action.waypoint_index)
-                else {
-                    return false;
-                };
-                let Some(cell) = self.session.waypoint_cell(waypoint as i32) else {
-                    return false;
-                };
-                let shifted =
-                    self.chronoshift_house_to(owner, cell, rules, overlay_registry, frame_effects);
-                return shifted.map_or_else(
-                    |error| {
-                        log::debug!("Action128: {error}");
-                        false
-                    },
-                    |_| true,
-                );
-            }
-            127 => {
-                // Execute6DFABF -> ChronoScreen53B460. A nonpositive duration
-                // is a no-op there; the action still returns success.
-                start_chrono_screen(
-                    &mut self.session,
-                    &mut self.lighting_sources,
-                    &self.lightning_storm,
-                    &self.psychic_dominator,
-                    value.unwrap_or(0),
-                    effects,
-                );
-            }
-            131 => {
-                // FlashBuildings6E4560..6E45DE: incoming House's live
-                // Building list, reverse order, exact inline type ID; raw
-                // Techno+F0 write, without Building::Flash's disguise gate.
-                let Some(owner) = context.incoming_house else {
-                    return false;
-                };
-                let ids: Vec<_> = self
-                    .houses
-                    .get(&owner)
-                    .map(|house| {
-                        house
-                            .base_projection()
-                            .buildings()
-                            .iter()
-                            .rev()
-                            .copied()
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                for id in ids {
-                    let matches = self.substrate.entities.get(id).is_some_and(|entity| {
-                        self.resolve(entity.type_ref()) == action.inline_type_name()
-                    });
-                    if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {
-                        flashing.start(value.unwrap_or(0));
-                    }
-                }
-            }
-            21 => {
-                let Some(index) = value else {
-                    return false;
-                };
-                if self.session.execution_topology().is_lockstep()
-                    && action.params.first().map_or(0, |v| crt_atoi(v)) != 7
-                    && action.params.first().map_or(0, |v| crt_atoi(v)) != 8
-                {
-                    if let Some(reference) = sound {
-                        self.sound_events.emit(SimSoundEvent::TriggerAudio {
-                            reference: reference.clone(),
-                            target: super::super::world::TriggerSoundTarget::Eva,
-                        });
-                    }
-                } else {
-                    self.sound_events.emit(SimSoundEvent::TriggerEva { index });
-                }
-                frame_effects.flush_sound(|| self.client_world(), rules);
+                ));
             }
             59 => {
                 let (Some(registry), Some(waypoint)) = (overlay_registry, value) else {
-                    return false;
+                    return Some(false);
                 };
-                return Self::trigger_reduce_tiberium_at_waypoint(
+                return Some(Self::trigger_reduce_tiberium_at_waypoint(
                     &self.terrain_objects,
                     &self.ore_growth_config,
                     &mut self.ore_growth_state,
@@ -1784,44 +2048,87 @@ impl Simulation {
                     waypoint,
                     rules,
                     registry,
-                );
+                ));
             }
-            85 => {
-                // Execute6DDB94/6E0250 stores the literal low byte in34A7.
-                self.session.set_vein_growth(value.unwrap_or(0));
-            }
-            110 => {
-                effects.extend(Vec::from(self.session.pause_scenario(value.unwrap_or(0))));
-                // ScenarioPause684060 pauses elapsed time and Vox inline,
-                // before a following result action or House's Vox poll.
-                if let Some(mut consumed) = frame_effects.prefix_effects_consumer() {
-                    effects.retain(|effect| !consumed(effect));
+            64..=66 => {
+                let Some(waypoint) = value else {
+                    return Some(false);
+                };
+                // Execute64/65/66 at6DDDF6/6DDE4B/6DDEA0 uses +90,
+                // not the +44 tail waypoint, with damage50/100/300.
+                // The same C4 reference/coordinate/Flash owners serve ordinary
+                // impacts; stock C4=Super is not Bright, so materializes no
+                // light. Do not force a screen/nuke flash from the action name.
+                // Native: trigger_map_lighting.json flash_controls (+meta).
+                let Some([x, y, z]) = trigger_waypoint_location(
+                    &self.session,
+                    self.map.resolved_terrain.as_ref(),
+                    waypoint,
+                ) else {
+                    return Some(false);
+                };
+                let warhead_ref = self.interner.intern(&rules.bridge_warheads.c4_name);
+                let chance_warhead = rules.warhead(&rules.bridge_warheads.c4_name);
+                if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
+                    rules.phobos(),
+                    chance_warhead,
+                    &mut self.main_rng,
+                ) {
+                    self.combat_light_requests.emit(
+                        crate::sim::combat::CombatLightRequest::Impact {
+                            target_id: None,
+                            damage: match action.kind {
+                                64 => 50,
+                                65 => 100,
+                                _ => 300,
+                            },
+                            warhead_ref,
+                            coord: crate::sim::projectile::ProjectileCoord::new(x, y, z),
+                            force_create: false,
+                            flags: 0,
+                        },
+                    );
                 }
             }
-            87 => {
-                // Steam gamemd, Execute6DDBD5..6DDBF3.
-                // This is the retained ice flag; never run the ore grower.
-                let Some(value) = value else {
-                    return false;
-                };
-                self.session.set_ice_growth(value);
+            ACTION_CHANGE_VISIBLE_MAP_AREA => {
+                // `TActionClass::Read @ 0x006DD5B0` parses ActionID,
+                // ParamType, Param3, then stores the four writer dwords at
+                // +0x34..+0x40. ActionEntry.params is chunk[1..], so these are
+                // exactly indices 2..5; params[0]/[1] must never leak in.
+                if let Some(raw_local_size) = parse_visible_map_area(&action.params) {
+                    let _ = self.change_visible_map_area(
+                        raw_local_size,
+                        crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
+                    );
+                }
             }
-            97 => {
-                // Execute6DD8EE..6DD910: SETE of current Scenario+34A5;
-                // no Rules, actor, House, waypoint or numeric-value gate.
-                self.session.toggle_train_crate();
-            }
-            86 => {
-                let Some(value) = value else {
-                    return false;
-                };
-                self.ore_growth_config.set_enabled_from_trigger(value);
-            }
+            _ => return Some(false), // routed only execute_map_action
+        }
+        None
+    }
+
+    /// Stock Execute arms that spawn waypoint effects, particles, animations,
+    /// strikes or damage at the waypoint.
+    fn execute_waypoint_spawn_action(
+        &mut self,
+        input: TriggerActionInput<'_>,
+        effects: &mut Vec<TriggerEffect>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> TriggerActionOutcome {
+        let TriggerActionInput {
+            entry: action,
+            context,
+            value,
+            rules,
+            overlay_registry,
+            ..
+        } = input;
+        match action.kind {
             88 => {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
-                    return false;
+                    return Some(false);
                 };
-                return trigger_create_particle_system_at_waypoint(
+                return Some(trigger_create_particle_system_at_waypoint(
                     &mut self.substrate,
                     &self.interner,
                     &mut self.terrain_objects,
@@ -1834,68 +2141,23 @@ impl Simulation {
                     index,
                     waypoint as i32,
                     rules,
-                );
+                ));
             }
             89 => {
                 let Some(waypoint) = action.waypoint_index else {
-                    return false;
+                    return Some(false);
                 };
-                return Self::trigger_mark_particle_systems_done_at_waypoint(
+                return Some(Self::trigger_mark_particle_systems_done_at_waypoint(
                     &self.session,
                     &mut self.substrate,
                     waypoint as i32,
-                );
-            }
-            30 => {
-                let (Some(owner), Some(value)) = (context.incoming_house, value) else {
-                    return false;
-                };
-                return self.trigger_auto_base_building(
-                    owner,
-                    value,
-                    rules,
-                    overlay_registry,
-                    frame_effects,
-                );
-            }
-            35 => {
-                // Execute35 6DE1DC..6DE203 uses the incoming House, not
-                // the live selector. A null House succeeds without writes;
-                // only its existing superweapon-target owner changes.
-                let Some(owner) = context.incoming_house else {
-                    return true;
-                };
-                let Some(value) = value else { return false };
-                let Some(house) = self.houses.get_mut(&owner) else {
-                    return false;
-                };
-                house.set_preferred_super_weapon_target_kind(value);
-            }
-            76..=79 => {
-                // Active76..79 at6DF34F/379/3A3/3CD: a null incoming House
-                // succeeds without reading +90. Each stores that signed dword
-                // in its existing House owner: +565C/5660/5664/5668 respectively.
-                // No immediate selection, timer reset, RNG draw or detach.
-                let Some(owner) = context.incoming_house else {
-                    return true;
-                };
-                let Some(value) = value else { return false };
-                let Some(house) = self.houses.get_mut(&owner) else {
-                    return false;
-                };
-                match action.kind {
-                    76 => house.team_creation_mut().set_trigger_ratio(value),
-                    77 => house.set_aircraft_team_ratio(value),
-                    78 => house.set_infantry_team_ratio(value),
-                    79 => house.set_unit_team_ratio(value),
-                    _ => unreachable!(),
-                }
+                ));
             }
             8 => {
                 let Some(waypoint) = action.waypoint_index else {
-                    return false;
+                    return Some(false);
                 };
-                return trigger_drop_zone_flare(
+                return Some(trigger_drop_zone_flare(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -1917,30 +2179,13 @@ impl Simulation {
                     rules,
                     waypoint as i32,
                     Some(&self.houses),
-                );
-            }
-            98 => {
-                return trigger_play_sound_at_random_waypoint(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.sound_events,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    &self.super_weapons,
-                    sound,
-                    rules,
-                    frame_effects,
-                );
+                ));
             }
             41 => {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
-                    return false;
+                    return Some(false);
                 };
-                return trigger_play_anim_at_waypoint(
+                return Some(trigger_play_anim_at_waypoint(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -1964,13 +2209,13 @@ impl Simulation {
                     index,
                     waypoint as i32,
                     context.incoming_house,
-                );
+                ));
             }
             43 => {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
-                    return false;
+                    return Some(false);
                 };
-                return trigger_play_voxel_anim_at_waypoint(
+                return Some(trigger_play_voxel_anim_at_waypoint(
                     &mut self.substrate,
                     &self.interner,
                     &mut self.terrain_objects,
@@ -1984,13 +2229,13 @@ impl Simulation {
                     rules,
                     index,
                     waypoint as i32,
-                );
+                ));
             }
             58 => {
                 let (Some(intensity), Some(waypoint)) = (value, action.waypoint_index) else {
-                    return false;
+                    return Some(false);
                 };
-                return trigger_meteor_shower(
+                return Some(trigger_meteor_shower(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -2012,11 +2257,11 @@ impl Simulation {
                     rules,
                     intensity,
                     waypoint as i32,
-                );
+                ));
             }
             42 => {
                 let (Some(index), Some(waypoint)) = (value, action.waypoint_index) else {
-                    return false;
+                    return Some(false);
                 };
                 if trigger_explosion_at_waypoint(
                     self.object_placement_scope_depth(),
@@ -2048,215 +2293,12 @@ impl Simulation {
                 )
                 .is_none()
                 {
-                    return false;
+                    return Some(false);
                 }
-            }
-            94 => {
-                let Some(waypoint) = action.waypoint_index else {
-                    return false;
-                };
-                return self.trigger_ion_blast(waypoint as i32);
-            }
-            95 => {
-                let Some(waypoint) = action.waypoint_index else {
-                    return false;
-                };
-                return trigger_nuke_strike(
-                    self.object_placement_scope_depth(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.map.overlay_grid,
-                    &mut self.map.smudge_grid,
-                    &mut self.dirty_cells,
-                    &mut self.alpha_shapes,
-                    rules,
-                    waypoint as i32,
-                );
-            }
-            96 => {
-                let Some(waypoint) = action.waypoint_index else {
-                    return false;
-                };
-                return trigger_chemical_strike(
-                    self.playfield_bounds(),
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &mut self.native_unique_ids,
-                    self.map.resolved_terrain.as_ref(),
-                    &self.map.shared_cell_dummy,
-                    rules,
-                    waypoint as i32,
-                );
-            }
-            109 => {
-                let Some(waypoint) = action.waypoint_index else {
-                    return false;
-                };
-                return self.trigger_iron_curtain_at_waypoint(rules, waypoint as i32);
-            }
-            46 | 47 => {
-                let locked = action.kind == 46;
-                if locked {
-                    // TActionClass::Execute case 46 (0x006DED8B..0x006DEDD7;
-                    // 0x006E2660 is an unreferenced copy) clears the Display modes
-                    // before Lock_User_Input 0x00684240. The pause 0x00684060,
-                    // Flag_To_Win/Lose 0x004FCB39/0x004FCD22 and the chrono
-                    // screen 0x0053B54F lock without them.
-                    effects.push(TriggerEffect::CancelPlacementModes);
-                }
-                let was_locked = if locked {
-                    self.session.lock_input()
-                } else {
-                    self.session.unlock_input()
-                };
-                effects.push(TriggerEffect::InputLockChanged { locked, was_locked });
-            }
-            ACTION_ENABLE_TRIGGER | ACTION_DISABLE_TRIGGER => {
-                if let Some(DefinitionReference::Trigger(target)) = reference {
-                    let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
-                    let mut ordinal = 0;
-                    while ordinal < self.trigger_runtime.trigger_order.len() {
-                        let live = self.trigger_runtime.trigger_order[ordinal];
-                        if self
-                            .trigger_runtime
-                            .trigger(live)
-                            .is_some_and(|t| t.type_index == target)
-                        {
-                            match action.kind {
-                                ACTION_ENABLE_TRIGGER => {
-                                    if self.trigger_runtime.tables().trigger_types[target]
-                                        .admits_difficulty(difficulty)
-                                    {
-                                        self.trigger_runtime.triggers[live]
-                                            .as_mut()
-                                            .expect("the scan read this live Trigger just above")
-                                            .enabled = true;
-                                        Self::reset_trigger_timers(
-                                            &self.session,
-                                            &mut self.scenario_rng,
-                                            &mut self.trigger_runtime,
-                                            live,
-                                        );
-                                    }
-                                }
-                                ACTION_DISABLE_TRIGGER => {
-                                    self.trigger_runtime.triggers[live]
-                                        .as_mut()
-                                        .expect("the scan read this live Trigger just above")
-                                        .enabled = false;
-                                }
-                                _ => unreachable!(),
-                            }
-                        }
-                        ordinal += 1;
-                    }
-                }
-            }
-            ACTION_SET_GLOBAL | ACTION_CLEAR_GLOBAL | ACTION_SET_LOCAL | ACTION_CLEAR_LOCAL => {
-                let global = matches!(action.kind, ACTION_SET_GLOBAL | ACTION_CLEAR_GLOBAL);
-                if let Some(index) = value {
-                    Self::set_trigger_variable(
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &mut self.trigger_runtime,
-                        global,
-                        index,
-                        matches!(action.kind, ACTION_SET_GLOBAL | ACTION_SET_LOCAL),
-                    );
-                }
-            }
-            142..=144 => {
-                let Some(value) = value else {
-                    return false;
-                };
-                // Original Execute6DFD4F/7C/A9 ->6E2E60/6E2EB0/6E2F00:
-                // no House/actor gate;53AD00 uses normal-cache flag0, then
-                // the raw normal component is stored. The published snapshot
-                // includes that store: Cell refresh reads ambient/Ground/Level,
-                // not RGB, and the explicit palette operation preserves order.
-                let rgb = self
-                    .session
-                    .lighting_mut()
-                    .retint_normal_component((action.kind - 142) as usize, value);
-                publish_global_lighting(
-                    &self.session,
-                    &mut self.lighting_sources,
-                    &self.lightning_storm,
-                    &self.psychic_dominator,
-                    crate::sim::light_sources::PaletteUpdate::Normal(rgb),
-                );
-            }
-            73 => {
-                let Some(value) = value else {
-                    return false;
-                };
-                let storm = crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm);
-                self.session.lighting_mut().set_ambient_light(value, storm);
-            }
-            64..=66 => {
-                let Some(waypoint) = value else {
-                    return false;
-                };
-                // Execute64/65/66 at6DDDF6/6DDE4B/6DDEA0 uses +90,
-                // not the +44 tail waypoint, with damage50/100/300.
-                // The same C4 reference/coordinate/Flash owners serve ordinary
-                // impacts; stock C4=Super is not Bright, so materializes no
-                // light. Do not force a screen/nuke flash from the action name.
-                // Native: trigger_map_lighting.json flash_controls (+meta).
-                let Some([x, y, z]) = trigger_waypoint_location(
-                    &self.session,
-                    self.map.resolved_terrain.as_ref(),
-                    waypoint,
-                ) else {
-                    return false;
-                };
-                let warhead_ref = self.interner.intern(&rules.bridge_warheads.c4_name);
-                let chance_warhead = rules.warhead(&rules.bridge_warheads.c4_name);
-                if crate::sim::combat::CombatLightRequest::phobos_flash_chance_passes(
-                    rules.phobos(),
-                    chance_warhead,
-                    &mut self.main_rng,
-                ) {
-                    self.combat_light_requests.emit(
-                        crate::sim::combat::CombatLightRequest::Impact {
-                            target_id: None,
-                            damage: match action.kind {
-                                64 => 50,
-                                65 => 100,
-                                _ => 300,
-                            },
-                            warhead_ref,
-                            coord: crate::sim::projectile::ProjectileCoord::new(x, y, z),
-                            force_create: false,
-                            flags: 0,
-                        },
-                    );
-                }
-            }
-            71 | 72 => {
-                let Some(bits) = value else {
-                    return false;
-                };
-                self.session
-                    .lighting_mut()
-                    .set_ambient_change_input(action.kind == 72, bits);
             }
             ACTION_DAMAGE_AT_WAYPOINT => {
                 let Some(waypoint) = value else {
-                    return false;
+                    return Some(false);
                 };
                 let Some(changed) = crate::sim::world::bridge_orchestrator::damage_at_waypoint(
                     self,
@@ -2265,23 +2307,204 @@ impl Simulation {
                     overlay_registry,
                     frame_effects,
                 ) else {
-                    return false;
+                    return Some(false);
                 };
                 if changed {
                     effects.push(TriggerEffect::BridgeStateChanged);
                 }
             }
-            ACTION_CHANGE_VISIBLE_MAP_AREA => {
-                // `TActionClass::Read @ 0x006DD5B0` parses ActionID,
-                // ParamType, Param3, then stores the four writer dwords at
-                // +0x34..+0x40. ActionEntry.params is chunk[1..], so these are
-                // exactly indices 2..5; params[0]/[1] must never leak in.
-                if let Some(raw_local_size) = parse_visible_map_area(&action.params) {
-                    let _ = self.change_visible_map_area(
-                        raw_local_size,
-                        crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
-                    );
+            _ => return Some(false), // routed only execute_waypoint_spawn_action
+        }
+        None
+    }
+
+    /// Stock Execute arms that emit sound, EVA, movie, sidebar, camera or
+    /// talk-bubble effects.
+    fn execute_presentation_action(
+        &mut self,
+        input: TriggerActionInput<'_>,
+        effects: &mut Vec<TriggerEffect>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> TriggerActionOutcome {
+        let TriggerActionInput {
+            entry: action,
+            reference,
+            value,
+            sound,
+            rules,
+            ..
+        } = input;
+        match action.kind {
+            103 => self.session.set_scenario_timer_caption(action.csf_label()),
+            20 => {
+                // Steam gamemd: Execute6DE8E4..6DE903 passes +90
+                // to Theme720B20 and returns AL1, even when audio is gated.
+                // Offline type8 reads retain From_Name's index. Network
+                // playback keeps the authored name independent of the local
+                // playlist. Numeric sentinels pass unchanged. No RNG/timer/detach.
+                let request = if (self.session.execution_topology().is_lockstep()
+                    || value.is_none())
+                    && action.params.first().map_or(0, |v| crt_atoi(v)) == 8
+                {
+                    ThemeRequest::Name(action.params.get(1).cloned().unwrap_or_default())
+                } else {
+                    ThemeRequest::Index(value.unwrap_or(-1))
+                };
+                effects.push(TriggerEffect::MusicTheme { request });
+            }
+            10 => {
+                //6DE72F..6DE76C brackets Movie5BF260(index,-1,1,1,1)
+                //with the existing input/display/audio service boundaries.
+                //Movie admission belongs to that shared app owner; Execute
+                //still returns AL1 even for an absent movie name.
+                if frame_effects.holds_for_trigger_movie()
+                    && self.session.can_suspend_for_campaign_movie()
+                    && self.trigger_runtime.spring_depth != 0
+                {
+                    self.trigger_runtime.movie.waiting = true;
                 }
+                effects.push(TriggerEffect::FullscreenMovie {
+                    index: value.unwrap_or(0),
+                });
+            }
+            116 => {
+                //6E1980 clears the first Building/Terrain's custom handle;
+                //otherwise750F40 detaches matching coordinate requests,flags1.
+                return Some(self.trigger_stop_sound_at_waypoint(
+                    action.waypoint_index,
+                    rules,
+                    frame_effects,
+                ));
+            }
+            11 => {
+                // Execute6DE0A8 skips an empty inline label. CSF resolution
+                // and MessageList5D3BA0 remain ordered presentation consumers.
+                let label = action.csf_label();
+                if !label.is_empty() {
+                    effects.push(TriggerEffect::LocalizedMessage {
+                        csf_label: label.to_string(),
+                    });
+                }
+            }
+            ACTION_PLAY_SOUND => {
+                // Execute6DD8B0 case19 (6DE780..6DE791): Voc PlayAtPos750920
+                // of +90, centre pan2000, volume1.0, no handle. -1 returns at
+                //75093B.
+                if let Some(sound_id) = sound {
+                    emit_trigger_sound(
+                        &mut self.sound_events,
+                        sound_id,
+                        super::super::world::TriggerSoundTarget::Centered,
+                    );
+                    frame_effects.flush_sound(|| self.client_world(), rules);
+                }
+            }
+            55 => {
+                // Execute6DF1AD: +44 waypoint, +90 native radar-event type.
+                // Client65FA70 owns admission/dedup; no House filter here.
+                let Some(cell) = action
+                    .waypoint_index
+                    .and_then(|waypoint| self.session.waypoint_cell(waypoint as i32))
+                else {
+                    return Some(false);
+                };
+                if let Ok(kind) = crate::sim::radar::RadarEventType::try_from(value.unwrap_or(0)) {
+                    self.sound_events.emit(SimSoundEvent::RadarEvent {
+                        radar: crate::sim::radar::RadarEventRequest::new(
+                            kind,
+                            cell.0 as u16,
+                            cell.1 as u16,
+                        ),
+                    });
+                    frame_effects.flush_sound(|| self.client_world(), rules);
+                }
+            }
+            100 | 117 => {
+                // Execute6DF546/6DF90E -> radar movie5BF390. Preparation,
+                // the game-mode gate and missing-media handling are app-owned;
+                // the action returns success independently of queue admission.
+                effects.push(TriggerEffect::RadarMovie {
+                    index: value.unwrap_or(0),
+                    pause_simulation: action.kind == 117,
+                });
+            }
+            114 => {
+                let index = value.unwrap_or(0);
+                if !(0..4).contains(&index) {
+                    return Some(false);
+                }
+                effects.push(TriggerEffect::SelectSidebarTab { index });
+                //6E4100 ->6ABAC0/6A7590: presentation checks retained strip
+                //membership. Native's empty-strip AL0 is only a client
+                //receipt: all three Tag callers6E5439/6E5450/6E546D ignore
+                //Spring's AL, as does ForceTrigger. Keep that client result
+                //out of deterministic simulation; the UI owns actual admission.
+            }
+            115 => {
+                // TAction::FlashCameo6E4150, original instructions: reverse
+                // exact-name search of the global constructor chronology.
+                // Sidebar6AC5F0 consumes that selected type's class/index;
+                // retain those facts instead of resolving its name again.
+                let Some(object) = rules.native_techno_type_exact(action.inline_type_name()) else {
+                    return Some(false);
+                };
+                let Some(type_index) = rules.type_array_index(object.category, &object.id) else {
+                    return Some(true);
+                };
+                effects.push(TriggerEffect::FlashSidebarCameo {
+                    category: crate::sim::production::category_for_object(object),
+                    type_index,
+                    duration: value.unwrap_or(0),
+                    frame: self.session.binary_frame() as i32,
+                });
+            }
+            127 => {
+                // Execute6DFABF -> ChronoScreen53B460. A nonpositive duration
+                // is a no-op there; the action still returns success.
+                start_chrono_screen(
+                    &mut self.session,
+                    &mut self.lighting_sources,
+                    &self.lightning_storm,
+                    &self.psychic_dominator,
+                    value.unwrap_or(0),
+                    effects,
+                );
+            }
+            21 => {
+                let Some(index) = value else {
+                    return Some(false);
+                };
+                if self.session.execution_topology().is_lockstep()
+                    && action.params.first().map_or(0, |v| crt_atoi(v)) != 7
+                    && action.params.first().map_or(0, |v| crt_atoi(v)) != 8
+                {
+                    if let Some(reference) = sound {
+                        self.sound_events.emit(SimSoundEvent::TriggerAudio {
+                            reference: reference.clone(),
+                            target: super::super::world::TriggerSoundTarget::Eva,
+                        });
+                    }
+                } else {
+                    self.sound_events.emit(SimSoundEvent::TriggerEva { index });
+                }
+                frame_effects.flush_sound(|| self.client_world(), rules);
+            }
+            98 => {
+                return Some(trigger_play_sound_at_random_waypoint(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.sound_events,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.super_weapons,
+                    sound,
+                    rules,
+                    frame_effects,
+                ));
             }
             145 => {
                 // Execute6DFDD6 calls Home7315A0 for PlayerPtr, independent
@@ -2319,10 +2542,12 @@ impl Simulation {
                         index as i32,
                     )
                 }) else {
-                    return false;
+                    return Some(false);
                 };
                 let velocity = if action.kind == ACTION_CENTER_CAMERA {
-                    let Some(velocity) = value else { return false };
+                    let Some(velocity) = value else {
+                        return Some(false);
+                    };
                     Some(velocity)
                 } else {
                     None
@@ -2330,12 +2555,12 @@ impl Simulation {
                 effects.push(TriggerEffect::CameraAtCoord { coord, velocity });
             }
             ACTION_PLAY_SOUND_AT_WAYPOINT => {
-                return self.trigger_play_sound_at_waypoint(
+                return Some(self.trigger_play_sound_at_waypoint(
                     sound,
                     action.waypoint_index,
                     rules,
                     frame_effects,
-                );
+                ));
             }
             105 => {
                 // Steam gamemd Execute6DF588..6DF5D0, not sibling6E4040.
@@ -2344,10 +2569,10 @@ impl Simulation {
                 let actor = if let Some(DefinitionReference::Team(index)) = reference {
                     let name = &self.trigger_runtime.tables().team_types[index];
                     let Some(team_type) = self.interner.get(name) else {
-                        return false;
+                        return Some(false);
                     };
                     let Some(team) = self.team_script_vm.first_team_of_type(team_type) else {
-                        return false;
+                        return Some(false);
                     };
                     team.members().next()
                 } else {
@@ -2378,13 +2603,287 @@ impl Simulation {
                     crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
                 );
             }
+            _ => return Some(false), // routed only execute_presentation_action
+        }
+        None
+    }
+
+    /// Stock Execute arms over scenario timers, lighting, input lock, rules
+    /// flags and scenario outcome.
+    fn execute_scenario_action(
+        owners: ScenarioActionOwners<'_>,
+        input: TriggerActionInput<'_>,
+        effects: &mut Vec<TriggerEffect>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> TriggerActionOutcome {
+        let ScenarioActionOwners {
+            entities,
+            interner,
+            session,
+            fog,
+            house_alliances,
+            trigger_effects,
+            sound_events,
+            houses,
+            terrain,
+            super_weapons,
+            ore_growth_config,
+            type_tech_levels,
+            lighting_sources,
+            lightning_storm,
+            psychic_dominator,
+        } = owners;
+        let TriggerActionInput {
+            entry: action,
+            value,
+            rules,
+            ..
+        } = input;
+        match action.kind {
+            23..=27 => {
+                use crate::sim::scenario_session::ScenarioTimerAction;
+                let seconds = value.unwrap_or(0);
+                session.change_scenario_timer(match action.kind {
+                    23 => ScenarioTimerAction::Start,
+                    24 => ScenarioTimerAction::Stop,
+                    25 => ScenarioTimerAction::Extend(seconds),
+                    26 => ScenarioTimerAction::Shorten(seconds),
+                    27 => ScenarioTimerAction::Set(seconds),
+                    _ => unreachable!(),
+                });
+            }
+            0 => {
+                //Unsigned kind-1 falls through6DFDDD with the Execute
+                //entry's AL1. ALL01 has nine authored no-op tail records.
+            }
+            85 => {
+                // Execute6DDB94/6E0250 stores the literal low byte in34A7.
+                session.set_vein_growth(value.unwrap_or(0));
+            }
+            110 => {
+                effects.extend(Vec::from(session.pause_scenario(value.unwrap_or(0))));
+                // ScenarioPause684060 pauses elapsed time and Vox inline,
+                // before a following result action or House's Vox poll.
+                if let Some(mut consumed) = frame_effects.prefix_effects_consumer() {
+                    effects.retain(|effect| !consumed(effect));
+                }
+            }
+            87 => {
+                // Steam gamemd, Execute6DDBD5..6DDBF3.
+                // This is the retained ice flag; never run the ore grower.
+                let Some(value) = value else {
+                    return Some(false);
+                };
+                session.set_ice_growth(value);
+            }
+            97 => {
+                // Execute6DD8EE..6DD910: SETE of current Scenario+34A5;
+                // no Rules, actor, House, waypoint or numeric-value gate.
+                session.toggle_train_crate();
+            }
+            86 => {
+                let Some(value) = value else {
+                    return Some(false);
+                };
+                ore_growth_config.set_enabled_from_trigger(value);
+            }
+            46 | 47 => {
+                let locked = action.kind == 46;
+                if locked {
+                    // TActionClass::Execute case 46 (0x006DED8B..0x006DEDD7;
+                    // 0x006E2660 is an unreferenced copy) clears the Display modes
+                    // before Lock_User_Input 0x00684240. The pause 0x00684060,
+                    // Flag_To_Win/Lose 0x004FCB39/0x004FCD22 and the chrono
+                    // screen 0x0053B54F lock without them.
+                    effects.push(TriggerEffect::CancelPlacementModes);
+                }
+                let was_locked = if locked {
+                    session.lock_input()
+                } else {
+                    session.unlock_input()
+                };
+                effects.push(TriggerEffect::InputLockChanged { locked, was_locked });
+            }
+            142..=144 => {
+                let Some(value) = value else {
+                    return Some(false);
+                };
+                // Original Execute6DFD4F/7C/A9 ->6E2E60/6E2EB0/6E2F00:
+                // no House/actor gate;53AD00 uses normal-cache flag0, then
+                // the raw normal component is stored. The published snapshot
+                // includes that store: Cell refresh reads ambient/Ground/Level,
+                // not RGB, and the explicit palette operation preserves order.
+                let rgb = session
+                    .lighting_mut()
+                    .retint_normal_component((action.kind - 142) as usize, value);
+                publish_global_lighting(
+                    session,
+                    lighting_sources,
+                    lightning_storm,
+                    psychic_dominator,
+                    crate::sim::light_sources::PaletteUpdate::Normal(rgb),
+                );
+            }
+            73 => {
+                let Some(value) = value else {
+                    return Some(false);
+                };
+                let storm = crate::sim::superweapon::lightning_storm::raging(lightning_storm);
+                session.lighting_mut().set_ambient_light(value, storm);
+            }
+            71 | 72 => {
+                let Some(bits) = value else {
+                    return Some(false);
+                };
+                session
+                    .lighting_mut()
+                    .set_ambient_change_input(action.kind == 72, bits);
+            }
             106 => {
                 // Active inline Execute6DF5D1, not the similarly annotated
                 // separate helper6E37F0. Type9's string is+54; raw value is+90.
                 let Some(value) = value else {
-                    return false;
+                    return Some(false);
                 };
-                self.set_object_type_tech_level(action.inline_type_name(), value, rules);
+                crate::sim::world::set_object_type_tech_level(
+                    type_tech_levels,
+                    houses,
+                    action.inline_type_name(),
+                    value,
+                    rules,
+                );
+            }
+            1 | 2 | ACTION_ANNOUNCE_WIN | ACTION_ANNOUNCE_LOSE | ACTION_END_SCENARIO => {
+                //6DEA37/6DEA67 and6DDD77/6DDD93/6DDDAF use PlayerPtr, not the
+                //incoming Trigger House. The shared House result/timer
+                //owner drives normal frame termination and ScenarioExit.
+                use crate::sim::house_state::HouseOutcomeKind;
+                use crate::sim::world::PlayerOutcomeRequest;
+                let request = match action.kind {
+                    1 | 2 => PlayerOutcomeRequest::Country {
+                        country_index: value.unwrap_or(0),
+                        win_on_match: action.kind == 1,
+                    },
+                    ACTION_ANNOUNCE_WIN | ACTION_ANNOUNCE_LOSE => PlayerOutcomeRequest::Flag {
+                        kind: if action.kind == ACTION_ANNOUNCE_WIN {
+                            HouseOutcomeKind::Victory
+                        } else {
+                            HouseOutcomeKind::Defeat
+                        },
+                        skip_timer: true,
+                    },
+                    ACTION_END_SCENARIO => PlayerOutcomeRequest::EndScenario,
+                    _ => unreachable!("matched native outcome action"),
+                };
+                return Some(request_player_outcome(
+                    entities,
+                    interner,
+                    session,
+                    fog,
+                    house_alliances,
+                    trigger_effects,
+                    sound_events,
+                    houses,
+                    terrain,
+                    super_weapons,
+                    request,
+                    rules,
+                    frame_effects,
+                ));
+            }
+            // RESIDUAL (dormant, no retail map uses action 49 or 50): action 49, Zoom In (`0x006DEEB8`),
+            // sets Tactical's zoom factor from Rules, locks input (0x00A8ED9C), hides the cursor,
+            // cancels the drag (0x006938C0) and sleeps 1000 ms; action 50, Zoom Out (`0x006DEF35`),
+            // puts the factor back to 1.0 and restores the lock and cursor. VERA has no handler.
+            _ => return Some(false), // routed only execute_scenario_action
+        }
+        None
+    }
+
+    /// Stock Execute arms over House superweapon state, lightning storm and
+    /// superweapon strikes.
+    fn execute_superweapon_action(
+        &mut self,
+        input: TriggerActionInput<'_>,
+        _effects: &mut Vec<TriggerEffect>,
+        _frame_effects: &mut FrameEffects<'_>,
+    ) -> TriggerActionOutcome {
+        let TriggerActionInput {
+            entry: action,
+            context,
+            value,
+            rules,
+            ..
+        } = input;
+        match action.kind {
+            139 => {
+                // Execute6DFCE3 -> TAction6E3B40 uses the incoming House,
+                // not Action.value as a selector. House50BCD0 owns the raw
+                // frame-duration timer and5779 dirty flag; reuse that port.
+                // Native Steam gamemd; timer/availability goldens:
+                // tools/superweapon_oracle.json::radar_outage.
+                let Some(owner) = context.incoming_house else {
+                    return Some(false);
+                };
+                self.power_states
+                    .house_mut(owner)
+                    .start_radar_outage(self.session.binary_frame(), value.unwrap_or(0));
+            }
+            94 => {
+                let Some(waypoint) = action.waypoint_index else {
+                    return Some(false);
+                };
+                return Some(self.trigger_ion_blast(waypoint as i32));
+            }
+            95 => {
+                let Some(waypoint) = action.waypoint_index else {
+                    return Some(false);
+                };
+                return Some(trigger_nuke_strike(
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &mut self.terrain_objects,
+                    &self.ore_growth_config,
+                    &mut self.ore_growth_state,
+                    &self.session,
+                    &mut self.scenario_rng,
+                    &mut self.native_unique_ids,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &mut self.projectiles,
+                    &mut self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    &mut self.map.overlay_grid,
+                    &mut self.map.smudge_grid,
+                    &mut self.dirty_cells,
+                    &mut self.alpha_shapes,
+                    rules,
+                    waypoint as i32,
+                ));
+            }
+            96 => {
+                let Some(waypoint) = action.waypoint_index else {
+                    return Some(false);
+                };
+                return Some(trigger_chemical_strike(
+                    self.playfield_bounds(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &mut self.native_unique_ids,
+                    self.map.resolved_terrain.as_ref(),
+                    &self.map.shared_cell_dummy,
+                    rules,
+                    waypoint as i32,
+                ));
+            }
+            109 => {
+                let Some(waypoint) = action.waypoint_index else {
+                    return Some(false);
+                };
+                return Some(self.trigger_iron_curtain_at_waypoint(rules, waypoint as i32));
             }
             33 | 34 | ACTION_SET_SUPER_CHARGE_PERCENTAGE | 132..=134 => {
                 // Execute33/34 (6DE925/6DE98E),1296E42D0,1326E4320,
@@ -2398,25 +2897,25 @@ impl Simulation {
                 // trigger_superweapon_state.meta.json and
                 // trigger_superweapon_reset.meta.json.
                 let Some(owner) = context.incoming_house else {
-                    return false;
+                    return Some(false);
                 };
                 let Some(index) = value.and_then(|value| usize::try_from(value).ok()) else {
-                    return false;
+                    return Some(false);
                 };
                 // Native's index==count out-of-array access is excluded; the
                 // retained Rust registry admits only actual stock entries.
                 let Some(name) = rules.super_weapon_order.get(index) else {
-                    return false;
+                    return Some(false);
                 };
                 let Some(type_id) = self.interner.get(name) else {
-                    return false;
+                    return Some(false);
                 };
                 let Some(instance) = self.super_weapons.instance_mut(&owner, &type_id) else {
-                    return false;
+                    return Some(false);
                 };
                 match action.kind {
                     33 | 34 => {
-                        return crate::sim::superweapon::trigger_grant_super(
+                        return Some(crate::sim::superweapon::trigger_grant_super(
                             &self.interner,
                             &self.session,
                             &mut self.substrate,
@@ -2426,7 +2925,7 @@ impl Simulation {
                             owner,
                             type_id,
                             action.kind == 33,
-                        );
+                        ));
                     }
                     132 => instance.set_recharge_time(action.auxiliary_value()),
                     133 => instance.reset_recharge_time(),
@@ -2442,13 +2941,13 @@ impl Simulation {
                     ),
                     _ => {
                         let Some(sw) = rules.super_weapon(name) else {
-                            return false;
+                            return Some(false);
                         };
-                        return instance.set_charge_percentage(
+                        return Some(instance.set_charge_percentage(
                             action.auxiliary_value(),
                             sw,
                             self.session.binary_frame(),
-                        );
+                        ));
                     }
                 }
             }
@@ -2461,7 +2960,7 @@ impl Simulation {
                 // 135/136 controls: trigger_superweapon_state.meta.json.
                 // 140/141: original Steam gamemd instructions.
                 let Some(owner) = context.incoming_house else {
-                    return false;
+                    return Some(false);
                 };
                 let target = if matches!(action.kind, 135 | 140) {
                     let Some(cell) = action
@@ -2469,14 +2968,14 @@ impl Simulation {
                         .and_then(|index| self.session.waypoint_cell(index as i32))
                         .filter(|&cell| cell != (0, 0))
                     else {
-                        return false;
+                        return Some(false);
                     };
                     Some((cell.0 as u16, cell.1 as u16))
                 } else {
                     None
                 };
                 let Some(house) = self.houses.get_mut(&owner) else {
-                    return false;
+                    return Some(false);
                 };
                 if let Some(cell) = target {
                     if action.kind == 135 {
@@ -2495,10 +2994,10 @@ impl Simulation {
                 // packed cell (an unset slot is (0,0)) goes straight to
                 // LightningStorm::CreateCloudBolt53A140; the action succeeds.
                 let Some(waypoint) = action.waypoint_index else {
-                    return false;
+                    return Some(false);
                 };
                 let Some(cell) = self.session.waypoint_cell(waypoint as i32) else {
-                    return false;
+                    return Some(false);
                 };
                 crate::sim::superweapon::lightning_storm::create_cloud_bolt(
                     self.object_placement_scope_depth(),
@@ -2531,10 +3030,10 @@ impl Simulation {
                 // Start539EB0 gets +90 duration, Rules+1794 deferment, the
                 // zero EmptyCell (initializer6DCF10), and NULL House.
                 if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
-                    return false;
+                    return Some(false);
                 }
                 let Some(duration) = value else {
-                    return false;
+                    return Some(false);
                 };
                 crate::sim::superweapon::lightning_storm::start(
                     self.playfield_bounds(),
@@ -2562,7 +3061,7 @@ impl Simulation {
                 // storm; Stop53A090 merely requests its eventual end. No
                 // immediate cloud deletion, timer write, RNG draw or detach.
                 if !crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
-                    return false;
+                    return Some(false);
                 }
                 crate::sim::superweapon::lightning_storm::request_end(&mut self.lightning_storm);
             }
@@ -2574,17 +3073,17 @@ impl Simulation {
                 // (+179C) / LightningDeferment (+1794) as the Super launch,
                 // the incoming House, and no charge gate.
                 let Some(waypoint) = action.waypoint_index else {
-                    return false;
+                    return Some(false);
                 };
                 if crate::sim::superweapon::lightning_storm::raging(&self.lightning_storm) {
-                    return false;
+                    return Some(false);
                 }
                 let Some([x, y, _]) = trigger_waypoint_coord(
                     &self.session,
                     self.map.resolved_terrain.as_ref(),
                     waypoint as i32,
                 ) else {
-                    return false;
+                    return Some(false);
                 };
                 crate::sim::superweapon::lightning_storm::start(
                     self.playfield_bounds(),
@@ -2607,83 +3106,9 @@ impl Simulation {
                     context.incoming_house,
                 );
             }
-            ACTION_SET_ALTERNATE_BASE => {
-                let Some(house_id) = context.incoming_house else {
-                    return false;
-                };
-                let Some(waypoint_index) = action.waypoint_index else {
-                    return false;
-                };
-                let Some(cell) = self.session.waypoint_cell(waypoint_index as i32) else {
-                    return false;
-                };
-                if cell == (0, 0) {
-                    return false;
-                }
-                // gamemd-derived: `TriggerAction__Execute @ 0x006DD8B0`
-                // case 137 calls `FUN_006E44E0`, which rejects the packed-zero
-                // waypoint and writes only `HouseClass+0x5494` through
-                // `FUN_0050DFE0`.
-                if let Some(house) = self.houses.get_mut(&house_id) {
-                    house.set_alternate_base((cell.0 as u16, cell.1 as u16));
-                }
-            }
-            ACTION_CLEAR_ALTERNATE_BASE => {
-                let Some(house_id) = context.incoming_house else {
-                    return false;
-                };
-                // gamemd-derived: `TriggerAction__Execute @ 0x006DD8B0`
-                // case 138 calls `FUN_006E4540`, which writes packed zero only
-                // to `HouseClass+0x5494` through `FUN_0050DFF0`.
-                if let Some(house) = self.houses.get_mut(&house_id) {
-                    house.clear_alternate_base();
-                }
-            }
-            1 | 2 | ACTION_ANNOUNCE_WIN | ACTION_ANNOUNCE_LOSE | ACTION_END_SCENARIO => {
-                //6DEA37/6DEA67 and6DDD77/6DDD93/6DDDAF use PlayerPtr, not the
-                //incoming Trigger House. The shared House result/timer
-                //owner drives normal frame termination and ScenarioExit.
-                use crate::sim::house_state::HouseOutcomeKind;
-                use crate::sim::world::PlayerOutcomeRequest;
-                let request = match action.kind {
-                    1 | 2 => PlayerOutcomeRequest::Country {
-                        country_index: value.unwrap_or(0),
-                        win_on_match: action.kind == 1,
-                    },
-                    ACTION_ANNOUNCE_WIN | ACTION_ANNOUNCE_LOSE => PlayerOutcomeRequest::Flag {
-                        kind: if action.kind == ACTION_ANNOUNCE_WIN {
-                            HouseOutcomeKind::Victory
-                        } else {
-                            HouseOutcomeKind::Defeat
-                        },
-                        skip_timer: true,
-                    },
-                    ACTION_END_SCENARIO => PlayerOutcomeRequest::EndScenario,
-                    _ => unreachable!("matched native outcome action"),
-                };
-                return request_player_outcome(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &mut self.session,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.trigger_effects,
-                    &mut self.sound_events,
-                    &mut self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    &self.super_weapons,
-                    request,
-                    rules,
-                    frame_effects,
-                );
-            }
-            // RESIDUAL (dormant, no retail map uses action 49 or 50): action 49, Zoom In (`0x006DEEB8`),
-            // sets Tactical's zoom factor from Rules, locks input (0x00A8ED9C), hides the cursor,
-            // cancels the drag (0x006938C0) and sleeps 1000 ms; action 50, Zoom Out (`0x006DEF35`),
-            // puts the factor back to 1.0 and restores the lock and cursor. VERA has no handler.
-            _ => return false,
+            _ => return Some(false), // routed only execute_superweapon_action
         }
-        true
+        None
     }
 }
 

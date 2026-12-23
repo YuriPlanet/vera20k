@@ -155,7 +155,6 @@ impl Simulation {
                             self.map.resolved_terrain.as_ref(),
                             id,
                             rules,
-                            None,
                         );
                     }
                 } else if building {
@@ -237,7 +236,6 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     id,
                     rules,
-                    None,
                 );
             }
         }

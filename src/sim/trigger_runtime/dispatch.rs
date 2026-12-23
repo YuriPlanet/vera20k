@@ -463,7 +463,7 @@ pub(crate) fn dispatch_airborne_cell_tag_event(
         if !entity.category().is_foot() {
             return;
         }
-        let Some(terrain) = context.terrain().or(resolved_terrain) else {
+        let Some(terrain) = resolved_terrain else {
             return;
         };
         let cells = NativeCellQuery::canonical(terrain);
@@ -602,7 +602,7 @@ impl Simulation {
         let cell = crate::sim::movement::coord_cell(
             crate::sim::movement::ground_pose::position_world_coord(&entity.position),
         );
-        let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return;
         };
         let trigger_count = self.trigger_runtime.tables().trigger_types.len();
@@ -689,7 +689,7 @@ impl Simulation {
         //looking up the live attachment at every slot. Input Location is
         //re-read for every callback while the traversal uses the initial XY.
         for kind in [25, 26] {
-            let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
+            let Some(terrain) = self.map.resolved_terrain.as_ref() else {
                 break;
             };
             let flag = if kind == 25 { 0x100000 } else { 0x200000 };
@@ -704,7 +704,7 @@ impl Simulation {
                 bounds.height
             };
             for offset in 0..count {
-                let Some(terrain) = context.terrain().or(self.map.resolved_terrain.as_ref()) else {
+                let Some(terrain) = self.map.resolved_terrain.as_ref() else {
                     break;
                 };
                 let queried = if kind == 25 {
@@ -799,7 +799,7 @@ impl Simulation {
                         )
                         .ok()?
                     };
-                    let terrain = context.terrain().or(self.map.resolved_terrain.as_ref())?;
+                    let terrain = self.map.resolved_terrain.as_ref()?;
                     let cells = NativeCellQuery::canonical(terrain);
                     let destination_bridge =
                         crate::sim::movement::ground_pose::navigation_should_be_on_bridge(

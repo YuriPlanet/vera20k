@@ -474,8 +474,8 @@ All are v1 (phase 2).
 | --- | --- | --- |
 | `client_init` | `()` | SDK-generated from top-level code. Once before the first other call. |
 | `client_on_start` | `()` | Once after the match UI is built and the INI layout loaded. For a rejoining player, once after catch-up. |
-| `client_on_render` | `(dt: f32, alpha: f32)` | Once per render frame. `dt` and `alpha` serve presentation only. |
-| `client_on_events` | `(ptr, count: i32)` | Once per render frame before `client_on_render`. Uses `ClientEventRecord` (4.6). |
+| `client_on_render` | `(dt: f32, alpha: f32)` | Normally once per render frame. When simulation ticks take longer than their interval, the call runs between ticks. `dt` is elapsed time in seconds, capped at 1.0. It is zero on the first call and after catch-up. `dt` and `alpha` serve presentation only. |
+| `client_on_events` | `(ptr, count: i32)` | Before `client_on_render`, when there are events. Uses `ClientEventRecord` (4.6). |
 
 ## 3. SDK mappings
 
