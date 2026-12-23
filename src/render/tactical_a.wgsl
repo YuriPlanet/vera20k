@@ -144,24 +144,38 @@ fn fog_noise(p: vec2f) -> f32 {
     return mix(row.x, row.y, w.y);
 }
 
-// Project two layers of mist into the isometric world. Broad folds bend
-// the smaller curls. Light comes across the folds from the upper left.
-// Nothing depends on the clock, frame rate, or position of the viewport.
+// Sample the fine folds and curls on the same isometric lattice.
+fn mist_folds(fold: vec2f, turn: mat2x2f, swell: f32, offset: vec2f) -> vec2f {
+    let body = fog_noise(fold);
+    let curl = fog_noise(turn * fold * 2.3 + vec2f(body, swell) * 0.83 + offset);
+    return vec2f(body, curl);
+}
+
+// The broad folds stay anchored to the isometric world. The smaller
+// curls drift in the interior, lit from the upper left.
 fn remembered_ground(rgb: vec3f, fog: f32, world: vec2f, height: f32) -> vec3f {
     let p = world / vec2f(178.0, 89.0);
     let turn = mat2x2f(vec2f(0.8, 0.6), vec2f(-0.6, 0.8));
     let wind = fog_noise(p);
     let swell = fog_noise(turn * p * 1.93 + vec2f(wind * 0.71, 7.25));
-    let fold = p * 4.27 + vec2f(swell, wind) * 1.1;
-    let body = fog_noise(fold);
-    let curl = fog_noise(turn * fold * 2.3 + vec2f(body, swell) * 0.83);
-    let shape = 0.46 * wind + 0.42 * swell + 0.30 * body + 0.14 * curl;
+    let anchor = p * 4.27 + vec2f(swell, wind) * 1.1;
+    let flow = smoothstep(0.76, 1.0, fog);
+    let drift = tactical_a_source.mist_drift * flow;
+    let fold = anchor + drift.xy;
+    let detail = mist_folds(fold, turn, swell, drift.zw);
+    let broad = 0.46 * wind + 0.42 * swell;
+    let shape = broad + 0.30 * detail.x + 0.14 * detail.y;
     let cloud = smoothstep(-0.47, 0.48, shape);
-    let slope = body - fog_noise(fold - vec2f(0.26, 0.38));
+    let slope = detail.x - fog_noise(fold - vec2f(0.26, 0.38));
 
-    // Only reshape the transition. The response is monotonic for a fixed
-    // pixel, even while a scout turns back into the same patch of ground.
-    let bend = clamp(1.8 * shape, -0.96, 0.96);
+    // The sight transition always uses the stationary contour. Only
+    // the narrow overlap needs a second sample of the fine folds.
+    var contour = shape;
+    if flow > 0.0 && fog < 1.0 {
+        let still_detail = mist_folds(anchor, turn, swell, vec2f(0.0));
+        contour = broad + 0.30 * still_detail.x + 0.14 * still_detail.y;
+    }
+    let bend = clamp(1.8 * contour, -0.96, 0.96);
     let front = fog + bend * fog * (1.0 - fog);
     let veil = mix(front, smoothstep(0.025, 0.97, front), 0.56);
     let fringe = 4.0 * veil * (1.0 - veil);
