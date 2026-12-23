@@ -57,9 +57,22 @@ what that player sees.
 
 It draws the same image as below, at 50% opacity unless the type or an active
 Phobos preview sets another, and tints it red where the building can't be
-placed. A type with `PlacementPreview=no` still shows none. A wall without art
-of its own takes the art of its `ToOverlay=` overlay. Where Phobos also draws
-its preview, there is one ghost, with the red tint.
+placed. A type with `PlacementPreview=no` still shows none. Where Phobos also
+draws its preview, there is one ghost, with the red tint.
+
+With this option on, three kinds of building take other art than below:
+
+- A wall without art of its own takes the art of its `ToOverlay=` overlay.
+- A building whose `Buildup=` names its own body SHP, as an animated gate's
+  can, shows the body's frame 0, not the middle of that SHP. An upgrade shows
+  the frame below instead.
+- A building upgrade (`PowersUpBuilding=`) without a separate buildup shows a
+  frame of the animation its `Image=` names, which its host plays: `LoopStart=`
+  when that repeats, else `Start=`. An animation that ends or goes on to its
+  `Next=` can leave the host showing something else.
+  `PlacementPreview.ShapeFrame=` still overrides the frame.
+
+Buildings drawn from a `Picture=` take none of these.
 
 ## Test scene
 
@@ -127,6 +140,9 @@ Shape/ShapeFrame/Palette and placing house colour.
   unusual height-corrected cells are not separately queried.
 - `ShapeFrame` is clamped to the loaded SHP's last frame; the native clamp
   permits one past the last frame.
+- An upgrade's ghost is drawn at the placement cell, and the installed upgrade
+  at its host's origin moved by the host's `PowerUpNLocXX=`/`PowerUpNLocYY=`,
+  so the two can be some cells apart.
 - The ghost draws the body/buildup image only; bibs, building animations,
   shadows and embedded shadows are not part of the placement preview.
 - The client switch default follows the source (`yes`); the UI document says
