@@ -382,6 +382,7 @@ jobs:
           cp "dist/pgo-optimized/${{ matrix.program }}" VERA.INI.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html "dist/$name/"
           cp data/Maps/Arctic_Circle_16_Ice_Passages.map "dist/$name/Maps/"
+          python tools/bullion_vault/package.py "dist/$name/BundledMods/BullionVault.zip"
           cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini "dist/$name/Terrain/"
           python - "dist/$name/${{ matrix.program }}" <<'PYTHON'
           from pathlib import Path
@@ -545,6 +546,8 @@ jobs:
               throw "setup did not install the release's $path"
             }
           }
+          python tools/bullion_vault/package.py --check (Join-Path $app 'BundledMods\BullionVault.zip')
+          if ($LASTEXITCODE -ne 0) { throw 'setup installed an incorrect Trade Center archive' }
           $mapFile = 'Arctic_Circle_16_Ice_Passages.map'
           $map = Join-Path $app "Maps\$mapFile"
           $receipt = Join-Path $app 'Maps\.Arctic_Circle_16_Ice_Passages.installed'
@@ -576,10 +579,18 @@ jobs:
           $tileIni = Join-Path $app 'Terrain\vera_ice_tiles.ini'
           Set-Content $tileIni 'A terrain definition from an earlier release.'
           Set-Content $map 'player edits'
+          $personalMod = Join-Path $app 'Mods\BullionVault'
+          New-Item -ItemType Directory -Path $personalMod -Force | Out-Null
+          $personalIni = Join-Path $personalMod 'mod.ini'
+          Set-Content $personalIni 'player edits'
+          Set-Content (Join-Path $app 'BundledMods\BullionVault.zip') 'old archive'
           $second = New-Game $yuri
           $code = Install $second
           if ($code -ne 0) { Get-Content $log; throw "upgrade failed with exit code $code" }
           if ((Get-Content $map) -ne 'player edits') { throw 'upgrade overwrote an edited map' }
+          if ((Get-Content $personalIni) -ne 'player edits') { throw 'upgrade overwrote an edited mod' }
+          python tools/bullion_vault/package.py --check (Join-Path $app 'BundledMods\BullionVault.zip')
+          if ($LASTEXITCODE -ne 0) { throw 'upgrade left the old Trade Center archive in place' }
           if ((Get-FileHash $tileIni).Hash -ne (Get-FileHash 'data\Terrain\vera_ice_tiles.ini').Hash) {
             throw 'upgrade left the previous terrain definition in place'
           }
@@ -606,8 +617,10 @@ jobs:
           if (Test-Path (Join-Path $app 'unins000.exe')) { throw 'uninstall did not finish' }
           if (Test-Path (Join-Path $app 'vera20k.exe')) { throw 'uninstall left vera20k.exe behind' }
           if ((Get-Content $map) -ne 'player edits') { throw 'uninstall removed an edited map' }
+          if ((Get-Content $personalIni) -ne 'player edits') { throw 'uninstall removed an edited mod' }
           if (Test-Path (Join-Path $app 'languages')) { throw 'uninstall left the languages behind' }
           if (Test-Path (Join-Path $app 'Terrain')) { throw 'uninstall left the release terrain behind' }
+          if (Test-Path (Join-Path $app 'BundledMods')) { throw 'uninstall left the bundled mod archive behind' }
           if (-not (Test-Path (Join-Path $app 'VERA.INI'))) { throw 'uninstall removed VERA.INI' }
 
           # With nothing from before, setup finds the game: in a Steam library
@@ -708,6 +721,7 @@ jobs:
           test -f "$mount/.DS_Store"
           map=Arctic_Circle_16_Ice_Passages.map
           cmp "data/Maps/$map" "$app/Contents/Resources/Maps/$map"
+          python tools/bullion_vault/package.py --check "$app/Contents/Resources/BundledMods/BullionVault.zip"
           for file in vera_ice.mix vera_ice_tiles.ini; do
             cmp "data/Terrain/$file" "$app/Contents/Resources/Terrain/$file"
           done
@@ -775,6 +789,7 @@ jobs:
             || { echo "the program needs $glibc, newer than Ubuntu 22.04's 2.35" >&2; exit 1; }
           map=Arctic_Circle_16_Ice_Passages.map
           cmp "data/Maps/$map" "$root/usr/share/vera20k/Maps/$map"
+          python tools/bullion_vault/package.py --check "$root/usr/share/vera20k/BundledMods/BullionVault.zip"
           for file in vera_ice.mix vera_ice_tiles.ini; do
             cmp "data/Terrain/$file" "$root/usr/share/vera20k/Terrain/$file"
           done

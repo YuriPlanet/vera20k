@@ -24,6 +24,26 @@ and never change your original game installation.
 
 ---
 
+## Try the Trade Center mod
+
+Desktop releases include **Trade Center** as an optional mod. Open **Options → Mods**,
+choose **Trade Center**, then **Use This Mod**. Start a skirmish, build a power plant,
+and place the Trade Center from the buildings tab. It costs $1,500, uses 25 power
+and has 750 HP with steel armour.
+
+Select the building to open **War Bonds**. **Borrow** raises credits now and commits you
+to interest and repayment. **Invest** buys a bond that pays interest but can default.
+**Live offers** lets you compare prices and terms. You can hold up to five contracts.
+The contracts stay with the player who opened them if the bank is sold or captured.
+
+Choose **No mod** to return to the original game. The game installs the release copy
+in `Mods/BullionVault` once, leaving any existing folder alone.
+
+To restore a deleted copy, choose **Open Mods Folder**, then quit the game. Show hidden
+files in that folder, remove only `.BullionVault.installed`, and start the game again.
+You can also import the release ZIP directly with **Add Mod**.
+See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
+
 ## Quick start: make your first mod
 
 The fastest way to start is **New Mod** inside the game. It copies the original game's core
@@ -313,11 +333,10 @@ Key things VERA20k adds for rules and AI modders:
 - **Computer opponents** use your mod’s AI scripts at Easy, Medium and Brutal.
   Selecting [VERA AI](vera-ai.md#which-rules-apply) explicitly starts the adaptive
   commander. The legacy `[General] VeraAI=` setting only affects historical controllers.
-- **INI directives (`[#include]` and `$Inherits`):** When Ares is active at startup (via
-  `ares.mix`, `mod.ini` `[Extensions] Ares=yes`, or Ares set to **On**), you can modularize
-  large INIs with `[#include]` and `$Inherits` section inheritance, and debug expansions with
-  `asset ini-expand`. (In non-Ares games, those directives are ignored; Phobos `[$Include]`
-  is not enabled yet.) See [INI directives](ini-directives.md).
+- **INI directives** let a mod extend the player's own files. Every build supports
+  `[$Include]` and `$Inherits=`. Trade Center lists `rulesmd.ini` first and its own
+  `vault-rules.ini` second so the bank can use the existing rules. When Ares is active,
+  `[#include]` works in documents without `[$Include]`. See [INI directives](ini-directives.md).
 - **Large-map & AI rules keys:**
   - `[General] AINearestEnemy=yes` — makes free-for-all AI pick the nearest enemy instead of
     ganging up on the human player ([ai-nearest-enemy.md](ai-nearest-enemy.md)).

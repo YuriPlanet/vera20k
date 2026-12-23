@@ -1,0 +1,123 @@
+{
+  "kind": "rules",
+  "entry": "src/index.ts",
+  "vars": [
+    {
+      "name": "TCMarket",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 549920
+    },
+    {
+      "name": "TCRenews",
+      "scope": "global",
+      "visibility": "public",
+      "initial": 1800
+    },
+    {
+      "name": "TCNext",
+      "scope": "global",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCSerial",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCReview",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCBond0",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCBond1",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCBond2",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCBond3",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCBond4",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCWake",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCUsed",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCFlow0",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCFlow1",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCFlow2",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCFlow3",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCFlow4",
+      "scope": "house",
+      "visibility": "private",
+      "initial": 0
+    },
+    {
+      "name": "TCLiftUntil",
+      "scope": "object",
+      "visibility": "private",
+      "initial": 0
+    }
+  ],
+  "notify": [
+    "TCInvested",
+    "TCPaid",
+    "TCRefused",
+    "TCDefault",
+    "TCIssued",
+    "TCRepaid",
+    "TCOverdue"
+  ]
+}

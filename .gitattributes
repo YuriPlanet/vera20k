@@ -41,3 +41,10 @@ tools/spatial_oracle/no_manual_fire.json -text
 # UTF-16LE subtitle tables are hashed/parsed byte-for-byte; never CRLF-convert them.
 src/i18n/vera20k.en.builtin-subtitles-ra2.txt -text
 src/i18n/vera20k.en.builtin-subtitles-md.txt -text
+
+# The same optional mod on every desktop platform.
+data/Mods/BullionVault/*.ini text eol=lf
+data/Mods/BullionVault/*.png binary
+data/Mods/BullionVault/*.wasm binary
+tools/bullion_vault/*.ts text eol=lf
+tools/bullion_vault/rules/vera.json text eol=lf

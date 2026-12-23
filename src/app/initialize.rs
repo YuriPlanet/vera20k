@@ -353,6 +353,15 @@ impl App {
             });
         let mut game_config = startup_asset_or_error(game_config, &mut main_menu_shell_error);
         if let Some(config) = &game_config {
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            if let Some(dir) = std::env::current_exe().ok().and_then(|exe| {
+                crate::util::platform_dir::packaged_resource_dir(exe.parent()?, "BundledMods")
+            }) && let Err(error) = crate::util::mod_package::install_bundled_mod(
+                &config.paths.mods_dir(),
+                &dir.join("BullionVault.zip"),
+            ) {
+                log::warn!("Could not install the optional Trade Center mod: {error}");
+            }
             let maps_dir = config.paths.downloaded_maps_dir();
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             if let Err(error) = crate::map::installed::install_desktop_map(&maps_dir) {
