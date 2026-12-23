@@ -304,17 +304,22 @@ impl App {
             &mut state.audio.sfx_player,
             sounds,
         );
-        type Poll = fn(&mut AppState) -> Option<Instant>;
-        let polls: &[Poll] = &[
+        let live = self.shell_capture.is_none() && self.hidden_run.is_none();
+        ServiceWake::Wake(Self::poll_service_deadlines(state, live))
+    }
+
+    /// Run in dispatch order. Keep the deadlines, so a single-owner poll
+    /// only needs the fields its own interface asks for.
+    fn poll_service_deadlines(state: &mut AppState, live: bool) -> Option<Instant> {
+        use crate::app::input::coop_score;
+        let deadlines = [
             #[cfg(target_os = "linux")]
-            |state| state.platform.focus.x11_focus_recheck(),
-            |state| {
-                crate::app::input::keyboard::poll_scroll_repeat(
-                    &state.platform.window,
-                    state.frontend.main_menu.keyboard_dialog_slot_mut(),
-                )
-            },
-            |state| {
+            state.platform.focus.x11_focus_recheck(),
+            crate::app::input::keyboard::poll_scroll_repeat(
+                &state.platform.window,
+                state.frontend.main_menu.keyboard_dialog_slot_mut(),
+            ),
+            {
                 crate::app::persistence::commands::poll_autosave(
                     &state.platform,
                     &state.renderer,
@@ -328,45 +333,99 @@ impl App {
                 );
                 None
             },
-            crate::app::online_driver::lan::poll,
-            crate::app::shell_wol_driver::poll,
-            Self::about_to_wait_poll_network_setup,
-            crate::app::online_driver::setup::poll,
-            Self::about_to_wait_poll_coop_score,
-            Self::about_to_wait_poll_sound_scroll,
-            Self::about_to_wait_poll_route_page,
-            Self::about_to_wait_poll_mod_files,
+            crate::app::online_driver::lan::poll(state),
+            crate::app::shell_wol_driver::poll(state),
+            Self::about_to_wait_poll_network_setup(state),
+            crate::app::online_driver::setup::poll(state),
+            if coop_score::active(&state.frontend.chrome, &state.frontend.scores) {
+                coop_score::poll(&state.platform.window, &mut state.dialogs)
+            } else {
+                None
+            },
+            crate::app::input::sound::poll_scroll_repeat(
+                &state.platform.window,
+                &mut state.match_state.menus,
+            ),
+            Self::poll_route_page(
+                &state.platform.window,
+                &state.renderer,
+                &mut state.frontend,
+                &state.movies,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.process_assets,
+                &mut state.saved_games,
+                &mut state.audio.sfx_player,
+            ),
+            crate::app::shell_mods::poll_mod_files(
+                &state.platform.window,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &state.settings,
+            ),
             #[cfg(any(
                 windows,
                 target_os = "macos",
                 target_os = "linux",
                 target_os = "android"
             ))]
-            Self::about_to_wait_poll_mod_import,
-            Self::about_to_wait_poll_choose_map_scroll,
-            Self::about_to_wait_poll_skirmish_opponent_scroll,
-            Self::about_to_wait_poll_language_files,
-            |state| Self::campaign_score_animation_deadline(&state.shell_art, &state.frontend),
+            Self::about_to_wait_poll_mod_import(state),
+            crate::app::shell_skirmish::poll_choose_map_scroll(
+                &state.platform.window,
+                &state.renderer,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.dialogs,
+            ),
+            Self::about_to_wait_poll_skirmish_opponent_scroll(state),
+            {
+                let rules_source = state.frontend.chrome.rules_source();
+                Self::poll_language_files(
+                    &state.platform,
+                    &state.config,
+                    &mut state.frontend,
+                    &mut state.maps,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &mut state.strings,
+                )
+            },
+            Self::campaign_score_animation_deadline(&state.shell_art, &state.frontend),
         ];
         // Captures and hidden runs replay sealed input: they never read
         // the library, the login page's counts or the map pictures, no
         // box tells them of a mod, and they never check for an update.
-        let live_polls: &[Poll] = &[
-            Self::about_to_wait_poll_maps,
-            Self::about_to_wait_poll_wol_login_info,
-            Self::about_to_wait_poll_map_pictures,
-            Self::about_to_wait_poll_mods,
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            Self::poll_updater,
-        ];
-        ServiceWake::Wake({
-            let live = self.shell_capture.is_none() && self.hidden_run.is_none();
-            polls
-                .iter()
-                .chain(if live { live_polls } else { &[] })
-                .filter_map(|poll| poll(state))
-                .min()
-        })
+        let live_deadline = if live {
+            [
+                Self::about_to_wait_poll_maps(state),
+                crate::app::shell_wol::login_info::poll(
+                    state.frontend.wol.as_ref(),
+                    &mut state.frontend.login_info,
+                ),
+                crate::app::shell_maps::poll_pictures(
+                    &state.platform,
+                    &mut state.shell_art,
+                    state.frontend.chrome.screen(),
+                    &mut state.maps,
+                    &state.settings,
+                ),
+                Self::about_to_wait_poll_mods(state),
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                Self::poll_updater(state),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+        } else {
+            None
+        };
+        deadlines.into_iter().flatten().chain(live_deadline).min()
     }
 
     #[cfg(target_os = "android")]
@@ -796,48 +855,6 @@ impl App {
         )
     }
 
-    fn about_to_wait_poll_coop_score(state: &mut AppState) -> Option<Instant> {
-        use crate::app::input::coop_score;
-        coop_score::active(&state.frontend.chrome, &state.frontend.scores)
-            .then(|| coop_score::poll(&state.platform.window, &mut state.dialogs))
-            .flatten()
-    }
-
-    fn about_to_wait_poll_sound_scroll(state: &mut AppState) -> Option<Instant> {
-        crate::app::input::sound::poll_scroll_repeat(
-            &state.platform.window,
-            &mut state.match_state.menus,
-        )
-    }
-
-    fn about_to_wait_poll_route_page(state: &mut AppState) -> Option<Instant> {
-        Self::poll_route_page(
-            &state.platform.window,
-            &state.renderer,
-            &mut state.frontend,
-            &state.movies,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.process_assets,
-            &mut state.saved_games,
-            &mut state.audio.sfx_player,
-        )
-    }
-
-    fn about_to_wait_poll_mod_files(state: &mut AppState) -> Option<Instant> {
-        crate::app::shell_mods::poll_mod_files(
-            &state.platform.window,
-            &state.renderer,
-            &mut state.shell_art,
-            &mut state.frontend.main_menu,
-            &mut state.frontend.mods,
-            &mut state.dialogs,
-            &state.process_assets,
-            &state.strings,
-            &state.settings,
-        )
-    }
-
     #[cfg(any(
         windows,
         target_os = "macos",
@@ -886,16 +903,6 @@ impl App {
         next
     }
 
-    fn about_to_wait_poll_choose_map_scroll(state: &mut AppState) -> Option<Instant> {
-        crate::app::shell_skirmish::poll_choose_map_scroll(
-            &state.platform.window,
-            &state.renderer,
-            &state.frontend.chrome,
-            &mut state.frontend.skirmish_shell_state,
-            &mut state.dialogs,
-        )
-    }
-
     fn about_to_wait_poll_skirmish_opponent_scroll(state: &mut AppState) -> Option<Instant> {
         let rules = crate::app::shell_rules::active_rules(
             state.frontend.chrome.rules_source(),
@@ -924,20 +931,6 @@ impl App {
         )
     }
 
-    fn about_to_wait_poll_language_files(state: &mut AppState) -> Option<Instant> {
-        let rules_source = state.frontend.chrome.rules_source();
-        Self::poll_language_files(
-            &state.platform,
-            &state.config,
-            &mut state.frontend,
-            &mut state.maps,
-            &mut state.match_state,
-            rules_source,
-            &state.shell_rules,
-            &mut state.strings,
-        )
-    }
-
     fn about_to_wait_poll_maps(state: &mut AppState) -> Option<Instant> {
         let online = crate::app::shell_maps::library_requested(
             state.frontend.chrome.shell_route(),
@@ -957,23 +950,6 @@ impl App {
             &mut state.maps,
             &state.process_assets,
             online,
-        )
-    }
-
-    fn about_to_wait_poll_wol_login_info(state: &mut AppState) -> Option<Instant> {
-        crate::app::shell_wol::login_info::poll(
-            state.frontend.wol.as_ref(),
-            &mut state.frontend.login_info,
-        )
-    }
-
-    fn about_to_wait_poll_map_pictures(state: &mut AppState) -> Option<Instant> {
-        crate::app::shell_maps::poll_pictures(
-            &state.platform,
-            &mut state.shell_art,
-            state.frontend.chrome.screen(),
-            &mut state.maps,
-            &state.settings,
         )
     }
 

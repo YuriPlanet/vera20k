@@ -11,7 +11,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/graphics_lost.rs", 2),
     ("app/graphics_recovery.rs", 7),
     ("app/handler.rs", 20),
-    ("app/handler/about_to_wait.rs", 23),
+    ("app/handler/about_to_wait.rs", 16),
     ("app/handler/routing.rs", 11),
     ("app/handler/screen_keys.rs", 9),
     ("app/handler/screen_wheel.rs", 9),
@@ -61,7 +61,6 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
 /// Each client file's count of closures and callback types over AppState.
 #[rustfmt::skip]
 pub(super) const APP_STATE_CLOSURES: &[(&str, usize)] = &[
-    ("app/handler/about_to_wait.rs", 5),
     ("app/handler/screen_keys.rs", 3),
     ("app/lan_service_driver/mod.rs", 1),
 ];
