@@ -86,6 +86,9 @@ struct HouseLoadout {
     house: InternedId,
     ships: [Vec<LoadoutType>; MAX_DROPSHIPS],
     current: u8,
+    /// The start position it is delivered at, as found when it was accepted.
+    #[serde(default)]
+    start: Option<u32>,
 }
 
 /// VERA: the loadout phase. The screens are part of the match, offline too:
@@ -188,6 +191,16 @@ pub fn decode_slot_picks(picks: &[u8], candidates: &[LoadoutType]) -> Vec<SlotPi
         .collect()
 }
 
+/// What one player's client has sent in the loadout phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+struct SenderRecords {
+    sender: i8,
+    /// The 0x38 and 0x39 records that have executed.
+    count: u32,
+    /// Its 0x38 confirmed its House's loadout.
+    continued: bool,
+}
+
 /// The scenario's loadout keys and every House's loadouts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadouts {
@@ -215,6 +228,11 @@ pub struct DropshipLoadouts {
     /// the draft; observers, watchers and replays show it.
     #[serde(default)]
     drafts: Vec<(InternedId, LoadoutDraft)>,
+    /// What each player has sent while the phase runs, in sender order. A
+    /// player who shares a House sees by it that their own picks have
+    /// arrived, and who confirmed the loadout.
+    #[serde(default)]
+    heard: Vec<SenderRecords>,
     /// The closed phase's length in frames; 0 without one.
     #[serde(default)]
     phase_length: u32,
@@ -448,6 +466,7 @@ impl DropshipLoadouts {
             houses: Vec::new(),
             phase: None,
             drafts: Vec::new(),
+            heard: Vec::new(),
             phase_length: 0,
         }
     }
@@ -729,6 +748,42 @@ impl DropshipLoadouts {
             .map(|(_, draft)| draft)
     }
 
+    /// `sender`'s 0x39, or its 0x38 (`continued`), has executed.
+    pub(crate) fn hear(&mut self, sender: i8, continued: bool) {
+        let index = self.heard.partition_point(|entry| entry.sender < sender);
+        if self
+            .heard
+            .get(index)
+            .is_none_or(|entry| entry.sender != sender)
+        {
+            let entry = SenderRecords {
+                sender,
+                count: 0,
+                continued: false,
+            };
+            self.heard.insert(index, entry);
+        }
+        let entry = &mut self.heard[index];
+        entry.count += 1;
+        entry.continued |= continued;
+    }
+
+    /// How many of `sender`'s loadout records have executed.
+    pub fn records_heard(&self, sender: i8) -> u32 {
+        self.heard
+            .iter()
+            .find(|entry| entry.sender == sender)
+            .map_or(0, |entry| entry.count)
+    }
+
+    /// The players who confirmed a loadout themselves, by sender.
+    pub fn continued_senders(&self) -> impl Iterator<Item = i8> + '_ {
+        self.heard
+            .iter()
+            .filter(|entry| entry.continued)
+            .map(|entry| entry.sender)
+    }
+
     fn set_draft(&mut self, house: InternedId, draft: LoadoutDraft) {
         let index = self.drafts.partition_point(|(owner, _)| *owner < house);
         match self.drafts.get_mut(index) {
@@ -772,6 +827,11 @@ impl DropshipLoadouts {
     /// open again and a second commit is refused.
     pub fn has_committed(&self, house: InternedId) -> bool {
         self.houses.iter().any(|entry| entry.house == house)
+    }
+
+    /// The start position `house`'s accepted loadout is delivered at.
+    fn start_slot(&self, house: InternedId) -> Option<u32> {
+        self.houses.iter().find(|entry| entry.house == house)?.start
     }
 
     /// `house`'s loadout of dropship `ship`, for the screen and tests.
@@ -1052,6 +1112,30 @@ impl crate::sim::world::Simulation {
         self.session.dropship_loadouts_mut().set_draft(house, draft);
     }
 
+    /// A player changed `house`'s picks from `base` to `picks` (a 0x38 or
+    /// 0x39 record). What a teammate changed meanwhile stays
+    /// ([`LoadoutDraft::apply_change`]).
+    pub(crate) fn change_dropship_slots(
+        &mut self,
+        house: InternedId,
+        base: &[u8],
+        picks: &[u8],
+        rules: &RuleSet,
+    ) {
+        let candidates = self.dropship_candidates(rules, house);
+        let now = self.dropship_picks(house).slot_picks();
+        let mut base = decode_slot_picks(base, &candidates);
+        base.resize(now.len(), SlotPick::Empty);
+        if base == now {
+            return self.draft_dropship_slots(house, picks, rules);
+        }
+        let picks = decode_slot_picks(picks, &candidates);
+        let mut draft = self.dropship_picks(house);
+        let loadouts = self.session.dropship_loadouts();
+        draft.apply_change(loadouts, rules, &candidates, &base, &picks);
+        self.session.dropship_loadouts_mut().set_draft(house, draft);
+    }
+
     /// `house`'s picks as the match knows them while the phase runs: its
     /// last draft or accepted loadout, else its fresh draft.
     pub fn dropship_picks(&self, house: InternedId) -> LoadoutDraft {
@@ -1145,6 +1229,7 @@ impl crate::sim::world::Simulation {
         loadouts.phase = None;
         loadouts.phase_length = phase.frames;
         loadouts.drafts.clear();
+        loadouts.heard.clear();
         // The world starts now: every timer the scenario started counts from
         // here, and [`ScenarioSession::battle_frame`] leaves the phase out.
         // RESIDUAL: ore/ice growth, fog regrowth and Wasm module timers
@@ -1266,11 +1351,7 @@ impl crate::sim::world::Simulation {
             if !loaded(self) {
                 continue;
             }
-            let slot = self
-                .session
-                .start_slot_houses()
-                .iter()
-                .find_map(|(&slot, &owner)| (owner == house).then_some(slot));
+            let slot = self.dropship_start_slot(house);
             let team = crate::map::default_dropship::team_type(slot);
             let team = self
                 .interner
@@ -1311,6 +1392,37 @@ impl crate::sim::world::Simulation {
         delivered
     }
 
+    /// The start position `house` plays from. Cooperative partners who share
+    /// a House also hold the start they left free, so the one its base centre
+    /// stands on counts first.
+    fn dropship_start_slot(&self, house: InternedId) -> Option<u32> {
+        // The base centre moves once the battle runs, and dropships land
+        // until later: the start found as the loadout was accepted counts.
+        let accepted = self.session.dropship_loadouts().start_slot(house);
+        if accepted.is_some() {
+            return accepted;
+        }
+        let centre = self.houses.get(&house)?.base_center();
+        let on_centre = |slot: u32| {
+            let cell = i32::try_from(slot)
+                .ok()
+                .and_then(|slot| self.session.waypoint_cell(slot));
+            centre.is_some_and(|(x, y)| {
+                cell.is_some_and(|(cx, cy)| {
+                    i32::from(cx) == i32::from(x) && i32::from(cy) == i32::from(y)
+                })
+            })
+        };
+        let own = || {
+            self.session
+                .start_slot_houses()
+                .iter()
+                .filter(|&(_, &owner)| owner == house)
+                .map(|(&slot, _)| slot)
+        };
+        own().find(|&slot| on_centre(slot)).or_else(|| own().next())
+    }
+
     /// Where `house`'s loadout is delivered: its start position; without one
     /// (a campaign) its base centre, else the map's home waypoint.
     fn dropship_start_cell(&self, house: InternedId) -> Option<(u16, u16)> {
@@ -1323,10 +1435,7 @@ impl crate::sim::world::Simulation {
                 .flatten()?;
             Some((u16::try_from(x).ok()?, u16::try_from(y).ok()?))
         };
-        self.session
-            .start_slot_houses()
-            .iter()
-            .find_map(|(&slot, &owner)| (owner == house).then_some(slot))
+        self.dropship_start_slot(house)
             .and_then(|slot| waypoint(i32::try_from(slot).ok()?))
             .or_else(|| self.houses.get(&house)?.base_center())
             .or_else(|| waypoint(HOME))
@@ -1352,10 +1461,18 @@ impl crate::sim::world::Simulation {
         rules: &RuleSet,
     ) -> usize {
         let candidates = self.dropship_candidates(rules, house);
+        let start = self.dropship_start_slot(house);
         let houses = &mut self.houses;
-        self.session
-            .dropship_loadouts_mut()
-            .commit(house, picks, &candidates, rules, houses)
+        let loadouts = self.session.dropship_loadouts_mut();
+        let kept = loadouts.commit(house, picks, &candidates, rules, houses);
+        if let Some(entry) = loadouts
+            .houses
+            .iter_mut()
+            .find(|entry| entry.house == house)
+        {
+            entry.start = start;
+        }
+        kept
     }
 }
 
@@ -1695,6 +1812,127 @@ impl LoadoutDraft {
             self.origins[slot] = origin;
         }
         landed
+    }
+
+    /// Apply what a player changed from `base` to `picks`, positional lists.
+    /// Players who share a House choose at once, so this draft may hold a
+    /// teammate's changes that `base` has not: those stay, and no unit is
+    /// lost that nobody sold.
+    fn apply_change(
+        &mut self,
+        keys: &DropshipLoadouts,
+        rules: &RuleSet,
+        candidates: &[LoadoutType],
+        base: &[SlotPick],
+        picks: &[SlotPick],
+    ) {
+        let now = self.slot_picks();
+        let at =
+            |list: &[SlotPick], slot: usize| list.get(slot).cloned().unwrap_or(SlotPick::Empty);
+        let ship = |slot: usize| slot / SLOTS_PER_DROPSHIP;
+        let changed: Vec<usize> = (0..now.len())
+            .filter(|&slot| at(base, slot) != at(picks, slot))
+            .collect();
+        // Each changed slot's unit leaves it, unless a teammate had already
+        // moved or sold that one.
+        let (mut lifted, mut missing) = (Vec::new(), Vec::new());
+        for &slot in &changed {
+            let unit = at(base, slot);
+            if unit == SlotPick::Empty {
+                continue;
+            }
+            match self.lift_if(keys, rules, slot, &unit) {
+                Some((ty, origin)) => lifted.push((slot, slot, unit, ty, origin)),
+                None => missing.push((slot, unit)),
+            }
+        }
+        let (mut moved, mut bought) = (Vec::new(), Vec::new());
+        for &slot in &changed {
+            let unit = at(picks, slot);
+            if let Some(index) = missing.iter().position(|(_, other)| *other == unit) {
+                // One this player only moved stays where the teammate put it.
+                missing.swap_remove(index);
+            } else if let Some(index) = lifted.iter().position(|(_, _, other, ..)| *other == unit) {
+                let (from, _, _, ty, origin) = lifted.swap_remove(index);
+                moved.push((slot, from, ty, origin));
+            } else if let SlotPick::Bought(ty) = unit
+                && candidates.contains(&ty)
+            {
+                bought.push((slot, ty));
+            }
+        }
+        // One this player sold is sold where it stands now, unless a teammate
+        // sold it too: then its dropship has fewer of them than `base` had.
+        let count = |list: &[SlotPick], slot: usize, unit: &SlotPick| {
+            (0..now.len())
+                .filter(|&k| ship(k) == ship(slot) && at(list, k) == *unit)
+                .count()
+        };
+        let mut sold: Vec<(usize, SlotPick)> = Vec::new();
+        for (slot, unit) in missing {
+            let here = |(k, other): &&(usize, SlotPick)| ship(*k) == ship(slot) && *other == unit;
+            let gone = count(base, slot, &unit).saturating_sub(count(&now, slot, &unit));
+            let again = sold.iter().filter(here).count() < gone;
+            sold.push((slot, unit.clone()));
+            if again {
+                continue;
+            }
+            let there = (0..now.len()).find(|&other| {
+                ship(other) == ship(slot) && self.slot_picks().get(other) == Some(&unit)
+            });
+            if let Some(there) = there
+                && let Some((ty, origin)) = self.lift(keys, rules, there)
+            {
+                lifted.push((slot, there, unit, ty, origin));
+            }
+        }
+        // The units the House has come before new ones. Each goes to its
+        // slot, or where a teammate filled that, to a free one that can hold
+        // it: in the same dropship first, then in the one it came from. One
+        // that only that dropship can hold goes before the others.
+        moved.sort_by_key(|&(slot, from, ref ty, _)| {
+            let elsewhere = (0..self.slots.len()).any(|k| {
+                ship(k) != ship(from) && self.slots[k].is_none() && self.can_hold(k, ty, rules)
+            });
+            (elsewhere, self.slots[slot].is_some())
+        });
+        for (slot, from, ty, origin) in moved {
+            let free = (0..self.slots.len())
+                .filter(|&k| self.slots[k].is_none())
+                .filter(|&k| ship(k) == ship(from) || self.can_hold(k, &ty, rules))
+                .min_by_key(|&k| (k != slot, ship(k) != ship(slot), ship(k) != ship(from), k));
+            if let Some(free) = free {
+                self.restore(keys, rules, free, &ty, origin);
+            }
+        }
+        for (slot, ty) in bought {
+            let free = (0..self.slots.len())
+                .filter(|&k| self.slots[k].is_none() && self.can_hold(k, &ty, rules))
+                .min_by_key(|&k| (k != slot, ship(k) != ship(slot), k));
+            if free.is_some_and(|free| self.place(keys, rules, free, &ty)) {
+                continue;
+            }
+            // The money or the maximum is used up: the unit it would have
+            // replaced stays.
+            if let Some((_, there, _, ty, origin)) = lifted.iter().find(|(from, ..)| *from == slot)
+                && self.price(ty, rules) <= self.money
+            {
+                self.restore(keys, rules, *there, ty, *origin);
+            }
+        }
+    }
+
+    /// [`Self::lift`], when `slot` holds `unit`.
+    fn lift_if(
+        &mut self,
+        keys: &DropshipLoadouts,
+        rules: &RuleSet,
+        slot: usize,
+        unit: &SlotPick,
+    ) -> Option<(LoadoutType, SlotOrigin)> {
+        (self.slot_picks().get(slot) == Some(unit))
+            .then(|| self.lift(keys, rules, slot))
+            .flatten()
     }
 
     /// What `ty` costs this House ([`LoadoutSettings::price`]).

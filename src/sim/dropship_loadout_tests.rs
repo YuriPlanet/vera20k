@@ -162,11 +162,12 @@ fn loadout_record_applies_to_its_issuing_house_once() {
     );
     // The record the screen sends, through its wire form and decoder.
     let record = sim
-        .encode_dropship_loadout_record(house, &[0, 255, 0])
+        .encode_dropship_loadout_record(house, &[0, 255, 0], &[])
         .expect("an encodable record");
     let decoded = crate::sim::command::DropshipLoadoutRecord::decode(&record).unwrap();
     let command = Command::DropshipLoadout {
         picks: decoded.picks,
+        base: decoded.base,
     };
     let apply = |sim: &mut Simulation| {
         let mut effects = crate::sim::world::FrameEffects::default();
@@ -809,6 +810,283 @@ fn a_player_who_leaves_or_loses_the_connection_is_confirmed_at_once() {
     }
 }
 
+/// Players 0 and 1 share House one, player 2 has House two.
+fn shared_world(general: &str) -> (Simulation, RuleSet, InternedId, InternedId) {
+    let (mut sim, rules, one, two) = phase_world(general);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+    sim.session.install_network_timing(40);
+    sim.session
+        .install_network_command_timing(0, std::num::NonZeroU8::new(5).unwrap(), [0, 1, 2]);
+    sim.session
+        .install_shared_house_sources_for_test(vec![0, 0, 1], Some(0));
+    (sim, rules, one, two)
+}
+
+/// `sender`'s command, as its record executes on every peer.
+fn send(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    sender: i8,
+    house: InternedId,
+    command: Command,
+) -> Result<(), CommandRefusal> {
+    let mut effects = crate::sim::world::FrameEffects::default();
+    sim.apply_command_with_overlays(
+        crate::sim::command::CommandSender::Player(Some(sender)),
+        house,
+        &command,
+        rules,
+        None,
+        &mut effects,
+    )
+}
+
+fn drafted(base: &[u8], picks: &[u8]) -> Command {
+    Command::DropshipDraft {
+        picks: picks.to_vec(),
+        base: base.to_vec(),
+    }
+}
+
+fn continued(base: &[u8], picks: &[u8]) -> Command {
+    Command::DropshipLoadout {
+        picks: picks.to_vec(),
+        base: base.to_vec(),
+    }
+}
+
+#[test]
+fn teammates_who_choose_at_once_keep_each_others_units() {
+    let (mut sim, rules, one, _) = shared_world("");
+    let slots = |sim: &Simulation| {
+        let draft = sim.dropship_picks(one);
+        let ids: Vec<_> = draft
+            .slots()
+            .iter()
+            .map(|slot| slot.as_ref().map(|ty| ty.id.clone()))
+            .collect();
+        (ids, draft.money())
+    };
+    let is = |ids: [Option<&str>; 5], money| (ids.map(|id| id.map(str::to_owned)).to_vec(), money);
+    // Both buy into the first slot before they see each other's unit.
+    let turn = |sim: &mut Simulation, sender, base: &[u8], picks: &[u8]| {
+        assert_eq!(send(sim, &rules, sender, one, drafted(base, picks)), Ok(()));
+    };
+    turn(&mut sim, 0, &[], &[1]);
+    turn(&mut sim, 1, &[], &[0]);
+    assert_eq!(
+        slots(&sim),
+        is([Some("MTNK"), Some("E1"), None, None, None], 100)
+    );
+    // There is no money for a third; the units already there stay.
+    turn(&mut sim, 0, &[1], &[1, 0]);
+    assert_eq!(
+        slots(&sim),
+        is([Some("MTNK"), Some("E1"), None, None, None], 100)
+    );
+    // One sells the tank, so the rest move up; the other, who has not seen
+    // it, moves the infantry to the last slot.
+    turn(&mut sim, 1, &[1, 0], &[0]);
+    turn(&mut sim, 0, &[1, 0], &[1, 255, 255, 255, 0]);
+    assert_eq!(slots(&sim), is([Some("E1"), None, None, None, None], 800));
+    // One moves it, the other sells it where they last saw it.
+    turn(&mut sim, 0, &[0], &[255, 255, 0]);
+    turn(&mut sim, 1, &[0], &[]);
+    assert_eq!(slots(&sim), is([None; 5], 1000));
+    assert_eq!(sim.session.dropship_loadouts().records_heard(0), 4);
+    assert_eq!(sim.session.dropship_loadouts().records_heard(1), 3);
+}
+
+#[test]
+fn a_change_made_without_seeing_a_teammates_loses_no_unit() {
+    let ini = format!(
+        "{RULES}[VehicleTypes]\n0=MTNK\n1=HTNK\n2=TNK2\n3=TNKA\n4=TNKB\n5=TNKC\n6=TNKD\n\
+         [TNKA]\nCost=100\nTechLevel=1\nOwner=Americans\nSize=6\n\
+         [TNKB]\nCost=300\nTechLevel=1\nOwner=Americans\n\
+         [TNKC]\nCost=500\nTechLevel=1\nOwner=Americans\n\
+         [TNKD]\nCost=900\nTechLevel=1\nOwner=Americans\n"
+    );
+    let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
+    let mut sim = Simulation::with_seed(7);
+    let house = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(house, 0, Some(house), true, 2000, 10));
+    let basic = parse_basic_section(&IniFile::from_str("[Basic]\nStartingDropships=2\n"));
+    sim.read_map_dropship_loadouts(&basic, &rules);
+    let candidates = sim.dropship_candidates(&rules, house);
+    let tank = |id: &str| ty(ObjectCategory::Vehicle, id);
+    let pick = |letter: char| match letter {
+        '.' => SlotPick::Empty,
+        '0'..='9' => SlotPick::Initial(letter as u8 - b'0'),
+        'e' => SlotPick::Bought(e1()),
+        letter => SlotPick::Bought(tank(&format!("TNK{}", letter.to_ascii_uppercase()))),
+    };
+    let keys = sim.session.dropship_loadouts();
+    // The House's picks after a change from `base` to `picks`, a letter for
+    // each slot: `.` is empty, a digit an initial unit. Dropship 1 takes no
+    // unit over size 3 when `limited`.
+    let changed = |now: &str, base: &str, picks: &str, limited: bool| {
+        let list = |text: &str| text.chars().map(pick).collect::<Vec<_>>();
+        let mut draft = sim.dropship_draft(house);
+        if limited {
+            draft.limits[0] = 3;
+        }
+        for (slot, unit) in list(now).into_iter().enumerate() {
+            let (ty, origin) = match unit {
+                SlotPick::Bought(ty) => (ty, SlotOrigin::Bought),
+                SlotPick::Initial(n) => (e1(), SlotOrigin::Initial(n)),
+                _ => continue,
+            };
+            draft.restore(keys, &rules, slot, &ty, origin);
+        }
+        draft.apply_change(keys, &rules, &candidates, &list(base), &list(picks));
+        let shown: String = draft
+            .slot_picks()
+            .iter()
+            .map(|unit| match unit {
+                SlotPick::Bought(ty) if *ty == e1() => 'e',
+                SlotPick::Bought(ty) => ty.id.chars().last().unwrap().to_ascii_lowercase(),
+                SlotPick::Initial(n) => char::from(b'0' + n),
+                _ => '.',
+            })
+            .collect();
+        let worth: i32 = draft.picks().map(|ty| draft.price(ty, &rules)).sum();
+        assert_eq!(draft.money(), 2000 - worth, "{now} {base} {picks}");
+        shown
+    };
+    let check = |now: &str, base: &str, picks: &str, result: &str| {
+        let limited = now.len() > 5;
+        let shown = changed(now, base, picks, limited);
+        assert_eq!(shown.trim_end_matches('.'), result, "{now} {base} {picks}");
+    };
+    // An initial unit both sold is gone once; both swapped two.
+    check("1", "01", "1", "1");
+    check("10", "01", "10", "10");
+    // Dropped on slot 0, a unit shifts the others down, but a teammate took
+    // the last slot: the new one goes to dropship 2 and no other is lost.
+    check("0123e", "0123", "b0123", "3012eb");
+    // With dropship 2 full as well, only the new one is left out.
+    check("0123eeeeee", "0123", "b0123", "3012eeeeee");
+    // `a` is too big for dropship 1: moved to a slot that a teammate took,
+    // it stays in dropship 2. A new one finds no room.
+    check(".....a...e", ".....a", ".........a", ".....a...e");
+    check(".....eeeee", ".....eeee", ".....eeeea", ".....eeeee");
+    // A teammate spent the money: the unit that `d` would replace stays.
+    check("ccbbe", "cebbe", "debbe", "ccbbe");
+    // So does one that a teammate had shifted down.
+    check("eccbb", "ccbb", "dcbb", "eccbb");
+    // One unit that both sold is sold once, among others like it too.
+    check("ee", "eee", "ee", "ee");
+    check("eeb", "eeeeb", "eeb", "eeb");
+    check("beee", "eee", "ee", "be.e");
+    // `a` finds slot 6 taken, and dropship 1 cannot hold it: it keeps its
+    // place, and `e`, moved there, stays in dropship 1.
+    check("e....abbbb", "e....a", ".....ea", "e....abbbb");
+}
+
+#[test]
+fn the_first_continue_locks_a_shared_loadout_with_every_teammates_units() {
+    let (mut sim, rules, one, two) = shared_world("DropshipStartCountdown=0\n");
+    assert_eq!(sim.house_player_count(one), 2);
+    assert_eq!(send(&mut sim, &rules, 0, one, drafted(&[], &[0])), Ok(()));
+    assert_eq!(
+        send(&mut sim, &rules, 1, one, drafted(&[0], &[0, 1])),
+        Ok(())
+    );
+    // Player 0 has not seen the tank yet, and changed nothing since.
+    assert_eq!(
+        send(&mut sim, &rules, 0, one, continued(&[0], &[0])),
+        Ok(())
+    );
+    let loadouts = sim.session.dropship_loadouts();
+    assert_eq!(loadouts.loadout(one, 0), &[e1(), mtnk()]);
+    assert_eq!(loadouts.continued_senders().collect::<Vec<_>>(), [0]);
+    assert_eq!(credit_income::available_money(&sim.houses, one), 100);
+    for late in [continued(&[0, 1], &[1]), drafted(&[0, 1], &[1])] {
+        assert_eq!(
+            send(&mut sim, &rules, 1, one, late),
+            Err(CommandRefusal::Other)
+        );
+    }
+    assert_eq!(credit_income::available_money(&sim.houses, one), 100);
+    step(&mut sim, &rules, 1);
+    assert!(sim.dropship_phase_active(), "House two still chooses");
+    assert_eq!(send(&mut sim, &rules, 2, two, continued(&[], &[])), Ok(()));
+    step(&mut sim, &rules, 1);
+    assert!(!sim.dropship_phase_active());
+    assert_eq!(sim.session.dropship_loadouts().records_heard(0), 0);
+}
+
+#[test]
+fn a_teammate_goes_on_choosing_until_the_last_of_them_is_gone() {
+    for command in [Command::ExitMatch, Command::RemovePlayer { source: 0 }] {
+        let (mut sim, rules, one, two) = shared_world("DropshipWait=All\n");
+        assert_eq!(send(&mut sim, &rules, 0, one, drafted(&[], &[0])), Ok(()));
+        let sender = if command == Command::ExitMatch { 0 } else { 1 };
+        assert_eq!(send(&mut sim, &rules, 0, one, Command::Destruct), Ok(()));
+        assert_eq!(send(&mut sim, &rules, sender, one, command), Ok(()));
+        step(&mut sim, &rules, 1);
+        assert_eq!(sim.dropship_players(), [one, two]);
+        assert_eq!(sim.house_player_count(one), 1);
+        assert!(!sim.session.dropship_loadouts().has_committed(one));
+        assert!(matches!(
+            sim.dropship_countdown(&rules.general),
+            Some(LoadoutCountdown::Choosing(Some(_)))
+        ));
+        assert_eq!(
+            send(&mut sim, &rules, 1, one, drafted(&[0], &[0, 1])),
+            Ok(())
+        );
+        // The last one is lost too: the picks are confirmed at once.
+        let lost = Command::RemovePlayer { source: 1 };
+        assert_eq!(send(&mut sim, &rules, 2, two, lost), Ok(()));
+        step(&mut sim, &rules, 1);
+        let loadouts = sim.session.dropship_loadouts();
+        assert_eq!(loadouts.loadout(one, 0), &[e1(), mtnk()]);
+        assert!(sim.dropship_receivers() == [two]);
+    }
+}
+
+#[test]
+fn a_house_whose_player_left_dies_as_the_battle_starts() {
+    let (mut sim, rules, one, two) = phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
+    step(&mut sim, &rules, 60);
+    let flag = |sim: &mut Simulation, frame| sim.houses.get_mut(&two).unwrap().flag_to_die(frame);
+    assert!(flag(&mut sim, 60));
+    sim.commit_dropship_loadout(one, &[], &rules);
+    step(&mut sim, &rules, 1);
+    assert!(!sim.dropship_phase_active());
+    assert!(sim.houses.get_mut(&two).unwrap().take_due_to_die(61));
+}
+
+#[test]
+fn partners_who_hold_two_starts_get_the_loadout_at_their_base() {
+    let (mut sim, rules, one, two) = phase_world("");
+    let slots = sim.session.start_slot_houses_mut_for_test();
+    slots.extend([(0, one), (1, one), (2, two)]);
+    let at = |index: u32, cell: u16| {
+        let waypoint = crate::map::waypoints::Waypoint {
+            index,
+            rx: cell,
+            ry: cell,
+        };
+        (index, waypoint)
+    };
+    sim.session
+        .install_waypoints(&[at(0, 10), at(1, 40), at(2, 70)].into());
+    assert_eq!(sim.dropship_start_cell(one), Some((10, 10)));
+    let house = sim.houses.get_mut(&one).unwrap();
+    house.set_base_center_for_test(Some((40, 40)));
+    assert_eq!(sim.dropship_start_slot(one), Some(1));
+    assert_eq!(sim.dropship_start_cell(one), Some((40, 40)));
+    // Their yard moves the base centre before the later dropships land.
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    let house = sim.houses.get_mut(&one).unwrap();
+    house.set_base_center_for_test(None);
+    assert_eq!(sim.dropship_start_cell(one), Some((40, 40)));
+}
+
 #[test]
 fn a_defeated_player_neither_chooses_nor_gets_a_delivery() {
     let (mut sim, _, one, two) = phase_world("");
@@ -1154,7 +1432,10 @@ fn two_peers_applying_the_same_events_stay_in_sync() {
         sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::Player(None),
             house,
-            &Command::DropshipLoadout { picks },
+            &Command::DropshipLoadout {
+                picks,
+                base: Vec::new(),
+            },
             rules,
             None,
             &mut effects,
@@ -1211,7 +1492,7 @@ fn drafts_keep_each_players_picks_until_the_phase_closes() {
         phase_world("DropshipCountdown=10\nDropshipStartCountdown=0\n");
     let draft = |sim: &mut Simulation, house: InternedId, picks: &[u8]| {
         let record = sim
-            .encode_dropship_draft_record(house, picks)
+            .encode_dropship_draft_record(house, picks, &[])
             .expect("an encodable draft");
         assert_eq!(
             record.opcode(),
@@ -1225,6 +1506,7 @@ fn drafts_keep_each_players_picks_until_the_phase_closes() {
             house,
             &Command::DropshipDraft {
                 picks: decoded.picks,
+                base: decoded.base,
             },
             &rules,
             None,

@@ -573,6 +573,11 @@ impl MessageList {
         self.show_notice_with_cadence(slot, post, NoticeCadence::Settled, now_ms, measure);
     }
 
+    /// The status notice `slot` shows, for a page that draws no message rows.
+    pub fn notice(&self, slot: NoticeSlot) -> Option<&str> {
+        self.notices[slot as usize].shown.as_deref()
+    }
+
     /// Like [`Self::show_notice`], with explicit [`NoticeCadence`] so live
     /// catch-up progress can appear, update in place, and clear cleanly without
     /// waiting a full second on every percentage tick.

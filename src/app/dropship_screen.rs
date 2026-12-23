@@ -676,7 +676,9 @@ pub(crate) struct DropshipScreen {
     hangar_scale: i32,
     /// The draft's record as the match has it or is about to.
     sent: Vec<u8>,
-    /// Until this frame a draft of this player's may still be on its way.
+    /// This player's records have arrived once the match has heard this many
+    /// of them, or by frame `sent_until` at the latest.
+    awaiting: u32,
     sent_until: u64,
     /// The layout editor's buttons are this wide: the longer label fits.
     edit_button_width: i32,
@@ -871,6 +873,7 @@ impl DropshipScreen {
             edit_status: None,
             edit_status_until_ms: 0,
             sent: Vec::new(),
+            awaiting: 0,
             sent_until: 0,
             edit_button_width: ["VERA:LayoutEditSave", "VERA:LayoutEditReset"]
                 .map(|key| renderer.bit_font.text_width(&crate::i18n::tr(key)) as i32 + 10)
@@ -1518,10 +1521,49 @@ impl DropshipScreen {
 
     /// Players who share a House share its loadout: `draft`, the House's
     /// picks as the match has them at frame `tick`, shows here when a
-    /// teammate changed them, once none of this player's own are on the way.
-    fn follow_teammates(&mut self, draft: &LoadoutDraft, tick: u64) {
-        if tick > self.sent_until && record_picks(draft, &self.candidates) != self.sent {
-            self.show(draft.clone());
+    /// teammate changed them, once the match has `heard` all this player
+    /// sent. A press, and a unit in the hand that the change left alone, go
+    /// on.
+    fn follow_teammates(
+        &mut self,
+        draft: &LoadoutDraft,
+        heard: u32,
+        tick: u64,
+        keys: &crate::sim::dropship_loadout::DropshipLoadouts,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        if heard < self.awaiting && tick <= self.sent_until {
+            return;
+        }
+        self.awaiting = heard;
+        let picks = record_picks(draft, &self.candidates);
+        if picks == self.sent {
+            return;
+        }
+        self.sent = picks;
+        self.draft = draft.clone();
+        let Some(Drag {
+            ty,
+            origin,
+            source: DragSource::Slot(slot),
+            active,
+            ..
+        }) = self.drag.as_ref()
+        else {
+            return;
+        };
+        let there = self.draft.slots().get(*slot).and_then(Option::as_ref) == Some(ty);
+        let stays = match active {
+            true => {
+                there
+                    && self.draft.origin(*slot) == *origin
+                    && self.draft.lift(keys, rules, *slot).is_some()
+            }
+            false => there,
+        };
+        if !stays {
+            self.drag = None;
+            self.pressed = None;
         }
     }
 
@@ -1636,7 +1678,8 @@ pub(crate) fn commit_picks_so_far(match_state: &mut crate::app::match_runtime::s
     let draft = screen.settled(sim.session().dropship_loadouts(), &runtime.resources.rules);
     let picks = record_picks(&draft, &screen.candidates);
     let owner = sim.interner().resolve(screen.house).to_owned();
-    let issued = match_state.try_schedule_command(&owner, Command::DropshipLoadout { picks });
+    let base = screen.sent.clone();
+    let issued = match_state.try_schedule_command(&owner, Command::DropshipLoadout { picks, base });
     if issued.is_some()
         && let Some(screen) = match_state.dropship_screen.as_mut()
     {
@@ -1679,6 +1722,7 @@ fn record_picks(draft: &LoadoutDraft, candidates: &[LoadoutType]) -> Vec<u8> {
 /// picks made before. Returns whether the battle has begun, which closes it.
 pub(crate) fn service(match_state: &mut crate::app::match_runtime::state::MatchState) -> bool {
     let rejoining = rejoining(match_state);
+    await_records_after_an_outage(match_state);
     if wait(match_state) == Some(Wait::Over) {
         match_state.dropship_screen = None;
         return true;
@@ -1697,20 +1741,28 @@ pub(crate) fn service(match_state: &mut crate::app::match_runtime::state::MatchS
         screen.committed = accepted;
         return false;
     }
-    if !screen.committed
-        && sim.session().shares_houses()
-        && let Some(draft) = loadouts.sent_draft(screen.house)
-    {
-        screen.follow_teammates(draft, sim.session().tick());
+    if screen.committed {
+        return false;
     }
-    let draft = screen.settled(loadouts, &runtime.resources.rules);
+    let rules = &runtime.resources.rules;
+    let draft = screen.settled(loadouts, rules);
     let picks = record_picks(&draft, &screen.candidates);
-    if screen.committed || picks == screen.sent {
+    let heard = sim
+        .session()
+        .local_shared_house_source()
+        .map_or(0, |sender| loadouts.records_heard(sender));
+    if picks == screen.sent {
+        if sim.session().shares_houses()
+            && let Some(draft) = loadouts.sent_draft(screen.house)
+        {
+            screen.follow_teammates(draft, heard, sim.session().tick(), loadouts, rules);
+        }
         return false;
     }
     let owner = sim.interner().resolve(screen.house).to_owned();
     let command = Command::DropshipDraft {
         picks: picks.clone(),
+        base: screen.sent.clone(),
     };
     if let Some(tick) = match_state.try_schedule_command(&owner, command) {
         let until = crate::app::input::commands::command_executed_by(
@@ -1720,10 +1772,35 @@ pub(crate) fn service(match_state: &mut crate::app::match_runtime::state::MatchS
         );
         if let Some(screen) = match_state.dropship_screen.as_mut() {
             screen.sent = picks;
+            screen.awaiting = screen.awaiting.max(heard) + 1;
             screen.sent_until = until;
         }
     }
     false
+}
+
+/// While the connection is down or the game catches up, the records this
+/// player sent still wait to join the match, past the frame they were due by.
+fn await_records_after_an_outage(match_state: &mut crate::app::match_runtime::state::MatchState) {
+    let (Some(live), Some(runtime)) = (
+        match_state.live_network.as_ref(),
+        match_state.sim_runtime.runtime(),
+    ) else {
+        return;
+    };
+    let session = runtime.simulation.session();
+    let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
+    if live.recovery_status(now, session.binary_frame()).is_none() {
+        return;
+    }
+    let until = crate::app::input::commands::command_executed_by(
+        &match_state.sim_runtime,
+        Some(live),
+        session.tick(),
+    );
+    if let Some(screen) = match_state.dropship_screen.as_mut() {
+        screen.sent_until = screen.sent_until.max(until);
+    }
 }
 
 /// Where the players' shared wait stands, in the loadout phase's own time.
@@ -1777,8 +1854,61 @@ pub(crate) fn phase_wait(
         .dropship_players()
         .into_iter()
         .filter(|&house| house != ready && !loadouts.has_committed(house))
-        .count();
+        .map(|house| sim.house_player_count(house))
+        .sum();
     Wait::Others { pending, seconds }
+}
+
+/// The screen's status line, and whether the start countdown runs: what the
+/// connection is going through, else the wait, after the name of the
+/// teammate who confirmed the loadout for this player too.
+fn status_line(
+    match_state: &crate::app::match_runtime::state::MatchState,
+) -> Option<(String, bool)> {
+    let connection = match_state
+        .messages
+        .list()
+        .notice(crate::ui::messages::NoticeSlot::Network);
+    if let Some(notice) = connection {
+        return Some((notice.to_owned(), false));
+    }
+    let wait = wait(match_state)?;
+    let text = wait_text(&wait)?;
+    let text = match teammate_who_continued(match_state) {
+        Some(name) => {
+            let continued =
+                crate::i18n::tr_fill("VERA:DropshipTeammateContinued", &[("name", &name)]);
+            format!("{continued} {text}")
+        }
+        None => text,
+    };
+    Some((text, matches!(wait, Wait::Starting(_))))
+}
+
+/// The teammate on this player's House who confirmed its loadout.
+fn teammate_who_continued(
+    match_state: &crate::app::match_runtime::state::MatchState,
+) -> Option<String> {
+    let screen = match_state.dropship_screen.as_ref()?;
+    let sim = &match_state.sim_runtime.runtime()?.simulation;
+    let own = sim.session().local_shared_house_source()?;
+    let session = &match_state.session;
+    let index = session
+        .network_owner_sources(sim.interner().resolve(screen.house))
+        .into_iter()
+        .find(|&index| {
+            session.network_source_sender(index).is_some_and(|sender| {
+                sender != own
+                    && sim
+                        .session()
+                        .dropship_loadouts()
+                        .continued_senders()
+                        .any(|other| other == sender)
+            })
+        })?;
+    Some(crate::app::match_runtime::network_match::participant_name(
+        session, index,
+    ))
 }
 
 /// The status line for `wait`.
@@ -2320,7 +2450,7 @@ pub(crate) fn render(
         .as_ref()
         .filter(|_| now < screen.edit_status_until_ms)
         .cloned()
-        .or_else(|| wait_text(&wait(&state.match_state)?));
+        .or_else(|| Some(status_line(&state.match_state)?.0));
     if let Some(mut status) = status {
         let width = (layout.cameo_origin[0] - 16).clamp(0, bg[0]) as u32;
         if renderer.bit_font.text_width(&status) > width {
@@ -4597,20 +4727,22 @@ fn render_remastered(
     let hint_scale = neo_fit_scale(renderer, &hint, 1.0 * u, lay.hint[2], TextWeight::Regular);
     let hint_y = lay.hint[1]
         + (lay.hint[3] - (renderer.bit_font.cell_height() * hint_scale).round() as i32) / 2;
-    neo_text_centered(
-        &mut texts,
-        renderer,
-        &hint,
-        lay.hint[0] + lay.hint[2] / 2,
-        hint_y,
-        hint_scale,
-        if hovered_continue && !disabled_continue {
-            pal.accent_hi
-        } else {
-            pal.accent
-        },
-        TextWeight::Regular,
-    );
+    if !disabled_continue {
+        neo_text_centered(
+            &mut texts,
+            renderer,
+            &hint,
+            lay.hint[0] + lay.hint[2] / 2,
+            hint_y,
+            hint_scale,
+            if hovered_continue {
+                pal.accent_hi
+            } else {
+                pal.accent
+            },
+            TextWeight::Regular,
+        );
+    }
 
     let edit_status = screen
         .edit_status
@@ -4620,10 +4752,9 @@ fn render_remastered(
     let status_parts: Option<(String, [f32; 3], bool)> = edit_status
         .map(|text| (text, pal.accent_hi, false))
         .or_else(|| {
-            let wait = wait(&state.match_state)?;
-            let starting = matches!(wait, Wait::Starting(_));
+            let (text, starting) = status_line(&state.match_state)?;
             let color = if starting { pal.accent_hi } else { pal.focus };
-            Some((wait_text(&wait)?, color, starting))
+            Some((text, color, starting))
         });
     if let Some((status, color, starting)) = status_parts {
         let sr = lay.status;
@@ -5212,6 +5343,7 @@ mod tests {
             remastered_art: None,
             hangar_scale: 1,
             sent: Vec::new(),
+            awaiting: 0,
             sent_until: 0,
             edit_button_width: EDIT_BUTTON_WIDTH,
         };
@@ -5339,17 +5471,72 @@ mod tests {
     fn a_teammates_picks_show_once_the_players_own_have_arrived() {
         let (mut s, keys, rules) = screen(2000);
         let fresh = s.draft.clone();
-        let mut theirs = fresh.clone();
-        theirs.add(&keys, &rules, &s.candidates[1].clone());
-        // This player's own pick is on its way, due by frame 40.
+        let mut both = fresh.clone();
+        // This player's own pick is on its way, due by frame 90.
         s.draft.add(&keys, &rules, &s.candidates[0].clone());
         s.sent = record_picks(&s.draft, &s.candidates);
-        s.sent_until = 40;
-        s.follow_teammates(&fresh, 40);
+        s.awaiting = 1;
+        s.sent_until = 90;
+        s.follow_teammates(&fresh, 0, 40, &keys, &rules);
         assert_eq!(ids(&s)[0], Some("E1"));
-        s.follow_teammates(&theirs, 41);
-        assert_eq!(ids(&s)[0], Some("MTNK"));
-        assert_eq!(s.sent, record_picks(&theirs, &s.candidates));
+        // It arrives, with a teammate's: both show, long before frame 90.
+        both.add(&keys, &rules, &s.candidates[0].clone());
+        both.add(&keys, &rules, &s.candidates[1].clone());
+        s.follow_teammates(&both, 1, 41, &keys, &rules);
+        assert_eq!(ids(&s)[..2], [Some("E1"), Some("MTNK")]);
+        assert_eq!(s.sent, record_picks(&both, &s.candidates));
+        // One that never arrived is given up at its frame.
+        s.awaiting = 2;
+        s.follow_teammates(&fresh, 1, 90, &keys, &rules);
+        assert_eq!(ids(&s)[0], Some("E1"));
+        s.follow_teammates(&fresh, 1, 91, &keys, &rules);
+        assert_eq!(ids(&s)[0], None);
+    }
+
+    #[test]
+    fn a_teammates_change_leaves_the_unit_in_the_hand() {
+        // A unit dragged from the list lands beside the teammate's.
+        let (mut s, keys, rules) = screen(2000);
+        let mut theirs = s.draft.clone();
+        theirs.add(&keys, &rules, &s.candidates[0].clone());
+        s.pointer(MTNK, SIZE, Some(true), &keys, &rules);
+        s.pointer(SLOT_7, SIZE, None, &keys, &rules);
+        s.follow_teammates(&theirs, 0, 1, &keys, &rules);
+        s.pointer(SLOT_7, SIZE, Some(false), &keys, &rules);
+        assert_eq!(ids(&s)[0], Some("E1"));
+        assert_eq!(ids(&s)[7], Some("MTNK"));
+
+        // So does one dragged from a slot, unless the teammate sold it.
+        for sold in [false, true] {
+            let (mut s, keys, rules) = screen(2000);
+            s.draft.add(&keys, &rules, &s.candidates[1].clone());
+            s.sent = record_picks(&s.draft, &s.candidates);
+            let mut theirs = s.draft.clone();
+            theirs.add(&keys, &rules, &s.candidates[0].clone());
+            if sold {
+                theirs.remove(&keys, &rules, 0);
+            }
+            s.pointer(SLOT_0, SIZE, Some(true), &keys, &rules);
+            s.pointer(SLOT_7, SIZE, None, &keys, &rules);
+            s.follow_teammates(&theirs, 0, 1, &keys, &rules);
+            s.pointer(SLOT_7, SIZE, Some(false), &keys, &rules);
+            let expected = if sold {
+                (Some("E1"), None, None)
+            } else {
+                (None, Some("E1"), Some("MTNK"))
+            };
+            assert_eq!((ids(&s)[0], ids(&s)[1], ids(&s)[7]), expected);
+        }
+
+        // A click on Continue survives a change between press and release.
+        let (mut s, keys, rules) = screen(2000);
+        let mut theirs = s.draft.clone();
+        theirs.add(&keys, &rules, &s.candidates[0].clone());
+        let button = s.layout.continue_button;
+        let at = [button[0] + button[2] / 2, button[1] + button[3] / 2];
+        s.pointer(at, SIZE, Some(true), &keys, &rules);
+        s.follow_teammates(&theirs, 0, 1, &keys, &rules);
+        assert!(s.pointer(at, SIZE, Some(false), &keys, &rules));
     }
 
     #[test]

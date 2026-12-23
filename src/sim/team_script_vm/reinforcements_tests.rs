@@ -2079,7 +2079,10 @@ fn the_engines_dropships_land_a_loadout_one_after_the_other() {
 
     // One GI in each dropship, never confirmed: the countdown accepts them.
     let picks = vec![0, 255, 255, 255, 255, 0];
-    let draft = CommandEnvelope::new(house, 1, Command::DropshipDraft { picks });
+    let draft = CommandEnvelope::new(house, 1, Command::DropshipDraft {
+            picks,
+            base: Vec::new(),
+        });
     sim.advance_tick(&[draft], Some(&rules), None, None, 67);
     while sim.dropship_phase_active() {
         assert!(sim.session().tick() < 400, "the countdown ends");

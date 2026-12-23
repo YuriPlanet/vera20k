@@ -561,8 +561,11 @@ pub const VERA_MODULE_MESSAGE_PAYLOAD_LEN: u8 = 2 + MODULE_MESSAGE_BYTES as u8;
 /// VERA-only: one House's dropship candidate indices, issued once at start.
 /// 0x36 is Move Together and 0x37 the planning batch, so this record sits after them.
 pub const VERA_DROPSHIP_LOADOUT_OPCODE: u8 = 0x38;
-/// Count followed by up to fifteen indices, with zero padding.
-pub const VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN: u8 = 16;
+/// The picks, then the picks they were changed from: each a count followed by
+/// up to fifteen indices, with zero padding.
+pub const VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN: u8 = 2 * DROPSHIP_PICKS_LEN as u8;
+/// One pick list in a 0x38 or 0x39 body.
+const DROPSHIP_PICKS_LEN: usize = 16;
 /// VERA-only: one House's dropship picks so far while it still chooses. It
 /// moves no money: the countdown's end accepts the last one, and observers,
 /// live watchers and replays show it. Same body as 0x38.
@@ -1055,6 +1058,9 @@ pub struct DropshipLoadoutRecord {
     pub house_id: i8,
     pub frame: i32,
     pub picks: Vec<u8>,
+    /// The picks the player changed them from. Players who share a House
+    /// choose at once, so only what differs is applied to the House's picks.
+    pub base: Vec<u8>,
 }
 
 impl DropshipLoadoutRecord {
@@ -1076,12 +1082,14 @@ impl DropshipLoadoutRecord {
     }
 
     fn encode_as(&self, opcode: u8) -> Option<CommandRecord> {
-        if self.picks.len() > 15 {
-            return None;
-        }
         let mut payload = [0u8; VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN as usize];
-        payload[0] = self.picks.len() as u8;
-        payload[1..1 + self.picks.len()].copy_from_slice(&self.picks);
+        for (list, body) in [&self.picks, &self.base]
+            .into_iter()
+            .zip(payload.chunks_exact_mut(DROPSHIP_PICKS_LEN))
+        {
+            body.get_mut(1..1 + list.len())?.copy_from_slice(list);
+            body[0] = list.len() as u8;
+        }
         CommandRecord::encode(opcode, i32::from(self.house_id), self.frame, &payload).ok()
     }
 
@@ -1090,14 +1098,17 @@ impl DropshipLoadoutRecord {
             return None;
         }
         let payload = &record.payload()[..usize::from(VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN)];
-        let count = usize::from(payload[0]);
-        if count > 15 || payload[1 + count..].iter().any(|&byte| byte != 0) {
-            return None;
-        }
+        let (picks, base) = payload.split_at(DROPSHIP_PICKS_LEN);
+        let list = |body: &[u8]| {
+            let (list, padding) = body[1..].split_at_checked(usize::from(body[0]))?;
+            padding.iter().all(|&byte| byte == 0).then(|| list.to_vec())
+        };
+        let (picks, base) = (list(picks)?, list(base)?);
         Some(Self {
             house_id: record.house_id(),
             frame: record.frame_stamp(),
-            picks: payload[1..1 + count].to_vec(),
+            picks,
+            base,
         })
     }
 }
@@ -2195,11 +2206,12 @@ pub enum Command {
         mutation: SelectionMutation,
         planning: bool,
     },
-    /// One ordered loadout event from the header's issuing House.
-    DropshipLoadout { picks: Vec<u8> },
+    /// One ordered loadout event from the header's issuing House: its picks,
+    /// and the ones they were changed from.
+    DropshipLoadout { picks: Vec<u8>, base: Vec<u8> },
     /// The issuing House's picks while it still chooses (0x39), shown to
     /// observers, watchers and replays. Presentation only.
-    DropshipDraft { picks: Vec<u8> },
+    DropshipDraft { picks: Vec<u8>, base: Vec<u8> },
 }
 
 /// A local selection clears first, removes individual members, then

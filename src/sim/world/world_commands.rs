@@ -1883,19 +1883,25 @@ impl Simulation {
             }
             // The picks of a player still choosing in the loadout phase: the
             // draft so far (0x39), and the ones they continue with (0x38).
-            Command::DropshipLoadout { picks } | Command::DropshipDraft { picks } => {
+            Command::DropshipLoadout { picks, base } | Command::DropshipDraft { picks, base } => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);
                 };
                 if !self.dropship_phase_active()
                     || !self.dropship_players().contains(&owner)
                     || self.session.dropship_loadouts().has_committed(owner)
-                    || picks.len() > 15
+                    || picks.len().max(base.len()) > 15
                 {
                     return Err(CommandRefusal::Other);
                 }
-                self.draft_dropship_slots(owner, picks, rules);
-                if matches!(cmd, Command::DropshipLoadout { .. }) {
+                let continues = matches!(cmd, Command::DropshipLoadout { .. });
+                self.change_dropship_slots(owner, base, picks, rules);
+                if let Some(sender) = executing_sender(&self.session, &self.houses, sender, owner) {
+                    self.session
+                        .dropship_loadouts_mut()
+                        .hear(sender, continues);
+                }
+                if continues {
                     let slots = self.dropship_picks(owner).slot_picks();
                     self.commit_dropship_slots(owner, &slots, rules);
                 }

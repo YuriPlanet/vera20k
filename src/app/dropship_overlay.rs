@@ -110,6 +110,30 @@ fn rows(sim: &Simulation, look: impl Fn(InternedId) -> (String, [f32; 3])) -> Ve
         .collect()
 }
 
+/// The players who share `house` and are still connected, by name; `None` for
+/// a House one player has.
+fn teammates(
+    session: &crate::app::match_runtime::session::MatchSession,
+    sim: &Simulation,
+    house: InternedId,
+) -> Option<String> {
+    let sources = session.network_owner_sources(sim.interner().resolve(house));
+    if sources.len() < 2 {
+        return None;
+    }
+    let timing = sim.session().network_command_timing()?;
+    let names: Vec<_> = sources
+        .into_iter()
+        .filter(|&index| {
+            session
+                .network_source_sender(index)
+                .is_some_and(|sender| timing.admits_source(sender))
+        })
+        .map(|index| crate::app::match_runtime::network_match::participant_name(session, index))
+        .collect();
+    (!names.is_empty()).then(|| names.join(" + "))
+}
+
 /// The players choosing, in House order, by the names and colours this match
 /// shows them in.
 pub(crate) fn players(match_state: &MatchState, strings: &Strings) -> Vec<Row> {
@@ -127,13 +151,15 @@ pub(crate) fn players(match_state: &MatchState, strings: &Strings) -> Vec<Row> {
     );
     rows(sim, |house| {
         let country = sim.houses().get(&house).and_then(|state| state.country());
-        let name = sources.ui_name(sim, house, country, |country| {
-            crate::app::presentation::house_ui::country_display_name(
-                Some(rules),
-                strings.table(),
-                sim,
-                country,
-            )
+        let name = teammates(&match_state.session, sim, house).unwrap_or_else(|| {
+            sources.ui_name(sim, house, country, |country| {
+                crate::app::presentation::house_ui::country_display_name(
+                    Some(rules),
+                    strings.table(),
+                    sim,
+                    country,
+                )
+            })
         });
         let rgb = sources.text_rgb(sim, house).map(|c| f32::from(c) / 255.0);
         (name, rgb)

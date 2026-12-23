@@ -1603,6 +1603,7 @@ impl Simulation {
         &self,
         command_owner: InternedId,
         picks: &[u8],
+        base: &[u8],
     ) -> Option<CommandRecord> {
         if !self.houses.contains_key(&command_owner) {
             return None;
@@ -1611,6 +1612,7 @@ impl Simulation {
             house_id: command_sender(&self.session, &self.houses, command_owner)?,
             frame: self.session.binary_frame() as i32,
             picks: picks.to_vec(),
+            base: base.to_vec(),
         }
         .encode()
     }
@@ -1620,6 +1622,7 @@ impl Simulation {
         &self,
         command_owner: InternedId,
         picks: &[u8],
+        base: &[u8],
     ) -> Option<CommandRecord> {
         if !self.houses.contains_key(&command_owner) {
             return None;
@@ -1628,6 +1631,7 @@ impl Simulation {
             house_id: command_sender(&self.session, &self.houses, command_owner)?,
             frame: self.session.binary_frame() as i32,
             picks: picks.to_vec(),
+            base: base.to_vec(),
         }
         .encode_draft()
     }
@@ -1783,6 +1787,24 @@ pub(super) fn house_keeps_other_sender(
         .any(|(other, other_house)| {
             other_house == house && other != sender && timing.admits_source(other)
         })
+}
+
+impl Simulation {
+    /// How many players control `house`: more than one with VERA shared
+    /// control, less those who left; one without network senders.
+    pub fn house_player_count(&self, house: InternedId) -> usize {
+        let (Some(timing), Some(index)) = (
+            self.session.network_command_timing(),
+            self.houses.index_of(house),
+        ) else {
+            return 1;
+        };
+        self.session
+            .network_sources(self.houses.order().len())
+            .filter(|&(source, owner)| owner == index && timing.admits_source(source))
+            .count()
+            .max(1)
+    }
 }
 
 /// The sender of the executing command: its record's header byte, or a
@@ -2065,12 +2087,18 @@ pub fn decode_native_command_record(
 
     if record.opcode() == crate::sim::command::VERA_DROPSHIP_LOADOUT_OPCODE {
         let typed = crate::sim::command::DropshipLoadoutRecord::decode(record)?;
-        return envelope(Command::DropshipLoadout { picks: typed.picks });
+        return envelope(Command::DropshipLoadout {
+            picks: typed.picks,
+            base: typed.base,
+        });
     }
 
     if record.opcode() == crate::sim::command::VERA_DROPSHIP_DRAFT_OPCODE {
         let typed = crate::sim::command::DropshipLoadoutRecord::decode_draft(record)?;
-        return envelope(Command::DropshipDraft { picks: typed.picks });
+        return envelope(Command::DropshipDraft {
+            picks: typed.picks,
+            base: typed.base,
+        });
     }
 
     // Native opcode 0x0D (EventClass::Execute type-13 @ 0x004C794B): the

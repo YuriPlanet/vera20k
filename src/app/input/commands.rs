@@ -1146,12 +1146,12 @@ pub fn schedule_command_in_sim(
             let record = sim.encode_module_message_record(owner_id, source, &data)?;
             CommandEnvelope::synchronized(record, execute_tick)
         }
-        Command::DropshipLoadout { picks } => {
-            let record = sim.encode_dropship_loadout_record(owner_id, &picks)?;
+        Command::DropshipLoadout { picks, base } => {
+            let record = sim.encode_dropship_loadout_record(owner_id, &picks, &base)?;
             CommandEnvelope::synchronized(record, execute_tick)
         }
-        Command::DropshipDraft { picks } => {
-            let record = sim.encode_dropship_draft_record(owner_id, &picks)?;
+        Command::DropshipDraft { picks, base } => {
+            let record = sim.encode_dropship_draft_record(owner_id, &picks, &base)?;
             CommandEnvelope::synchronized(record, execute_tick)
         }
         Command::ExitMatch => {

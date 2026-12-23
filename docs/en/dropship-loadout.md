@@ -531,9 +531,13 @@ sidebar hangar is shown scaled. The hint line uses
   autosave is made while the player chooses.
 - Players in one match need the same rules files, look and sound keys
   included: the check that lets them in compares the whole rules.
-- Players who share one House share its loadout. Each sees the others' changes
-  a moment later, the last change counts, and the first **Continue** accepts it
-  for all of them.
+- Players who share one House share its loadout. They can choose at the same
+  time: each sees the others' changes a moment later, and a change adds to
+  theirs instead of undoing them. The first **Continue** accepts the loadout
+  for all of them, with every teammate's units, and the others see who pressed
+  it. The time limit always applies. When one of them leaves or loses the
+  connection, the House stays and the others go on choosing; only the last one
+  to go ends it as above.
 
 ## Fixed from the original
 

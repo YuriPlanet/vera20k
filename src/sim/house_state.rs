@@ -2226,8 +2226,11 @@ impl HouseState {
         if let Some(timer) = self.strategy_emergency.ai_fire_sale_delay_timer.as_mut() {
             timer.delay(frames);
         }
+        // A House whose player left in that time dies as the battle starts.
+        if !self.to_die {
+            self.allow_win_timer.delay(frames);
+        }
         for timer in [
-            &mut self.allow_win_timer,
             &mut self.strategy_timer,
             &mut self.enemy_search_timer,
             &mut self.eva_funds_timer,

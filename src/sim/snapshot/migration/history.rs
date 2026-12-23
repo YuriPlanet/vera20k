@@ -1212,7 +1212,7 @@ const HISTORY: &[Writer] = &[
     // The dropship loadout: its settings, each player's picks and what still
     // has to arrive. Older games had none.
     Writer {
-        layout: 0xF7A9_51FE,
+        layout: 0xC27B_2873,
         after: &[0xE6BC_4DF9],
         adds: &[
             Fields("ScenarioSession", &["dropship_loadouts"]),
