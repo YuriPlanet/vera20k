@@ -291,8 +291,6 @@ pub(crate) trait SimTeamReinforcements {
     fn create_reinforcement_members(
         &mut self,
         team_type: InternedId,
-        dropship_cargo: &[LoadoutType],
-        carrier_owner: Option<InternedId>,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Option<Vec<u64>>;
@@ -786,8 +784,7 @@ impl SimTeamReinforcements for Simulation {
             log::warn!("Chrono reinforcement requires a resolved ScriptType");
             return (false, None);
         }
-        let Some(members) = self.create_reinforcement_members(team_type, &[], None, rules, effects)
-        else {
+        let Some(members) = self.create_reinforcement_members(team_type, rules, effects) else {
             //65ECD2 dereferences an empty returned chain before its null test.
             // This explicit diagnostic is a bounded safe refusal, not AL parity.
             log::warn!("Chrono reinforcement has no constructed members (native invalid state)");
@@ -1161,19 +1158,10 @@ impl SimTeamReinforcements for Simulation {
     fn create_reinforcement_members(
         &mut self,
         team_type: InternedId,
-        dropship_cargo: &[LoadoutType],
-        carrier_owner: Option<InternedId>,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Option<Vec<u64>> {
-        self.create_reinforcement_members_carried(
-            team_type,
-            dropship_cargo,
-            carrier_owner,
-            None,
-            rules,
-            effects,
-        )
+        self.create_reinforcement_members_carried(team_type, &[], None, None, rules, effects)
     }
 
     /// [`Self::create_reinforcement_members`] whose dropship is `carrier`

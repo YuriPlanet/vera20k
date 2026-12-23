@@ -589,6 +589,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
     let from_menu = *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu;
     let from_browser = state.match_state.menus.saved_game_browser().is_some();
     let result = restore_save_file(state, path);
+    let loaded = result.is_ok();
     if from_menu {
         crate::app::shell_load_saved_game::finish_load_saved_game_from_menu(
             state.frontend.chrome.screen(),
@@ -628,6 +629,9 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
         log_prepared_load_error(path, &error);
         #[cfg(not(feature = "dev-overlays"))]
         log::warn!("Load: {}: {error}", path.display());
+    }
+    if loaded {
+        crate::app::loading::transitions::show_dropship_screen(state);
     }
     state.platform.window.request_redraw();
     Some(false)

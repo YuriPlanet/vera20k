@@ -2503,6 +2503,7 @@ impl RuleSet {
             source_ini_hash: processed.content_hash(),
         };
         rules.rebuild_animation_sequences();
+        rules.bind_dropship_sides();
         Ok(rules)
     }
 }
@@ -2721,6 +2722,21 @@ impl RuleSet {
         self.side_indices = projection.side_indices;
         self.country_sides = projection.country_sides;
         self.project_house_masks();
+        self.bind_dropship_sides();
+    }
+
+    /// The loadout's side sections follow [`Self::country_side_index`], as
+    /// the sidebar does.
+    fn bind_dropship_sides(&mut self) {
+        let sides: Vec<(String, String)> = self
+            .country_ids
+            .iter()
+            .filter_map(|country| {
+                let side = self.country_side_index(country)?;
+                Some((country.clone(), self.side_name(side)?.to_owned()))
+            })
+            .collect();
+        self.dropship_loadout.bind_country_sides(sides);
     }
 }
 

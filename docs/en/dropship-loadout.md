@@ -163,7 +163,7 @@ Strength=1000
 ```
 
 A dropship team of the map's own turns all of this off, whether or not a
-trigger ever fires it.
+trigger ever fires it. The AI file's teams do not.
 
 Yuri's Revenge itself (`gamemd.exe`) never delivers a loadout: it reads the
 keys and has the screen, but its reinforcement code (`0x0065D8E0`) has no
@@ -355,8 +355,8 @@ read as the screen type.
 - Each dropship has its own ornate bay on the left with five large slots,
   laid out two above three as on the Legacy screen. The right tray is a
   two-column unit catalog with a proportional scrollbar and Up/Down buttons.
-  The bottom command bar shows the Credits readout, a gold-trimmed Continue
-  button, the "Press SPACE to continue" hint and the current status.
+  The bottom command bar shows the Credits readout, a Continue button in
+  the pause menu's art of the player's side (`SIDEBTTN.SHP`), the "Press SPACE to continue" hint and the current status.
 - Everything works as in the other types: click or drag to buy, drag between
   slots or ships, right-click to sell, **Esc** for the in-game menu, wheel and
   arrow keys or the tray buttons to scroll, tooltips on hover, the selection
@@ -527,8 +527,9 @@ sidebar hangar is shown scaled. The hint line uses
 
 - Computer players never buy a loadout, so a computer house's dropship teams
   bring nothing.
-- The loadout is part of the saved game and of the match's sync check. No
-  autosave is made while the player chooses.
+- The loadout is part of the saved game and of the match's sync check. A game
+  saved on the loadout screen opens it again with the picks made so far. No
+  timed autosave is made while the player chooses.
 - Players in one match need the same rules files, look and sound keys
   included: the check that lets them in compares the whole rules.
 - Players who share one House share its loadout. They can choose at the same

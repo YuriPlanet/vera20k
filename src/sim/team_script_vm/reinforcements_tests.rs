@@ -1081,13 +1081,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
         let team_type = sim.interner().get("TT").unwrap();
         let placement_members = sim
-            .create_reinforcement_members(
-                team_type,
-                &[],
-                None,
-                &rules,
-                &mut FrameEffects::default(),
-            )
+            .create_reinforcement_members(team_type, &rules, &mut FrameEffects::default())
             .expect("original Full constructor result");
         let created: Vec<_> = sim
             .entities()
@@ -2025,9 +2019,18 @@ fn the_engines_dropships_land_a_loadout_one_after_the_other() {
     let rules = RuleSet::from_ini(&ini).unwrap();
     let terrain_rules = TerrainRules::from_ini(&ini);
     let input = serde_json::json!({"entries": [["E1", 1]], "origin": [60, 50]});
+    // A computer player's dropship team in the AI file is not the map's own.
+    let ai_file = IniFile::from_str(
+        "[TaskForces]\n0=AIF\n[AIF]\n0=1,VERADROP\n[ScriptTypes]\n0=AIS\n[AIS]\n0=5,0\n\
+         [TeamTypes]\n0=AIT\n[AIT]\nHouse=Americans\nTaskForce=AIF\nScript=AIS\n",
+    );
+    let policy = RulePolicy::stock_multiplayer();
+    let mut own_team = reinforcement_world(&rules, &terrain_rules, &input);
+    let teams = TeamAiIniRegistry::from_sources(&IniFile::empty(), &ai_file, policy);
+    own_team.install_team_ai_registry(&teams, &rules);
+    assert!(!own_team.uses_default_dropship(&rules));
     let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
-    let teams =
-        TeamAiIniRegistry::from_sources(&IniFile::empty(), &ini, RulePolicy::stock_multiplayer());
+    let teams = TeamAiIniRegistry::from_sources(&ai_file, &ini, policy);
     sim.install_team_ai_registry(&teams, &rules);
     let house = sim.interner().get("Americans").unwrap();
     let session = sim.session_mut_for_test();

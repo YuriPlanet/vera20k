@@ -674,6 +674,27 @@ impl DropshipLoadoutRules {
         }
     }
 
+    /// Puts each country on the side the finished rules have it on
+    /// (`(country, side)`), in place of [`Self::from_ini`]'s reading of the
+    /// text: a side listed twice, or moved by a later layer, then has the
+    /// sidebar and the loadout of one side.
+    pub fn bind_country_sides(&mut self, sides: impl IntoIterator<Item = (String, String)>) {
+        // Empty without side keys, and then nothing reads it.
+        if self.side_layers.is_empty()
+            && self.side_alias_layers.is_empty()
+            && self.side_units.is_empty()
+            && self.side_presets.is_empty()
+            && self.side_carriers.is_empty()
+            && self.side_looks.is_empty()
+        {
+            return;
+        }
+        for (country, side) in sides {
+            self.country_sides
+                .insert(country.to_ascii_uppercase(), side.to_ascii_uppercase());
+        }
+    }
+
     /// The upper-case side key a player of `country` belongs to, if its
     /// country resolves to a side that sets loadout keys.
     fn side_key(&self, country: &str) -> Option<&str> {
@@ -995,6 +1016,30 @@ DropshipBuySound=BuyIt
             "[Countries]\n0=French\n[Sides]\nGDI=French\n[Allied]\nDropshipAllowableUnits=MTNK\n",
         ));
         assert_eq!(alias_only.units("French").unwrap().units, ["MTNK"]);
+    }
+
+    /// The sidebar, the Modern look and the side's loadout keys all follow
+    /// the finished registry, where the last `[Sides]` list has a country.
+    #[test]
+    fn side_keys_follow_the_side_the_rules_put_a_country_on() {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(&IniFile::from_str(
+            "[Countries]\n0=Americans\n1=Alliance\n\
+             [Sides]\nGDI=Americans,Alliance\nNewSide=Alliance\n\
+             [GDI]\nDropshipMoney=100\nDropshipAllowableUnits=E1\n\
+             [NewSide]\nDropshipAllowableUnits=E2\n",
+        ))
+        .unwrap();
+        for country in ["Americans", "Alliance"] {
+            let side = rules.country_side_index(country).unwrap();
+            assert_eq!(
+                rules.dropship_loadout().side_key(country).unwrap(),
+                rules.side_name(side).unwrap().to_ascii_uppercase(),
+                "{country}"
+            );
+        }
+        let loadout = rules.dropship_loadout();
+        assert_eq!(loadout.units("Alliance").unwrap().units, ["E2"]);
+        assert_eq!(loadout.units("Americans").unwrap().units, ["E1"]);
     }
 
     #[test]

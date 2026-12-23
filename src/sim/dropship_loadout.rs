@@ -1006,16 +1006,21 @@ impl crate::sim::world::Simulation {
     }
 
     /// Whether the engine's own dropship ([`crate::map::default_dropship`])
-    /// brings the loadouts: `DropshipDelivery=Default`, and no other team is
-    /// one lone dropship.
+    /// brings the loadouts: `DropshipDelivery=Default`, and no team of the
+    /// map's own is one lone dropship. The AI file's teams do not count: no
+    /// trigger of the map sends them.
     pub fn uses_default_dropship(&self, rules: &RuleSet) -> bool {
         use crate::map::default_dropship::is_team_type;
         use crate::rules::object_type::ObjectCategory;
+        use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 
         let definitions = self.team_script_vm.definitions();
         rules.general.dropship_delivery == DropshipDeliveryMode::Default
             && !definitions.team_types().any(|team| {
                 !is_team_type(self.interner.resolve(team.id))
+                    && definitions
+                        .team_type_ini(team.id)
+                        .is_none_or(|ini| ini.source == TeamAiDefinitionSource::Scenario)
                     && definitions
                         .task_force(team.task_force_id)
                         .is_some_and(|force| match force.entries.as_slice() {
