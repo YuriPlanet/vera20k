@@ -3276,9 +3276,15 @@ impl App {
 
     pub(super) fn start_skirmish_session(
         state: &mut AppState,
-        session: crate::skirmish_launch::SkirmishLaunchSession,
+        mut session: crate::skirmish_launch::SkirmishLaunchSession,
         clock: &mut impl crate::app::match_bootstrap::MatchSeedClock,
     ) -> anyhow::Result<()> {
+        // Start with known terrain under fog. Record this in the new local
+        // launch so a replay keeps its initial map knowledge. Loading a save
+        // or joining a network match never changes that session's shroud.
+        if session.options.fog_of_war {
+            session.options.shroud = false;
+        }
         let accepted_random_map = state
             .frontend
             .skirmish_aux

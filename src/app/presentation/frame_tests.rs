@@ -634,13 +634,16 @@ fn translucent_fog_extends_mobile_sight_only_in_a_local_skirmish_on_known_ground
     fog.set_object_fogged_for_test(viewer, building, true);
     *sim.fog_mut_for_test() = fog;
 
+    // The skirmish checkbox alone activates the local view.
+    let config = crate::app::config::Config::new(None);
     for mode in [
         ScenarioGameMode::Campaign,
         ScenarioGameMode::Lan,
         ScenarioGameMode::Wol,
     ] {
         sim.session_mut_for_test().set_game_mode(mode);
-        sim.prepare_skirmish_unit_fog("Americans", &rules);
+        assert!(!config.translucent_fog_enabled(sim.session()));
+        prepare_fog_view(&mut sim, &rules, &config, "Americans");
         assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
     }
     // A slot-based launch can still have campaign discovery rules.
@@ -650,12 +653,14 @@ fn translucent_fog_extends_mobile_sight_only_in_a_local_skirmish_on_known_ground
         None,
         skirmish.stock_rule_policy(None).with_uses_campaign_discovery(true),
     );
-    sim.prepare_skirmish_unit_fog("Americans", &rules);
+    assert!(!config.translucent_fog_enabled(sim.session()));
+    prepare_fog_view(&mut sim, &rules, &config, "Americans");
     assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
 
     sim.session_mut_for_test().set_game_mode(skirmish);
     assert!(hidden(&sim, near) && hidden(&sim, building));
-    sim.prepare_skirmish_unit_fog("Americans", &rules);
+    assert!(config.translucent_fog_enabled(sim.session()));
+    prepare_fog_view(&mut sim, &rules, &config, "Americans");
     assert!(sim.fog().is_cell_visible(viewer, 30, 32));
     assert!(
         !sim.fog().is_cell_visible(viewer, 2, 31),
@@ -667,14 +672,21 @@ fn translucent_fog_extends_mobile_sight_only_in_a_local_skirmish_on_known_ground
     assert!(!sim.fog().is_cell_revealed(viewer, 28, 32));
     assert!(!sim.fog().is_cell_visible(viewer, 28, 32));
 
-    // The original frozen picture returns when the view reverts to classic.
-    let classic = crate::app::config::Config::new(None);
-    prepare_fog_view(&mut sim, &rules, &classic, "Americans");
+    // Losing the scout restores the remembered building and hides the tank.
+    let sight = sim
+        .fog_mut_for_test()
+        .take_sight_admission(scout, viewer, false)
+        .unwrap();
+    prepare_fog_view(&mut sim, &rules, &config, "Americans");
     assert!(hidden(&sim, near) && hidden(&sim, building));
     assert!(sim.fog().is_object_fogged(viewer, building));
+
+    sim.fog_mut_for_test()
+        .retain_sight_admission(scout, viewer, sight, false);
     sim.session_mut_for_test()
         .game_options_mut_for_test()
         .fog_of_war = false;
-    sim.prepare_skirmish_unit_fog("Americans", &rules);
+    assert!(!config.translucent_fog_enabled(sim.session()));
+    prepare_fog_view(&mut sim, &rules, &config, "Americans");
     assert!(!sim.fog().is_cell_visible(viewer, 30, 32));
 }

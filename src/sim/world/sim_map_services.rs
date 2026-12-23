@@ -1113,14 +1113,8 @@ impl Simulation {
 
     /// The optional local view shares the same sight for drawing and picking.
     pub fn prepare_skirmish_unit_fog(&mut self, owner: &str, rules: &RuleSet) {
-        let policy = self.session.rule_policy();
-        if self.session.execution_topology().is_lockstep()
-            || !policy.bootstrap().uses_multiplayer_rules()
-            || policy.uses_campaign_discovery()
-        {
-            return;
-        }
-        if let Some(viewer) = self.interner.get(owner)
+        if self.session.uses_local_skirmish_fog()
+            && let Some(viewer) = self.interner.get(owner)
             && self.effective_fog_of_war(Some(viewer))
         {
             self.fog.prepare_unit_fog(
