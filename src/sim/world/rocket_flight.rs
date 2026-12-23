@@ -78,14 +78,16 @@ fn rocket_structural_bridge_floor_and_deck(
 }
 
 /// The host-owned writes a pure Rocket Process plan may publish: the runtime,
-/// one `FootClass::SetLocation`, and one body facing. Any Mark, display,
-/// tracker, animation, sound, light, damage or UnInit request rejects the
-/// plan so the ordered loop runs the full host.
+/// one `FootClass::SetLocation`, one body facing, and a same-bucket
+/// AircraftTracker cell update. Any Mark, display, tracker add/remove/bucket
+/// move, animation, sound, light, damage or UnInit request rejects the plan so
+/// the ordered loop runs the full host.
 #[derive(Debug, Clone)]
 pub(crate) struct RocketStepPlan {
     pub(crate) runtime: RocketRuntime,
     pub(crate) location: Option<DriveCoord>,
     pub(crate) facing: Option<u16>,
+    pub(crate) tracker_cell: Option<(i16, i16)>,
 }
 
 struct RocketPlanHost<'a> {
@@ -98,6 +100,7 @@ struct RocketPlanHost<'a> {
     failed: std::cell::Cell<bool>,
     planned_location: Option<DriveCoord>,
     planned_facing: Option<u16>,
+    planned_tracker_cell: Option<(i16, i16)>,
 }
 
 impl RocketPlanHost<'_> {
@@ -221,8 +224,30 @@ impl RocketHost for RocketPlanHost<'_> {
         self.failed.set(true);
     }
 
-    fn tracker_update(&mut self, _cell: (i16, i16)) {
-        self.failed.set(true);
+    fn tracker_update(&mut self, cell: (i16, i16)) {
+        if self.failed.get() || self.planned_tracker_cell.is_some() {
+            self.failed.set(true);
+            return;
+        }
+        let Some(entity) = self.entity() else {
+            self.failed.set(true);
+            return;
+        };
+        let bucket = crate::sim::occupancy::air_spatial_bucket_index(
+            cell.0 as u16,
+            cell.1 as u16,
+            self.entry.session.map_width(),
+            self.entry.session.map_height(),
+        );
+        // AircraftTracker::Update4138C0 (0x004138C0) only rewrites the
+        // retained cell without consuming an order when the object stays in
+        // its current 20x20 bucket. A bucket change appends at the tail using
+        // the shared order counter, so it stays in the ordered loop.
+        if entity.air_spatial_bucket() != Some(bucket) {
+            self.failed.set(true);
+            return;
+        }
+        self.planned_tracker_cell = Some(cell);
     }
 
     fn tracker_remove(&mut self) {
@@ -314,6 +339,7 @@ pub(crate) fn plan_rocket_step(
         failed: std::cell::Cell::new(false),
         planned_location: None,
         planned_facing: None,
+        planned_tracker_cell: None,
     };
     let mut next = runtime.clone();
     rocket_movement::process(&mut next, block, cmisl, &ext, &mut host);
@@ -324,6 +350,7 @@ pub(crate) fn plan_rocket_step(
         runtime: next,
         location: host.planned_location,
         facing: host.planned_facing,
+        tracker_cell: host.planned_tracker_cell,
     })
 }
 

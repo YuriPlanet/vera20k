@@ -1822,3 +1822,136 @@ fn rocket_tilt_host_events_stay_deferred() {
         "a Rocket phase that calls display/tracker host callbacks must stay serial"
     );
 }
+
+fn rocket_cruise_fixture(start_rx: u16, destination_rx: u16) -> (Simulation, RuleSet, u64) {
+    use crate::sim::arena_fixture::rival_arena_with_size;
+    use crate::util::native_x87::NativeF32Bits;
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=ROCKETCRUISE\n\
+         [ROCKETCRUISE]\nStrength=100\nSpeed=80\nSight=5\n",
+    ))
+    .unwrap();
+    let block = &mut rules.missile_spawn.dmisl;
+    block.tilt_frames = 10;
+    block.pause_frames = 0;
+    block.pitch_initial = NativeF32Bits::POSITIVE_ZERO;
+    block.pitch_final = NativeF32Bits::POSITIVE_ZERO;
+    block.turn_rate = NativeF32Bits::POSITIVE_ZERO;
+    block.acceleration = NativeF32Bits::POSITIVE_ZERO;
+    block.lazy_curve = false;
+    let mut sim = rival_arena_with_size(&rules, 0xB6, 128);
+    let id = sim
+        .spawn_object("ROCKETCRUISE", "Americans", start_rx, 24, 0, &rules)
+        .expect("rocket");
+    sim.foot_mark_remove(id, &rules, Some(rules.overlay_registry()));
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Rocket));
+    entity.position.put_location(DriveCoord {
+        x: i32::from(start_rx) * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 500,
+    });
+    let runtime = entity
+        .locomotor
+        .as_mut()
+        .unwrap()
+        .rocket_runtime_mut()
+        .unwrap();
+    crate::sim::movement::rocket_movement::move_to(
+        runtime,
+        &rules.missile_spawn.dmisl,
+        DriveCoord {
+            x: i32::from(destination_rx) * 256 + 128,
+            y: 24 * 256 + 128,
+            z: 0,
+        },
+        sim.session.binary_frame(),
+    );
+    runtime.set_cruise_for_test(sim.session.binary_frame(), 200.0, 10);
+    Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, id);
+    (sim, rules, id)
+}
+
+#[test]
+fn active_rocket_cruise_updates_tracker_cell_pure_and_matches_serial() {
+    let (mut sim, rules, id) = rocket_cruise_fixture(24, 28);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![true],
+        "cruise with a same-bucket tracker move is pure"
+    );
+    assert!(
+        deferred.is_empty(),
+        "the cruise frame must not enter the serial loop"
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(actual.air_tracker_cell(), (25, 24));
+    let actual_runtime = actual.locomotor.as_ref().unwrap().rocket_runtime().unwrap();
+
+    let (mut serial, serial_rules, serial_id) = rocket_cruise_fixture(24, 28);
+    serial.process_rocket(
+        serial_id,
+        &serial_rules,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_runtime = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .rocket_runtime()
+        .unwrap();
+    assert_eq!(
+        actual_runtime, expected_runtime,
+        "pure cruise must match serial Process"
+    );
+    assert_eq!(actual.air_tracker_cell(), expected.air_tracker_cell());
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .body_facing_current(id, sim.session.binary_frame()),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, serial.session.binary_frame())
+    );
+}
+
+#[test]
+fn rocket_bucket_crossing_stays_deferred() {
+    let (mut sim, rules, id) = rocket_cruise_fixture(29, 32);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "an AircraftTracker bucket move consumes the shared order and stays serial"
+    );
+}

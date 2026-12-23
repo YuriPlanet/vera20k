@@ -3135,6 +3135,9 @@ fn apply_pure_one(
                 if let Some(facing) = step.facing {
                     hot.body_facing_mut().set(facing, binary_frame);
                 }
+                if let Some(cell) = step.tracker_cell {
+                    entity.retain_air_tracker_cell(cell);
+                }
             }) else {
                 return false;
             };

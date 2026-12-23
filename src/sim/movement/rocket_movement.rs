@@ -208,6 +208,14 @@ impl RocketRuntime {
         self.mission_state
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cruise_for_test(&mut self, frame: u32, speed: f64, trailer_remaining: i32) {
+        self.mission_state = STATE_CRUISE;
+        self.current_speed =
+            crate::util::native_x87::NativeF64Bits::from_bits(speed.to_bits()).bits();
+        self.trailer_timer = CdTimer::started(frame as i32, trailer_remaining);
+    }
+
     /// ILocomotion::Destination661FB0 copies the retained +14 coordinate.
     pub fn destination(&self) -> DriveCoord {
         self.destination
