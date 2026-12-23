@@ -637,6 +637,7 @@ pub struct CheatReport {
     pub build_anywhere: bool,
     pub instant_superweapons: bool,
     pub infinite_ore: bool,
+    #[serde(default)]
     pub auto_repair: bool,
     pub ai_income_pct: Option<u16>,
     pub owner: Option<String>,

@@ -989,8 +989,8 @@ impl Simulation {
         // without making it invincible between ticks, and unlike the charged
         // wrench it costs the house nothing.
         let mut healed_structure = false;
-        let (entities, interner) =
-            entities_mut_and_interner(&mut self.substrate.entities, &self.interner);
+        let entities = &mut self.substrate.entities;
+        let interner = &self.interner;
         entities.for_each_entry_mut(
             |cat| cat == crate::map::entities::EntityCategory::Structure,
             |entry| {
@@ -1013,7 +1013,7 @@ impl Simulation {
                 let step = (object.strength / 100).max(1);
                 let (_, mut hot) = entry.into_hot_mut();
                 hot.health_mut()
-                    .set((health.current() + step).min(object.strength));
+                    .set(health.current().saturating_add(step).min(object.strength));
                 healed_structure = true;
             },
         );
@@ -2358,13 +2358,14 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                 "[BuildingTypes]\n0=GAPOWR\n[GAPOWR]\nStrength=1000\n",
             ))
             .unwrap();
-        let (mut sim, _owner, _computer) = with_computer();
+        let (mut sim, owner, _computer) = with_computer();
         let own = sim
             .spawn_object("GAPOWR", "Allies", 4, 4, 0, &rules)
             .unwrap();
         let enemy = sim
             .spawn_object("GAPOWR", "Computer1", 8, 8, 0, &rules)
             .unwrap();
+        let credits = sim.houses[&owner].economy().credits();
         let damage = |sim: &mut Simulation, id: u64, health: i32| {
             let (_, mut hot) = sim
                 .substrate
@@ -2378,11 +2379,12 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         }
         let health =
             |sim: &Simulation, id: u64| sim.substrate.entities.health(id).unwrap().current();
-        sim.set_cheat_flags(CheatFlags {
+        let repair = CheatFlags {
             auto_repair: true,
             ..Default::default()
-        })
-        .unwrap();
+        };
+        sim.set_cheat_flags(repair).unwrap();
+        assert!(sim.trainer_modified());
         // The immediate apply after a flag change is not a tick.
         sim.apply_debug_tools(&rules);
         assert_eq!((health(&sim, own), health(&sim, enemy)), (500, 500));
@@ -2392,11 +2394,26 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             sim.apply_debug_tools_tick(&rules);
         }
         assert_eq!((health(&sim, own), health(&sim, enemy)), (1000, 500));
+        assert_eq!(sim.houses[&owner].economy().credits(), credits);
+        // A destroyed building cannot be revived by the trainer.
+        damage(&mut sim, own, 0);
+        sim.apply_debug_tools_tick(&rules);
+        assert_eq!(health(&sim, own), 0);
         // Switching the repair off stops the tick heal.
         sim.set_cheat_flags(CheatFlags::default()).unwrap();
         damage(&mut sim, own, 900);
         sim.apply_debug_tools_tick(&rules);
         assert_eq!(health(&sim, own), 900);
+        // Changing session context revokes a previously enabled repair.
+        for context in [DebugSessionContext::Network, DebugSessionContext::Replay] {
+            sim.set_debug_session_context(DebugSessionContext::Offline);
+            sim.set_cheat_flags(repair).unwrap();
+            sim.set_debug_session_context(context);
+            assert!(!sim.cheat_flags().auto_repair);
+            assert_eq!(sim.set_cheat_flags(repair), Err(DebugToolsError::Unavailable));
+            sim.apply_debug_tools_tick(&rules);
+            assert_eq!(health(&sim, own), 900);
+        }
     }
 
     #[test]
