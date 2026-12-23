@@ -357,8 +357,6 @@ for(const ix of [1,2,3]){
 }
 console.log('PASS 3, 6 and 9 minute manual investments at every tick, exact interest, review count and $5,000 maturity')
 
-
-
 fresh();
 order(false,A,otherSite);
 assert.deepEqual(lifts,[]);
@@ -380,4 +378,27 @@ health=451;blockLift=true;open();
 assert.deepEqual(lifts,[]);
 blockLift=false;open();
 assert.deepEqual(lifts,[site]);
-console.log('PASS lift on accepted orders, shared trips, saved cooldown, per-house independence and damaged or blocked lifts');
+console.log('PASS lift on accepted orders, shared trips, saved cooldown and damaged or blocked lifts');
+
+// Capturing a second bank does not stop its own lift. Capturing a moving
+// bank does not let the new owner start a second trip over the first.
+fresh();
+open();
+owners.set(otherSite, A);
+tick(1);
+order(false, A, otherSite);
+assert.deepEqual(lifts, [site, otherSite]);
+owners.set(site, B);
+tick(2);
+order(false, B, site);
+assert.deepEqual(lifts, [site, otherSite]);
+assert.deepEqual(ids(A), [1, 2]);
+assert.deepEqual(ids(B), [1]);
+restart();
+tick(90);
+order(false, B, site);
+assert.deepEqual(lifts, [site, otherSite, site]);
+assert.equal(config.vars.find(v => v.name === 'TCLiftUntil').scope, 'object');
+assert.equal(read('TCLiftUntil', site), 180n);
+assert.equal(read('TCLiftUntil', otherSite), 91n);
+console.log('PASS separate banks under one owner, capture mid-trip and independent contract balances');

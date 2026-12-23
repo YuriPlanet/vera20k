@@ -106,7 +106,7 @@
     },
     {
       "name": "TCLiftUntil",
-      "scope": "house",
+      "scope": "object",
       "visibility": "private",
       "initial": 0
     }

@@ -28,6 +28,8 @@ Omit `--check` to regenerate the catalog, opening market, and both modules after
 
 ## Artwork
 
+The VERA20K Trade Center contributors rendered the Bullion Vault, construction stages, damage and lift from an original Blender model. The War Bonds panels and controls were drawn for this mod, with generated illustrations for the cameos and certificates. The PNGs are runtime data in `data/Mods/BullionVault`. The project’s [contribution terms for code and data](../../CONTRIBUTING.md#license-terms-for-contributions) apply to these files under [GPLv3](../../LICENSE-GPL) with the [project’s additional terms](../../LEGAL.md#additional-terms). The player's installation supplies the surrounding buildings, terrain and fire effects.
+
 The 240 × 200 building pictures use matched colour masks. The second half of each animation holds shadows. The 25 construction poses use the same timing as the Allied Battle Lab under the default rules. The body has normal and damaged poses. The game draws two fires at the positions in `vault-art.ini`.
 
-An accepted order can play one 90-frame lift trip. Orders during that trip share the animation. At half health or below the bank can still trade, but the lift stays parked for new orders. The lift picture covers only moving parts so the owner's colours remain visible.
+An accepted order can play one 90-frame lift trip. Orders at that bank during the trip share the animation, even if another player captures it. Each bank tracks its own lift. At half health or below the bank can still trade, but the lift stays parked for new orders. The lift picture covers only moving parts so the owner's colours remain visible.

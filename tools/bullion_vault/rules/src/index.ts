@@ -97,12 +97,12 @@ onMessage((me:House,data:Uint8Array):void=>{
   }
   const wake=earlier(<i32>TCWake.get(me),earlier(review,nextCredit(entry,0)));
   TCWake.set(me,wake);TCNext.set(earlier(<i32>TCNext.get(),wake));
-  // A second order during a trip shares the lift. Damaged banks keep
-  // trading with the cage parked. Neither case changes the transaction.
-  if (now >= TCLiftUntil.get(me) && 2 * Techno.health(site) > get(site, Prop.Strength)) {
+  // Each bank keeps its own trip, even across a capture. Damaged banks
+  // keep trading with the cage parked. Neither case changes the transaction.
+  if (now >= TCLiftUntil.get(site) && 2 * Techno.health(site) > get(site, Prop.Strength)) {
     const lift = Rules.anim("VTLIFT");
     if (lift >= 0 && Action.attachAnim(site, lift) == Status.Ok) {
-      TCLiftUntil.set(me, now + 90);
+      TCLiftUntil.set(site, now + 90);
     }
   }
   describe(entry,cost);

@@ -36,8 +36,11 @@ to interest and repayment. **Invest** buys a bond that pays interest but can def
 The contracts stay with the player who opened them if the bank is sold or captured.
 
 Choose **No mod** to return to the original game. The game installs the release copy
-in `Mods/BullionVault` once, leaving any existing folder alone. To restore a deleted
-copy, use **Add Mod** with `BundledMods/BullionVault.zip` from the desktop package.
+in `Mods/BullionVault` once, leaving any existing folder alone.
+
+To restore a deleted copy, choose **Open Mods Folder**, then quit the game. Show hidden
+files in that folder, remove only `.BullionVault.installed`, and start the game again.
+You can also import the release ZIP directly with **Add Mod**.
 See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
 
 ## Quick start: make your first mod
