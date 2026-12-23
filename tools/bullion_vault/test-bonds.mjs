@@ -19,7 +19,20 @@ const nameAt=(p,n)=>new TextDecoder().decode(new Uint8Array(sim.memory.buffer,p,
 const put=(p,v)=>{view().setBigInt64(p,BigInt(v),true);return 0};
 let risk=100,choice=0,offers=0,health=maxHealth,blockLift=false;
 const rolls=[];
+// Type bindings and object queries for the Trade Center's production decision.
+const typeRef = id => (1n << 48n) | BigInt(id);
+let decisionKey, airfields = [];
 const abi={
+ trigger_create(def, len, out) {
+   assert.equal(view().getInt32(def + 32, true), 1031); // ProductionAllowed
+   decisionKey = view().getInt32(def + 20, true);
+   return put(out, 91);
+ },
+ trigger_bind(trigger, type) {
+   assert.equal(trigger, 91n);
+   assert.equal(type, typeRef(19));
+   return 0;
+ },
  frame(){return now},
  random(a,b,p){
    let v;
@@ -33,6 +46,8 @@ const abi={
  lookup(k,p,n,o){
    let name=nameAt(p,n),id=-1;
    if(k===0&&name==='VTRDC')id=19;
+   if(k===0&&name==='GAAIRC')id=20;
+   if(k===0&&name==='AMRADR')id=21;
    if(k===4&&name==='VTLIFT')id=41;
    if(k===15)id=config.vars.findIndex(v=>v.name===name);
    if(k===16)id=config.notify.indexOf(name);
@@ -49,6 +64,25 @@ const abi={
    return put(out,({0:(1n<<48n)|19n,1:owners.get(obj),3:health,4:maxHealth,12:5,184:+construction,239:1})[prop]);
  },
  find(q,n,dest,cap,out){
+   if (view().getInt32(q, true) === 0) { // Find.objects
+     const type = view().getBigInt64(q + 24, true), owner = view().getBigInt64(q + 32, true);
+     // Interpret the filter clauses used by the airfield query.
+     const hit = airfields.find(a => {
+       if (a.owner !== owner || typeRef(a.type) !== type) return false;
+       const props = {3: 500, 12: 5, 184: 0, 239: 1, ...a.props};
+       for (let pos = q + 64; pos < q + n; pos += 16) {
+         const op = view().getUint8(pos + 1), field = view().getInt32(pos + 4, true);
+         const want = Number(view().getBigInt64(pos + 8, true));
+         const got = props[field];
+         assert.ok(got !== undefined && [0, 1, 4].includes(op));
+         if (!(op === 0 ? got === want : op === 1 ? got !== want : got > want)) return false;
+       }
+       return true;
+     });
+     if (hit) put(dest, 51);
+     view().setInt32(out, hit ? 1 : 0, true);
+     return put(out + 8, 0);
+   }
    assert.ok(cap>=2);
    put(dest,A);put(dest+8,B);
    view().setInt32(out,2,true);put(out+8,0);return 0;
@@ -72,6 +106,7 @@ const abi={
 function restart(){
  sim=new WebAssembly.Instance(module,{'vera:sim@1.0':abi}).exports;
  sim.vera_init();
+ sim.on_scenario_start();
 }
 function tick(until){while(now<until){now++;sim.on_frame()}}
 const readEntries=(who=A)=>Array.from({length:5},(_,i)=>read('TCBond'+i,who)).filter(x=>x!==0n);
@@ -405,3 +440,33 @@ assert.equal(config.vars.find(v => v.name === 'TCLiftUntil').scope, 'object');
 assert.equal(read('TCLiftUntil', site), 180n);
 assert.equal(read('TCLiftUntil', otherSite), 91n);
 console.log('PASS separate banks under one owner, capture mid-trip and independent contract balances');
+
+// A native veto cannot be lifted. The additional check rejects other radar
+// types, a different owner's HQ and the loss of a previously qualifying HQ.
+function productionDecision(house, native = 1) {
+  const ptr = sim.memory.buffer.byteLength - 256, data = view();
+  new Uint8Array(sim.memory.buffer, ptr, 160).fill(0);
+  data.setInt32(ptr, decisionKey, true);
+  put(ptr + 40, house);
+  data.setInt32(ptr + 88, 19, true);
+  put(ptr + 120, native);
+  put(ptr + 128, native);
+  sim.on_decide(ptr, 1);
+  return data.getInt32(ptr + 144, true) ? Number(data.getBigInt64(ptr + 136, true)) : undefined;
+}
+fresh();
+assert.equal(productionDecision(A), 0);
+airfields = [{owner: A, type: 20}, {owner: B, type: 21}];
+assert.equal(productionDecision(A), undefined);
+assert.equal(productionDecision(B), undefined);
+assert.equal(productionDecision(B, 0), 0);
+for (const props of [{3: 0}, {12: 19}, {184: 1}, {239: 0}]) {
+  airfields[0].props = props;
+  assert.equal(productionDecision(A), 0);
+}
+airfields[0].props = {};
+airfields[0].owner = B;
+assert.equal(productionDecision(A), 0);
+airfields = [{owner: A, type: 22}];
+assert.equal(productionDecision(A), 0);
+console.log('PASS both Allied airfields, other radar, ownership transfer and native veto');

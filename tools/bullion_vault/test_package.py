@@ -58,6 +58,16 @@ class TradeCenterRelease(unittest.TestCase):
                 self.assertEqual(int(size), z.getinfo(name).file_size)
                 self.assertEqual(digest, sha256(z.read(name)).hexdigest())
 
+    def test_allied_construction_yard_and_radar_tier(self):
+        rules = configparser.ConfigParser()
+        rules.read(package.SOURCE / "vault-rules.ini")
+        bank = rules["VTRDC"]
+        allies = {"British", "French", "Germans", "Americans", "Alliance"}
+        self.assertEqual(set(bank["Owner"].split(",")), allies)
+        self.assertEqual(set(bank["RequiredHouses"].split(",")), allies)
+        self.assertEqual(set(bank["Prerequisite"].split(",")), {"GACNST", "RADAR"})
+        self.assertEqual(bank.getint("TechLevel"), 3)
+
     def test_art_timing_and_complete_masks(self):
         # Each APNG's second half supplies the shadow frames. The same
         # 25 buildup poses as the Lab give the same construction control.
