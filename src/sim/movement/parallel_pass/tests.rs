@@ -2421,3 +2421,191 @@ fn powered_shove_turn_is_pure_and_matches_serial() {
         expected.position.exact_z_leptons()
     );
 }
+
+fn jumpjet_translate_fixture(
+    start: DriveCoord,
+    destination: DriveCoord,
+) -> (Simulation, RuleSet, u64) {
+    use crate::sim::arena_fixture::rival_arena_with_size;
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=ROCKETCRUISE\n\
+         [ROCKETCRUISE]\nStrength=100\nSpeed=80\nSight=5\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 0xC7, 128);
+    let id = sim
+        .spawn_object("ROCKETCRUISE", "Americans", 24, 24, 0, &rules)
+        .expect("jumpjet");
+    let mut loco = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
+    let runtime = loco.jumpjet_runtime_mut().expect("jumpjet runtime");
+    runtime.link(&crate::rules::jumpjet_params::JumpjetParams {
+        turn_rate: 4,
+        speed: crate::util::fixed_math::SimFixed::from_num(14),
+        climb: 5.0,
+        crash: 5.0,
+        height: 500,
+        accel: 2.0,
+        wobbles: 0.15,
+        deviation: 40,
+        no_wobbles: false,
+    });
+    let mut flight = runtime.flight();
+    flight.facing_mut().snap(
+        crate::util::direction_tables::facing16_between(
+            [start.x, start.y],
+            [destination.x, destination.y],
+        ),
+        0,
+    );
+    flight.set_target_height_for_test(500);
+    flight.set_current_speed_bits_for_test(14.0_f64.to_bits());
+    *runtime = runtime
+        .clone()
+        .with_phase_for_test(
+            crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE,
+        )
+        .with_moving_for_test(true)
+        .with_destination_for_test(destination)
+        .with_flight_for_test(flight);
+    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    entity.locomotor = Some(loco);
+    entity.position.put_location(start);
+    Simulation::aircraft_tracker_add(&sim.session, &mut sim.substrate, id);
+    (sim, rules, id)
+}
+
+#[test]
+fn active_jumpjet_same_cell_translate_is_pure_and_matches_serial() {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 500,
+    };
+    let destination = DriveCoord {
+        x: 25 * 256 + 200,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id) = jumpjet_translate_fixture(start, destination);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(
+        admitted,
+        vec![true],
+        "same-cell Jumpjet translation is pure"
+    );
+    assert!(
+        deferred.is_empty(),
+        "same-cell Jumpjet translation must not enter serial loop"
+    );
+    let frame = sim.session.binary_frame();
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_runtime = actual
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+
+    let (mut serial, serial_rules, serial_id) = jumpjet_translate_fixture(start, destination);
+    let mut effects = crate::sim::world::FrameEffects::default();
+    serial
+        .tick_air_movement_with_cell_lists_one(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut effects,
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    let expected_runtime = expected
+        .locomotor
+        .as_ref()
+        .unwrap()
+        .jumpjet_runtime()
+        .unwrap();
+    assert_eq!(actual_runtime, expected_runtime);
+    assert_eq!(
+        (
+            actual.position.rx(),
+            actual.position.ry(),
+            actual.position.exact_z_leptons()
+        ),
+        (
+            expected.position.rx(),
+            expected.position.ry(),
+            expected.position.exact_z_leptons()
+        )
+    );
+    assert_eq!(
+        sim.substrate.entities.body_facing_current(id, frame),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, frame)
+    );
+}
+
+#[test]
+fn active_jumpjet_cell_crossing_stays_deferred() {
+    let start = DriveCoord {
+        x: 24 * 256 + 250,
+        y: 24 * 256 + 128,
+        z: 500,
+    };
+    let destination = DriveCoord {
+        x: 26 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id) = jumpjet_translate_fixture(start, destination);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "a Jumpjet frame that crosses a cell runs move/occupancy side effects serially"
+    );
+}
+
+#[test]
+fn active_jumpjet_arrival_stays_deferred() {
+    let start = DriveCoord {
+        x: 24 * 256 + 128,
+        y: 24 * 256 + 128,
+        z: 500,
+    };
+    let destination = DriveCoord {
+        x: 24 * 256 + 140,
+        y: 24 * 256 + 128,
+        z: 0,
+    };
+    let (mut sim, rules, id) = jumpjet_translate_fixture(start, destination);
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![false]);
+    assert_eq!(
+        deferred,
+        vec![0],
+        "Jumpjet arrival claims slots, notifies and changes phase, so it stays serial"
+    );
+}

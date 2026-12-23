@@ -397,6 +397,10 @@ enum PureMove {
     RocketStep {
         step: Box<crate::sim::world::RocketStepPlan>,
     },
+    /// Jumpjet translation frame that stays in its cell and has no callbacks.
+    JumpjetStep {
+        step: Box<crate::sim::world::JumpjetStepPlan>,
+    },
     /// Stationary Hover Process: the altitude controller and unmarked height.
     HoverIdle {
         step: Box<super::hover::HoverIdlePlan>,
@@ -901,13 +905,20 @@ fn special_process_plan(
     match kind {
         LocomotorKind::Jumpjet => {
             let runtime = loco.jumpjet_runtime()?;
-            (!runtime.moving()
+            if !runtime.moving()
                 && matches!(
                     runtime.phase(),
                     crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_GROUND
                         | crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD
-                ))
-            .then_some(PureMove::ProcessRest)
+                )
+            {
+                return Some(PureMove::ProcessRest);
+            }
+            crate::sim::world::plan_jumpjet_step(view, id, runtime).map(|step| {
+                PureMove::JumpjetStep {
+                    step: Box::new(step),
+                }
+            })
         }
         LocomotorKind::Fly => {
             fly_process_rests(view, slot, entity, status, loco).then_some(PureMove::ProcessRest)
@@ -3177,6 +3188,29 @@ fn apply_pure_one(
             if let Some(bucket) = step.tracker_bucket {
                 let order = air_tracker_order.next();
                 entities.set_air_membership(id, Some(bucket), order);
+            }
+        }
+        PureMove::JumpjetStep { step } => {
+            let mut applied = false;
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
+                if let Some(loco) = entity.locomotor.as_mut()
+                    && let Some(installed) = loco.jumpjet_runtime_mut()
+                {
+                    *installed = step.runtime.clone();
+                    applied = true;
+                }
+                entity.position.put_location(step.location);
+                if let Some(bits) = step.speed_fraction {
+                    entity.foot_speed.set_speed_fraction_native_bits(bits);
+                }
+                if let Some(facing) = step.facing {
+                    hot.body_facing_mut().snap(facing, binary_frame);
+                }
+            }) else {
+                return false;
+            };
+            if !applied {
+                return false;
             }
         }
         PureMove::HoverIdle { step } => {

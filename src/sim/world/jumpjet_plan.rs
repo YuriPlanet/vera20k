@@ -1,0 +1,600 @@
+//! Pure snapshot planning for one Jumpjet translation frame.
+//!
+//! A same-cell translation frame has no cell-list, tracker, air-slot or
+//! ownership callbacks: it only updates the Jumpjet runtime, position, body
+//! facing and speed fraction. Anything else falls back to the ordered loop.
+
+use std::cell::Cell;
+
+use super::EntryReadContext;
+use crate::map::cell_index::NativeCellIdentity;
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
+use crate::rules::locomotor_type::LocomotorKind;
+use crate::sim::components::DriveCoord;
+use crate::sim::movement::air_movement::current_fly_height;
+use crate::sim::movement::ground_pose::{
+    ground_surface_z_at, object_world_z_leptons, position_world_xy,
+};
+use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+use crate::sim::movement::jumpjet_movement::JumpjetRuntime;
+use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
+    self, FlightOwnerKind, JumpjetBridgeDeck, JumpjetFlightHost, STATE_TRANSLATE,
+};
+use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::RawCellKey;
+use crate::util::lepton::{
+    BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS, ground_height_leptons,
+    lepton_to_cell_packed,
+};
+use crate::util::retail_trig::TrigTable;
+
+/// The host-owned writes a pure Jumpjet translation plan may publish.
+#[derive(Debug, Clone)]
+pub(crate) struct JumpjetStepPlan {
+    pub(crate) runtime: JumpjetRuntime,
+    pub(crate) location: DriveCoord,
+    pub(crate) facing: Option<u16>,
+    pub(crate) speed_fraction: Option<u64>,
+}
+
+struct JumpjetPlanHost<'a> {
+    entry: EntryReadContext<'a>,
+    playfield_size_height: Option<i32>,
+    id: u64,
+    frame: u32,
+    location: [i32; 3],
+    height: i32,
+    marked: bool,
+    failed: Cell<bool>,
+    facing: Option<u16>,
+    speed_fraction: Option<u64>,
+}
+
+impl JumpjetPlanHost<'_> {
+    fn entity(&self) -> Option<&crate::sim::game_entity::GameEntity> {
+        self.entry.entities.get(self.id)
+    }
+
+    fn terrain(&self) -> Option<&ResolvedTerrainGrid> {
+        self.entry.terrain
+    }
+
+    fn cell_of_xy(&self, xy: [i32; 2]) -> (i16, i16) {
+        (lepton_to_cell_packed(xy[0]), lepton_to_cell_packed(xy[1]))
+    }
+
+    fn on_bridge(&self) -> bool {
+        self.entry
+            .entities
+            .get_with_status(self.id)
+            .is_some_and(|(_, status)| status.on_bridge())
+    }
+
+    fn object_type(&self) -> Option<&crate::rules::object_type::ObjectType> {
+        self.entity().and_then(|owner| {
+            self.entry
+                .interner
+                .object_type(owner.type_ref(), self.entry.rules)
+        })
+    }
+
+    fn cell_terrain(&self, xy: [i32; 2]) -> (u8, u8) {
+        let Some(terrain) = self.terrain() else {
+            return (0, 0);
+        };
+        match terrain.native_cell_identity(self.cell_of_xy(xy)) {
+            NativeCellIdentity::Real(index) => {
+                let cell = &terrain.cells()[index];
+                (cell.level, cell.slope_type)
+            }
+            NativeCellIdentity::Dummy => {
+                let dummy = terrain.shared_cell_dummy().snapshot();
+                (dummy.level as u8, dummy.slope_type)
+            }
+        }
+    }
+
+    fn cell_building_height(&self, xy: [i32; 2]) -> Option<i32> {
+        let (cx, cy) = self.cell_of_xy(xy);
+        if cx < 0 || cy < 0 {
+            return None;
+        }
+        let id = self.entry.occupancy.first_building_on_layer(
+            cx as u16,
+            cy as u16,
+            MovementLayer::Ground,
+        )?;
+        let height = self
+            .entry
+            .entities
+            .get(id)
+            .and_then(|building| {
+                self.entry
+                    .interner
+                    .object_type(building.type_ref(), self.entry.rules)
+                    .map(|object| self.entry.rules.building_dimensions(object)[2])
+            })
+            .unwrap_or(0);
+        Some(height)
+    }
+}
+
+/// Plan one Jumpjet Process frame without touching the world. Only the same
+/// cell's pure translation is accepted; any cell change, arrival, callback,
+/// tracker, slot or visibility write rejects the plan.
+pub(crate) fn plan_jumpjet_step(
+    view: &crate::sim::movement::parallel_pass::ParallelMoveView<'_>,
+    id: u64,
+    runtime: &JumpjetRuntime,
+) -> Option<JumpjetStepPlan> {
+    let (entity, status) = view.entry.entities.get_with_status(id)?;
+    if runtime.phase() != STATE_TRANSLATE || !runtime.moving() || !runtime.is_moving_now() {
+        return None;
+    }
+    if !view.entry.entities.is_object_alive(id) || entity.crash.is_crashing() {
+        return None;
+    }
+    if entity.lift().swap_active() || entity.lift().source().is_some() {
+        return None;
+    }
+    let loco = entity.locomotor.as_ref()?;
+    if loco.active_kind() != LocomotorKind::Jumpjet || loco.jumpjet_runtime().is_none() {
+        return None;
+    }
+    // These owners make a location write follow riders or parasites, which a
+    // pure commit does not carry.
+    if entity.parasite().eater().is_some()
+        || entity
+            .passenger_role()
+            .cargo()
+            .is_some_and(|cargo| !cargo.passengers().is_empty())
+    {
+        return None;
+    }
+    // VERA's LandNearby search reads other Jumpjets' claims and can retarget.
+    if view.entry.rules.general.jumpjet_land_nearby > 0 {
+        return None;
+    }
+    let on_bridge = status.on_bridge();
+    let terrain = view.entry.terrain;
+    let height = current_fly_height(entity, on_bridge, terrain);
+    if height <= 0 {
+        return None;
+    }
+    let xy = position_world_xy(&entity.position);
+    let z = object_world_z_leptons(entity, on_bridge, terrain);
+    let frame = view.entry.session.binary_frame();
+    let marked = view
+        .entry
+        .entities
+        .status(id)
+        .is_some_and(|status| status.cell_marked());
+    let mut host = JumpjetPlanHost {
+        entry: view.entry,
+        playfield_size_height: view.playfield_size_height,
+        id,
+        frame,
+        location: [xy[0], xy[1], z],
+        height,
+        marked,
+        failed: Cell::new(false),
+        facing: None,
+        speed_fraction: None,
+    };
+    let mut next = runtime.clone();
+    let state = jumpjet_flight::process(&mut next, &mut host);
+    if host.failed.get() || state != STATE_TRANSLATE || next.phase() != STATE_TRANSLATE {
+        return None;
+    }
+    Some(JumpjetStepPlan {
+        runtime: next,
+        location: DriveCoord {
+            x: host.location[0],
+            y: host.location[1],
+            z: host.location[2],
+        },
+        facing: host.facing,
+        speed_fraction: host.speed_fraction,
+    })
+}
+
+impl JumpjetFlightHost for JumpjetPlanHost<'_> {
+    fn smooth_facing(&self) -> bool {
+        self.entry.rules.general.jumpjet_smooth_facing
+    }
+    fn land_nearby_range(&self) -> i32 {
+        self.entry.rules.general.jumpjet_land_nearby
+    }
+    fn owner_id(&self) -> u64 {
+        self.id
+    }
+    fn landing_cell_claimed_by(&self, _cell: (i16, i16)) -> Option<u64> {
+        None
+    }
+    fn speed_factor(&self) -> f64 {
+        self.entity()
+            .map_or(1.0, |owner| owner.module_speed_factor())
+    }
+    fn binary_frame(&self) -> u32 {
+        self.frame
+    }
+    fn trig(&self) -> &TrigTable {
+        TrigTable::embedded()
+    }
+    fn owner_kind(&self) -> FlightOwnerKind {
+        self.entity().map_or(FlightOwnerKind::Unit, |owner| {
+            FlightOwnerKind::of(owner.category())
+        })
+    }
+    fn has_installed_jumpjet(&self) -> bool {
+        self.entity().is_some_and(|entity| {
+            entity.locomotor.as_ref().is_some_and(|locomotor| {
+                locomotor.active_kind() == LocomotorKind::Jumpjet
+                    && locomotor.jumpjet_runtime().is_some()
+            })
+        })
+    }
+    fn is_object_alive(&self) -> bool {
+        self.entry.entities.is_object_alive(self.id)
+    }
+    fn visibility_tail(&mut self, _runtime: &mut JumpjetRuntime) {
+        let Some((entity, _)) = self.entry.entities.get_with_status(self.id) else {
+            return;
+        };
+        let owner = entity.owner();
+        let location = DriveCoord {
+            x: self.location[0],
+            y: self.location[1],
+            z: self.location[2],
+        };
+        let Some(terrain) = self.entry.terrain else {
+            return;
+        };
+        if self.entry.entities.is_selected(self.id)
+            && let Some(player) = self.entry.session.current_house()
+            && player != owner
+        {
+            let cells = NativeCellQuery::for_local_input(
+                terrain,
+                self.entry.session.execution_topology().is_lockstep(),
+            );
+            if crate::sim::vision::point_is_shrouded(self.entry.fog, &cells, player, location) {
+                self.failed.set(true);
+                return;
+            }
+        }
+        let cells = NativeCellQuery::canonical(terrain);
+        for player in super::shroud_refresh::each_represented_player_map(
+            self.entry.session,
+            self.entry.houses,
+        ) {
+            if !super::lifecycle::techno_discovered_by_viewer(
+                self.entry.entities,
+                self.entry.session,
+                self.entry.houses,
+                self.id,
+                player,
+            ) && owner != player
+                && !crate::sim::vision::point_is_shrouded(self.entry.fog, &cells, player, location)
+            {
+                self.failed.set(true);
+                return;
+            }
+        }
+    }
+    fn marked(&self) -> bool {
+        self.marked
+    }
+    fn replace_marked_byte(&mut self, marked: bool) -> bool {
+        let previous = self.marked;
+        self.marked = marked;
+        previous
+    }
+    fn location(&self) -> [i32; 3] {
+        self.location
+    }
+    fn set_location(&mut self, coord: [i32; 3]) {
+        let from = self.cell_of_xy([self.location[0], self.location[1]]);
+        let to = self.cell_of_xy([coord[0], coord[1]]);
+        if from != to {
+            self.failed.set(true);
+            return;
+        }
+        self.location = coord;
+    }
+    fn set_z(&mut self, z: i32) {
+        if self.marked {
+            self.failed.set(true);
+            return;
+        }
+        let old = self.location[2];
+        self.location[2] = z;
+        self.height = self.height.wrapping_add(z.wrapping_sub(old));
+    }
+    fn height_above_ground(&self) -> i32 {
+        self.height
+    }
+    fn on_bridge(&self) -> bool {
+        self.on_bridge()
+    }
+    fn grounded_reset(&mut self) {
+        self.failed.set(true);
+    }
+    fn floor_height(&self, xy: [i32; 2]) -> i32 {
+        ground_surface_z_at(xy, false, self.terrain(), None).unwrap_or(0)
+    }
+    fn cell_high_bridge(&self, xy: [i32; 2]) -> bool {
+        self.high_bridge_deck(xy).is_some()
+    }
+    fn high_bridge_deck(&self, xy: [i32; 2]) -> Option<JumpjetBridgeDeck> {
+        let terrain = self.terrain()?;
+        let cell = terrain.native_cell_identity(self.cell_of_xy(xy));
+        if terrain.native_cell_flags(cell) & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL == 0 {
+            return None;
+        }
+        Some(
+            crate::sim::movement::ground_pose::corrected_deck_z(terrain, cell)
+                .map_or(JumpjetBridgeDeck::Legacy, JumpjetBridgeDeck::Fixed),
+        )
+    }
+    fn cell_occupy_height(&self, xy: [i32; 2]) -> i32 {
+        if let Some(height) = self.cell_building_height(xy) {
+            return height;
+        }
+        let (cx, cy) = self.cell_of_xy(xy);
+        if cx < 0 || cy < 0 {
+            return 0;
+        }
+        let mut height = 0;
+        if self
+            .entry
+            .occupancy
+            .get(cx as u16, cy as u16)
+            .is_some_and(|cell| cell.iter_layer(MovementLayer::Ground).next().is_some())
+        {
+            height = jumpjet_flight::CELL_OBJECT_LIFT;
+        }
+        if self.high_bridge_deck(xy).is_some() {
+            height = height.wrapping_add(BRIDGE_DECK_HEIGHT_LEPTONS);
+        }
+        height
+    }
+    fn cell_top_height(&self, xy: [i32; 2]) -> i32 {
+        let (level, slope) = self.cell_terrain(xy);
+        let centre = ground_height_leptons(level, slope, 128, 128).unwrap_or(0);
+        let (cx, cy) = self.cell_of_xy(xy);
+        if cx < 0 || cy < 0 {
+            return jumpjet_flight::cell_top_height(centre, None, false);
+        }
+        let any_techno = self
+            .entry
+            .occupancy
+            .get(cx as u16, cy as u16)
+            .is_some_and(|cell| cell.iter_layer(MovementLayer::Ground).next().is_some());
+        jumpjet_flight::cell_top_height(centre, self.cell_building_height(xy), any_techno)
+    }
+    fn climb_predict_height(&self) -> bool {
+        self.entry.rules.phobos() && self.entry.rules.general.jumpjet_climb_predict_height
+    }
+    fn climb_without_cutout(&self) -> bool {
+        self.entry.rules.phobos() && self.entry.rules.general.jumpjet_climb_without_cutout
+    }
+    fn phobos(&self) -> bool {
+        self.entry.rules.phobos()
+    }
+    fn cell_side_height(&self, xy: [i32; 2], ignore_building: bool) -> i32 {
+        let (level, _) = self.cell_terrain(xy);
+        let level_height = i32::from(level).wrapping_mul(GROUND_LEVEL_HEIGHT_LEPTONS);
+        if ignore_building {
+            return level_height;
+        }
+        level_height.wrapping_add(self.cell_occupy_height(xy))
+    }
+    fn cell_land_type(&self, xy: [i32; 2]) -> u8 {
+        self.terrain().map_or(0, |terrain| {
+            match terrain.native_cell_identity(self.cell_of_xy(xy)) {
+                NativeCellIdentity::Real(index) => terrain.cells()[index].land_type,
+                NativeCellIdentity::Dummy => 0,
+            }
+        })
+    }
+    fn balloon_hover(&self) -> bool {
+        self.entity()
+            .and_then(|entity| entity.locomotor.as_ref())
+            .is_some_and(|locomotor| locomotor.balloon_hover())
+    }
+    fn has_target(&self) -> bool {
+        self.entry.entities.attack_target_of(self.id).is_some()
+    }
+    fn piggyback_active(&self) -> bool {
+        self.entity()
+            .is_some_and(|entity| entity.lift().swap_active())
+    }
+    fn locomotor_source(&self) -> bool {
+        self.entity()
+            .is_some_and(|entity| entity.lift().source().is_some())
+    }
+    fn piggyback_arrival(&mut self, _runtime: &mut JumpjetRuntime) {
+        self.failed.set(true);
+    }
+    fn simple_deployer(&self) -> bool {
+        self.object_type()
+            .is_some_and(|object| object.is_simple_deployer)
+    }
+    fn type_flag_6ad(&self) -> bool {
+        self.object_type()
+            .is_some_and(|object| object.deploy_to_land)
+    }
+    fn set_speed_fraction(&mut self, fraction_bits: u64) {
+        self.speed_fraction = Some(fraction_bits);
+    }
+    fn arrival_notify(&mut self) {
+        self.failed.set(true);
+    }
+    fn snap_body_facing(&mut self, facing: u16) {
+        self.facing = Some(facing);
+    }
+    fn hold_target_facing(&self) -> Option<u16> {
+        self.failed.set(true);
+        None
+    }
+    fn cell_of(&self, xy: [i32; 2]) -> (i16, i16) {
+        self.cell_of_xy(xy)
+    }
+    fn body_facing(&self) -> u16 {
+        self.entry
+            .entities
+            .body_facing_current(self.id, self.frame)
+            .unwrap_or(0)
+    }
+    fn random_direction(&mut self) -> u32 {
+        self.failed.set(true);
+        0
+    }
+    fn air_slot_taken_at(&mut self, _cell: (i16, i16)) -> bool {
+        self.failed.set(true);
+        true
+    }
+    fn holds_air_slot_at(&self, _cell: (i16, i16)) -> bool {
+        self.failed.set(true);
+        false
+    }
+    fn air_slot_empty_at(&self, _cell: (i16, i16)) -> bool {
+        self.failed.set(true);
+        true
+    }
+    fn tracker_cell(&self) -> (i16, i16) {
+        self.entity()
+            .map_or((0, 0), |entity| entity.air_tracker_cell())
+    }
+    fn tracker_add(&mut self) {
+        self.failed.set(true);
+    }
+    fn tracker_update(&mut self, _cell: (i16, i16)) {
+        self.failed.set(true);
+    }
+    fn claim_air_slot_at(&mut self, _cell: (i16, i16)) {
+        self.failed.set(true);
+    }
+    fn release_air_slot_at(&mut self, _cell: (i16, i16)) {
+        self.failed.set(true);
+    }
+    fn set_destination_cell(&mut self, _cell: (i16, i16), _runtime: &mut JumpjetRuntime) {
+        self.failed.set(true);
+    }
+    fn can_enter_cell(&self, cell: (i16, i16)) -> i32 {
+        let answer = self.entry.mover_can_enter(
+            self.id,
+            cell,
+            InfantryEntryArgs::REPAIR,
+            crate::sim::movement::infantry_entry::EntryQueryMode::CheckLocomotor,
+        );
+        answer.map_or_else(|_| 0, i32::from)
+    }
+    fn sub_cell_free(&self, cell: (i16, i16), sub_cell: i32, bridge: bool) -> bool {
+        if cell.0 < 0 || cell.1 < 0 || !(0..8).contains(&sub_cell) {
+            return true;
+        }
+        let key = RawCellKey::Real(cell.0 as u16, cell.1 as u16);
+        let layer = if bridge {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
+        };
+        self.entry.raw_occupation.bits_at(key, layer) & (1u8 << sub_cell) == 0
+    }
+    fn mission_is_seven(&self) -> bool {
+        let mission = self.entry.entities.mission(self.id).unwrap_or_default();
+        crate::sim::movement::jumpjet_movement::owner_mission_is_enter(mission)
+    }
+    fn stop_moving(&mut self, runtime: &mut JumpjetRuntime) -> i32 {
+        self.failed.set(true);
+        runtime.phase()
+    }
+    fn factory_contact_notify(&mut self, _runtime: &mut JumpjetRuntime) {
+        self.failed.set(true);
+    }
+    fn cell_high_bridge_at(&self, cell: (i16, i16)) -> bool {
+        self.terrain().is_some_and(|terrain| {
+            terrain.native_cell_flags(terrain.native_cell_identity(cell)) & 0x100 != 0
+        })
+    }
+    fn begin_landing(&mut self, _destination: [i32; 3]) {
+        self.failed.set(true);
+    }
+    fn deploy_latched(&self) -> bool {
+        self.entity()
+            .is_some_and(|entity| entity.landing_for_deploy())
+    }
+    fn deploy_facing(&self) -> Option<u16> {
+        self.failed.set(true);
+        None
+    }
+    fn touchdown(&mut self, _runtime: &mut JumpjetRuntime) -> bool {
+        self.failed.set(true);
+        false
+    }
+    fn finish_touchdown(&mut self, _runtime: &mut JumpjetRuntime) {
+        self.failed.set(true);
+    }
+    fn crashing(&self) -> bool {
+        self.entity()
+            .is_some_and(|entity| entity.crash.is_crashing())
+    }
+    fn in_bounds(&self, cell: (i16, i16)) -> bool {
+        super::sim_map_services::map_size_diamond(
+            self.entry.playfield_bounds,
+            self.playfield_size_height,
+        )
+        .is_some_and(|(width, height)| {
+            crate::map::playfield::size_diamond_contains(width, height, cell)
+        })
+    }
+    fn crash_relocate(&mut self, _coord: [i32; 3]) {
+        self.failed.set(true);
+    }
+    fn mark(&mut self, _put: bool) {
+        self.failed.set(true);
+    }
+    fn crash_impact(&mut self) {
+        self.failed.set(true);
+    }
+    fn crash_latched(&mut self) {
+        self.failed.set(true);
+    }
+    fn cell_coords(&self, cell: (i16, i16)) -> [i32; 3] {
+        let coord = crate::sim::movement::target_cell_coord(
+            cell.0 as u16,
+            cell.1 as u16,
+            self.terrain().map(NativeCellQuery::canonical).as_ref(),
+        );
+        [coord.x, coord.y, coord.z]
+    }
+    fn dropped(&self) -> bool {
+        self.entity()
+            .is_some_and(|entity| entity.seldom.drop_credit.being_manipulated())
+    }
+    fn crush_below(&mut self, _runtime: &mut JumpjetRuntime) -> bool {
+        self.failed.set(true);
+        false
+    }
+    fn jumpjet_type(&self) -> bool {
+        self.object_type().is_some_and(|object| object.jumpjet)
+    }
+    fn wheel_clear(&self, _cell: (i16, i16)) -> bool {
+        self.failed.set(true);
+        false
+    }
+    fn sink(&mut self, _runtime: &mut JumpjetRuntime) {
+        self.failed.set(true);
+    }
+    fn null_destination(&mut self, _runtime: &mut JumpjetRuntime) {
+        self.failed.set(true);
+    }
+    fn clear_drop_credit(&mut self) {
+        self.failed.set(true);
+    }
+    fn set_on_bridge(&mut self) {
+        self.failed.set(true);
+    }
+}
