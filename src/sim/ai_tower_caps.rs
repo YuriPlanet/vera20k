@@ -184,9 +184,11 @@ pub fn flier_worth(rules: &RuleSet, ty: &ObjectType) -> i64 {
         .fold(own, i64::max)
 }
 
-fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i32 {
-    let dx = i32::from(a.0) - i32::from(b.0);
-    let dy = i32::from(a.1) - i32::from(b.1);
+// Both a full map diagonal and a modded weapon range can exceed
+// i32 when squared. Widen before either multiplication.
+fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i64 {
+    let dx = i64::from(a.0) - i64::from(b.0);
+    let dy = i64::from(a.1) - i64::from(b.1);
     dx * dx + dy * dy
 }
 
@@ -258,14 +260,16 @@ fn air_threat_of(
         } else {
             reach + AIR_MARGIN
         };
+        let near_sq = i64::from(near).pow(2);
+        let hit_sq = i64::from((reach + AIR_MARGIN).max(AIR_MARGIN * 2)).pow(2);
         let mut threatens = false;
         for (index, &cell) in targets.iter().enumerate() {
-            if distance_sq(cell, object.cell) <= near * near {
+            let distance = distance_sq(cell, object.cell);
+            if distance <= near_sq {
                 threatens = true;
                 // A jet's own reach is small; what it may strike is the
                 // building it is over.
-                let hit = (reach + AIR_MARGIN).max(AIR_MARGIN * 2);
-                if distance_sq(cell, object.cell) <= hit * hit {
+                if distance <= hit_sq {
                     threatened[index] = true;
                 }
             }
@@ -276,11 +280,12 @@ fn air_threat_of(
             value += flier_worth(rules, ty) * health.min(most) / most;
         }
     }
-    let defenses: Vec<((u16, u16), i32)> = own
+    let defenses: Vec<((u16, u16), i64)> = own
         .iter()
         .filter(|building| building.ty.is_base_defense)
         .map(|building| (building.cell, air_reach(rules, building.ty)))
         .filter(|&(_, reach)| reach > 0)
+        .map(|(cell, reach)| (cell, i64::from(reach).pow(2)))
         .collect();
     let mut any = false;
     let covered = targets
@@ -291,7 +296,7 @@ fn air_threat_of(
             any = true;
             defenses
                 .iter()
-                .filter(|&&(at, reach)| distance_sq(at, cell) <= reach * reach)
+                .filter(|&&(at, reach_sq)| distance_sq(at, cell) <= reach_sq)
                 .count()
                 >= AIR_COVER
         });
@@ -333,7 +338,7 @@ pub fn recent_raid(raid: i64, raid_frame: u32, frame: u32) -> i64 {
 
 /// One per `worth` of `value`, rounded up, held within `least..=most`.
 fn per(value: i64, worth: i64, least: usize, most: usize) -> usize {
-    let count = (value.max(0) + worth - 1) / worth;
+    let count = (value.max(0) as u64).div_ceil(worth as u64);
     usize::try_from(count)
         .unwrap_or(usize::MAX)
         .clamp(least, most)
@@ -345,7 +350,7 @@ fn per(value: i64, worth: i64, least: usize, most: usize) -> usize {
 pub struct Towers {
     /// What its power plants make less what its buildings draw, by type
     /// (rated: not scaled by health, no Bio Reactor occupants).
-    pub spare_power: i32,
+    pub spare_power: i64,
     /// Its defenses that hit aircraft ([`Tower::AntiAir`]).
     pub anti_air: usize,
     /// Its power-hungry defenses ([`Tower::Powered`]).
@@ -377,7 +382,7 @@ impl Towers {
             ..Self::default()
         };
         for building in &own {
-            towers.spare_power = towers.spare_power.saturating_add(building.ty.power);
+            towers.spare_power += i64::from(building.ty.power);
             match tower(rules, building.ty) {
                 Some(Tower::Powered) => towers.powered += 1,
                 Some(Tower::AntiAir { ground }) => {
@@ -434,7 +439,7 @@ impl Towers {
     /// Whether its power has room for `ty`: what it draws does not take its
     /// spare power below zero.
     pub fn power_for(&self, ty: &ObjectType) -> bool {
-        ty.power >= 0 || self.spare_power >= -ty.power
+        ty.power >= 0 || self.spare_power >= -i64::from(ty.power)
     }
 
     /// Whether one more defense that hits aircraft is wanted: under its

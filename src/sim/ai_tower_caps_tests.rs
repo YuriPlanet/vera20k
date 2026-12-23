@@ -221,7 +221,11 @@ struct Base {
 /// The Russians (VERA AI, adaptive) with a yard at (6, 6) and a power plant
 /// at (10, 6); the Americans are the enemy.
 fn base() -> Base {
-    let rules = RuleSet::from_ini(&clear_ground_ini(RULES)).unwrap();
+    base_with_rules(RULES)
+}
+
+fn base_with_rules(ini: &str) -> Base {
+    let rules = RuleSet::from_ini(&clear_ground_ini(ini)).unwrap();
     let mut sim = rival_arena(&rules, 7);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
@@ -340,6 +344,39 @@ fn the_air_threat_counts_fliers_by_their_reach() {
     assert_eq!(base.threat().value, 2800);
     base.remember(4, "SPY", (6, 7), 100);
     assert_eq!(base.threat().value, 2800);
+}
+
+#[test]
+fn long_weapon_ranges_and_distant_fliers_do_not_wrap() {
+    let ini = RULES
+        .replace("Range=4", "Range=50000")
+        .replace("Range=8", "Range=50000");
+    let mut base = base_with_rules(&ini);
+    assert_eq!(air_reach(&base.rules, base.ty("FLAK")), 50_000);
+    // The nearest target is the plant at (10, 6). The rocketeer's
+    // 50,000 cells plus the three-cell margin include the boundary.
+    base.remember(1, "ROCK", (50_013, 6), 125);
+    assert_eq!(base.threat().value, 600);
+    assert!(!base.threat().covered);
+    base.spawn("FLAK", (40, 4));
+    base.spawn("FLAK", (40, 8));
+    assert!(base.threat().covered);
+    base.remember(1, "ROCK", (50_014, 6), 125);
+    assert_eq!(base.threat(), AirThreat::default());
+    base.remember(1, "ROCK", (u16::MAX, u16::MAX), 125);
+    assert_eq!(base.threat(), AirThreat::default());
+}
+
+#[test]
+fn extreme_raid_and_power_values_stay_bounded() {
+    let mut base = base();
+    base.raid(i64::MAX, 1);
+    let towers = base.towers(1);
+    assert_eq!(towers.powered_cap(), POWERED_MOST);
+    assert_eq!(towers.other_cap(), OTHER_MOST);
+    let mut prism = base.ty("PRISM").clone();
+    prism.power = i32::MIN;
+    assert!(!towers.power_for(&prism));
 }
 
 /// A spawned flier weighs the most its launchers pay per spawn: a Hornet
