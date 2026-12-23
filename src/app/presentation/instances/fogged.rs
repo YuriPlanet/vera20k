@@ -57,6 +57,7 @@ pub(crate) fn build_fogged_instances(
     let presentation = &match_state.match_presentation;
     let input = FrozenDrawInputs {
         interner: sim.interner(),
+        terrain: sim.resolved_terrain(),
         rules: &runtime.resources.rules,
         atlas,
         lighting: presentation.effects().lighting().grid(),
@@ -175,6 +176,7 @@ fn fogged_draw_order<'a>(
 
 struct FrozenDrawInputs<'a> {
     interner: &'a StringInterner,
+    terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &'a RuleSet,
     atlas: &'a SpriteAtlas,
     lighting: &'a CellLightGrid,
@@ -309,12 +311,13 @@ fn frozen_building_pieces(
             pack_z_gradient(ZGradient::Flat, false)
         } else {
             super::helpers::building_z_gradient(
-                mask.is_some(),
-                entry.extended,
+                native_z::pack_building_z_gradient(mask.is_some(), entry.extended),
                 input.rules.fixes_original_bugs(),
                 object.construction_yard,
                 foundation,
                 art,
+                input.terrain,
+                cell,
             ) | native_z::shp_frame_flag(entry.extended)
         };
         if let Some((frame, anchor)) = mask {
@@ -595,6 +598,7 @@ mod tests {
         let colors = [("A".into(), HouseColorIndex(1))].into_iter().collect();
         let input = FrozenDrawInputs {
             interner: &interner,
+            terrain: None,
             rules: &rules,
             atlas: &atlas,
             lighting: &lighting,
@@ -779,6 +783,7 @@ mod tests {
         let colors = [("A".into(), HouseColorIndex(1))].into_iter().collect();
         let input = FrozenDrawInputs {
             interner: &interner,
+            terrain: None,
             rules: &rules,
             atlas: &atlas,
             lighting: &lighting,

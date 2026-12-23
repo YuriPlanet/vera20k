@@ -37,7 +37,7 @@ struct Camera {
 // (column), the columns a left-edge body's z-shape pointer trails by.
 @group(2) @binding(1) var t_zshape_skips: texture_2d<u32>;
 
-const Z_GRADIENT_YARD_PAD_FLAG: u32 = 1u << 15u;
+const Z_GRADIENT_YARD_PAD_SHIFT: u32 = 16u;
 
 struct Instance {
     @location(0) position: vec2f,
@@ -228,9 +228,14 @@ fn native_candidate(input: VertexOutput) -> i32 {
             if (index >= 0 && index < dims.x * dims.y) {
                 let texel: vec2i = vec2i(index % dims.x, index / dims.x);
                 shape_delta = i32(textureLoad(t_zshape, texel, 0).r * 255.0 + 0.5) - 128;
-                // Keep recessed corners level with the pad without moving the building.
-                if ((input.z_gradient & Z_GRADIENT_YARD_PAD_FLAG) != 0u) {
-                    shape_delta = max(shape_delta, 0);
+                // The yard's two front edges span ten half-tile columns
+                // including the overhang of each neighbouring cliff.
+                let columns = input.z_gradient >> Z_GRADIENT_YARD_PAD_SHIFT;
+                if (columns != 0u && shape_delta < 0) {
+                    let x = canvas.x - dims.x / 2 + 150;
+                    if (x >= 0 && x < 300 && (columns & (1u << u32(x / 30))) != 0u) {
+                        shape_delta = 0;
+                    }
                 }
             }
         }

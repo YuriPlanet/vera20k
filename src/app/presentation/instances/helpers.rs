@@ -571,28 +571,50 @@ pub(crate) fn lifted_z_adjust(lift_px: i32, class_term: i32) -> f32 {
     (class_term - lift_px) as f32
 }
 
-/// Only correct a yard's recessed pad pixels. A blanket change to the
-/// building's depth can hide its production animation behind the body.
+/// Only correct recessed pad pixels in columns covered by adjacent cliffs.
+/// Moving the whole building can hide its production animation, and raising
+/// the pad on flat ground can cover infantry walking past a corner.
 pub(super) fn building_z_gradient(
-    mask: bool,
-    extended: bool,
+    gradient: u32,
     fixes_original_bugs: bool,
     construction_yard: bool,
     foundation: (u16, u16),
     art: Option<&crate::rules::art_data::ArtEntry>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    (x, y): (u16, u16),
 ) -> u32 {
-    let gradient = native_z::pack_building_z_gradient(mask, extended);
-    if mask
-        && extended
-        && fixes_original_bugs
-        && construction_yard
-        && foundation == (4, 4)
-        && art.is_some_and(|art| art.normal_z_adjust == 0 && art.z_shape_point_move == (0, 0))
+    if !fixes_original_bugs
+        || !construction_yard
+        || foundation != (4, 4)
+        || gradient & native_z::Z_GRADIENT_ZSHAPE_FLAG == 0
+        || !art.is_some_and(|a| a.normal_z_adjust == 0 && a.z_shape_point_move == (0, 0))
     {
-        gradient | native_z::Z_GRADIENT_YARD_PAD_FLAG
-    } else {
-        gradient
+        return gradient;
     }
+    let Some(terrain) = terrain else {
+        return gradient;
+    };
+    let cliff = |dx, dy| {
+        terrain
+            .cell(x.saturating_add(dx), y.saturating_add(dy))
+            .is_some_and(|cell| {
+                cell.base_land_type == crate::rules::terrain_rules::LandType::Rock.as_index()
+                    && (cell.template_height >= 4 || cell.render_offset_y < 0)
+            })
+    };
+    // The two front edges project to opposite sides of the anchor. Each
+    // adjacent tile spans two half-tile columns. The outermost centres are
+    // four half-tiles left and right, so the ten columns start at -150 px.
+    let mut columns = 0u32;
+    for i in 0..4 {
+        if cliff(i, 4) {
+            columns |= 0b11 << i;
+        }
+        if cliff(4, i) {
+            columns |= 0b11 << (8 - i);
+        }
+    }
+    gradient | (columns << native_z::Z_GRADIENT_YARD_PAD_SHIFT)
 }
 
 /// Extra depth bias carried by every anim SHP draw in the original engine's
@@ -867,32 +889,49 @@ mod tests {
 
     #[test]
     fn only_default_shaped_construction_yards_get_the_pad_fix() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
         use crate::rules::art_data::ArtRegistry;
         use crate::rules::ini_parser::IniFile;
+        use crate::rules::terrain_rules::LandType;
 
         let art = ArtRegistry::from_ini(&IniFile::from_str(
             "[YARD]\nFoundation=4x4\n[DEPTH]\nNormalZAdjust=-10\n[MOVED]\nZShapePointMove=30,15\n",
         ));
         let yard = art.get("YARD");
+        let terrain = test_grid(16, 16, |x, y| {
+            let mut tile = test_flat_cell(x, y);
+            if (x, y) == (6, 3) {
+                tile.base_land_type = LandType::Rock.as_index();
+                tile.template_height = 4;
+            }
+            if (x, y) == (3, 6) {
+                tile.base_land_type = LandType::Rock.as_index();
+                tile.render_offset_y = -60;
+            }
+            tile
+        });
         let normal = native_z::pack_building_z_gradient(true, true);
-        let gradient =
-            |on, is_yard, size, entry| building_z_gradient(true, true, on, is_yard, size, entry);
-        assert_eq!(
-            gradient(true, true, (4, 4), yard),
-            normal | native_z::Z_GRADIENT_YARD_PAD_FLAG
-        );
-        assert_eq!(gradient(false, true, (4, 4), yard), normal);
-        assert_eq!(gradient(true, false, (4, 4), yard), normal);
-        assert_eq!(gradient(true, true, (2, 2), yard), normal);
+        let gradient = |base, on, is_yard, size, entry, cell| {
+            building_z_gradient(base, on, is_yard, size, entry, Some(&terrain), cell)
+        };
+        let pad = |cell| gradient(normal, true, true, (4, 4), yard, cell);
+        let shift = native_z::Z_GRADIENT_YARD_PAD_SHIFT;
+        assert_eq!(pad((2, 2)), normal | (0b0110000110 << shift));
+        assert_eq!(pad((2, 3)), normal | (0b1100000000 << shift));
+        assert_eq!(pad((3, 2)), normal | (0b0000000011 << shift));
+        assert_eq!(pad((8, 8)), normal, "flat ground");
+        assert_eq!(pad((12, 12)), normal, "map edge");
+        let cell = (2, 2);
+        assert_eq!(gradient(normal, false, true, (4, 4), yard, cell), normal);
+        assert_eq!(gradient(normal, true, false, (4, 4), yard, cell), normal);
+        assert_eq!(gradient(normal, true, true, (2, 2), yard, cell), normal);
         for name in ["DEPTH", "MOVED"] {
-            let custom = art.get(name).expect("custom yard art");
-            assert_eq!(gradient(true, true, (4, 4), Some(custom)), normal);
+            let custom = Some(art.get(name).expect("custom yard art"));
+            assert_eq!(gradient(normal, true, true, (4, 4), custom, cell), normal);
         }
         for (mask, extended) in [(false, true), (true, false), (false, false)] {
-            assert_eq!(
-                building_z_gradient(mask, extended, true, true, (4, 4), yard),
-                native_z::pack_building_z_gradient(mask, extended)
-            );
+            let base = native_z::pack_building_z_gradient(mask, extended);
+            assert_eq!(gradient(base, true, true, (4, 4), yard, cell), base);
         }
     }
 

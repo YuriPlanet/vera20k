@@ -414,9 +414,8 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
 
     // Drawing borrows live map fields but uses its own small Dummy identity,
     // so native-style misses cannot mutate lockstep simulation state.
-    let cells = sim
-        .resolved_terrain()
-        .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+    let terrain = sim.resolved_terrain();
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     // A building type's bounds, asked by name once per draw: every building
     // on the map reads them for its cull.
     // A house's colour, asked by name once per draw and not per object.
@@ -1150,14 +1149,18 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             (
                 lifted_z_adjust(lift_px, normal_z_adjust + SHP_DRAW_Z_ADJUST_PX),
                 super::helpers::building_z_gradient(
-                    zshape,
-                    entry.is_some_and(|entry| entry.extended),
+                    native_z::pack_building_z_gradient(
+                        zshape,
+                        entry.is_some_and(|entry| entry.extended),
+                    ),
                     rules.is_some_and(|rules| rules.fixes_original_bugs()),
                     !draws_buildup
                         && door_body.is_none()
                         && object_type.is_some_and(|o| o.construction_yard),
                     foundation,
                     structure_entry,
+                    terrain,
+                    (pos.rx(), pos.ry()),
                 ),
                 [origin.0 as f32, origin.1 as f32],
             )

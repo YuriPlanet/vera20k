@@ -629,13 +629,13 @@ fn building_depth_mask_trims_the_extent_without_moving_the_draw_point() {
 }
 
 #[test]
-fn yard_pad_flag_matches_the_production_sprite_shader() {
-    use super::native_z::Z_GRADIENT_YARD_PAD_FLAG;
+fn yard_pad_shift_matches_the_production_sprite_shader() {
+    use super::native_z::Z_GRADIENT_YARD_PAD_SHIFT;
 
     // Check the instance/shader contract even on machines without an adapter.
     let source = Shader::SpriteWrite.source();
     let source =
-        format!("{source}\nconst_assert Z_GRADIENT_YARD_PAD_FLAG == {Z_GRADIENT_YARD_PAD_FLAG}u;");
+        format!("{source}\nconst_assert Z_GRADIENT_YARD_PAD_SHIFT == {Z_GRADIENT_YARD_PAD_SHIFT}u;");
     let module = naga::front::wgsl::parse_str(&source)
         .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
     naga::valid::Validator::new(
@@ -654,7 +654,8 @@ fn yard_pad_beats_the_cliff_without_covering_its_animation_or_nearer_units() {
         let mut yard = Layer::solid(Shader::SpriteWrite, BLUE, -2.0);
         yard.instance.z_gradient = super::native_z::pack_building_z_gradient(true, true);
         if fixed {
-            yard.instance.z_gradient |= super::native_z::Z_GRADIENT_YARD_PAD_FLAG;
+            // Only the left half of this eight-pixel mask meets the cliff.
+            yard.instance.z_gradient |= 1 << (super::native_z::Z_GRADIENT_YARD_PAD_SHIFT + 4);
         }
         // The eight-row body starts at -9 relative to the default depth.
         // Recessed corners lose to a cliff at -8. A raised detail at -13
@@ -666,13 +667,16 @@ fn yard_pad_beats_the_cliff_without_covering_its_animation_or_nearer_units() {
         let mut front = Layer::solid(Shader::SpriteRead, GREEN, -14.0);
         front.hole(0, 0);
         front.hole(2, 0);
+        front.hole(4, 0);
         let mut behind_detail = Layer::solid(Shader::SpriteRead, RED, -11.0);
         behind_detail.hole(0, 0);
+        behind_detail.hole(4, 0);
         let pixels = gpu.render(&[cliff, yard, behind_detail, front]);
         assert_eq!(pixels[0], if fixed { BLUE } else { RED }, "pad corner");
         assert_eq!(pixels[1], GREEN, "animation over the body");
         assert_eq!(pixels[2], BLUE, "raised detail");
         assert_eq!(pixels[3], GREEN, "unit in front of the corner");
+        assert_eq!(pixels[4], RED, "unaffected side");
     }
 }
 
