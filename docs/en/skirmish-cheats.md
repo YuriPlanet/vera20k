@@ -17,7 +17,7 @@ already entered.
 | `/build` | Toggles instant build for your house. |
 | `/build anywhere open` | Toggles build-anywhere for your house (`close` turns it off; the bare form toggles). Placement still keeps occupancy and map bounds. |
 | `/power` | Toggles infinite power for your house; the panel's Infinite Power card is the same switch. |
-| `/repair` | Toggles automatic repair: damaged structures of your house heal 1% of their strength each tick, free. |
+| `/repair` or `/autorepair` | Repairs your damaged buildings for free by 1% of maximum health per tick. While active, it replaces paid repairs. |
 | `/reveal` | Toggles persistent full-map visibility; `/spysat` is the one-shot reveal. |
 | `/ai easy` | Moves every computer player to that difficulty. |
 | `/ai hard Computer1` | Moves one computer; `/ai` alone lists them. |

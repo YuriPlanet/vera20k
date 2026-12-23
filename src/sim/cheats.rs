@@ -972,26 +972,26 @@ impl Simulation {
         }
     }
 
-    /// Per-frame trainer effects. They run only from the master frame, so an
-    /// immediate apply after a flag or command change cannot heal a building
-    /// outside a tick.
-    pub(crate) fn apply_debug_tools_tick(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+    /// The paid repair assistant and the free trainer must never both
+    /// service the same house. Use the same admission at both call sites.
+    pub fn trainer_auto_repair_owner(&self) -> Option<InternedId> {
         if !self.debug_tools.flags.auto_repair {
-            return;
+            return None;
         }
-        let Ok(owner) = trainer_write_owner(&self.session, &self.debug_tools, &self.houses) else {
+        let owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses).ok()?;
+        (self.debug_tools.owner == Some(owner)).then_some(owner)
+    }
+
+    /// Called only from the master frame. Applying a chat setting immediately
+    /// must not grant an extra repair between ticks.
+    pub(crate) fn apply_debug_tools_tick(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+        let Some(owner) = self.trainer_auto_repair_owner() else {
             return;
         };
-        if self.debug_tools.owner != Some(owner) {
-            return;
-        }
-        // One percent of strength per tick keeps a bombarded building standing
-        // without making it invincible between ticks, and unlike the charged
-        // wrench it costs the house nothing.
-        let mut healed_structure = false;
-        let entities = &mut self.substrate.entities;
+        let mut repaired = Vec::new();
+        let mut stopped = false;
         let interner = &self.interner;
-        entities.for_each_entry_mut(
+        self.substrate.entities.for_each_entry_mut(
             |cat| cat == crate::map::entities::EntityCategory::Structure,
             |entry| {
                 let status = entry.status();
@@ -1007,19 +1007,45 @@ impl Simulation {
                 let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                     return;
                 };
-                if object.strength <= health.current() {
+                let strength = object.strength;
+                let current = health.current();
+                if current >= strength && !entity.building.repairing.is_on() {
                     return;
                 }
-                let step = (object.strength / 100).max(1);
-                let (_, mut hot) = entry.into_hot_mut();
-                hot.health_mut()
-                    .set(health.current().saturating_add(step).min(object.strength));
-                healed_structure = true;
+                let id = entry.id();
+                let (entity, mut hot) = entry.into_hot_mut();
+                // A paid order from before the toggle could still charge this
+                // tick, including on a building that is already at full health.
+                if entity.building.repairing.is_on() {
+                    entity.building.repairing.stop();
+                    stopped = true;
+                }
+                if current < strength {
+                    let step = (strength / 100).max(1);
+                    let next = current.saturating_add(step).min(strength);
+                    hot.health_mut().set(next);
+                    repaired.push((id, next - current, next == strength, strength));
+                }
             },
         );
-        if healed_structure {
+        if stopped || !repaired.is_empty() {
             self.note_revision();
+        }
+        if !repaired.is_empty() {
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
+        }
+        // Refresh after the entity walk. Damage art can replace attached
+        // animations, which needs the other simulation owners.
+        for (id, amount, full, strength) in repaired {
+            if let Some(estimate) = self.substrate.entities.estimated_health_mut(id) {
+                if full {
+                    estimate.reset(strength);
+                } else {
+                    estimate.add_repair(amount);
+                }
+            }
+            self.refresh_building_damage_state(id, rules);
+            Self::retire_damage_smoke_after_heal(&self.interner, &mut self.substrate, id, rules);
         }
     }
 }
@@ -2367,11 +2393,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             .unwrap();
         let credits = sim.houses[&owner].economy().credits();
         let damage = |sim: &mut Simulation, id: u64, health: i32| {
-            let (_, mut hot) = sim
-                .substrate
-                .entities
-                .hot_slot_mut_for_test(id)
-                .unwrap();
+            let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
             hot.health_mut().set(health);
         };
         for id in [own, enemy] {
@@ -2379,21 +2401,59 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         }
         let health =
             |sim: &Simulation, id: u64| sim.substrate.entities.health(id).unwrap().current();
+        // Begin at ConditionYellow with damage art, reserved damage and a
+        // paid wrench that would charge on frame zero.
+        sim.refresh_building_damage_state(own, &rules);
+        assert!(
+            sim.entities()
+                .get(own)
+                .unwrap()
+                .building_art
+                .damage_state_active()
+        );
+        sim.substrate
+            .entities
+            .estimated_health_mut(own)
+            .unwrap()
+            .reset(475);
+        sim.substrate
+            .entities
+            .get_mut(own)
+            .unwrap()
+            .building
+            .repairing
+            .start();
         let repair = CheatFlags {
             auto_repair: true,
             ..Default::default()
         };
         sim.set_cheat_flags(repair).unwrap();
         assert!(sim.trainer_modified());
+        assert_eq!(sim.trainer_auto_repair_owner(), Some(owner));
         // The immediate apply after a flag change is not a tick.
         sim.apply_debug_tools(&rules);
         assert_eq!((health(&sim, own), health(&sim, enemy)), (500, 500));
         sim.apply_debug_tools_tick(&rules);
         assert_eq!((health(&sim, own), health(&sim, enemy)), (510, 500));
+        let (building, hot) = sim.substrate.entities.get_with_hot(own).unwrap();
+        assert!(!building.building_art.damage_state_active());
+        assert!(!building.building.repairing.is_on());
+        assert_eq!(hot.estimated_health().get(), 485);
+        sim.update_repair_and_power(
+            &rules,
+            own,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(health(&sim, own), 510);
         for _ in 0..60 {
             sim.apply_debug_tools_tick(&rules);
         }
         assert_eq!((health(&sim, own), health(&sim, enemy)), (1000, 500));
+        assert_eq!(
+            sim.substrate.entities.estimated_health(own).unwrap().get(),
+            1000
+        );
         assert_eq!(sim.houses[&owner].economy().credits(), credits);
         // A destroyed building cannot be revived by the trainer.
         damage(&mut sim, own, 0);
@@ -2401,6 +2461,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         assert_eq!(health(&sim, own), 0);
         // Switching the repair off stops the tick heal.
         sim.set_cheat_flags(CheatFlags::default()).unwrap();
+        assert_eq!(sim.trainer_auto_repair_owner(), None);
         damage(&mut sim, own, 900);
         sim.apply_debug_tools_tick(&rules);
         assert_eq!(health(&sim, own), 900);
@@ -2410,7 +2471,10 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             sim.set_cheat_flags(repair).unwrap();
             sim.set_debug_session_context(context);
             assert!(!sim.cheat_flags().auto_repair);
-            assert_eq!(sim.set_cheat_flags(repair), Err(DebugToolsError::Unavailable));
+            assert_eq!(
+                sim.set_cheat_flags(repair),
+                Err(DebugToolsError::Unavailable)
+            );
             sim.apply_debug_tools_tick(&rules);
             assert_eq!(health(&sim, own), 900);
         }
