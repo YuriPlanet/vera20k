@@ -165,7 +165,7 @@ fn vehicle_parachute_canopy_binds_through_the_production_load() {
 
 /// Phobos AttachEffect animations are constructed from `Animation=`,
 /// `CumulativeAnimations=` and `ArmorMultiplier.HitAnim=`. An ART `Image=`
-/// alias must have its physical frame bounds bound like any other AnimClass
+/// alias needs the same physical frame bounds as any other animation
 /// root (#6798), including when only an AttachEffect names it.
 #[test]
 fn phobos_attach_effect_animations_bind_through_their_image_alias() {
@@ -181,28 +181,41 @@ fn phobos_attach_effect_animations_bind_through_their_image_alias() {
          [defenseaewp2an]\nImage=MININUKE\n\
          [CUMUL]\nImage=MININUKE\n[HITA]\nImage=MININUKE\n[HITB]\nImage=MININUKE\n",
     );
-    let ini = IniFile::from_str(
-        "[BuildingTypes]\n0=GAPILE\n\
+    // Reserve the second animation for the unrelated electrocution fallback.
+    let source = "[BuildingTypes]\n0=GAPILE\n\
          [GAPILE]\nStrength=500\nFactory=InfantryType\nAttachEffect.AttachTypes=defenseae0\n\
-         [Animations]\n629=defenseaewp2an\n0=CUMUL\n1=HITA\n2=HITB\n\
+         [Animations]\n0=FILLER\n1=ELECTRO\n629=defenseaewp2an\n630=CUMUL\n631=HITA\n632=HITB\n\
          [AttachEffectTypes]\n3=defenseae0\n\
          [defenseae0]\nDuration=1000\nAnimation=defenseaewp2an\n\
-         CumulativeAnimations=CUMUL\nArmorMultiplier.HitAnim=HITA,HITB\n",
-    );
+         CumulativeAnimations=CUMUL\nArmorMultiplier.HitAnim=HITA,HITB\n";
+    let names = ["DEFENSEAEWP2AN", "CUMUL", "HITA", "HITB"];
+    let off_ini = IniFile::from_str(&format!("[General]\nPhobos=no\n{source}"));
+    let mut off = RuleSet::from_ini_with_fixed_art_for_test(&off_ini, &art).unwrap();
+    off.install_art_data(ArtRegistry::from_ini(&art));
+    assert!(!off.phobos());
+    let off_roots = tolerant_anim_class_roots(&off);
+    for name in names {
+        assert!(
+            !off_roots.iter().any(|root| root == name),
+            "{name} bound while Phobos is disabled"
+        );
+    }
+
+    let ini = IniFile::from_str(source);
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art)
         .expect("production retained Rules/ART reads");
     rules.install_art_data(ArtRegistry::from_ini(&art));
     assert!(rules.phobos());
 
     let roots = tolerant_anim_class_roots(&rules);
-    for name in ["DEFENSEAEWP2AN", "CUMUL", "HITA", "HITB"] {
+    for name in names {
         assert!(
             roots.iter().any(|root| root == name),
             "{name} missing from {roots:?}"
         );
     }
     rules.bind_anim_class_assets(&roots, &assets, "TEM", "TEMPERATE");
-    for name in ["DEFENSEAEWP2AN", "CUMUL", "HITA", "HITB"] {
+    for name in names {
         let config = rules
             .art()
             .anim_runtime_config(name)
