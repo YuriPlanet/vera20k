@@ -42,7 +42,7 @@ use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::sim::intern::InternedId;
 use crate::sim::skirmish_cheats::SkirmishCheat;
 use crate::ui::chat_box::{
-    ChatBoxError, ChatBoxHit, ChatDestination, ChatLineKind, ChatSend, ChatTab,
+    ChatBoxError, ChatBoxHit, ChatDestination, ChatLineKind, ChatSend, ChatTab, NameAction,
 };
 use crate::ui::messages::{EditInput, EditKey};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -65,6 +65,8 @@ pub struct ChatEffects {
     /// VERA's chat box: PMs to players outside the match, `(name, text)`,
     /// for the online service's page.
     pub pages: Vec<(String, String)>,
+    /// VERA's chat box: players to put on the online service's buddy list.
+    pub add_friends: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -432,6 +434,13 @@ pub fn key_edge(
     edge: &InGameKeyEdge<'_>,
     effects: &mut ChatEffects,
 ) -> bool {
+    // VERA's chat box: Escape closes only the menu open on a player's name.
+    if edge.state.is_pressed()
+        && edge.logical == &Key::Named(NamedKey::Escape)
+        && ctx.messages.chat_box_mut().close_menu(ctx.now_ms).is_some()
+    {
+        return true;
+    }
     let list = ctx.messages.list();
     if !list.editing() {
         if !edge.state.is_pressed() || edge.repeat {
@@ -1402,7 +1411,8 @@ pub fn open_box(
 
 /// A left click on the chat box (`hit`): a tab shows it, the Chat button
 /// pins the box open, the prompt or a name opens the input, a name with a
-/// PM to that player.
+/// PM to that player, and an entry of a name's menu does what it says. Any
+/// click closes the menu.
 #[allow(clippy::too_many_arguments)]
 pub fn box_pointer(
     ctx: &mut MessageCtx<'_>,
@@ -1413,6 +1423,19 @@ pub fn box_pointer(
     effects: &mut ChatEffects,
 ) {
     let now_ms = ctx.now_ms;
+    let menu = ctx.messages.chat_box_mut().close_menu(now_ms);
+    let hit = match (hit, menu) {
+        (ChatBoxHit::Menu(NameAction::Mute), Some(name)) => {
+            box_mute(ctx, session, &name, &mut effects.sounds);
+            return;
+        }
+        (ChatBoxHit::Menu(NameAction::AddFriend), Some(name)) => {
+            effects.add_friends.push(name);
+            return;
+        }
+        (ChatBoxHit::Menu(NameAction::Message), Some(name)) => ChatBoxHit::Name(name),
+        (hit, _) => hit,
+    };
     if hit == ChatBoxHit::Button {
         ctx.messages.chat_box_mut().toggle_pinned(now_ms);
         return;
@@ -1430,6 +1453,7 @@ pub fn box_pointer(
             ChatBoxHit::Button
             | ChatBoxHit::Newest
             | ChatBoxHit::Name(_)
+            | ChatBoxHit::Menu(_)
             | ChatBoxHit::Frame => {}
         }
         return;
@@ -1449,13 +1473,34 @@ pub fn box_pointer(
             ctx.messages.chat_box_mut().click_name(&name);
             open_box(ctx, session, strings, None, effects);
         }
-        ChatBoxHit::Button | ChatBoxHit::Newest | ChatBoxHit::Frame => {}
+        ChatBoxHit::Button | ChatBoxHit::Newest | ChatBoxHit::Menu(_) | ChatBoxHit::Frame => {}
     }
 }
 
-/// A right click on a player's name in the chat box: mutes them, or lets
-/// them be heard again, and says so.
-pub fn box_mute(
+/// A right click on the chat box (`hit`) at (x, y): on another player's name
+/// it opens their menu, with Add friend if `can_add` says they may join the
+/// buddy list, and elsewhere closes the open one.
+pub fn box_right_click(
+    ctx: &mut MessageCtx<'_>,
+    session: &MatchSession,
+    hit: &ChatBoxHit,
+    (x, y): (i32, i32),
+    can_add: impl Fn(&str) -> bool,
+) {
+    let now_ms = ctx.now_ms;
+    let chat_box = ctx.messages.chat_box_mut();
+    if let ChatBoxHit::Name(name) = hit {
+        chat_box.set_own_name(&box_own_name(session));
+        let can_add = chat_box.online_pm() && can_add(name);
+        if chat_box.open_menu(name, x, y, can_add) {
+            return;
+        }
+    }
+    chat_box.close_menu(now_ms);
+}
+
+/// Mutes `name` in the chat box, or lets them be heard again, and says so.
+fn box_mute(
     ctx: &mut MessageCtx<'_>,
     session: &MatchSession,
     name: &str,
@@ -1937,8 +1982,29 @@ mod tests {
         };
         assert_eq!(hear(&mut ctx, "bob"), (0, false), "not a sound");
         assert_eq!(hear(&mut ctx, "Ann"), (2, true));
-        box_mute(&mut ctx, &MatchSession::default(), "Bob", &mut effects.sounds);
+
+        // Through the menu on the name: a left click elsewhere only closes
+        // it, its Mute entry lets them be heard, its PM entry starts one.
+        let session = MatchSession::default();
+        let bob = ChatBoxHit::Name("Bob".into());
+        let mut click = |ctx: &mut MessageCtx<'_>, hit: ChatBoxHit| {
+            box_right_click(ctx, &session, &bob, (60, 480), |_| true);
+            assert_eq!(ctx.messages.chat_box().menu_name(), Some("Bob"));
+            let strings = Strings::new(None);
+            box_pointer(ctx, &session, &strings, SessionMode::Wol, hit, &mut effects);
+            assert_eq!(ctx.messages.chat_box().menu_name(), None);
+        };
+        click(&mut ctx, ChatBoxHit::Frame);
+        assert!(ctx.messages.chat_box().is_muted("Bob"));
+        click(&mut ctx, ChatBoxHit::Menu(NameAction::Mute));
         assert_eq!(hear(&mut ctx, "Bob"), (2, true));
+        click(&mut ctx, ChatBoxHit::Menu(NameAction::AddFriend));
+        click(&mut ctx, ChatBoxHit::Menu(NameAction::Message));
+        assert_eq!(ctx.messages.chat_box().draft(), "/w Bob ");
+        box_right_click(&mut ctx, &session, &bob, (60, 480), |_| true);
+        box_right_click(&mut ctx, &session, &ChatBoxHit::Frame, (60, 480), |_| true);
+        assert_eq!(ctx.messages.chat_box().menu_name(), None);
+        assert_eq!(effects.add_friends, ["Bob"]);
     }
 
     #[test]

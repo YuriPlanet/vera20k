@@ -58,6 +58,9 @@ pub struct WolBuddies {
     /// `[0xB76E24]`: the selected buddy (static Wstring `0x0077CA30`);
     /// `0x116`'s init leaves it, and `0x11E`'s reply-to falls back to it.
     selected: String,
+    /// VERA: the player the match's chat box asked the service to add, until
+    /// it answers.
+    adding: Option<String>,
 }
 
 impl WolBuddies {
@@ -82,6 +85,25 @@ impl WolBuddies {
 
     pub fn channel(&self, name: &str) -> Option<&WolChannel> {
         self.channels.get(name)
+    }
+
+    /// VERA: the service sent the buddy list; the player the match's chat
+    /// box added, once they are on it.
+    pub fn take_added(&mut self, names: &[String]) -> Option<String> {
+        let adding = self.adding.as_deref()?;
+        let listed = names.iter().any(|name| name.eq_ignore_ascii_case(adding));
+        listed.then(|| self.adding.take()).flatten()
+    }
+
+    /// VERA: the match's chat box waits for the service to add a buddy.
+    pub fn adding(&self) -> bool {
+        self.adding.is_some()
+    }
+
+    /// VERA: the service refused to add a buddy; the player, if the match's
+    /// chat box asked.
+    pub fn take_refused(&mut self) -> Option<String> {
+        self.adding.take()
     }
 
     /// `0x0079C520`: a name that may become a buddy.
@@ -280,6 +302,25 @@ pub(super) fn add(mut wol: Option<&mut WolVisit>, buddies: &mut WolBuddies, name
     request_ladder(wol, buddies);
 }
 
+/// VERA's chat box: whether its menu offers to add `name` as a buddy: there
+/// is a service to ask, and the name could be one.
+pub fn can_add_in_match(
+    wol: Option<&WolVisit>,
+    buddies: &WolBuddies,
+    name: &str,
+    local: &str,
+) -> bool {
+    wol.is_some_and(|visit| visit.api) && buddies.valid_new(name, local)
+}
+
+/// VERA's chat box: asks the service to add `name` as a buddy. They join the
+/// mirror when its answer lists them ([`buddy_list_received`]): it may refuse,
+/// as it does for a guest.
+pub fn add_in_match(wol: Option<&mut WolVisit>, buddies: &mut WolBuddies, name: String) {
+    buddies.adding = Some(name.clone());
+    service::request(wol, WolServiceRequest::AddBuddy(name));
+}
+
 /// `0x0079CBA0`, then API+0xE4.
 pub(super) fn remove(wol: Option<&mut WolVisit>, buddies: &mut WolBuddies, name: &str) {
     buddies.remove(name);
@@ -434,6 +475,21 @@ mod tests {
         for name in ["", "tester", "a b", "a,b", "a;b", "TANYA"] {
             assert!(!buddies.valid_new(name, "Tester"), "{name}");
         }
+    }
+
+    #[test]
+    fn a_buddy_added_in_a_match_is_confirmed_only_by_the_services_list() {
+        let mut buddies = WolBuddies::default();
+        assert!(!can_add_in_match(None, &buddies, "Boris", "Tester"));
+        add_in_match(None, &mut buddies, "Boris".into());
+        assert!(buddies.names().is_empty(), "not before the answer");
+        assert_eq!(buddies.take_added(&["Tanya".into()]), None);
+        let listed = ["Tanya".into(), "boris".into()];
+        assert_eq!(buddies.take_added(&listed).as_deref(), Some("Boris"));
+        assert_eq!(buddies.take_added(&listed), None, "said once");
+        add_in_match(None, &mut buddies, "Zed".into());
+        assert_eq!(buddies.take_refused().as_deref(), Some("Zed"));
+        assert_eq!(buddies.take_refused(), None);
     }
 
     #[test]

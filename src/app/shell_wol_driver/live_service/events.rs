@@ -910,7 +910,7 @@ pub(super) fn apply_event(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn post_in_game_watcher_notice(
+pub(super) fn post_in_game_watcher_notice(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     diag: &crate::app::diagnostics::state::DiagnosticsState,

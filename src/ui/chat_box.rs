@@ -9,8 +9,8 @@
 //! `/pm`, `/r` and `/mute` commands, and its states:
 //! - closed: the lines of the last [`CHAT_BOX_FADE_MS`] with no backing, over
 //!   the bottom row (the Chat button and the prompt);
-//! - open: hovered, pinned or typing; the tabs and the selected tab's history
-//!   on a dark backing;
+//! - open: hovered, pinned, typing or with a player's menu open; the tabs and
+//!   the selected tab's history on a dark backing;
 //! - idle: closed with no line on show for [`CHAT_BOX_IDLE_MS`]; nothing
 //!   drawn and nothing taken from the battlefield.
 //!
@@ -348,6 +348,8 @@ pub struct ChatBox {
     layout: Option<ChatBoxLayout>,
     /// The names drawn in the log, for a click on a name.
     names: Vec<(BoxRect, String)>,
+    /// The menu open on a player's name; it keeps the box open.
+    menu: Option<NameMenu>,
     /// The other players' names, as `/w` takes them.
     players: Vec<String>,
     /// The local player's own name, which `/w` refuses.
@@ -356,6 +358,38 @@ pub struct ChatBox {
     can_type: bool,
     /// An online match with the service's pages: `/w` reaches anyone online.
     online_pm: bool,
+}
+
+/// What the menu on a player's name offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameAction {
+    /// A PM to them, ready to type.
+    Message,
+    /// Mutes them, or lets them be heard again.
+    Mute,
+    /// Puts them on the online service's buddy list.
+    AddFriend,
+}
+
+/// The menu a right click on a player's name opened, at that click.
+#[derive(Debug, Clone, PartialEq)]
+struct NameMenu {
+    name: String,
+    x: i32,
+    y: i32,
+    /// They may join the buddy list.
+    can_add: bool,
+    /// The entry the cursor is on.
+    over: Option<NameAction>,
+}
+
+/// Where the open menu lands: the player's name over its entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NameMenuLayout {
+    pub frame: BoxRect,
+    pub title: BoxRect,
+    /// The entries on offer, top to bottom.
+    pub entries: [Option<(NameAction, BoxRect)>; 3],
 }
 
 /// A rectangle in screen pixels.
@@ -387,6 +421,8 @@ pub struct ChatBoxMetrics {
     pub tab_text: [i32; 4],
     /// The "Newest" button's label width.
     pub newest_text: i32,
+    /// The widest text of the open menu.
+    pub menu_text: i32,
 }
 
 /// Where the box's parts land on the screen this frame.
@@ -405,6 +441,8 @@ pub struct ChatBoxLayout {
     /// While the history is scrolled back, the button right of the tabs that
     /// brings its newest lines back, where there is room for it.
     pub newest: Option<BoxRect>,
+    /// The menu open on a player's name, over the log.
+    pub menu: Option<NameMenuLayout>,
     /// Rows the history is scrolled up, as drawn: never past its first line.
     pub scroll: usize,
     /// The box is open: hovered, pinned or typing.
@@ -436,6 +474,8 @@ pub enum ChatBoxHit {
     Tab(ChatTab),
     /// Back to the history's newest lines.
     Newest,
+    /// An entry of the menu on a player's name.
+    Menu(NameAction),
     /// The Chat button: pins the box open, or unpins it.
     Button,
     Input,
@@ -480,6 +520,7 @@ impl ChatBox {
             draft: String::new(),
             layout: None,
             names: Vec::new(),
+            menu: None,
             players: Vec::new(),
             own_name: String::new(),
             can_type: false,
@@ -503,9 +544,10 @@ impl ChatBox {
         self.pinned
     }
 
-    /// Whether the box is open (tabs and history): hovered, pinned or typing.
+    /// Whether the box is open (tabs and history): hovered, pinned, typing
+    /// or with a player's menu open.
     pub fn full(&self, _now_ms: u64) -> bool {
-        self.focused || self.pinned || self.hovered
+        self.focused || self.pinned || self.hovered || self.menu.is_some()
     }
 
     /// What the match lets the box do: type (a network match) and page
@@ -521,6 +563,83 @@ impl ChatBox {
 
     pub fn online_pm(&self) -> bool {
         self.online_pm
+    }
+
+    /// Opens the menu on `name` for a right click at (x, y), with Add friend
+    /// if `can_add`; false for the local player, who has none.
+    pub fn open_menu(&mut self, name: &str, x: i32, y: i32, can_add: bool) -> bool {
+        if same_name(name, &self.own_name) {
+            return false;
+        }
+        self.menu = Some(NameMenu {
+            name: name.to_string(),
+            x,
+            y,
+            can_add,
+            over: None,
+        });
+        true
+    }
+
+    /// The player whose menu is open.
+    pub fn menu_name(&self) -> Option<&str> {
+        self.menu.as_ref().map(|menu| menu.name.as_str())
+    }
+
+    /// The entry of the open menu the cursor is on.
+    pub fn menu_over(&self) -> Option<NameAction> {
+        self.menu.as_ref().and_then(|menu| menu.over)
+    }
+
+    /// Closes the menu; whose it was, if one was open.
+    pub fn close_menu(&mut self, now_ms: u64) -> Option<String> {
+        let was = self.full(now_ms);
+        let menu = self.menu.take()?;
+        self.note_close(was, now_ms);
+        Some(menu.name)
+    }
+
+    /// Where the open menu lands: its corner at the click, all of it on the
+    /// log.
+    fn menu_layout(&self, log: BoxRect, metrics: ChatBoxMetrics) -> Option<NameMenuLayout> {
+        let menu = self.menu.as_ref()?;
+        let row = metrics.line_height.max(1) + CHAT_BOX_PAD;
+        let offered = [
+            (NameAction::Message, self.can_type),
+            (NameAction::Mute, true),
+            (NameAction::AddFriend, menu.can_add),
+        ];
+        let count: i32 = offered.iter().map(|(_, on)| i32::from(*on)).sum();
+        let w = (metrics.menu_text + 4 * CHAT_BOX_PAD).min(log.w);
+        // A two-pixel frame, as the shell's drop-down lists have.
+        let h = row * (1 + count) + 4;
+        let x = menu.x.min(log.x + log.w - w).max(log.x);
+        let y = menu.y.min(log.y + log.h - h).max(log.y);
+        let nth = |n: i32| BoxRect::new(x + 2, y + 2 + row * n, w - 4, row);
+        let mut n = 0;
+        let entries = offered.map(|(action, on)| {
+            on.then(|| {
+                n += 1;
+                (action, nth(n))
+            })
+        });
+        Some(NameMenuLayout {
+            frame: BoxRect::new(x, y, w, h),
+            title: nth(0),
+            entries,
+        })
+    }
+
+    /// The game's cursor moved to (x, y): the box opens while it is over it.
+    pub fn point_at(&mut self, x: i32, y: i32, now_ms: u64) {
+        let hit = self.hit(x, y);
+        self.set_hovered(hit.is_some(), now_ms);
+        if let Some(menu) = &mut self.menu {
+            menu.over = match hit {
+                Some(ChatBoxHit::Menu(action)) => Some(action),
+                _ => None,
+            };
+        }
     }
 
     /// The game's cursor moved: whether it is over the shown box.
@@ -629,6 +748,7 @@ impl ChatBox {
             button,
             input,
             newest,
+            menu: self.menu_layout(log, metrics),
             scroll: self.scroll,
             full,
             line_height,
@@ -674,6 +794,7 @@ impl ChatBox {
     pub fn clear_drawn(&mut self) {
         self.layout = None;
         self.names.clear();
+        self.menu = None;
     }
 
     /// What a click at (x, y) lands on. The closed box takes clicks only on
@@ -683,6 +804,18 @@ impl ChatBox {
         let layout = self.layout.as_ref()?;
         if layout.alpha <= 0.0 {
             return None;
+        }
+        if let Some(menu) = layout.menu
+            && self.menu.is_some()
+            && menu.frame.contains(x, y)
+        {
+            let entry = menu.entries.iter().flatten();
+            let mut under = entry.filter(|(_, rect)| rect.contains(x, y));
+            return Some(
+                under
+                    .next()
+                    .map_or(ChatBoxHit::Frame, |(action, _)| ChatBoxHit::Menu(*action)),
+            );
         }
         if layout.button.contains(x, y) {
             return Some(ChatBoxHit::Button);
@@ -811,6 +944,7 @@ impl ChatBox {
         if !notches.is_finite() {
             return;
         }
+        self.menu = None;
         self.wheel += notches * CHAT_BOX_WHEEL_ROWS;
         let rows = self.wheel.trunc();
         self.wheel -= rows;
@@ -828,6 +962,7 @@ impl ChatBox {
 
     /// Page Up or Page Down: a boxful of rows, less one to read on from.
     pub fn page(&mut self, older: bool) {
+        self.menu = None;
         let rows = self.layout.map_or(1, |layout| layout.lines);
         let rows = isize::try_from(rows.saturating_sub(1).max(1)).unwrap_or(1);
         self.scroll_by(if older { rows } else { -rows });
@@ -835,6 +970,7 @@ impl ChatBox {
 
     /// Back to the newest lines.
     pub fn show_newest(&mut self) {
+        self.menu = None;
         self.scroll = 0;
         self.wheel = 0.0;
         self.fresh = 0;
@@ -913,6 +1049,7 @@ impl ChatBox {
         if tab != self.tab {
             self.show_newest();
         }
+        self.menu = None;
         self.tab = tab;
         if tab.writable() {
             self.text_tab = tab;
@@ -1110,6 +1247,7 @@ mod tests {
         button_text: 30,
         tab_text: [20, 40, 20, 50],
         newest_text: 40,
+        menu_text: 100,
     };
 
     #[test]
@@ -1793,5 +1931,100 @@ mod tests {
         assert_eq!(chat.toggle_mute("bob"), Some(false));
         assert_eq!(chat.toggle_mute("me"), None);
         assert!(!chat.is_muted("Me"));
+    }
+
+    /// A network match's box, hovered, with a menu opened on Bob at (x, y).
+    fn menu_box(x: i32, y: i32) -> ChatBox {
+        let mut chat = ChatBox::new();
+        chat.set_modes(true, false);
+        chat.set_own_name("Me");
+        chat.set_hovered(true, 0);
+        assert!(chat.open_menu("Bob", x, y, true));
+        draw(&mut chat);
+        chat
+    }
+
+    fn centre(rect: BoxRect) -> (i32, i32) {
+        (rect.x + rect.w / 2, rect.y + rect.h / 2)
+    }
+
+    #[test]
+    fn a_names_menu_offers_a_pm_a_mute_and_a_friend_over_the_log() {
+        let mut chat = menu_box(60, 480);
+        assert_eq!(chat.menu_name(), Some("Bob"));
+        let layout = chat.layout(FIELD, METRICS, 0);
+        let menu = layout.menu.unwrap();
+        let entries = menu.entries.map(Option::unwrap);
+        let actions = entries.map(|(action, _)| action);
+        let all = [NameAction::Message, NameAction::Mute, NameAction::AddFriend];
+        assert_eq!(actions, all);
+        for (action, rect) in entries {
+            let (x, y) = centre(rect);
+            assert_eq!(chat.hit(x, y), Some(ChatBoxHit::Menu(action)));
+            chat.point_at(x, y, 0);
+            assert_eq!(chat.menu_over(), Some(action));
+        }
+        let (x, y) = centre(menu.title);
+        assert_eq!(chat.hit(x, y), Some(ChatBoxHit::Frame));
+        chat.point_at(x, y, 0);
+        assert_eq!(chat.menu_over(), None);
+    }
+
+    #[test]
+    fn a_names_menu_stays_inside_the_log() {
+        for (x, y) in [(8, 0), (60, 590), (487, 480), (60, 480)] {
+            let layout = menu_box(x, y).layout(FIELD, METRICS, 0);
+            let (menu, log) = (layout.menu.unwrap().frame, layout.log);
+            assert!(menu.x >= log.x && menu.y >= log.y, "{x},{y}: {menu:?}");
+            assert!(menu.x + menu.w <= log.x + log.w, "{x},{y}: {menu:?}");
+            assert!(menu.y + menu.h <= log.y + log.h, "{x},{y}: {menu:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_mute_is_offered_where_nothing_can_be_typed() {
+        let mut chat = menu_box(60, 480);
+        chat.set_modes(false, false);
+        assert!(chat.open_menu("Bob", 60, 480, false));
+        let menu = chat.layout(FIELD, METRICS, 0).menu.unwrap();
+        let entries: Vec<_> = menu.entries.iter().flatten().collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, NameAction::Mute);
+        assert!(menu.frame.contains(entries[0].1.x, entries[0].1.y));
+    }
+
+    #[test]
+    fn your_own_name_has_no_menu() {
+        let mut chat = ChatBox::new();
+        chat.set_own_name("Me");
+        assert!(!chat.open_menu("me", 60, 480, true));
+        assert_eq!(chat.menu_name(), None);
+    }
+
+    #[test]
+    fn an_open_menu_keeps_the_box_open_until_it_closes() {
+        let mut chat = menu_box(60, 480);
+        chat.point_at(700, 100, 5);
+        assert!(chat.full(5));
+        assert_eq!(chat.close_menu(9).as_deref(), Some("Bob"));
+        assert!(!chat.full(9));
+        assert_eq!(chat.close_menu(9), None);
+    }
+
+    #[test]
+    fn whatever_moves_the_log_closes_the_menu() {
+        let moves: [(&str, fn(&mut ChatBox)); 6] = [
+            ("wheel", |chat| chat.turn_wheel(1.0)),
+            ("page", |chat| chat.page(true)),
+            ("newest", ChatBox::show_newest),
+            ("tab", |chat| chat.select_tab(ChatTab::Pm)),
+            ("typing", |chat| chat.open(None)),
+            ("hidden", ChatBox::clear_drawn),
+        ];
+        for (what, act) in moves {
+            let mut chat = menu_box(60, 480);
+            act(&mut chat);
+            assert_eq!(chat.menu_name(), None, "{what}");
+        }
     }
 }

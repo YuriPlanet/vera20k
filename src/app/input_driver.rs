@@ -76,6 +76,13 @@ fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
     for (to, text) in effects.pages {
         crate::app::shell_wol::page::send_in_match_page(state.frontend.wol.as_mut(), &to, &text);
     }
+    for name in effects.add_friends {
+        crate::app::shell_wol::buddies::add_in_match(
+            state.frontend.wol.as_mut(),
+            &mut state.frontend.wol_buddies,
+            name,
+        );
+    }
     if effects.cancel_skirmish_spawn {
         let rules_source = crate::app::shell_rules::RulesSource::of(
             state.frontend.chrome.shell_route(),
@@ -2238,12 +2245,11 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             .match_state
             .match_diagnostics
             .presentation_now_ms(&state.diag, &state.match_state.sim_runtime);
-        let over = state.match_state.messages.chat_box().hit(x, y).is_some();
         state
             .match_state
             .messages
             .chat_box_mut()
-            .set_hovered(over, now_ms);
+            .point_at(x, y, now_ms);
     }
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
@@ -2765,14 +2771,17 @@ fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton) -> bool {
     let x = state.match_state.input.cursor_x() as i32;
     let y = state.match_state.input.cursor_y() as i32;
     let Some(hit) = state.match_state.messages.chat_box().hit(x, y) else {
+        // The battlefield's click closes a name's menu and still counts.
+        let now_ms = state
+            .match_state
+            .match_diagnostics
+            .presentation_now_ms(&state.diag, &state.match_state.sim_runtime);
+        state.match_state.messages.chat_box_mut().close_menu(now_ms);
         return false;
     };
-    // A right click takes only a player's name, to mute them.
-    let mute = match (&hit, button) {
-        (_, MouseButton::Left) => None,
-        (crate::ui::chat_box::ChatBoxHit::Name(name), MouseButton::Right) => Some(name.clone()),
-        _ => return true,
-    };
+    if !matches!(button, MouseButton::Left | MouseButton::Right) {
+        return true;
+    }
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
@@ -2805,18 +2814,21 @@ fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton) -> bool {
             &mut match_state.messages,
             &state.settings,
         );
-        match mute {
-            Some(name) => {
-                chat::box_mute(&mut ctx, &match_state.session, &name, &mut effects.sounds);
-            }
-            None => chat::box_pointer(
+        if button == MouseButton::Right {
+            let (wol, buddies) = (state.frontend.wol.as_ref(), &state.frontend.wol_buddies);
+            let local = state.frontend.wol_account.nickname();
+            chat::box_right_click(&mut ctx, &match_state.session, &hit, (x, y), |name| {
+                crate::app::shell_wol::buddies::can_add_in_match(wol, buddies, name, local)
+            });
+        } else {
+            chat::box_pointer(
                 &mut ctx,
                 &match_state.session,
                 &state.strings,
                 session_mode,
                 hit,
                 &mut effects,
-            ),
+            );
         }
     }
     apply_chat_effects(state, effects);

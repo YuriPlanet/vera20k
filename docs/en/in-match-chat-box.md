@@ -55,11 +55,17 @@ tab or letting the box close.
 
 ## Muting a player
 
-Right-click a player's name in the open box, or type `/mute name`, to stop seeing
-and hearing their chat and PMs for the rest of the match. Lines already in the box
-stay. Right-click the name again or type `/unmute name` to undo it. The player is
-not told. Online, `/mute name` also works on someone outside the match who pages
-you.
+Right-click a player's name in the open box for a menu with **Private message**,
+**Mute** and, in an online match, **Add friend**. A click elsewhere or Escape closes it.
+
+**Mute**, or `/mute name`, stops their chat and PMs, and the sound with them, for
+the rest of the match. Lines already in the box stay. Pick **Unmute** in the same
+menu or type `/unmute name` to undo it. The player is not told. Online,
+`/mute name` also works on someone outside the match who pages you.
+
+**Add friend** puts the player on your buddy list, the same one as **Add Buddy** in
+the online lobby. A line in the System tab says whether it worked: the lobby can
+refuse, for example for a guest. It is not offered for someone already on the list.
 
 ## Tabs and where a line goes
 

@@ -11,16 +11,27 @@ use crate::render::bit_font::BitFont;
 use crate::ui::chat_box::{
     ALLIES_RGB, BACKING_RGB, BORDER_ALPHA, BoxRect, CHAT_BOX_RECENT_LINES, ChatBox, ChatBoxLayout,
     ChatBoxMetrics, ChatDestination, ChatLine, ChatLineKind, ChatTab, GOLD_RGB,
-    HISTORY_BACKING_ALPHA, PROMPT_BORDER_ALPHA, TEXT_RGB, TIME_RGB, TYPING_BACKING_ALPHA,
+    HISTORY_BACKING_ALPHA, NameAction, NameMenuLayout, PROMPT_BORDER_ALPHA, TEXT_RGB, TIME_RGB, TYPING_BACKING_ALPHA,
     TYPING_BORDER_RGB, WHISPER_RGB,
 };
 
 const WHITE: [f32; 3] = [1.0; 3];
+/// The shell's drop-down list (`frontend::skirmish_shell_render`), whose look
+/// the menu on a player's name has: its backing, its two bevel tones
+/// (`0x00C5BEA7`, `0x00807A68`), the row under the cursor (`0x00AC4604`) and
+/// its text.
+const MENU_BACKING: [f32; 3] = [0.015, 0.024, 0.018];
+const MENU_LIGHT: [f32; 3] = [0xA7 as f32 / 255.0, 0xBE as f32 / 255.0, 0xC5 as f32 / 255.0];
+const MENU_DARK: [f32; 3] = [0x68 as f32 / 255.0, 0x7A as f32 / 255.0, 0x80 as f32 / 255.0];
+const MENU_ROW: [f32; 3] = [1.0, 0.0, 0.0];
+const MENU_TEXT: [f32; 3] = [1.0, 1.0, 0.0];
 /// The unread dot's side, and the room the label leaves it.
 const DOT: i32 = 4;
 const DOT_ROOM: i32 = DOT + 3;
 
 const DEPTH_BACK: f32 = 0.000_24;
+/// The open menu's backing, over the log's.
+const DEPTH_MENU: f32 = 0.000_235;
 const DEPTH_MARK: f32 = 0.000_23;
 const DEPTH_SHADOW: f32 = 0.000_221;
 const DEPTH_TEXT: f32 = 0.000_22;
@@ -48,6 +59,19 @@ fn tab_name(tab: ChatTab) -> String {
     })
 }
 
+/// An entry's text in the menu open on a player's name.
+fn menu_entry(chat_box: &ChatBox, action: NameAction) -> String {
+    let muted = chat_box
+        .menu_name()
+        .is_some_and(|name| chat_box.is_muted(name));
+    crate::i18n::tr(match action {
+        NameAction::Message => "VERA:ChatBoxMenuMessage",
+        NameAction::Mute if muted => "VERA:ChatBoxMenuUnmute",
+        NameAction::Mute => "VERA:ChatBoxMenuMute",
+        NameAction::AddFriend => "VERA:ChatBoxMenuAddFriend",
+    })
+}
+
 fn button_name(chat_box: &ChatBox) -> String {
     crate::i18n::tr(if chat_box.can_type() {
         "VERA:ChatBoxChat"
@@ -67,6 +91,12 @@ fn metrics(font: &BitFont, chat_box: &ChatBox) -> ChatBoxMetrics {
             width(&tab_name(tab)) + dot
         }),
         newest_text: width(&crate::i18n::tr("VERA:ChatBoxNewest")),
+        menu_text: chat_box.menu_name().map_or(0, |name| {
+            width(name)
+                .max(width(&menu_entry(chat_box, NameAction::Message)))
+                .max(width(&menu_entry(chat_box, NameAction::Mute)))
+                .max(width(&menu_entry(chat_box, NameAction::AddFriend)))
+        }),
     }
 }
 
@@ -111,7 +141,19 @@ pub(crate) fn draw_chat_box(
         let mut x = layout.log.x + 4 + row.0;
         for run in &row.1 {
             let width = font.text_width(&run.text) as i32;
-            pen.text(hud, x, y + 1, &run.text, run.rgb);
+            // All text draws over all fills, so none goes under the menu.
+            let under = layout
+                .menu
+                .map(|menu| menu.frame)
+                .filter(|menu| y < menu.y + menu.h && y + line_height > menu.y);
+            match under {
+                Some(menu) => {
+                    for (at, text) in text_beside(font, &run.text, x, menu) {
+                        pen.text(hud, at, y + 1, &text, run.rgb);
+                    }
+                }
+                None => pen.text(hud, x, y + 1, &run.text, run.rgb),
+            }
             if let Some(name) = &run.name {
                 names.push((BoxRect::new(x, y, width, line_height), name.clone()));
             }
@@ -120,8 +162,55 @@ pub(crate) fn draw_chat_box(
         y += line_height;
     }
 
+    if let Some(menu) = &layout.menu {
+        draw_name_menu(&pen, chat_box, menu, hud);
+    }
     draw_bottom_row(&pen, chat_box, &layout, typed, hud);
     ChatBoxDrawn { layout, names }
+}
+
+/// The parts of `text`, drawn from `x`, that lie wholly left and right of
+/// `menu`, each with where it starts.
+fn text_beside(font: &BitFont, text: &str, x: i32, menu: BoxRect) -> Vec<(i32, String)> {
+    let mut left = String::new();
+    let mut right: Option<(i32, String)> = None;
+    let mut before = String::new();
+    let mut from = x;
+    for ch in text.chars() {
+        before.push(ch);
+        let to = x + font.text_width(&before) as i32;
+        if let Some((_, rest)) = &mut right {
+            rest.push(ch);
+        } else if to <= menu.x {
+            left.push(ch);
+        } else if from >= menu.x + menu.w && to > from {
+            // A mark with no width of its own stays with its letter.
+            right = Some((from, ch.to_string()));
+        }
+        from = to;
+    }
+    let left = (!left.is_empty()).then_some((x, left));
+    left.into_iter().chain(right).collect()
+}
+
+/// The menu on a player's name, in the look of the shell's drop-down lists:
+/// the name over its entries, the one under the cursor lit.
+fn draw_name_menu(pen: &Pen<'_>, chat_box: &ChatBox, menu: &NameMenuLayout, hud: &mut TextHud) {
+    let frame = menu.frame;
+    pen.fill(hud, frame, MENU_BACKING, 1.0, DEPTH_MENU);
+    let inner = BoxRect::new(frame.x + 1, frame.y + 1, frame.w - 2, frame.h - 2);
+    pen.bevel(hud, frame, MENU_LIGHT, MENU_DARK);
+    pen.bevel(hud, inner, MENU_DARK, MENU_LIGHT);
+    let name = chat_box.menu_name().unwrap_or_default();
+    let x = frame.x + 8;
+    pen.text(hud, x, pen.row_y(menu.title), name, TIME_RGB);
+    for (action, rect) in menu.entries.into_iter().flatten() {
+        if chat_box.menu_over() == Some(action) {
+            pen.fill(hud, rect, MENU_ROW, 1.0, DEPTH_MARK);
+        }
+        let label = menu_entry(chat_box, action);
+        pen.text(hud, x, pen.row_y(rect), &label, MENU_TEXT);
+    }
 }
 
 struct Pen<'a> {
@@ -165,6 +254,19 @@ impl Pen<'_> {
             BoxRect::new(x + w - 1, y + 1, 1, h - 2),
         ] {
             self.fill(hud, edge, color, alpha, DEPTH_MARK);
+        }
+    }
+
+    /// A one-pixel frame lit from the top left.
+    fn bevel(&self, hud: &mut TextHud, rect: BoxRect, top_left: [f32; 3], bottom_right: [f32; 3]) {
+        let BoxRect { x, y, w, h } = rect;
+        for (edge, color) in [
+            (BoxRect::new(x, y, w, 1), top_left),
+            (BoxRect::new(x, y + 1, 1, h - 1), top_left),
+            (BoxRect::new(x, y + h - 1, w, 1), bottom_right),
+            (BoxRect::new(x + w - 1, y + 1, 1, h - 2), bottom_right),
+        ] {
+            self.fill(hud, edge, color, 1.0, DEPTH_MARK);
         }
     }
 
@@ -219,8 +321,9 @@ impl Pen<'_> {
 }
 
 /// The tabs, and right of them, while the history is scrolled back, the
-/// Newest button, in gold once there are newer lines. Each tab its own box; the selected one in gold on a darker
-/// backing, one with unread lines with a gold dot after its name.
+/// Newest button, in gold once there are newer lines. Each tab its own box;
+/// the selected one in gold on a darker backing, one with unread lines with a
+/// gold dot after its name.
 fn draw_tabs(pen: &Pen<'_>, chat_box: &ChatBox, layout: &ChatBoxLayout, hud: &mut TextHud) {
     let Some(tabs) = layout.tabs else {
         return;
@@ -758,6 +861,38 @@ mod tests {
         assert_eq!((layout.scroll, layout.newest), (0, None));
         assert_eq!(rows, ["09:05 Ann: hi"]);
         assert_eq!(chat_box.scroll(), 0);
+    }
+
+    #[test]
+    fn text_goes_beside_an_open_menu_never_under_it() {
+        let font = font();
+        let text = "one two three four five six";
+        let edge = |part: &str| 10 + font.text_width(part) as i32;
+        let menu = BoxRect::new(edge("one two"), 0, edge("one two three") - edge("one two"), 40);
+        let parts = text_beside(&font, text, 10, menu);
+        assert_eq!(parts[0], (10, "one two".to_string()));
+        assert_eq!(parts[1], (edge("one two three"), " four five six".to_string()));
+        for (x, part) in text_beside(&font, text, 10, BoxRect::new(33, 0, 41, 40)) {
+            let right = x + font.text_width(&part) as i32;
+            assert!(right <= 33 || x >= 33 + 41, "{part}");
+        }
+        let whole = BoxRect::new(0, 0, 900, 40);
+        assert!(text_beside(&font, text, 10, whole).is_empty());
+    }
+
+    #[test]
+    fn a_names_menu_says_what_a_mute_would_do_and_fits_its_text() {
+        let font = font();
+        let mut chat_box = ChatBox::new();
+        chat_box.set_modes(true, false);
+        chat_box.push(line(ChatLineKind::Public, Some("Bob"), "hi"), 0);
+        chat_box.open_menu("Bob", 60, 500, true);
+        let mute = menu_entry(&chat_box, NameAction::Mute);
+        chat_box.set_muted("Bob", true);
+        assert_ne!(menu_entry(&chat_box, NameAction::Mute), mute);
+        let menu = open_rows(&mut chat_box).0.menu.unwrap();
+        let widest = menu_entry(&chat_box, NameAction::Message);
+        assert!(menu.frame.w >= 16 + font.text_width(&widest) as i32);
     }
 
     #[test]

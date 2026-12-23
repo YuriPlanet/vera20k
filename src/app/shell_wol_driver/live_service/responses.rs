@@ -1,6 +1,6 @@
 //! Lobby HTTP responses entering the WOL reducers (`Layer::Entry`).
 
-use super::events::apply_event;
+use super::events::{apply_event, post_in_game_watcher_notice};
 use super::requests::{options, restore_accepted_options};
 use super::{
     cancel_pending, end_room, fail_start, forget_deleted_account, lobby_says_outdated, maps, notice,
@@ -402,6 +402,24 @@ pub(super) fn apply_response(
                     id,
                     failure.wol_code(),
                 );
+            }
+            // VERA: asked from the match's chat box. A guest cannot be added.
+            "add_buddy" if state.frontend.wol_buddies.adding() => {
+                if let Some(name) = state.frontend.wol_buddies.take_refused() {
+                    let text = tr("VERA:ChatBoxFriendRefused").replace("{name}", &name);
+                    post_in_game_watcher_notice(
+                        &state.platform,
+                        &state.renderer,
+                        &state.diag,
+                        &state.frontend,
+                        &mut state.match_state,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &mut state.audio,
+                        &state.settings,
+                        &text,
+                    );
+                }
             }
             "leave" => service.leave_failed(id, Instant::now()),
             "logout" => service.logout_failed(id, Instant::now()),
