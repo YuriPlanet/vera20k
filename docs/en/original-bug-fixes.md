@@ -16,6 +16,94 @@ and corrects the rules data below in the same place. A map or mode that sets
 fixes follow the box alone. A data fix applies only where the rules still hold the retail value,
 so a mod that changed one of these keys keeps its own value.
 
+## The fixes at a glance
+
+This overview groups related fixes together. The tables below explain each bug, what changes
+when the option is on and where the fix came from.
+
+### Combat
+
+- Dreadnought missiles no longer hang at the map edge
+- Missiles no longer chase departing aircraft
+- Carrier planes no longer chase across the map
+- No 150x Prism Tower damage on some maps
+- Cancelling a burst no longer skips the reload
+- Unfinished Prism Towers give no support
+- Garrison kills credit the right soldier
+- Troops clearing a garrison get credit for the defenders they kill
+- Chrono Legionnaires gain experience only once
+- Dominator, gas and fire kills are credited
+- Crashing aircraft neither fire nor draw fire
+- Stray anti-air shots spare the airfield
+- Ships recover when their Giant Squid dies
+- Radiation kills a soldier only once
+- Beams use the weapon that fired
+- Dogs and Terror Drones can't fire at water
+- Subs and Dolphins can't fire at shore trees
+- Units stop firing at destroyed walls
+- Captured buildings are spared fire and C4
+- Night Hawks from off the map can be shot
+- Harriers and Black Eagles don't double-shoot
+- Twin-barrelled vehicles alternate barrels
+- Elite flak units are no longer weaker
+- Elite Giant Squids no longer chase aircraft
+
+### Units
+
+- Magnetron beams end out of range
+- Stop makes a Magnetron drop its target
+- Lifted vehicles keep their speed, silently
+- Magnetrons can't lift tanks out of bunkers
+- Harvesters find the nearest refinery on huge maps
+- Hover harvesters no longer park at the factory
+- MCVs lose no health when deploying
+- Aircraft shot down off the map are removed
+- Stop no longer strands boarding passengers
+- Stopped aircraft keep their landing pad
+- Stop no longer calms berserk units
+- Guard no longer affects enemy harvesters
+- Terror Drones stay with their host when it moves
+- Terror Drones crash when their aircraft host is shot down
+- Warps leave no invisible blocked cells
+- Amphibious units warped onto water float
+- Falling or warping vehicles can't deploy
+- Undeployed soldiers react at once
+- Transports no longer unload at refineries
+- Hovercraft no longer slide through walls
+- Trees no longer block other players' infantry
+- Passengers escape a Night Hawk lost on the ground
+
+### Buildings
+
+- A sold Construction Yard gives no extra MCV
+- Frozen Construction Yards stop building
+- A lost MCV no longer prevents defeat
+- No warp from a lost or unpowered Chronosphere
+- Shipyard rally points stay on water
+- Unfinished War Factories hold their vehicles
+- Captured War Factories release their vehicle
+- RA2: tanks don't get stuck in War Factories
+- A blocked garrison stays inside alive
+- Engineer capture ends mind control
+- Airfields reload properly on attack loops
+- Newly built Psychic Sensors detect units
+- Secret Labs grant every available technology before repeating one
+- Sold buildings release their crew only once
+- Tanks leave Tank Bunkers properly
+- Service Depots repair only what is on the pad
+- Buildings under fog draw and update correctly
+- Tank Bunker pads draw completely
+- Tank Bunker walls no longer cover the next building
+
+### Computer players
+
+- Computers keep building harvesters
+- Computers first fight their nearest enemy
+- Friendly fire no longer counts as a base attack
+- Soviet computers build Nuclear Reactors
+- Damaged tanks no longer drive to Shipyards
+- Units don't switch between equal attackers
+
 ## Engine fixes
 
 Each fix was already ported for Ares, NPatch or Phobos games, with the following exceptions.
