@@ -1258,11 +1258,9 @@ impl RadiationState {
     /// (`BuildingClass::ReceiveDamage @ 0x00442230`, spawning `DamageFireTypes`
     /// anims) but no stock warhead sets it — all 29 are `Sparky=no`.
     ///
-    /// `AnimTypeClass Damage=` (`+0x2A8`) is a separate live hazard owned by
-    /// `sim::anim_class`: `AnimClass::AI @ 0x00423AC0` accumulates it and
-    /// `anim_frame_damage` (`0x00424513..0x00424532`) applies it through
-    /// `Apply_area_damage @ 0x00489280`. In ordinary skirmish its producers are
-    /// building and bridge debris (`DBRIS*`, `Damage=10/20`, `Warhead=HE`).
+    /// Animation damage belongs to `sim::anim_class`. Non-bouncing animations
+    /// accumulate positive `Damage=` each frame. Stock building and bridge
+    /// debris bounce and deal damage on contact or landing.
     pub fn apply_detonation(
         &mut self,
         det: RadDetonation,

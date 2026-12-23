@@ -2493,11 +2493,9 @@ fn refresh_techno_shroud(
                 },
             );
             if human {
-                // `0x004ADFF0` admits a human object by its discovered byte
-                // (Techno+0x41B): the current house path reads its local
-                // discovered flag; an explicit viewer reads its
-                // network-discovered bit in lockstep, else whether the fog has
-                // its sight latched for that viewer.
+                // The current house uses its local discovery flag. An explicit
+                // viewer uses the network discovery bit in lockstep and the
+                // fog sight latch otherwise.
                 let discovered = only_viewer.map_or_else(
                     || entity.seldom.discovery.discovered_by_current_house(),
                     |viewer| {

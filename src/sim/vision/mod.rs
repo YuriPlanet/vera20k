@@ -1907,9 +1907,8 @@ impl FogState {
     /// also calls each resident callback in that order. This test-support
     /// helper mirrors only the counter deposits.
     ///
-    /// The radius is `SensorsSight=` (`TechnoTypeClass+0x5F0`), not `Sensors=`.
-    /// `Sensors=` is the separate adjacent-enemy cloak detector;
-    /// `DetectDisguise=` has its own counter and predicate. A cloaked object is
+    /// `SensorsSight=` sets the radius. `Sensors=` detects adjacent cloaked
+    /// enemies. `DetectDisguise=` has its own counter. A cloaked object is
     /// visible to house H when H has a sensor count at the object's own cell,
     /// or when H and the object's owner are mutually allied.
     #[cfg(any(test, feature = "test-support"))]
