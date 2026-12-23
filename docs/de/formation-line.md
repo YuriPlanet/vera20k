@@ -29,6 +29,25 @@ Halten Sie **Shift** zusammen mit der Formationslinientaste gedrückt und ziehen
 - Ein Klick ohne Ziehen ergibt einen Block auf dem Bildschirm, der ungefähr so breit wie tief ist und dessen Ecke sich am Klick befindet.
 - Die Umschalttaste zählt, wenn die Maustaste gedrückt wird. Der Befehle sind die gleichen gewöhnlichen Bewegungen wie für die Linie.
 
+## Formationen planen
+
+Halten Sie **Z** für den Planungsmodus gedrückt. Halten Sie dann **F**
+gedrückt und ziehen Sie mit der linken Maustaste eine Linie. Beim Loslassen
+der Maustaste entsteht ein Wegpunkt. Solange Sie Z gedrückt halten, können
+Sie weitere Linien zeichnen. Halten Sie zu Beginn des Ziehens zusätzlich
+Shift für einen Block gedrückt oder lassen Sie F für normale Wegpunkte los.
+Lassen Sie Z los, um die Route zu starten.
+
+Solange Sie Z gedrückt halten, führt eine gestrichelte Linie von jeder
+Einheit zu ihrem ersten grünen Punkt und weiter zu ihrem Platz in jeder
+folgenden Formation. An einem normalen Wegpunkt laufen die Linien zusammen.
+Jede Formation hat eine gemeinsame Markierung zum Bearbeiten. Löschen Sie
+einen Wegpunkt, verschwinden seine Punkte und die Route wird neu verbunden.
+
+Kann eine ausgewählte Einheit ihren Platz nicht einnehmen, überspringt das
+Spiel die gesamte neue Formation. Die bisherigen Wegpunkte bleiben erhalten.
+Versuchen Sie es erneut, sobald sich alle Einheiten bewegen können.
+
 ## Formationssperre
 
 Wählen Sie zwei oder mehr Einheiten aus und drücken Sie **Formationssperre** (standardmäßig O). Die Einheiten bilden jetzt eine geschlossene Formation: Jede merkt sich, wo sie im Verhältnis zu den anderen steht, und nimmt die Zelle ein, auf die sie zusteuert, wenn sie noch in Bewegung ist. In einer Meldung wird angezeigt, wie viele Einheiten gesperrt waren.

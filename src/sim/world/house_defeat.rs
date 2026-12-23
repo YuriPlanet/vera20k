@@ -292,9 +292,14 @@ impl Simulation {
                 // only for PlayerPtr. Other humans receive its ABANDON records;
                 // they must not publish their own copy of that player's strip.
                 // Source: original gamemd.exe instructions.
-                generated.extend(crate::sim::production::recalculate_strips(
-                    self, rules, owner,
-                ));
+                if !self.replaying_recorded_commands {
+                    generated.extend(crate::sim::production::recalculate_strips(
+                        self,
+                        rules,
+                        owner,
+                        effects.production_sidebar(owner),
+                    ));
+                }
             }
             if self.houses[&owner].commander_uses_player_rules(self.session.rule_policy()) {
                 crate::sim::production::recheck_commander_orders(self, rules, owner, effects);

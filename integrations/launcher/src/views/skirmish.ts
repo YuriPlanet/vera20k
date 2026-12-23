@@ -5,7 +5,7 @@ import {
 } from "../backend/tauriBridge";
 import { openColorPickerMenu } from "../features/colorPicker";
 import { skirmishSidePools } from "../features/skirmishCountries";
-import { currentDefaults, offlineCheats } from "../state/matchDefaults";
+import { offlineCheats } from "../state/matchDefaults";
 import { renderRuleSummary } from '../features/ruleSummary';
 import { playText } from "../features/playText";
 import { openRulePresets, alignSkirmishTeams } from "../features/rulePresets";
@@ -53,7 +53,6 @@ import {
 } from "../ui/rosterAndLobbyFormat";
 
 export interface SkirmishViewContext {
-  setOriginalAi: (enabled: boolean) => Promise<void>;
   renderAll: () => void;
   getPreflightSnapshot: () => PreflightEngineSnapshot;
   getPreflightBannerHandlers: () => PreflightBannerHandlers;
@@ -138,7 +137,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     }
   });
   const humanSeat = sk.seats.find((s) => !s.isAi);
-  const busy = Boolean(state.engine.running) || state.engine.probing || state.engine.savingSkirmishRules;
+  const busy = Boolean(state.engine.running) || state.engine.probing;
 
   // Build clean Room-Studio-style team groups
   type SkGroup = { idx: number; title: string; seats: typeof sk.seats; cap: number };
@@ -179,8 +178,6 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   const showMoreOptions = Boolean(sk.moreOptionsOpen);
   const manyStarts = (hdForMap?.markers.length ?? 0) > 16;
   const cheats = offlineCheats('skirmish');
-  const originalAi = currentDefaults()?.originalAi;
-  if (originalAi) activeExtraTags.push(playText('originalAI'));
   if (cheats) activeExtraTags.push(playText('cheats'));
 
   const renderSkSwitch = (id: string, label: string, checked: boolean) => `
@@ -461,13 +458,9 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
           </div>
         </div>
         <div data-scroll-key="sk-more-options-scroll" class="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 text-xs">
-          ${cheats !== undefined || originalAi !== undefined ? `
+          ${cheats !== undefined ? `
             <div class="recessed-panel rounded-[3px] px-3.5 py-2 space-y-2">
-              ${originalAi !== undefined ? `<div>
-                ${renderSkSwitch('sk-original-ai', playText('originalAI'), originalAi)}
-                <p class="text-[12px] text-[#98bbde]">${esc(state.engine.savingSkirmishRules ? playText('check') : playText('aiHelp'))}</p>
-              </div>` : ''}
-              ${cheats !== undefined ? renderSkSwitch('sk-cheats', playText('cheats'), cheats) : ''}
+              ${renderSkSwitch('sk-cheats', playText('cheats'), cheats)}
             </div>` : ''}
           <div class="recessed-panel rounded-[3px] p-3.5">
             <label class="flex items-center justify-between gap-3 min-w-0 text-[#98bce4]">
@@ -529,7 +522,7 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
     renderAll();
   });
   document.getElementById('sk-presets')?.addEventListener('click', () =>
-    openRulePresets(modes.map(m => m.id), renderAll, ctx.setOriginalAi));
+    openRulePresets(modes.map(m => m.id), renderAll));
   document.getElementById('sk-more-options-btn')?.addEventListener('click', () => {
     sk.moreOptionsOpen = true;
     renderAll();
@@ -540,7 +533,6 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
   });
   document.getElementById('sk-more-options-reset')?.addEventListener('click', () => {
     const wasFfa = sk.gameMode === 2;
-    if (originalAi) void ctx.setOriginalAi(false);
     sk.cheats = false;
     sk.gameMode = modes.some(m => m.id === 1) ? 1 : modes[0].id;
     sk.techLevel = 10;
@@ -762,11 +754,6 @@ export function renderSkirmishPreview(stage: HTMLElement, ctx: SkirmishViewConte
       if (rerender) renderAll();
     };
   };
-  const ai = stage.querySelector<HTMLInputElement>('#sk-original-ai');
-  if (ai) {
-    ai.disabled = busy;
-    ai.onchange = () => { void ctx.setOriginalAi(ai.checked); };
-  }
   wireSkSwitch('sk-cheats', (v) => { sk.cheats = v; });
   wireSkSwitch('sk-opt-short', (v) => {
     sk.shortGame = v;

@@ -27,6 +27,7 @@ use jni::objects::{JObject, JString};
 use jni::sys::jstring;
 use winit::platform::android::EventLoopBuilderExtAndroid;
 
+mod map_picture;
 mod touch_hud;
 
 /// Run `f` with the activity this process belongs to.

@@ -132,6 +132,10 @@ pub(crate) struct Situation {
     /// without its gunner, and each seat of `OpenTopped=` ones.
     pub gunner_seats: Vec<InternedId>,
     pub rider_seats: Vec<InternedId>,
+    /// With `CrewPlan=`, one more `Gunner=` carrier would leave half of them
+    /// or fewer empty past ten ([`super::army::free_seats`]): a new one
+    /// counts empty.
+    pub gunners_full: bool,
     /// The army wants more repairers ([`super::army::repair_need`]): an
     /// engineer for a carrier kept empty for one, and the carrier type to
     /// build while too few stand empty.
@@ -168,6 +172,33 @@ pub(crate) struct Situation {
     /// credit drain that `SaveForBest=` should relax when no retained choice
     /// is affordable.
     pub save_relaxed: bool,
+    /// `ExpandEarly=`: it wants an MCV for a remote ore field and may expand
+    /// now ([`super::army::expand::early_expansion`]): while its war factory
+    /// can build that MCV, its factories start no fighting unit, so the
+    /// money gathers for it.
+    pub save_for_mcv: bool,
+}
+
+/// How near its base's middle, in cells, enemy land units raid it
+/// ([`land_raid`]): as near as the strategy counts the local threat.
+pub(crate) const LAND_RAID_CELLS: i32 = 16;
+
+/// Whether an enemy land unit that fights (not a ship, not a flier) stands
+/// within [`LAND_RAID_CELLS`] of its base's middle: its ships could not
+/// stop it, its land units can.
+pub(crate) fn land_raid(view: &View, profiles: &Profiles) -> bool {
+    // Count every unit in a formation, even if its lead is outside the base.
+    !view
+        .nearby(
+            std::iter::once((view.base_center, LAND_RAID_CELLS)),
+            |enemy| {
+                enemy.kind.fights()
+                    && profiles
+                        .get(enemy.type_id)
+                        .is_some_and(|profile| !profile.naval && !profile.flies)
+            },
+        )
+        .is_empty()
 }
 
 /// Whether a factory keeps a choice worth `worth` beside the best, worth
@@ -737,6 +768,8 @@ pub(crate) fn plan_with_roster(
     // SaveForBest (before relaxation) is currently affordable.
     let mut kind_best: [i128; 4] = [0; 4];
     let mut kind_kept_affordable: [bool; 4] = [false; 4];
+    // `ExpandEarly=`: the war factory may build the MCV it saves for.
+    let mut saving_for_mcv = false;
     for kind in [
         UnitChoiceKind::Unit,
         UnitChoiceKind::NavalUnit,
@@ -914,10 +947,12 @@ pub(crate) fn plan_with_roster(
             // A carrier that fires with infantry aboard counts with the
             // infantry it would carry; infantry, in a free seat of one.
             // While seats of its type wait at home, one more counts empty.
-            // With `CrewPlan=`, only the infantry that would board it.
+            // With `CrewPlan=`, only the infantry that would board it, and
+            // a `Gunner=` one empty where more than half must stay so.
             let crewed = (profile.gunner || profile.open_topped)
                 && !situation.gunner_seats.contains(&type_id)
-                && !situation.rider_seats.contains(&type_id);
+                && !situation.rider_seats.contains(&type_id)
+                && !(profile.gunner && situation.gunners_full);
             let boarding;
             let crew_for: &[(InternedId, i32)] = if crewed && tuning.crew_plan {
                 boarding = super::crew_plan::boarding_crew(
@@ -1083,6 +1118,19 @@ pub(crate) fn plan_with_roster(
                 .min()
                 .unwrap_or(0);
         }
+        if kind == UnitChoiceKind::Unit {
+            // Keep payable combat choices if saving cannot make progress.
+            saving_for_mcv = situation.save_for_mcv
+                && mcv.is_some_and(|index| {
+                    !situation.income_inactive
+                        || rules.type_array_at(category, index).is_some_and(|object| {
+                            cost_of(sim.interner(), sim.houses(), owner, object, rules) <= money
+                        })
+                });
+        }
+        if saving_for_mcv {
+            scored.clear();
+        }
         let mut list: Vec<i32> = mcv
             .into_iter()
             .chain(engineer)
@@ -1182,6 +1230,14 @@ pub(crate) fn plan_with_roster(
     // the other's keeps only what the house needs, unless bounded-wait
     // relaxation kicked in because the dominant factory's unrelaxed best is
     // unaffordable.
+    // While enemy land units raid its base (`RaidLandFirst=`), the land list
+    // stays whole.
+    // Both ordinary and last-stand production pass through this choice.
+    let under_raid = tuning.raid_land_first
+        && !rules.npatch()
+        && !plan.naval.is_empty()
+        && !plan.unit.is_empty()
+        && land_raid(view, profiles);
     if save_for_best > 0 && !rules.npatch() {
         let (unit_best, naval_best) = (kind_best[0], kind_best[1]);
         if !kept_for_best(unit_best, naval_best, save_for_best)
@@ -1190,6 +1246,7 @@ pub(crate) fn plan_with_roster(
             plan.naval.truncate(usize::from(plan.lead[1]));
             plan.near[1] = 0;
         } else if !kept_for_best(naval_best, unit_best, save_for_best)
+            && !under_raid
             && !(situation.save_relaxed && !kind_kept_affordable[1])
         {
             plan.unit.truncate(usize::from(plan.lead[0]));
@@ -1225,6 +1282,11 @@ pub(crate) fn plan_with_roster(
                 || plan.unit.is_empty()
                 || naval_value * 100 < (naval_value + land_value).max(1) * share
         };
+        // `RaidLandFirst=`: while enemy land units raid its base, a land
+        // unit goes before a ship.
+        if under_raid {
+            plan.naval_first = false;
+        }
     }
     (plan, notes)
 }
@@ -1232,3 +1294,7 @@ pub(crate) fn plan_with_roster(
 #[cfg(all(test, tests_sim_commander))]
 #[path = "production_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "raid_land_first_tests.rs"]
+mod raid_land_first_tests;

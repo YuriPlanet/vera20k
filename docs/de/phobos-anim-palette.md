@@ -41,10 +41,33 @@ Das Schema wird in Phobos `AnimClass_DrawIt_AltPalette` (`0x004232E2`) so gewäh
 
 Hat die Animation ein explizites `AnimRemap=` oder ein angehängtes Gebäudeschema, behält sie dieses; die AltPalette-Auswahl füllt nur Animationen ohne eigene Zuordnung. Ein besitzendes Haus mit dem echten `NO_REMAP`-Schema (zum Beispiel Neutral oder Civilian) behält `NO_REMAP`; es wird nicht als besitzerlos behandelt. Nur eine Animation ohne Hausbesitzer verwendet nach einem etwaigen Invoker-Fallback `AnimRemapDefaultColorScheme=`. `AltPalette.ApplyLighting=yes` wählt die beleuchtete N53-Parität (`+1` in `ColorScheme::Array`); VERA bildet sie mit dem RGB-Profil des Gitterschemas ab, während der Standard das neutrale Profil behält. Beide nutzen den 53-zeiligen Convert und die Zellhelligkeit.
 
-Der native Zellzeichner-Check (`UseCellLightConvert`, `0x004231FB`) läuft vor AltPalette (`0x004232E2`). Eine Animation, die den Zellzeichner nutzt, behält diese Palette und wählt oder meldet niemals ein AltPalette-Schema; ihr Atlas-Schlüssel bleibt im `AnimCell`-Kontext mit Hausfarbe 0. Eine Gebäudeslot-Animation hat keinen `AnimClass::Owner`: Ihr Konstruktor (`0x421EA0`, aufgerufen von `0x451890`) löscht `+0x180`, und weder die Slot-Erzeugung noch `BuildingClass::ChangeOwner` (`0x448260`) rufen `SetOwnerHouse` (`0x424CA0`) auf. Auch ein Invoker fehlt, daher verwendet AltPalette `AnimRemapDefaultColorScheme=`. Ein Besitzerwechsel des Gebäudes durch Einnahme oder Gedankenkontrolle färbt seine Slot-Animationen nicht um. Atlas-Vorregistrierung und Slot-Zeichnung nutzen dieselbe Palette-Key-Funktion, sodass vorbereiteter und gezeichneter Schlüssel stets übereinstimmen.
+Die Geländepalette hat Vorrang vor `AltPalette`. Verwendet eine Gebäudeanimation
+weder die Gebäudefarben noch die Geländepalette, greift bei `AltPalette=yes`
+die Einstellung `AnimRemapDefaultColorScheme`. Die Animation hat keinen
+eigenen Besitzer oder Auslöser. Die Ersatzfarbe bleibt daher auch bei einer
+Einnahme oder Gedankenkontrolle erhalten.
 
 ## TheaterPalette
 
-`TheaterPalette=` setzt Phobos' `UseCellLightConvert`-Flag: die Animation zeichnet ihre Palette über den Klima-/Geländepaletten-Zeichner der Zelle statt über den globalen `ANIM.PAL`/Schema-Pfad. Geländekachel-Animationen haben standardmäßig `yes` (Phobos-Hook `TileAnimDrawer` bei `0x47DA74`); Nicht-Kachel-Animationen haben standardmäßig `no` (Konstruktor-Hook bei `0x4226F6`), auch Gebäudeslot-Animationen mit `ShouldUseCellDrawer=yes`. Ein explizites `TheaterPalette=yes` oder `no` überschreibt diesen Standard für den Animationstyp und wird beim Lauf der Animation aktualisiert (`0x424807`). Mit ausgeschaltetem Phobos gilt weiterhin die ursprüngliche `ShouldUseCellDrawer=`-Wahl (Standard `yes`). Der Konstruktor-Hook setzt das Flag einmal, wenn `0x421EA0` die Slot-Animation erzeugt; ein Besitzerwechsel des Gebäudes schreibt es nicht erneut.
+Bei aktivem Phobos wählt `TheaterPalette=yes` die Geländepalette und die
+Beleuchtung des Feldes, auf dem die Animation erscheint. Für Animationen von
+Geländefeldern gilt standardmäßig `yes`, für alle anderen `no`. Ein Eintrag
+in den ART-Daten überschreibt diese Vorgabe und kann Phobos im Automatikmodus
+aktivieren. Bei `Phobos=no` unter `[General]` bleibt er wirkungslos.
 
-Das Flag hat Vorrang vor `AltPalette`, explizitem Remap und `ShouldUseCellDrawer`, außer dem nativen `IsVeins=yes`-Zweig, der seine höhere Priorität behält (unter Phobos behält er `ShouldUseCellDrawer=`). VERAs bestehender `IsVeins`-Palettenzweig bleibt ein dokumentierter ruhender Rest; `TheaterPalette` überschreibt ihn nie. Dieselbe wirksame Zeichnerwahl steht sowohl bei der Atlas-Vorregistrierung der Schlüssel als auch beim Zeichnen freier und Gebäudeslot-Animationen zur Verfügung, einschließlich der Kombinationen `ShouldUseCellDrawer=no` mit `TheaterPalette=yes` sowie umgekehrt. Der ART-Schlüssel wird nur bei aktivem Phobos gelesen; ein ART-only-`TheaterPalette`-Schlüssel schaltet Phobos ein, während ein explizites `[General] Phobos=no` ihn ruhend hält.
+Gebäudeanimationen übernehmen mit der Voreinstellung `ShouldUseCellDrawer=yes`
+das Farbschema des Gebäudes. Fehlt `TheaterPalette` oder steht es auf `no`,
+bleibt dieses Schema erhalten. So behält etwa ein Kraftwerk in allen Bildern
+seiner `ActiveAnim` die Farben des Besitzers. Eine über `Next` aufgerufene
+Animation nutzt ihre eigenen Paletteneinstellungen.
+
+### IsVeins und Tiled
+
+Mit `IsVeins=yes` verwenden freie Animationen und Gebäudeanimationen das
+Farbschema des lokalen Spielers. Diese Einstellung hat Vorrang vor
+`TheaterPalette`, expliziten Farbersetzungen, den Gebäudefarben und
+`AltPalette`. Die Helligkeit richtet sich nach dem Feld der Animation.
+Mit `UseNormalLight=yes` beträgt die Intensität immer 1000.
+
+Bei `Tiled=yes` verwendet jede Kachel `ANIM.PAL` oder die von Phobos
+geladene `CustomPalette`. Die zuvor gewählte Helligkeit bleibt erhalten.

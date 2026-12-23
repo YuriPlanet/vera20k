@@ -810,11 +810,8 @@ impl Simulation {
     ///   Magnetron or else `id`, with the warping house as the source house
     ///   only when no Magnetron is credited (`0x0054CD80..0x0054CDBD`).
     ///
-    /// RESIDUAL: native would also crush `id` itself, or a Terrain object,
-    /// should the Infantry walk meet one; VERA stops the walk there. `id`
-    /// heads the list after State 5's relocation (AddContent prepends), so
-    /// the walk meets it only after a fall that began outside the map, and
-    /// a tree never shares a cell with infantry.
+    /// Infantry can share a tree's free subcells. A tree behind infantry
+    /// leaves with them, even when a tree on its own resists crush damage.
     ///
     /// Returns whether it came down on a Unit or a Building, which crashes
     /// it. A bridge a hit changes reaches the frame's end through the damage
@@ -900,10 +897,8 @@ impl Simulation {
     ) {
         let mut cursor = Some(first);
         while let Some(member) = cursor {
-            let CellObjectMember::Entity(victim) = member else {
-                break;
-            };
-            if victim == id {
+            // Guard against reaching the falling unit again after an off-map fall.
+            if member == CellObjectMember::Entity(id) {
                 break;
             }
             cursor = next_cell_object(
@@ -917,6 +912,23 @@ impl Simulation {
             );
             let Some((owner, owner_status)) = self.substrate.entities.get_with_status(id) else {
                 return;
+            };
+            let victim = match member {
+                CellObjectMember::Entity(victim) => victim,
+                CellObjectMember::Terrain(tree) => {
+                    // Retire the tree before landing, without damage or kill credit.
+                    if self
+                        .terrain_objects
+                        .get(tree)
+                        .is_some_and(|tree| tree.is_live())
+                    {
+                        self.uninit_with_context(
+                            tree,
+                            UninitContext::new(rules).with_effects(effects),
+                        );
+                    }
+                    continue;
+                }
             };
             // `0x0054CCDE..0x0054CD14`: at the crashing jumpjet's Location.
             let location = crate::sim::movement::ground_pose::object_location(

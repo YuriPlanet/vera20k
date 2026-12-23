@@ -7,8 +7,9 @@ lang: en
 # Per-type SHP building palettes
 
 In a game [Ares](ares.md) plays in (`RuleSet::ares`), every build lets each
-reached TechnoType ART `Palette=` request load its own palette for SHP bodies
-and building `Buildup=` frames. A game without Ares retains the original
+reached TechnoType ART `Palette=` request load its own palette for SHP bodies,
+`Buildup=` frames, `BibShape=` ground pads and factory doors.
+A game without Ares retains the original
 compatibility policy: only types requesting the first successfully loaded
 custom group can use that group. A failed request cannot shadow a valid request
 or inherit its colors in either game.
@@ -20,7 +21,13 @@ omitted Rules type section does not read it. `Palette=` is a name without
 extension or theater suffix; `Palette=custom` in a temperate scenario resolves
 `customtem.pal`. The existing capacity-32 native name reader and PAL decoder
 are reused. Missing/invalid assets select the existing ordinary palette fallback.
-`TerrainPalette=yes` keeps precedence for the building body and MAKE.
+`TerrainPalette=yes` takes precedence for all these parts.
+
+Two buildings may share the same ground pad or door image. The renderer
+keeps the building type alongside that image when a custom palette is
+requested, so each building uses its own colors. A pad can be drawn even
+when the corresponding body frame is empty. Buildings remembered under fog
+use the saved building type for both the body and the pad.
 
 ## Ownership and lifecycle
 
@@ -85,8 +92,8 @@ test at441D2F. The instructions at441D37..441D41 still call GetRemapColour
 and assign Anim+ D4. GetRemapColour705D82..705D9A reads the type's loaded
 group; its null-group path705DA1..705DF3 selects the ordinary house conversion.
 The subsequent optional palette-name copy441D47..441D61 remains reachable.
-Bib, active and super animations, and voxel palette extensions remain outside
-this body/MAKE and DestroyAnim chain.
+Active and super animations and voxel palette extensions have separate
+palette rules.
 
 These are body/caller and installed-hook control-flow findings. No new native
 arithmetic, RNG draws, timer writes or detach calls are introduced. PAL byte
@@ -117,6 +124,7 @@ coverage, not a whole-scene retail/native pixel-parity certification.
   it with the same production sprite at a low row; OFF also asserts that the
   second body reuses the already-resident Unit fallback row.
   A retained old page is also drawn after rebind and compared with a fresh atlas.
+  Shared pad and door frames are compared with the pixels of each owning body.
   Surviving animations using the same SHP and house but different groups request
   separate keys after a snapshot round trip, refresh without any donor building,
   and draw against their respective palette rows.

@@ -85,6 +85,7 @@ pub(super) fn draw_native_object_pass<'a>(
         ground.instances.len()
     );
     let packed_binding = |target| match target {
+        ObjectTexture::VoxelGroup(_) => unreachable!("grouped draws are ordinary"),
         ObjectTexture::UnitAtlasPage(page) => unit_atlas
             .and_then(|atlas| atlas.pages().get(page))
             .zip(palette_set)
@@ -129,7 +130,8 @@ pub(super) fn draw_native_object_pass<'a>(
         return stats;
     }
     let camera = batch.camera_uniform();
-    let replay = StageReplay {
+    let mut replay = StageReplay {
+        coverage: None,
         color,
         depth,
         tactical,
@@ -161,6 +163,7 @@ pub(super) fn draw_native_object_pass<'a>(
         )
     {
         if layer_has_visible_ordinary(runs, ground, terrain, tactical, extras.is_some()) {
+            replay.coverage = replay.prepare_coverage(encoder, terrain, camera.zoom);
             let mut pass = crate::app::presentation::sidebar_render::begin_main_load_pass(
                 encoder, color, depth,
             );
@@ -518,6 +521,7 @@ fn is_pure_ordinary_layer(
                     return false;
                 }
             }
+            ObjectTexture::VoxelGroup(_) => {}
             ObjectTexture::UnitAtlasPage(_) | ObjectTexture::UnitPosePage(_) => {
                 if is_opaque_voxel_run(run) {
                     for index in run.start..run.start + run.count {
@@ -612,6 +616,7 @@ fn plan_packed<'a>(
 
 /// The frame state every stage replays against.
 struct StageReplay<'a> {
+    coverage: Option<wgpu::BindGroup>,
     color: &'a wgpu::TextureView,
     depth: &'a wgpu::TextureView,
     tactical: [u32; 4],
@@ -632,7 +637,80 @@ struct StageReplay<'a> {
     )>,
 }
 
+/// At wide zoom, downsampling every overlapping sprite costs more than
+/// an extra visibility pass. Coverage can span atlas changes while every
+/// body sees the same terrain depth. The instance index is its draw order.
+fn coverage_runs(runs: &[ObjectDrawRun], zoom: f32) -> Option<Vec<(usize, std::ops::Range<u32>)>> {
+    const MIN_UNITS: u32 = 512;
+    if zoom > 0.5 {
+        return None;
+    }
+    let mut groups: Vec<(usize, std::ops::Range<u32>)> = Vec::new();
+    let mut units = 0;
+    let mut end = 0;
+    for run in runs {
+        if run.render_z == RenderZPolicy::ReadWrite || run.packed_parent.is_some() {
+            return None;
+        }
+        match run.target {
+            ObjectTexture::VoxelGroup(page) => {
+                if run.start < end || run.render_z != RenderZPolicy::ReadOnly {
+                    return None;
+                }
+                end = run.start.checked_add(run.count)?;
+                units += run.count;
+                // Status uses a different buffer. A health bar after every
+                // selected unit must not split the visibility draw per unit.
+                if let Some((previous, span)) = groups.last_mut()
+                    && *previous == page
+                    && span.end == run.start
+                {
+                    span.end = end;
+                } else {
+                    groups.push((page, run.start..end));
+                }
+            }
+            ObjectTexture::UnitAtlasPage(_)
+            | ObjectTexture::UnitPosePage(_)
+            | ObjectTexture::ShpPage(_)
+            | ObjectTexture::Status(_) => {}
+            _ => return None,
+        }
+    }
+    (units >= MIN_UNITS).then_some(groups)
+}
+
 impl StageReplay<'_> {
+    /// Record only opaque body ownership. Draw colours and shadows in their
+    /// existing positions in the ordinary pass, using that ownership directly.
+    fn prepare_coverage(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        terrain: &mut TerrainDrawRenderer,
+        zoom: f32,
+    ) -> Option<wgpu::BindGroup> {
+        let buffer = self.buffer?;
+        let palette = self.palette_set?;
+        let pages = self.unit_atlas?.pages();
+        let spans = coverage_runs(self.runs, zoom)?;
+        let (words, snapshot) = terrain.voxel_coverage(self.depth)?;
+        let groups = spans
+            .into_iter()
+            .filter_map(|(page, units)| Some((pages.get(page)?, units)));
+        self.batch.mark_voxel_bodies(
+            encoder,
+            words,
+            self.depth,
+            self.tactical,
+            &palette.bind_group,
+            buffer,
+            groups,
+        );
+        let snapshot = snapshot.clone();
+        terrain.note_external_passes(encoder, 1);
+        Some(snapshot)
+    }
+
     /// Replay `stages`; `lights` edits the light stages' records.
     fn draw<'a>(
         &self,
@@ -925,6 +1003,34 @@ impl StageReplay<'_> {
             ObjectTexture::TerrainShp(_) | ObjectTexture::SpriteAtlasEdit(_, _) => {
                 unreachable!("native destination edits split normal runs")
             }
+            ObjectTexture::VoxelGroup(page) => {
+                if let (Some(palette), Some(texture)) = (
+                    self.palette_set,
+                    self.unit_atlas.and_then(|atlas| atlas.pages().get(page)),
+                ) {
+                    if let Some(coverage) = &self.coverage {
+                        batch.draw_visible_voxels(
+                            pass,
+                            texture,
+                            &palette.bind_group,
+                            buffer,
+                            start..start + count,
+                            coverage,
+                        );
+                        pass_state.reset();
+                        return;
+                    }
+                    batch.draw_voxel_groups(
+                        pass,
+                        pass_state,
+                        texture,
+                        &palette.bind_group,
+                        buffer,
+                        start,
+                        count,
+                    );
+                }
+            }
             ObjectTexture::UnitAtlasPage(page) => {
                 if let (Some(palette), Some(texture)) = (
                     self.palette_set,
@@ -1079,6 +1185,17 @@ fn voxel_needs_manual_depth(
     if !copies_opaquely(instance) {
         return false;
     }
+    // The same signed bound covers ordinary CPU depths and page-backed
+    // ones. A clipped vertical body cannot reach either end of the stored
+    // range in these views. Other blits keep the full range check.
+    use crate::render::foot_depth::gpu::{GRADIENT_MASK, MAX_ADJUST, bounded_view};
+    use crate::render::native_z::{ZGradient, pack_voxel_z_gradient};
+    if instance.z_gradient & GRADIENT_MASK == pack_voxel_z_gradient(ZGradient::Vertical, false)
+        && instance.z_adjust.abs() <= MAX_ADJUST as f32
+        && bounded_view(instance.draw_state.fx_params[3], camera.native_z_pan)
+    {
+        return false;
+    }
     // GPU location13 aliases the CPU's zshape_origin as voxel z_rect.
     let rect = if instance.zshape_origin[1] > 0.0 {
         instance.zshape_origin
@@ -1152,6 +1269,57 @@ mod tests {
     use crate::render::batch::SpriteInstance;
     use crate::render::draw_state::DrawState;
     use crate::render::tactical_draw_plan::SpriteEncoding;
+
+    #[test]
+    fn coverage_needs_ordered_opaque_groups_and_unchanged_depth() {
+        let group = ObjectDrawRun {
+            target: ObjectTexture::VoxelGroup(1),
+            render_z: RenderZPolicy::ReadOnly,
+            packed_parent: None,
+            start: 7,
+            count: 256,
+        };
+        let next = ObjectDrawRun {
+            target: ObjectTexture::VoxelGroup(0),
+            start: group.start + group.count + 1,
+            ..group
+        };
+        let mut middle = ObjectDrawRun {
+            target: ObjectTexture::ShpPage(1),
+            start: group.start + group.count,
+            count: 1,
+            ..group
+        };
+        assert_eq!(
+            coverage_runs(&[group, middle, next], 0.5),
+            Some(vec![(1, 7..263), (0, 264..520)])
+        );
+        let status = ObjectDrawRun {
+            target: ObjectTexture::Status(0),
+            render_z: RenderZPolicy::None,
+            count: 0,
+            ..middle
+        };
+        let adjacent = ObjectDrawRun {
+            start: 263,
+            ..group
+        };
+        assert_eq!(
+            coverage_runs(&[group, status, adjacent], 0.5),
+            Some(vec![(1, 7..519)])
+        );
+        assert!(coverage_runs(&[group, middle, next], 1.0).is_none());
+        assert!(coverage_runs(&[group], 0.25).is_none());
+        assert!(coverage_runs(&[next, group], 0.25).is_none());
+        middle.render_z = RenderZPolicy::ReadWrite;
+        assert!(coverage_runs(&[group, middle, next], 0.25).is_none());
+        middle.render_z = RenderZPolicy::ReadOnly;
+        middle.packed_parent = Some(1);
+        assert!(coverage_runs(&[group, middle, next], 0.25).is_none());
+        middle.packed_parent = None;
+        middle.target = ObjectTexture::CombatLight(0);
+        assert!(coverage_runs(&[group, middle, next], 0.25).is_none());
+    }
 
     #[test]
     fn opaque_voxel_manual_depth_preserves_effect_owners() {

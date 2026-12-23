@@ -104,7 +104,7 @@ fn type5_initial_radius_uses_farthest_surface_edge() {
 
 #[test]
 fn client_radar_events_cannot_change_world_hash() {
-    let sim = crate::sim::world::Simulation::new();
+    let sim = crate::sim_runtime::world::Simulation::new();
     let before = sim.state_hash();
     let mut queue = queue_ready();
     assert!(queue.create_enemy_sensed(source((12, 18), (40, 80)), 1, (200, 200), &configured(),));

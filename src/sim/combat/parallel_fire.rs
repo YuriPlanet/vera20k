@@ -58,8 +58,8 @@ use crate::sim::movement::ground_pose::{
     position_world_coord, query_object_cell, terrain_projection_differs,
 };
 use crate::sim::movement::infantry_action::{
-    ActionInput, DO_PARADROP, DefaultArm, default_arm_request, movement_request, sequence_complete,
-    sequencer_takes_default_arm,
+    ActionInput, DO_PARADROP, DefaultArm, default_arm_request, guard_outside_map, movement_request,
+    sequence_complete, sequencer_takes_default_arm,
 };
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_GROUND, STATE_TRANSLATE};
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
@@ -1082,8 +1082,7 @@ fn compute_pure_unit(
 
     if let Some(target) = shot_target(world.entities.attack_target_at(slot), None) {
         let sonic_blocked = world.active_wave_links.wave_of(stable_id).is_some()
-            && combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
-                .and_then(|record| record.weapon(view.rules))
+            && combat_weapon::own_primary(entity, obj, view.rules)
                 .is_some_and(|weapon| weapon.is_sonic);
         if !sonic_blocked {
             let Some(((target_rx, target_ry, target_sub_x, target_sub_y), resolved_entity)) =
@@ -1193,8 +1192,14 @@ fn compute_pure_unit(
                         // turretless ordinary arm writes body and secondary
                         // only while stationary with no destination.
                         if obj.has_turret {
-                            if entity.barrel_facing.is_some() {
-                                pre_barrel_dest = Some(dir);
+                            if let Some(barrel) = &entity.barrel_facing {
+                                // A Wasm module's turret limit holds here too.
+                                let held = entity.module_turret().unwrap_or_default();
+                                pre_barrel_dest = Some(held.aim(
+                                    world.entities.body_facing_at(slot).current(binary_frame),
+                                    barrel.current(binary_frame),
+                                    dir,
+                                ));
                             }
                         } else {
                             let phase = entity
@@ -1241,11 +1246,7 @@ fn compute_pure_unit(
     // without a code it takes the no-target arm whatever slot 0 holds, so
     // slot 0's weapon is looked up only for a code that update reads.
     let outcome = match fire_code {
-        Some(code)
-            if combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
-                .and_then(|record| record.weapon_id)
-                .is_some() =>
-        {
+        Some(code) if combat_weapon::own_primary_named(entity, obj, view.rules) => {
             UnitFireOutcome::Code(code)
         }
         _ => UnitFireOutcome::NoTarget,
@@ -1349,6 +1350,13 @@ fn compute_pure_infantry(
     let mission = world.entities.mission_at(slot);
     if !shared_foot_tail_is_pure(view, entity, status, quiet)
         || world.entities.ion_blast_lift_pixels_at(slot) != 0
+        || guard_outside_map(
+            entity,
+            mission,
+            world.playfield_bounds,
+            world.playfield_size_height,
+            world.terrain,
+        )
     {
         return PostTurnPlan::Deferred;
     }
@@ -1937,14 +1945,13 @@ mod tests {
         let target = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("NO_TURR").expect("NO_TURR");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let from = (
             entity.position.rx(),
             entity.position.ry(),
@@ -2004,14 +2011,13 @@ mod tests {
         let target_entity = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("NO_TURR").expect("NO_TURR");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let to = (
             target_entity.position.rx(),
             target_entity.position.ry(),
@@ -2060,14 +2066,13 @@ mod tests {
         let target_entity = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("MTNK").expect("MTNK");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let to = (
             target_entity.position.rx(),
             target_entity.position.ry(),

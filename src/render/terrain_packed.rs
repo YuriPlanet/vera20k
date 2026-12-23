@@ -124,7 +124,7 @@ impl PackedSpriteGpu {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
-        batch: &BatchRenderer,
+        dependencies: &super::TerrainRenderDependencies,
     ) -> Self {
         let target = |format| {
             Some(wgpu::ColorTargetState {
@@ -151,7 +151,7 @@ impl PackedSpriteGpu {
         let source_targets = [
             target(wgpu::TextureFormat::R32Uint),
             target(wgpu::TextureFormat::R32Uint),
-            kept(wgpu::TextureFormat::R16Uint),
+            kept(wgpu::TextureFormat::R32Uint),
             kept(wgpu::TextureFormat::R32Uint),
         ];
         let source_targets = &source_targets[..if webgl { 2 } else { 4 }];
@@ -167,7 +167,7 @@ impl PackedSpriteGpu {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Packed source layout"),
                 bind_group_layouts: &[
-                    Some(batch.camera_bind_group_layout()),
+                    Some(&dependencies.camera_layout),
                     Some(source_layout),
                     Some(material_layout),
                 ],
@@ -284,8 +284,8 @@ impl PackedSpriteGpu {
                     include_str!("zsprite_shader.wgsl")
                 ),
                 include_str!("terrain_packed_shp.wgsl"),
-                batch.texture_bind_group_layout(),
-                batch.zshape_bind_group_layout(),
+                &dependencies.texture_layout,
+                &dependencies.zshape_layout,
             ),
             mask: raster(
                 &format!(
@@ -294,8 +294,8 @@ impl PackedSpriteGpu {
                     include_str!("zsprite_shader.wgsl")
                 ),
                 include_str!("terrain_packed_mask.wgsl"),
-                batch.texture_bind_group_layout(),
-                batch.zshape_bind_group_layout(),
+                &dependencies.texture_layout,
+                &dependencies.zshape_layout,
             ),
             ui: raster(
                 &format!(
@@ -304,14 +304,14 @@ impl PackedSpriteGpu {
                     include_str!("zsprite_shader.wgsl")
                 ),
                 include_str!("terrain_packed_ui.wgsl"),
-                batch.texture_bind_group_layout(),
-                batch.zshape_bind_group_layout(),
+                &dependencies.texture_layout,
+                &dependencies.zshape_layout,
             ),
             voxel: raster(
                 include_str!("sprite_voxel_shader.wgsl"),
                 include_str!("terrain_packed_voxel.wgsl"),
-                batch.unit_atlas_bind_group_layout(),
-                batch.voxel_palette_bind_group_layout(),
+                &dependencies.unit_atlas_layout,
+                &dependencies.voxel_palette_layout,
             ),
             clear: rect_pass(
                 "vs_clear",
@@ -908,7 +908,8 @@ impl TerrainDrawRenderer {
             attachment(&targets.words),
             attachment(&targets.depth),
         ];
-        match &self.packed_snapshot_pipeline {
+        let is_ui_surface = surface.is_some();
+        match self.active_packed_snapshot_pipeline(is_ui_surface) {
             // The snapshot writes only the destination scratch (attachments 2
             // and 3) from the live attachments, the stencil draws only the
             // stencil (0 and 1), so they share one pass.
@@ -920,10 +921,12 @@ impl TerrainDrawRenderer {
             }
             None => {
                 let label = "Packed destination snapshot";
-                snapshot(
-                    &mut scratch_pass(encoder, label, &scratch[2..]),
-                    &self.snapshot_pipeline,
-                );
+                let snap = if is_ui_surface {
+                    &self.snapshot_pipeline
+                } else {
+                    self.tactical_snapshot_pipeline()
+                };
+                snapshot(&mut scratch_pass(encoder, label, &scratch[2..]), snap);
                 let label = "Whole composite admitted source";
                 source(&mut scratch_pass(encoder, label, &scratch[..2]));
             }
@@ -1072,7 +1075,7 @@ fn warp_param(
         .iter()
         .filter(|piece| piece_scissor(piece.instance, camera, tactical).is_some())
         .map(|piece| {
-            ((piece.instance.position[0] - camera.camera_pos[0] + 0.5).floor() as i64)
+            ((piece.instance.world_bounds()[0] - camera.camera_pos[0] + 0.5).floor() as i64)
                 .max(tactical_left)
         })
         .min()

@@ -1426,3 +1426,283 @@ fn recorded_uploads_reach_the_passes_after_them_frame_after_frame() {
         assert_eq!(painted, expected, "instances drawn from x {left}");
     }
 }
+
+/// At deep zoom-out (`25%` and `12.5%`), surface strokes (rally/action/psychic
+/// lines) and surface lines (selection brackets, lasers, trails) must remain
+/// solid unbroken 1-px lines instead of disintegrating into sparse subpixel
+/// specks, and additive laser beams must not over-brighten by `1 / zoom`.
+#[test]
+#[ignore = "requires a GPU; verifies far-zoom line readability and additive energy"]
+fn far_zoom_surface_strokes_and_lines_stay_continuous_without_additive_overbright() {
+    use crate::render::surface_line::{
+        SurfaceDraw, SurfaceLine, SurfaceLineBlend, SurfaceLineViewport, SurfaceStroke,
+    };
+
+    let gpu = Gpu::new();
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let size = [64u32, 32];
+    let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+    let mut terrain = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, format, &batch);
+    let color = gpu.target(size, format);
+    let cv = color.create_view(&Default::default());
+    let depth = gpu.target(size, wgpu::TextureFormat::Depth32Float);
+    let dv = depth.create_view(&Default::default());
+
+    // 1. Solid horizontal surface stroke from world x=16..144 at y=40 under 25%
+    // and 12.5% zoom: every target pixel along the projected segment must be lit.
+    for (zoom, expected_x0, expected_x1, expected_y) in [
+        (0.25_f32, 4usize, 36usize, 10usize),
+        (0.125_f32, 2usize, 18usize, 5usize),
+    ] {
+        let mut cam = camera(size);
+        cam.zoom = zoom;
+        batch.write_camera(&gpu.queue, cam);
+        let stroke = SurfaceStroke::solid([16, 40], [144, 40], 0xF800, [0, 0]);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        clear(
+            &mut encoder,
+            &cv,
+            &dv,
+            65535,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        );
+        draw_strokes(&gpu, &batch, &mut encoder, &cv, &dv, &[stroke]);
+        let read = gpu.read(&mut encoder, &color);
+        let output = gpu.finish(encoder, &[read], size).remove(0);
+        let pixels = output.as_chunks::<4>().0;
+        for x in expected_x0..expected_x1 {
+            let px = pixels[expected_y * size[0] as usize + x];
+            assert!(
+                px[0] > 200 && px[1] == 0 && px[2] == 0,
+                "zoom={zoom} surface stroke dropped pixel ({x},{expected_y}): {px:?}"
+            );
+        }
+    }
+
+    // 2. Surface lines at 25% zoom:
+    // - Replace bracket line (y=32, x=16..144) stays 100% continuous at target y=8, x=4..36.
+    // - Additive laser beam (y=64, x=16..144, rgb=[64, 0, 0]) stays 100% continuous at
+    //   target y=16, x=4..36 and is NOT over-brightened 4x (stays ~64, not ~255).
+    let zoom = 0.25_f32;
+    let mut cam = camera(size);
+    cam.zoom = zoom;
+    batch.write_camera(&gpu.queue, cam);
+    terrain.prepare(&gpu.device, &color, &dv, batch.camera_uniform());
+    terrain.begin_surface_lines();
+    let viewport = SurfaceLineViewport {
+        camera: [0, 0],
+        clip: [0, 0, 256, 128],
+        z_origin_y: 0,
+        zoom,
+    };
+    let draws = [
+        SurfaceDraw::Line(SurfaceLine {
+            from: [16, 32],
+            to: [144, 32],
+            z_adjust: [-100, -100],
+            blend: SurfaceLineBlend::Replace(0xFFFF),
+        }),
+        SurfaceDraw::Line(SurfaceLine {
+            from: [16, 64],
+            to: [144, 64],
+            z_adjust: [-100, -100],
+            blend: SurfaceLineBlend::Add([64, 0, 0]),
+        }),
+    ];
+    let prepared = terrain.prepare_surface_lines(
+        &gpu.device,
+        &gpu.queue,
+        std::iter::empty(),
+        draws.into_iter(),
+        &[],
+        &[],
+        &[],
+        viewport,
+        |_| true,
+    );
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    clear(
+        &mut encoder,
+        &cv,
+        &dv,
+        65535,
+        wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+    );
+    terrain.draw_surface_lines(&mut encoder, &cv, &[prepared]);
+    let read = gpu.read(&mut encoder, &color);
+    let output = gpu.finish(encoder, &[read], size).remove(0);
+    let pixels = output.as_chunks::<4>().0;
+    for x in 4..36usize {
+        let bracket_px = pixels[8 * size[0] as usize + x];
+        assert!(
+            bracket_px[0] > 240 && bracket_px[1] > 240 && bracket_px[2] > 240,
+            "25% zoom Replace selection bracket dropped pixel ({x},8): {bracket_px:?}"
+        );
+        let laser_px = pixels[16 * size[0] as usize + x];
+        assert!(
+            (56..=72).contains(&laser_px[0]) && laser_px[1] == 0 && laser_px[2] == 0,
+            "25% zoom Add laser expected ~64 (not 4x over-bright), got {laser_px:?} at ({x},16)"
+        );
+    }
+
+    // 3. Zoomed-out Antialiased radial rays must stay in 1 batch (no per-step
+    // dependency-flush explosion), keep horizontal rays unbroken (no mode-5
+    // erasure), and match horizontal vs vertical ray brightness symmetrically.
+    let aa_intensity = crate::util::native_x87::NativeF32Bits::from_bits(0.5_f32.to_bits());
+    let aa_draws = [
+        SurfaceDraw::Line(SurfaceLine {
+            from: [16, 48],
+            to: [144, 48],
+            z_adjust: [-500, -500],
+            blend: SurfaceLineBlend::Antialiased {
+                rgb: [220, 0, 0],
+                intensity: aa_intensity,
+            },
+        }),
+        SurfaceDraw::Line(SurfaceLine {
+            from: [192, 16],
+            to: [192, 112],
+            z_adjust: [-500, -500],
+            blend: SurfaceLineBlend::Antialiased {
+                rgb: [220, 0, 0],
+                intensity: aa_intensity,
+            },
+        }),
+    ];
+    let radial = crate::render::radial_indicator::RadialIndicatorDraw {
+        center: [128, 64],
+        radius: 90.0,
+        truncate_radius: false,
+        pixel_radius: true,
+        rgb: [0, 180, 0],
+        fade: true,
+        rays: true,
+        frame: 0,
+    };
+    terrain.begin_surface_lines();
+    let aa_prepared = terrain.prepare_surface_lines(
+        &gpu.device,
+        &gpu.queue,
+        std::iter::empty(),
+        aa_draws.into_iter(),
+        &[],
+        &[],
+        &[],
+        viewport,
+        |_| true,
+    );
+    let radial_prepared = terrain.prepare_surface_lines(
+        &gpu.device,
+        &gpu.queue,
+        std::iter::empty(),
+        std::iter::empty(),
+        &[],
+        &[],
+        &[radial],
+        viewport,
+        |_| true,
+    );
+    assert_eq!(
+        aa_prepared.chunk_count(),
+        1,
+        "25% zoom AA rays must stay in 1 batch (got {})",
+        aa_prepared.chunk_count()
+    );
+    assert_eq!(
+        radial_prepared.chunk_count(),
+        1,
+        "25% zoom RadialIndicatorDraw with sweeping AA rays must stay in 1 batch (got {})",
+        radial_prepared.chunk_count()
+    );
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    clear(
+        &mut encoder,
+        &cv,
+        &dv,
+        65535,
+        wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+    );
+    terrain.draw_surface_lines(&mut encoder, &cv, &[aa_prepared]);
+    let read = gpu.read(&mut encoder, &color);
+    let aa_out = gpu.finish(encoder, &[read], size).remove(0);
+    let aa_px = aa_out.as_chunks::<4>().0;
+    let horiz_r = aa_px[12 * size[0] as usize + 16][0];
+    let vert_r = aa_px[16 * size[0] as usize + 48][0];
+    for x in 5..35usize {
+        let px = aa_px[12 * size[0] as usize + x];
+        assert!(
+            px[0] > 40,
+            "25% zoom horizontal AA ray erased at ({x},12): {px:?}"
+        );
+    }
+    assert!(
+        horiz_r.abs_diff(vert_r) <= 8,
+        "25% zoom horizontal ({horiz_r}) vs vertical ({vert_r}) AA ray brightness diverged"
+    );
+
+    // 4. Real multi-line LaserDraw (width=3, 7 parallel additive lines) at 25%
+    // zoom must keep single-strand intensity without 7x white clipping.
+    let one = crate::util::native_x87::NativeF32Bits::from_bits(1.0_f32.to_bits());
+    let zero = crate::util::native_x87::NativeF32Bits::POSITIVE_ZERO;
+    let from_l = crate::sim::projectile::ProjectileCoord {
+        x: 512,
+        y: 512,
+        z: 0,
+    };
+    let to_l = crate::sim::projectile::ProjectileCoord {
+        x: 1536,
+        y: -512,
+        z: 0,
+    };
+    let (fx, fy) = crate::util::lepton::absolute_leptons_to_screen(from_l.x, from_l.y, from_l.z);
+    let laser_cam = [fx as i32 - 32, fy as i32 - 64];
+    let laser_viewport = SurfaceLineViewport {
+        camera: laser_cam,
+        clip: [0, 0, 256, 128],
+        z_origin_y: 0,
+        zoom,
+    };
+    let multi_laser = crate::render::laser::LaserDraw {
+        from: from_l,
+        to: to_l,
+        z_adjust: -100,
+        width: 3,
+        supported: false,
+        color: crate::render::laser::LaserDrawColor::House([96, 0, 0]),
+        age: 0,
+        duration: 10,
+        fade_start: one,
+        fade_end: zero,
+    };
+    terrain.begin_surface_lines();
+    let laser_prepared = terrain.prepare_surface_lines(
+        &gpu.device,
+        &gpu.queue,
+        std::iter::once(multi_laser),
+        std::iter::empty(),
+        &[],
+        &[],
+        &[],
+        laser_viewport,
+        |_| true,
+    );
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    clear(
+        &mut encoder,
+        &cv,
+        &dv,
+        65535,
+        wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+    );
+    terrain.draw_surface_lines(&mut encoder, &cv, &[laser_prepared]);
+    let read = gpu.read(&mut encoder, &color);
+    let laser_out = gpu.finish(encoder, &[read], size).remove(0);
+    let laser_px = laser_out.as_chunks::<4>().0;
+    for x in 10..40usize {
+        let px = laser_px[16 * size[0] as usize + x];
+        assert!(
+            (84..=108).contains(&px[0]) && px[1] == 0 && px[2] == 0,
+            "25% zoom 7-line House LaserDraw expected ~96 red without white clip at ({x},16): {px:?}"
+        );
+    }
+}

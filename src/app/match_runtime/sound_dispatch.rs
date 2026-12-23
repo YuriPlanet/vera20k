@@ -137,7 +137,42 @@ pub fn dispatch_sim_sound_events(
     local_owner_name: Option<&str>,
     admit_radar: &mut dyn FnMut(crate::sim::radar::RadarEventRequest) -> bool,
     output: &mut SoundEventQueue,
+    hud_text: Option<&mut Vec<crate::app::match_runtime::hud_message::HudMessage>>,
+) {
+    dispatch_sim_sound_events_gated(
+        events,
+        sim,
+        rules,
+        local_owner_name,
+        admit_radar,
+        output,
+        hud_text,
+        None,
+    );
+}
+
+/// Whether EVA Notification Compensation lets this line play. Lines a player
+/// must not miss never ask, so they neither wait nor use the budget: the match
+/// verdict, superweapon launch, storm and detection warnings, and a map's
+/// scripted speech.
+fn eva_audio_admitted(
+    eva_gate: &mut Option<(&mut crate::app::match_audio::EvaNotificationThrottle, u64)>,
+) -> bool {
+    match eva_gate {
+        Some((throttle, now_ms)) => throttle.admit(*now_ms),
+        None => true,
+    }
+}
+
+pub fn dispatch_sim_sound_events_gated(
+    events: impl IntoIterator<Item = SimSoundEvent>,
+    sim: ClientWorld<'_>,
+    rules: &RuleSet,
+    local_owner_name: Option<&str>,
+    admit_radar: &mut dyn FnMut(crate::sim::radar::RadarEventRequest) -> bool,
+    output: &mut SoundEventQueue,
     mut hud_text: Option<&mut Vec<crate::app::match_runtime::hud_message::HudMessage>>,
+    mut eva_gate: Option<(&mut crate::app::match_audio::EvaNotificationThrottle, u64)>,
 ) {
     // The superweapons' Ares arms and the slam sound follow how the Rules
     // were read.
@@ -295,21 +330,25 @@ pub fn dispatch_sim_sound_events(
                     // Ares UpdateVeterancy10046D4B..10046D54 queues the type's
                     // EVA.*Promoted index instead; -1 queues nothing.
                     if let Some(eva) = eva {
-                        output.push(GameSoundEvent::Eva {
-                            event: sim.interner().resolve(eva).to_string(),
-                            type_override: None,
-                        });
                         collect_eva_object(&mut hud_text, "VERA:EvaUnitPromoted", type_id);
+                        if eva_audio_admitted(&mut eva_gate) {
+                            output.push(GameSoundEvent::Eva {
+                                event: sim.interner().resolve(eva).to_string(),
+                                type_override: None,
+                            });
+                        }
                     }
                 } else {
                     // `0x006FA0C6 MOV ECX,0x843138 ("EVA_UnitPromoted") ; OR
                     // EDX,-1 ; CALL VoxClass::PlayEVA`: the voice slot, with
                     // the entry's own type (STANDARD LOW on stock data).
-                    output.push(GameSoundEvent::Eva {
-                        event: "EVA_UnitPromoted".to_string(),
-                        type_override: None,
-                    });
                     collect_eva_object(&mut hud_text, "VERA:EvaUnitPromoted", type_id);
+                    if eva_audio_admitted(&mut eva_gate) {
+                        output.push(GameSoundEvent::Eva {
+                            event: "EVA_UnitPromoted".to_string(),
+                            type_override: None,
+                        });
+                    }
                 }
                 continue;
             }
@@ -428,6 +467,9 @@ pub fn dispatch_sim_sound_events(
                     continue;
                 }
                 collect_eva_object(&mut hud_text, "VERA:EvaConstructionComplete", type_id);
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 // `StripClass::AI 0x006A8E2F`: `PlayEVA` with type -1.
                 GameSoundEvent::Eva {
                     event: "EVA_ConstructionComplete".to_string(),
@@ -578,6 +620,9 @@ pub fn dispatch_sim_sound_events(
                     continue;
                 }
                 collect_eva_object(&mut hud_text, "VERA:EvaUnitReady", type_id);
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: "EVA_UnitReady".to_string(),
                     type_override: None,
@@ -587,6 +632,8 @@ pub fn dispatch_sim_sound_events(
                 if is_watching || !owner_is_local_human(owner) {
                     continue;
                 }
+                // Outcome verdict EVA stays outside the notification throttle
+                // so victory/defeat lines always play.
                 GameSoundEvent::Eva {
                     event: outcome_eva_event(kind, sim.session().uses_campaign_world()).to_string(),
                     type_override: None,
@@ -603,6 +650,9 @@ pub fn dispatch_sim_sound_events(
             }
             SimSoundEvent::CannotDeployHere { owner } => {
                 if !owner_is_local(sim.interner(), owner, local_owner_name) {
+                    continue;
+                }
+                if !eva_audio_admitted(&mut eva_gate) {
                     continue;
                 }
                 // `UnitClass::Deploy 0x0073950A`: type -1.
@@ -659,6 +709,9 @@ pub fn dispatch_sim_sound_events(
                     continue;
                 }
                 collect_eva_object(&mut hud_text, "VERA:EvaStructureGarrisoned", type_id);
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: "EVA_StructureGarrisoned".to_string(),
                     type_override: None,
@@ -669,6 +722,9 @@ pub fn dispatch_sim_sound_events(
                     continue;
                 }
                 collect_eva_object(&mut hud_text, "VERA:EvaStructureAbandoned", type_id);
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: "EVA_StructureAbandoned".to_string(),
                     type_override: None,
@@ -737,8 +793,11 @@ pub fn dispatch_sim_sound_events(
                 // published `radar`) and radar insertion `0x00519BB6`
                 // admitted it. A second owner filter here would incorrectly
                 // suppress mode-0 PlayerControl output.
-                let eva_event = (!observer_view && radar.is_some_and(&mut *admit_radar))
+                let mut eva_event = (!observer_view && radar.is_some_and(&mut *admit_radar))
                     .then(|| "EVA_BridgeRepaired".to_string());
+                if eva_event.is_some() && !eva_audio_admitted(&mut eva_gate) {
+                    eva_event = None;
+                }
                 if sound_id.is_empty() && eva_event.is_none() {
                     continue;
                 }
@@ -769,10 +828,6 @@ pub fn dispatch_sim_sound_events(
                 } else {
                     "EVA_OurBaseIsUnderAttack"
                 };
-                output.push(GameSoundEvent::Eva {
-                    event: cue.to_string(),
-                    type_override: None,
-                });
                 collect_eva_text(
                     &mut hud_text,
                     if miner {
@@ -781,8 +836,14 @@ pub fn dispatch_sim_sound_events(
                         "VERA:EvaBaseUnderAttack"
                     },
                 );
-                if let Some(siren) = base_under_attack_siren(miner, rules) {
-                    output.push(siren);
+                if eva_audio_admitted(&mut eva_gate) {
+                    output.push(GameSoundEvent::Eva {
+                        event: cue.to_string(),
+                        type_override: None,
+                    });
+                    if let Some(siren) = base_under_attack_siren(miner, rules) {
+                        output.push(siren);
+                    }
                 }
                 continue;
             }
@@ -793,13 +854,15 @@ pub fn dispatch_sim_sound_events(
                 if !owner_is_local(sim.interner(), owner, local_owner_name) || !admit_radar(radar) {
                     continue;
                 }
-                output.push(GameSoundEvent::Eva {
-                    event: "EVA_OurAllyIsUnderAttack".to_string(),
-                    type_override: None,
-                });
                 collect_eva_text(&mut hud_text, "VERA:EvaAllyUnderAttack");
-                if let Some(siren) = base_under_attack_siren(false, rules) {
-                    output.push(siren);
+                if eva_audio_admitted(&mut eva_gate) {
+                    output.push(GameSoundEvent::Eva {
+                        event: "EVA_OurAllyIsUnderAttack".to_string(),
+                        type_override: None,
+                    });
+                    if let Some(siren) = base_under_attack_siren(false, rules) {
+                        output.push(siren);
+                    }
                 }
                 continue;
             }
@@ -831,6 +894,9 @@ pub fn dispatch_sim_sound_events(
                     }
                 };
                 collect_eva_object(&mut hud_text, "VERA:EvaUnitLost", type_id);
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event,
                     type_override: None,
@@ -890,6 +956,9 @@ pub fn dispatch_sim_sound_events(
                 else {
                     continue;
                 };
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: event.to_owned(),
                     type_override: None,
@@ -909,6 +978,9 @@ pub fn dispatch_sim_sound_events(
                 else {
                     continue;
                 };
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: event.to_owned(),
                     type_override: None,
@@ -924,6 +996,9 @@ pub fn dispatch_sim_sound_events(
                 if !owner_is_local(sim.interner(), owner, local_owner_name) {
                     continue;
                 }
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: event.to_string(),
                     type_override: None,
@@ -937,6 +1012,9 @@ pub fn dispatch_sim_sound_events(
                     continue;
                 }
                 collect_eva_object(&mut hud_text, "VERA:EvaStructureSold", type_id);
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: eva_producers::EVA_STRUCTURE_SOLD.to_string(),
                     type_override: None,
@@ -960,6 +1038,9 @@ pub fn dispatch_sim_sound_events(
                     continue;
                 }
                 collect_eva_object(&mut hud_text, "VERA:EvaRepairing", type_id);
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: eva_producers::EVA_REPAIRING.to_string(),
                     type_override: None,
@@ -977,6 +1058,9 @@ pub fn dispatch_sim_sound_events(
                     || (!owner_admitted && !owner_is_local(sim.interner(), owner, local_owner_name))
                     || !admit_radar(radar)
                 {
+                    continue;
+                }
+                if !eva_audio_admitted(&mut eva_gate) {
                     continue;
                 }
                 GameSoundEvent::Eva {
@@ -1014,18 +1098,21 @@ pub fn dispatch_sim_sound_events(
                 } else {
                     Some(eva_producers::EVA_TECH_BUILDING_LOST)
                 };
-                for event in eva_producers::capture_eva_events(
+                let events = eva_producers::capture_eva_events(
                     tech_building,
                     radar_accepted,
                     capture_event,
                     tech_lost,
                     local_is_old,
                     local_is_new,
-                ) {
-                    output.push(GameSoundEvent::Eva {
-                        event,
-                        type_override: None,
-                    });
+                );
+                if !events.is_empty() && eva_audio_admitted(&mut eva_gate) {
+                    for event in events {
+                        output.push(GameSoundEvent::Eva {
+                            event,
+                            type_override: None,
+                        });
+                    }
                 }
                 continue;
             }
@@ -1043,17 +1130,6 @@ pub fn dispatch_sim_sound_events(
                 let local_is_owner = owner_is_local_human(owner);
                 let local_is_infiltrator = owner_is_local_human(infiltrator);
                 let radar_accepted = (local_is_owner || local_is_infiltrator) && admit_radar(radar);
-                for event in eva_producers::infiltration_eva_events(
-                    effect,
-                    radar_accepted,
-                    local_is_owner,
-                    local_is_infiltrator,
-                ) {
-                    output.push(GameSoundEvent::Eva {
-                        event,
-                        type_override: None,
-                    });
-                }
                 // The spy's own "funds stolen" line: same arm as its voice.
                 if radar_accepted
                     && local_is_infiltrator
@@ -1063,6 +1139,20 @@ pub fn dispatch_sim_sound_events(
                     )
                 {
                     collect_eva_text(&mut hud_text, "VERA:EvaCashStolen");
+                }
+                let events = eva_producers::infiltration_eva_events(
+                    effect,
+                    radar_accepted,
+                    local_is_owner,
+                    local_is_infiltrator,
+                );
+                if !events.is_empty() && eva_audio_admitted(&mut eva_gate) {
+                    for event in events {
+                        output.push(GameSoundEvent::Eva {
+                            event,
+                            type_override: None,
+                        });
+                    }
                 }
                 continue;
             }
@@ -1084,6 +1174,9 @@ pub fn dispatch_sim_sound_events(
                 }) else {
                     continue;
                 };
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: event.to_string(),
                     type_override: None,
@@ -1145,6 +1238,9 @@ pub fn dispatch_sim_sound_events(
             // VoxClass 0x00752700 from MakeAlly/MakeEnemy; the sim chose the
             // local client's line.
             SimSoundEvent::AllianceChanged { eva: Some(eva), .. } if !observer_view => {
+                if !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: eva.event().to_string(),
                     type_override: None,
@@ -1152,12 +1248,16 @@ pub fn dispatch_sim_sound_events(
             }
             SimSoundEvent::AllianceChanged { .. } => continue,
             SimSoundEvent::PlayerDefeated { house } => {
-                let event = if !is_watching && owner_is_local(sim.interner(), house, local_owner_name)
-                {
+                let you_lost =
+                    !is_watching && owner_is_local(sim.interner(), house, local_owner_name);
+                let event = if you_lost {
                     "EVA_YouHaveLost"
                 } else {
                     eva_producers::EVA_PLAYER_DEFEATED
                 };
+                if !you_lost && !eva_audio_admitted(&mut eva_gate) {
+                    continue;
+                }
                 GameSoundEvent::Eva {
                     event: event.to_string(),
                     type_override: None,
@@ -2646,6 +2746,207 @@ mod tests {
             vec![
                 eva_producers::EVA_PLAYER_DEFEATED.to_string(),
                 "EVA_LightningStormCreated".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn gated_dispatch_drops_eva_group_but_keeps_text_and_radar() {
+        use crate::app::match_audio::EvaNotificationThrottle;
+        use crate::app::match_runtime::hud_message::HudMessage;
+        use crate::sim::radar::{RadarEventRequest, RadarEventType};
+
+        let mut rules = dispatch_rules();
+        rules.general.base_under_attack_sound = Some("BaseUnderAttackSiren".to_string());
+        let mut sim = Simulation::new();
+        let owner = sim.intern("Americans");
+        let radar = RadarEventRequest::new(RadarEventType::BaseUnderAttack, 10, 12);
+        let event = || SimSoundEvent::UnderAttack {
+            owner,
+            miner: false,
+            radar,
+            rx: 10,
+            ry: 12,
+        };
+
+        let mut throttle = EvaNotificationThrottle::default();
+        throttle.set_setting(3); // High: 1 per 10s
+        assert!(throttle.admit(0), "spend the single High credit at t=0");
+
+        let mut radar_calls = 0usize;
+        let mut hud_text = Vec::new();
+        let mut output = SoundEventQueue::new();
+        dispatch_sim_sound_events_gated(
+            [event()],
+            sim.client_world(),
+            &rules,
+            Some("Americans"),
+            &mut |_| {
+                radar_calls += 1;
+                true
+            },
+            &mut output,
+            Some(&mut hud_text),
+            Some((&mut throttle, 0)),
+        );
+        assert_eq!(radar_calls, 1, "radar admission still runs when throttled");
+        assert!(
+            output.drain().is_empty(),
+            "throttled UnderAttack drops both EVA voice and BaseUnderAttackSfx"
+        );
+        assert_eq!(
+            hud_text,
+            vec![HudMessage::EvaTextLine {
+                label: "VERA:EvaBaseUnderAttack",
+            }]
+        );
+
+        // Un-gated dispatch keeps exact original voice + siren behavior.
+        let mut ungated_output = SoundEventQueue::new();
+        dispatch_sim_sound_events(
+            [event()],
+            sim.client_world(),
+            &rules,
+            Some("Americans"),
+            &mut |_| true,
+            &mut ungated_output,
+            None,
+        );
+        let drained = ungated_output.drain();
+        assert_eq!(drained.len(), 2);
+        assert!(matches!(
+            &drained[0],
+            GameSoundEvent::Eva { event, .. } if event == "EVA_OurBaseIsUnderAttack"
+        ));
+        assert!(matches!(
+            &drained[1],
+            GameSoundEvent::BaseUnderAttackSfx { .. }
+        ));
+
+        // Composite BridgeRepaired keeps its spatial cue while dropping only
+        // its EVA line when throttled, and EvaRemove / MatchOutcome bypass the
+        // throttle.
+        rules.bridge_rules.repair_sound = Some("BridgeRepairSfx".to_string());
+        let mut bridge_out = SoundEventQueue::new();
+        dispatch_sim_sound_events_gated(
+            [SimSoundEvent::BridgeRepaired {
+                world: crate::sim::anim_class::AnimWorldCoord { x: 0, y: 0, z: 0 },
+                radar: Some(RadarEventRequest::new(RadarEventType::UnitReady, 3, 3)),
+            }],
+            sim.client_world(),
+            &rules,
+            Some("Americans"),
+            &mut |_| true,
+            &mut bridge_out,
+            None,
+            Some((&mut throttle, 0)),
+        );
+        let bridge_events = bridge_out.drain();
+        assert_eq!(bridge_events.len(), 1);
+        assert!(matches!(
+            &bridge_events[0],
+            GameSoundEvent::BridgeRepaired {
+                eva_event: None,
+                source: Some(_),
+                ..
+            }
+        ));
+
+        let mut verdict_out = SoundEventQueue::new();
+        let mut outcome_sim = Simulation::new();
+        let human = outcome_sim.intern("Americans");
+        outcome_sim.register_house(crate::sim::house_state::HouseState::new(
+            human,
+            0,
+            Some(human),
+            true,
+            0,
+            10,
+        ));
+        dispatch_sim_sound_events_gated(
+            [SimSoundEvent::MatchOutcome {
+                owner: human,
+                kind: crate::sim::house_state::HouseOutcomeKind::Victory,
+            }],
+            outcome_sim.client_world(),
+            &rules,
+            Some("Americans"),
+            &mut |_| true,
+            &mut verdict_out,
+            None,
+            Some((&mut throttle, 0)),
+        );
+        let verdict_events = verdict_out.drain();
+        assert_eq!(verdict_events.len(), 1);
+        assert!(matches!(
+            &verdict_events[0],
+            GameSoundEvent::Eva { event, .. } if event == "EVA_MissionAccomplished"
+        ));
+    }
+
+    /// With the budget spent, a superweapon launch, a map's scripted speech
+    /// and the player's own defeat still play; routine lines do not.
+    #[test]
+    fn critical_eva_lines_play_with_the_budget_spent() {
+        use crate::app::match_audio::EvaNotificationThrottle;
+
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[SuperWeaponTypes]\n0=Nuke\n1=Curtain\n[Nuke]\nType=MultiMissile\n\
+             [Curtain]\nType=IronCurtain\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let local = sim.intern("Local");
+        let other = sim.intern("Other");
+        let nuke = sim.intern("Nuke");
+        let curtain = sim.intern("Curtain");
+        let world = crate::sim::anim_class::AnimWorldCoord { x: 0, y: 0, z: 0 };
+        let mut throttle = EvaNotificationThrottle::default();
+        throttle.set_setting(3);
+        assert!(throttle.admit(0), "spend the only credit");
+
+        let mut output = SoundEventQueue::new();
+        dispatch_sim_sound_events_gated(
+            [
+                SimSoundEvent::CannotDeployHere { owner: local },
+                SimSoundEvent::SuperWeaponActivation {
+                    sw_type: nuke,
+                    world,
+                },
+                SimSoundEvent::SuperWeaponLaunched {
+                    owner: other,
+                    sw_type: curtain,
+                    world,
+                },
+                SimSoundEvent::TriggerEva { index: 3 },
+                SimSoundEvent::PlayerDefeated { house: other },
+                SimSoundEvent::PlayerDefeated { house: local },
+            ],
+            sim.client_world(),
+            &rules,
+            Some("Local"),
+            &mut |_| true,
+            &mut output,
+            None,
+            Some((&mut throttle, 0)),
+        );
+        let lines: Vec<String> = output
+            .drain()
+            .into_iter()
+            .filter_map(|event| match event {
+                GameSoundEvent::SuperWeaponActivated { eva_event, .. } => eva_event,
+                GameSoundEvent::Eva { event, .. } => Some(event),
+                GameSoundEvent::TriggerEva { index } => Some(format!("trigger {index}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "EVA_NuclearMissileLaunched",
+                "EVA_IronCurtainActivated",
+                "trigger 3",
+                "EVA_YouHaveLost",
             ]
         );
     }

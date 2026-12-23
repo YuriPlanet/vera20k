@@ -9,8 +9,8 @@ use super::*;
 use crate::rules::ruleset::SoundName;
 use crate::sim::combat::combat_aoe::AreaDamageReceiver;
 use crate::sim::credit_income;
-use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::modifiers::Immunity::Radiation;
+use crate::sim::ext_modules::{ModuleEvent, ModuleShot};
 use crate::sim::movement::{DamageRetaliation, ScatterFlags};
 use crate::sim::world::cell_grid;
 use crate::sim::world::entity_object_type;
@@ -318,6 +318,7 @@ pub(crate) fn collect_area(
             impact_z,
         },
         world.session.no_damage(),
+        receiver_tick(&world.receiver_fixture, world.session.binary_frame()) as u32,
         world.session.truce_harvester_types(rules, &world.interner),
     ) else {
         return combat_aoe::AoEDamageResult::default();
@@ -581,7 +582,7 @@ pub(crate) fn apply_area_damage_in_run(
         air_impact.z_leptons.div_euclid(LEPTONS_PER_LEVEL as i32),
         run.effects(),
     );
-    context.object_list_layer = aoe.object_list_layer;
+    context.retain_collection(&aoe);
     let mut effects = DeathEffects::default();
     #[cfg(any(test, feature = "test-support"))]
     append_fixture_tiberium(
@@ -624,6 +625,7 @@ pub(crate) fn apply_area_damage_in_run(
         world,
         run,
         &aoe.receivers,
+        Some(context.isolation_armed),
         rules,
         overlay_registry,
         &mut effects,
@@ -656,12 +658,18 @@ struct AreaDamageContinuation<'r> {
     warhead_ref: InternedId,
     object_list_layer: crate::sim::map::bridge_topology::ListLayer,
     routed_wall: bool,
+    isolation_armed: bool,
     /// The entry gate precedes every receiver callback. A nested effect must
     /// not replace this call's arguments or its admitted/selected-layer state.
     entered: bool,
 }
 
 impl AreaDamageContinuation<'_> {
+    fn retain_collection(&mut self, area: &combat_aoe::AoEDamageResult) {
+        self.object_list_layer = area.object_list_layer;
+        self.isolation_armed = area.isolation_armed;
+    }
+
     fn air_impact(&self) -> combat_aoe::AoEAirImpact {
         let (_, _, sub_x, sub_y, z_leptons) = projectile_impact_cell(self.impact);
         combat_aoe::AoEAirImpact {
@@ -734,7 +742,7 @@ pub struct ReceiverRun<'a> {
     pub(crate) handled_deaths: Vec<u64>,
     pub(super) finalizing_terrain: BTreeSet<u64>,
     pub(crate) navigation_changed_cells: Vec<(u16, u16)>,
-    /// Units the local player had selected when their receiver was last
+    /// Units the human player had selected when their receiver was last
     /// entered: `UnitClass::ReceiveDamage` reads it first
     /// (`0x00737C98..0x00737CB6`: IsSelected `+0x83` and
     /// `HouseClass::IsHumanPlayer @ 0x0050B6F0`), before the kill's Destroy
@@ -745,6 +753,9 @@ pub struct ReceiverRun<'a> {
     /// currently applying, so a nested detonation of the same warhead cannot
     /// re-enter. Transaction-local and never saved.
     pub(crate) crit_warheads: Vec<InternedId>,
+    /// The projectile whose detonation is being committed, for Wasm module
+    /// events only ([`ModuleEvent::hits`]).
+    shot: Option<ModuleShot>,
     effects: FrameEffects<'a>,
 }
 
@@ -804,6 +815,7 @@ pub(crate) fn commit_area_with_dispatch(
         world,
         run,
         receivers,
+        None,
         rules,
         overlay_registry,
         &mut effects,
@@ -815,10 +827,13 @@ pub(crate) fn commit_area_with_dispatch(
 /// Dispatch an area's receivers in order. Their pings go onto the caller's
 /// `pings` as each receiver raises them, the order the House dispatcher
 /// later reads; their other effects go straight into the caller's `effects`.
+/// A collected blast keeps its own isolation decision through callbacks.
+/// Direct batches only supply records, so they still use the live pre-scan.
 pub(crate) fn commit_area_with_dispatch_into(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     receivers: &[combat_aoe::AreaDamageReceiver],
+    collected_isolation: Option<bool>,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut DeathEffects,
@@ -826,9 +841,9 @@ pub(crate) fn commit_area_with_dispatch_into(
 ) -> AreaDamageResult {
     let frame = ReceiverFrame::capture(&world.session, &world.debug_tools, &world.receiver_fixture);
     let current_tick = frame.tick;
-
-    let isolation_armed =
-        area_near_center_ic_isolation_armed(receivers, &world.substrate.entities, current_tick);
+    let isolation_armed = collected_isolation.unwrap_or_else(|| {
+        area_near_center_ic_isolation_armed(receivers, &world.substrate.entities, current_tick)
+    });
     let mut dispatched = false;
 
     for receiver in receivers {
@@ -1303,6 +1318,7 @@ fn commit_entity(
             &mut run.selected_units,
             &world.substrate.entities,
             &world.session,
+            &world.houses,
             target_id,
         );
         if target_is_structure {
@@ -1780,6 +1796,7 @@ fn commit_entity(
             );
             world.apply_call_follow_ups(rules, run.effects());
         }
+        let shot = run.shot;
         let Some(receiver_health::ReceiverHealthCommit {
             building_entry_frame,
             state: receive_state,
@@ -1805,6 +1822,7 @@ fn commit_entity(
             receiver_outcome,
             psychedelic_transition,
             run.effects(),
+            shot,
             true,
         )
         else {
@@ -2500,6 +2518,11 @@ fn commit_entity(
                 world.apply_call_follow_ups(rules, run.effects());
             }
         }
+        // The result switch's `0x00442905` re-test reads IsAlive (`+0x90`),
+        // not Health. A normal killing blow already UnInit-ed above and
+        // cleared it; a zero-fuse `Explodes=` or dying-while-Selling building
+        // outlives the blow (`building_outlives_blow`) and stays alive at
+        // Health 0, so it still enters the block.
         if receive_state != damage::DamageState::AlreadyDead
             && world.substrate.entities.category_of(target_id) == Some(EntityCategory::Structure)
             && world.substrate.entities.is_object_alive(target_id)
@@ -2740,6 +2763,7 @@ fn run_special_detonation_arm(
                 ares_ivan_bomb_detonation(
                     &mut world.substrate,
                     &world.interner,
+                    &world.houses,
                     &world.terrain_objects,
                     &world.house_alliances,
                     &mut world.sound_events,
@@ -2754,6 +2778,7 @@ fn run_special_detonation_arm(
                 bomb_attach(
                     &mut world.substrate,
                     &world.interner,
+                    &world.houses,
                     &world.house_alliances,
                     &mut world.sound_events,
                     world.map.resolved_terrain.as_ref(),
@@ -3583,7 +3608,6 @@ fn emit_detonation_receivers<'r>(
                         world.map.resolved_terrain.as_ref(),
                         hit.building_id,
                         rules,
-                        None,
                     );
                 }
                 detonation_phases::settle_hit_garrison(
@@ -3710,7 +3734,7 @@ fn emit_detonation_receivers<'r>(
                 air_impact.z_leptons.div_euclid(LEPTONS_PER_LEVEL as i32),
                 run.effects(),
             );
-            context.object_list_layer = aoe.object_list_layer;
+            context.retain_collection(&aoe);
             #[cfg(any(test, feature = "test-support"))]
             append_fixture_tiberium(
                 &mut world.receiver_fixture,
@@ -4071,6 +4095,19 @@ pub(crate) fn commit_projectiles(
             .interner
             .warhead_type(detonation.payload.warhead, rules)
         else {
+            // A module's `CreateProjectile` without a weapon carries no
+            // warhead: it only raises `Detonated`.
+            if world
+                .interner
+                .resolve(detonation.payload.warhead)
+                .is_empty()
+            {
+                let (triggers, interner) = (&world.trigger_runtime, &world.interner);
+                if let Some(event) = ModuleEvent::detonated(triggers, interner, rules, detonation) {
+                    world.raise_module_event(rules, run.effects(), event);
+                }
+                continue;
+            }
             log::warn!(
                 "Projectile {} dropped: missing serialized warhead {}",
                 detonation.projectile_id,
@@ -4092,6 +4129,11 @@ pub(crate) fn commit_projectiles(
         // Bare death weapons and explicit component fixtures may supply only
         // the temporary Bullet packet; do not invent a second alive flag.
         let represented_bullet = world.projectiles.get(detonation.projectile_id).is_some();
+        // A hit may detonate in turn (a death weapon, a crit), so the shot
+        // under way comes back once this one is done.
+        let outer_shot = run
+            .shot
+            .replace(ModuleShot::of(detonation, represented_bullet));
         for _ in 0..clusters {
             let clustered = world.projectiles.current_detonation(ProjectileDetonation {
                 impact: coordinate,
@@ -4143,6 +4185,7 @@ pub(crate) fn commit_projectiles(
                 world,
                 run,
                 &emit.damage_events[damage_start..],
+                area_continuation.map(|area| area.isolation_armed),
                 rules,
                 overlay_registry,
                 &mut emit.effects,
@@ -4271,11 +4314,8 @@ pub(crate) fn commit_projectiles(
                         rules,
                         &live_tail,
                     );
-                    world.apply_call_follow_ups(
-                        rules,
-                        &mut crate::sim::world::FrameEffects::empty(),
-                    );
                 }
+                world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
             }
             if cluster_draws {
                 let (scatter_min, scatter_max) =
@@ -4293,6 +4333,7 @@ pub(crate) fn commit_projectiles(
                 );
             }
         }
+        run.shot = outer_shot;
         // Wasm module `Detonated` (RFC 0001 appendix 4.3) once the whole
         // detonation is done, only for a projectile that was fired.
         if represented_bullet

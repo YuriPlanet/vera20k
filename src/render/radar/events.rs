@@ -16,8 +16,8 @@
 use crate::util::time::{Duration, Instant};
 
 use crate::rules::radar_event_config::RadarEventConfig;
-use crate::sim::radar::RadarEventType;
-use crate::sim::snapshot::saved_local_view::{SavedRadarEvent, SavedRadarEvents};
+use crate::sim::radar_event_type::RadarEventType;
+use crate::sim::saved_local_view::{SavedRadarEvent, SavedRadarEvents};
 use crate::util::native_x87::{
     MaskedX87Chop53 as M, MaskedX87Ordering as Ordering, MaskedX87Value, NativeF32Bits,
     NativeF64Bits,
@@ -515,7 +515,7 @@ impl ClientRadarEvents {
     /// (no resolved playfield) the event starts at its minimum radius.
     pub fn admit(
         &mut self,
-        request: crate::sim::radar::RadarEventRequest,
+        request: crate::sim::radar_state::RadarEventRequest,
         current_frame: u64,
         geometry: Option<((i32, i32), (i32, i32))>,
         config: &RadarEventConfig,
@@ -690,7 +690,7 @@ pub fn saved_radar_fixture() -> SavedRadarEvents {
         (RadarEventType::EnemyObjectSensed, (63, 18), 92),
     ] {
         assert!(events.admit(
-            crate::sim::radar::RadarEventRequest::new(kind, cell.0, cell.1),
+            crate::sim::radar_state::RadarEventRequest::new(kind, cell.0, cell.1),
             frame,
             Some(((74, 35), (140, 108))),
             &config,

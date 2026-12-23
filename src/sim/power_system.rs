@@ -17,8 +17,7 @@ use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::Health;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::game_entity::GameEntity;
-use crate::sim::house_state::HouseState;
+use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
 
 /// Per-House power totals retained until native House+5778 is invalidated.
@@ -121,7 +120,7 @@ impl PowerState {
 
     /// House::Update_Power_And_EVA5018DD..5018E1 adds retained drain
     /// immediately; it neither clamps nor sets the assessment dirty byte.
-    pub(crate) fn add_building_drain(&mut self, drain: i32) {
+    pub fn add_building_drain(&mut self, drain: i32) {
         self.total_drain = self.total_drain.wrapping_add(drain);
         self.is_low_power = !self.retained_full_power();
     }
@@ -139,7 +138,7 @@ impl PowerState {
     /// when the house is made (hook `0x004F6532`) and after each count of its
     /// buildings (hook `0x00508D8D`); with `PowerSurplus.ScaleToDrainAmount`
     /// above 0, that times the counted drain over the amount.
-    pub(crate) fn power_surplus(&self, rules: &RuleSet) -> i32 {
+    pub fn power_surplus(&self, rules: &RuleSet) -> i32 {
         let general = &rules.general;
         if !rules.phobos() || !general.enable_power_surplus {
             return 0;
@@ -180,7 +179,7 @@ impl PowerState {
         self.total_output = value;
     }
 
-    pub(crate) fn invalidate(&mut self, radar: bool) {
+    pub fn invalidate(&mut self, radar: bool) {
         self.power_dirty = true;
         self.radar_dirty |= radar;
     }
@@ -192,7 +191,7 @@ impl PowerState {
     /// House50BC90, also called by ForceShield6CD18B: replace the timer,
     /// including a shorter or zero duration, and dirty power only. Original
     /// setter/overlap controls are preserved in house_power_consumers.
-    pub(crate) fn start_blackout(&mut self, binary_frame: u32, duration: i32) {
+    pub fn start_blackout(&mut self, binary_frame: u32, duration: i32) {
         self.blackout_timer.start(binary_frame as i32, duration);
         self.invalidate(false);
     }
@@ -200,39 +199,39 @@ impl PowerState {
     /// `HouseClass::CreateRadarOutage @ 0x0050BCD0`: restart the outage
     /// timer at `binary_frame` for `duration` frames, a shorter one too, and
     /// recheck radar (House+5779).
-    pub(crate) fn start_radar_outage(&mut self, binary_frame: u32, duration: i32) {
+    pub fn start_radar_outage(&mut self, binary_frame: u32, duration: i32) {
         self.radar_outage_timer.start(binary_frame as i32, duration);
         self.radar_dirty = true;
     }
 
     /// House+5779 (RecheckRadar): the next House update reassesses radar.
     /// `LightningStorm::Start` sets it for the player (`0x0053A002`).
-    pub(crate) fn recheck_radar(&mut self) {
+    pub fn recheck_radar(&mut self) {
         self.radar_dirty = true;
     }
 
     /// House4F84F1 admits both radar and SpySat from this same byte. Retain
     /// its entry value before the radar receiver clears it (508DF0).
-    pub(crate) fn radar_recheck_pending(&self) -> bool {
+    pub fn radar_recheck_pending(&self) -> bool {
         self.radar_dirty
     }
 
     /// `RadarClass::SetTacticalMapAvailable(1)` from the current house's
     /// defeat (`0x004FC21B`): the radar comes on whatever the house owns.
-    pub(crate) fn set_tactical_map_available(&mut self) {
+    pub fn set_tactical_map_available(&mut self) {
         self.radar_available = true;
     }
 
     /// House+5779 cleared without a radar recheck: once the current house is
     /// defeated `HouseClass::Update` skips `0x00508DF0` (`0x004F84FB`), and
     /// `HouseClass::Update_SpySat @ 0x00508F60` still clears the byte.
-    pub(crate) fn skip_radar_recheck(&mut self) {
+    pub fn skip_radar_recheck(&mut self) {
         self.radar_dirty = false;
     }
 
     /// A state its House update already assessed: nothing to recheck.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn settled_for_test() -> Self {
+    pub fn settled_for_test() -> Self {
         Self {
             power_dirty: false,
             radar_dirty: false,
@@ -242,13 +241,13 @@ impl PowerState {
 
     /// House+5779: the next House update reassesses radar.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn radar_recheck_for_test(&self) -> bool {
+    pub fn radar_recheck_for_test(&self) -> bool {
         self.radar_dirty
     }
 
     /// House+5778: the next House update reassesses power.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn power_recheck_for_test(&self) -> bool {
+    pub fn power_recheck_for_test(&self) -> bool {
         self.power_dirty
     }
 
@@ -259,16 +258,16 @@ impl PowerState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_radar_outage_for_test(&mut self, timer: crate::sim::timer::CdTimer) {
+    pub fn set_radar_outage_for_test(&mut self, timer: crate::sim::timer::CdTimer) {
         self.radar_outage_timer = timer;
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn radar_outage_for_test(&self) -> crate::sim::timer::CdTimer {
+    pub fn radar_outage_for_test(&self) -> crate::sim::timer::CdTimer {
         self.radar_outage_timer
     }
 
-    pub(crate) fn hash_assessment_state(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn hash_assessment_state(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.blackout_timer.hash(hasher);
         self.power_dirty.hash(hasher);
@@ -292,12 +291,7 @@ impl PowerState {
     }
 
     /// SW_Battery::Activate1006EBD0's House writes, then RecheckPower.
-    pub(crate) fn activate_battery(
-        &mut self,
-        power: i32,
-        keep_online: &[String],
-        overpower: &[String],
-    ) {
+    pub fn activate_battery(&mut self, power: i32, keep_online: &[String], overpower: &[String]) {
         self.ares.battery_count = self.ares.battery_count.wrapping_add(1);
         self.ares.aux_power = self.ares.aux_power.wrapping_add(power);
         self.ares.keep_online.extend_from_slice(keep_online);
@@ -308,19 +302,14 @@ impl PowerState {
     /// Ares trigger action 0x92 (TActionExt::Execute 100396C0, hook
     /// 0x6DD8D7): HouseExt AuxPower += the action's Value2, then
     /// RecheckPower (House+5778).
-    pub(crate) fn add_aux_power(&mut self, power: i32) {
+    pub fn add_aux_power(&mut self, power: i32) {
         self.ares.aux_power = self.ares.aux_power.wrapping_add(power);
         self.invalidate(false);
     }
 
     /// SW_Battery::Deactivate1006EC40: the reverse writes; each list item
     /// erases its first equal entry (1006EB70), then RecheckPower.
-    pub(crate) fn deactivate_battery(
-        &mut self,
-        power: i32,
-        keep_online: &[String],
-        overpower: &[String],
-    ) {
+    pub fn deactivate_battery(&mut self, power: i32, keep_online: &[String], overpower: &[String]) {
         self.ares.battery_count = self.ares.battery_count.wrapping_sub(1);
         self.ares.aux_power = self.ares.aux_power.wrapping_sub(power);
         for (list, items) in [
@@ -342,7 +331,7 @@ impl PowerState {
     }
 
     /// BatteryKeepOnline holds this BuildingType (hook4555D5, 100140B0).
-    pub(crate) fn keeps_online(&self, building_type: &str) -> bool {
+    pub fn keeps_online(&self, building_type: &str) -> bool {
         self.ares
             .keep_online
             .iter()
@@ -350,7 +339,7 @@ impl PowerState {
     }
 
     /// BatteryOverpower holds this BuildingType (hook44019D, 10014690).
-    pub(crate) fn overpowers(&self, building_type: &str) -> bool {
+    pub fn overpowers(&self, building_type: &str) -> bool {
         self.ares
             .overpower
             .iter()
@@ -386,7 +375,7 @@ impl PowerState {
     /// balancing (`UpdateTogglePower @ 100228A0`) and a spy's superweapon
     /// grant (`InfiltratedBy @ 10012000`). It reads the live totals, not the
     /// retained [`Self::is_low_power`] flag.
-    pub(crate) fn has_low_power(&self) -> bool {
+    pub fn has_low_power(&self) -> bool {
         let (output, drain) = self.effective_totals();
         output < drain && drain != 0
     }
@@ -398,7 +387,7 @@ impl PowerState {
         self.is_low_power
     }
 
-    pub(crate) fn set_debug_full_power(&mut self, enabled: bool) -> bool {
+    pub fn set_debug_full_power(&mut self, enabled: bool) -> bool {
         if self.debug_full_power == enabled {
             return false;
         }
@@ -408,14 +397,14 @@ impl PowerState {
         true
     }
 
-    pub(crate) fn take_debug_power_changed(&mut self) -> bool {
+    pub fn take_debug_power_changed(&mut self) -> bool {
         std::mem::take(&mut self.debug_power_changed)
     }
 
     /// House4F87FF..4F8825 clamps signed totals after its early power/radar
     /// receivers, before team creation and EVA. Factory's rate rewrite has
     /// already consumed the assessment's un-clamped totals at this point.
-    pub(crate) fn clamp_negative_totals(&mut self) {
+    pub fn clamp_negative_totals(&mut self) {
         self.total_output = self.total_output.max(0);
         self.total_drain = self.total_drain.max(0);
         self.is_low_power = !self.retained_full_power();
@@ -438,12 +427,12 @@ impl PowerStates {
         self.by_house.get(house)
     }
 
-    pub(crate) fn get_mut(&mut self, house: &InternedId) -> Option<&mut PowerState> {
+    pub fn get_mut(&mut self, house: &InternedId) -> Option<&mut PowerState> {
         self.by_house.get_mut(house)
     }
 
     /// The House's power state, created fresh on its first use.
-    pub(crate) fn house_mut(&mut self, house: InternedId) -> &mut PowerState {
+    pub fn house_mut(&mut self, house: InternedId) -> &mut PowerState {
         self.by_house.entry(house).or_default()
     }
 
@@ -451,14 +440,12 @@ impl PowerStates {
         self.by_house.iter()
     }
 
-    pub(crate) fn iter_mut(
-        &mut self,
-    ) -> std::collections::btree_map::IterMut<'_, InternedId, PowerState> {
+    pub fn iter_mut(&mut self) -> std::collections::btree_map::IterMut<'_, InternedId, PowerState> {
         self.by_house.iter_mut()
     }
 
     /// Read view for the queries that take the House-keyed map.
-    pub(crate) fn as_map(&self) -> &BTreeMap<InternedId, PowerState> {
+    pub fn as_map(&self) -> &BTreeMap<InternedId, PowerState> {
         &self.by_house
     }
 
@@ -483,12 +470,12 @@ impl std::ops::Index<&InternedId> for PowerStates {
 
 /// Retail house power ratio (`output / drain` under 53-bit x87 chop).
 /// Canonical implementation lives in `sim::sim_geo::native_power_ratio`.
-pub(crate) use crate::sim::sim_geo::native_power_ratio;
+pub use crate::sim::sim_geo::native_power_ratio;
 
 /// BuildingClass::GetPowerDrain44E880: both immediate House registration
 /// and the later assessment read this same live contribution. Health does
 /// not scale drain; a nonzero upgrade count admits all three type slots.
-pub(crate) fn building_power_drain(
+pub fn building_power_drain(
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
     rules: &RuleSet,
@@ -518,7 +505,7 @@ pub(crate) fn building_power_drain(
 /// The fields `BuildingClass::Is_Operational_For_Output` (vt+0x350,
 /// `0x004555D0`) reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct OperationalFacts {
+pub struct OperationalFacts {
     /// Building `+0x660` online latch and the retained charger charge levels
     /// (`tesla_charging::operational_charge_levels`): stock counts one per
     /// charger, Phobos sums each charger's `ElectricAssaultLevel`.
@@ -554,7 +541,7 @@ pub(crate) struct OperationalFacts {
 /// `BuildingClass::Is_Operational_For_Output @ 0x004555D0`. The house power
 /// ratio (`0x004FCE30`, below 1.0) is read only for a Powered building with a
 /// positive drain.
-pub(crate) fn is_operational_for_output(
+pub fn is_operational_for_output(
     facts: &OperationalFacts,
     power_below_full: impl FnOnce() -> bool,
 ) -> bool {
@@ -646,7 +633,7 @@ fn enhanced_power(
 /// Phobos `BuildingTypeExt::GetEnhancedPower<std::int64_t>`: the unit path
 /// widens the output to binary64 for the product and sums the additive amount
 /// in `i64`. `GetUnitPower` then enhances only positive supply.
-fn enhanced_unit_power(
+pub fn enhanced_unit_power(
     target: &crate::rules::object_type::ObjectType,
     output: i64,
     plant: &GameEntity,
@@ -660,7 +647,7 @@ fn enhanced_unit_power(
 /// 0x005F6440` from the enhancer's GetCoords to the plant's, less the plant's
 /// foundation.
 fn power_plant_enhancer_distance(enhancer: &GameEntity, plant: &GameEntity) -> i32 {
-    use crate::sim::movement::ground_pose::object_center_xy;
+    use crate::sim::movement::ground_pose_state::object_center_xy;
     let (width, height) = plant.seldom.type_facts.foundation().dimensions();
     crate::util::native_x87::object_planar_distance(
         object_center_xy(enhancer),
@@ -672,7 +659,7 @@ fn power_plant_enhancer_distance(enhancer: &GameEntity, plant: &GameEntity) -> i
 /// Phobos `HouseExt::PowerPlantEnhancers`: the owner's active registered
 /// enhancer buildings, in the same building order the power assessment scans.
 /// Destroyed, limboed, offline and non-enhancing buildings drop out.
-fn active_power_plant_enhancers<'a>(
+pub fn active_power_plant_enhancers<'a>(
     entities: &'a EntityStore,
     building_order: &'a [u64],
     rules: &'a RuleSet,
@@ -720,13 +707,13 @@ fn scaled_power_plant_output(
 /// Whether Phobos' unit power accounting is active. `UnitPowerDrain=` is
 /// read in the Phobos scope, so its presence also selects the extension; the
 /// explicit `rules.phobos()` test keeps a direct `Phobos=no` projection off.
-pub(crate) fn unit_power_enabled(rules: &RuleSet) -> bool {
+pub fn unit_power_enabled(rules: &RuleSet) -> bool {
     rules.phobos() && rules.general.unit_power_drain
 }
 
 /// The categories Phobos' `UpdateUnitPower` counts. Buildings keep their own
 /// native `Power=` path and are not part of it.
-const UNIT_POWER_CATEGORIES: [EntityCategory; 3] = [
+pub const UNIT_POWER_CATEGORIES: [EntityCategory; 3] = [
     EntityCategory::Infantry,
     EntityCategory::Unit,
     EntityCategory::Aircraft,
@@ -734,136 +721,15 @@ const UNIT_POWER_CATEGORIES: [EntityCategory; 3] = [
 
 /// Whether `category` contributes unit power. The dirty hooks use the same
 /// set the total loops over.
-pub(crate) fn unit_power_counts(category: EntityCategory) -> bool {
+pub fn unit_power_counts(category: EntityCategory) -> bool {
     UNIT_POWER_CATEGORIES.contains(&category)
-}
-
-/// Phobos `HouseExt::UpdateUnitPower`: sum each present InfantryType,
-/// UnitType and AircraftType's `Power=` by the native on-map counter
-/// (`HouseClass::CountOwnedAndPresent`, `0x0049FAE0`). Positive values add
-/// output, negative values add drain; the count can be negative after repeated
-/// removal, as the native counter can. Buildings and their health scaling stay
-/// in [`recalculate_power_for_owner`].
-///
-/// This count-only form is used by fixtures that have no live unit instances,
-/// and as the base of [`unit_power_totals_for_owner`]. Phobos keeps the unit
-/// subtotal in `i64` and clamps the combined building+unit total once, so this
-/// returns `i64` too.
-pub(crate) fn unit_power_totals_for_house(
-    house: &HouseState,
-    rules: &RuleSet,
-    interner: &crate::sim::intern::StringInterner,
-) -> (i64, i64) {
-    if !unit_power_enabled(rules) {
-        return (0, 0);
-    }
-    let mut produced = 0i64;
-    let mut drained = 0i64;
-    for category in UNIT_POWER_CATEGORIES {
-        for (type_id, count) in house.tracking().active_type_counts(category) {
-            if count == 0 {
-                continue;
-            }
-            let Some(object) = interner.object_type(type_id, rules) else {
-                continue;
-            };
-            let power = i64::from(object.power);
-            let amount = power.saturating_mul(i64::from(count));
-            if power > 0 {
-                produced = produced.saturating_add(amount);
-            } else {
-                // Phobos' `addPower` subtracts a non-positive value, so a
-                // negative count reduces the drain instead of adding output.
-                drained = drained.saturating_sub(amount);
-            }
-        }
-    }
-    (produced, drained)
-}
-
-/// Phobos `HouseExt::UpdateUnitPower` with live unit instances: for every
-/// type named by an active `PowerPlantEnhancer.AffectTypes`, replace the
-/// counted base contribution of each live instance with `GetUnitPower`.
-///
-/// Phobos enhances only the positive supply; a unit's drain remains its base
-/// `|Power|`. Ranges are measured from the unit to the enhancer, and
-/// `PowerPlantEnhancer.MaxCount` limits each enhancer type per unit. The
-/// instance filter matches `CountOwnedAndPresent`: alive and not in limbo;
-/// infantry additionally skip `Technician` and `DontScore`.
-///
-/// Each named type walks its category from the start until the counter is
-/// reached, as Phobos walks `InfantryClass::Array` and the other global arrays,
-/// so a range enhancer naming a unit type costs one category scan per house
-/// per tick on a 20,000-unit map.
-pub(crate) fn unit_power_totals_for_owner(
-    house: &HouseState,
-    owner: InternedId,
-    entities: &EntityStore,
-    building_order: &[u64],
-    rules: &RuleSet,
-    interner: &crate::sim::intern::StringInterner,
-) -> (i64, i64) {
-    let (mut produced, mut drained) = unit_power_totals_for_house(house, rules, interner);
-    if !unit_power_enabled(rules) {
-        return (produced, drained);
-    }
-    let enhancers = active_power_plant_enhancers(entities, building_order, rules, interner);
-    if enhancers.is_empty() {
-        return (produced, drained);
-    }
-
-    for category in UNIT_POWER_CATEGORIES {
-        for (type_id, count) in house.tracking().active_type_counts(category) {
-            if count <= 0 {
-                continue;
-            }
-            let Some(object) = interner.object_type(type_id, rules) else {
-                continue;
-            };
-            if !enhancers
-                .iter()
-                .any(|(_, enhancer)| enhancer.power_plant_enhancer_enhances(&object.id))
-            {
-                continue;
-            }
-            let mut remaining = count;
-            for entity in entities.values_of_category(category) {
-                if remaining == 0 {
-                    break;
-                }
-                if entity.owner() != owner
-                    || entity.type_ref() != type_id
-                    || !entities.is_alive(entity.stable_id())
-                    || entities.in_limbo(entity.stable_id())
-                    || (category == EntityCategory::Infantry
-                        && (entity.is_nominal_survivor() || entity.tracking_facts().dont_score()))
-                {
-                    continue;
-                }
-                let base_power = i64::from(object.power);
-                let (power, extra) =
-                    enhanced_unit_power(object, base_power.max(0), entity, &enhancers);
-                let output = power.saturating_add(extra).max(0);
-                let drain = (-base_power).max(0);
-                if base_power > 0 {
-                    produced = produced.saturating_sub(base_power);
-                } else {
-                    drained = drained.saturating_sub(drain);
-                }
-                produced = produced.saturating_add(output);
-                drained = drained.saturating_add(drain);
-                remaining -= 1;
-            }
-        }
-    }
-    (produced, drained)
 }
 
 /// Phobos `HouseExt::RecheckUnitPower`: with unit power enabled, a live
 /// enhancer whose positive `Range` names any non-building type makes the
 /// house's power dirty every update, because a unit can move into or out of
 /// the ring without a count change.
-pub(crate) fn unit_power_requires_recheck(
+pub fn unit_power_requires_recheck(
     entities: &EntityStore,
     building_order: &[u64],
     rules: &RuleSet,
@@ -1150,7 +1016,7 @@ fn surplus_drain_scale(rules: &RuleSet) -> Option<i32> {
 /// bytes and ordered building list. Kernel fixtures explicitly invalidate
 /// every assessment because they mutate EntityStore without lifecycle calls.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn tick_power_states(
+pub fn tick_power_states(
     power_states: &mut PowerStates,
     entities: &mut EntityStore,
     rules: &RuleSet,
@@ -1212,7 +1078,7 @@ pub(crate) fn tick_power_states(
 /// (`0x004F8490..0x004F84D2`). A clean House keeps its previous totals even
 /// if an Engineer changed live health. The host runs Factory4CA6E0 only when
 /// this reports an assessment.
-pub(crate) fn assess_house_power(
+pub fn assess_house_power(
     state: &mut PowerState,
     entities: &EntityStore,
     building_order: &[u64],
@@ -1316,7 +1182,7 @@ fn radar_provider_available(
 /// remaining time) denies radar before Scenario FreeRadar (`+0x34A4`), power
 /// and the providers are asked. Returns whether this visit assessed radar,
 /// so the local House can reach the process setter at the same boundary.
-pub(crate) fn assess_house_radar_projection(
+pub fn assess_house_radar_projection(
     state: &mut PowerState,
     entities: &EntityStore,
     building_order: &[u64],
@@ -1385,11 +1251,11 @@ pub fn has_active_radar(
         .is_some_and(|state| state.radar_available)
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::game_entity::GameEntity;
+    use crate::sim::game_entity_state::GameEntity;
     use crate::sim::intern;
 
     #[test]
@@ -1646,346 +1512,6 @@ Powered=no
         ))
     }
 
-    fn unit_power_enhancer_rules(power_plants: &str, range: f64, max_count: i32) -> RuleSet {
-        unit_power_enhancer_rules_with(power_plants, None, range, max_count)
-    }
-
-    fn unit_power_enhancer_rules_with(
-        power_plants: &str,
-        affect_types: Option<&str>,
-        range: f64,
-        max_count: i32,
-    ) -> RuleSet {
-        let affect_types = affect_types.map_or_else(String::new, |types| {
-            format!("PowerPlantEnhancer.AffectTypes={types}\n")
-        });
-        rules_from_ini(&format!(
-            "\
-[General]
-UnitPowerDrain=yes
-[InfantryTypes]
-0=GI
-[VehicleTypes]
-0=TANK
-[AircraftTypes]
-0=PLANE
-[BuildingTypes]
-0=ENH
-[GI]
-Power=-5
-Strength=100
-[TANK]
-Power=-20
-Strength=100
-[PLANE]
-Power=30
-Strength=100
-[ENH]
-Power=0
-Strength=100
-Powered=no
-PowerPlantEnhancer.PowerPlants={power_plants}
-{affect_types}PowerPlantEnhancer.Amount=0
-PowerPlantEnhancer.Factor=2.0
-PowerPlantEnhancer.Range={range}
-PowerPlantEnhancer.MaxCount={max_count}
-"
-        ))
-    }
-
-    fn insert_unit(
-        entities: &mut EntityStore,
-        id: u64,
-        type_ref: &str,
-        rx: u16,
-        ry: u16,
-        category: EntityCategory,
-    ) {
-        entities.insert(GameEntity::test_default_of_category(
-            id, type_ref, "A", rx, ry, category,
-        ));
-        let status = entities.status_mut_for_test(id).unwrap();
-        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        status
-            .lifecycle_mut_for_test()
-            .set_cell_marked_for_test(true);
-        assert!(entities.is_alive(id));
-    }
-
-    fn house_with_unit_counts() -> HouseState {
-        let mut house = HouseState::new(intern::test_intern("A"), 0, None, false, 0, 10);
-        let tracking = house.tracking_mut_for_test();
-        tracking.set_active_for_test(EntityCategory::Infantry, intern::test_intern("GI"), 3);
-        tracking.set_active_for_test(EntityCategory::Unit, intern::test_intern("TANK"), 1);
-        tracking.set_active_for_test(EntityCategory::Aircraft, intern::test_intern("PLANE"), 2);
-        // Structures must not be counted twice: their native Power= stays in
-        // the building path.
-        tracking.set_active_for_test(EntityCategory::Structure, intern::test_intern("GAPOWR"), 1);
-        house
-    }
-
-    #[test]
-    fn unit_power_sums_present_infantry_vehicles_and_aircraft_by_type() {
-        let rules = unit_power_rules(true);
-        assert!(rules.phobos(), "UnitPowerDrain is a Phobos key");
-        let house = house_with_unit_counts();
-        let interner = test_interner();
-        assert_eq!(
-            unit_power_totals_for_house(&house, &rules, &interner),
-            (60, 35),
-            "PLANE 30x2 produces, GI -5x3 and TANK -20 drain"
-        );
-    }
-
-    #[test]
-    fn unit_power_stays_off_without_unit_power_drain() {
-        let rules = unit_power_rules(false);
-        assert!(!rules.phobos());
-        let house = house_with_unit_counts();
-        let interner = test_interner();
-        assert_eq!(
-            unit_power_totals_for_house(&house, &rules, &interner),
-            (0, 0)
-        );
-    }
-
-    #[test]
-    fn unit_power_enhancer_changes_only_supply_and_replaces_counted_instances() {
-        let rules = unit_power_enhancer_rules("PLANE,GI", 0.0, -1);
-        let house = house_with_unit_counts();
-        let mut entities = EntityStore::new();
-        insert_on_map_building(&mut entities, building_at(1, "ENH", "A", 10, 10, 100));
-        insert_unit(&mut entities, 2, "PLANE", 10, 10, EntityCategory::Aircraft);
-        insert_unit(&mut entities, 3, "PLANE", 10, 10, EntityCategory::Aircraft);
-        let interner = test_interner();
-        assert_eq!(
-            unit_power_totals_for_house(&house, &rules, &interner),
-            (60, 35),
-            "base PLANE 30x2, GI -5x3 and TANK -20"
-        );
-
-        assert_eq!(
-            unit_power_totals_for_owner(
-                &house,
-                intern::test_intern("A"),
-                &entities,
-                &[1],
-                &rules,
-                &interner,
-            ),
-            (120, 35),
-            "each live PLANE's supply is doubled; GI drain stays 5x3 and TANK stays 20"
-        );
-    }
-
-    #[test]
-    fn unit_power_enhancer_affect_types_replaces_power_plants() {
-        let rules = unit_power_enhancer_rules_with("TANK", Some("PLANE"), 0.0, -1);
-        let mut house = HouseState::new(intern::test_intern("A"), 0, None, false, 0, 10);
-        let tracking = house.tracking_mut_for_test();
-        tracking.set_active_for_test(EntityCategory::Unit, intern::test_intern("TANK"), 1);
-        tracking.set_active_for_test(EntityCategory::Aircraft, intern::test_intern("PLANE"), 2);
-        let mut entities = EntityStore::new();
-        insert_on_map_building(&mut entities, building_at(1, "ENH", "A", 10, 10, 100));
-        insert_unit(&mut entities, 2, "PLANE", 10, 10, EntityCategory::Aircraft);
-        insert_unit(&mut entities, 3, "PLANE", 10, 10, EntityCategory::Aircraft);
-        insert_unit(&mut entities, 4, "TANK", 10, 10, EntityCategory::Unit);
-        let interner = test_interner();
-        assert_eq!(
-            unit_power_totals_for_owner(
-                &house,
-                intern::test_intern("A"),
-                &entities,
-                &[1],
-                &rules,
-                &interner,
-            ),
-            (120, 20),
-            "AffectTypes replaces the deprecated PowerPlants names; TANK drain is untouched"
-        );
-    }
-
-    #[test]
-    fn unit_power_enhancer_respects_range_and_max_count() {
-        let range_rules = unit_power_enhancer_rules("PLANE", 1.0, -1);
-        let mut range_house = HouseState::new(intern::test_intern("A"), 0, None, false, 0, 10);
-        range_house.tracking_mut_for_test().set_active_for_test(
-            EntityCategory::Aircraft,
-            intern::test_intern("PLANE"),
-            2,
-        );
-        let mut entities = EntityStore::new();
-        insert_on_map_building(&mut entities, building_at(1, "ENH", "A", 10, 10, 100));
-        insert_unit(&mut entities, 2, "PLANE", 10, 10, EntityCategory::Aircraft);
-        insert_unit(&mut entities, 3, "PLANE", 10, 13, EntityCategory::Aircraft);
-        insert_on_map_building(&mut entities, building_at(4, "ENH", "A", 10, 10, 100));
-        let interner = test_interner();
-        assert_eq!(
-            unit_power_totals_for_owner(
-                &range_house,
-                intern::test_intern("A"),
-                &entities,
-                &[1],
-                &range_rules,
-                &interner,
-            ),
-            (90, 0),
-            "only the PLANE inside the one-cell ring is doubled"
-        );
-
-        let max_count_rules = unit_power_enhancer_rules("PLANE", 0.0, 1);
-        assert_eq!(
-            unit_power_totals_for_owner(
-                &range_house,
-                intern::test_intern("A"),
-                &entities,
-                &[1, 4],
-                &max_count_rules,
-                &interner,
-            ),
-            (120, 0),
-            "MaxCount=1 lets one of the two same-type enhancers apply per PLANE"
-        );
-
-        let all_enhancers_rules = unit_power_enhancer_rules("PLANE", 0.0, -1);
-        assert_eq!(
-            unit_power_totals_for_owner(
-                &range_house,
-                intern::test_intern("A"),
-                &entities,
-                &[1, 4],
-                &all_enhancers_rules,
-                &interner,
-            ),
-            (240, 0),
-            "both same-type enhancers apply without MaxCount"
-        );
-
-        let building_only_rules = unit_power_enhancer_rules("ENH", 1.0, -1);
-        assert!(
-            unit_power_requires_recheck(&entities, &[1], &range_rules, &interner,),
-            "a positive-range enhancer naming a unit type needs the per-update recheck"
-        );
-        assert!(!unit_power_requires_recheck(
-            &entities,
-            &[1],
-            &building_only_rules,
-            &interner,
-        ));
-    }
-
-    #[test]
-    fn unit_power_enhancer_amount_sums_in_the_unit_paths_i64() {
-        let rules = rules_from_ini(
-            "\
-[General]
-UnitPowerDrain=yes
-[AircraftTypes]
-0=PLANE
-[BuildingTypes]
-0=ENH1
-1=ENH2
-[PLANE]
-Power=0
-Strength=100
-[ENH1]
-Power=0
-Strength=100
-Powered=no
-PowerPlantEnhancer.AffectTypes=PLANE
-PowerPlantEnhancer.Amount=1500000000
-[ENH2]
-Power=0
-Strength=100
-Powered=no
-PowerPlantEnhancer.AffectTypes=PLANE
-PowerPlantEnhancer.Amount=1500000000
-",
-        );
-        let mut house = HouseState::new(intern::test_intern("A"), 0, None, false, 0, 10);
-        house.tracking_mut_for_test().set_active_for_test(
-            EntityCategory::Aircraft,
-            intern::test_intern("PLANE"),
-            1,
-        );
-        let mut entities = EntityStore::new();
-        insert_on_map_building(&mut entities, building_at(1, "ENH1", "A", 0, 0, 100));
-        insert_on_map_building(&mut entities, building_at(2, "ENH2", "A", 0, 0, 100));
-        insert_unit(&mut entities, 3, "PLANE", 0, 0, EntityCategory::Aircraft);
-        let interner = test_interner();
-        assert_eq!(
-            unit_power_totals_for_owner(
-                &house,
-                intern::test_intern("A"),
-                &entities,
-                &[1, 2],
-                &rules,
-                &interner,
-            ),
-            (3_000_000_000, 0),
-            "the unit path sums two 1.5e9 Amounts in int64, where the int instantiation would wrap"
-        );
-    }
-
-    #[test]
-    fn unit_power_keeps_the_combined_i64_before_clamping_once() {
-        let rules = rules_from_ini(
-            "\
-[General]
-UnitPowerDrain=yes
-[AircraftTypes]
-0=PLANE
-[BuildingTypes]
-0=DRAIN
-[PLANE]
-Power=1000000000
-Strength=100
-[DRAIN]
-Power=-1000000000
-Strength=100
-Powered=no
-",
-        );
-        let mut house = HouseState::new(intern::test_intern("A"), 0, None, false, 0, 10);
-        house.tracking_mut_for_test().set_active_for_test(
-            EntityCategory::Aircraft,
-            intern::test_intern("PLANE"),
-            3,
-        );
-        let mut entities = EntityStore::new();
-        insert_on_map_building(&mut entities, building_at(1, "DRAIN", "A", 0, 0, 100));
-        let interner = test_interner();
-        assert_eq!(
-            unit_power_totals_for_house(&house, &rules, &interner),
-            (3_000_000_000, 0),
-            "the unit subtotal is wider than i32"
-        );
-        assert_eq!(
-            interner
-                .object_type(intern::test_intern("DRAIN"), &rules)
-                .unwrap()
-                .power,
-            -1_000_000_000,
-            "the test rules retain the full signed drain"
-        );
-        let mut state = PowerState::default();
-        assess_house_power(
-            &mut state,
-            &entities,
-            &[1],
-            &rules,
-            &interner,
-            0,
-            false,
-            (3_000_000_000, 0),
-        );
-        assert_eq!(
-            (state.total_output(), state.total_drain()),
-            (i32::MAX, 1_000_000_000),
-            "3e9 unit output and 1e9 building drain each clamp once"
-        );
-    }
-
     #[test]
     fn unit_power_is_added_after_building_blackout_zeroing() {
         let rules = unit_power_rules(true);
@@ -2023,139 +1549,6 @@ Powered=no
             (60, 35),
         );
         assert_eq!((state.total_output(), state.total_drain()), (60, 35));
-    }
-
-    #[test]
-    fn counted_unit_add_and_remove_dirty_house_power_only_when_enabled() {
-        use crate::sim::world::{
-            CallFollowUps, begin_house_removed_from_game, house_added_to_game,
-        };
-
-        for enabled in [true, false] {
-            let rules = unit_power_rules(enabled);
-            let owner = intern::test_intern("A");
-            let mut houses: crate::sim::houses::Houses =
-                [HouseState::new(owner, 0, None, false, 0, 10)]
-                    .into_iter()
-                    .collect();
-            let mut power_states = PowerStates::default();
-            *power_states.house_mut(owner) = PowerState::settled_for_test();
-            let mut entities = EntityStore::new();
-            entities.insert(GameEntity::test_default(1, "TANK", "A", 0, 0));
-            let interner = test_interner();
-
-            house_added_to_game(
-                &mut entities,
-                &interner,
-                &mut houses,
-                &mut power_states,
-                1,
-                &rules,
-            );
-            assert_eq!(
-                power_states[&owner].power_recheck_for_test(),
-                enabled,
-                "Add_Tracking dirty state with UnitPowerDrain={enabled}"
-            );
-
-            *power_states.house_mut(owner) = PowerState::settled_for_test();
-            let mut follow_ups = CallFollowUps::default();
-            assert!(
-                begin_house_removed_from_game(
-                    &mut entities,
-                    &mut follow_ups,
-                    &interner,
-                    &mut houses,
-                    &mut power_states,
-                    1,
-                    &rules,
-                )
-                .is_some()
-            );
-            assert_eq!(
-                power_states[&owner].power_recheck_for_test(),
-                enabled,
-                "Remove_Tracking dirty state with UnitPowerDrain={enabled}"
-            );
-        }
-    }
-
-    #[test]
-    #[ignore = "slow; CI runs it"]
-    fn original_signed_health_power_corpus_through_owner_recalculation() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/power_health.json",
-        ))
-        .unwrap();
-        assert_eq!(corpus["rows"].as_array().unwrap().len(), 429);
-        let mut compared = 0;
-        for row in corpus["rows"].as_array().unwrap() {
-            let input = &row["input"];
-            // These native branches have no equivalent Rust lifecycle producers
-            // yet. The native corpus records them but cannot prove them migrated.
-            if input["warped"].as_bool().unwrap() || input["overpowered"].as_bool().unwrap() {
-                continue;
-            }
-            let value = |key: &str| input[key].as_i64().unwrap() as i32;
-            let rules = rules_from_ini(&format!(
-                "[BuildingTypes]\n0=TEST\n1=PRIOR\n2=DRAINMAX\n3=DRAINMIN\n\
-                 [TEST]\nStrength={}\nPower={}\nExtraPower={}\nUnitAbsorb={}\nInfantryAbsorb={}\n\
-                 [PRIOR]\nStrength=1\nPower=1\n[DRAINMAX]\nStrength=1\nPower=-2147483647\n\
-                 [DRAINMIN]\nStrength=1\nPower=-2147483648\n",
-                value("strength"),
-                value("power"),
-                value("extra"),
-                input["unit_absorb"].as_bool().unwrap(),
-                input["infantry_absorb"].as_bool().unwrap()
-            ));
-            let mut store = EntityStore::new();
-            let (mut building, building_hp) = make_building(1, "TEST", "Owner", value("actual"));
-            building.set_building_online_for_test(input["online"].as_bool().unwrap());
-            let occupants = value("occupants") as u32;
-            let mut cargo = crate::sim::passenger::PassengerCargo::new(occupants, 0.0);
-            cargo.set_passengers_for_test((0..occupants).map(|i| 100 + u64::from(i)).collect());
-            cargo.set_passenger_sizes_for_test(vec![1.0; occupants as usize]);
-            building.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(
-                cargo,
-            ));
-            insert_on_map_building(&mut store, (building, building_hp));
-            // Supply existing aggregate output with a signed-HP Power=1 source.
-            insert_on_map_building(&mut store, make_building(2, "PRIOR", "Owner", value("prior_output")));
-            match value("prior_drain") {
-                0 => {}
-                i32::MAX => {
-                    insert_on_map_building(&mut store, make_building(3, "DRAINMAX", "Owner", 1));
-                }
-                i32::MIN => {
-                    insert_on_map_building(&mut store, make_building(3, "DRAINMIN", "Owner", 1));
-                }
-                -1 => {
-                    insert_on_map_building(&mut store, make_building(3, "DRAINMAX", "Owner", 1));
-                    insert_on_map_building(&mut store, make_building(4, "DRAINMIN", "Owner", 1));
-                }
-                other => panic!("unrepresented fixture prior drain {other}"),
-            }
-            let owner = intern::test_intern("Owner");
-            let interner = test_interner();
-            let mut states = PowerStates::default();
-            tick_power_states(&mut states, &mut store, &rules, &interner, 0);
-            let state = &states[&owner];
-            assert_eq!(
-                state.total_output,
-                ares_power_output(
-                    &rules,
-                    row["output"]["total_output"].as_i64().unwrap() as i32,
-                ),
-                "{row}"
-            );
-            assert_eq!(
-                state.total_drain,
-                row["output"]["total_drain"].as_i64().unwrap() as i32,
-                "{row}"
-            );
-            compared += 1;
-        }
-        assert_eq!(compared, 423);
     }
 
     #[test]

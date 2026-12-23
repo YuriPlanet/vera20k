@@ -525,10 +525,10 @@ fn build_house_snapshot(
                 .table()
                 .and_then(|csf| csf.get(csf_key))
                 .map(str::to_owned)
-                .unwrap_or_else(|| key.to_owned()),
-            HouseUiName::TypeName | HouseUiName::Handle(_) => {
-                country_label.clone().unwrap_or_else(|| key.to_owned())
-            }
+                .unwrap_or_else(|| sim.house_display_name(id).to_owned()),
+            HouseUiName::TypeName | HouseUiName::Handle(_) => country_label
+                .clone()
+                .unwrap_or_else(|| sim.house_display_name(id).to_owned()),
         };
         let display_name = if is_local {
             match country_label.as_deref() {
@@ -1140,6 +1140,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
         }
         CheatPanelAction::SetAiDifficulty {
             house_key,
+            display_name,
             difficulty,
         } => {
             // Earlier actions in this queue may have changed the same house
@@ -1156,7 +1157,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             };
             if current == difficulty {
                 ctx.panel.set_status(format!(
-                    "AI {house_key}: {} already",
+                    "AI {display_name}: {} already",
                     ai_difficulty_label(difficulty)
                 ));
                 return;
@@ -1173,7 +1174,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 &rt.resources.rules,
             ) {
                 Ok(_) => ctx.panel.set_status(format!(
-                    "AI {house_key}: {}",
+                    "AI {display_name}: {}",
                     ai_difficulty_label(difficulty)
                 )),
                 Err(err) => ctx.panel.set_status(format!("Denied: {err}")),
@@ -1611,6 +1612,7 @@ mod tests {
         for difficulty in [HouseDifficulty::Hard, HouseDifficulty::Normal] {
             panel.queue_action(CheatPanelAction::SetAiDifficulty {
                 house_key: "Computer1".to_owned(),
+                display_name: "AI #1".to_owned(),
                 difficulty,
             });
         }
@@ -1846,6 +1848,31 @@ mod tests {
             .collect();
         assert_eq!(ai_keys, vec!["Soviet"]);
         assert_eq!(snapshot.ai_computers[0].difficulty, HouseDifficulty::Normal);
+    }
+
+    #[test]
+    fn build_house_snapshot_repeated_house_fallback_uses_stored_name() {
+        use crate::sim::house_state::{HouseState, HouseUiName};
+        use crate::sim::world::Simulation;
+        let mut sim = Simulation::new();
+        let duplicate = sim.intern("\0HOUSE:1:RefundOwner");
+        let mut house = HouseState::new(duplicate, 0, None, true, 5000, 10);
+        house.initialize_scenario_name("RefundOwner");
+        house.set_ui_name_for_test(HouseUiName::Csf("MISSING_HOUSE_UI_NAME".to_owned()));
+        sim.register_house(house);
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(duplicate));
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        let colors = HouseColorMap::default();
+        let strings = Strings::new(None);
+        let snapshot = build_house_snapshot(&sim, rules, &colors, &strings, Some(duplicate));
+        let listed = snapshot
+            .spawn_houses
+            .iter()
+            .find(|h| h.house_key == "\0HOUSE:1:RefundOwner")
+            .expect("repeated House remains selectable by its internal key");
+        assert_eq!(listed.display_name, "Me (RefundOwner)");
+        assert!(!snapshot.spawn_houses.iter().any(|h| h.display_name.contains("HOUSE:")));
     }
 
     #[test]

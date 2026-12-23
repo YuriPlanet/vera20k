@@ -24,12 +24,11 @@
 //!   modules.
 //! - Nothing from `sim/`, `render/`, `ui/`, `audio/`, or `net/`.
 
-use std::path::{Path, PathBuf};
-
 use crate::asset_tools::canvas::{self, Rgba};
 use crate::asset_tools::identify;
 use crate::asset_tools::names::NameDict;
 use crate::asset_tools::palette;
+use crate::asset_tools::render_output::{self, numbered_png_name, render_dir, sheet_png_name};
 use crate::asset_tools::report::{ErrorReport, RenderOutputs, RenderReport};
 use crate::asset_tools::sanitise_name;
 use crate::asset_tools::verb_render::RenderOptions;
@@ -44,11 +43,6 @@ const KIND_TMP: &str = "tmp";
 /// Values of `RenderReport::mode`.
 const MODE_ISOMETRIC: &str = "isometric";
 const MODE_GRID: &str = "grid";
-
-/// Subdirectory under the output root shared by every render path. Mirrors
-/// `verb_render`, which owns the same convention for SHP; both write under
-/// `<out>/render/<name>/`.
-const RENDER_SUBDIR: &str = "render";
 
 /// Sidecar filename listing the per-tile fields.
 const INDEX_TSV_NAME: &str = "index.tsv";
@@ -306,7 +300,7 @@ pub fn run(
     // A re-run must replace the previous render, not blend with it: a one-tile
     // run after a full-template run would otherwise leave stale PNGs that read
     // as current output.
-    clear_stale_outputs(&dir, &sanitised);
+    render_output::clear_stale_outputs(&dir, &sanitised, render_output::is_frame_or_sheet_png);
 
     let mut composite = Rgba::checkerboard(composite_w, composite_h);
     if composite.w == 0 || composite.h == 0 {
@@ -374,7 +368,7 @@ pub fn run(
         let mut framed = Rgba::checkerboard(tile_image.w, tile_image.h);
         canvas::blit_over(&mut framed, &tile_image, 0, 0);
         let upscaled = canvas::upscale_nearest(&framed, scale);
-        let png_name = tile_png_name(&sanitised, tile_index);
+        let png_name = numbered_png_name(&sanitised, tile_index);
         let png_path = dir.join(&png_name);
         canvas::save_png(&png_path, &upscaled).map_err(|err| ErrorReport {
             error: format!("could not write {}: {err}", png_path.display()),
@@ -784,55 +778,6 @@ fn is_last_resort_palette(reason: &str) -> bool {
     LAST_RESORT_REASON_MARKERS
         .iter()
         .any(|marker| lowered.contains(marker))
-}
-
-/// `<out>/render/<sanitised>/`, absolutised so the reported paths do not depend
-/// on the reader's working directory.
-fn render_dir(out: &Path, sanitised: &str) -> PathBuf {
-    let root = std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf());
-    root.join(RENDER_SUBDIR).join(sanitised)
-}
-
-/// `<sanitised>.<index:03>.png`, matching the SHP path's naming so one listing
-/// convention covers every renderable format.
-fn tile_png_name(sanitised: &str, index: usize) -> String {
-    format!("{sanitised}.{index:03}.png")
-}
-
-fn sheet_png_name(sanitised: &str) -> String {
-    format!("{sanitised}.sheet.png")
-}
-
-/// True for a file this verb itself wrote for `sanitised`, so a regeneration
-/// clears only its own previous output.
-fn is_generated_output(file_name: &str, sanitised: &str) -> bool {
-    let Some(rest) = file_name.strip_prefix(sanitised) else {
-        return false;
-    };
-    let Some(rest) = rest.strip_prefix('.') else {
-        return false;
-    };
-    let Some(stem) = rest.strip_suffix(".png") else {
-        return false;
-    };
-    stem == "sheet" || (!stem.is_empty() && stem.chars().all(|c| c.is_ascii_digit()))
-}
-
-/// Remove the previous run's PNGs. Failures are ignored: a stale file is a
-/// nuisance, a hard error here would block an otherwise good render.
-fn clear_stale_outputs(dir: &Path, sanitised: &str) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(file_name) = file_name.to_str() else {
-            continue;
-        };
-        if is_generated_output(file_name, sanitised) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
 }
 
 fn index_tsv_row(row: &TileRow) -> String {

@@ -675,10 +675,10 @@ impl ProjectileCollisionWorld<'_> {
             alliances: Some(self.alliances),
             // The walk itself answers on the switch; a game without Ares
             // never asks a cell for its buildings.
-            buildings: Some(crate::sim::combat::line_of_fire::CellBuildings {
-                occupancy: self.occupancy,
-                entities: self.entities,
-            }),
+            buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
+                self.occupancy,
+                self.entities,
+            )),
         };
         let owner = self.entities.get(projectile.source_id());
         cell_blocks_line_of_fire(

@@ -231,16 +231,16 @@ fn use_chosen_map(
     let committed = if frontend.chrome.shell_route() == ShellRoute::NetworkSetup {
         super::shell_skirmish::resolve_choose_map_record(maps, selection).is_some_and(
             |(map_idx, _)| {
-                let row = frontend
-                    .skirmish_shell_state
-                    .choose_map_modal()
-                    .and_then(|modal| modal.highlighted_filtered_index);
+                let Some(chooser) = frontend.skirmish_shell_state.choose_map_modal() else {
+                    return false;
+                };
+                let row = chooser.highlighted_filtered_index;
                 let session_mode = match_state.session_mode();
                 crate::app::shell_network_setup::commit_map_selection(
                     game_config,
                     shell_art,
                     frontend.wol.as_ref(),
-                    &frontend.skirmish_shell_state,
+                    &mut frontend.skirmish_shell_state,
                     &mut frontend.skirmish_aux,
                     &mut frontend.multiplayer_shell_runtime,
                     &mut frontend.network_setup_protocol,
@@ -259,7 +259,7 @@ fn use_chosen_map(
                         "Could not accept LAN map selection: {error:#}"
                     )
                 })
-                .is_ok()
+                .unwrap_or(false)
             },
         )
     } else {
@@ -2978,10 +2978,15 @@ impl App {
                 (RandomMapLeave::Accept, changed)
             }
             RandomMapStep::Accept => {
-                let selection = super::shell_random_map::accept_random_map_setup(
-                    &state.platform,
-                    &state.config,
+                let layout = shell_layout::choose_map_layout(
                     &state.renderer,
+                    state.frontend.chrome.screen(),
+                    state.frontend.chrome.shell_route(),
+                    &state.frontend.skirmish_shell_state,
+                );
+                let selection = super::shell_random_map::accept_random_map_setup(
+                    state.config.game_config(),
+                    &layout,
                     &state.frontend.chrome,
                     &mut state.frontend.skirmish_shell_state,
                     &mut state.frontend.skirmish_aux,
@@ -2996,6 +3001,7 @@ impl App {
                 super::shell_random_map::show_choose_map_after_random_map(
                     &mut state.frontend.skirmish_shell_state,
                 );
+                state.platform.window.request_redraw();
                 return false;
             }
         };
@@ -3019,6 +3025,16 @@ impl App {
                 let then = match leave {
                     ChooseMapLeave::UseSavedSeed(file) => ShellExitThen::ChooseMapSavedSeed(file),
                     ChooseMapLeave::UseSelection => ShellExitThen::ChooseMapSelection,
+                    ChooseMapLeave::FinishGeneration { accept } => {
+                        // The editor already slid out before the question.
+                        if accept {
+                            ShellExitThen::AcceptRandomMap.run(state);
+                        } else {
+                            ShellExitThen::CancelRandomMap.run(state);
+                        }
+                        return true;
+                    }
+                    ChooseMapLeave::UseMission(pick) => ShellExitThen::ChooseMission(pick),
                     ChooseMapLeave::Cancel => ShellExitThen::CloseChooseMap,
                     ChooseMapLeave::CreateRandomMap => ShellExitThen::ChooseMapRandomMap,
                 };

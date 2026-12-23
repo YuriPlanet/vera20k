@@ -57,6 +57,29 @@ fn detonate(state: &mut RadiationState, rules: &RuleSet, detonation: RadDetonati
     );
 }
 
+fn previous_radiation_layout() -> crate::util::save_codec::PreviousLayout {
+    crate::util::save_codec::PreviousLayout {
+        absent_fields: &[
+            (
+                "RadiationStateWire",
+                &[
+                    "site_cells",
+                    "sites_by_id",
+                    "creation_order_by_id",
+                    "next_site_id",
+                ],
+            ),
+            ("RadSite", &["id"]),
+        ],
+        common_absent_fields: &[],
+        always_absent_fields: &[],
+        absent_fills: &[],
+        removed_fields: &[],
+        widened_fields: &[],
+        absent_variants: &[],
+    }
+}
+
 #[test]
 fn a_stock_site_merges_with_the_default_phobos_type() {
     let stock = rules_from(GLOBALS);
@@ -628,25 +651,7 @@ fn retail_layout_save_gains_site_identities_on_conversion() {
 
     // The writer immediately before custom radiation keyed sites by center
     // and had no `RadSite.id`.
-    let previous = crate::util::save_codec::PreviousLayout {
-        absent_fields: &[
-            (
-                "RadiationStateWire",
-                &[
-                    "site_cells",
-                    "sites_by_id",
-                    "creation_order_by_id",
-                    "next_site_id",
-                ],
-            ),
-            ("RadSite", &["id"]),
-        ],
-        common_absent_fields: &[],
-        always_absent_fields: &[],
-        absent_fills: &[],
-        removed_fields: &[],
-        absent_variants: &[],
-    };
+    let previous = previous_radiation_layout();
     let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
     let mut missing = Vec::new();
     let (restored, rest) = crate::util::save_codec::deserialize_previous::<RadiationState>(
@@ -680,25 +685,7 @@ fn a_phobos_load_moves_a_converted_stock_field_into_site_levels() {
         state.tick_decay(frame, &stock, None, &mut deltas);
     }
     state.cells.insert((20, 20), 0.5);
-    let previous = crate::util::save_codec::PreviousLayout {
-        absent_fields: &[
-            (
-                "RadiationStateWire",
-                &[
-                    "site_cells",
-                    "sites_by_id",
-                    "creation_order_by_id",
-                    "next_site_id",
-                ],
-            ),
-            ("RadSite", &["id"]),
-        ],
-        common_absent_fields: &[],
-        always_absent_fields: &[],
-        absent_fills: &[],
-        removed_fields: &[],
-        absent_variants: &[],
-    };
+    let previous = previous_radiation_layout();
     let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
     let (mut converted, _) = crate::util::save_codec::deserialize_previous::<RadiationState>(
         &old,
@@ -826,4 +813,115 @@ fn a_phobos_load_keeps_existing_slots_and_the_dummy_cell() {
         Some("Radiation")
     );
     assert_eq!(dummy.state_words(), loaded);
+}
+
+#[test]
+fn converted_stock_save_keeps_creation_order_in_cell_slots() {
+    let stock = rules_from(GLOBALS);
+    let first_center = (8, 8);
+    let second_center = (6, 6);
+    let cell = (7, 7);
+    let mut state = RadiationState::default();
+    detonate(
+        &mut state,
+        &stock,
+        det(
+            first_center.0,
+            first_center.1,
+            20,
+            2,
+            "Radiation",
+            None,
+            None,
+        ),
+        0,
+    );
+    detonate(
+        &mut state,
+        &stock,
+        det(
+            second_center.0,
+            second_center.1,
+            30,
+            2,
+            "Radiation",
+            None,
+            None,
+        ),
+        0,
+    );
+    let (first_id, second_id) = (
+        state.site_at(first_center).unwrap().id(),
+        state.site_at(second_center).unwrap().id(),
+    );
+    assert!(first_id < second_id);
+
+    let previous = previous_radiation_layout();
+    let old = crate::util::save_codec::serialize_previous(&state, &previous).unwrap();
+    let mut missing = Vec::new();
+    let (mut converted, rest) = crate::util::save_codec::deserialize_previous::<RadiationState>(
+        &old,
+        previous,
+        &mut missing,
+    )
+    .unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(converted.site_at(first_center).unwrap().id(), first_id);
+    assert_eq!(converted.site_at(second_center).unwrap().id(), second_id);
+    assert!(converted.site_cells.is_empty());
+
+    let phobos = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+    converted.adopt_stock_fields_for_phobos(&phobos, None);
+    let expected = [(first_id, 20), (second_id, 30)].map(|(id, _)| {
+        let site = converted.site(id).unwrap();
+        (
+            id,
+            phobos_cell_step(site, None, cell, site.remaining() / 10),
+        )
+    });
+    assert!(
+        expected.iter().all(|(_, level)| *level > 0),
+        "both overlapping sites contribute to the shared cell"
+    );
+    assert_eq!(
+        converted.cell_site_levels(cell).collect::<Vec<_>>(),
+        expected,
+        "converted IDs and cell slots follow saved creation order, not center-map order"
+    );
+}
+
+#[test]
+fn zero_step_one_frame_site_decays_and_retires_in_same_tick() {
+    let rules = rules_from(&format!(
+        "[RadiationTypes]\n0=OneFrame\n{GLOBALS}\
+         [OneFrame]\nRadDurationMultiple=0\nRadLevelDelay=1\nRadLevelMax=100\n"
+    ));
+    let center = (6, 6);
+    let mut state = RadiationState::default();
+    let mut deltas = Vec::new();
+    state.apply_detonation(
+        det(center.0, center.1, 20, 1, "OneFrame", None, None),
+        0,
+        "temperate",
+        &rules,
+        None,
+        &mut deltas,
+    );
+    let (id, duration, level_steps) = {
+        let site = state.site_at(center).expect("one-frame site exists");
+        (site.id(), site.duration(), site.level_steps())
+    };
+    assert_eq!((duration, level_steps), (0, 0));
+    assert!(state.cell_site_levels(center).next().is_some());
+    deltas.clear();
+
+    state.tick_decay(1, &rules, None, &mut deltas);
+    assert!(
+        state.is_empty(),
+        "RadLevelDelay=1 expires and retires the site on the same tick"
+    );
+    assert_eq!(state.cell_level(center), 0.0);
+    assert_eq!(deltas.len(), 1);
+    assert_eq!((deltas[0].site, deltas[0].center), (id, center));
+    assert!(deltas[0].source.is_none());
 }

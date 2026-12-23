@@ -134,15 +134,19 @@ pub(super) fn turn_to_refused_target(
     dir: u16,
     binary_frame: u32,
 ) -> Option<u16> {
-    let firer = entities.get_mut(firer_id)?;
+    let (firer, body) = entities.get_mut_with_body_facing(firer_id)?;
     let mut hull = None;
     // `Turret && !HasTurret` is every `Turret=yes` unit:
     // ReadINI sets `HasTurret = !Turret` at 0x00747759.
     if obj.has_turret {
         // Set_Desired(+3A0)736FAC retains ROT and +6AF. Apply
         // it now so Facing_Update samples this new arc.
+        // A Wasm module's turret limit holds here too.
+        let held = firer.module_turret().unwrap_or_default();
         if let Some(barrel) = firer.barrel_facing.as_mut() {
-            barrel.set(dir, binary_frame);
+            let current = barrel.current(binary_frame);
+            let desired = held.aim(body.current(binary_frame), current, dir);
+            barrel.set(desired, binary_frame);
         }
     } else {
         let jumpjet_phase = firer

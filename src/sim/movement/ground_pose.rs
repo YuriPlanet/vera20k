@@ -32,11 +32,11 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::mark_entity_put_leaving_discovery;
 use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::{FrameEffects, Simulation};
-use crate::util::lepton::{
-    BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS, ground_height_leptons,
-};
-pub use vera20k_sim_world::sim::movement::ground_pose_state::object_center_xy;
+use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
+pub use vera20k_sim_world::sim::movement::ground_pose_state::{
+    object_center_xy, object_world_z_leptons,
+};
 pub use vera20k_sim_world::sim::movement::position::{
     Position, corrected_deck_z_at_xy, ground_at, ground_surface_z_at, height_at_z,
     position_world_coord, position_world_xy, supported_ground,
@@ -352,52 +352,6 @@ pub(crate) fn foot_set_location(
 }
 
 
-
-/// ObjectClass GetCoords Z (virtual +0x48, Object+0xA4) of any object: the
-/// one answer to "how high is this object". An exact coordinate a native
-/// writer retained is already total world Z. An object without one stands on
-/// its ground ([`object_ground_z_leptons`]): every Reveal commits an exact Z
-/// (`unlimbo_z`) except a tube owner's, whose tube movement inserts one at its
-/// first step, so only objects never revealed, and headless fixtures, read
-/// this ground. InRange's low-flying snap is its caller's rule, not part of
-/// this read.
-pub fn object_world_z_leptons(
-    entity: &crate::sim::game_entity::GameEntity,
-    on_bridge: bool,
-    terrain: Option<&ResolvedTerrainGrid>,
-) -> i32 {
-    entity
-        .position
-        .exact_z_leptons()
-        .unwrap_or_else(|| object_ground_z_leptons(entity, on_bridge, terrain))
-}
-
-/// The ground an object without an exact coordinate stands on: the live
-/// sloped ground at its XY plus the OnBridge deck, or without terrain its
-/// stored signed level (which already includes a deck).
-pub(crate) fn object_ground_z_leptons(
-    entity: &crate::sim::game_entity::GameEntity,
-    on_bridge: bool,
-    terrain: Option<&ResolvedTerrainGrid>,
-) -> i32 {
-    let [x, y] = position_world_xy(&entity.position);
-    if on_bridge
-        && let Some(deck) = corrected_deck_z_at_xy([x, y], terrain)
-    {
-        return deck;
-    }
-    terrain
-        .and_then(|terrain| terrain.ground_fields_at(entity.position.rx(), entity.position.ry()))
-        .and_then(|(level, slope_type)| ground_height_leptons(level, slope_type, x, y).ok())
-        .map(|ground| {
-            ground.wrapping_add(if on_bridge {
-                BRIDGE_DECK_HEIGHT_LEPTONS
-            } else {
-                0
-            })
-        })
-        .unwrap_or_else(|| i32::from(entity.position.z() as i8) * GROUND_LEVEL_HEIGHT_LEPTONS)
-}
 
 /// Building render-coordinate459EF0 and GetYSort449410's type adjustment.
 /// One459EF0 port for ART, damage fires, destruction, muzzle coordinates,

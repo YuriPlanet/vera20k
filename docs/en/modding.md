@@ -310,10 +310,9 @@ mod folder. As in `gamemd.exe`, rules inside a map file override the mod's rules
 
 Key things VERA20k adds for rules and AI modders:
 
-- **VERA AI vs. original AI:** A mod that supplies its own `rulesmd.ini` automatically uses
-  the **original game AI** so custom tech trees and build orders stay safe. To opt into
-  VERA AI, set `[General] VeraAI=yes` (conversely, a mod without `rulesmd.ini` gets VERA AI
-  unless it sets `[General] VeraAI=no`). See [VERA AI](vera-ai.md#who-plays-it).
+- **Computer opponents** use your mod’s AI scripts at Easy, Medium and Brutal.
+  Selecting [VERA AI](vera-ai.md#which-rules-apply) explicitly starts the adaptive
+  commander. The legacy `[General] VeraAI=` setting only affects historical controllers.
 - **INI directives (`[#include]` and `$Inherits`):** When Ares is active at startup (via
   `ares.mix`, `mod.ini` `[Extensions] Ares=yes`, or Ares set to **On**), you can modularize
   large INIs with `[#include]` and `$Inherits` section inheritance, and debug expansions with
@@ -723,7 +722,7 @@ Multiplayer matches check compatibility before starting so every player stays in
 | Category | What it covers |
 | --- | --- |
 | **Must match** | VERA20k version & build, map, effective gameplay INIs (shared by the host on LAN, pinned to the official release in VERA Online rooms, or matched locally in direct `-SPAWN`/campaigns), active extensions (**Ares**, **Phobos**, **NPatch**, **Kratos**, **RA2 Mode**), `mod.ini` loading declarations, theater INIs & terrain tiles (when using a mod), and every mod file not listed as client-only below (including `.mix` archives, `.wav`/`.aud`/`.opus` audio, `.pal` palettes, `.glb` models, `rules.wasm`, and `ui.wasm`). |
-| **Host decides** *(need not match locally)* | **Terrain Deformation**, **Superweapon Limit**, **Building Production Queue**, **No Harvester Auto-Attack**, **Upgrade Crate Limit**, **Extra Upgrade Crates**, `WasmBudget`, and Wasm client automation. *(**Original AI** is offline-only and never affects network matches; direct `-SPAWN` launches always play without the Building Production Queue.)* |
+| **Host decides** *(need not match locally)* | **Terrain Deformation**, **Superweapon Limit**, **Building Production Queue**, **No Harvester Auto-Attack**, **Upgrade Crate Limit**, **Extra Upgrade Crates**, `WasmBudget`, and Wasm client automation. *Direct `-SPAWN` launches always play without the Building Production Queue.* |
 | **Client-only** *(ignored in mod comparison)* | Top-level `mod.ini` (display metadata only — keep loading declarations identical!), `veraui.ini`, `mod-files.txt`, `strings.ini`, `strings.<language>.ini`, top-level `hd_art/` folder, OS junk files (`.hidden`, `Thumbs.db`, `desktop.ini`, `__MACOSX`), and ASCII-named presentation/doc files anywhere in the mod: text (`.csf`), fonts (`.fnt`), movies (`.bik`, `.webm`, `.vqa`), screen pictures (`.pcx`, `.png`, `.webp`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.ico`, `mouse.sha`), and docs (`.txt`, `.md`, `.pdf`, `.rtf`, `.htm`, `.html`, `.url`, `.log`). |
 
 Important multiplayer details:

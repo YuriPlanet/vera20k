@@ -8,12 +8,11 @@ The battlefield is drawn the way a 3D game's camera draws it: one camera,
 one copy of each asset, one draw, at the window's resolution, at any zoom.
 Zooming only changes the camera's scale (`zoom` = wheel zoom times the
 Options scale); it is continuous, not a set of tiers. Nothing is drawn at
-native pixels and then magnified, and nothing is drawn twice. The UI
-(sidebar, text, health strips, dialogs) is a layer of its own drawn over
-the battlefield at its own scale; zoomed in, health strips grow with the
-battlefield, a unit's by whole steps (`ui_overlays::unit_strip_pixel_zoom`)
-so its one-pixel border and pips stay even. At zoom 1 with retail data the
-frame is the original's, pixel for pixel.
+native pixels and then magnified, and nothing is drawn twice. The sidebar,
+dialogs and controls keep their own scale. Health and shield strips, map
+labels and markers scale continuously with the battlefield in both
+directions. At zoom 1 with retail data the frame is the original's, pixel
+for pixel.
 
 Phases:
 
@@ -178,16 +177,17 @@ world camera's zoom is not 1 (which today's magnified world pass never is).
   `floor(pos - camera_pos + 0.5) * zoom`. Their fragments read
   `position.xy` only through `tactical_a_at` (already `/ zoom`); Z rows,
   z-shapes and sinking rows come from the interpolated `world_pos`.
-- Frame health strips stay deferred (`defer_health_to_frame`, by `z != 1`):
-  their producer puts them on the frame's lattice, so they draw through
-  `batch_shader`'s `vs_frame` (`frame_passthrough_pipeline`), unsnapped, as
-  today after the composite.
-- Without a world pass the frame-pixel UI draws in its native place:
-  building status text after Ground2, now with the UI camera (its producer
-  projects by the zoom; at zoom 1 the UI camera is the world camera's
-  projection), the band box between the rally passes, bounty text and beacon
-  labels through the UI camera as before. Timers, outcome and layout art and
-  the chrono capture go to the composition as at zoom 1.
+- At wheel zoom other than 1, `defer_health_to_frame` draws the original
+  strips after the battlefield. It aligns one origin per strip and keeps
+  the native segment count, offsets and sizes. At fractional scales the
+  frame shader filters the area of each pip that falls inside a target pixel.
+  This keeps thin outlines and partially covered pips in the result without
+  sampling adjacent frames on the sheet.
+- Building status text still draws after Ground2. It shares the projection
+  of beacon labels, factory tags, floating credits and damage numbers.
+  The world camera scales each label together with its anchor, line spacing
+  and backing. The controls of the factory bar use the UI camera.
+  The selection box stays between the rally passes.
 - Terrain picture reuse is off at zoom != 1 (`shift_for`); the shroud A plane
   is composed at `frame / zoom` and read through `tactical_a_at`, so it needs
   nothing.
@@ -342,8 +342,8 @@ switch, the world pass and the window copies are gone.
   `UpscalePass::depth_view`, sized to the composition, swapped in for the
   frame as before.
 - **Frame UI scales by the Options zoom.** The UI camera is the world camera
-  at zoom = the Options scale (`ui_camera(world, zoom)`), so every UI draw
-  (band box, status and bounty text, beacon labels, timers, outcome art,
+  at zoom = the Options scale (`ui_camera(world, zoom)`), so each UI draw
+  (band box, timers, outcome art,
   layout art, Phobos SW sidebar, module panels, messages, the in-match page)
   lands frame pixel `f` at `f * scale`, each a whole block snapped like a
   world pixel, straight over the world, blending with it where it blends.

@@ -168,17 +168,13 @@ impl Session {
             return Err(reason.into());
         }
         for &id in order.actors() {
-            if !sim
-                .entities()
-                .get_with_hot(id)
-                .is_some_and(|(actor, hot)| {
-                    let status = hot.status();
-                    actor.owner() == self.house
-                        && hot.is_alive()
-                        && status.is_active()
-                        && !status.in_limbo()
-                })
-            {
+            if !sim.entities().get_with_hot(id).is_some_and(|(actor, hot)| {
+                let status = hot.status();
+                actor.owner() == self.house
+                    && hot.is_alive()
+                    && status.is_active()
+                    && !status.in_limbo()
+            }) {
                 return Err(format!("object {id} is not an active local actor"));
             }
         }
@@ -387,7 +383,7 @@ impl Session {
             names.resolve(self.house),
         );
         let house = House {
-            name: names.resolve(self.house).to_owned(),
+            name: sim.house_display_name(self.house).to_owned(),
             credits: economy.map_or(0, |economy| economy.credits()),
             spent_credits: economy.map_or(0, |economy| economy.spent_credits()),
             power_output,
@@ -410,7 +406,7 @@ impl Session {
             rows.push(Object {
                 id,
                 type_name: names.resolve(entity.type_ref()).to_owned(),
-                owner: names.resolve(entity.owner()).to_owned(),
+                owner: sim.house_display_name(entity.owner()).to_owned(),
                 category: entity.category(),
                 x,
                 y,

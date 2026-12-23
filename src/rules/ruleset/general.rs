@@ -631,10 +631,8 @@ pub struct GeneralRules {
     /// house, so a hundred-house mass game does not make the last seats wait
     /// half an hour for their first team ([docs/en/ai-mass-team-phase.md]).
     pub ai_mass_team_phase: bool,
-    /// VERA: `[General] VeraAI=` (default yes). A skirmish or network
-    /// match's computer players play VERA AI unless it is off; the Options
-    /// page's Original AI and a mod's own rules turn it off in the scenario
-    /// root ([docs/en/vera-ai.md]).
+    /// Historical VERA team and commander seats respect `[General] VeraAI=`.
+    /// New skirmish opponents select their controller directly.
     pub vera_ai: bool,
     /// `[General] HoverHeight=`, Rules+0x5CC: the Hover altitude controller's
     /// cruise height in leptons (0x00513D20). Constructor 120 (0x00665E2B).

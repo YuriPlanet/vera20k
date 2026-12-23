@@ -34,8 +34,8 @@ use crate::render::snapshot::SnapshotObject;
 use crate::rules::house_colors::HouseColorRamps;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
+use crate::sim::render_view::{RadarControl, RadarHouses};
 use crate::sim::vision::FogState;
-use crate::sim::world::ControlProjection;
 use std::collections::HashMap;
 
 use super::compose::{RadarCompositor, RadarStore, RadarVisibility};
@@ -119,9 +119,9 @@ pub fn logic_order_updates<'a>(
     frame: &impl crate::render::snapshot::SnapshotObjects,
     local_owner: Option<InternedId>,
     fog: &FogState,
-    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    alliances: &crate::sim::house_diplomacy_state::HouseAlliances,
     full_visibility: bool,
-    control: &ControlProjection<'_>,
+    control: &impl RadarControl,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
     projection: RadarProjectionFacts,
@@ -321,14 +321,15 @@ impl MinimapRenderer {
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         grid: &TerrainGrid,
-        runtime: Option<&crate::sim::runtime::SimRuntime>,
+        current_cell_authority: Option<CurrentRadarCellAuthority<'_>>,
         overlay_data: &[MinimapOverlayDatum],
         overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         theater_name: &str,
         playfield_bounds: Option<PlayfieldBounds>,
         playfield_revision: u64,
     ) -> Self {
-        let resolved_terrain = runtime.and_then(|runtime| runtime.view().resolved_terrain());
+        let resolved_terrain =
+            current_cell_authority.and_then(|authority| authority.resolved_terrain());
         let projection = MinimapPlayfieldProjection::derive(
             grid,
             resolved_terrain,
@@ -336,7 +337,7 @@ impl MinimapRenderer {
             overlay_radar_colors,
             theater_name,
             playfield_bounds,
-            runtime.map(CurrentRadarCellAuthority::from_runtime),
+            current_cell_authority,
         );
 
         let mut compositor = RadarCompositor::new(device, queue, batch);
@@ -440,7 +441,7 @@ impl MinimapRenderer {
         &mut self,
         gpu: &GpuContext,
         grid: &TerrainGrid,
-        runtime: Option<&crate::sim::runtime::SimRuntime>,
+        current_cell_authority: Option<CurrentRadarCellAuthority<'_>>,
         overlay_data: &[MinimapOverlayDatum],
         overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
         theater_name: &str,
@@ -460,8 +461,8 @@ impl MinimapRenderer {
         }
 
         let action40_rebuild = self.installed_playfield_authority.is_some();
-        let resolved_terrain = runtime.and_then(|runtime| runtime.simulation.resolved_terrain());
-        let current_cell_authority = runtime.map(CurrentRadarCellAuthority::from_runtime);
+        let resolved_terrain =
+            current_cell_authority.and_then(|authority| authority.resolved_terrain());
         let projection = MinimapPlayfieldProjection::derive(
             grid,
             resolved_terrain,
@@ -562,7 +563,7 @@ impl MinimapRenderer {
         self.viewport_state.reset_for_rebuild();
     }
 
-    pub fn saved_radar_events(&self) -> crate::sim::snapshot::saved_local_view::SavedRadarEvents {
+    pub fn saved_radar_events(&self) -> crate::sim::saved_local_view::SavedRadarEvents {
         self.radar_events.saved()
     }
 
@@ -583,15 +584,15 @@ impl MinimapRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &impl crate::render::snapshot::SnapshotObjects,
-        houses: &crate::sim::houses::Houses,
+        houses: &impl RadarHouses,
         house_colors: &HouseColorMap,
         sim_tick: u64,
         binary_frame: u32,
         local_owner: Option<InternedId>,
         fog: &FogState,
-        alliances: &crate::sim::house_diplomacy::HouseAlliances,
+        alliances: &crate::sim::house_diplomacy_state::HouseAlliances,
         full_visibility: bool,
-        control: ControlProjection<'_>,
+        control: impl RadarControl,
         rules: Option<&RuleSet>,
         interner: Option<&crate::sim::intern::StringInterner>,
         overlay_grid: Option<&crate::sim::overlay_grid::OverlayGrid>,
@@ -1069,7 +1070,7 @@ impl MinimapRenderer {
     /// gates that caller's EVA line.
     pub fn admit_radar_event(
         &mut self,
-        request: crate::sim::radar::RadarEventRequest,
+        request: crate::sim::radar_state::RadarEventRequest,
         sim_tick: u64,
         rules: Option<&RuleSet>,
     ) -> bool {

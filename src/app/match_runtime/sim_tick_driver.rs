@@ -357,8 +357,9 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     }
     // The match's own verdict presentation (`[EndGameScreens]`): the country's
     // banner picture on the battlefield and its banner music start together,
-    // and both answer to the in-game switch. This reads the banner half only;
-    // the score page reads its own `Score*` half (`build_score_screen_model`).
+    // and both answer to `[VERA] CustomEndGameBanner=`. This reads the banner
+    // half only; the score page reads its own `Score*` half
+    // (`build_score_screen_model`).
 
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
@@ -662,10 +663,10 @@ fn build_score_screen_model(
     // the half is the same one the native theme selection reads, so an observer
     // — which has no result of its own — keeps the retail page.
     //
-    // This is the *score page's* switch (`[VERA] CustomEndGameScore=`,
-    // Options' Custom End Game Score Screen): its background and its theme
-    // move together. The battlefield verdict — a picture over the tactical
-    // view a beat earlier — answers to its own switch and its own keys
+    // This is the *score page's* switch (`[VERA] CustomEndGameScore=`): its
+    // background and its theme move together. The battlefield verdict — a
+    // picture over the tactical view a beat earlier — answers to its own switch
+    // and its own keys
     // (`VictoryArt=`/`VictoryMusic=`), resolved in
     // `drive_local_player_outcome_exit`, so a player can keep one and drop the
     // other.
@@ -1304,8 +1305,17 @@ fn advance_in_game_runtime_mode(
     let mouse_scroll = if defer_visual_tail {
         None
     } else {
+        #[cfg(target_os = "horizon")]
+        let shell_input_blocked = crate::app::frontend::shell_transition::blocks_shell_input(
+            &state.frontend.slide_context(),
+            &state.exit,
+        );
+        #[cfg(target_os = "horizon")]
+        let stick_blocked = state.match_state.paused()
+            || state.match_state.network_wait.dialog_open()
+            || shell_input_blocked;
         let (input, world) = state.match_state.camera_mut();
-        crate::app::input::camera::sample_mouse_scroll(
+        let sampled = crate::app::input::camera::sample_mouse_scroll(
             &state.platform,
             &state.renderer,
             state.frontend.chrome.screen(),
@@ -1316,7 +1326,25 @@ fn advance_in_game_runtime_mode(
             &state.settings,
             decision.scroll_input,
             scroll_steps,
-        )
+        );
+        #[cfg(target_os = "horizon")]
+        let sampled = sampled.map(|mouse| {
+            if matches!(mode, RuntimeAdvanceMode::WallClock { .. }) {
+                let stick = crate::app::input::camera::sample_horizon_stick_scroll(
+                    &state.platform,
+                    &state.renderer,
+                    state.frontend.chrome.screen(),
+                    input,
+                    world,
+                    scroll_steps,
+                    stick_blocked,
+                );
+                (mouse.0 + stick.0, mouse.1 + stick.1)
+            } else {
+                mouse
+            }
+        });
+        sampled
     };
     if decision.run_sim {
         let tick_lane = decision.tick_lane;
@@ -1789,8 +1817,12 @@ pub(crate) fn service_beside_tick<R>(
         false,
     );
     let sampled = {
+        #[cfg(target_os = "horizon")]
+        let stick_blocked = match_state.paused()
+            || match_state.network_wait.dialog_open()
+            || frontend.shell_exit.is_some();
         let (input, world) = match_state.camera_mut();
-        crate::app::input::camera::sample_mouse_scroll(
+        let sampled = crate::app::input::camera::sample_mouse_scroll(
             platform,
             renderer,
             frontend.chrome.screen(),
@@ -1801,7 +1833,21 @@ pub(crate) fn service_beside_tick<R>(
             settings,
             decision.scroll_input,
             scroll_steps,
-        )
+        );
+        #[cfg(target_os = "horizon")]
+        let sampled = sampled.map(|mouse| {
+            let stick = crate::app::input::camera::sample_horizon_stick_scroll(
+                platform,
+                renderer,
+                frontend.chrome.screen(),
+                input,
+                world,
+                scroll_steps,
+                stick_blocked,
+            );
+            (mouse.0 + stick.0, mouse.1 + stick.1)
+        });
+        sampled
     };
     if let Some(request) = sampled {
         let (input, world) = match_state.camera_mut();
@@ -2546,7 +2592,16 @@ fn advance_one_simulation_frame(
     // sound prefix is played by FrameClientBoundary, whose pass also fills
     // this sink; the frame tail handles the suffix. Both must be merged so
     // an EVA row is never lost just because its voice played early.
-    let detailed_eva_text = state.settings.detailed_eva_text();
+    let detailed_eva_text = state.settings.effective_detailed_eva_text();
+    let eva_compensation = state.settings.eva_notification_compensation();
+    let eva_now_ms = state
+        .match_state
+        .match_diagnostics
+        .presentation_now_ms(&state.diag, &state.match_state.sim_runtime);
+    state
+        .match_state
+        .match_audio
+        .begin_frame_eva_audio(eva_compensation, eva_now_ms);
     let prefix_eva_text = Vec::new();
     let fps_panel_shown = state.renderer.performance_overlay.is_visible();
     let observing_commands = state.match_state.match_diagnostics.observes_commands();
@@ -2667,19 +2722,20 @@ fn advance_one_simulation_frame(
     if !threaded {
         crate::app::spawn_launch::SpawnSlowPc::spend(slow.tick);
     }
-    let production_visits = state
+    let production_sidebar = state
         .match_state
         .match_presentation
         .sidebar()
         .projection()
         .model
-        .production_factory_visits(&rt.simulation);
+        .production_sidebar(&rt.simulation);
     let mut finish = FrameFinish {
         native_frame,
         local_owner_for_fog,
         local_owner_name,
         defer_verdict_to_clip,
         detailed_eva_text: detailed_eva_text && !watcher_catching_up,
+        eva_now_ms,
         prefix_eva_text,
         deferred,
         catch_up_pass,
@@ -2698,7 +2754,7 @@ fn advance_one_simulation_frame(
             let output = run_deferred_tick(
                 rt,
                 deferred,
-                &production_visits,
+                production_sidebar.as_ref(),
                 &due_commands,
                 tick_lane,
                 FrameResume::None,
@@ -2796,7 +2852,7 @@ fn advance_one_simulation_frame(
         match run_deferred_tick(
             rt,
             deferred,
-            &production_visits,
+            production_sidebar.as_ref(),
             &due_commands,
             tick_lane,
             resume,
@@ -2914,7 +2970,8 @@ fn advance_one_simulation_frame(
                     damage_text.admit(sim, rules, notice);
                 }
             };
-        let (sound_events, quiet_sounds) = state.match_state.match_audio.parts_mut();
+        let (sound_events, quiet_sounds, eva_gate) =
+            state.match_state.match_audio.dispatch_parts_mut();
         let (planning, selection_state) = state.match_state.input.planning_and_selection_mut();
         let mut boundary = super::frame_effects::FrameClientBoundary::new(
             playback,
@@ -2942,10 +2999,11 @@ fn advance_one_simulation_frame(
         .with_deferred_verdict(defer_verdict_to_clip)
         .with_eva_text(detailed_eva_text.then_some(&mut finish.prefix_eva_text))
         .with_quiet_sounds(quiet_sounds)
+        .with_eva_throttle(eva_gate)
         .with_catch_up_muted(catch_up_audio_muted);
         let effects = FrameEffects::for_client(&mut boundary)
             .with_trigger_movie_hold(!replaying)
-            .with_production_strip(&production_visits)
+            .with_production_sidebar(production_sidebar.as_ref())
             .with_bounty_text(&mut queue_bounty)
             .with_damage_text(&mut queue_damage_text);
         let mut effects = if observing_commands {
@@ -3012,6 +3070,7 @@ struct FrameFinish {
     local_owner_name: Option<String>,
     defer_verdict_to_clip: bool,
     detailed_eva_text: bool,
+    eva_now_ms: u64,
     /// VERA-only EVA rows the frame's synchronous sound prefix posted.
     prefix_eva_text: Vec<super::hud_message::HudMessage>,
     deferred: Option<super::deferred_effects::DeferredClientEffects>,
@@ -3154,7 +3213,7 @@ pub(crate) fn resume_interrupted_frame(
 fn run_deferred_tick(
     rt: &mut crate::sim::runtime::SimRuntime,
     deferred: &mut super::deferred_effects::DeferredClientEffects,
-    production_visits: &[production::ProductionFactoryVisit],
+    production_sidebar: Option<&production::ProductionSidebar>,
     due_commands: &[crate::sim::command::CommandEnvelope],
     tick_lane: TickLane,
     resume: FrameResume,
@@ -3163,7 +3222,7 @@ fn run_deferred_tick(
     // logs never reach this path, and a network frame stops at Queue_AI.
     let mut effects = FrameEffects::for_client(deferred)
         .with_trigger_movie_hold(true)
-        .with_production_strip(production_visits);
+        .with_production_sidebar(production_sidebar);
     resume.run(rt, due_commands, tick_lane, &mut effects)
 }
 
@@ -3211,6 +3270,7 @@ fn finish_simulation_frame(
         local_owner_name,
         defer_verdict_to_clip,
         detailed_eva_text,
+        eva_now_ms,
         mut prefix_eva_text,
         deferred,
         catch_up_pass,
@@ -3272,8 +3332,10 @@ fn finish_simulation_frame(
                         })
                     };
                     let delivered = output.sound_events_delivered;
-                    let (sound_events, quiet) = state.match_state.match_audio.parts_mut();
-                    super::sound_dispatch::dispatch_sim_sound_events(
+                    let (sound_events, quiet, eva_gate) =
+                        state.match_state.match_audio.dispatch_parts_mut();
+                    let eva_gate = eva_gate.map(|(throttle, _)| (throttle, eva_now_ms));
+                    super::sound_dispatch::dispatch_sim_sound_events_gated(
                         std::mem::take(&mut output.sound_events)
                             .into_iter()
                             .skip(delivered)
@@ -3291,6 +3353,7 @@ fn finish_simulation_frame(
                         &mut admit_radar,
                         sound_events,
                         detailed_eva_text.then_some(&mut hud_messages),
+                        eva_gate,
                     );
                 }
                 if let Some(deferred) = deferred {
@@ -3505,8 +3568,10 @@ fn finish_simulation_frame(
                 // option is on. A disabled switch passes None, so the dispatch
                 // never builds a fact and no rules/CSF lookup follows.
                 let mut eva_text_messages = Vec::new();
-                let (sound_events, quiet) = state.match_state.match_audio.parts_mut();
-                super::sound_dispatch::dispatch_sim_sound_events(
+                let (sound_events, quiet, eva_gate) =
+                    state.match_state.match_audio.dispatch_parts_mut();
+                let eva_gate = eva_gate.map(|(throttle, _)| (throttle, eva_now_ms));
+                super::sound_dispatch::dispatch_sim_sound_events_gated(
                     frame_sound_events
                         .into_iter()
                         .skip(sound_events_delivered)
@@ -3526,6 +3591,7 @@ fn finish_simulation_frame(
                     &mut admit_radar,
                     sound_events,
                     detailed_eva_text.then_some(&mut eva_text_messages),
+                    eva_gate,
                 );
                 // Frame order: the synchronously delivered prefix precedes the
                 // frame-tail suffix. Both passes follow the same voice gates.
@@ -3895,6 +3961,7 @@ fn finish_simulation_frame(
                 | LifecycleOutput::BuildingProductionAbandoned { .. }
                 | LifecycleOutput::ConstructionYardCaptured { .. }
                 | LifecycleOutput::FollowReleased { .. }
+                | LifecycleOutput::GestureSelected { .. }
                 | LifecycleOutput::ObjectSelected { .. } => {}
                 LifecycleOutput::ObjectPointerExpired { stable_id } => {
                     state

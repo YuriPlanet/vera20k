@@ -69,6 +69,7 @@ pub fn prepare_sprite_atlas(
     cell_palette: Option<&Palette>,
     existing: Option<&SpriteAtlas>,
     interner: Option<&crate::sim::intern::StringInterner>,
+    static_animations: Option<&HashSet<String>>,
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     anim_demand: &crate::render::sprite_atlas_demand::AnimDemand,
 ) -> PreparedSpriteAtlas {
@@ -246,6 +247,7 @@ pub fn prepare_sprite_atlas(
     // that appears later, and the effect keeps the presentation count.
     let mut building_anim_counts: HashMap<String, (u16, u16)> = HashMap::new();
     if let Some(art_reg) = art {
+        let mut registered_slots = HashSet::new();
         for (type_id, house_color) in &new_objects {
             let rules_image: String = rules
                 .and_then(|r| r.object(type_id))
@@ -279,32 +281,53 @@ pub fn prepare_sprite_atlas(
                 } else {
                     0
                 };
-                for (anim_type, loop_end) in anims {
-                    let loop_end = loop_end.max(facing_frames);
-                    register_building_anim(
-                        &mut needed,
-                        &mut building_anim_counts,
-                        &mut shp_files,
-                        asset_manager,
-                        art_reg,
-                        rules,
-                        anim_type,
-                        loop_end,
-                        *house_color,
-                        theater_ext,
-                        theater_name,
-                        phobos,
-                        picture_routes.as_mut(),
-                    );
+                for root in anims {
+                    // Next changes the animation in place. Each successor
+                    // keeps the slot and chooses its own palette. Visit each
+                    // type once per owner colour, including in cyclic chains.
+                    let mut current = Some(root);
+                    while let Some((anim_type, loop_end)) = current {
+                        if !registered_slots
+                            .insert((anim_type.to_ascii_uppercase_smolstr(), *house_color))
+                        {
+                            break;
+                        }
+                        register_building_anim(
+                            &mut needed,
+                            &mut building_anim_counts,
+                            &mut shp_files,
+                            asset_manager,
+                            art_reg,
+                            rules,
+                            anim_type,
+                            loop_end.max(facing_frames),
+                            *house_color,
+                            house_colors,
+                            theater_ext,
+                            theater_name,
+                            phobos,
+                            picture_routes.as_mut(),
+                        );
+                        current = art_reg
+                            .anim_runtime_config(anim_type)
+                            .and_then(|config| config.next.as_deref())
+                            .and_then(|next| {
+                                let config = art_reg.anim_runtime_config(next)?;
+                                Some((next, u16::try_from(config.loop_end).unwrap_or_default()))
+                            });
+                    }
                 }
             }
             // BibShape: ground-level pad SHP (e.g., refinery dock GAREFNBB).
-            // Use bib name directly as atlas key so render can look it up.
+            // The bib supplies the pixels. The building owns their palette.
+            let Some(bib) = &entry.bib_shape else {
+                continue;
+            };
+            let palette_context = building_art_palette_context(entry, rules, type_id);
             // VERA-only, experimental (docs/en/picture-model-art.md): a bib named
             // beside a declared Picture= counts its picture's frames; its SHP
             // is never opened.
-            if let Some(ref bib) = entry.bib_shape
-                && let Some(routes) = picture_routes.as_mut()
+            if let Some(routes) = picture_routes.as_mut()
                 && let Some(source) = routes.bibs.get(&bib.to_ascii_uppercase()).cloned()
             {
                 let name = bib.to_ascii_uppercase();
@@ -316,7 +339,7 @@ pub fn prepare_sprite_atlas(
                     object_shp_frame_counts.insert(name.clone(), count);
                     for frame in 0..count {
                         needed.insert(ShpSpriteKey {
-                            palette_context: building_art_palette_context(entry),
+                            palette_context,
                             type_id: name.as_str().into(),
                             facing: 0,
                             frame,
@@ -324,7 +347,7 @@ pub fn prepare_sprite_atlas(
                         });
                     }
                 }
-            } else if let Some(ref bib) = entry.bib_shape {
+            } else {
                 let name = bib.to_ascii_uppercase();
                 let source = object_sources
                     .entry((ShpImageKind::Object, name.clone()))
@@ -351,7 +374,7 @@ pub fn prepare_sprite_atlas(
                     object_shp_frame_counts.insert(name.clone(), count);
                     for frame in 0..count {
                         needed.insert(ShpSpriteKey {
-                            palette_context: building_art_palette_context(entry),
+                            palette_context,
                             type_id: name.as_str().into(),
                             facing: 0,
                             frame,
@@ -488,9 +511,6 @@ pub fn prepare_sprite_atlas(
     // 0x0043D290` draws it through the building's own DrawSHP, like the bib.
     if let Some(art_reg) = art {
         for (type_id, color) in &new_objects {
-            if type_id.contains('_') {
-                continue;
-            }
             let rules_image: String = rules
                 .and_then(|r| r.object(type_id))
                 .map(|o| o.image.clone())
@@ -498,11 +518,7 @@ pub fn prepare_sprite_atlas(
             let Some(entry) = art_reg.resolve_metadata_entry(type_id, &rules_image) else {
                 continue;
             };
-            let palette_context = if entry.terrain_palette {
-                ShpPaletteContext::Cell
-            } else {
-                ShpPaletteContext::SelectedScheme
-            };
+            let palette_context = building_art_palette_context(entry, rules, type_id);
             for name in entry.factory_door.names() {
                 let upper = name.to_ascii_uppercase();
                 // VERA-only, experimental (docs/en/picture-model-art.md): a door
@@ -701,8 +717,15 @@ pub fn prepare_sprite_atlas(
                         .and_then(|registry| registry.anim_runtime_config(name));
                     let shadow = config.is_some_and(|config| config.shadow);
                     // Keep body timing separate from shadow-frame residency.
+                    // A frozen scene never spawns combat effects. Preserve
+                    // frame counts, palette selection and every explicit key
+                    // (buildings, remaps, terrain), skipping only speculative
+                    // residency of animations absent from this scene.
+                    let resident = *kind != ShpImageKind::Animation
+                        || required_cell_drawer
+                        || static_animations.is_none_or(|live| live.contains(&name_upper));
                     let count = register_effect_anim_frames(
-                        &mut needed,
+                        resident.then_some(&mut needed),
                         &mut active_anim_frame_counts,
                         name,
                         raw_count,
@@ -717,7 +740,7 @@ pub fn prepare_sprite_atlas(
                     if *kind == ShpImageKind::Animation {
                         registered_effects
                             .frames
-                            .insert(name_upper.clone(), (name.clone(), raw_count));
+                            .insert(name_upper.clone(), raw_count);
                         registered_effects.type_ids.insert(name.clone());
                     }
                     if let Some(file) = file {
@@ -787,13 +810,13 @@ pub fn prepare_sprite_atlas(
                     for frame in 0..frame_count {
                         needed.insert(ShpSpriteKey {
                             palette_context: ShpPaletteContext::GlobalAnim,
-                            type_id: shp_name.into(),
+                            type_id: shp_name.to_ascii_uppercase_smolstr(),
                             facing: 0,
                             frame,
                             house_color: HouseColorIndex(0),
                         });
                     }
-                    active_anim_frame_counts.insert(shp_name.to_string(), frame_count);
+                    active_anim_frame_counts.insert(shp_name.to_ascii_uppercase(), frame_count);
                     if let Some(file) = file {
                         shp_files.insert(
                             (ShpImageKind::Animation, shp_name.to_ascii_uppercase()),
@@ -972,12 +995,18 @@ pub fn prepare_sprite_atlas(
             }
         }
     }
-    // DestroyAnim outlives its source. Its own retained group, rather than
-    // any currently visible building or singleton, supplies the palette key.
+    // A building part can be registered independently of its body. Destroy
+    // animations can even outlive it and carry their own frozen group.
+    let explicit_palette = |context| match context {
+        ShpPaletteContext::ExtraScheme(palette) => Some(interner?.resolve(palette)),
+        ShpPaletteContext::BuildingScheme(owner) => rules?
+            .object_list
+            .get(owner.0 as usize)?
+            .custom_palette_name(),
+        _ => None,
+    };
     for key in &new_keys {
-        if let ShpPaletteContext::ExtraScheme(palette) = key.palette_context
-            && let Some(name) = interner.map(|interner| interner.resolve(palette))
-        {
+        if let Some(name) = explicit_palette(key.palette_context) {
             extra_palettes.entry(name).or_insert_with(|| {
                 rules?
                     .load_extra_building_palette(asset_manager, theater_ext, Some(name))
@@ -1003,9 +1032,11 @@ pub fn prepare_sprite_atlas(
         .iter()
         .map(|key| {
             let extra_available = match key.palette_context {
-                ShpPaletteContext::ExtraScheme(palette) => interner
-                    .and_then(|interner| extra_palettes.get(interner.resolve(palette)))
-                    .is_some_and(Option::is_some),
+                ShpPaletteContext::ExtraScheme(_) | ShpPaletteContext::BuildingScheme(_) => {
+                    explicit_palette(key.palette_context)
+                        .and_then(|name| extra_palettes.get(name))
+                        .is_some_and(Option::is_some)
+                }
                 _ => !extra_palette_type_ids.is_empty(),
             };
             sprite_palette_for_key(
@@ -1331,12 +1362,9 @@ pub fn prepare_sprite_atlas(
                 "",
             ),
             SpritePaletteChoice::ExtraBuilding => {
-                let name = match key.palette_context {
-                    ShpPaletteContext::ExtraScheme(palette) => interner
-                        .expect("custom animation palette was resolved through the interner")
-                        .resolve(palette),
-                    _ => extra_palette_names[key.type_id.to_ascii_uppercase().as_str()],
-                };
+                let name = explicit_palette(key.palette_context).unwrap_or_else(|| {
+                    extra_palette_names[key.type_id.to_ascii_uppercase().as_str()]
+                });
                 let palette = extra_palettes[name]
                     .as_ref()
                     .expect("chosen only when loaded");

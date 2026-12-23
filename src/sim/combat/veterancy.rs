@@ -16,7 +16,7 @@
 
 use crate::rules::object_type::{Ability, ObjectType};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity_state::GameEntity;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::NativeF32Bits;
 
@@ -65,7 +65,7 @@ pub fn entity_mover_speed_leptons_per_second(
         veteran_speed,
         house_bonus,
         entity.speed_multiplier(),
-        |type_speed| crate::sim::limpet::max_speed(entity, type_speed),
+        |type_speed| crate::sim::limpet_state::max_speed(entity, type_speed),
     )
 }
 
@@ -86,7 +86,7 @@ pub fn entity_mover_speed_leptons_per_second_from_type_leptons(
         veteran_speed,
         house_bonus,
         entity.speed_multiplier(),
-        |type_speed| crate::sim::limpet::max_speed(entity, type_speed),
+        |type_speed| crate::sim::limpet_state::max_speed(entity, type_speed),
     )
 }
 
@@ -123,15 +123,11 @@ pub fn self_heal_eligible(
 }
 
 /// All ordinary self-repair shares one signed global clock.
-pub(crate) fn self_heal_frame(frame: u32, interval_frames: i32) -> bool {
+pub fn self_heal_frame(frame: u32, interval_frames: i32) -> bool {
     (frame as i32).checked_rem(interval_frames) == Some(0)
 }
 
-pub(crate) fn needs_self_heal(
-    entity: &GameEntity,
-    health: super::Health,
-    object: &ObjectType,
-) -> bool {
+pub fn needs_self_heal(entity: &GameEntity, health: super::Health, object: &ObjectType) -> bool {
     let hp = health.current();
     hp != object.strength && hp != 0 && holds_self_heal(entity, object)
 }
@@ -190,7 +186,7 @@ pub fn ares_self_heal_amount(
 
 
 
-#[cfg(all(test, tests_sim_combat_d_z))]
+#[cfg(all(test, tests_sim_combat_core))]
 mod tests {
     use super::*;
     use crate::map::entities::EntityCategory;

@@ -105,7 +105,18 @@ pub(super) const UNIFONT_CJK_FILE: &str = "Unifont-CJK-15.bin";
 /// ([`super::web_fonts::preloaded`]); the Android map-picture helper, built
 /// without `ui-fonts`, has none.
 fn unifont_cjk() -> &'static [u8] {
+    #[cfg(target_os = "android")]
+    if super::fonts::map_picture() {
+        return &[];
+    }
+    #[cfg(packed_fonts)]
+    {
+        static DATA: std::sync::LazyLock<Vec<u8>> =
+            std::sync::LazyLock::new(|| super::fonts::unpack(UNIFONT_CJK_FILE));
+        return &DATA;
+    }
     #[cfg(not(any(
+        packed_fonts,
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
         all(target_os = "android", not(feature = "ui-fonts"))
     )))]

@@ -371,6 +371,7 @@ struct DepthEditPipelines {
 /// WebGL2's read-only intervals (`TerrainDrawRenderer::reduce_read_only`).
 struct ReadOnlyReduction {
     snapshot: wgpu::RenderPipeline,
+    smooth_snapshot: wgpu::RenderPipeline,
     body: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     resolve: wgpu::RenderPipeline,
@@ -394,10 +395,15 @@ pub struct PackedSurface {
 
 pub struct TerrainDrawRenderer {
     snapshot_pipeline: wgpu::RenderPipeline,
+    smooth_snapshot_pipeline: wgpu::RenderPipeline,
     /// The same snapshot into attachments 2 and 3 of the packed source pass,
     /// beside its stencil (`packed::PackedSpriteGpu`). `None` on WebGL2,
     /// which snapshots in a pass of its own.
     packed_snapshot_pipeline: Option<wgpu::RenderPipeline>,
+    smooth_packed_snapshot_pipeline: Option<wgpu::RenderPipeline>,
+    /// Whether tactical destination snapshots preserve 24-bit RGB888 words
+    /// instead of quantizing through RGB565 (active only with smooth lighting).
+    smooth_lighting: bool,
     body_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     /// The browser WebGL2 fallback's read-only reduction.
@@ -433,6 +439,102 @@ pub struct TerrainDrawRenderer {
     packed_stats: PackedFrameStats,
 }
 
+/// The device handles and batch layouts [`TerrainDrawRenderer`] is built from.
+///
+/// They are cheap wgpu handle clones, so startup can build the terrain
+/// pipelines on a worker thread while the main thread finishes the shell.
+pub struct TerrainRenderDependencies {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    format: wgpu::TextureFormat,
+    pub(super) snapshot_layout: wgpu::BindGroupLayout,
+    pub(super) camera_layout: wgpu::BindGroupLayout,
+    pub(super) texture_layout: wgpu::BindGroupLayout,
+    pub(super) zshape_layout: wgpu::BindGroupLayout,
+    pub(super) unit_atlas_layout: wgpu::BindGroupLayout,
+    pub(super) voxel_palette_layout: wgpu::BindGroupLayout,
+}
+
+impl TerrainRenderDependencies {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        batch: &BatchRenderer,
+    ) -> Self {
+        Self {
+            device: device.clone(),
+            queue: queue.clone(),
+            format,
+            snapshot_layout: batch.snapshot_layout().clone(),
+            camera_layout: batch.camera_bind_group_layout().clone(),
+            texture_layout: batch.texture_bind_group_layout().clone(),
+            zshape_layout: batch.zshape_bind_group_layout().clone(),
+            unit_atlas_layout: batch.unit_atlas_bind_group_layout().clone(),
+            voxel_palette_layout: batch.voxel_palette_bind_group_layout().clone(),
+        }
+    }
+
+    pub fn build(&self) -> TerrainDrawRenderer {
+        TerrainDrawRenderer::new_from_dependencies(self)
+    }
+
+    fn build_complete(&self) -> TerrainDrawRenderer {
+        let mut renderer = self.build();
+        renderer.generate_ion_blast_frames(&self.device, &self.queue);
+        renderer
+    }
+}
+
+/// A terrain renderer being built off the main thread at startup.
+pub struct TerrainRendererBuild {
+    dependencies: std::sync::Arc<TerrainRenderDependencies>,
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    handle: Option<std::thread::JoinHandle<TerrainDrawRenderer>>,
+}
+
+impl TerrainRendererBuild {
+    pub fn spawn(dependencies: TerrainRenderDependencies) -> Self {
+        let dependencies = std::sync::Arc::new(dependencies);
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let handle = {
+            let worker_dependencies = std::sync::Arc::clone(&dependencies);
+            match std::thread::Builder::new()
+                .name("terrain-renderer".to_owned())
+                .spawn(move || worker_dependencies.build_complete())
+            {
+                Ok(handle) => Some(handle),
+                Err(error) => {
+                    log::warn!(
+                        "Could not build terrain pipelines on a worker thread ({error}); building them on the main thread"
+                    );
+                    None
+                }
+            }
+        };
+        Self {
+            dependencies,
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+            handle,
+        }
+    }
+
+    pub fn finish(self) -> TerrainDrawRenderer {
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        if let Some(handle) = self.handle {
+            match handle.join() {
+                Ok(renderer) => return renderer,
+                Err(_) => {
+                    log::error!(
+                        "Terrain pipeline worker panicked; rebuilding the terrain renderer on the main thread"
+                    );
+                }
+            }
+        }
+        self.dependencies.build_complete()
+    }
+}
+
 impl TerrainDrawRenderer {
     pub fn new(
         device: &wgpu::Device,
@@ -440,6 +542,13 @@ impl TerrainDrawRenderer {
         format: wgpu::TextureFormat,
         batch: &BatchRenderer,
     ) -> Self {
+        TerrainRenderDependencies::new(device, queue, format, batch).build()
+    }
+
+    fn new_from_dependencies(dependencies: &TerrainRenderDependencies) -> Self {
+        let device = &dependencies.device;
+        let queue = &dependencies.queue;
+        let format = dependencies.format;
         assert!(
             matches!(
                 format,
@@ -473,13 +582,7 @@ impl TerrainDrawRenderer {
                 ),
             ],
         });
-        let snapshot_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Terrain immutable piece snapshot"),
-            entries: &[
-                entry(0, wgpu::TextureSampleType::Uint),
-                entry(1, wgpu::TextureSampleType::Uint),
-            ],
-        });
+        let snapshot_layout = dependencies.snapshot_layout.clone();
         let webgl = super::gpu::webgl_fallback(device);
         let snapshot_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Terrain encoded RGB565 and native Z snapshot"),
@@ -499,7 +602,7 @@ impl TerrainDrawRenderer {
             })
         };
         let snapshot_targets = [
-            target(wgpu::TextureFormat::R16Uint),
+            target(wgpu::TextureFormat::R32Uint),
             target(wgpu::TextureFormat::R32Uint),
             target(wgpu::TextureFormat::R32Uint),
             target(wgpu::TextureFormat::R8Unorm),
@@ -515,7 +618,7 @@ impl TerrainDrawRenderer {
         let packed_snapshot_targets = [
             kept(wgpu::TextureFormat::R32Uint),
             kept(wgpu::TextureFormat::R32Uint),
-            target(wgpu::TextureFormat::R16Uint),
+            target(wgpu::TextureFormat::R32Uint),
             target(wgpu::TextureFormat::R32Uint),
         ];
         let rect_buffers = [Some(ndc_rect_layout())];
@@ -563,8 +666,8 @@ impl TerrainDrawRenderer {
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Terrain edit layout"),
             bind_group_layouts: &[
-                Some(batch.camera_bind_group_layout()),
-                Some(batch.texture_bind_group_layout()),
+                Some(&dependencies.camera_layout),
+                Some(&dependencies.texture_layout),
                 Some(&snapshot_layout),
                 Some(edit_records.layout()),
             ],
@@ -623,8 +726,8 @@ impl TerrainDrawRenderer {
             let body_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("WebGL2 read-only last body layout"),
                 bind_group_layouts: &[
-                    Some(batch.camera_bind_group_layout()),
-                    Some(batch.texture_bind_group_layout()),
+                    Some(&dependencies.camera_layout),
+                    Some(&dependencies.texture_layout),
                     Some(&snapshot_layout),
                 ],
                 immediate_size: 0,
@@ -632,8 +735,8 @@ impl TerrainDrawRenderer {
             let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("WebGL2 read-only admitted shadow layout"),
                 bind_group_layouts: &[
-                    Some(batch.camera_bind_group_layout()),
-                    Some(batch.texture_bind_group_layout()),
+                    Some(&dependencies.camera_layout),
+                    Some(&dependencies.texture_layout),
                     Some(&snapshot_layout),
                     Some(&bodies_layout),
                 ],
@@ -684,6 +787,11 @@ impl TerrainDrawRenderer {
             ReadOnlyReduction {
                 snapshot: snapshot_pipeline(
                     "fs_read_only",
+                    &snapshot_pipeline_layout,
+                    &snapshot_targets[..],
+                ),
+                smooth_snapshot: snapshot_pipeline(
+                    "fs_read_only_smooth",
                     &snapshot_pipeline_layout,
                     &snapshot_targets[..],
                 ),
@@ -745,8 +853,8 @@ impl TerrainDrawRenderer {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Terrain depth-tested edit layout"),
                 bind_group_layouts: &[
-                    Some(batch.camera_bind_group_layout()),
-                    Some(batch.texture_bind_group_layout()),
+                    Some(&dependencies.camera_layout),
+                    Some(&dependencies.texture_layout),
                 ],
                 immediate_size: 0,
             });
@@ -883,6 +991,11 @@ impl TerrainDrawRenderer {
                 &snapshot_pipeline_layout,
                 &snapshot_targets[..2],
             ),
+            smooth_snapshot_pipeline: snapshot_pipeline(
+                "fs_main_smooth",
+                &snapshot_pipeline_layout,
+                &snapshot_targets[..2],
+            ),
             packed_snapshot_pipeline: (!webgl).then(|| {
                 snapshot_pipeline(
                     "fs_packed_snapshot",
@@ -890,6 +1003,14 @@ impl TerrainDrawRenderer {
                     &packed_snapshot_targets,
                 )
             }),
+            smooth_packed_snapshot_pipeline: (!webgl).then(|| {
+                snapshot_pipeline(
+                    "fs_packed_snapshot_smooth",
+                    &snapshot_pipeline_layout,
+                    &packed_snapshot_targets,
+                )
+            }),
+            smooth_lighting: false,
             body_pipeline: pipeline("fs_body", true),
             shadow_pipeline: pipeline("fs_shadow", true),
             read_only,
@@ -905,12 +1026,12 @@ impl TerrainDrawRenderer {
                 &snapshot_layout,
             ),
             ion_blasts: ion_blasts::IonBlastGpu::new(device, format, &snapshot_layout),
-            packed: packed::PackedSpriteGpu::new(device, queue, format, batch),
+            packed: packed::PackedSpriteGpu::new(device, queue, format, dependencies),
             translucent: translucent::TranslucentShpGpu::new(
                 device,
                 queue,
                 format,
-                batch,
+                dependencies,
                 &snapshot_layout,
             ),
             #[cfg(any(test, feature = "test-support", feature = "perf"))]
@@ -939,6 +1060,31 @@ impl TerrainDrawRenderer {
                 native_z_pan: 0.0,
                 subpixel_offset: [0.0; 2],
             },
+        }
+    }
+
+    /// Enable or disable band-free 24-bit RGB888 tactical snapshots for shadows
+    /// and translucent replays. Classic retail mode keeps this `false`.
+    pub fn set_smooth_lighting(&mut self, enabled: bool) {
+        self.smooth_lighting = enabled;
+    }
+
+    pub(super) fn tactical_snapshot_pipeline(&self) -> &wgpu::RenderPipeline {
+        if self.smooth_lighting {
+            &self.smooth_snapshot_pipeline
+        } else {
+            &self.snapshot_pipeline
+        }
+    }
+
+    pub(super) fn active_packed_snapshot_pipeline(
+        &self,
+        is_ui_surface: bool,
+    ) -> Option<&wgpu::RenderPipeline> {
+        if self.smooth_lighting && !is_ui_surface {
+            self.smooth_packed_snapshot_pipeline.as_ref()
+        } else {
+            self.packed_snapshot_pipeline.as_ref()
         }
     }
 
@@ -977,6 +1123,16 @@ impl TerrainDrawRenderer {
         tactical: [u32; 4],
     ) -> Option<[u32; 4]> {
         piece_scissor(instance, self.camera, tactical)
+    }
+
+    /// Only ordinary runs with no pending destination edits can borrow
+    /// the word scratch. Every later edit snapshots its own covered pixels.
+    pub fn voxel_coverage(
+        &self,
+        depth: &wgpu::TextureView,
+    ) -> Option<(&wgpu::TextureView, &wgpu::BindGroup)> {
+        let targets = self.targets.as_ref()?;
+        (depth == &targets.source_depth).then_some((&targets.words, &targets.snapshot))
     }
 
     /// App-owned ordinary passes share the same bounded submission budget.
@@ -1107,7 +1263,7 @@ impl TerrainDrawRenderer {
                 })
                 .create_view(&Default::default())
         };
-        let words = scratch(wgpu::TextureFormat::R16Uint);
+        let words = scratch(wgpu::TextureFormat::R32Uint);
         let scratch_depth = scratch(wgpu::TextureFormat::R32Uint);
         let binding = |binding, view| wgpu::BindGroupEntry {
             binding,
@@ -1581,7 +1737,7 @@ impl TerrainDrawRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.snapshot_pipeline);
+            pass.set_pipeline(self.tactical_snapshot_pipeline());
             pass.set_bind_group(0, &targets.source, &[]);
             pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
             pass.draw(0..6, rect_range.clone());
@@ -1733,7 +1889,11 @@ impl TerrainDrawRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&gpu.snapshot);
+            pass.set_pipeline(if self.smooth_lighting {
+                &gpu.smooth_snapshot
+            } else {
+                &gpu.snapshot
+            });
             pass.set_bind_group(0, &targets.source, &[]);
             pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
             pass.draw(0..6, rect_range.clone());
@@ -1877,7 +2037,7 @@ impl TerrainDrawRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.snapshot_pipeline);
+            pass.set_pipeline(self.tactical_snapshot_pipeline());
             pass.set_bind_group(0, &targets.source, &[]);
             pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
             pass.draw(0..6, rect_range);
@@ -2185,7 +2345,12 @@ const WEBGL_READ_ONLY_SNAPSHOT: &str = "struct FallbackReadOnlySnapshot {
 };
 @fragment
 fn fs_read_only(@builtin(position) position: vec4f) -> FallbackReadOnlySnapshot {
-    let snapshot = snapshot_at(position);
+    let snapshot = snapshot_at(position, false);
+    return FallbackReadOnlySnapshot(snapshot.word, snapshot.depth, 0u, vec4f(0.0));
+}
+@fragment
+fn fs_read_only_smooth(@builtin(position) position: vec4f) -> FallbackReadOnlySnapshot {
+    let snapshot = snapshot_at(position, true);
     return FallbackReadOnlySnapshot(snapshot.word, snapshot.depth, 0u, vec4f(0.0));
 }";
 
@@ -2266,18 +2431,11 @@ fn piece_scissor(
     } else {
         [0.0, 0.0]
     };
-    let left = ((instance.position[0] - camera.camera_pos[0]) * camera.zoom + shift[0] - pad)
-        .floor() as i32;
-    let top = ((instance.position[1] - camera.camera_pos[1]) * camera.zoom + shift[1] - pad)
-        .floor() as i32;
-    let right = ((instance.position[0] + instance.size[0] - camera.camera_pos[0]) * camera.zoom
-        + shift[0]
-        + pad)
-        .ceil() as i32;
-    let bottom = ((instance.position[1] + instance.size[1] - camera.camera_pos[1]) * camera.zoom
-        + shift[1]
-        + pad)
-        .ceil() as i32;
+    let [x0, y0, x1, y1] = instance.world_bounds();
+    let left = ((x0 - camera.camera_pos[0]) * camera.zoom + shift[0] - pad).floor() as i32;
+    let top = ((y0 - camera.camera_pos[1]) * camera.zoom + shift[1] - pad).floor() as i32;
+    let right = ((x1 - camera.camera_pos[0]) * camera.zoom + shift[0] + pad).ceil() as i32;
+    let bottom = ((y1 - camera.camera_pos[1]) * camera.zoom + shift[1] + pad).ceil() as i32;
     let x = left.max(tactical[0] as i32).max(0);
     let y = top.max(tactical[1] as i32).max(0);
     let r = right
@@ -2515,6 +2673,22 @@ mod webgl_shader_tests {
                     "{name} {}: {slots} vertex inputs, WebGL2 links at most {limit}",
                     entry.name
                 );
+                if let Some(result) = &entry.function.result {
+                    let varyings = match &module.types[result.ty].inner {
+                        naga::TypeInner::Struct { members, .. } => members
+                            .iter()
+                            .filter(|member| matches!(member.binding, Some(naga::Binding::Location { .. })))
+                            .count(),
+                        _ => usize::from(matches!(result.binding, Some(naga::Binding::Location { .. }))),
+                    };
+                    let varying_limit = wgpu::Limits::downlevel_webgl2_defaults()
+                        .max_inter_stage_shader_variables as usize;
+                    assert!(
+                        varyings <= varying_limit,
+                        "{name} {}: {varyings} vertex outputs, WebGL2 links at most {varying_limit}",
+                        entry.name
+                    );
+                }
             }
         }
     }
@@ -2569,5 +2743,19 @@ mod webgl_shader_tests {
         cam.zoom = 1.0;
         let at_one = super::piece_scissor(&instance, cam, tactical).unwrap();
         assert_eq!(at_one, [10, 20, 10, 12]);
+
+        // The tilted corners extend to the right and above the plain rect.
+        let tilted = crate::render::batch::SpriteInstance {
+            size: [40.0, 30.0],
+            affine: [0.0, 0.5, -0.25, 0.0],
+            ..instance
+        };
+        assert_eq!(tilted.world_bounds(), [110.0, 210.0, 165.0, 250.0]);
+        assert_eq!(super::piece_scissor(&tilted, cam, tactical), Some([10, 10, 55, 40]));
+        let edge = [55, 0, 20, 50];
+        assert_eq!(super::piece_scissor(&tilted, cam, edge), Some([55, 10, 10, 40]));
+        cam.zoom = 2.0;
+        cam.subpixel_offset = [0.0; 2];
+        assert_eq!(super::piece_scissor(&tilted, cam, tactical), Some([19, 19, 112, 82]));
     }
 }

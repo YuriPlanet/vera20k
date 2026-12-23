@@ -1969,7 +1969,7 @@ mod tests {
     #[test]
     fn gap_operational_native_order_reaches_shroud_fill_after_restore() {
         for (fog, viewer, shrouded) in
-            crate::sim::world::gap_generator_tests::gap_operational_power_loss_views()
+            crate::sim_runtime::world::gap_generator_tests::gap_operational_power_loss_views()
         {
             assert_eq!(
                 matches!(
@@ -2021,7 +2021,7 @@ mod tests {
     /// unseen ground for the current house alone.
     #[test]
     fn a_whole_map_reveal_lifts_the_full_shroud_for_the_current_house() {
-        let mut sim = crate::sim::world::Simulation::with_seed(0x577F30);
+        let mut sim = crate::sim_runtime::world::Simulation::with_seed(0x577F30);
         sim.fog_mut_for_test().set_width_for_test(8);
         sim.fog_mut_for_test().set_height_for_test(6);
         let local = sim.intern("Player");
@@ -2035,7 +2035,9 @@ mod tests {
 
         sim.reveal_entire_map(
             Some(local),
-            crate::sim::world::UninitContext::new(crate::rules::ruleset::RuleSet::empty_for_test()),
+            crate::sim_runtime::world::UninitContext::new(
+                crate::rules::ruleset::RuleSet::empty_for_test(),
+            ),
         );
 
         assert_eq!(

@@ -20,11 +20,11 @@ struct Snapshot {
     @location(0) word: u32,
     @location(1) depth: u32,
 };
-fn snapshot_at(position: vec4f) -> Snapshot {
+fn snapshot_at(position: vec4f, smooth_word: bool) -> Snapshot {
     let p = vec2i(position.xy);
     let rgb = vec3u(round(textureLoad(scene, p, 0).rgb * 255.0));
     var output: Snapshot;
-    output.word = native_rgb565_word(rgb);
+    output.word = select(native_rgb565_word(rgb), pack_smooth_word(rgb), smooth_word);
     // R32Uint, not R32Float: the OpenGL compatibility mode offers no float
     // colour target, and the float bits survive the move unchanged.
     output.depth = bitcast<u32>(textureLoad(live_depth, p, 0));
@@ -32,7 +32,10 @@ fn snapshot_at(position: vec4f) -> Snapshot {
 }
 
 @fragment
-fn fs_main(@builtin(position) position: vec4f) -> Snapshot { return snapshot_at(position); }
+fn fs_main(@builtin(position) position: vec4f) -> Snapshot { return snapshot_at(position, false); }
+
+@fragment
+fn fs_main_smooth(@builtin(position) position: vec4f) -> Snapshot { return snapshot_at(position, true); }
 
 // The packed source pass rasters its stencil into attachments 0 and 1 and
 // takes this snapshot into 2 and 3 (terrain_packed.rs).
@@ -42,6 +45,11 @@ struct PackedSnapshot {
 };
 @fragment
 fn fs_packed_snapshot(@builtin(position) position: vec4f) -> PackedSnapshot {
-    let snapshot = snapshot_at(position);
+    let snapshot = snapshot_at(position, false);
+    return PackedSnapshot(snapshot.word, snapshot.depth);
+}
+@fragment
+fn fs_packed_snapshot_smooth(@builtin(position) position: vec4f) -> PackedSnapshot {
+    let snapshot = snapshot_at(position, true);
     return PackedSnapshot(snapshot.word, snapshot.depth);
 }

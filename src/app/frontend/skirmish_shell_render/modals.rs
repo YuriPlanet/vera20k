@@ -382,16 +382,28 @@ pub fn push_wide_choose_map_text_shades(
     }
 }
 
-/// Choose Map's own art beside its widgets ([`super::text::choose_map_paint`]):
-/// while no slide runs, the preview static's outline (validate-only while
-/// one does, `0x00606800`).
-pub fn push_choose_map_modal_control_instances(
+/// Only regular maps have a preview outline. A campaign with no emblem
+/// leaves the monitor blank, including when a search has no matches.
+pub fn push_choose_map_preview(
     out: &mut Vec<SpriteInstance>,
     atlas: &SkirmishShellChromeAtlas,
     layout: &ChooseMapModalLayout,
-    steady: bool,
+    modal: Option<&crate::ui::skirmish_shell::ChooseMapModalState>,
 ) {
-    if steady {
+    if let Some(modal) = modal.filter(|m| m.campaigns_selected()) {
+        if let Some(index) = modal.highlighted_filtered_index
+            && let Some(side) = modal.mission_row(index).and_then(|row| row.emblem)
+            && let Some(Some(emblem)) = atlas.campaign_emblems.get(side.slot())
+        {
+            shell_paint::push_entry_fitted(
+                out,
+                *emblem,
+                layout.preview,
+                layout.scale,
+                super::SHELL_CONTROL_DEPTH,
+            );
+        }
+    } else {
         push_rect_outline(
             out,
             atlas,

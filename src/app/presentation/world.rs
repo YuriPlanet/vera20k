@@ -252,9 +252,7 @@ impl<'a> PresentationMatch<'a> {
     pub(crate) fn terrain_template(
         &self,
     ) -> Option<&crate::map::resolved_terrain::ResolvedTerrainGrid> {
-        self.sim_runtime
-            .runtime()
-            .and_then(|rt| rt.resources.terrain_template.as_ref())
+        self.sim_runtime.runtime()?.presentation_terrain()
     }
 
     pub(crate) fn presented_world<'b>(

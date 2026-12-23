@@ -932,8 +932,12 @@ at.options.high_terrain_lift,
             details,
             radar: crate::render::radar::RadarFacts::capture(
                 entity,
-                at.sim.interner(),
-                at.rules,
+                crate::sim::movement::ground_pose::entity_navigation_cell_words(
+                    entity,
+                    at.cells.as_ref().map(|cells| cells.terrain()),
+                    Some((at.rules, at.sim.interner())),
+                )
+                .ok(),
                 at.cells.as_ref(),
                 at.binary_frame,
             ),

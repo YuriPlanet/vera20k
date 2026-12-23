@@ -20,7 +20,7 @@ use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, 
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::render::batch::SpriteInstance;
-use crate::render::hd_voxel::HdVoxels;
+use crate::render::hd_voxel::{HdVoxels, Parts, Tilt};
 use crate::render::sprite_atlas::ShpSpriteEntry;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::rules::object_type::ObjectType;
@@ -47,7 +47,10 @@ pub(crate) fn load_hd_voxels(
         gpu.queue(),
         &renderer.batch_renderer,
         crate::render::hd_art::twins_on(gpu.device(), camera_zoom, hd_art_on),
-        |image| assets?.get_shared(&crate::rules::art_data::voxel_asset_names(image).0),
+        |image| {
+            let (vxl, hva) = crate::rules::art_data::voxel_asset_names(image);
+            Some((assets?.get_shared(&vxl)?, assets?.get_shared(&hva)))
+        },
         || rules.map(|rules| crate::render::picture_atlas::ramp_strip(&rules.house_color_ramps)),
     );
     *sprite_atlas = Some(atlas);
@@ -153,6 +156,54 @@ pub(super) fn gun_pictures(
     }
 }
 
+/// The VXL images of a building's voxel gun that one picture stands for:
+/// its turret and then its barrel, or the only one it has. A `TurretAnim=`
+/// name without `TUR` (Patriot's `SAM`) loads as a barrel alone
+/// (`voxel_frame_catalog::building_voxel_pair_names`).
+fn building_gun_parts(turret: Option<SmolStr>, barrel: Option<SmolStr>) -> Option<Parts> {
+    match (turret, barrel) {
+        (Some(turret), barrel) => Some([turret, barrel.unwrap_or_default()]),
+        (None, Some(barrel)) => Some([barrel, SmolStr::default()]),
+        (None, None) => None,
+    }
+}
+
+/// What stands for a building's voxel gun: one picture of all of it, or its
+/// turret's and its barrel's, so the barrel recoils on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BuildingGun<T> {
+    Whole(T),
+    Parts { turret: T, barrel: T },
+}
+
+/// The ready pictures of building `type_id`'s voxel gun at facing `step`:
+/// a turret's and a barrel's own when the pack has both, else the one of the
+/// whole gun. `frame` is the gun's running HVA counter (`+0x148`), so a
+/// picture can hold more animation frames than the VXL; a barrel beside a
+/// turret keeps frame 0, as its VXL does.
+pub(super) fn building_gun_pictures(
+    hd: &HdVoxels,
+    rules: &crate::rules::ruleset::RuleSet,
+    type_id: &str,
+    step: u8,
+    frame: u32,
+    house: crate::rules::house_colors::HouseColorIndex,
+) -> Option<BuildingGun<ShpSpriteEntry>> {
+    let voxel = rules.loaded_voxel_model(type_id)?;
+    let [turret, barrel] = [voxel.auxiliary(), voxel.barrel()].map(|part| part.map(image_name));
+    if let (Some(turret), Some(barrel)) = (&turret, &barrel) {
+        let own = |image: &SmolStr| hd.model([image.clone(), SmolStr::default()]);
+        if let (Some(turret), Some(barrel)) = (own(turret), own(barrel)) {
+            return Some(BuildingGun::Parts {
+                turret: hd.entry(turret, step, frame, house)?,
+                barrel: hd.entry(barrel, step, 0, house)?,
+            });
+        }
+    }
+    let gun = hd.model(building_gun_parts(turret, barrel)?)?;
+    hd.entry(gun, step, frame, house).map(BuildingGun::Whole)
+}
+
 /// Pair a unit's body picture with its gun picture when all present VXL parts
 /// have HD pictures ready; returns `None` rather than mixing HD and voxels.
 pub(super) fn turret_pictures(
@@ -160,22 +211,132 @@ pub(super) fn turret_pictures(
     guns: GunPictures,
     gun_entry: impl FnOnce(usize) -> Option<ShpSpriteEntry>,
 ) -> Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)> {
-    let body = body?;
     match guns {
-        GunPictures::NoneNeeded => Some((body, None)),
+        GunPictures::NoneNeeded => Some((body?, None)),
         GunPictures::Missing => None,
-        GunPictures::Ready(gun) => gun_entry(gun).map(|gun| (body, Some(gun))),
+        GunPictures::Ready(gun) => {
+            // Asked for with the body, not after it.
+            let gun = gun_entry(gun);
+            Some((body?, Some(gun?)))
+        }
     }
 }
 
+/// The tilts to draw a unit in on slope `slope`, or `blend` on the way to it,
+/// nearest first: the two slopes, halfway between them and level.
+pub(super) fn picture_tilts(
+    slope: u8,
+    blend: Option<crate::util::voxel_pose::VxlSlopeBlend>,
+) -> [Tilt; 4] {
+    let level = Tilt::Slope(0);
+    let standing = |slope| Tilt::Slope(Tilt::same_slope(slope));
+    let (from, to) = blend.map_or((standing(slope), standing(slope)), |blend| {
+        (standing(blend.from_slope), standing(blend.to_slope))
+    });
+    let (Some(blend), Tilt::Slope(a), Tilt::Slope(b)) = (blend, from, to) else {
+        return [to, level, level, level];
+    };
+    if a == b {
+        return [to, level, level, level];
+    }
+    let pose = glam::Mat3::from_mat4(crate::util::voxel_pose::compute_slope_blend_rotation(blend));
+    let mut tilts = [to, Tilt::Between(a, b), from, level].map(|tilt| {
+        let apart = pose - tilt.matrix();
+        let apart = apart
+            .to_cols_array()
+            .iter()
+            .map(|side| side * side)
+            .sum::<f32>();
+        (apart, tilt)
+    });
+    tilts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    tilts.map(|(_, tilt)| tilt)
+}
+
+/// The first of `tilts` with pictures ready, and the pictures. All are asked
+/// for, so that those a unit is about to need are made on the way.
+pub(super) fn nearest_ready<T>(
+    tilts: [Tilt; 4],
+    pictures: impl Fn(Tilt) -> Option<T>,
+) -> Option<(T, Tilt)> {
+    let mut ready = None;
+    for (index, tilt) in tilts.into_iter().enumerate() {
+        if tilts[..index].contains(&tilt) {
+            continue;
+        }
+        let drawn = pictures(tilt);
+        ready = ready.or_else(|| Some((drawn?, tilt)));
+    }
+    ready
+}
+
+/// The screen-space lean of a body drawn tilted by `pose` on `slope_type`,
+/// for its picture in `drawn`: the 2x2 map that best takes the pictured
+/// body's screen points to the tilted body's (least squares over a
+/// hull-shaped spread of points), as [`SpriteInstance::affine`]'s offset from
+/// identity. `None` when the picture is in that pose. The shading stays the
+/// picture's.
+pub(super) fn slope_affine(
+    drawn: Tilt,
+    slope_type: u8,
+    pose: crate::render::vxl_raster::GroundPose,
+) -> Option<[f32; 4]> {
+    use crate::render::vxl_raster::{GroundPose, ground_unit_pose_matrices};
+    if pose.tunnel_tilt.is_some() {
+        return None;
+    }
+    let body = |slope, pose: GroundPose| {
+        let m = ground_unit_pose_matrices(slope, pose, [1.0, 1.0], pose.body_facing, 0)[0];
+        glam::Mat3::from_mat4(m)
+    };
+    let (pictured, slope_blend) = drawn.pose();
+    let level = GroundPose {
+        angles: [0.0, 0.0],
+        slope_blend,
+        ..pose
+    };
+    let (t, l) = (body(slope_type, pose), body(pictured, level));
+    // Screen x is camera row 0, screen y the negated camera row 1.
+    let rows = |m: glam::Mat3| [m.row(0), -m.row(1)];
+    let ([t0, t1], [l0, l1]) = (rows(t), rows(l));
+    // Hull-shaped spread: long forward (x), narrower across (y), low (z).
+    let spread = glam::Vec3::new(1.0, 0.45, 0.25);
+    let dot = |a: glam::Vec3, b: glam::Vec3| (a * spread * b).element_sum();
+    // A = T S L^T (L S L^T)^-1 with S = diag(spread).
+    let lsl = glam::Mat2::from_cols_array(&[dot(l0, l0), dot(l1, l0), dot(l0, l1), dot(l1, l1)]);
+    let tsl = glam::Mat2::from_cols_array(&[dot(t0, l0), dot(t1, l0), dot(t0, l1), dot(t1, l1)]);
+    if lsl.determinant().abs() < 1e-6 {
+        return None;
+    }
+    let a = tsl * lsl.inverse();
+    let offset = [a.x_axis.x - 1.0, a.y_axis.x, a.x_axis.y, a.y_axis.y - 1.0];
+    offset.iter().any(|v| v.abs() > 1e-3).then_some(offset)
+}
+
 /// Draw `picture` at the draw point `center` with everything but its place
-/// and texels as the voxel image `voxel` it stands for.
+/// and texels as the voxel image `voxel` it stands for. `voxel.affine` (a
+/// [`slope_affine`] lean, or zero) shapes the picture about the draw point.
 pub(super) fn push_picture(
     picture: ShpSpriteEntry,
     voxel: SpriteInstance,
     center: [f32; 2],
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
+    let (target, instance) = picture_instance(picture, voxel, center);
+    pieces.push(ObjectPieceInstance {
+        target,
+        render_z: RenderZPolicy::ReadOnly,
+        instance,
+    });
+}
+
+/// `picture` at the draw point `center` with everything but its place and
+/// texels as the voxel image `voxel` it stands for.
+pub(super) fn picture_instance(
+    picture: ShpSpriteEntry,
+    voxel: SpriteInstance,
+    center: [f32; 2],
+) -> (ObjectTexture, SpriteInstance) {
     // Cached unclipped voxel bodies carry their native (top, height) rect in
     // `zshape_origin` without the view-clip bit; tag the SHP shader so it keeps
     // that rect instead of falling back to the HD picture's padded quad.
@@ -187,24 +348,110 @@ pub(super) fn push_picture(
     } else {
         voxel.z_gradient
     };
-    pieces.push(ObjectPieceInstance {
-        target: ObjectTexture::ShpPage(usize::from(picture.page)),
-        render_z: RenderZPolicy::ReadOnly,
-        instance: SpriteInstance {
-            position: [center[0] + picture.offset_x, center[1] + picture.offset_y],
-            size: picture.pixel_size,
-            uv_origin: picture.uv_origin,
-            uv_size: picture.uv_size,
-            source_palette: picture.source_palette,
-            z_gradient,
-            ..voxel
-        },
-    });
+    let [a, b, c, d] = voxel.affine;
+    let (ox, oy) = (picture.offset_x, picture.offset_y);
+    let instance = SpriteInstance {
+        position: [
+            center[0] + ox + a * ox + b * oy,
+            center[1] + oy + c * ox + d * oy,
+        ],
+        size: picture.pixel_size,
+        uv_origin: picture.uv_origin,
+        uv_size: picture.uv_size,
+        source_palette: picture.source_palette,
+        z_gradient,
+        ..voxel
+    };
+    (ObjectTexture::ShpPage(usize::from(picture.page)), instance)
 }
 
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
     use super::*;
+
+    /// A building gun's picture is named by its turret and barrel, or by the
+    /// only one it loads, whichever slot that is.
+    #[test]
+    fn a_building_gun_picture_takes_whichever_parts_it_loads() {
+        let name = |name: &str| Some(SmolStr::from(name));
+        let parts = |a: &str, b: &str| Some([SmolStr::from(a), SmolStr::from(b)]);
+        assert_eq!(
+            building_gun_parts(name("GTGCANTUR"), name("GTGCANBARL")),
+            parts("GTGCANTUR", "GTGCANBARL")
+        );
+        assert_eq!(
+            building_gun_parts(name("SMINTUR"), None),
+            parts("SMINTUR", "")
+        );
+        assert_eq!(building_gun_parts(None, name("SAM")), parts("SAM", ""));
+        assert_eq!(building_gun_parts(None, None), None);
+    }
+
+    /// A unit driving on to a slope draws its level picture, then the one
+    /// halfway, then the slope's, each leaned the rest of the way: never by
+    /// more than about half of what the level picture alone would be, and not
+    /// at all where it stands.
+    #[test]
+    fn a_unit_driving_on_to_a_slope_goes_through_its_tilts() {
+        use crate::render::vxl_raster::GroundPose;
+        use crate::util::voxel_pose::VxlSlopeBlend;
+        let blend = |phase_num| VxlSlopeBlend {
+            from_slope: 0,
+            to_slope: 3,
+            phase_num,
+            phase_den: 16,
+        };
+        let lean = |drawn, slope_blend, body_facing| {
+            let pose = GroundPose {
+                angles: [0.0; 2],
+                tunnel_tilt: None,
+                body_facing,
+                slope_blend,
+                turret_offset: [0; 3],
+            };
+            slope_affine(drawn, 3, pose).map_or(0.0, |[a, b, c, d]| {
+                a.abs().max(b.abs()).max(c.abs()).max(d.abs())
+            })
+        };
+        let level = Tilt::Slope(0);
+        let (between, standing) = (Tilt::Between(0, 3), Tilt::Slope(3));
+        assert_eq!(picture_tilts(0, None), [level; 4]);
+        let requests = std::cell::Cell::new(0);
+        let flat = nearest_ready([level; 4], |_| {
+            requests.set(requests.get() + 1);
+            Some(())
+        });
+        assert_eq!(flat, Some(((), level)));
+        assert_eq!(requests.get(), 1);
+        assert_eq!(picture_tilts(3, None), [standing, level, level, level]);
+        assert_eq!(picture_tilts(11, None)[0], Tilt::Slope(7));
+        // Nearest first, whichever of them are ready: from one slope to the
+        // opposite one, level ground lies between.
+        let across = VxlSlopeBlend {
+            from_slope: 1,
+            to_slope: 3,
+            phase_num: 13,
+            phase_den: 16,
+        };
+        let tilts = picture_tilts(3, Some(across));
+        assert_eq!(tilts[0], standing);
+        assert_eq!(tilts[3], Tilt::Slope(1));
+        for (phase, drawn) in [(1, level), (5, between), (8, between), (13, standing)] {
+            let tilts = picture_tilts(3, Some(blend(phase)));
+            assert_eq!(tilts[0], drawn, "phase {phase}");
+            assert!(tilts.contains(&standing), "phase {phase}");
+            for facing in (0..=255u8).step_by(8) {
+                let left = lean(tilts[0], Some(blend(phase)), facing);
+                let whole = lean(level, None, facing);
+                assert!(left <= 0.6 * whole, "{phase} {facing}: {left} of {whole}");
+            }
+        }
+        for facing in (0..=255u8).step_by(8) {
+            assert_eq!(lean(standing, None, facing), 0.0);
+            assert_eq!(lean(between, Some(blend(8)), facing), 0.0);
+        }
+    }
+
     use crate::render::native_z::{ZGradient, pack_voxel_z_gradient};
 
     /// A picture is placed from its own draw point and reads its own page in
@@ -245,6 +492,16 @@ mod tests {
         assert_eq!((drawn.depth, drawn.z_adjust), (voxel.depth, voxel.z_adjust));
         assert_eq!(drawn.z_gradient, voxel.z_gradient);
         assert_eq!(drawn.zshape_origin, voxel.zshape_origin);
+
+        // Tilt the picture around its own draw point, including its offset.
+        let tilted = SpriteInstance {
+            affine: [0.0, 0.5, -0.25, 0.0],
+            ..voxel
+        };
+        let (target, drawn) = picture_instance(picture, tilted, [100.0, 200.0]);
+        assert_eq!(target, ObjectTexture::ShpPage(7));
+        assert_eq!(drawn.position, [60.0, 176.25]);
+        assert_eq!(drawn.affine, tilted.affine);
     }
 
     #[test]

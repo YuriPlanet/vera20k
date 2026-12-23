@@ -14,9 +14,6 @@
 //! Residuals:
 //! - Move_To's early return for a null coordinate (0x00514D90 entry) is not
 //!   ported: every VERA caller passes a resolved coordinate, so it is dormant.
-//! - The Foot's AbstractClass ID (Fetch_ID) phases the altitude bob
-//!   (0x00513DF6); VERA keeps none, so the stable handle stands in. Effect:
-//!   the ±2-lepton bob phase and period scale. Frequency: every Hover frame.
 //! - The water wake (Rules+0x94 anim every 10 frames, 0x00514A21..0x00514AC3)
 //!   comes from the shared wake pass (`Simulation::spawn_wakes_for_frame`,
 //!   gated on the Hover's Is_Moving_Now), not from this Process tail. WAKE1
@@ -1235,10 +1232,12 @@ impl Simulation {
             .locomotor
             .as_ref()
             .is_some_and(|loco| loco.is_powered());
+        // The scenario ID sets the bob phase, and its parity selects the period.
+        let scenario_id = entity.native_unique_id();
         let Some(hover) = runtime_mut(entity) else {
             return;
         };
-        let visible = hover.altitude_step(height, climbing, id as i32, frame, powered, rules);
+        let visible = hover.altitude_step(height, climbing, scenario_id, frame, powered, rules);
         //513E74..513E8C: SetHeight with +0x74 cleared, so unmarked.
         Self::set_object_height_unmarked(substrate, resolved_terrain, id, visible);
     }
@@ -2564,6 +2563,91 @@ mod tests {
         assert_eq!((entity.position.rx(), entity.position.ry()), (10, 9));
         assert!(status.on_bridge());
         assert_eq!(entity.position.z(), 9);
+    }
+
+    /// Recorded flat-ground heights for a stock Hover Transport. Cut power at
+    /// frame 32. Only the scenario ID should affect phase and time to ground.
+    #[test]
+    fn hover_transport_uses_scenario_id_through_power_loss() {
+        use crate::sim::native_identity::NativeUniqueIdCursor;
+
+        let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+        else {
+            return;
+        };
+        let traces: [(u32, [i32; 60]); 4] = [
+            (
+                1,
+                [
+                    0, 4, 9, 14, 19, 24, 29, 35, 40, 44, 47, 50, 53, 56, 58, 60, 62, 63, 63, 62,
+                    61, 60, 59, 58, 58, 58, 58, 58, 58, 58, 58, 58, 59, 57, 53, 49, 46, 43, 40, 37,
+                    34, 31, 29, 26, 23, 21, 19, 17, 15, 12, 9, 6, 2, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            ),
+            (
+                2,
+                [
+                    1, 5, 10, 15, 20, 25, 30, 35, 39, 43, 46, 49, 52, 54, 56, 58, 59, 60, 61, 62,
+                    61, 60, 59, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 55, 50, 46, 42, 38, 34, 31,
+                    28, 25, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 1, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            ),
+            (
+                7,
+                [
+                    1, 5, 9, 13, 17, 20, 23, 25, 27, 29, 31, 33, 34, 35, 35, 35, 35, 35, 35, 35,
+                    36, 38, 40, 42, 45, 48, 51, 54, 57, 60, 64, 67, 69, 68, 65, 62, 59, 55, 51, 47,
+                    42, 37, 31, 25, 19, 13, 8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            ),
+            (
+                100_000,
+                [
+                    1, 5, 10, 15, 20, 25, 30, 35, 39, 42, 44, 46, 47, 48, 49, 50, 50, 50, 50, 50,
+                    50, 50, 50, 50, 50, 50, 50, 50, 50, 51, 52, 54, 56, 54, 51, 48, 45, 42, 39, 36,
+                    33, 30, 27, 24, 21, 19, 17, 15, 12, 9, 6, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            ),
+        ];
+        for (scenario_id, heights) in traces {
+            for handle in [1, 8] {
+                let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 71);
+                sim.intern_rule_type_ids(&rules);
+                sim.resolve_type_handles(&rules);
+                sim.native_unique_ids =
+                    Some(NativeUniqueIdCursor::test_at_current_value(scenario_id - 1));
+                sim.set_next_stable_object_id_for_test(handle);
+                let id = sim
+                    .spawn_object("LCRF", "Americans", 14, 16, 0, &rules)
+                    .unwrap();
+                assert_eq!(id, handle);
+                assert_eq!(
+                    sim.entities().get(id).unwrap().native_unique_id(),
+                    scenario_id as i32
+                );
+                let grid = sim.path_grid_snapshot().unwrap();
+                for (frame, expected) in heights.into_iter().enumerate() {
+                    assert_eq!(sim.session.binary_frame(), frame as u32);
+                    if frame == 32 {
+                        sim.substrate
+                            .entities
+                            .get_mut(id)
+                            .unwrap()
+                            .locomotor
+                            .as_mut()
+                            .unwrap()
+                            .power_off();
+                    }
+                    sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+                    let unit = sim.entities().get(id).unwrap();
+                    let height = ground_pose::position_world_coord(&unit.position).z;
+                    assert_eq!(
+                        height, expected,
+                        "scenario {scenario_id}, handle {handle}, frame {frame}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

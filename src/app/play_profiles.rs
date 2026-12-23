@@ -93,6 +93,16 @@ fn control_setting(element: UiElement) -> Option<&'static SettingSpec> {
     })
 }
 
+/// Whether only VERA.INI sets it (`LauncherCheckboxId::ini_only`). The editor
+/// leaves it out, as the Options pages do; a profile file, or a mod's
+/// `veraprofile.json`, may still carry it.
+fn ini_only(spec: &SettingSpec) -> bool {
+    use crate::ui::main_menu_dialogs::options::{ROWS, Setting};
+    ROWS.iter().any(|row| {
+        row.id == spec.key && matches!(row.setting, Setting::Checkbox(id) if id.ini_only())
+    })
+}
+
 fn profile_rows() -> Vec<ProfileRow> {
     let mut rows = Vec::new();
     use FeatureGroup::*;
@@ -115,7 +125,10 @@ fn profile_rows() -> Vec<ProfileRow> {
     }
     for category in SettingCategory::ALL {
         let mut first = true;
-        for spec in SETTING_SPECS.iter().filter(|s| s.category == category) {
+        let specs = SETTING_SPECS
+            .iter()
+            .filter(|s| s.category == category && !ini_only(s));
+        for spec in specs {
             if rows.iter().any(|r| r.setting() == Some(spec)) {
                 continue;
             }
@@ -467,6 +480,12 @@ mod tests {
                 "{element:?}"
             );
         }
+        const INI_ONLY: [&str; 4] = [
+            "CommanderFeedback",
+            "CustomEndGameBanner",
+            "CustomEndGameScore",
+            "CustomEndGameMovie",
+        ];
         for spec in SETTING_SPECS {
             assert_eq!(
                 editor
@@ -474,7 +493,7 @@ mod tests {
                     .iter()
                     .filter(|row| row.setting() == Some(spec))
                     .count(),
-                1,
+                usize::from(!INI_ONLY.contains(&spec.key)),
                 "{}",
                 spec.key
             );

@@ -47,23 +47,11 @@ fn rect_corner(vertex: u32, rect: vec4f) -> vec4f {
 }
 
 fn admitted(p: vec2u, reads_depth: u32) -> bool {
-    return (textureLoad(source_words, vec2i(p), 0).r & 0x10000u) != 0u
+    return (textureLoad(source_words, vec2i(p), 0).r & 0x80010000u) != 0u
         && (reads_depth == 0u || i32(bitcast<f32>(textureLoad(candidates, vec2i(p), 0).r)) < decoded_native_z_bits(textureLoad(old_depth, vec2i(p), 0).r));
 }
 fn blend(source: u32, destination: u32, selector_bits: u32) -> u32 {
-    let selector = selector_bits & 6u;
-    // Convert490E50 tests translucency before bit1. The no-Z compressed
-    // shadow496250 ignores source colour and halves the old destination.
-    if selector == 0u {
-        if (selector_bits & 1u) != 0u { return native_half_word(destination); }
-        return source; // Original opaque copy494B60.
-    }
-    if selector == 4u {
-        return (native_half_word(source) + native_half_word(destination)) & 0xffffu;
-    }
-    let s = (source >> 2u) & 0x39e7u;
-    let d = (destination >> 2u) & 0x39e7u;
-    return select(s + d * 3u, s * 3u + d, selector == 2u) & 0xffffu;
+    return blend_word(source, destination, selector_bits);
 }
 // The warp leaves blend with the word `warp` to the right (MOV AX,[EDI+EAX*2]
 // at 0049549D) and store to their own. Bit_Blit 004373B0 seeds the warp from
@@ -97,7 +85,9 @@ fn snapshot_word(
     }
     x = min(x, textureDimensions(old_words).x - 1u);
     let destination = textureLoad(old_words, vec2u(x, p.y), 0).r;
-    return blend(textureLoad(source_words, vec2i(p), 0).r & 0xffffu, destination, selector);
+    let raw_src = textureLoad(source_words, vec2i(p), 0).r;
+    let source = select(raw_src & 0xffffu, raw_src, (raw_src & SMOOTH_WORD_BIT) != 0u);
+    return blend(source, destination, selector);
 }
 @vertex
 fn vs_clear(@builtin(vertex_index) vertex: u32, input: ClearIn) -> @builtin(position) vec4f {
@@ -121,7 +111,7 @@ fn fs_resolve(input: ResolveVert) -> Resolve {
     if !admitted(p, input.reads_depth) { discard; }
     return Resolve(
         vec4f(
-            retail_linear(snapshot_word(
+            word_linear(snapshot_word(
                 p,
                 input.selector,
                 input.warp,

@@ -177,8 +177,11 @@ pub(super) fn admit_attacker_fire<'r>(
     // Wave on either slot) keep the same protection for other layouts.
     if snap.category == EntityCategory::Unit
         && has_active_wave
-        && combat_weapon::weapon_for_index(obj, snap.veterancy, 0)
-            .and_then(|record| record.weapon(rules))
+        && world
+            .substrate
+            .entities
+            .get(snap.stable_id)
+            .and_then(|entity| combat_weapon::own_primary(entity, obj, rules))
             .is_some_and(|weapon| weapon.is_sonic)
     {
         return None;
@@ -1515,7 +1518,7 @@ pub(super) fn try_prepare_shot(
     if !matches!(
         firer.category(),
         EntityCategory::Unit | EntityCategory::Infantry
-    ) || selected.air_garrison.is_some()
+    ) || selected.air_garrison().is_some()
         || !target_status.is_object_alive()
         || target_status.in_limbo()
     {
@@ -1602,7 +1605,7 @@ pub(super) fn try_prepare_shot(
             .as_ref()
             .is_some_and(|record| record.flh.lateral != 0);
     let same_rof_weapon = weapon_record.as_ref().is_some_and(|record| {
-        record.air_garrison.is_none()
+        record.air_garrison().is_none()
             && record
                 .weapon(rules)
                 .is_some_and(|w| std::ptr::eq(w, weapon))
@@ -2559,7 +2562,7 @@ pub(super) fn emit_admitted_fire(
         target_type_ref,
         is_garrison,
     } = shot;
-    if let Some(crew) = selected.air_garrison {
+    if let Some(crew) = selected.air_garrison() {
         snap.garrison = Some(crew);
     }
     let snap = &snap;
@@ -2997,8 +3000,15 @@ pub(super) fn emit_admitted_fire(
             )
             .and_then(|ask| super::fire_plan::fire_plan(world.decide(rules, ask)));
             match plan {
-                None => super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet, true)
-                    .then_some(weapon_id),
+                None => super::admit_fired_bullet(
+                    world,
+                    rules,
+                    weapon.range_leptons,
+                    bullet_id,
+                    bullet,
+                    true,
+                )
+                .then_some(weapon_id),
                 Some(plan) => {
                     planned = Some(super::fire_plan::launch_fire_plan(
                         world, rules, &shot, &plan,
@@ -3071,7 +3081,7 @@ pub(super) fn emit_admitted_fire(
         building
             .passenger_role_mut()
             .occupants_mut()
-            .advance_fire_index(selected.air_garrison.map(|crew| crew.fire_index));
+            .advance_fire_index(selected.air_garrison().map(|crew| crew.fire_index));
     }
     // Techno6FF0B7..6FF15B: only a successfully launched shot arms recoil.
     shot_phases::arm_recoil(
@@ -3753,6 +3763,7 @@ fn commit_shot(
         world,
         run,
         &emit.damage_events[shot.damage_start..],
+        None,
         rules,
         overlay_registry,
         &mut emit.effects,

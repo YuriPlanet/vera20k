@@ -406,7 +406,14 @@ pub(crate) fn airstrike_clear_target(
         );
     }
     substrate.airstrike_manager_mut(owner).unwrap().deactivate();
-    if let Some(target) = target {
+    // Several strikes can share a building. Only the one holding its
+    // marker can pass it on. Phobos has its own reset for any target.
+    if let Some(target) = target.filter(|&id| {
+        rules.phobos()
+            || substrate.entities.get(id).is_some_and(|e| {
+                e.category() == EntityCategory::Structure && e.airstrike_owner() == Some(owner)
+            })
+    }) {
         // Native registry order equals manager construction order. Each
         // owner creates its manager in its constructor, before Unlimbo.
         let replacement = substrate

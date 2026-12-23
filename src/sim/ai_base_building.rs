@@ -2303,7 +2303,7 @@ fn exit_building_placement(
             );
             log::info!(
                 "{} placed {} at ({}, {})",
-                sim.interner.resolve(owner),
+                sim.house_display_name(owner),
                 ty.id,
                 site.0,
                 site.1
@@ -3505,6 +3505,30 @@ fn anti_air_only(rules: &RuleSet, ty: &ObjectType) -> bool {
     };
     projectiles().any(|projectile| projectile.is_some_and(|projectile| projectile.aa))
         && !projectiles().any(|projectile| projectile.is_none_or(|projectile| projectile.ag))
+}
+
+impl Simulation {
+    /// A lost building can leave a filled node before the next open one.
+    /// Reopen that node for the commander before it advances a replacement.
+    /// Keep the failure count so a blocked site still yields to other work.
+    pub fn reopen_lost_base_node(&mut self, owner: InternedId, wanted: i32) {
+        let Some(house) = self.houses.get_mut(&owner) else {
+            return;
+        };
+        let plan = house.base_plan_mut();
+        let Some(index) = plan.nodes().iter().position(|node| {
+            node.type_or_control == wanted && node_building(&self.substrate, owner, node).is_none()
+        }) else {
+            return;
+        };
+        let mut node = plan.nodes()[index];
+        if node.filled {
+            node.filled = false;
+            node.packed_cell = 0;
+            plan.remove(index);
+            plan.insert(index, node);
+        }
+    }
 }
 
 /// `BaseClass::Find_Node @ 0x0042EB50` for BuildingType index `wanted`, or

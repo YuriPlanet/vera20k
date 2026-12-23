@@ -100,7 +100,7 @@ lang: zh-CN
 - 链（开放问题 17）：模块触发器自己的动作引发的触发最多嵌套 8 层，每帧 256 次；超过后连同记录等到下一个模块阶段（保存、哈希）；超过 4096 条等待会停止模块。
 - 决策（6f，开放问题 10）：`TakeDamage` 最终伤害（Object5F5390，在 Strength 写入前）、`ProductionQueued`（Begin_Production `0x004FA350`，Factory_AI 开始）和 `Defeat`（Blowup_All `0x004FC6D0` 前的所属方战败门控）。`on_decide` 同步运行，先 mod 链接后地图链接；每个写入导入都会禁用模块；每次调用 20,000 次操作，来自帧预算的一半（`ProductionAllowed` 从帧预算取，用完后保留上一次拒绝；`Defeat` 从自己的四分之一取，用完后否决）；`random` 使用 (seed, source, frame, subject, kind) 的子流，不消耗主流。模块调用内引发的决策可以在其池仍有时询问另一个模块。
 - INI 触发器：mod 的 `rulesmd.ini` 中 TechnoType 上的 `Wasm.Tags`、标签段和触发器段（`Event`、`Where`、`Action` 为 `Wasm:name` 或 `name(target,…)`、`Decide=Wasm:name`、`House`、`Difficulty`、`Repeat`）经 `trigger_create` 的路径变成模块触发器，绑定到标签类型，随注册表保存。错误会拒绝对局并指出段和键。
-- 更多经所有者的原子动作：`Heal`、`SetMission`（玩家的 MEGAMISSION 命令）、在地格上的 `SpawnAnim`/`DetonateWeapon`（原版 41/42 所有者）、`AddExperience`、`AddAmmo`、`Teleport`、`ClearDisguise`、`ClearMindControl`、`Convert`、`SetScore`、`AddScore`；`SetProperty`、`Modify`、`RemoveModifiers` 路由到 `set` 和修饰器所有者。写入 `Mission`、`Ammo`、`Online`。触发器动作保留其文本（`Log`、原版文本动作）。MP 校验和覆盖修饰器和声明变量。
+- 更多经所有者的原子动作：`Heal`、`SetMission`（玩家的 MEGAMISSION 命令）、在地格上的 `SpawnAnim`（原版 41 的所有者）和 `DetonateWeapon`（完整引爆）、`AddExperience`、`AddAmmo`、`Teleport`、`ClearDisguise`、`ClearMindControl`、`Convert`、`SetScore`、`AddScore`；`SetProperty`、`Modify`、`RemoveModifiers` 路由到 `set` 和修饰器所有者。写入 `Mission`、`Ammo`、`Online`。触发器动作保留其文本（`Log`、原版文本动作）。MP 校验和覆盖修饰器和声明变量。
 - 规则注册表：弹头和抛射体按固定顺序编号（`[Warheads]` 顺序；抛射体按武器顺序）。它们的 HashSet 顺序因进程而异，所以模块的 Warhead ID 也一样。
 
 - 阶段 1 收尾：
@@ -137,7 +137,8 @@ RFC 0001 第 6i 节，声明部分（`OrderRefused`、读取属性和席位预�
   - `Forces`：队伍创建和 AI 触发器（`update_team_creation`）、`TeamClass::AI` 中所属方的队伍（`team_ai`，队伍原地不动）、策略 tick 中的 `All_To_Hunt`、MCV 部署后的重组、`Mission_Capture` 让没有目标的占领或 C4 单位转去 Hunt 的电脑分支（`mission::capture`，所以 `CaptureBuilding` 和 `PlantC4` 指令能走到建筑）、基地遇袭响应（`combat::base_defense_response`，所属方基地遇袭时单位保留原有命令），以及电脑方给这些单位的 Hunt（改为人类所属方的 Guard、Move 或不下命令）：狂暴结束的单位（`techno_ai::berserk_step`）、从被毁建筑或载具中出来的幸存者、乘员和乘客（`crew_survival`）、被驾驶员夺取的载具（Ares，`vehicle_theft`）。
   - `Abilities`：仅电脑的单位分支：`Deployer=` 步兵的 AI 自动部署、`Mission_Hunt` 的电脑取消部署、电脑占领分支（工程师占领、间谍渗透、驻军）。
   - `SuperWeapons`：`AI_TryFireSW`（`superweapon::ai_fire::try_fire`）。
-- 残留（也在 `claims.rs` 中）：策略 tick 的敌人搜索、愤怒和计时器抽取继续运行；声明 `Production` 时已在建造场中的建筑仍会放置；生产模式仍在出口步进；`Abilities` 没有所属方级入口（所属方 AI 的能力命令大多经队伍脚本）；撤出驻军和其他电脑方 Hunt 分支（伞兵和单位空投落地、心灵控制器控制的单位、EMP 恢复）不受门控；被声明所属方的空队伍在声明解除前不会解散。大厅还不提供“mod AI”（它必须发送 `mod_ai_slots`；旧游戏会拒绝这种启动，`deny_unknown_fields`）。
+- 认领 `Production` 后（0.6.8），模块可以用 `UndeployBuilding` 把电脑阵营已经放置的建造厂收回为基地车。多人对局、基地车重新部署和心灵控制的限制仍然生效。VERA AI 自己的命令仍受普通电脑阵营的限制。`a_bot_packs_up_its_construction_yard_as_a_player` 测试覆盖了开启和关闭重新部署的情况。
+- 残留（也在 `claims.rs` 中）：策略 tick 的敌人搜索、愤怒和计时器抽取继续运行；声明 `Production` 时已在建造场中的建筑仍会放置；生产模式仍在出口步进；`Abilities` 没有所属方级入口（所属方 AI 的能力命令大多经队伍脚本）；撤出驻军和其他电脑方 Hunt 分支（伞兵和单位空投落地、心灵控制器控制的单位、EMP 恢复）不受门控；被声明所属方的空队伍在声明解除前不会解散。认领控制权后，电脑阵营的单位仍不会向受铁幕保护的目标开火。大厅还不提供“mod AI”（它必须发送 `mod_ai_slots`；旧游戏会拒绝这种启动，`deny_unknown_fields`）。
 - 演示 mod `wasm-sdk/examples/rust/ai-takeover`（`rulesmd.ini` 带 `Controller=yes`，中文 README）：声明每个电脑所属方，仅通过命令操作它（MCV 部署、在 `Placeable` 地格放置四建筑订单、用 `TakeProduct` 放出步兵和坦克、在玩家基地 `AttackMove`），监听 `Commanded`、`OrderRefused` 和 `Birth`；战车工厂建好后进攻。它在 4500 帧内的 `ini_demo_mods_reach_their_marks` 标记（精炼厂和战车工厂各约 1260 帧）：`claim,deploy,build,place,train,attack,order-rejected,native-idle,base|4500`；所属方在第 2400 帧前建起全部四座建筑，并用 40 个单位进攻。`find` 也会返回工厂持有的产品（在地图外），所以演示只把建筑工厂持有的那一座之外的建筑算作已建成。SDK：`Event::ORDER_REFUSED`、`Order::take_product`。
 
 ## 已完成（阶段 1c：驱动所属方的读取）
@@ -190,7 +191,7 @@ RFC 0001 第 6i 节的读取面（声明和命令是单独的工作）：
 - 一个不依赖 `core::fmt` 把数字转成文本的 SDK 辅助函数。
 - 依赖构建的效果：`Unkillable` 和暴击修饰器只存在于 Phobos 构建；模块无法提前知道（在 RFC PR 上提出）。
 
-在版本 1 之前（RFC “Process”）：阶段 3（带模块的真实任务、外部 modder、冻结），以及后续项（对等调用、`TargetChanged` 的决策形式、`MissionChanged`）。
+在版本 1 之前（RFC “Process”）：阶段 3（带模块的真实任务、外部 modder、冻结），以及后续项（对等调用、`MissionChanged`）。
 
 ## 已完成（控制点、preview，RFC 0.0.23）
 
@@ -249,23 +250,44 @@ RFC 0001 第 6j 节：每个电脑座位可以放一个机器人模块，不同�
 - 宿主里的权限：机器人可以读取一切；`order` 只能给自己的阵营；`set` 只允许自己阵营的 `ControlDomains`、`IgnorePrerequisites` 和 `InstantProduction`，自己对象的 `Mission` 和自己触发器的 `Enabled`；`action` 只允许对自己阵营的 `AddMoney`；`trigger_create` 只允许不带决策键的 `Module` 动作；触发器相关调用只能用于自己的触发器；其他 `action`、`modify`、`unmodify`、`var_set`、`rules_set`、`ini_register` 和 `send_notify` 返回 `Refused`。`order_mission` 拒绝其他模块给机器人对象设置任务；`queue_order` 拒绝其他模块给机器人的阵营下指令。
 - 停止的机器人和其他模块一样释放它的声明（`ExtModules::retire_source`），原生 AI 在同一帧接管它的阵营：模块阶段在阵营和对象 AI 之前运行（RFC 0.5.3）。阵营保留 `HouseClaim::bot_seat`，所以其他模块不能认领它或给它下指令。每个模块阶段结束时，对没有模块认领 `Production` 的停止机器人的阵营，凡是产品不是指挥官订购的阵营队列都被放弃并退款（`clear_stopped_bot_house_queues`、`production::abandon_uncommanded_house_queues`）：VERA AI 指挥官只交付自己订单的产品（`PendingObject::commander_order`），否则会被它们卡住。停止原因和显示的日志行会标明它的文件和座位。
 - 机器人的阵营按玩家的经济规则玩（RFC 0.6.1，`RulePolicy::bot_seat_player_economy`）：`HouseState::bot_seat` 由声明得出（`sync_module_seats` 中的 `Houses::mark_bot_seats`，读档时重新得出），关掉 `AIVirtualPurifiers=`（`effective_purifier_count`）、`MultiplayerAICM=` 赠款（`apply_skirmish_ai_opening_credits`）、`CompEasyBonus=` 上调和电脑的难度行（`populate_launch_houses`、`play_player_difficulty_row`）、全额出售退款（`type_refund`）、Ares 的现金入账和训练器的电脑收入百分比，并统一玩家的占领保留、伪装侦测、建造上限、箱子和维修规则。更早的存档和回放不带这个标志，保留电脑的经济规则；没有机器人的对局玩法和哈希都不变，机器人的阵营在哈希里多一个 `house-bot-player-economy-v1`。
+- 机器人持有 `Forces` 时，单位会像玩家强制攻击时一样保留己方或盟友目标（RFC 0.6.9）。交还 `Forces` 后恢复原有规则。地图和模组模块认领的阵营沿用原有规则。此改动不新增模拟状态。测试见 `a_bot_seat_attacks_its_own_and_its_allys_units`。
 - 状态哈希包含每个机器人的代码摘要（`Slot::code_digest`，由模块字节得出，不存档）；没有机器人的对局哈希与以前相同。存档保存 `SavedSlot::name` 和声明（存档布局 `0xDFF2CD6E`，带迁移和冻结存档 `bot-seats-05756bb86.sav`）。回放在蓝图里记录 `bot_seats`。
 - 启动：`SkirmishLaunchSession::bot_seats`（文件名和 SHA-256，只通过 `set_bot_seats` 写入，为空时不出现在 JSON 里）。`bot_files::read_verified` 读取设置文件夹的 `Bots`（浏览器中是 `import_bot_file` 填充的 `/bots`）并核对摘要。`spawn.ini` 的 `[HouseBots]` 与 `[HouseBotDigests]`（带 `[Relay] Room` 时按房间的 `bot_seats`，见 `SpawnRoom::apply`）；`--probe` 的 `house_bots` 和 `bots`；遭遇战的电脑行列出 `BotChoices`；`vera20k-play --bot`；`sim-bench --bot`（每个座位一份报告：停止、操作数、域和对自己阵营的帮助）；`tools/spawn` 的 `BOTS=`。
 - 测试：`ext_modules_bot_tests.rs`（零售对战中两个机器人上座、各种拒绝、存档读档、陷入陷阱的机器人；普通、冷酷和 VERA AI 座位上停止的机器人由原生 AI 接管；普通和冷酷机器人座位与原生电脑同场时按玩家的经济规则玩，读档后和更早的启动信息也验证）、`bot_seats_take_the_players_*` 和 `bot_seats_keep_the_players_*`（`scenario_vera_ai_retail_tests.rs`）、`spawn_ini_tests.rs` 的 `house_bots_seat_a_bot_with_its_digest`、探测的键列表。文档：RFC 6j、[机器人教程](bot-tutorial.md)、两份 SDK 参考的“机器人”一节、`spawn.md`。
+
+## 已完成（类型转换的 Phobos 部分，RFC 0.6.11）
+
+- 启用 Phobos 时，`convert_techno_type`（`src/sim/game_entity/type_conversion.rs`）最后更新奴隶（`convert_slave_manager`）、子机池（`convert_spawn_manager`）和类型自带的 AttachEffect（`convert_phobos_attach_effects`），对所有类型转换生效。
+- 待办：心灵控制、超时空和空袭管理器，以及寄生、运动器目标、炸弹探测和移动音效仍沿用旧类型。
+
+## 已完成（读取机器人座位，RFC 0.6.10）
+
+- 所属方属性 `BotStatus`、`BotSeat`、`BotFile`、`BotDigest`、`BotFrameOps`（243..247）追加到 `PROPERTIES`（`crates/wasm-ext/abi/src/lib.rs`），没有新增导入或布局；由 `src/sim/ext_modules/bots.rs` 从声明表的座位（`DomainClaims::bot_seat`，`src/sim/ext_state/claims.rs`）和座位的槽位读取。调用期间槽位不在列表里，所以 `with_ext_module` 在此期间把调用中机器人的信息放在 `ExtRuntime::calling`（`bots::CallingBot`）；机器人能读自己的座位，它的调用引发的决策也能读。两个字符串属性走 `property_text`（`src/sim/ext_modules/props.rs`）。所属方的 `Difficulty` 由 `HouseState::difficulty` 换算为 0 简单、1 普通、2 困难。客户端读取：`Difficulty` 公开，`Bot*` 列入 `SIM_HOUSE`（`src/sim/ext_modules/client_reads.rs`）。
+- 测试：`houses_tell_which_bot_plays_them`（`ext_modules_bot_tests.rs`：机器人在自己的调用中读自己的座位，另一个机器人的等待、运行和停止，原生电脑，`find` 子句，存档）和 `house_difficulty_is_public_and_bot_properties_are_the_simulations`（`client_reads_tests.rs`）。
+- 所属方 `Difficulty` 按控制者换算原生难度行：电脑按"最难在前"，玩家控制的所属方按战役菜单行（`HouseState::is_controlled_by_human`）。`Slot::name` 改为 `Arc<str>`，调用期间借给 `CallingBot` 不用复制；状态哈希覆盖代码摘要、文件名和上一次完成的帧的运算次数（`hash_slots`）。
+- 待办：两个 SDK 中这五个属性的具名常量（wasm-sdk 仓库；在那之前可用 `Prop::named` 按名字查找）；客户端读取 `Bot*`（展示副本里没有槽位和声明），不过模拟模块读过 `BotFile` 或 `BotDigest` 之后，客户端可以用 `client_name_of(String, id)` 在共享字符串表里找到这些文本，和表里其他字符串一样。
+
+## 已完成（战斗控制，RFC 0.6.14）
+
+- 事件 `HitByWarhead`（1001）、`HitTarget`（1007）、`ProjectileIncoming`（1009）；`TargetChanged`（1008）的决策形式，在 `apply_target`（`src/sim/mission/concrete_effects.rs`）中经 `target_changed_ask`（`src/sim/ext_state/control.rs`）询问。
+- 动作 `CreateProjectile`、`DetonateProjectile`、`RemoveProjectile`（1027..1029），`find` 范围 9 `Projectiles`，抛射体的 `Target` 可写。
+- 修饰器 `PrimaryWeapon`、`SecondaryWeapon`（每个按对象读取武器的地方都经过 `combat_weapon::own_weapon`）、`DisableTargeting`、`Selectable`、`IgnoreOrders`（`obeying_actors`，拒绝原因 `IgnoresOrders`）、`Targetable`，以及新增的 `TurretIdleFacing`（248）和 `TurretTurnLimit`（249）；`TurretFacing` 可写。
+- 仍未解决：替换的武器不会创建管理器（心灵控制、超时空抹除、寄生、子机、空袭），对象自己没有时该功能不起作用；正在执行的计划路径的后续各段、清除集结点和 Ares 的战壕转移不理会 `IgnoreOrders`；同类免疫的 EMP 判断和 Ares 的光棱转发读类型的武器；引擎直接写目标和并行索敌不询问 `TargetChanged`；不经抛射体的伤害不引发 `HitTarget`。
+- 测试：`ext_modules_combat_api_tests.rs`。
 
 ## 残留
 
 - MCV 上的 `Deployed` 和 `DeployAllowed`，以及其建造场和建筑幸存者的 `Birth`，没有引擎测试（决斗场景的 MCV 不部署；幸存者判定是随机抽取）；Control Bench 在一场战役中覆盖它们（`movement.DeployMcv`、`movement.BirthYard`、`movement.BirthSurvivor`）。载具乘员的 `Birth` 两者都未测试。
 - 停止模块的通知已翻译（`VERA:ModuleStopped`），但其中的故障原因只有英文。
-- 未触发的事件：原版 0、24、33、51、53、54、59，Ares 87、88；4.3 的 `HitByWarhead`、`SpawnFire`、`HitTarget`、`ProjectileIncoming`、`HouseTransfer`、`ProductionCancelled`、`MissionChanged`（原因在 `events.rs` 和 `control.rs`）。`Birth` 漏掉空降、生成飞机、箱子单位和初始对象；非离开式货物移除和 Ares 的战壕穿越不触发乘客事件；`TargetChanged` 漏掉新对象的初始目标；`DeployAllowed`/`Deployed` 漏掉简单部署者之外的 Ares 部署时转换分支；`CrushAllowed` 不被 Can_Enter_Cell 的碾压代码询问（碾压者仍会开进去）；`DamageIncoming` 不预检查 Ares 等级免疫、CanTargetHouse、TypeImmune、掩体或传送门；类型绑定计时器到期时扫描每个对象，类型绑定轮询遍历 ID，只读取到期阶段的类型；只有武器/抛射体绑定的 `Timer` 从不触发。
+- 未触发的事件：原版 0、24、33、51、53、54、59，Ares 87、88；4.3 的 `SpawnFire`、`HouseTransfer`、`ProductionCancelled`、`MissionChanged`（原因在 `events.rs` 和 `control.rs`）。`Birth` 漏掉空降、生成飞机、箱子单位和初始对象；非离开式货物移除和 Ares 的战壕穿越不触发乘客事件；`TargetChanged` 漏掉新对象的初始目标；`DeployAllowed`/`Deployed` 漏掉简单部署者之外的 Ares 部署时转换分支；`CrushAllowed` 不被 Can_Enter_Cell 的碾压代码询问（碾压者仍会开进去）；`DamageIncoming` 不预检查 Ares 等级免疫、CanTargetHouse、TypeImmune、掩体或传送门；类型绑定计时器到期时扫描每个对象，类型绑定轮询遍历 ID，只读取到期阶段的类型；只有武器/抛射体绑定的 `Timer` 从不触发。
 - 决策：决策触发器不能带立即动作；`ProductionAllowed` 不能撤销 CanBuild 自己的拒绝，也会询问 Neutral/Special；`CommandAllowed` 对没有 8.3 编号或执行者的命令、以及 AI 自己的任务不询问；嵌套决策没有合并规则文本。
 - 移动：`MoveFrame` 和 `Push` 只覆盖 Drive、Ship、Walk、Mech 和 Hover（不覆盖 Fly、Jumpjet、Rocket、Tunnel、Teleport、被运输、跃迁或火车对象），并等待进行中的原生步骤结束；模块步骤只检查终点地格，把 Can_Enter 的碾压和交通代码视为阻挡，从不离开桥面，并保留步兵的子格位置；被取走的帧会跳过原生 Process 自己的抽取（Walk 的子格选择）；第一个 `MoveFrame` 决策者出现时睡着的站立步兵，从其下一个完整回合开始询问；Scatter 的立即 Walk Process 可能在一帧内询问两次。`ROTMultiplier` 只缩放车体（PrimaryFacing）：不缩放炮塔（其速率由 `Facing_Update` 每次瞄准时按 `ROT=` 重写），也不缩放 Fly 的转向（SecondaryFacing）、Hover 的操舵朝向、Jumpjet 的飞行朝向或 Walk 的对齐车体；Carryall 复制到货物上的速率在运输期间被修饰器变化覆盖。`Push` 不会把单位弹到空中。`PathFound` 只回答路线的第一个窗口，不询问火车排队延伸或带管道步骤的路线，并在 Foot 被抬起时询问（Mark0）。
-- 不支持的动作：`RemovePassenger`、队伍和抛射体动作；所属方修饰器（`PowerOutage`）；需要活动触发器的原版动作（3、6、9、13、36..38、52、74、75、81、91、111、113、119..124、126、130，Ares 146、147），声音 ID（19、98、99），40、15、39、49、50。暴击和 `Unkillable` 修饰器只存在于 Phobos 构建，其所有者也是。`ROFMultiplier.ApplyOnCurrentTimer` 未应用；`Cloakable` 的 Override 0 不会移除类型自己的 `Cloakable=`。定时转换进入状态哈希，不进入 MP 校验和。
+- 不支持的动作：`RemovePassenger`、队伍动作；所属方修饰器（`PowerOutage`）；需要活动触发器的原版动作（3、6、9、13、36..38、52、74、75、81、91、111、113、119..124、126、130，Ares 146、147），声音 ID（19、98、99），40、15、39、49、50。暴击和 `Unkillable` 修饰器只存在于 Phobos 构建，其所有者也是。`ROFMultiplier.ApplyOnCurrentTimer` 未应用；`Cloakable` 的 Override 0 不会移除类型自己的 `Cloakable=`。定时转换进入状态哈希，不进入 MP 校验和。
 - 未读取的属性：`Team`/`Tag` 值（队伍和标签没有种类 0 句柄：队伍按自己的计数器编号，标签是标签存储索引，句柄会改变存档布局）、所属方的 `Name`（玩家名不是模拟状态）、`ControlGroup`（仅客户端：本地玩家的编组会让模拟不同步）、伪装成地形的 Mirage 的 `DisguiseType`（地形类型没有名称种类）、所属方的 `IsCivilian`（回答 `Unsupported`，所以其上的子句不匹配任何东西；由 `wasm-sdk/examples/rust/veteran-fury` 发现）；`Animating` 不可写，且只对导弹发射井的发射读作 1（美术 `AnimActive=` 未绑定）；`DoorOpen` 写入只保持绘制出的门；`lookup(Armor)`、`lookup(Sound)`；`Passable` 忽略对象和覆盖物；`PropertyPoll` 没有视角读取。
 - `Health` 写入 0 或更少回答 `Refused`；`Ammo` 写入会重启正在运行的装填时钟；`AddExperience` 使用基础 Cost。
 - 修饰器钳制到 `[0, 32768]`（护甲至少 2^-16）；`Override` 也会替换 Phobos 乘积。
 - 规则阶段：`random` 写入 0 并返回 `Ok`；`on_rules` 中对类型引用的 `set` 回答 `Unsupported`；合并规则文本随每个模块存档保存；`MapUI` 不保存；大厅既不比较 `on_rules` 结果，也不比较 `Api=`。
-- 命令：`IgnoreOrders` 未遵守（没有 `IgnoresOrders` 拒绝），也没有接收器因资金拒绝（没有 `CannotAfford`）；`EjectBunker` 回答 `Unsupported`；`Enter` 跳过进入点击的 What_Action 行（它们读取本地玩家的控制视图）；原生 AI 下达任务时不带命令，所以其单位不触发 `Commanded`；被收窄的集结点 `CommandAllowed` 仍会在每个被点名的生产者上触发 `Commanded`；玩家的 SUSPEND、移动 PLACE 和墙出售拒绝携带 `id` -1；计划模式之外携带 NavComAux 的 MEGAMISSION 记录、计划路径自己各段的派发和路点删除、以及 Ares 付费两阶段超级武器命令都不触发结果事件（每一段仍按它自己的命令询问 `CommandAllowed`）；模块计划的路径在模块停止后仍留在单位上，直到单位收到别的指令。
+- 命令：没有接收器因资金拒绝（没有 `CannotAfford`）；`EjectBunker` 回答 `Unsupported`；`Enter` 跳过进入点击的 What_Action 行（它们读取本地玩家的控制视图）；原生 AI 下达任务时不带命令，所以其单位不触发 `Commanded`；被收窄的集结点 `CommandAllowed` 仍会在每个被点名的生产者上触发 `Commanded`；玩家的 SUSPEND、移动 PLACE 和墙出售拒绝携带 `id` -1；计划模式之外携带 NavComAux 的 MEGAMISSION 记录、计划路径自己各段的派发和路点删除、以及 Ares 付费两阶段超级武器命令都不触发结果事件（每一段仍按它自己的命令询问 `CommandAllowed`）；模块计划的路径在模块停止后仍留在单位上，直到单位收到别的指令。
 - INI：声音只接受数字；地图 `Wasm.Tags` 警告是对局提示，不是大厅警告；每个触发器的一个模块 `Wasm:` 动作。
 - 6i 读取：`Engage` 使用目标类型自己的护甲（没有 `TargetArmor`），瞬时的 GetFireError 回答（Rearm、Facing、Moving、Busy 等）在射程内读作 `Ok`，可能掩盖后来的 Illegal 检查；`Visible` 对每个客户端使用 `FogOfWar` 下的当前视野，并把隧道单位的涟漪算作可见；`Zone.<MovementZone>` 读取桥面下的地面区域；`Obstructed` 忽略树和单位；有两种同类工厂的电脑所属方报告先建的那座；大多数充能时间下 `ChargePercent` 50 读作 49（SetPercentage 的 f32 0.01）。Rust SDK 还没有作用域 8 或对象视角的 `Find` 辅助函数（直接设置 `Query` 字段）。
 - 两个类别共享的类型名解析到第一个。带区域、类型或所有者的所属方查询回答 `Unsupported`。

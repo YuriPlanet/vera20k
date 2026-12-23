@@ -16,6 +16,17 @@ use crate::sim::combat::TarCom;
 use crate::sim::combat::rof::RearmTimer;
 use crate::sim::movement::FacingClass;
 
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    static LIVE_ROW_VISITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[inline]
+fn note_live_row_visit() {
+    LIVE_ROW_VISITS.with(|count| count.set(count.get() + 1));
+}
+
 /// A live object of [`EntityStore::live_slot`].
 #[derive(Clone, Copy)]
 pub struct LiveSlot<'a> {
@@ -284,16 +295,36 @@ impl EntityStore {
     /// stable-ID slot order with zero ID hashing.
     #[inline]
     pub fn iter_with_core(&self) -> impl DoubleEndedIterator<Item = (u64, &GameEntity, HotCore)> {
-        self.live_rows()
-            .map(|(slot, id, entity)| (id, entity, self.cols.hot.core(slot)))
+        self.live_rows().map(|(slot, id, entity)| {
+            #[cfg(any(test, feature = "test-support"))]
+            note_live_row_visit();
+            (id, entity, self.cols.hot.core(slot))
+        })
     }
 
     /// Iterate live entities paired with their complete [`HotRow`] in ascending
     /// stable-ID slot order with zero ID hashing.
     #[inline]
     pub fn iter_with_hot(&self) -> impl DoubleEndedIterator<Item = (u64, &GameEntity, HotRow)> {
-        self.live_rows()
-            .map(|(slot, id, entity)| (id, entity, self.cols.hot.row(slot)))
+        self.live_rows().map(|(slot, id, entity)| {
+            #[cfg(any(test, feature = "test-support"))]
+            note_live_row_visit();
+            (id, entity, self.cols.hot.row(slot))
+        })
+    }
+
+    /// Reset the test-only count of live rows yielded by `iter_with_core` and
+    /// `iter_with_hot`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reset_live_row_visits_for_test(&self) {
+        LIVE_ROW_VISITS.with(|count| count.set(0));
+    }
+
+    /// The live rows yielded by `iter_with_core` and `iter_with_hot` since the
+    /// last reset (test builds only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn live_row_visits_for_test(&self) -> u64 {
+        LIVE_ROW_VISITS.with(std::cell::Cell::get)
     }
 
     /// Iterate live entities paired with their packed [`HotStatus`] in

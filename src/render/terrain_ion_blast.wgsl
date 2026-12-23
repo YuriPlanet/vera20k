@@ -49,5 +49,5 @@ fn fs_main(input: Output) -> @location(0) vec4f {
     let read = clamp(p + vec2i(round(vec2f(moves.by_byte[byte].xy) * input.zoom)),
         vec2i(0), size - 1);
     let word = textureLoad(old_words, read, 0).r;
-    return vec4f(retail_linear(word), 1);
+    return vec4f(word_linear(word), 1);
 }

@@ -61,17 +61,7 @@ use crate::util::native_x87::{
     MaskedX87Chop53 as X87Chop53, MaskedX87Ordering as X87Ordering, MaskedX87Value,
 };
 
-/// The fire state of an occupied building attacker
-/// ([`super::combat_weapon::is_occupied`]), read in Phase 1. Its weapon is
-/// GetWeapon's, read live ([`super::combat_weapon::get_weapon`]).
-#[derive(Debug, Clone, Copy)]
-pub struct GarrisonSnapshot {
-    /// `+0x69C`, the firing occupant's index: the shot's muzzle port.
-    pub fire_index: i32,
-    /// GetROF's divisor: all occupants (+0x694), or just the anti-air crew
-    /// for a Battle Bunker's air shot.
-    pub occupant_count: i32,
-}
+pub use super::combat_weapon::GarrisonSnapshot;
 
 /// Snapshot of an attacker's state for target scanning.
 /// Extracted to avoid borrow conflicts during entity iteration.
@@ -325,6 +315,10 @@ pub(crate) fn should_retaliate(
     };
     let house = houses.get(&victim.owner());
     let human = house.is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
+    // VERA: a Wasm module's `DisableTargeting` (`ext_state::modifiers`).
+    if victim.module_targeting_disabled() {
+        return false;
+    }
     // `0x007087DD` CanRetaliate; `0x007087EB` a slave (SlaveOwner `+0x2DC`);
     // `0x007087F9` a slaver (SlaveManager `+0x2D8`). A slave freed by its
     // master's death (`0x006B0B73`) retaliates again.

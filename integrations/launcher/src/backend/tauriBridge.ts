@@ -1018,6 +1018,33 @@ export async function fetchLobbyStatus(lobbyUrl?: string | null): Promise<Sessio
   return invoke<SessionStatusEvent>('lobby_status', { lobbyUrl: lobbyUrl ?? null });
 }
 
+/** Native storage owns the original session and launch data. */
+export interface RejoinOffer {
+  matchId: string;
+  mapName: string;
+  expiresEpochMs: number;
+}
+
+export async function fetchRejoinOffer(): Promise<RejoinOffer | null> {
+  return invoke<RejoinOffer | null>('lobby_rejoin_offer');
+}
+
+export async function forgetRejoin(matchId: string): Promise<void> {
+  return invoke('lobby_forget_rejoin', { matchId });
+}
+
+export interface RejoinedGame {
+  pid: number;
+  backToRoom: boolean;
+  hostOptions: Record<string, unknown>;
+  officialRuleset: Record<string, unknown> | null;
+  mapPath: string | null;
+}
+
+export async function rejoinSavedMatch(veraBin: string, ra2Dir: string, matchId: string): Promise<RejoinedGame> {
+  return invoke<RejoinedGame>('lobby_rejoin_saved', { veraBin, ra2Dir, matchId });
+}
+
 export async function fetchRememberedAccount(lobbyUrl?: string | null): Promise<RememberedInfo | null> {
   if (!isTauriRuntime()) return null;
   return invoke<RememberedInfo | null>('lobby_remembered', { lobbyUrl: lobbyUrl ?? null });

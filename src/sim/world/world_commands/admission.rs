@@ -280,7 +280,10 @@ pub fn can_issue_local_command_with(
     if !session.has_custom_control_grants()
         || matches!(
             command,
-            Command::Select { .. } | Command::MoveFlash { .. } | Command::AssignControlGroup { .. }
+            Command::Select { .. }
+                | Command::SelectGesture { .. }
+                | Command::MoveFlash { .. }
+                | Command::AssignControlGroup { .. }
         )
     {
         return command_subject_can_receive_order(
@@ -352,24 +355,47 @@ pub fn can_issue_local_command_with(
     )
 }
 
+/// Treat a computer's Construction Yard as player-controlled for this
+/// order when the player has FullControl or a module issues the order
+/// while a module holds Production (RFC 0001, sections 6i and 6j).
+/// Modules can see unplaced factory products, so only a live yard on the
+/// map qualifies. Match rules and mind control still govern redeployment.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "disjoint narrow borrows of the receiver"
+)]
 pub(super) fn command_delegates_yard_redeploy(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     granted_source: Option<(i8, InternedId)>,
+    module_order: bool,
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    granted_source.is_some_and(|(source, _)| {
-        entities.get(id).is_some_and(|yard| {
-            !owner_is_human(session, houses, yard.owner())
-                && interner
-                    .object_type(yard.type_ref(), rules)
-                    .is_some_and(|object| object.construction_yard)
-                && control_scope_for_source(session, houses, source, yard.owner())
+    if granted_source.is_none() && !module_order {
+        return false;
+    }
+    entities.get_with_status(id).is_some_and(|(yard, status)| {
+        let owner = yard.owner();
+        !owner_is_human(session, houses, owner)
+            && interner
+                .object_type(yard.type_ref(), rules)
+                .is_some_and(|object| object.construction_yard)
+            && (granted_source.is_some_and(|(source, _)| {
+                control_scope_for_source(session, houses, source, owner)
                     == ControlScope::FullControl
-        })
+            }) || (module_order
+                && status.is_active()
+                && !status.in_limbo()
+                && crate::sim::ext_modules::module_claims(
+                    houses,
+                    ext_modules,
+                    owner,
+                    vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+                )))
     })
 }
 
@@ -628,9 +654,10 @@ fn resolve_command_subject<'a>(
         Command::SynchronizedRecord { record } => {
             resolve_native_command_subject(entities, bombs, houses, record, rules)
         }
-        Command::Select { .. } | Command::MoveFlash { .. } | Command::AssignControlGroup { .. } => {
-            CommandSubject::Local
-        }
+        Command::Select { .. }
+        | Command::SelectGesture { .. }
+        | Command::MoveFlash { .. }
+        | Command::AssignControlGroup { .. } => CommandSubject::Local,
     }
 }
 

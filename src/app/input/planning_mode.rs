@@ -32,6 +32,8 @@ pub use crate::app::match_runtime::deferred_effects::plan_commit_command;
 pub struct PlanningInputState {
     active: bool,
     key: Option<KeyCode>,
+    /// Z came up while the mouse was still drawing the last formation.
+    commit_after_drag: bool,
     /// AC4C08: one refusal message and ScoldSound per PlanMgr637270 pass.
     refusal_latched: bool,
     /// PlanMgr AC4BF0, the node a click with nothing selected retains
@@ -119,6 +121,7 @@ impl PlanningInputState {
         };
         // Leaving Planning Mode clears retained highlight, right hover, and press latch.
         if !active {
+            self.commit_after_drag = false;
             self.highlighted_node = None;
             self.pressed_node = None;
             if let Some(held) = self.right_hover.as_mut() {
@@ -283,6 +286,15 @@ pub fn key_edge(
     else {
         return false;
     };
+    // A drag belongs to the plan even if the player releases Z a moment
+    // before the mouse. A fresh press keeps editing the same route.
+    if !active && input.planning().active() && input.formation_line().drawing() {
+        input.planning_mut().commit_after_drag = true;
+        return true;
+    }
+    if active && !repeat {
+        input.planning_mut().commit_after_drag = false;
+    }
     // PlanningModeCommandClass::Execute 0x00536750 passes CL=0 (keyboard).
     set_active(
         input,
@@ -446,6 +458,8 @@ pub fn append_output(
 /// beacons) when an append message queued a forced unselect, and resets the
 /// per-frame refusal latch.
 pub fn frame_pass(ctx: &mut SelectionCtx<'_>, strings: &Strings, sounds: &mut UiSounds) {
+    // Canceled drags and short clicks can end without sending an order.
+    finish_released_drag(ctx.input, &mut ctx.bus, ctx.match_audio, strings);
     let empty =
         selected_planning_actors(ctx.input, ctx.bus.sim_runtime, ctx.bus.rules()).is_empty();
     if let Some(message) = ctx.input.planning_mut().begin_frame_pass(empty) {
@@ -539,17 +553,35 @@ fn set_active(
     }
 }
 
+fn finish_released_drag(
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
+    match_audio: &mut MatchAudioState,
+    strings: &Strings,
+) {
+    if input.planning().commit_after_drag && !input.formation_line().drawing() {
+        set_active(input, bus, match_audio, strings, false, Some(false));
+    }
+}
+
+/// The shared waypoint and how its members get their destinations.
+#[derive(Clone, Copy)]
+pub(super) enum PlanningCell {
+    Click((u16, u16)),
+    Formation((u16, u16)),
+}
+
 /// Encode resolved missions through the planning producer. Building primary
 /// selection keeps its ordinary Event17 route; unsupported actions are
 /// consumed, never downgraded to immediate orders.
-pub fn queue_orders(
+pub(super) fn queue_orders(
     input: &mut MatchInputState,
     bus: &mut CommandBus<'_>,
     match_audio: &mut MatchAudioState,
     strings: &Strings,
     selected: &[u64],
     orders: Vec<CommandEnvelope>,
-    clicked_cell: Option<(u16, u16)>,
+    clicked_cell: Option<PlanningCell>,
 ) -> bool {
     let result = {
         let Some(rt) = bus.sim_runtime.write_sim(SimWrite::Command) else {
@@ -560,13 +592,17 @@ pub fn queue_orders(
         };
         queue_orders_in_sim(&mut rt.simulation, owner, selected, orders, clicked_cell)
     };
-    match result {
+    let admitted = match result {
         Ok(_) => true,
         Err(refusal) => {
             refuse_bus(input.planning_mut(), bus, match_audio, strings, refusal);
             false
         }
+    };
+    if matches!(clicked_cell, Some(PlanningCell::Formation(_))) {
+        finish_released_drag(input, bus, match_audio, strings);
     }
+    admitted
 }
 
 fn queue_orders_in_sim(
@@ -574,7 +610,7 @@ fn queue_orders_in_sim(
     owner: crate::sim::intern::InternedId,
     selected: &[u64],
     orders: Vec<CommandEnvelope>,
-    clicked_cell: Option<(u16, u16)>,
+    waypoint: Option<PlanningCell>,
 ) -> Result<bool, PlanningRefusal> {
     //4ABF7F's selection-wide admission precedes4AE750 for primary clicks
     // and ordinary planned missions. It is not a receiver/encoding guard.
@@ -591,7 +627,11 @@ fn queue_orders_in_sim(
     if !capacity {
         return Err(PlanningRefusal::Capacity);
     }
+    let clicked_cell = waypoint.map(|cell| match cell {
+        PlanningCell::Click(cell) | PlanningCell::Formation(cell) => cell,
+    });
     let mut encoded = Vec::with_capacity(orders.len());
+    let mut planned_members = 0;
     for order in orders {
         if matches!(
             order.payload,
@@ -620,8 +660,14 @@ fn queue_orders_in_sim(
             continue;
         };
         encoded.push(CommandEnvelope::synchronized(record, order.execute_tick));
+        planned_members += 1;
     }
-    submit_plan_click(sim, encoded)
+    // A unit that cannot move to its slot (for example, a deployed tank)
+    // must not leave half the selection on a different planning path.
+    if matches!(waypoint, Some(PlanningCell::Formation(_))) && planned_members != selected.len() {
+        return Err(PlanningRefusal::Heterogeneous);
+    }
+    submit_plan_click(sim, encoded, waypoint)
 }
 
 // A click must leave room for releasing the key. A partially queued group
@@ -629,19 +675,19 @@ fn queue_orders_in_sim(
 fn submit_plan_click(
     sim: &mut crate::sim::world::Simulation,
     commands: Vec<CommandEnvelope>,
+    waypoint: Option<PlanningCell>,
 ) -> Result<bool, PlanningRefusal> {
     if commands.is_empty() {
         return Ok(false);
     }
-    // A relay can stamp several clicks with the same execution frame.
-    // All lockstep edits must use their issue frame for waypoint sharing
-    // and run in submission order, even when the selection size changes.
-    let commands = if sim.session().execution_topology().is_lockstep()
-        || commands.len() > crate::sim::command_queue::OUT_LIST_CAPACITY
-    {
-        crate::sim::command::planning_batch::pack(commands)
+    // Raw missions are staged until after batches and commits. Keep
+    // object orders, ground clicks and drags in issue order even offline.
+    // Generated moves still spread when their leg starts.
+    // Lockstep batches also retain the issue frame across relay restamps.
+    let commands = if matches!(waypoint, Some(PlanningCell::Formation(_))) {
+        crate::sim::command::planning_batch::pack_formation(commands)
     } else {
-        commands
+        crate::sim::command::planning_batch::pack(commands)
     };
     if commands.len() >= sim.available_local_command_slots() || !sim.issue_local_commands(commands)
     {
@@ -989,7 +1035,7 @@ pub fn connect_at_cursor(
                 Some(CommandEnvelope::synchronized(record, sim.session().tick()))
             })
             .collect();
-        match submit_plan_click(sim, commands) {
+        match submit_plan_click(sim, commands, None) {
             Ok(issued) => collected = issued || !sim.session().has_custom_control_grants(),
             Err(refusal) => {
                 if input.planning_mut().admit_refusal() {
@@ -1420,8 +1466,19 @@ mod tests {
             .collect();
         assert!(queue_orders_in_sim(&mut sim, local, &[43, 42], orders.clone(), None).unwrap());
         let pending = sim.pending_command_snapshot();
-        assert_eq!(pending.len(), 2);
-        for (planned, ordinary) in pending.iter().zip(&orders) {
+        assert_eq!(pending.len(), 1);
+        let Command::SynchronizedRecord { record } = &pending[0].payload else {
+            panic!("expected a planning batch");
+        };
+        let planned: Vec<_> = crate::sim::command::planning_batch::unpack(record)
+            .unwrap()
+            .map(|record| {
+                sim.decode_native_command_record(&record, pending[0].execute_tick)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(planned.len(), orders.len());
+        for (planned, ordinary) in planned.iter().zip(&orders) {
             assert_eq!(planned.owner, ordinary.owner);
             assert_eq!(planned.execute_tick, ordinary.execute_tick);
             assert_eq!(

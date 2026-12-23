@@ -513,7 +513,7 @@ impl TranslucentShpGpu {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
-        batch: &BatchRenderer,
+        dependencies: &super::TerrainRenderDependencies,
         snapshot_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         let records = UniformWindows::new(
@@ -537,8 +537,8 @@ impl TranslucentShpGpu {
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Translucent SHP replay layout"),
             bind_group_layouts: &[
-                Some(batch.camera_bind_group_layout()),
-                Some(batch.texture_bind_group_layout()),
+                Some(&dependencies.camera_layout),
+                Some(&dependencies.texture_layout),
                 Some(snapshot_layout),
                 Some(records.layout()),
             ],
@@ -743,7 +743,7 @@ impl TerrainDrawRenderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                pass.set_pipeline(&self.snapshot_pipeline);
+                pass.set_pipeline(self.tactical_snapshot_pipeline());
                 pass.set_bind_group(0, &targets.source, &[]);
                 pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
                 pass.draw(0..6, rect_range);
@@ -875,7 +875,7 @@ impl TerrainDrawRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.snapshot_pipeline);
+            pass.set_pipeline(self.tactical_snapshot_pipeline());
             pass.set_bind_group(0, &targets.source, &[]);
             pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
             pass.draw(0..6, rect_range);

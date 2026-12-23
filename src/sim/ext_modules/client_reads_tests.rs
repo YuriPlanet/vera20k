@@ -11,6 +11,7 @@ use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::ext_modules::cell_ref;
 use crate::sim::house_state::HouseState;
 use crate::sim::runtime::{SimResources, SimRuntime};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::intern_rule_type_ids;
 use vera20k_wasm_ext::{Area, MAX_SCAN, NAME_VARIABLE, SCOPE_HOUSES, VarDecl, VarScope};
 
@@ -403,6 +404,45 @@ fn has_kind_adds_the_client_tables() {
         TABLE_CLIENT_ACTION,
         client_action::HOME_CAMERA
     ));
+}
+
+/// A house's `Difficulty` is public; the `Bot*` properties are the
+/// simulation's only, the own house's too. A computer's native row counts
+/// hardest first, while a house a player controls holds the campaign menu
+/// row itself: both read 0 for easy and 2 for hard.
+#[test]
+fn house_difficulty_is_public_and_bot_properties_are_the_simulations() {
+    use crate::sim::house_state::HouseDifficulty;
+    let mut scene = scene();
+    for house in [scene.americans, scene.british, scene.russians] {
+        assert_eq!(
+            read(&scene.player(), house_ref(house), "Difficulty"),
+            (1, Status::Ok),
+            "house {house} plays the normal row"
+        );
+    }
+    // An Easy campaign: the player's row 0, the computer's row 2.
+    for (name, row) in [("Americans", HouseDifficulty::Hard), ("Russians", HouseDifficulty::Easy)] {
+        let id = scene.runtime.simulation.interner().get(name).expect("house");
+        scene
+            .sim_mut()
+            .houses_mut_for_test()
+            .get_mut(&id)
+            .expect("registered")
+            .set_difficulty_for_test(row);
+    }
+    let view = scene.player();
+    assert_eq!(read(&view, house_ref(scene.americans), "Difficulty"), (0, Status::Ok));
+    assert_eq!(read(&view, house_ref(scene.russians), "Difficulty"), (0, Status::Ok));
+    for house in [scene.americans, scene.british, scene.russians] {
+        for name in ["BotStatus", "BotSeat", "BotFile", "BotDigest", "BotFrameOps"] {
+            assert_eq!(
+                read(&view, house_ref(house), name),
+                (0, Status::Refused),
+                "house {house} {name}"
+            );
+        }
+    }
 }
 
 #[test]

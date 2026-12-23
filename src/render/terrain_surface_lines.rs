@@ -21,6 +21,11 @@ impl SurfaceLineBatch {
     pub fn is_empty(self) -> bool {
         self.start == self.end
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn chunk_count(self) -> usize {
+        self.end.saturating_sub(self.start)
+    }
 }
 
 /// Whole-map views can span more than 32767 world pixels. Keep both A
@@ -47,6 +52,10 @@ const _: () = assert!(std::mem::size_of::<Operation>() == 44);
 
 fn packed_rgb(rgb: [u8; 3]) -> u32 {
     u32::from(rgb[0]) | (u32::from(rgb[1]) << 8) | (u32::from(rgb[2]) << 16)
+}
+
+fn packed_rgb_sum(rgb: u32) -> u32 {
+    (rgb & 255) + ((rgb >> 8) & 255) + ((rgb >> 16) & 255)
 }
 
 /// Opaque stores over a rectangle clipped to the logical surface; with an A
@@ -220,6 +229,12 @@ fn raster_draw(
         // Selected456DD8 always passes equal -500 adjustments. Other native
         // parameter branches remain explicit residuals until a caller ports them.
         assert_eq!(line.z_adjust[0], line.z_adjust[1]);
+        let zoomed_out = viewport.zoom < ZOOM_OUT_SNAP_MAX;
+        let (full_src_w, full_dst_w) = if zoomed_out {
+            crate::render::surface_line::full_intensity_weights(intensity)
+        } else {
+            (0, 0)
+        };
         antialiased_line(
             line.from,
             line.to,
@@ -235,6 +250,28 @@ fn raster_draw(
                 // logical primary's center after presentation zoom, never the
                 // secondary output's depth. Native parity is zoom1.
                 let gate = target_sample(pair[0].primary);
+                if zoomed_out {
+                    // When zoomed out, collapse the 2-pixel AA pair onto a
+                    // single mode-3 primary blend so rays stay symmetric and
+                    // continuous without cross-pixel mode-5 dependency flushes
+                    // or horizontal ray erasure.
+                    emit(&[(
+                        pair[0].point,
+                        Operation {
+                            z: u32::from(pair[0].z),
+                            strength: full_src_w,
+                            rgb: packed_rgb(rgb),
+                            a_sample: sample,
+                            mode: 3,
+                            destination_weight: full_dst_w,
+                            gate_x: gate[0],
+                            gate_y: gate[1],
+                            source_x: 0,
+                            source_y: 0,
+                        },
+                    )]);
+                    return;
+                }
                 let operations = pair.map(|pixel| {
                     let source = target_sample(pixel.destination_source);
                     (
@@ -536,6 +573,19 @@ fn a_binding(
     })
 }
 
+/// Slack below 100% zoom so wheel notches returning near 1.0 stay on the exact
+/// 1x surface-line path (matching the world shader exactness threshold).
+const ZOOM_OUT_SNAP_MAX: f32 = 1.0 - 1e-4;
+
+/// Map a logical surface-line pixel to its covering target screen pixel when
+/// zoomed out (`zoom < ZOOM_OUT_SNAP_MAX`), matching `raster_draw`'s `target_sample`.
+fn zoomed_out_target_pixel(point: [i32; 2], zoom: f32, subpixel_offset: [f32; 2]) -> [i32; 2] {
+    [
+        ((point[0] as f32 + 0.5) * zoom + subpixel_offset[0]).floor() as i32,
+        ((point[1] as f32 + 0.5) * zoom + subpixel_offset[1]).floor() as i32,
+    ]
+}
+
 impl SurfaceLineGpu {
     pub(super) fn new(
         device: &wgpu::Device,
@@ -656,6 +706,26 @@ impl SurfaceLineGpu {
         if self.work.is_empty() {
             return;
         }
+        // When zoomed out (`zoom < 1.0`), a `zoom`-sized quad can miss screen
+        // pixel centers and break 1-px selection brackets, lasers, and trails
+        // into sparse specks. Snap operations to their covering 1x1 target
+        // screen pixel and group by target pixel so lines stay continuous and
+        // overlapping draws composite in order.
+        let zoomed_out = zoom < ZOOM_OUT_SNAP_MAX;
+        if zoomed_out {
+            let sub = self.subpixel_offset;
+            let max_x = size[0] as i32;
+            let max_y = size[1] as i32;
+            self.work.retain_mut(|(point, _)| {
+                let px = zoomed_out_target_pixel(*point, zoom, sub);
+                *point = px;
+                px[0] >= 0 && px[1] >= 0 && px[0] < max_x && px[1] < max_y
+            });
+            if self.work.is_empty() {
+                self.written.clear();
+                return;
+            }
+        }
         // Stable sort is a dependency grouping, never a reordering at a pixel.
         // Only the staged chunk is sorted and written here: batches before this
         // one keep their own buffers, so repeated calls across a wave pile-on
@@ -671,25 +741,43 @@ impl SurfaceLineGpu {
             while end < self.work.len() && self.work[end].0 == point {
                 end += 1;
             }
+            let op_start = self.operations.len() as u32;
             self.operations
                 .extend(self.work[start..end].iter().map(|(_, op)| *op));
-            let x = point[0] as f32 * zoom + self.subpixel_offset[0];
-            let y = point[1] as f32 * zoom + self.subpixel_offset[1];
-            self.instances.push(PixelInstance {
-                rect: [
-                    x / size[0] as f32 * 2.0 - 1.0,
-                    1.0 - y / size[1] as f32 * 2.0,
-                    zoom / size[0] as f32 * 2.0,
-                    -zoom / size[1] as f32 * 2.0,
-                ],
-                span: [start as u32, (end - start) as u32],
-            });
-            self.cover.add(
-                x.floor().max(0.) as u32,
-                y.floor().max(0.) as u32,
-                (x + zoom).ceil().max(0.) as u32,
-                (y + zoom).ceil().max(0.) as u32,
-            );
+            if zoomed_out {
+                let x = point[0] as f32;
+                let y = point[1] as f32;
+                self.instances.push(PixelInstance {
+                    rect: [
+                        x / size[0] as f32 * 2.0 - 1.0,
+                        1.0 - y / size[1] as f32 * 2.0,
+                        2.0 / size[0] as f32,
+                        -2.0 / size[1] as f32,
+                    ],
+                    span: [op_start, (end - start) as u32],
+                });
+                let ux = point[0] as u32;
+                let uy = point[1] as u32;
+                self.cover.add(ux, uy, ux + 1, uy + 1);
+            } else {
+                let x = point[0] as f32 * zoom + self.subpixel_offset[0];
+                let y = point[1] as f32 * zoom + self.subpixel_offset[1];
+                self.instances.push(PixelInstance {
+                    rect: [
+                        x / size[0] as f32 * 2.0 - 1.0,
+                        1.0 - y / size[1] as f32 * 2.0,
+                        zoom / size[0] as f32 * 2.0,
+                        -zoom / size[1] as f32 * 2.0,
+                    ],
+                    span: [op_start, (end - start) as u32],
+                });
+                self.cover.add(
+                    x.floor().max(0.) as u32,
+                    y.floor().max(0.) as u32,
+                    (x + zoom).ceil().max(0.) as u32,
+                    (y + zoom).ceil().max(0.) as u32,
+                );
+            }
             let pixel = |x: i32, y: i32| {
                 [
                     x.max(0) as u32,
@@ -889,22 +977,25 @@ impl TerrainDrawRenderer {
             .test_operation_limit
             .unwrap_or(limit)
             .clamp(1, limit);
+        let zoomed_out = viewport.zoom < ZOOM_OUT_SNAP_MAX;
         // Only4BC750 pairs can read a neighboring output. Ordinary object
         // extras and Laser/EBolt/Trail calls need no prior-write index. When
-        // rays are possible, index every earlier write in this same batch.
-        let track_dependencies = radials.iter().any(|draw| draw.rays)
-            || draws
-                .clone()
-                .chain(post_trail_draws.iter().copied())
-                .any(|draw| {
-                    matches!(
-                        draw,
-                        SurfaceDraw::Line(SurfaceLine {
-                            blend: SurfaceLineBlend::Antialiased { .. },
-                            ..
-                        })
-                    )
-                });
+        // zoomed out, AA pairs collapse to mode-3 stores so no cross-pixel
+        // mode-5 dependency exists.
+        let track_dependencies = !zoomed_out
+            && (radials.iter().any(|draw| draw.rays)
+                || draws
+                    .clone()
+                    .chain(post_trail_draws.iter().copied())
+                    .any(|draw| {
+                        matches!(
+                            draw,
+                            SurfaceDraw::Line(SurfaceLine {
+                                blend: SurfaceLineBlend::Antialiased { .. },
+                                ..
+                            })
+                        )
+                    }));
         // Tactical6D4669..6D4673 draws LaserDraw, EBolt, then LineTrail.
         // They read the same immutable Z and completed destination. Laser
         // colors and Bolt subdivision consumed Main for this composite;
@@ -944,8 +1035,39 @@ impl TerrainDrawRenderer {
             }
             let first = gpu.active;
             let subpixel_offset = gpu.subpixel_offset;
+            // When zoomed out, consecutive walked pixels of a cumulative-blend
+            // draw (`Mix`/`Add`/`Antialiased`/`Brighten`) collapse onto one
+            // screen pixel; hold the nearest-Z op per pixel so beams/rays stay
+            // continuous without over-brightening or Z-edge dropouts.
+            let mut pending_cumulative: Option<([i32; 2], [i32; 2], Operation)> = None;
             if let Err(error) =
                 raster_draw(draw, viewport, size, subpixel_offset, &mut |operations| {
+                    if zoomed_out {
+                        if operations.len() == 1 && matches!(operations[0].1.mode, 0 | 1 | 3 | 8) {
+                            let (point, op) = operations[0];
+                            let px = zoomed_out_target_pixel(point, viewport.zoom, subpixel_offset);
+                            if let Some((prev_px, ref mut prev_pt, ref mut prev_op)) =
+                                pending_cumulative
+                            {
+                                if prev_px == px && prev_op.mode == op.mode {
+                                    if op.z < prev_op.z {
+                                        *prev_pt = point;
+                                        *prev_op = op;
+                                    }
+                                    return;
+                                }
+                                let flushed = (*prev_pt, *prev_op);
+                                pending_cumulative = Some((px, point, op));
+                                store(gpu, &[flushed]);
+                                return;
+                            }
+                            pending_cumulative = Some((px, point, op));
+                            return;
+                        }
+                        if let Some((_, prev_pt, prev_op)) = pending_cumulative.take() {
+                            store(gpu, &[(prev_pt, prev_op)]);
+                        }
+                    }
                     store(gpu, operations)
                 })
             {
@@ -956,6 +1078,8 @@ impl TerrainDrawRenderer {
                 gpu.work.clear();
                 gpu.written.clear();
                 log::warn!("Wave unsupported native raster domain {error:?}: {draw:?}");
+            } else if let Some((_, prev_pt, prev_op)) = pending_cumulative.take() {
+                store(gpu, &[(prev_pt, prev_op)]);
             }
             if wave {
                 // Native traversal is retained before size-driven chunks.
@@ -964,30 +1088,125 @@ impl TerrainDrawRenderer {
                 gpu.upload(device, queue, viewport.zoom, size);
             }
         };
+        let mut laser_dedup_index: crate::util::lookup_hash::LookupMap<[i32; 2], usize> =
+            Default::default();
+        let mut laser_dedup_ops: Vec<([i32; 2], Operation)> = Vec::new();
         for laser in lasers {
             if laser.duration > 0 {
-                laser.lines(viewport.camera, high_detail(laser.color), |line| {
-                    prepare_draw(&mut self.surface_lines, SurfaceDraw::Line(line));
-                });
+                if zoomed_out {
+                    laser_dedup_index.clear();
+                    laser_dedup_ops.clear();
+                    let subpixel_offset = self.surface_lines.subpixel_offset;
+                    laser.lines(viewport.camera, high_detail(laser.color), |line| {
+                        if matches!(line.blend, SurfaceLineBlend::Add(_)) {
+                            let _ = raster_draw(
+                                SurfaceDraw::Line(line),
+                                viewport,
+                                size,
+                                subpixel_offset,
+                                &mut |operations| {
+                                    for &(point, op) in operations {
+                                        let px = zoomed_out_target_pixel(
+                                            point,
+                                            viewport.zoom,
+                                            subpixel_offset,
+                                        );
+                                        if let Some(&idx) = laser_dedup_index.get(&px) {
+                                            let cur = laser_dedup_ops[idx].1;
+                                            let new_key =
+                                                (packed_rgb_sum(op.rgb), std::cmp::Reverse(op.z));
+                                            let cur_key =
+                                                (packed_rgb_sum(cur.rgb), std::cmp::Reverse(cur.z));
+                                            if new_key > cur_key {
+                                                laser_dedup_ops[idx] = (point, op);
+                                            }
+                                        } else {
+                                            let idx = laser_dedup_ops.len();
+                                            laser_dedup_ops.push((point, op));
+                                            laser_dedup_index.insert(px, idx);
+                                        }
+                                    }
+                                },
+                            );
+                        } else {
+                            prepare_draw(&mut self.surface_lines, SurfaceDraw::Line(line));
+                        }
+                    });
+                    for &(point, op) in &laser_dedup_ops {
+                        store(&mut self.surface_lines, &[(point, op)]);
+                    }
+                } else {
+                    laser.lines(viewport.camera, high_detail(laser.color), |line| {
+                        prepare_draw(&mut self.surface_lines, SurfaceDraw::Line(line));
+                    });
+                }
             }
         }
         for draw in draws {
             prepare_draw(&mut self.surface_lines, draw);
         }
-        for &segment in segments {
-            let line = segment.project(viewport.camera);
-            prepare_draw(
-                &mut self.surface_lines,
-                SurfaceDraw::Line(SurfaceLine {
-                    from: line.from,
-                    to: line.to,
-                    z_adjust: line.z_adjust,
-                    blend: SurfaceLineBlend::Mix {
-                        rgb: segment.color,
-                        strength: line.strength,
+        if zoomed_out {
+            let subpixel_offset = self.surface_lines.subpixel_offset;
+            let mut pending_trail: Option<([i32; 2], [i32; 2], Operation)> = None;
+            for &segment in segments {
+                let line = segment.project(viewport.camera);
+                let _ = raster_draw(
+                    SurfaceDraw::Line(SurfaceLine {
+                        from: line.from,
+                        to: line.to,
+                        z_adjust: line.z_adjust,
+                        blend: SurfaceLineBlend::Mix {
+                            rgb: segment.color,
+                            strength: line.strength,
+                        },
+                    }),
+                    viewport,
+                    size,
+                    subpixel_offset,
+                    &mut |operations| {
+                        for &(point, op) in operations {
+                            let px = zoomed_out_target_pixel(point, viewport.zoom, subpixel_offset);
+                            if let Some((prev_px, ref mut prev_pt, ref mut prev_op)) = pending_trail
+                            {
+                                if prev_px == px && prev_op.rgb == op.rgb && prev_op.mode == op.mode
+                                {
+                                    if (op.strength, std::cmp::Reverse(op.z))
+                                        > (prev_op.strength, std::cmp::Reverse(prev_op.z))
+                                    {
+                                        *prev_pt = point;
+                                        *prev_op = op;
+                                    }
+                                    continue;
+                                }
+                                let flushed = (*prev_pt, *prev_op);
+                                pending_trail = Some((px, point, op));
+                                store(&mut self.surface_lines, &[flushed]);
+                                continue;
+                            }
+                            pending_trail = Some((px, point, op));
+                        }
                     },
-                }),
-            );
+                );
+            }
+            if let Some((_, prev_pt, prev_op)) = pending_trail {
+                store(&mut self.surface_lines, &[(prev_pt, prev_op)]);
+            }
+        } else {
+            for &segment in segments {
+                let line = segment.project(viewport.camera);
+                prepare_draw(
+                    &mut self.surface_lines,
+                    SurfaceDraw::Line(SurfaceLine {
+                        from: line.from,
+                        to: line.to,
+                        z_adjust: line.z_adjust,
+                        blend: SurfaceLineBlend::Mix {
+                            rgb: segment.color,
+                            strength: line.strength,
+                        },
+                    }),
+                );
+            }
         }
         //Tactical6D4678 draws RadBeam after trails and before selected radials.
         for &draw in post_trail_draws {
@@ -1100,7 +1319,7 @@ impl TerrainDrawRenderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                pass.set_pipeline(&self.snapshot_pipeline);
+                pass.set_pipeline(self.tactical_snapshot_pipeline());
                 pass.set_bind_group(0, &targets.source, &[]);
                 pass.set_vertex_buffer(0, self.rects.buffer(rect_chunk).slice(..));
                 pass.draw(0..6, rect_range.clone());

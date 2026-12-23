@@ -67,9 +67,10 @@ fn fs_main(input: Output) -> @location(0) vec4f {
         if op.mode == 7u || op.mode == 9u {
             if op.z < old_z {
                 let source = textureLoad(old_words,vec2i(op.source_x,op.source_y),0).r;
-                let red = i32((source >> 11u) & 31u) << 3u;
-                let green = i32((source >> 5u) & 63u) << 2u;
-                let blue = i32(source & 31u) << 3u;
+                let source_rgb = vec3i(word_to_rgb8(source));
+                let red = source_rgb.r;
+                let green = source_rgb.g;
+                let blue = source_rgb.b;
                 if op.mode == 9u {
                     //Sonic75EEB2..75EF19 preserves red and brightens G/B.
                     let g = min(255,green + ((op.strength * green) >> 8u));
@@ -93,8 +94,7 @@ fn fs_main(input: Output) -> @location(0) vec4f {
         if op.mode == 11u {
             if op.z < old_z {
                 let source = textureLoad(old_words,vec2i(op.source_x,op.source_y),0).r;
-                let channel = vec3i(i32((source >> 11u) & 31u) << 3u,
-                    i32((source >> 5u) & 63u) << 2u, i32(source & 31u) << 3u);
+                let channel = vec3i(word_to_rgb8(source));
                 let added = vec3i(bitcast<i32>(op.rgb), op.a_x, op.gate_y);
                 let scale = vec3i(op.strength, op.destination_weight, op.gate_x);
                 let lit = clamp(channel + added + ((channel * scale) >> vec3u(16u)),
@@ -147,8 +147,7 @@ fn fs_main(input: Output) -> @location(0) vec4f {
             //contains every preceding write and the pair remains atomic.
             word = textureLoad(old_words,vec2i(op.source_x,op.source_y),0).r;
         }
-        let dst = vec3i(i32((word >> 11u) & 31u) << 3u,
-            i32((word >> 5u) & 63u) << 2u, i32(word & 31u) << 3u);
+        let dst = vec3i(word_to_rgb8(word));
         let src = vec3i(i32(op.rgb & 255u),i32((op.rgb >> 8u) & 255u),i32((op.rgb >> 16u) & 255u));
         var lit: vec3i;
         if op.mode == 8u {
@@ -190,5 +189,5 @@ fn fs_main(input: Output) -> @location(0) vec4f {
         touched = true;
     }
     if !touched { discard; }
-    return vec4f(retail_linear(word),1);
+    return vec4f(word_linear(word),1);
 }

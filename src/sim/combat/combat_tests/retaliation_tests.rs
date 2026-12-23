@@ -551,12 +551,13 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
     let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[InfantryTypes]\n[VehicleTypes]\n0=SOURCE\n1=MTNK\n2=HOTMTNK\n[AircraftTypes]\n\
          [BuildingTypes]\n[Warheads]\n0=HitWH\n[Particles]\n0=GreySmoke\n1=HotSmoke\n\
-         [ParticleSystems]\n0=SmallGreySSys\n1=HotSys\n\
+         [ParticleSystems]\n0=SmallGreySSys\n1=HotSys\n2=GreyAlt\n\
          [SOURCE]\nStrength=200\nArmor=heavy\n\
-         [MTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=SmallGreySSys\n\
+         [MTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=SmallGreySSys,GreyAlt\n\
          [HOTMTNK]\nStrength=300\nArmor=heavy\nDamageParticleSystems=HotSys\n\
          [HitWH]\nCellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [SmallGreySSys]\nBehavesLike=Smoke\nHoldsWhat=GreySmoke\n\
+         [GreyAlt]\nBehavesLike=Smoke\nHoldsWhat=GreySmoke\n\
          [GreySmoke]\nBehavesLike=Smoke\n{particle_keys}\
          [HotSys]\nBehavesLike=Smoke\nHoldsWhat=HotSmoke\n\
          [HotSmoke]\nBehavesLike=Smoke\nDamage=5\n\
@@ -565,6 +566,10 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
     .expect("damage-Smoke receiver fixture");
     let mut sim = crate::sim::world::Simulation::new();
     present_effect_anims(&mut sim.effect_anims);
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(16, 16));
+    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_flat_ground_grid(
+        16,
+    ));
     let source = sim
         .spawn_object("SOURCE", "SourceHouse", 6, 5, 0, &rules)
         .unwrap();
@@ -573,6 +578,8 @@ fn smoke_receiver(particle_keys: &str) -> (RuleSet, crate::sim::world::Simulatio
         .unwrap();
     let owners = [source, victim].map(|id| sim.substrate.entities.get(id).unwrap().owner());
     register_computer_houses(&mut sim.houses, &owners);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
     *sim.substrate.entities.health_mut_for_test(victim).unwrap() = Health::new(180);
     (rules, sim, source, victim)
 }
@@ -602,38 +609,192 @@ fn smoke_hit(
     );
 }
 
-/// A save keeps no presentation smoke (docs/en/scale-benchmark.md): the loaded
-/// world has neither the smoke nor its link. A hit makes a smoke only when it
-/// takes the object into yellow or red (the result of
-/// `ObjectClass::ReceiveDamage @ 0x005F5390`), so the yellow tank smokes again
-/// from the hit that makes it red, not from one that keeps it yellow.
+/// A save keeps no presentation smoke (docs/en/scale-benchmark.md), but a
+/// player load rebuilds it from the loaded health: a yellow or red object
+/// smokes again without another hit. The rebuilt system stays presentation
+/// only, so the simulation hash and the Scenario RNG stream do not change.
 #[test]
-fn a_load_drops_a_presentation_smoke_until_a_hit_makes_it_red() {
-    use crate::sim::snapshot::GameSnapshot;
-    let (rules, mut sim, source, victim) = smoke_receiver("");
-    smoke_hit(&rules, &mut sim, source, victim, 60);
+fn a_player_load_rebuilds_a_presentation_smoke_without_another_hit() {
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+    for (damage, was_cloaked, label) in [
+        (60, false, "yellow"),
+        (110, false, "red"),
+        (60, true, "uncloaking"),
+    ] {
+        let (rules, mut sim, source, victim) = smoke_receiver("");
+        if was_cloaked {
+            let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+            cloak.set_state_for_test(2);
+            sim.substrate.entities.install_cloak_record(victim, cloak);
+        }
+        smoke_hit(&rules, &mut sim, source, victim, damage);
+        assert_eq!(
+            sim.entities().health(victim).unwrap().current(),
+            180 - damage,
+            "{label}"
+        );
+        assert!(
+            sim.particle_systems()
+                .presented_damage_smoke(victim)
+                .is_some(),
+            "{label}: the hit starts presentation smoke"
+        );
+
+        let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
+        let terrain = sim.map.resolved_terrain.as_ref().expect("terrain").clone();
+        let mut loaded = GameSnapshot::load(&bytes)
+            .expect("load")
+            .restore_player_world(
+                crate::sim::world::SnapshotProcessState::Live(&sim),
+                &rules,
+                terrain,
+                Default::default(),
+                PlayerSaveCells::FixtureBaseline,
+            )
+            .expect("player world restores")
+            .0;
+        if was_cloaked {
+            assert_eq!(loaded.substrate.entities.cloak(victim).unwrap().state(), 3);
+        }
+        let systems = loaded.particle_systems();
+        assert!(
+            systems.is_empty(),
+            "{label}: the save keeps no shared smoke"
+        );
+        assert_eq!(
+            systems.presented_systems().count(),
+            1,
+            "{label}: the load rebuilds one presentation smoke"
+        );
+        let smoke = systems
+            .presented_damage_smoke(victim)
+            .unwrap_or_else(|| panic!("{label}: the loaded object smokes without a hit"));
+        assert_eq!(systems.get(smoke).unwrap().owner_entity(), Some(victim));
+        assert_eq!(
+            loaded
+                .substrate
+                .entities
+                .get(victim)
+                .unwrap()
+                .seldom
+                .damage_smoke_system_id
+                .system(),
+            None,
+            "{label}: the shared slot stays empty"
+        );
+
+        // Retire the rebuilt picture and rebuild it again to show the
+        // construction itself changes neither the hash nor the Scenario RNG.
+        loaded.substrate.particle_systems.retire_presented(smoke);
+        let hash = loaded.state_hash();
+        let rng = crate::util::save_codec::serialize(&loaded.scenario_rng).expect("rng bytes");
+        let visual_rng = loaded
+            .substrate
+            .particle_systems
+            .presented_rng()
+            .logical_state();
+        loaded.restore_presented_damage_smoke_after_load(&rules);
+        assert_ne!(
+            loaded
+                .substrate
+                .particle_systems
+                .presented_rng()
+                .logical_state(),
+            visual_rng,
+            "choosing between two smoke systems draws from the presentation stream"
+        );
+        assert!(
+            loaded
+                .particle_systems()
+                .presented_damage_smoke(victim)
+                .is_some(),
+            "{label}: the rebuild is repeatable"
+        );
+        assert_eq!(
+            loaded.state_hash(),
+            hash,
+            "{label}: presentation smoke is not hashed"
+        );
+        assert_eq!(
+            crate::util::save_codec::serialize(&loaded.scenario_rng).expect("rng bytes"),
+            rng,
+            "{label}: presentation smoke draws from its own RNG stream"
+        );
+    }
+}
+
+#[test]
+fn a_visual_link_cannot_suppress_damaging_smoke_after_type_conversion() {
+    let run = |rebuild: bool| {
+        let (rules, mut sim, source, victim) = smoke_receiver("");
+        // Landing exactly at half health does not cross the damage threshold.
+        smoke_hit(&rules, &mut sim, source, victim, 30);
+        if rebuild {
+            sim.restore_presented_damage_smoke_after_load(&rules);
+        }
+        assert_eq!(
+            sim.particle_systems()
+                .presented_damage_smoke(victim)
+                .is_some(),
+            rebuild
+        );
+        let target = crate::rules::superweapon_type::DeliveryType {
+            category: crate::rules::object_type::ObjectCategory::Vehicle,
+            id: "HOTMTNK".to_owned(),
+        };
+        assert!(sim.convert_techno_type(
+            victim,
+            &target,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        smoke_hit(&rules, &mut sim, source, victim, 90);
+        let shared = sim
+            .entities()
+            .get(victim)
+            .unwrap()
+            .seldom
+            .damage_smoke_system_id
+            .system()
+            .expect("damaging smoke uses the shared slot");
+        assert_eq!(sim.particle_systems().presented_damage_smoke(victim), None);
+        assert_eq!(
+            sim.particle_systems().get(shared).unwrap().owner_entity(),
+            Some(victim)
+        );
+        let hash = sim.state_hash();
+        sim.restore_presented_damage_smoke_after_load(&rules);
+        assert_eq!(sim.particle_systems().presented_damage_smoke(victim), None);
+        assert_eq!(sim.state_hash(), hash);
+        (shared, hash, sim.scenario_rng.logical_state())
+    };
+    assert_eq!(run(false), run(true));
+}
+
+#[test]
+fn rebuilding_smoke_at_the_map_edge_preserves_the_shared_fallback_cell() {
+    let (rules, mut sim, _, victim) = smoke_receiver("");
+    sim.substrate
+        .entities
+        .health_mut_for_test(victim)
+        .unwrap()
+        .set_for_test(120);
+    // A height lookup beyond this 16-cell grid uses the fallback cell.
+    let position = &mut sim.substrate.entities.get_mut(victim).unwrap().position;
+    position.set_ry_for_test(20);
+    position.set_exact_z_leptons_for_test(Some(32));
+    let cell = sim.effective_shared_cell_dummy();
+    cell.stamp_coord(-2, 7);
+    let before = cell.state_words();
+
+    sim.restore_presented_damage_smoke_after_load(&rules);
+
+    assert_eq!(cell.state_words(), before);
     assert!(
         sim.particle_systems()
             .presented_damage_smoke(victim)
             .is_some()
     );
-
-    let bytes = GameSnapshot::save(&sim, 0, 0, "test_map", 0);
-    let mut sim = GameSnapshot::load(&bytes).expect("load").sim;
-    let systems = sim.particle_systems();
-    assert_eq!(systems.presented_systems().count(), 0, "a save keeps none");
-    assert_eq!(systems.presented_damage_smoke(victim), None);
-    assert!(systems.is_empty());
-
-    smoke_hit(&rules, &mut sim, source, victim, 1);
-    assert_eq!(sim.particle_systems().presented_systems().count(), 0);
-    // 119 to 69 of 300, under ConditionRed's 75.
-    smoke_hit(&rules, &mut sim, source, victim, 50);
-    let systems = sim.particle_systems();
-    let smoke = systems
-        .presented_damage_smoke(victim)
-        .expect("the hit that makes it red smokes");
-    assert_eq!(systems.get(smoke).unwrap().owner_entity(), Some(victim));
 }
 
 #[test]

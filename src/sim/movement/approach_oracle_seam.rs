@@ -17,25 +17,25 @@ thread_local! {
 
 /// Install one declared answer per Approach call the replayed step's native
 /// packet intercepted, in call order.
-pub(crate) fn install_approach_returns(returns: &[i32]) {
+pub fn install_approach_returns(returns: &[i32]) {
     APPROACH_RETURNS.with(|answers| {
         *answers.borrow_mut() = returns.to_vec();
     });
 }
 
 /// Remove the seam, answering how many declared answers were left unused.
-pub(crate) fn finish_approach_returns() -> usize {
+pub fn finish_approach_returns() -> usize {
     APPROACH_RETURNS.with(|answers| std::mem::take(&mut *answers.borrow_mut()).len())
 }
 
 /// Whether a test replay currently has queued Approach return overrides.
-pub(crate) fn has_approach_returns() -> bool {
+pub fn has_approach_returns() -> bool {
     APPROACH_RETURNS.with(|answers| !answers.borrow().is_empty())
 }
 
 /// The declared answer for one Approach call; None when the row supplies no
 /// answer for it, and the real body runs.
-pub(crate) fn take_approach_return() -> Option<i32> {
+pub fn take_approach_return() -> Option<i32> {
     APPROACH_RETURNS.with(|answers| {
         let mut answers = answers.borrow_mut();
         (!answers.is_empty()).then(|| answers.remove(0))

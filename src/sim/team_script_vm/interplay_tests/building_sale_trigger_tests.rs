@@ -168,6 +168,7 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
     let format = map.basic.new_ini_format.unwrap_or(0);
     let cliff = rules.general.cliff_back_impassability;
     crate::sim::runtime::finalize_and_populate_staged_authored_scenario(
+        crate::sim::runtime::ScenarioPurpose::Play,
         &mut sim,
         &mut map,
         terrain_fill,
@@ -183,6 +184,7 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
         &descriptor.theater,
         crate::map::basic::BridgeDestroyabilityMode::CampaignOrEditor,
         &descriptor,
+        crate::sim::smudge_grid::MapSmudgePlacement::Authored,
         |_, _| {}, // FreshScenarioPrefix already constructed the authored House roster.
     )
     .expect("physical terrain, objects and their authored Tags");

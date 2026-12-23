@@ -136,10 +136,11 @@ pub fn describe<T: DeserializeOwned>() -> Result<String, Error> {
     tracer.finish(&root)
 }
 
-/// Describe `T` without the fields and variants `previous` lacks. Where no
-/// saved type was renamed, regrouped or widened since `previous` was written,
-/// this is the text [`describe`] gave its writer, so equal texts prove that
-/// `previous` names everything added since, and nothing else.
+/// Describe `T` without the fields and variants `previous` lacks and with the
+/// lists it stored as bytes. Where no saved type was renamed or regrouped since
+/// `previous` was written, this is the text [`describe`] gave its writer, so
+/// equal texts prove that `previous` names every change since, and nothing
+/// else.
 #[cfg(any(test, feature = "test-support"))]
 pub fn describe_previous<T: DeserializeOwned>(
     previous: &super::PreviousLayout,
@@ -210,6 +211,15 @@ impl Layout {
             }
             (Layout::Tuple(this), Layout::Tuple(other)) => merge_all(this, other),
             _ => None,
+        }
+    }
+
+    /// Undo the widening of a list from bytes to 16-bit elements. Anything
+    /// else stays, so its description shows that it was no such list.
+    #[cfg(any(test, feature = "test-support"))]
+    fn narrow(&mut self) {
+        if *self == Layout::Seq(Box::new(Layout::Leaf("u16"))) {
+            *self = Layout::Seq(Box::new(Layout::Leaf("u8")));
         }
     }
 
@@ -472,8 +482,8 @@ impl Tracer {
     }
 
     /// Drop the fields and variants `previous` lacks from every struct and
-    /// enum of that name. A type only they reached leaves the description
-    /// with them.
+    /// enum of that name, and narrow the lists it stored as bytes. A type only
+    /// the dropped ones reached leaves the description with them.
     #[cfg(any(test, feature = "test-support"))]
     fn forget(&mut self, previous: &super::PreviousLayout) {
         let lists = [
@@ -489,6 +499,11 @@ impl Tracer {
                             .iter()
                             .any(|list| super::lacks(list, node.name, field))
                     });
+                    for (field, layout) in fields {
+                        if previous.widened_fields.contains(&(node.name, *field)) {
+                            layout.narrow();
+                        }
+                    }
                 }
                 Container::Struct(_) => {}
                 Container::Enum { variants, shapes } => {
