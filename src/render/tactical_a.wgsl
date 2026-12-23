@@ -183,7 +183,7 @@ fn remembered_ground(rgb: vec3f, fog: f32, world: vec2f, height: f32) -> vec3f {
     let mist = clamp(base + vec3f(0.91, 0.98, 1.08) * light, vec3f(0.0), vec3f(1.0));
     // Retain a little more contrast at the sight boundary than across
     // broad stretches of remembered terrain.
-    return mix(rgb, mist, 0.56 + 0.11 * fringe);
+    return mix(rgb, mist, 0.58 + 0.12 * fringe);
 }
 
 // Continuous encoded-sRGB lighting evaluation driven by the sub-cell lepton
@@ -222,8 +222,8 @@ fn smooth_lit_encoded(
         }
     }
     // The stock fog costs about 31 light levels after the translucent
-    // adjustment. Return a quarter and never lift lamps above neutral.
-    let lift = 0.25 * min(31.0 * fog, max(127.0 - a_f, 0.0));
+    // adjustment. Lift the mist a little without brightening clear ground.
+    let lift = 0.17 * min(31.0 * fog, max(127.0 - a_f, 0.0));
     let a_factor = (a_f + lift) / 127.0;
 
     // `PaletteLight` stores exact 16-bit fixed-point RGB (`65535 == 1.0`) in

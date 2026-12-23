@@ -54,7 +54,7 @@ pub enum CellVisibilityState {
 /// Rebuild the local view on installation, restore and each committed tick.
 /// The same view is used for input, world drawing and the minimap.
 pub fn prepare_fog_view(sim: &mut Simulation, rules: &RuleSet, config: &Config, owner: &str) {
-    if sim.prepare_fog_view_for(owner) && config.translucent_fog_enabled() {
+    if sim.prepare_fog_view_for(owner) && config.translucent_fog_enabled(sim.session()) {
         sim.prepare_skirmish_unit_fog(owner, rules);
     }
 }
@@ -121,7 +121,7 @@ pub fn translucent_fog_viewer_for(
     local_owner: Option<&str>,
     sim: &Simulation,
 ) -> Option<InternedId> {
-    if !config.translucent_fog_enabled() || sandbox_full_visibility {
+    if !config.translucent_fog_enabled(sim.session()) || sandbox_full_visibility {
         return None;
     }
     sim.interner().get(local_owner?)

@@ -1501,7 +1501,6 @@ pub(super) fn update_minimap(
     local_owner: Option<&str>,
 ) {
     let full_visibility = match_state.sandbox_full_visibility();
-    let translucent_fog = config.translucent_fog_enabled();
     let beacon_draws = crate::app::match_runtime::beacons::draws(
         match_state.match_presentation.beacons(),
         match_state.sim_runtime,
@@ -1546,7 +1545,7 @@ pub(super) fn update_minimap(
                 view.resolved_terrain(),
                 beacon_art.map(|art| (art, beacon_draws.as_slice())),
                 colors.relation_color_generation(),
-                translucent_fog && effective_fog_of_war,
+                effective_fog_of_war && config.translucent_fog_enabled(view.session()),
             ))
         });
         match transaction {

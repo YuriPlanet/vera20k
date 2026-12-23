@@ -420,8 +420,8 @@ pub struct GraphicsConfig {
     /// Retained for sealed capture checks. Interactive sparkles follow the
     /// Options page's DetailLevel.
     pub extra_animations: bool,
-    /// VERA presentation option: show terrain through translucent fog while
-    /// concealing unseen enemy objects. Off by default for the retail look.
+    /// Opt in to mist outside local skirmishes with Fog of War, which
+    /// always show mist regardless of this setting.
     pub translucent_fog: bool,
     /// VERA presentation option: draw buildings on terrain level 15 and up at
     /// their tile row (`locomotor_visual::building_terrain_correction`). Off

@@ -5,6 +5,7 @@
 //! after.
 
 use crate::render::locomotor_visual::HighTerrainLift;
+use crate::sim::scenario_session::ScenarioSession;
 use crate::util::config::GameConfig;
 use crate::util::play_profiles::ActiveModProfile;
 
@@ -56,11 +57,14 @@ impl Config {
         self.active_mod_profile.as_ref()
     }
 
-    /// Client presentation preference; the simulation never reads this option.
-    pub fn translucent_fog_enabled(&self) -> bool {
-        self.game_config
-            .as_ref()
-            .is_some_and(|config| config.graphics.translucent_fog)
+    /// Local skirmishes with Fog of War always use mist. The launch
+    /// preference still selects translucent rendering in other games.
+    pub fn translucent_fog_enabled(&self, session: &ScenarioSession) -> bool {
+        session.uses_local_skirmish_fog()
+            || self
+                .game_config
+                .as_ref()
+                .is_some_and(|config| config.graphics.translucent_fog)
     }
 
     /// Where buildings on high terrain draw and are picked (`[VERA]
