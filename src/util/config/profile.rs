@@ -153,6 +153,7 @@ impl<'a> StartupIni<'a> {
             map_catalog: root("MapCatalog")?,
         };
         ini.validate().map_err(anyhow::Error::msg)?;
+        let replay = ReplayConfig::default();
         Ok(GameConfig {
             ini,
             paths: PathsConfig {
@@ -181,19 +182,19 @@ impl<'a> StartupIni<'a> {
                 name: self.get("VERA", "PlayerName")?.map(str::to_owned),
             },
             replay: ReplayConfig {
-                compress: self.flag("VERA", "CompressReplays", true)?,
+                compress: self.flag("VERA", "CompressReplays", replay.compress)?,
                 keep_segments: self
                     .get("VERA", "ReplayKeepSegments")?
                     .map(str::parse)
                     .transpose()
                     .context("[VERA] ReplayKeepSegments must be a whole number")?
-                    .unwrap_or(20),
+                    .unwrap_or(replay.keep_segments),
                 keep_plain_segments: self
                     .get("VERA", "ReplayKeepPlain")?
                     .map(str::parse)
                     .transpose()
                     .context("[VERA] ReplayKeepPlain must be a whole number")?
-                    .unwrap_or(5),
+                    .unwrap_or(replay.keep_plain_segments),
             }
             .normalized(),
         })

@@ -110,11 +110,9 @@ impl ReplayConfig {
     pub fn normalized(mut self) -> Self {
         self.keep_segments = self.keep_segments.max(1);
         // Keep at least the newest segment plain: the replay-history archive
-        // reads that exact .json path right after the flush, so gziping it
+        // reads that exact .json path right after the flush, so gzipping it
         // here would make the archive step fail.
-        self.keep_plain_segments = self
-            .keep_plain_segments
-            .clamp(1, self.keep_segments);
+        self.keep_plain_segments = self.keep_plain_segments.clamp(1, self.keep_segments);
         self
     }
 }
