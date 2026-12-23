@@ -147,10 +147,10 @@ impl Simulation {
                 candidates[idx].finish(false, true);
                 continue;
             };
-            // An idle air mover whose classification stayed pure needs the
+            // An idle special mover whose classification stayed pure needs the
             // wrapper only to apply follow-ups left by earlier serial movers.
             // If none are pending and nobody wrote this actor, skip Process.
-            if scratch.deferred_air_rest(stable_id)
+            if scratch.deferred_process_rest(stable_id)
                 && self.substrate.call_follow_ups.is_empty()
                 && !self.substrate.entities.written_this_pass_at(actual_slot)
                 && !module_motion_active(&self.trigger_runtime, &self.ext_modules)

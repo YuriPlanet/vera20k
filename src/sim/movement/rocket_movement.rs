@@ -135,6 +135,16 @@ impl RocketRuntime {
         (STATE_CLIMB..=STATE_DIVE).contains(&self.mission_state)
     }
 
+    /// Whether `Process @ 0x006622C0` runs only its tail and leaves the
+    /// runtime unchanged: the pre-Move_To state with a non-positive speed.
+    pub fn process_rests(&self) -> bool {
+        self.mission_state == STATE_IDLE
+            && M::compare(
+                f64_value(NativeF64Bits::from_bits(self.current_speed)),
+                M::load_i32(0),
+            ) != MaskedX87Ordering::Greater
+    }
+
     /// The MissionTimer "done" test every arm makes: `(rate - remaining) /
     /// rate == 1.0`, skipped as done when the rate is zero. Two int32s divide
     /// to exactly one only when equal, so it is "no time left".

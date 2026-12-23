@@ -1603,6 +1603,44 @@ fn idle_fly_is_pure_air_rest() {
 }
 
 #[test]
+fn idle_rocket_teleport_tunnel_are_pure_process_rests() {
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=ROCKETREST\n1=TELEPORTREST\n2=TUNNELREST\n\
+         [ROCKETREST]\nStrength=100\nSight=5\n\
+         [TELEPORTREST]\nStrength=100\nSight=5\n\
+         [TUNNELREST]\nStrength=100\nSight=5\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 0xB4);
+    let kinds = [
+        ("ROCKETREST", LocomotorKind::Rocket),
+        ("TELEPORTREST", LocomotorKind::Teleport),
+        ("TUNNELREST", LocomotorKind::Tunnel),
+    ];
+    let mut candidates = Vec::new();
+    for (index, (type_name, kind)) in kinds.into_iter().enumerate() {
+        let id = sim
+            .spawn_object(type_name, "Americans", 10 + index as u16 * 2, 10, 0, &rules)
+            .expect("special locomotor test object");
+        let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+        sim.substrate.entities.get_mut(id).unwrap().locomotor =
+            Some(LocomotorState::for_test_kind(kind));
+        candidates.push(MoveCandidate::new(id, slot, false));
+    }
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true, true, true]);
+    assert!(
+        deferred.is_empty(),
+        "idle Rocket, Teleport and Tunnel must not enter the serial deferred loop"
+    );
+}
+
+#[test]
 fn moving_air_movers_stay_deferred() {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[VehicleTypes]\n0=JUMPJETMOV\n\

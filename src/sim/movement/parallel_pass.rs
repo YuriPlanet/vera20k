@@ -387,10 +387,10 @@ impl TrackStop {
 enum PureMove {
     /// Admitted, no component mutations required.
     NoOp,
-    /// Idle Fly/Jumpjet whose Process gate advances nothing. Kept distinct
-    /// from NoOp so the commit can check pending world call follow-ups before
-    /// skipping the exclusive Process call.
-    AirRest,
+    /// Idle Fly/Jumpjet/Rocket/Teleport/Tunnel whose Process gate or runtime
+    /// advances nothing. Kept distinct from NoOp so the commit can check
+    /// pending world call follow-ups before skipping the exclusive Process call.
+    ProcessRest,
     /// Locomotor resting fast path (counts toward `idle_sleep.locomotor`).
     RestingSlope { slope: Option<u8> },
     /// Idle Walk tail (`walk_step::finish_idle`).
@@ -514,9 +514,9 @@ const COMMIT_AHEAD: usize = 4;
 pub(crate) struct MovementScratch {
     pages: Vec<stream::Page>,
     deferred: Vec<usize>,
-    /// Air-rest ids that were left for the serial loop because an earlier
-    /// deferred mover or a pending follow-up may need its Process wrapper.
-    deferred_air_rests: LookupSet<u64>,
+    /// Idle special-mover ids left for the serial loop because an earlier
+    /// deferred mover or a pending follow-up may need their Process wrapper.
+    deferred_process_rests: LookupSet<u64>,
     ground_edits: Vec<u32>,
     claimed_vehicle_cells: LookupSet<(u16, u16)>,
 }
@@ -557,13 +557,13 @@ impl MovementScratch {
         let Self {
             pages,
             deferred,
-            deferred_air_rests,
+            deferred_process_rests,
             ground_edits,
             claimed_vehicle_cells,
         } = self;
         let mut local = GroundSteps::for_batch(entities, candidates.len(), ground_edits);
         deferred.clear();
-        deferred_air_rests.clear();
+        deferred_process_rests.clear();
         claimed_vehicle_cells.clear();
         for (page_idx, page) in pages.iter().enumerate() {
             *locomotor_rests += u64::from(page.rests);
@@ -651,16 +651,16 @@ impl MovementScratch {
                         let idx = base + usize::from(offset);
                         let candidate = &mut candidates[idx];
                         let (slot, update) = &page.ordered[ordered_pos];
-                        // An idle air mover skips Process only when no earlier
+                        // An idle special mover skips Process only when no earlier
                         // serial mover could have left world follow-ups for its
                         // wrapper to apply. Otherwise keep it for the ordered
                         // loop, where an unchanged actor may still skip after
                         // the live follow-up check.
-                        if matches!(update, PureMove::AirRest)
+                        if matches!(update, PureMove::ProcessRest)
                             && (!follow_ups_clear || !deferred.is_empty())
                         {
                             candidate.outcome = Motion::Skipped;
-                            deferred_air_rests.insert(candidate.id);
+                            deferred_process_rests.insert(candidate.id);
                             deferred.push(idx);
                             continue;
                         }
@@ -701,10 +701,10 @@ impl MovementScratch {
         &self.deferred
     }
 
-    /// Whether `id` is an idle air mover left in the deferred list only
+    /// Whether `id` is an idle special mover left in the deferred list only
     /// because an earlier mover or pending follow-up may need its wrapper.
-    pub(crate) fn deferred_air_rest(&self, id: u64) -> bool {
-        self.deferred_air_rests.contains(&id)
+    pub(crate) fn deferred_process_rest(&self, id: u64) -> bool {
+        self.deferred_process_rests.contains(&id)
     }
 }
 
@@ -786,6 +786,9 @@ fn compute_one_mover(
             | LocomotorKind::Mech
             | LocomotorKind::Fly
             | LocomotorKind::Jumpjet
+            | LocomotorKind::Rocket
+            | LocomotorKind::Teleport
+            | LocomotorKind::Tunnel
     ) {
         return Decision::Ordered(MovePlan::Deferred);
     }
@@ -814,11 +817,18 @@ fn compute_one_mover(
     if !quiet && entity.navigation.destination_setter_owed() {
         return Decision::Ordered(MovePlan::Deferred);
     }
-    if matches!(kind, LocomotorKind::Fly | LocomotorKind::Jumpjet) {
-        if air_process_rests(view, slot, entity, &status, kind) {
+    if matches!(
+        kind,
+        LocomotorKind::Fly
+            | LocomotorKind::Jumpjet
+            | LocomotorKind::Rocket
+            | LocomotorKind::Teleport
+            | LocomotorKind::Tunnel
+    ) {
+        if special_process_rests(view, slot, entity, &status, kind) {
             return Decision::Ordered(MovePlan::Pure {
                 slot,
-                update: PureMove::AirRest,
+                update: PureMove::ProcessRest,
             });
         }
         return Decision::Ordered(MovePlan::Deferred);
@@ -847,10 +857,11 @@ fn compute_one_mover(
     Decision::Ordered(plan)
 }
 
-/// Whether an idle Fly/Jumpjet's serial Process would do no writes beyond the
-/// already-checked wrapper invariants. Any phase transition, RNG consumer,
-/// world callback or playfield write returns false and stays deferred.
-fn air_process_rests(
+/// Whether an idle special locomotor's serial Process would do no writes
+/// beyond the already-checked wrapper invariants. Any phase transition, RNG
+/// consumer, world callback or playfield write returns false and stays
+/// deferred.
+fn special_process_rests(
     view: &ParallelMoveView<'_>,
     slot: EntitySlot,
     entity: &GameEntity,
@@ -876,6 +887,18 @@ fn air_process_rests(
                 )
         }
         LocomotorKind::Fly => fly_process_rests(view, slot, entity, status, loco),
+        LocomotorKind::Rocket => loco
+            .rocket_runtime()
+            .is_none_or(crate::sim::movement::rocket_movement::RocketRuntime::process_rests),
+        LocomotorKind::Teleport => {
+            entity.active_chrono_warp().is_none()
+                && loco
+                    .teleport_runtime()
+                    .is_none_or(|runtime| runtime.warp().is_none())
+        }
+        LocomotorKind::Tunnel => loco
+            .tunnel_runtime()
+            .is_none_or(|runtime| !runtime.is_moving()),
         _ => false,
     }
 }
@@ -3085,7 +3108,7 @@ fn apply_pure_one(
         hidden_occupation.entry_count() == 0 || hidden_occupation.count(cell.0, cell.1) == 0
     };
     match update {
-        PureMove::NoOp | PureMove::AirRest => {}
+        PureMove::NoOp | PureMove::ProcessRest => {}
         &PureMove::RestingSlope { slope } => {
             *locomotor_rests += 1;
             if let Some(sampled) = slope {
