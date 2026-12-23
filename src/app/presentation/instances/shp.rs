@@ -8,9 +8,9 @@
 //! - Part of the app layer — may depend on everything.
 
 use super::helpers::{
-    ANIM_DRAW_DEPTH_BIAS_PX, apply_shape_z_adjust, compute_sprite_depth_params,
-    compute_sprite_depth_params_lifted, depth_axis, ground_sort_row, in_view, lifted_z_adjust,
-    tactical_entity_admission,
+    ANIM_DRAW_DEPTH_BIAS_PX, apply_shape_z_adjust, building_normal_z_adjust,
+    compute_sprite_depth_params, compute_sprite_depth_params_lifted, depth_axis, ground_sort_row,
+    in_view, lifted_z_adjust, tactical_entity_admission,
 };
 use crate::app::PlatformState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -1122,18 +1122,23 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         let (z_adjust, z_gradient, zshape_origin) = if entity.category()
             == EntityCategory::Structure
         {
+            let foundation: (u16, u16) = object_type
+                .map(|o| o.foundation.dimensions())
+                .unwrap_or((1, 1));
             let normal_z_adjust: i32 = match &door_body {
                 Some((_, _, z_adjust, _)) => *z_adjust,
-                None => structure_entry.map_or(0, |a| a.normal_z_adjust),
+                None => building_normal_z_adjust(
+                    rules.is_some_and(|rules| rules.fixes_original_bugs()),
+                    object_type.is_some_and(|object| object.construction_yard),
+                    foundation,
+                    structure_entry,
+                ),
             };
             let point_move = building_zshape_point_move(
                 entity,
                 structure_entry,
                 rules.is_some_and(|rules| rules.phobos()),
             );
-            let foundation: (u16, u16) = object_type
-                .map(|o| o.foundation.dimensions())
-                .unwrap_or((1, 1));
             // The gate branch's DrawSHP (`0x0043D683`) passes a null z-shape
             // (a12, pushed at `0x0043D633`); the ordinary body passes
             // BUILDNGZ (`0x0043D806`).

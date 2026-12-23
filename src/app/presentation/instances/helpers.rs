@@ -571,6 +571,56 @@ pub(crate) fn lifted_z_adjust(lift_px: i32, class_term: i32) -> f32 {
     (class_term - lift_px) as f32
 }
 
+/// One terrain height step, in native Z rows.
+const CLIFF_CORNER_Z_STEP: i32 = native_z::HEIGHT_LEVEL_PX;
+
+/// Bare `NormalZAdjust=` for an unmodified Construction Yard under
+/// Fix Original Gameplay Bugs.
+///
+/// Retail's large buildings carry `ZShapePointMove=` corrections (SJM's
+/// fixes in `artmd.ini`), but the three 4x4 Construction Yards keep the
+/// default `(0, 0)`. Their pad's outer corners sample negative BUILDNGZ rows,
+/// so a cliff tile on the cell in front can write a nearer Z over the corner
+/// (#6795). Moving the body one terrain step toward the camera keeps those
+/// pixels in front of the cliff face; a unit one cell in front is still a
+/// cell row (15 rows plus its own depth) nearer. A yard whose art already
+/// sets `NormalZAdjust=` or `ZShapePointMove=` keeps its own depth.
+pub(crate) fn building_normal_z_adjust(
+    fixes_original_bugs: bool,
+    construction_yard: bool,
+    foundation: (u16, u16),
+    art: Option<&crate::rules::art_data::ArtEntry>,
+) -> i32 {
+    let normal = art.map_or(0, |art| art.normal_z_adjust);
+    let point_move = art.map_or((0, 0), |art| art.z_shape_point_move);
+    construction_yard_z_adjust(
+        fixes_original_bugs,
+        construction_yard,
+        foundation,
+        normal,
+        point_move,
+    )
+}
+
+fn construction_yard_z_adjust(
+    fixes_original_bugs: bool,
+    construction_yard: bool,
+    foundation: (u16, u16),
+    normal_z_adjust: i32,
+    z_shape_point_move: (i32, i32),
+) -> i32 {
+    if fixes_original_bugs
+        && construction_yard
+        && foundation == (4, 4)
+        && normal_z_adjust == 0
+        && z_shape_point_move == (0, 0)
+    {
+        normal_z_adjust - CLIFF_CORNER_Z_STEP
+    } else {
+        normal_z_adjust
+    }
+}
+
 /// Extra depth bias carried by every anim SHP draw in the original engine's
 /// standard shape-depth expression, on top of the anim's own `ZAdjust=`.
 pub(crate) const ANIM_DRAW_DEPTH_BIAS_PX: i32 = -2;
@@ -839,6 +889,21 @@ mod tests {
             compute_sprite_depth_params(0.0, 1000.0, 115.0, 0xFF),
             compute_sprite_depth_params(0.0, 1000.0, 100.0, 0)
         );
+    }
+
+    #[test]
+    fn only_the_uncorrected_construction_yard_fix_keeps_its_pad_corner() {
+        // #6795: BUILDNGZ's east/west pad corners sample negative rows, so a
+        // cliff cell in front wins the depth test unless the yard's body
+        // moves one terrain step toward the camera.
+        assert_eq!(construction_yard_z_adjust(true, true, (4, 4), 0, (0, 0)), -15);
+        assert_eq!(construction_yard_z_adjust(false, true, (4, 4), 0, (0, 0)), 0);
+        assert_eq!(construction_yard_z_adjust(true, false, (4, 4), 0, (0, 0)), 0);
+        // A 2x2 yard does not sample BUILDNGZ's 4x4 outer corners.
+        assert_eq!(construction_yard_z_adjust(true, true, (2, 2), 0, (0, 0)), 0);
+        // A mod's own depth keys stay as written.
+        assert_eq!(construction_yard_z_adjust(true, true, (4, 4), -10, (0, 0)), -10);
+        assert_eq!(construction_yard_z_adjust(true, true, (4, 4), 0, (30, 15)), 0);
     }
 
     #[test]

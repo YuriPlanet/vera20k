@@ -302,7 +302,12 @@ fn frozen_building_pieces(
         let normal_z = if body.no_zshape {
             0
         } else {
-            art.map_or(0, |art| art.normal_z_adjust)
+            super::helpers::building_normal_z_adjust(
+                input.rules.fixes_original_bugs(),
+                object.construction_yard,
+                foundation,
+                art,
+            )
         };
         instance.z_adjust = super::lifted_z_adjust(lift, normal_z.wrapping_sub(2));
         instance.z_gradient = if body.no_zshape {
