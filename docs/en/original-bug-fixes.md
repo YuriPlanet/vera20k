@@ -18,8 +18,8 @@ so a mod that changed one of these keys keeps its own value.
 
 ## The fixes at a glance
 
-One line for each fix. The tables below say what the original does, what the fix changes and
-where it comes from.
+This overview groups related fixes together. The tables below explain each bug, what changes
+when the option is on and where the fix came from.
 
 ### Combat
 
@@ -30,6 +30,7 @@ where it comes from.
 - Cancelling a burst no longer skips the reload
 - Unfinished Prism Towers give no support
 - Garrison kills credit the right soldier
+- Troops clearing a garrison get credit for the defenders they kill
 - Chrono Legionnaires gain experience only once
 - Dominator, gas and fire kills are credited
 - Crashing aircraft neither fire nor draw fire
@@ -61,7 +62,8 @@ where it comes from.
 - Stopped aircraft keep their landing pad
 - Stop no longer calms berserk units
 - Guard no longer affects enemy harvesters
-- Terror Drones stay with their host
+- Terror Drones stay with their host when it moves
+- Terror Drones crash when their aircraft host is shot down
 - Warps leave no invisible blocked cells
 - Amphibious units warped onto water float
 - Falling or warping vehicles can't deploy
@@ -85,7 +87,7 @@ where it comes from.
 - Engineer capture ends mind control
 - Airfields reload properly on attack loops
 - Newly built Psychic Sensors detect units
-- Secret Labs no longer repeat a technology
+- Secret Labs grant every available technology before repeating one
 - Sold buildings release their crew only once
 - Tanks leave Tank Bunkers properly
 - Service Depots repair only what is on the pad

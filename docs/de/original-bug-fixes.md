@@ -25,6 +25,7 @@ Was das Original jeweils tut, was die Korrektur ändert und woher sie stammt, st
 - Salvenabbruch spart kein Nachladen mehr
 - Unfertige Prismatürme helfen nicht mehr mit
 - Besatzungs-Abschüsse zählen für den Schützen
+- Wer ein Gebäude stürmt, erhält die Punkte für jeden getöteten Verteidiger
 - Chrono-Legionäre erhalten Erfahrung nur einmal
 - Dominator-, Gas- und Feuer-Abschüsse zählen
 - Abstürzende Flugzeuge kämpfen nicht mehr
@@ -56,7 +57,8 @@ Was das Original jeweils tut, was die Korrektur ändert und woher sie stammt, st
 - Gestoppte Flugzeuge behalten ihren Landeplatz
 - Stopp beruhigt keine rasenden Einheiten
 - Bewachen wirkt nicht auf feindliche Sammler
-- Terrordrohnen bleiben bei ihrem Wirt
+- Terrordrohnen bleiben bei ihrem Wirt, wenn er sich bewegt
+- Terrordrohnen stürzen mit dem abgeschossenen Flugzeug ab
 - Warps hinterlassen keine blockierten Felder
 - Amphibienfahrzeuge versinken nach Warps nicht
 - Kein Entfalten im Fallen oder beim Warp
@@ -80,7 +82,7 @@ Was das Original jeweils tut, was die Korrektur ändert und woher sie stammt, st
 - Ingenieur-Einnahme beendet Gedankenkontrolle
 - Flugfelder laden bei Angriffsschleifen richtig nach
 - Neue Psi-Sensoren erkennen Einheiten
-- Geheimlabore geben keine Technik doppelt
+- Geheimlabore vergeben alle verfügbaren Technologien, bevor sie eine wiederholen
 - Verkaufte Gebäude: Besatzung kommt nur einmal
 - Panzer verlassen Panzerbunker richtig
 - Reparaturdepots reparieren nur auf der Plattform
