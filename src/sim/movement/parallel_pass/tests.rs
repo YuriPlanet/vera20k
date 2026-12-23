@@ -2097,6 +2097,90 @@ fn moving_or_spinning_hover_stays_deferred() {
     assert_eq!(
         spin_deferred,
         vec![0],
-        "a shove-turning Hover writes facing and stays serial"
+        "an ending shove turn may drop as a bomb and stays serial"
+    );
+}
+
+#[test]
+fn powered_shove_turn_is_pure_and_matches_serial() {
+    let (mut sim, rules, id) = hover_idle_fixture();
+    {
+        let loco = sim
+            .substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .locomotor
+            .as_mut()
+            .unwrap();
+        loco.set_powered_for_test(true);
+        loco.hover_runtime_mut()
+            .unwrap()
+            .set_shove_for_test(true, 3);
+    }
+    let frame = sim.session.binary_frame();
+    let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
+    let candidates = [MoveCandidate::new(id, slot, false)];
+    let (admitted, deferred) = {
+        let view = move_view(&sim, &rules, &sim.map.shared_cell_dummy);
+        let plans = compute_movement_batch(&view, &candidates);
+        let mut rests = 0;
+        commit(&mut sim, rules.ares_form(), &candidates, plans, &mut rests)
+    };
+    assert_eq!(admitted, vec![true], "a powered shove turn is pure");
+    assert!(
+        deferred.is_empty(),
+        "a powered shove turn must not enter the serial loop"
+    );
+    let actual = sim.substrate.entities.get(id).unwrap();
+    let actual_hover = actual.locomotor.as_ref().unwrap().hover_runtime().unwrap();
+    assert_eq!(actual_hover.shove_steps(), 2);
+    assert!(actual_hover.is_shove_turning());
+
+    let (mut serial, serial_rules, serial_id) = hover_idle_fixture();
+    {
+        let loco = serial
+            .substrate
+            .entities
+            .get_mut(serial_id)
+            .unwrap()
+            .locomotor
+            .as_mut()
+            .unwrap();
+        loco.set_powered_for_test(true);
+        loco.hover_runtime_mut()
+            .unwrap()
+            .set_shove_for_test(true, 3);
+    }
+    serial
+        .process_hover_locomotor(
+            serial_id,
+            &serial_rules,
+            Some(serial_rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let expected = serial.substrate.entities.get(serial_id).unwrap();
+    assert_eq!(
+        *actual_hover,
+        *expected
+            .locomotor
+            .as_ref()
+            .unwrap()
+            .hover_runtime()
+            .unwrap(),
+        "pure shove turn must match serial Process"
+    );
+    assert_eq!(
+        sim.substrate.entities.body_facing_current(id, frame),
+        serial
+            .substrate
+            .entities
+            .body_facing_current(serial_id, frame),
+        "pure shove turn must snap body facing"
+    );
+    assert_eq!(
+        actual.position.exact_z_leptons(),
+        expected.position.exact_z_leptons()
     );
 }

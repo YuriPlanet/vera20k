@@ -3158,12 +3158,15 @@ fn apply_pure_one(
         }
         PureMove::HoverIdle { step } => {
             let mut applied = false;
-            let Some(()) = entities.edit_movement(slot, id, true, |entity, _hot| {
+            let Some(()) = entities.edit_movement(slot, id, true, |entity, mut hot| {
                 if let Some(loco) = entity.locomotor.as_mut()
                     && let Some(installed) = loco.hover_runtime_mut()
                 {
                     *installed = step.runtime.clone();
                     applied = true;
+                }
+                if let Some(facing) = step.facing {
+                    hot.body_facing_mut().snap(facing, binary_frame);
                 }
                 entity
                     .position

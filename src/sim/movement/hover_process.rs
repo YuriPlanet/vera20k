@@ -1317,11 +1317,15 @@ pub(crate) struct HoverIdlePlan {
     pub(crate) runtime: HoverRuntime,
     pub(crate) height: i32,
     pub(crate) on_bridge: bool,
+    /// Body facing snap from a powered shove turn that stays spinning this
+    /// frame (514AE5..514B47).
+    pub(crate) facing: Option<u16>,
 }
 
-/// Plan `HoverLocomotionClass::Process` (0x00514310) for a stationary,
-/// non-spinning Hover. Moving and shove-turning Hovers still take the serial
-/// Process because their steering and spin callbacks write world state.
+/// Plan `HoverLocomotionClass::Process` (0x00514310) for a stationary Hover.
+/// Shove turns that stay powered and keep spinning only step the shove
+/// counter and snap body facing; turns that stop, lose power, or remain moving
+/// take the serial Process.
 pub(crate) fn plan_hover_idle_step(
     entry: crate::sim::world::EntryReadContext<'_>,
     id: u64,
@@ -1329,7 +1333,7 @@ pub(crate) fn plan_hover_idle_step(
     let (entity, status) = entry.entities.get_with_status(id)?;
     let loco = entity.locomotor.as_ref()?;
     let hover = loco.hover_runtime()?;
-    if hover.is_moving() || hover.is_shove_turning() {
+    if hover.is_moving() {
         return None;
     }
     let rules = entry.rules;
@@ -1350,10 +1354,26 @@ pub(crate) fn plan_hover_idle_step(
     let scenario_id = entity.native_unique_id();
     let mut next = hover.clone();
     let visible = next.altitude_step(height, climbing, scenario_id, frame as i32, powered, rules);
+    let facing = if hover.is_shove_turning() {
+        // 514AE5..514B47 runs after 513D20 set the altitude. Keep only turns
+        // that stay powered and do not reach shove_steps == 0 (whose water
+        // drop calls drop_as_bomb and is serial).
+        let powered_after = powered || visible > 0;
+        let steps = hover.shove_steps();
+        if !powered_after || steps.abs() <= 1 {
+            return None;
+        }
+        let current = entry.entities.body_facing_current(id, frame)?;
+        next.pay_shove_steps(steps.signum());
+        Some(current.wrapping_add((steps << 8) as u16))
+    } else {
+        None
+    };
     Some(HoverIdlePlan {
         runtime: next,
         height: visible,
         on_bridge: status.on_bridge(),
+        facing,
     })
 }
 
