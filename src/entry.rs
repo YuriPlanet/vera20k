@@ -266,7 +266,17 @@ fn run_with(
     // never both write VERA.INI on quit. Capture modes are automation-only and
     // are deliberately left ungated so parallel captures still run —
     // VERA-internal exemption, native has no capture mode.
+    // Only a Spawn with an explicitly supplied, already initialized profile
+    // can opt out of the legacy global gate. Check the actual resolved INI
+    // rather than trusting an arbitrary environment-variable spelling.
+    #[cfg(windows)]
+    let isolated_spawn = matches!(&launch_mode, AppLaunchMode::Spawn(_))
+        && crate::util::config::requested_settings_dir().is_some()
+        && std::env::var("VERA20K_ISOLATED_SPAWN").is_ok_and(|value| value == "1");
+    #[cfg(not(windows))]
+    let isolated_spawn = false;
     let _instance_guard = match &launch_mode {
+        AppLaunchMode::Spawn(_) if isolated_spawn => None,
         AppLaunchMode::Interactive(_) | AppLaunchMode::Spawn(_) | AppLaunchMode::Replay(_) => {
             match crate::util::single_instance::acquire(crate::app::WINDOW_TITLE) {
                 crate::util::single_instance::SingleInstance::Acquired(guard) => Some(guard),

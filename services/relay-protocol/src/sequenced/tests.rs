@@ -3166,6 +3166,24 @@ fn started_journal_room(directory: &TestDirectory) -> (RelayServer, ClientSessio
 }
 
 #[test]
+fn local_supervisor_observes_the_real_ordered_frontier() {
+    let directory = TestDirectory::new();
+    let (mut server, _first, _second) = started_journal_room(&directory);
+    assert!(server.local_match_status([0; 16], 0).is_none());
+    let starting = server.local_match_status([5; 16], 0).unwrap();
+    assert_eq!(starting.phase, "starting");
+    assert_eq!(starting.active_sources, 3);
+    server.advance_clock(1000, unix(1000));
+    let running = server.local_match_status([5; 16], 1000).unwrap();
+    assert_eq!(running.phase, "running");
+    assert!(running.head_frame > starting.head_frame);
+    assert!(running.next_sequence >= starting.next_sequence);
+    let ordering = server.rooms.get_mut(&[5; 16]).unwrap().ordering.as_mut().unwrap();
+    ordering.storage_failed = true;
+    assert_eq!(server.local_match_status([5; 16], 1000).unwrap().phase, "storage_failed");
+}
+
+#[test]
 fn a_pull_past_its_senders_budget_is_refused_before_it_reads() {
     let directory = TestDirectory::new();
     let (mut server, _first, mut second) = started_journal_room(&directory);
