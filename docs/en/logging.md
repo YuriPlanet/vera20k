@@ -123,6 +123,26 @@ values, launch tickets, relay grants and token/password fields become
 `<redacted>`. Binary minidumps are copied as-is, so review the package before
 sharing it. Nothing is uploaded automatically.
 
+## Release symbols
+
+Release builds made by `.github/workflows/release.yml` keep function names and
+line tables (`-Cdebuginfo=1`) in the final `shipping` PGO pass, then archive
+the debug information separately and strip it from the shipped program:
+
+| Platform | Archived symbols | Symbolication |
+|---|---|---|
+| Windows | `vera20k.pdb` | `llvm-symbolizer --obj=vera20k.exe --pdb=vera20k.pdb 0xADDRESS` |
+| macOS | `vera20k.dSYM` | `atos -o vera20k.dSYM/Contents/Resources/DWARF/vera20k -arch arm64 -l LOAD_ADDRESS 0xADDRESS` |
+| Linux | `vera20k.debug` (from `objcopy --only-keep-debug`) | `addr2line -e vera20k.debug -f -C 0xADDRESS` |
+
+The archive is uploaded as the private workflow artifact
+`symbols-vera20k-<version>-<platform>-<stamp>-<sha>` and kept for 90 days.
+`metadata.json` records the target, version, build stamp, commit, program
+SHA-256 and symbol SHA-256 values; `README.txt` lists the matching commands.
+Installers never contain PDB, dSYM or `.debug` files. Symbols can expose source
+paths and internal names, so keep them private; use the matching binary whose
+SHA-256 equals `program_sha256`.
+
 ## Queue, flush and overflow
 
 Records enter a bounded queue of 8192 lines and are written on the `log-writer`

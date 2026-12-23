@@ -135,6 +135,8 @@ or `publish=prerelease` only for an explicitly requested public dev build.
    Tell the maintainer when signing needs approval again.
 3. Check all jobs including the launcher, installer and updater tests. Verify five game
    and three launcher files and, when created, the dev tag (`DEV_TAG`) and its commit.
+   Also check the three private `symbols-vera20k-...` artifacts have `metadata.json`,
+   `README.txt` and their PDB/dSYM/debug file, and that no installer carries one.
    Exercise the packaged game and launcher together, including updating from the previous
    release. Record the exact build played and any platform gaps. A coordinated start
    ends here unless further steps were authorized.

@@ -360,8 +360,13 @@ jobs:
         env:
           VERA20K_COMMIT: ${{ needs.prepare.outputs.sha }}
           VERA20K_LANGUAGE_FOLDER: '1'
+          VERSION: ${{ needs.prepare.outputs.version }}
+          STAMP: ${{ needs.prepare.outputs.stamp }}
+          SHA7: ${{ needs.prepare.outputs.sha }}
           CARGO_PROFILE_SHIPPING_LTO: ${{ matrix.lto }}
         run: python .github/release/pgo.py ${{ matrix.rust-target }}
+      - name: Verify release symbols
+        run: python .github/release/symbols.py verify --target ${{ matrix.rust-target }} --binary "dist/pgo-optimized/${{ matrix.program }}" --symbols dist/pgo-symbols
       - name: Package
         id: package
         shell: bash
@@ -400,6 +405,15 @@ jobs:
           # a release republishes this installer.
           sed -e "s/@VERSION@/${VERSION}/" -e "s/@BUILD@/${STAMP}/" -e "s/@COMMIT@/${SHA7}/" \
             .github/release/README.txt.in > "dist/$name/README.txt"
+      # Debug symbols stay out of the installers (dist/$name copies only the
+      # program); they are uploaded beside the installers as a private workflow
+      # artifact bound to this build and cleaned up when its retention expires.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ steps.package.outputs.name }}
+          path: dist/pgo-symbols
+          if-no-files-found: error
+          retention-days: 90
       # Windows gets an installer of those files: it finds the Yuri's Revenge
       # folder and writes VERA.INI (.github/release/windows).
       - name: Windows installer

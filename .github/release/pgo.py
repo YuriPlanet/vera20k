@@ -10,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import symbols as release_symbols
+
 
 def log_peak_rss(label):
     if os.name == 'nt':
@@ -21,7 +24,7 @@ def log_peak_rss(label):
     print(f'{label}: peak child RSS so far {mib:.1f} MiB', flush=True)
 
 
-def build(target, cargo_dir, profile_flag):
+def build(target, cargo_dir, profile_flag, debuginfo=False):
     # Encoded flags keep an absolute PGO path with spaces one rustc argument.
     # Cargo gives them precedence over target rustflags, including the static
     # Windows CRT that release.yml sets. Carry those flags into both passes.
@@ -31,6 +34,13 @@ def build(target, cargo_dir, profile_flag):
     # LLD inserts long-branch thunks. Keep the same linker for both passes.
     if target == 'aarch64-unknown-linux-gnu':
         flags.append('-Clink-arg=-fuse-ld=lld')
+    if debuginfo:
+        # The final shipping build keeps function names and line tables for
+        # release symbolication. They are archived outside the installer; the
+        # instrumented training build does not need them.
+        flags.append('-Cdebuginfo=1')
+        if target.endswith('-apple-darwin'):
+            flags.append('-Csplit-debuginfo=unpacked')
     # Only the instrumented game includes the benchmark entry point.
     if profile_flag.startswith('-Cprofile-generate='):
         flags.append('--cfg=vera20k_pgo_train')
@@ -89,7 +99,7 @@ def main():
         # Drop the instrumented game and rlibs before the final LTO
         # pass to make room on hosted runners. Cargo can reuse the host tools.
         shutil.rmtree(cargo_dir / target)
-        build(target, cargo_dir, f'-Cprofile-use={merged}')
+        build(target, cargo_dir, f'-Cprofile-use={merged}', debuginfo=True)
         out = Path('dist/pgo-optimized')
         out.mkdir(parents=True, exist_ok=True)
         shipped = out / game.name
@@ -97,6 +107,19 @@ def main():
         with merged.open('rb') as profile, shipped.open('rb') as binary:
             print(f'{target} PGO profile SHA256 {hashlib.file_digest(profile, "sha256").hexdigest()}')
             print(f'{shipped} SHA256 {hashlib.file_digest(binary, "sha256").hexdigest()}')
+        release_symbols.collect_symbols(
+            target,
+            game,
+            shipped,
+            Path('dist/pgo-symbols'),
+            {
+                'version': os.environ.get('VERSION', 'unknown'),
+                'build': os.environ.get('STAMP', 'unknown'),
+                'commit': os.environ.get('VERA20K_COMMIT')
+                or os.environ.get('SHA7', 'unknown'),
+            },
+        )
+        print(f'{target} release symbols archived in dist/pgo-symbols', flush=True)
 
 
 if __name__ == '__main__':

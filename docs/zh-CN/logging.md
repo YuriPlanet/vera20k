@@ -101,6 +101,23 @@ minidump）、环境信息、`VERA.INI` 中选定的图形/音频/网络字段�
 token/password 字段替换为 `<redacted>`。二进制 minidump 按原样复制，分享前请自行
 检查。诊断包不会自动上传。
 
+## 发布符号
+
+`.github/workflows/release.yml` 的发布构建会在最后一次 `shipping` PGO 编译中保留
+函数名与行表（`-Cdebuginfo=1`），随后把调试信息单独归档并从发布程序中剥离：
+
+| 平台 | 归档符号 | 符号化命令 |
+|---|---|---|
+| Windows | `vera20k.pdb` | `llvm-symbolizer --obj=vera20k.exe --pdb=vera20k.pdb 0xADDRESS` |
+| macOS | `vera20k.dSYM` | `atos -o vera20k.dSYM/Contents/Resources/DWARF/vera20k -arch arm64 -l LOAD_ADDRESS 0xADDRESS` |
+| Linux | `vera20k.debug`（由 `objcopy --only-keep-debug` 生成） | `addr2line -e vera20k.debug -f -C 0xADDRESS` |
+
+符号作为私有工作流产物 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` 上传，
+保留 90 天。`metadata.json` 记录 target、version、build、commit、程序 SHA-256 与
+符号 SHA-256，`README.txt` 列出对应平台的命令。安装包不包含 PDB、dSYM 或 `.debug`
+文件。符号可能暴露源码路径和内部名称，请保持私有；符号化时使用 SHA-256 等于
+`program_sha256` 的同一份程序。
+
 ## 队列、刷盘与溢出
 
 日志先进入 8192 行有界队列，由 `log-writer` 线程批量写入，至少每 50 ms 刷盘；
