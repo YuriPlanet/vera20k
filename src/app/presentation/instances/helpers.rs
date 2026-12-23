@@ -589,6 +589,8 @@ pub(super) fn yard_pad_overlay(
         || !construction_yard
         || foundation != (4, 4)
         || body.z_gradient & native_z::Z_GRADIENT_ZSHAPE_FLAG == 0
+        // A fade would blend a visible pad pixel twice.
+        || body.draw_state.native_selector_bits() & 6 != 0
         || !art.is_some_and(|a| a.normal_z_adjust == 0 && a.z_shape_point_move == (0, 0))
     {
         return None;
@@ -933,6 +935,12 @@ mod tests {
         assert_eq!(pad((8, 8)), None, "flat ground");
         assert_eq!(pad((12, 12)), None, "map edge");
         let cell = (2, 2);
+        let fading = crate::render::batch::SpriteInstance {
+            z_gradient: normal,
+            draw_state: crate::render::draw_state::DrawState::translucent(0),
+            ..Default::default()
+        };
+        assert!(yard_pad_overlay(&fading, true, true, (4, 4), yard, Some(&terrain), cell).is_none());
         assert!(overlay(normal, false, true, (4, 4), yard, cell).is_none());
         assert!(overlay(normal, true, false, (4, 4), yard, cell).is_none());
         assert!(overlay(normal, true, true, (2, 2), yard, cell).is_none());
