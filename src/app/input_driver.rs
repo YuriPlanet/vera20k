@@ -765,6 +765,9 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
         SkirmishCommand::TogglePower => {
             skirmish_toggle_infinite_power(&mut state.match_state, &state.settings)
         }
+        SkirmishCommand::ToggleRepair => {
+            skirmish_toggle_auto_repair(&mut state.match_state, &state.settings)
+        }
         SkirmishCommand::Elite => {
             skirmish_promote_selected(&mut state.match_state, &state.settings)
         }
@@ -1042,6 +1045,17 @@ fn skirmish_toggle_infinite_power(
     skirmish_edit_trainer_flags(match_state, settings, |flags| {
         flags.infinite_power = !flags.infinite_power;
         format!("Infinite power: {}", on_off(flags.infinite_power))
+    })
+}
+
+/// `/repair` keeps the local house's damaged structures healing every tick.
+fn skirmish_toggle_auto_repair(
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) -> Result<String, &'static str> {
+    skirmish_edit_trainer_flags(match_state, settings, |flags| {
+        flags.auto_repair = !flags.auto_repair;
+        format!("Auto repair: {}", on_off(flags.auto_repair))
     })
 }
 
