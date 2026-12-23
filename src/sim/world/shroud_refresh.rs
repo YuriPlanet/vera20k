@@ -2451,9 +2451,9 @@ fn refresh_techno_shroud(
                 },
             );
             if human {
-                // RESIDUAL (dormant in stock play, which leaves FogOfWar off): `0x004ADFF0`
-                // admits a human object by its discovered byte (Techno+0x41B); outside
-                // network games the fog regrowth pass asks whether its sight is latched.
+                // The current house uses its local discovery flag. An explicit
+                // viewer uses the network discovery bit in lockstep and the
+                // fog sight latch otherwise.
                 let discovered = only_viewer.map_or_else(
                     || entity.seldom.discovery.discovered_by_current_house(),
                     |viewer| {
