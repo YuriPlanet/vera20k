@@ -1671,33 +1671,17 @@ async fn choose_adapter(
         "GPU startup phase: adapter requested at {:?}",
         phase_timer.elapsed()
     );
-    let found = first.as_ref().ok().map(wgpu::Adapter::get_info);
-    if cfg!(target_os = "windows")
-        && split_vulkan_probe
-        && !first.as_ref().is_ok_and(graphics_card)
-        && let Some((dx12, dx12_surface, card)) =
-            dx12_card(window, &display, base_options.clone()).await
-    {
-        let card_info = card.get_info();
-        let vulkan = match &found {
-            Some(info) => format!("{} ({:?})", info.name, info.device_type),
-            None => "no adapter".to_owned(),
+    // Preserve a usable software adapter while looking for hardware via
+    // FXC or OpenGL below. The old combined request kept one as a last resort.
+    let (instance, surface, first) =
+        if split_vulkan_probe && !first.as_ref().is_ok_and(graphics_card) {
+            log::info!("Vulkan found no graphics card, trying DirectX 12");
+            let dx12 = dx12_adapter(window, &display, base_options.clone()).await;
+            select_fallback_adapter((instance, surface, first), dx12, graphics_card)
+        } else {
+            (instance, surface, first)
         };
-        log::warn!(
-            "Vulkan offered {vulkan}; DirectX 12 offers {} (driver {} {}), so the game draws through DirectX 12",
-            card_info.name,
-            card_info.driver,
-            card_info.driver_info
-        );
-        log_adapters(&dx12, wgpu::Backends::DX12).await;
-        return Ok(ChosenAdapter {
-            instance: dx12,
-            surface: dx12_surface,
-            adapter: card,
-            backend_options: base_options,
-            fxc_after_dxc: false,
-        });
-    }
+    let found = first.as_ref().ok().map(wgpu::Adapter::get_info);
     if cfg!(target_os = "windows")
         && let Some(info) = &found
         && prefer_dx12_for(info.backend, info.vendor, backends)
@@ -1713,7 +1697,8 @@ async fn choose_adapter(
             let options =
                 apply_dx12_compiler_override(base_options.clone(), compiler_override.clone());
             if let Some((dx12, dx12_surface, card)) =
-                dx12_card(window, &display, options.clone()).await
+                dx12_adapter(window, &display, options.clone()).await
+                && graphics_card(&card)
             {
                 let card_info = card.get_info();
                 log::warn!(
@@ -1751,7 +1736,8 @@ async fn choose_adapter(
         let fxc_options =
             apply_dx12_compiler_override(base_options.clone(), Some(wgpu::Dx12Compiler::Fxc));
         if let Some((fxc, fxc_surface, adapter)) =
-            dx12_card(window, &display, fxc_options.clone()).await
+            dx12_adapter(window, &display, fxc_options.clone()).await
+            && graphics_card(&adapter)
         {
             let info = adapter.get_info();
             log::warn!(
@@ -1842,11 +1828,26 @@ fn graphics_card(adapter: &wgpu::Adapter) -> bool {
     adapter.get_info().device_type != wgpu::DeviceType::Cpu
 }
 
-/// A graphics card through DirectX 12 alone, using `backend_options`: the
-/// instance, its window surface and the adapter, or `None` when DirectX 12
-/// offers no card that way (no adapter, or only the software renderer).
+/// Keep the adapter together with the instance and surface it can draw to.
+/// Called when Vulkan has no hardware. A DirectX software adapter is useful
+/// only if Vulkan has no adapter at all.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-async fn dx12_card(
+fn select_fallback_adapter<I, S, A, E>(
+    vulkan: (I, S, Result<A, E>),
+    dx12: Option<(I, S, A)>,
+    hardware: impl FnOnce(&A) -> bool,
+) -> (I, S, Result<A, E>) {
+    match dx12 {
+        Some((instance, surface, adapter)) if vulkan.2.is_err() || hardware(&adapter) => {
+            (instance, surface, Ok(adapter))
+        }
+        _ => vulkan,
+    }
+}
+
+/// Request DirectX 12 alone, including its software renderer.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+async fn dx12_adapter(
     window: &Arc<Window>,
     display: &OwnedDisplayHandle,
     backend_options: wgpu::BackendOptions,
@@ -1857,7 +1858,7 @@ async fn dx12_card(
         .request_adapter(&adapter_options(&surface))
         .await
         .ok()?;
-    graphics_card(&adapter).then_some((instance, surface, adapter))
+    Some((instance, surface, adapter))
 }
 
 /// The PCI vendor of Intel's graphics.
@@ -2262,6 +2263,34 @@ mod tests {
         assert_eq!(tried, [Backends::VULKAN, Backends::DX12]);
         assert_eq!(apis, Backends::DX12);
         assert_eq!(surface, "DX12 surface");
+    }
+
+    #[test]
+    fn a_missing_vulkan_adapter_keeps_directx_software_as_a_last_resort() {
+        use wgpu::DeviceType::{Cpu, DiscreteGpu};
+        let hardware = |kind: &wgpu::DeviceType| *kind != Cpu;
+        let missing = ("Vulkan", 1, Err("no adapter"));
+        let software = ("Vulkan", 1, Ok::<_, &str>(Cpu));
+        let warp = ("DX12", 2, Cpu);
+        let card = ("DX12", 2, DiscreteGpu);
+
+        // Without an FXC or OpenGL card, the selected tuple is the final one.
+        assert_eq!(
+            super::select_fallback_adapter(missing, Some(warp), hardware),
+            ("DX12", 2, Ok(Cpu))
+        );
+        assert_eq!(
+            super::select_fallback_adapter(software, Some(warp), hardware),
+            software
+        );
+        assert_eq!(
+            super::select_fallback_adapter(software, Some(card), hardware),
+            ("DX12", 2, Ok(DiscreteGpu))
+        );
+        assert_eq!(
+            super::select_fallback_adapter(missing, None, hardware),
+            missing
+        );
     }
 
     #[test]
