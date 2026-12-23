@@ -26,6 +26,9 @@ pub struct GapGeneratorRuntime {
     /// simulation state, so one flag serves every client.
     #[serde(default)]
     supercharged: bool,
+    /// A `CloakGenerator=` building's field (`BuildingClass+0x6EB/+0x6EC`).
+    #[serde(default)]
+    cloak_field: CloakField,
 }
 
 impl std::hash::Hash for GapGeneratorRuntime {
@@ -34,6 +37,11 @@ impl std::hash::Hash for GapGeneratorRuntime {
         // An uncharged generator keeps its established stream.
         if self.supercharged {
             b"gap-supercharged-v1".hash(state);
+        }
+        // A building that never raised a cloak field keeps it too.
+        if self.cloak_field != CloakField::default() {
+            b"cloak-field-v1".hash(state);
+            self.cloak_field.hash(state);
         }
     }
 }
@@ -75,10 +83,41 @@ impl GapGeneratorRuntime {
         self.supercharged
     }
 
+    /// The cloak field (`BuildingClass+0x6EB/+0x6EC`).
+    pub fn cloak_field(&self) -> CloakField {
+        self.cloak_field
+    }
+
+    /// The cloak field, for `world::cloak_generator` to step.
+    pub fn cloak_field_mut(&mut self) -> &mut CloakField {
+        &mut self.cloak_field
+    }
+
     /// Drop `viewer`'s deposit, as in a world without its map.
     #[cfg(any(test, feature = "test-support"))]
     pub fn forget_viewer_for_test(&mut self, viewer: InternedId) {
         self.viewers.remove(&viewer);
+    }
+}
+
+/// A `CloakGenerator=` building's field, which `BuildingClass::UpdateCloak
+/// @ 0x00454DB0` grows or shrinks by one cell of radius per AI visit
+/// (`world::cloak_generator`). The constructor zeroes both bytes
+/// (`0x0043B99D`, `0x0043B9A3`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CloakField {
+    /// `BuildingClass+0x6EB`: 1 while the field grows, -1 while it shrinks,
+    /// 0 at rest.
+    pub direction: i8,
+    /// `BuildingClass+0x6EC`: the radius in cells the field has reached.
+    pub radius: i8,
+}
+
+impl CloakField {
+    /// The field still grows or shrinks, so UpdateCloak steps it
+    /// (`0x00455059`).
+    pub const fn animating(self) -> bool {
+        self.direction != 0
     }
 }
 

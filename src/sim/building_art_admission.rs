@@ -36,8 +36,9 @@ use crate::sim::world::lifecycle::LifecycleOutput;
 /// Building452480 / ChangeOwner4484C6: this differs from Type.Powered
 /// constructor policy. Light614 and powered-slot pause share this owner;
 /// DisableStuff also removes an active gap immediately, before the later
-/// operational visit. Dormant LaserFencePost/CloakGenerator tails still
-/// require their separate, currently unported mechanisms.
+/// operational visit, and starts a cloak generator's field shrinking. The
+/// dormant LaserFencePost tail still requires its separate, currently
+/// unported mechanism.
 pub(crate) fn set_building_stuff_enabled(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
@@ -70,6 +71,10 @@ pub(crate) fn set_building_stuff_enabled(
             rules,
             Some(rules.overlay_registry()),
         );
+    }
+    // `0x0045249D..0x004524CA`: a cloak generator's field starts to shrink.
+    if !enabled {
+        crate::sim::world::cloak_field_disable(&mut substrate.entities, interner, id, rules);
     }
     let Some(entity) = substrate.entities.get_mut(id) else {
         return;

@@ -510,6 +510,9 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, frame_effects);
             }
         }
+        // `0x004549F8` on, `0x00454B5F` off: a cloak generator's field
+        // starts to grow or shrink, ahead of the gap arm.
+        self.cloak_field_operational_edge(id, operational, rules);
         if let Some((_, radius)) = gap_operational_state(
             &self.substrate.entities,
             &self.interner,

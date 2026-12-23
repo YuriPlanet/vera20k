@@ -559,7 +559,7 @@ fn tick_building_cloak(
 /// `CloakedByHouses` bit read by `ShouldUncloak @ 0x006FBDA2`, `CanAutoCloak @
 /// 0x006FBE90` and the vt+0x420 hook at `0x006F4F46`. Only a
 /// `CloakGenerator=yes` building's field expand/contract writes it
-/// (`BuildingClass::UpdateGapGenerator_Tick @ 0x004551B9 / 0x004553B3`), and no
+/// (`BuildingClass::UpdateCloak @ 0x00454DB0`, `world::cloak_generator`), and no
 /// stock YR building carries the key — so this is constantly false in an
 /// ordinary skirmish, exactly as in gamemd.
 ///
@@ -694,9 +694,9 @@ pub(crate) fn sensor_reevaluate_stock_cloak(
 /// `0x004D8611`) and the airborne Jumpjet cell-change refresh
 /// ([`crate::sim::sensor_lifecycle::refresh_airborne_sensor_at_cell_change`]),
 /// whose remove walk's entries apply after their add walk. An entry reads its own
-/// object, its cell's bit and counts and its targeters. Dormant: VERA never writes the `CloakedByHouses`
-/// plane outside tests (`FogState::is_cloaked_by_house`), as no stock
-/// building sets `CloakGenerator=`.
+/// object, its cell's bit and counts and its targeters. Dormant in stock
+/// YR: only a `CloakGenerator=` building writes the `CloakedByHouses`
+/// plane (`world::cloak_generator`), and no stock building sets it.
 ///
 /// [`set_building_stuff_enabled`]: crate::sim::building_art_admission::set_building_stuff_enabled
 pub(super) fn cloak_field_entry(
@@ -716,6 +716,10 @@ pub(super) fn cloak_field_entry(
     if !owner_cloak_field_bit(&sim.fog, &sim.houses, owner, cell.0, cell.1) {
         return SensorCloakReevaluation::default();
     }
+    // Native keeps every Techno's cloak fields; VERA gives an object that
+    // never cloaked its runtime once a field reaches it.
+    let frame = sim.session.binary_frame() as i32;
+    sim.substrate.entities.install_cloak_state(id, frame, false);
     let Some(facts) = stock_cloak_tick_facts(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
@@ -811,19 +815,24 @@ pub(super) fn cloak_field_ai_step(
     id: u64,
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
 ) {
-    // An object with no cloak runtime is in state 0 and cannot pass
-    // CanAutoCloak (`stock_cloak_tick_facts`), so the callback would do
-    // nothing for it; skipping it keeps the field lookup out of the AI loop.
+    // An object with no cloak runtime is in state 0; only its owner's cloak
+    // field can cloak it, so the field lookup stays out of the AI loop for
+    // the rest.
     let Some((owner, cell, state)) = entities.get(id).and_then(|entity| {
         Some((
             entity.owner(),
             super::lifecycle::object_get_coords_cell(entity)?,
-            entity.cloak()?.state(),
+            entity.cloak().map(|cloak| cloak.state()),
         ))
     }) else {
         return;
     };
+    // No cloak field has ever been raised: the plane holds no word.
+    if state.is_none() && fog.cloaked_by_houses().is_empty() {
+        return;
+    }
     let in_field = || owner_cloak_field_bit(fog, houses, owner, cell.0, cell.1);
+    let state = state.unwrap_or(0);
     if (state == 0 && in_field()) || (state == 2 && !in_field()) {
         sensor_reevaluate_stock_cloak(
             entities,
@@ -1137,12 +1146,24 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
     }
 }
 
+/// Whether [`tick_stock_cloak_producer`] has work for `entity`: the cloak
+/// virtual ([`cloak_virtual_ticks`]), or a building's cloak field that still
+/// grows or shrinks.
+pub(crate) fn cloak_producer_ticks(
+    entity: &crate::sim::game_entity::GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+    ares: bool,
+) -> bool {
+    cloak_virtual_ticks(entity, object, ares)
+        || entity.building.gap_generator.cloak_field().animating()
+}
+
 /// Whether [`tick_stock_cloak_producer`] calls the cloak virtual for
 /// `entity`: it can cloak, by its type, a granted ability, its rank or a
 /// Phobos stat, or a transition is still running. Native calls CloakingTick
 /// even after a temporary ability disappears, so the clock keeps going until
 /// its uncloak transition finishes.
-pub(crate) fn cloak_producer_ticks(
+fn cloak_virtual_ticks(
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
     ares: bool,
@@ -1186,16 +1207,26 @@ pub(super) fn tick_stock_cloak_producer(
     let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
         return;
     };
+    if category == EntityCategory::Structure {
+        let field_animates = entity.building.gap_generator.cloak_field().animating();
+        if cloak_virtual_ticks(entity, object, rules.ares()) {
+            let frame = sim.session.binary_frame() as i32;
+            sim.substrate.entities.install_cloak_state(id, frame, false);
+            tick_building_cloak(sim, id, rules, registry, effects);
+        }
+        // `0x00455059`: then a `CloakGenerator=` field grows or shrinks.
+        if field_animates {
+            sim.step_cloak_field(id, rules, registry, false);
+            sim.apply_call_follow_ups(rules, effects);
+        }
+        return;
+    }
     if !cloak_producer_ticks(entity, object, rules.ares()) {
         return;
     }
 
     let frame = sim.session.binary_frame() as i32;
     sim.substrate.entities.install_cloak_state(id, frame, false);
-    if category == EntityCategory::Structure {
-        tick_building_cloak(sim, id, rules, registry, effects);
-        return;
-    }
 
     let Some(facts) = stock_cloak_tick_facts(
         &sim.substrate.occupancy,

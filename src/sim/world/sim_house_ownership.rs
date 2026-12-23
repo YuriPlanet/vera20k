@@ -988,6 +988,12 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, effects);
         }
+        // `0x00448B70..0x00448BB1`: the old owner's cloak field drops at once.
+        if category == EntityCategory::Structure
+            && self.collapse_cloak_field(stable_id, rules, registry)
+        {
+            self.apply_call_follow_ups(rules, effects);
+        }
         if category == EntityCategory::Structure {
             //448260: gap removal precedes ordinary sight release and owner
             //swap. This order differs from Techno Limbo's sight-then-gap.
@@ -1756,6 +1762,8 @@ impl Simulation {
             registry,
         );
         self.apply_call_follow_ups(rules, effects);
+        // `0x00448BED..0x00448C37`: and grows again for the new one.
+        self.cloak_field_after_owner_change(stable_id, rules);
         reapply_building_gap_after_owner_change(
             &mut self.substrate,
             &self.interner,
