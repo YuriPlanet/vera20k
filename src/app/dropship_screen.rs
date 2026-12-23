@@ -748,7 +748,9 @@ impl DropshipScreen {
                     .look(sim.interner().resolve(state.house_type_id()))
             })
             .unwrap_or_default();
-        let art = assets.and_then(|assets| {
+        // Modern draws it only in place of a backdrop that did not load.
+        let native_art = !remastered || remastered_art.is_none();
+        let art = assets.filter(|_| native_art).and_then(|assets| {
             let palette = load_palette(assets, look.palette.as_deref().unwrap_or("DROPSHIP.PAL"))?;
             let background = look
                 .background_pcx
@@ -918,7 +920,7 @@ impl DropshipScreen {
         let bg = self.size();
         let available_width = size[0] - self.column.as_ref().map_or(0, |column| column.width);
         if self.column.is_some() {
-            let width = (self.layout.cameo_origin[0] - 12).clamp(0, bg[0]);
+            let width = cut_hangar_width(&self.layout, bg);
             return [
                 (available_width - width * self.hangar_scale) / 2,
                 (size[1] - bg[1] * self.hangar_scale) / 2,
@@ -962,7 +964,7 @@ impl DropshipScreen {
         let art = column.art;
         let spec = column.spec;
         let bg = self.size();
-        let width = (self.layout.cameo_origin[0] - 12).clamp(0, bg[0]).max(1);
+        let width = cut_hangar_width(&self.layout, bg).max(1);
         let available_width = size[0] - column.width;
         let fit = (available_width / width).min(size[1] / bg[1].max(1));
         self.hangar_scale = fit.max(1).min(self.look.hangar_scale.unwrap_or(i32::MAX));
@@ -1101,7 +1103,7 @@ impl DropshipScreen {
         let bg = self.size();
         let scale = self.edit_scale(size);
         let width = if self.column.is_some() {
-            (self.layout.cameo_origin[0] - 12).clamp(0, bg[0])
+            cut_hangar_width(&self.layout, bg)
         } else {
             bg[0]
         };
@@ -2198,7 +2200,7 @@ pub(crate) fn render(
     if let Some(a) = &screen.art {
         if column.is_some() {
             // Cut away the hangar's own list frame by narrowing the atlas UV.
-            let width = (layout.cameo_origin[0] - 12).clamp(0, bg[0]);
+            let width = cut_hangar_width(layout, bg);
             let mut entry = a.background;
             let fraction = width as f32 / bg[0].max(1) as f32;
             entry.pixel_size[0] = width as f32;
@@ -2256,7 +2258,7 @@ pub(crate) fn render(
         }
     } else {
         let width = if column.is_some() {
-            (layout.cameo_origin[0] - 12).clamp(0, bg[0])
+            cut_hangar_width(layout, bg)
         } else {
             bg[0]
         };
@@ -3950,6 +3952,24 @@ fn cover_uv(image: ChromeAtlasEntry, target: [i32; 2]) -> ([f32; 2], [f32; 2]) {
     ([ox + u * sw, oy + v * sh], [uw * sw, vh * sh])
 }
 
+/// The hangar's width in Sidebar style, its own list frame cut away.
+fn cut_hangar_width(layout: &DropshipScreenLayout, hangar: [i32; 2]) -> i32 {
+    (layout.cameo_origin[0] - 12).clamp(0, hangar[0])
+}
+
+/// `size` scaled to the largest place inside `rect` that keeps its shape,
+/// centred there.
+fn fitted(rect: [i32; 4], size: [f32; 2]) -> [i32; 4] {
+    let k = (rect[2] as f32 / size[0].max(1.0)).min(rect[3] as f32 / size[1].max(1.0));
+    let [w, h] = size.map(|side| ((side * k).round() as i32).max(1));
+    [
+        rect[0] + (rect[2] - w) / 2,
+        rect[1] + (rect[3] - h) / 2,
+        w,
+        h,
+    ]
+}
+
 /// `[General] DropshipType=Modern`: the full-window dark-glass hangar,
 /// framed fleet bays, large unit catalog and command bar. The same draft,
 /// hit testing, drag/drop, tooltip, countdown and online status as the native
@@ -3962,7 +3982,9 @@ fn render_remastered(
     cursor_frame: Option<usize>,
 ) {
     use crate::app::frontend::shell_pass::{TexturedDraw, encode_sprite_pass};
+    use crate::app::frontend::skirmish_shell_render::gui_paint;
     use crate::sim::dropship_loadout::SlotOrigin;
+    use crate::ui::shell::pause_menu::PauseMenuButtonState;
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let renderer = &state.renderer;
     let Some(screen) = state.match_state.dropship_screen.as_ref() else {
@@ -4578,111 +4600,162 @@ fn render_remastered(
     let hovered_continue = !screen.committed && contains(lay.continue_hit, screen.cursor);
     let pressed_continue = screen.pressed == Some(Hit::Continue);
     let disabled_continue = screen.committed;
-    filled(
-        &mut solids,
-        [
-            cr[0] + (3.0 * u) as i32,
-            cr[1] + (4.0 * u) as i32,
-            cr[2],
-            cr[3],
-        ],
-        [0.0; 3],
-        0.55,
-    );
-    let outer_top = if hovered_continue && !disabled_continue {
-        pal.accent_hi
-    } else {
-        pal.accent
-    };
-    let outer_bottom = [
-        pal.accent[0] * 0.43,
-        pal.accent[1] * 0.38,
-        pal.accent[2] * 0.22,
-        1.0,
-    ];
-    neo_gradient(
-        &mut solids,
-        cr,
-        [outer_top[0], outer_top[1], outer_top[2], 1.0],
-        outer_bottom,
-        8,
-    );
+    // The pause menu's button (SIDEBTTN) in the art of the player's side, as
+    // large as the plate allows; the plate itself only stands in for it.
+    let side_button = crate::app::presentation::sidebar_render::current_sidebar_chrome_parts(
+        &state.match_state.sim_runtime,
+        &state.match_state.match_presentation,
+        rules,
+    )
+    .and_then(|atlas| {
+        let frame = gui_paint::button_frame(PauseMenuButtonState {
+            enabled: !disabled_continue,
+            pressed: pressed_continue,
+            highlighted: hovered_continue,
+        });
+        let buttons = &atlas.in_game_shell.buttons;
+        Some((atlas, buttons[frame].or(buttons[0])?))
+    });
     let cb = ((3.0 * u).round() as i32).max(2);
-    let cr_inner = [cr[0] + cb, cr[1] + cb, cr[2] - 2 * cb, cr[3] - 2 * cb];
-    let (blue_top, blue_bottom) = if disabled_continue {
-        (
-            [
-                pal.button_disabled_top[0],
-                pal.button_disabled_top[1],
-                pal.button_disabled_top[2],
-                0.98,
-            ],
-            [
-                pal.button_disabled_bottom[0],
-                pal.button_disabled_bottom[1],
-                pal.button_disabled_bottom[2],
-                0.98,
-            ],
-        )
-    } else if pressed_continue {
-        (
-            [
-                pal.button_press_top[0],
-                pal.button_press_top[1],
-                pal.button_press_top[2],
-                0.98,
-            ],
-            [
-                pal.button_press_bottom[0],
-                pal.button_press_bottom[1],
-                pal.button_press_bottom[2],
-                0.98,
-            ],
-        )
-    } else if hovered_continue {
-        (
-            [
-                pal.button_hover_top[0],
-                pal.button_hover_top[1],
-                pal.button_hover_top[2],
-                0.98,
-            ],
-            [
-                pal.button_hover_bottom[0],
-                pal.button_hover_bottom[1],
-                pal.button_hover_bottom[2],
-                0.98,
-            ],
-        )
+    let mut cr_inner = [cr[0] + cb, cr[1] + cb, cr[2] - 2 * cb, cr[3] - 2 * cb];
+    let mut continue_rgb = if disabled_continue {
+        pal.muted
     } else {
-        (
-            [
-                pal.button_top[0],
-                pal.button_top[1],
-                pal.button_top[2],
-                0.98,
-            ],
-            [
-                pal.button_bottom[0],
-                pal.button_bottom[1],
-                pal.button_bottom[2],
-                0.98,
-            ],
-        )
+        pal.text
     };
-    neo_gradient(&mut solids, cr_inner, blue_top, blue_bottom, 10);
-    filled(
-        &mut solids,
-        [
-            cr_inner[0] + cb,
-            cr_inner[1] + cb,
-            cr_inner[2] - 2 * cb,
-            cb.max(1),
-        ],
-        pal.button_shine,
-        if disabled_continue { 0.20 } else { 0.65 },
-    );
-    neo_border(&mut solids, cr, 1, pal.button_rim, 0.85);
+    let mut side_buttons = Vec::new();
+    if let Some((_, entry)) = side_button {
+        let at = fitted(cr, entry.pixel_size);
+        side_buttons.push(quad(
+            [at[0] as f32, at[1] as f32],
+            [at[2] as f32, at[3] as f32],
+            (entry.uv_origin, entry.uv_size),
+            [1.0; 3],
+            1.0,
+            0.0,
+        ));
+        // The caption's native place, moved with a press as the menu does.
+        let k = at[2] as f32 / entry.pixel_size[0].max(1.0);
+        let press = if pressed_continue { k } else { 0.0 };
+        cr_inner = [
+            at[0] + (2.0 * press).round() as i32,
+            at[1] + (4.0 * press).round() as i32,
+            at[2],
+            at[3] - (4.0 * press).round() as i32,
+        ];
+        continue_rgb = gui_paint::button_text_rgb(
+            crate::app::presentation::sidebar_render::current_sidebar_theme_parts(
+                &state.match_state.sim_runtime,
+                &state.match_state.match_presentation,
+                rules,
+            ),
+            !disabled_continue && !hovered_continue,
+        );
+    } else {
+        filled(
+            &mut solids,
+            [
+                cr[0] + (3.0 * u) as i32,
+                cr[1] + (4.0 * u) as i32,
+                cr[2],
+                cr[3],
+            ],
+            [0.0; 3],
+            0.55,
+        );
+        let outer_top = if hovered_continue && !disabled_continue {
+            pal.accent_hi
+        } else {
+            pal.accent
+        };
+        let outer_bottom = [
+            pal.accent[0] * 0.43,
+            pal.accent[1] * 0.38,
+            pal.accent[2] * 0.22,
+            1.0,
+        ];
+        neo_gradient(
+            &mut solids,
+            cr,
+            [outer_top[0], outer_top[1], outer_top[2], 1.0],
+            outer_bottom,
+            8,
+        );
+        let (blue_top, blue_bottom) = if disabled_continue {
+            (
+                [
+                    pal.button_disabled_top[0],
+                    pal.button_disabled_top[1],
+                    pal.button_disabled_top[2],
+                    0.98,
+                ],
+                [
+                    pal.button_disabled_bottom[0],
+                    pal.button_disabled_bottom[1],
+                    pal.button_disabled_bottom[2],
+                    0.98,
+                ],
+            )
+        } else if pressed_continue {
+            (
+                [
+                    pal.button_press_top[0],
+                    pal.button_press_top[1],
+                    pal.button_press_top[2],
+                    0.98,
+                ],
+                [
+                    pal.button_press_bottom[0],
+                    pal.button_press_bottom[1],
+                    pal.button_press_bottom[2],
+                    0.98,
+                ],
+            )
+        } else if hovered_continue {
+            (
+                [
+                    pal.button_hover_top[0],
+                    pal.button_hover_top[1],
+                    pal.button_hover_top[2],
+                    0.98,
+                ],
+                [
+                    pal.button_hover_bottom[0],
+                    pal.button_hover_bottom[1],
+                    pal.button_hover_bottom[2],
+                    0.98,
+                ],
+            )
+        } else {
+            (
+                [
+                    pal.button_top[0],
+                    pal.button_top[1],
+                    pal.button_top[2],
+                    0.98,
+                ],
+                [
+                    pal.button_bottom[0],
+                    pal.button_bottom[1],
+                    pal.button_bottom[2],
+                    0.98,
+                ],
+            )
+        };
+        neo_gradient(&mut solids, cr_inner, blue_top, blue_bottom, 10);
+        filled(
+            &mut solids,
+            [
+                cr_inner[0] + cb,
+                cr_inner[1] + cb,
+                cr_inner[2] - 2 * cb,
+                cb.max(1),
+            ],
+            pal.button_shine,
+            if disabled_continue { 0.20 } else { 0.65 },
+        );
+        neo_border(&mut solids, cr, 1, pal.button_rim, 0.85);
+    }
     let continue_label = dropship_text(strings, "TXT_DROPSHIP_CONTINUE", "VERA:DropshipContinue");
     let continue_scale = neo_fit_scale(
         renderer,
@@ -4694,16 +4767,20 @@ fn render_remastered(
     let continue_h = renderer.bit_font.cell_height() * continue_scale;
     let continue_y = (cr_inner[1] as f32 + (cr_inner[3] as f32 - continue_h) / 2.0).round() as i32;
     let cont_sh = ((2.0 * u).round() as i32).max(1);
-    neo_text_centered(
-        &mut texts,
-        renderer,
-        &continue_label,
-        cr_inner[0] + cr_inner[2] / 2 + cont_sh,
-        continue_y + cont_sh,
-        continue_scale,
-        [0.0, 0.015, 0.04],
-        TextWeight::Bold,
-    );
+    // The dark caption of a lit or locked side button has no shadow, as in the
+    // pause menu: it would smear.
+    if side_button.is_none() || !(hovered_continue || disabled_continue) {
+        neo_text_centered(
+            &mut texts,
+            renderer,
+            &continue_label,
+            cr_inner[0] + cr_inner[2] / 2 + cont_sh,
+            continue_y + cont_sh,
+            continue_scale,
+            [0.0, 0.015, 0.04],
+            TextWeight::Bold,
+        );
+    }
     neo_text_centered(
         &mut texts,
         renderer,
@@ -4711,11 +4788,7 @@ fn render_remastered(
         cr_inner[0] + cr_inner[2] / 2,
         continue_y,
         continue_scale,
-        if disabled_continue {
-            pal.muted
-        } else {
-            pal.text
-        },
+        continue_rgb,
         TextWeight::Bold,
     );
 
@@ -4935,6 +5008,12 @@ fn render_remastered(
         texture: renderer.status_screen_fill(),
         instances: solids,
     });
+    if let Some((atlas, _)) = side_button {
+        draws.push(TexturedDraw {
+            texture: &atlas.texture,
+            instances: side_buttons,
+        });
+    }
     if let Some(atlas) = cameo_atlas {
         draws.push(TexturedDraw {
             texture: &atlas.texture,
@@ -5920,6 +5999,9 @@ mod tests {
         assert_eq!(l.hit(centre(l.slots[9]), 2), Some(Hit::Slot(9)));
         assert_eq!(l.hit(centre(l.up), 2), Some(Hit::Up));
         assert_eq!(l.hit(centre(l.down), 2), Some(Hit::Down));
+        // The pause menu's button keeps its shape inside the plate.
+        let at = fitted([10, 20, 182, 44], [100.0, 25.0]);
+        assert_eq!(at, [13, 20, 176, 44]);
         assert_eq!(l.hit(centre(l.continue_button), 2), Some(Hit::Continue));
         assert_eq!(l.hit(centre(l.hint), 2), Some(Hit::Continue));
         assert_eq!(l.hit([500, 200], 2), None);
