@@ -1440,10 +1440,6 @@ pub fn box_pointer(
         ctx.messages.chat_box_mut().toggle_pinned(now_ms);
         return;
     }
-    if hit == ChatBoxHit::Newest {
-        ctx.messages.chat_box_mut().show_newest();
-        return;
-    }
     // Outside a network match the box only shows lines: nothing typed in
     // it could be sent.
     if !session_mode.is_network() {
@@ -1451,7 +1447,7 @@ pub fn box_pointer(
             ChatBoxHit::Tab(tab) => ctx.messages.chat_box_mut().select_tab(tab),
             ChatBoxHit::Input => ctx.messages.chat_box_mut().toggle_pinned(now_ms),
             ChatBoxHit::Button
-            | ChatBoxHit::Newest
+            | ChatBoxHit::Bar
             | ChatBoxHit::Name(_)
             | ChatBoxHit::Menu(_)
             | ChatBoxHit::Frame => {}
@@ -1473,7 +1469,7 @@ pub fn box_pointer(
             ctx.messages.chat_box_mut().click_name(&name);
             open_box(ctx, session, strings, None, effects);
         }
-        ChatBoxHit::Button | ChatBoxHit::Newest | ChatBoxHit::Menu(_) | ChatBoxHit::Frame => {}
+        ChatBoxHit::Button | ChatBoxHit::Bar | ChatBoxHit::Menu(_) | ChatBoxHit::Frame => {}
     }
 }
 

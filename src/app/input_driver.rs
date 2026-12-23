@@ -1679,6 +1679,18 @@ pub(crate) fn handle_mouse_input(
     button: MouseButton,
     btn_state: ElementState,
 ) {
+    // Any button lets go of the chat box's scrollbar, wherever the cursor is
+    // by then; nothing else saw the press that took it.
+    if state.match_state.messages.chat_box().dragging() {
+        let now_ms = state
+            .match_state
+            .match_diagnostics
+            .presentation_now_ms(&state.diag, &state.match_state.sim_runtime);
+        let released = state.match_state.messages.chat_box_mut().release_bar(now_ms);
+        if released && button == MouseButton::Left && !btn_state.is_pressed() {
+            return;
+        }
+    }
     // The window path routes these pages in its own handler from the same
     // decision (`input::precedence`); captures enter here directly.
     let rules = crate::app::shell_rules::active_rules(
@@ -2780,6 +2792,10 @@ fn handle_chat_box_pointer(state: &mut AppState, button: MouseButton) -> bool {
         return false;
     };
     if !matches!(button, MouseButton::Left | MouseButton::Right) {
+        return true;
+    }
+    if hit == crate::ui::chat_box::ChatBoxHit::Bar && button == MouseButton::Left {
+        state.match_state.messages.chat_box_mut().press_bar(y);
         return true;
     }
     let rules_source = crate::app::shell_rules::RulesSource::of(

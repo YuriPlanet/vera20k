@@ -1380,11 +1380,11 @@ fn upload_to_gpu(
             &mut message_hud,
         );
     match chat_box_drawn {
-        Some(drawn) => state
-            .match_state
-            .messages
-            .chat_box_mut()
-            .set_drawn(drawn.layout, drawn.names),
+        Some(drawn) => {
+            let chat_box = state.match_state.messages.chat_box_mut();
+            chat_box.set_rows(drawn.counted.key, &drawn.counted.rows);
+            chat_box.set_drawn(drawn.layout, drawn.names);
+        }
         None => state.match_state.messages.chat_box_mut().clear_drawn(),
     }
     state

@@ -49,9 +49,9 @@ Enter still opens the original top-left chat line.
 
 The open box keeps the last 200 lines. Turn the mouse wheel over it to scroll
 back; while you type, Page Up and Page Down do too. What you are reading stays in
-place when new lines arrive. A **Newest** button beside the tabs, gold once there
-are newer lines, takes you back down. So does sending a line, picking another
-tab or letting the box close.
+place when new lines arrive. The scrollbar on the right shows where you are: drag
+it, or click above or below it to move by a boxful. Sending a line, picking
+another tab or letting the box close takes you back to the newest line.
 
 ## Muting a player
 

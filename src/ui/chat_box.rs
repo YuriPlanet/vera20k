@@ -38,6 +38,9 @@ pub const CHAT_BOX_RECENT_LINES: usize = 5;
 pub const CHAT_BOX_HISTORY_LINES: usize = 8;
 /// How many rows a notch of the mouse wheel scrolls the open box's history.
 pub const CHAT_BOX_WHEEL_ROWS: f32 = 3.0;
+/// The open history's scrollbar: its width, and its thumb's least height.
+pub const CHAT_BOX_BAR_W: i32 = 12;
+const CHAT_BOX_THUMB_MIN_H: i32 = 16;
 /// The box's widest width in pixels.
 pub const CHAT_BOX_WIDTH: i32 = 480;
 
@@ -324,8 +327,12 @@ pub struct ChatBox {
     /// Lines the scrolled history got since it was last drawn: it scrolls by
     /// their rows too, so what is being read stays in place.
     fresh: usize,
-    /// The scrolled history has lines that came after it was scrolled.
-    newer: bool,
+    /// How many rows each of `lines` wraps to, 0 until it is first drawn, for
+    /// the width and font of `rows_key`.
+    rows: VecDeque<u16>,
+    rows_key: [i32; 3],
+    /// The scrollbar's thumb is held, this far below its top.
+    drag: Option<i32>,
     /// Muted player names, lower-case.
     muted: BTreeSet<String>,
     /// Who last sent the player a PM, for `/r`.
@@ -419,10 +426,17 @@ pub struct ChatBoxMetrics {
     pub button_text: i32,
     /// Each tab's label width, unread dot included.
     pub tab_text: [i32; 4],
-    /// The "Newest" button's label width.
-    pub newest_text: i32,
     /// The widest text of the open menu.
     pub menu_text: i32,
+}
+
+/// The history's scrollbar: its track, and the thumb on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollBar {
+    pub track: BoxRect,
+    pub thumb: BoxRect,
+    /// The most rows the history can be scrolled.
+    pub most: usize,
 }
 
 /// Where the box's parts land on the screen this frame.
@@ -438,9 +452,8 @@ pub struct ChatBoxLayout {
     /// The bottom row's Chat button and prompt (the input while typing).
     pub button: BoxRect,
     pub input: BoxRect,
-    /// While the history is scrolled back, the button right of the tabs that
-    /// brings its newest lines back, where there is room for it.
-    pub newest: Option<BoxRect>,
+    /// The open history's scrollbar, when it has more rows than fit.
+    pub bar: Option<ScrollBar>,
     /// The menu open on a player's name, over the log.
     pub menu: Option<NameMenuLayout>,
     /// Rows the history is scrolled up, as drawn: never past its first line.
@@ -455,6 +468,27 @@ pub struct ChatBoxLayout {
 }
 
 impl ChatBoxLayout {
+    /// The open history has `rows` rows and is scrolled up `scroll`, or as far
+    /// as it goes: puts its scrollbar in place.
+    pub fn set_history(&mut self, rows: usize, scroll: usize) {
+        let most = rows.saturating_sub(self.lines);
+        self.scroll = scroll.min(most);
+        self.bar = (self.full && most > 0).then(|| {
+            let log = self.log;
+            let track = BoxRect::new(
+                log.x + log.w - 1 - CHAT_BOX_BAR_W,
+                log.y + 1,
+                CHAT_BOX_BAR_W,
+                log.h - 2,
+            );
+            let share = track.h as i64 * self.lines as i64 / rows as i64;
+            let h = (share as i32).max(CHAT_BOX_THUMB_MIN_H).min(track.h);
+            let above = i64::from(track.h - h) * (most - self.scroll) as i64 / most as i64;
+            let thumb = BoxRect::new(track.x, track.y + above as i32, track.w, h);
+            ScrollBar { track, thumb, most }
+        });
+    }
+
     /// Brings the closed box's log down to the `rows` its lines wrapped to.
     /// The log stands on the bottom row.
     pub fn fit_rows(&mut self, rows: usize) {
@@ -472,8 +506,8 @@ impl ChatBoxLayout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatBoxHit {
     Tab(ChatTab),
-    /// Back to the history's newest lines.
-    Newest,
+    /// The history's scrollbar.
+    Bar,
     /// An entry of the menu on a player's name.
     Menu(NameAction),
     /// The Chat button: pins the box open, or unpins it.
@@ -508,7 +542,9 @@ impl ChatBox {
             scroll: 0,
             wheel: 0.0,
             fresh: 0,
-            newer: false,
+            rows: VecDeque::new(),
+            rows_key: [0; 3],
+            drag: None,
             muted: BTreeSet::new(),
             reply_to: None,
             partner: None,
@@ -544,10 +580,14 @@ impl ChatBox {
         self.pinned
     }
 
-    /// Whether the box is open (tabs and history): hovered, pinned, typing
-    /// or with a player's menu open.
+    /// Whether the box is open (tabs and history): hovered, pinned, typing,
+    /// with a player's menu open or its scrollbar held.
     pub fn full(&self, _now_ms: u64) -> bool {
-        self.focused || self.pinned || self.hovered || self.menu.is_some()
+        self.focused
+            || self.pinned
+            || self.hovered
+            || self.menu.is_some()
+            || self.drag.is_some()
     }
 
     /// What the match lets the box do: type (a network match) and page
@@ -630,7 +670,8 @@ impl ChatBox {
         })
     }
 
-    /// The game's cursor moved to (x, y): the box opens while it is over it.
+    /// The game's cursor moved to (x, y): the box opens while it is over it,
+    /// and a held scrollbar follows it.
     pub fn point_at(&mut self, x: i32, y: i32, now_ms: u64) {
         let hit = self.hit(x, y);
         self.set_hovered(hit.is_some(), now_ms);
@@ -639,6 +680,26 @@ impl ChatBox {
                 Some(ChatBoxHit::Menu(action)) => Some(action),
                 _ => None,
             };
+        }
+        if let Some(held) = self.drag {
+            self.drag_to(y - held);
+        }
+    }
+
+    /// Scrolls to where the thumb's top is at height `top`.
+    fn drag_to(&mut self, top: i32) {
+        let Some(bar) = self.layout.and_then(|layout| layout.bar) else {
+            return;
+        };
+        let room = i64::from(bar.track.h - bar.thumb.h);
+        if room <= 0 {
+            return;
+        }
+        let below = room - i64::from(top - bar.track.y).clamp(0, room);
+        self.wheel = 0.0;
+        self.scroll = ((below * bar.most as i64 + room / 2) / room) as usize;
+        if self.scroll == 0 {
+            self.fresh = 0;
         }
     }
 
@@ -733,12 +794,6 @@ impl ChatBox {
                 rect
             })
         });
-        // The Newest button, right-aligned on the tabs' row, never over a tab.
-        let newest = tabs.filter(|_| self.scroll > 0).and_then(|tabs| {
-            let w = metrics.newest_text + 4 * CHAT_BOX_PAD;
-            let rect = BoxRect::new(x + width - w, tabs[0].y, w, bar);
-            (rect.x >= tabs[3].x + tabs[3].w + CHAT_BOX_GAP).then_some(rect)
-        });
         let top = tabs.map_or(log.y, |tabs| tabs[0].y);
         let frame = BoxRect::new(x, top, width, bottom - top);
         ChatBoxLayout {
@@ -747,7 +802,7 @@ impl ChatBox {
             log,
             button,
             input,
-            newest,
+            bar: None,
             menu: self.menu_layout(log, metrics),
             scroll: self.scroll,
             full,
@@ -784,7 +839,6 @@ impl ChatBox {
         if layout.full {
             self.scroll = layout.scroll;
             self.fresh = 0;
-            self.newer &= self.scroll > 0;
         }
         self.layout = Some(layout);
         self.names = names;
@@ -795,6 +849,7 @@ impl ChatBox {
         self.layout = None;
         self.names.clear();
         self.menu = None;
+        self.drag = None;
     }
 
     /// What a click at (x, y) lands on. The closed box takes clicks only on
@@ -826,13 +881,13 @@ impl ChatBox {
         if !layout.full || !layout.frame.contains(x, y) {
             return None;
         }
-        if layout.newest.is_some_and(|newest| newest.contains(x, y)) {
-            return Some(ChatBoxHit::Newest);
-        }
         if let Some(tabs) = layout.tabs
             && let Some(n) = tabs.iter().position(|tab| tab.contains(x, y))
         {
             return Some(ChatBoxHit::Tab(ChatTab::ALL[n]));
+        }
+        if layout.bar.is_some_and(|bar| bar.track.contains(x, y)) {
+            return Some(ChatBoxHit::Bar);
         }
         if let Some((_, name)) = self.names.iter().find(|(rect, _)| rect.contains(x, y)) {
             return Some(ChatBoxHit::Name(name.clone()));
@@ -933,11 +988,6 @@ impl ChatBox {
         self.fresh
     }
 
-    /// The scrolled history has newer lines the player has not seen.
-    pub fn newer(&self) -> bool {
-        self.newer
-    }
-
     /// The mouse wheel over the open box, in notches, away from the player
     /// (older lines) positive. A trackpad's small steps add up.
     pub fn turn_wheel(&mut self, notches: f32) {
@@ -956,7 +1006,6 @@ impl ChatBox {
         self.scroll = self.scroll.saturating_add_signed(rows);
         if self.scroll == 0 {
             self.fresh = 0;
-            self.newer = false;
         }
     }
 
@@ -969,12 +1018,67 @@ impl ChatBox {
     }
 
     /// Back to the newest lines.
-    pub fn show_newest(&mut self) {
+    fn show_newest(&mut self) {
         self.menu = None;
         self.scroll = 0;
         self.wheel = 0.0;
         self.fresh = 0;
-        self.newer = false;
+    }
+
+    /// A left press on the scrollbar at height `y`: it takes hold of the
+    /// thumb, or beside it pages that way.
+    pub fn press_bar(&mut self, y: i32) {
+        self.menu = None;
+        let Some(ScrollBar { thumb, .. }) = self.layout.and_then(|layout| layout.bar) else {
+            return;
+        };
+        if y < thumb.y {
+            self.page(true);
+        } else if y >= thumb.y + thumb.h {
+            self.page(false);
+        } else {
+            self.drag = Some(y - thumb.y);
+        }
+    }
+
+    /// The left button came up; whether it let go of the scrollbar's thumb.
+    pub fn release_bar(&mut self, now_ms: u64) -> bool {
+        let was = self.full(now_ms);
+        let held = self.drag.take().is_some();
+        self.note_close(was, now_ms);
+        held
+    }
+
+    /// Whether the scrollbar's thumb is held.
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// The lines on `tab`, oldest first, each with its place in the box and
+    /// the rows it was last drawn to wrap to under `key` (0: not known).
+    pub fn counted_lines(&self, tab: ChatTab, key: [i32; 3]) -> Vec<(usize, &ChatLine, usize)> {
+        let known = key == self.rows_key;
+        self.lines
+            .iter()
+            .zip(&self.rows)
+            .enumerate()
+            .filter(|(_, (line, _))| line.kind.shows_on(tab))
+            .map(|(at, (line, rows))| (at, line, if known { usize::from(*rows) } else { 0 }))
+            .collect()
+    }
+
+    /// Keeps the rows that lines, by their place in the box, wrap to under
+    /// `key`, before another line arrives.
+    pub fn set_rows(&mut self, key: [i32; 3], counted: &[(usize, usize)]) {
+        if key != self.rows_key {
+            self.rows_key = key;
+            self.rows.iter_mut().for_each(|rows| *rows = 0);
+        }
+        for (at, count) in counted {
+            if let Some(rows) = self.rows.get_mut(*at) {
+                *rows = u16::try_from(*count).unwrap_or(u16::MAX);
+            }
+        }
     }
 
     /// Adds a line that arrived at `now_ms`, unless its sender is muted
@@ -1003,14 +1107,15 @@ impl ChatBox {
         }
         if self.scroll > 0 && line.kind.shows_on(self.tab) {
             self.fresh += 1;
-            self.newer = true;
         }
         if self.lines.len() == CHAT_BOX_SCROLLBACK {
             self.lines.pop_front();
             self.arrived.pop_front();
+            self.rows.pop_front();
         }
         self.lines.push_back(line);
         self.arrived.push_back(now_ms);
+        self.rows.push_back(0);
         true
     }
 
@@ -1246,7 +1351,6 @@ mod tests {
         line_height: 19,
         button_text: 30,
         tab_text: [20, 40, 20, 50],
-        newest_text: 40,
         menu_text: 100,
     };
 
@@ -1771,15 +1875,8 @@ mod tests {
     /// Draws the box as the app does, where every line takes one row.
     fn draw(chat: &mut ChatBox) {
         let mut layout = chat.layout(FIELD, METRICS, 0);
-        let most = chat
-            .lines(chat.tab(), usize::MAX)
-            .len()
-            .saturating_sub(layout.lines);
-        layout.scroll = if chat.scroll() > 0 {
-            (chat.scroll() + chat.fresh()).min(most)
-        } else {
-            0
-        };
+        let rows = chat.lines(chat.tab(), usize::MAX).len();
+        layout.set_history(rows, chat.scroll() + chat.fresh());
         chat.set_drawn(layout, Vec::new());
     }
 
@@ -1822,18 +1919,17 @@ mod tests {
     fn a_new_line_leaves_the_scrolled_history_in_place() {
         let mut chat = read_box(20);
         chat.push(line(ChatLineKind::Public, Some("Ann"), "unscrolled"), 0);
-        assert!(!chat.newer() && chat.fresh() == 0);
+        assert_eq!(chat.fresh(), 0);
         chat.turn_wheel(1.0);
         draw(&mut chat);
         chat.push(line(ChatLineKind::System, None, "on another tab"), 0);
-        assert!(!chat.newer());
+        assert_eq!(chat.fresh(), 0);
         chat.push(line(ChatLineKind::Public, Some("Bob"), "new"), 0);
-        assert!(chat.newer());
+        assert_eq!(chat.fresh(), 1);
         draw(&mut chat);
         assert_eq!((chat.scroll(), chat.fresh()), (4, 0));
         chat.show_newest();
         assert_eq!(chat.scroll(), 0);
-        assert!(!chat.newer());
     }
 
     #[test]
@@ -1858,23 +1954,85 @@ mod tests {
         assert_eq!(chat.scroll(), 0);
     }
 
+    fn bar(chat: &ChatBox) -> Option<ScrollBar> {
+        chat.layout.unwrap().bar
+    }
+
     #[test]
-    fn the_newest_button_shows_only_while_scrolled_back() {
-        let mut chat = read_box(20);
-        assert_eq!(chat.layout(FIELD, METRICS, 0).newest, None);
-        chat.turn_wheel(1.0);
+    fn a_scrollbar_shows_once_the_history_is_longer_than_the_box() {
+        assert_eq!(bar(&read_box(CHAT_BOX_HISTORY_LINES)), None);
+        let mut chat = read_box(CHAT_BOX_HISTORY_LINES * 2);
+        let ScrollBar { track, thumb, most } = bar(&chat).unwrap();
+        let log = chat.layout.unwrap().log;
+        assert_eq!(most, CHAT_BOX_HISTORY_LINES);
+        assert_eq!(track.x + track.w, log.x + log.w - 1);
+        assert_eq!(thumb.h, track.h / 2, "half of it shows");
+        assert_eq!(thumb.y + thumb.h, track.y + track.h, "at the newest line");
+        assert_eq!(chat.hit(thumb.x + 2, thumb.y + 2), Some(ChatBoxHit::Bar));
+        chat.turn_wheel(90.0);
         draw(&mut chat);
-        let layout = chat.layout(FIELD, METRICS, 0);
-        let (newest, tabs) = (layout.newest.unwrap(), layout.tabs.unwrap());
-        assert_eq!(newest.y, tabs[3].y);
-        assert_eq!(newest.x + newest.w, layout.frame.x + layout.frame.w);
-        chat.set_drawn(layout, Vec::new());
-        assert_eq!(
-            chat.hit(newest.x + 2, newest.y + 2),
-            Some(ChatBoxHit::Newest)
-        );
-        let narrow = chat.layout(BoxRect::new(0, 0, 220, 600), METRICS, 0);
-        assert_eq!(narrow.newest, None, "it never covers a tab");
+        assert_eq!(bar(&chat).unwrap().thumb.y, track.y, "at the first line");
+        let long = bar(&read_box(CHAT_BOX_SCROLLBACK)).unwrap();
+        assert_eq!(long.thumb.h, CHAT_BOX_THUMB_MIN_H);
+    }
+
+    #[test]
+    fn the_thumb_drags_the_history_and_holds_the_box_open() {
+        let mut chat = ChatBox::new();
+        chat.set_hovered(true, 0);
+        for n in 0..40 {
+            chat.push(line(ChatLineKind::Public, Some("Ann"), &n.to_string()), 0);
+        }
+        draw(&mut chat);
+        let ScrollBar { track, thumb, most } = bar(&chat).unwrap();
+        let grab = thumb.y + 5;
+        chat.press_bar(grab);
+        assert!(chat.dragging());
+        assert_eq!(chat.scroll(), 0, "a press alone moves nothing");
+        let room = track.h - thumb.h;
+        chat.point_at(thumb.x + 300, grab - room / 2, 0);
+        assert!(chat.full(0), "held outside the box");
+        assert!(chat.scroll().abs_diff(most / 2) <= 1);
+        chat.point_at(thumb.x, -500, 0);
+        assert_eq!(chat.scroll(), most);
+        chat.point_at(700, 5000, 0);
+        assert_eq!(chat.scroll(), 0);
+        assert!(chat.release_bar(0) && !chat.dragging());
+        assert!(!chat.full(0), "let go outside the box");
+        assert!(!chat.release_bar(0));
+    }
+
+    #[test]
+    fn a_press_beside_the_thumb_pages_that_way() {
+        let mut chat = read_box(40);
+        let track = bar(&chat).unwrap().track;
+        chat.press_bar(track.y + 1);
+        assert!(!chat.dragging());
+        assert_eq!(chat.scroll(), CHAT_BOX_HISTORY_LINES - 1);
+        draw(&mut chat);
+        chat.press_bar(track.y + track.h - 1);
+        assert_eq!(chat.scroll(), 0);
+    }
+
+    #[test]
+    fn rows_are_kept_per_line_until_the_width_or_font_changes() {
+        let mut chat = ChatBox::new();
+        chat.push(line(ChatLineKind::Public, Some("Ann"), "a"), 0);
+        chat.push(line(ChatLineKind::System, None, "b"), 0);
+        chat.push(line(ChatLineKind::Public, Some("Ann"), "c"), 0);
+        let rows = |chat: &ChatBox, key| -> Vec<(usize, usize)> {
+            let lines = chat.counted_lines(ChatTab::All, key);
+            lines.iter().map(|(at, _, rows)| (*at, *rows)).collect()
+        };
+        assert_eq!(rows(&chat, [1; 3]), [(0, 0), (2, 0)]);
+        chat.set_rows([1; 3], &[(0, 2), (2, 1)]);
+        chat.push(line(ChatLineKind::Public, Some("Ann"), "d"), 0);
+        assert_eq!(rows(&chat, [1; 3]), [(0, 2), (2, 1), (3, 0)]);
+        assert_eq!(rows(&chat, [2; 3]), [(0, 0), (2, 0), (3, 0)]);
+        for _ in 0..CHAT_BOX_SCROLLBACK - 2 {
+            chat.push(line(ChatLineKind::Public, Some("Ann"), "e"), 0);
+        }
+        assert_eq!(rows(&chat, [1; 3])[0], (0, 1), "each line keeps its own");
     }
 
     #[test]
@@ -2013,10 +2171,11 @@ mod tests {
 
     #[test]
     fn whatever_moves_the_log_closes_the_menu() {
-        let moves: [(&str, fn(&mut ChatBox)); 6] = [
+        let moves: [(&str, fn(&mut ChatBox)); 7] = [
             ("wheel", |chat| chat.turn_wheel(1.0)),
             ("page", |chat| chat.page(true)),
             ("newest", ChatBox::show_newest),
+            ("bar", |chat| chat.press_bar(0)),
             ("tab", |chat| chat.select_tab(ChatTab::Pm)),
             ("typing", |chat| chat.open(None)),
             ("hidden", ChatBox::clear_drawn),

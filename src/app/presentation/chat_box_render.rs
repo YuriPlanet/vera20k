@@ -9,9 +9,9 @@
 use crate::app::presentation::text_hud::{TextHud, rgb};
 use crate::render::bit_font::BitFont;
 use crate::ui::chat_box::{
-    ALLIES_RGB, BACKING_RGB, BORDER_ALPHA, BoxRect, CHAT_BOX_RECENT_LINES, ChatBox, ChatBoxLayout,
+    ALLIES_RGB, BACKING_RGB, BORDER_ALPHA, BoxRect, CHAT_BOX_BAR_W, CHAT_BOX_RECENT_LINES, ChatBox, ChatBoxLayout,
     ChatBoxMetrics, ChatDestination, ChatLine, ChatLineKind, ChatTab, GOLD_RGB,
-    HISTORY_BACKING_ALPHA, NameAction, NameMenuLayout, PROMPT_BORDER_ALPHA, TEXT_RGB, TIME_RGB, TYPING_BACKING_ALPHA,
+    HISTORY_BACKING_ALPHA, NameAction, NameMenuLayout, ScrollBar, PROMPT_BORDER_ALPHA, TEXT_RGB, TIME_RGB, TYPING_BACKING_ALPHA,
     TYPING_BORDER_RGB, WHISPER_RGB,
 };
 
@@ -32,6 +32,9 @@ const DOT_ROOM: i32 = DOT + 3;
 const DEPTH_BACK: f32 = 0.000_24;
 /// The open menu's backing, over the log's.
 const DEPTH_MENU: f32 = 0.000_235;
+/// The scrollbar, over the log's backing and under an open menu.
+const DEPTH_BAR: f32 = 0.000_238;
+const DEPTH_THUMB: f32 = 0.000_237;
 const DEPTH_MARK: f32 = 0.000_23;
 const DEPTH_SHADOW: f32 = 0.000_221;
 const DEPTH_TEXT: f32 = 0.000_22;
@@ -41,6 +44,15 @@ const DEPTH_TEXT: f32 = 0.000_22;
 pub(crate) struct ChatBoxDrawn {
     pub layout: ChatBoxLayout,
     pub names: Vec<(BoxRect, String)>,
+    /// The rows of lines wrapped for the first time ([`ChatBox::set_rows`]).
+    pub counted: CountedRows,
+}
+
+/// Lines' places in the box and the rows each wraps to, for a width and font.
+#[derive(Default)]
+pub(crate) struct CountedRows {
+    pub key: [i32; 3],
+    pub rows: Vec<(usize, usize)>,
 }
 
 /// One coloured run of a log row; `name` makes it clickable.
@@ -90,7 +102,6 @@ fn metrics(font: &BitFont, chat_box: &ChatBox) -> ChatBoxMetrics {
             let dot = if chat_box.unread(tab) > 0 { DOT_ROOM } else { 0 };
             width(&tab_name(tab)) + dot
         }),
-        newest_text: width(&crate::i18n::tr("VERA:ChatBoxNewest")),
         menu_text: chat_box.menu_name().map_or(0, |name| {
             width(name)
                 .max(width(&menu_entry(chat_box, NameAction::Message)))
@@ -115,7 +126,11 @@ pub(crate) fn draw_chat_box(
     let mut layout = chat_box.layout(tactical, metrics(font, chat_box), now_ms);
     let mut names = Vec::new();
     if layout.alpha <= 0.0 {
-        return ChatBoxDrawn { layout, names };
+        return ChatBoxDrawn {
+            layout,
+            names,
+            counted: CountedRows::default(),
+        };
     }
     let pen = Pen {
         font,
@@ -124,14 +139,18 @@ pub(crate) fn draw_chat_box(
     };
     let line_height = layout.line_height;
 
-    let (rows, scroll) = log_rows(font, chat_box, &layout, now_ms);
-    layout.scroll = scroll;
-    if scroll == 0 {
-        layout.newest = None;
-    }
+    let mut counted = CountedRows::default();
+    let rows = if layout.full {
+        history_rows(font, chat_box, &mut layout, &mut counted)
+    } else {
+        recent_rows(font, chat_box, &layout, now_ms)
+    };
     if layout.full {
         draw_tabs(&pen, chat_box, &layout, hud);
         pen.panel(hud, layout.log, HISTORY_BACKING_ALPHA, WHITE, BORDER_ALPHA);
+        if let Some(bar) = &layout.bar {
+            draw_scroll_bar(&pen, bar, chat_box.dragging(), hud);
+        }
     } else {
         layout.fit_rows(rows.len());
     }
@@ -166,7 +185,20 @@ pub(crate) fn draw_chat_box(
         draw_name_menu(&pen, chat_box, menu, hud);
     }
     draw_bottom_row(&pen, chat_box, &layout, typed, hud);
-    ChatBoxDrawn { layout, names }
+    ChatBoxDrawn {
+        layout,
+        names,
+        counted,
+    }
+}
+
+/// The history's scrollbar: a faint track and its thumb, brighter while held.
+fn draw_scroll_bar(pen: &Pen<'_>, bar: &ScrollBar, held: bool, hud: &mut TextHud) {
+    let ScrollBar { track, thumb, .. } = *bar;
+    pen.fill(hud, track, WHITE, 0.08, DEPTH_BAR);
+    let inner = BoxRect::new(thumb.x + 2, thumb.y + 1, thumb.w - 4, thumb.h - 2);
+    let alpha = if held { 0.95 } else { 0.55 };
+    pen.fill(hud, inner, WHITE, alpha, DEPTH_THUMB);
 }
 
 /// The parts of `text`, drawn from `x`, that lie wholly left and right of
@@ -320,9 +352,7 @@ impl Pen<'_> {
     }
 }
 
-/// The tabs, and right of them, while the history is scrolled back, the
-/// Newest button, in gold once there are newer lines. Each tab its own box;
-/// the selected one in gold on a darker backing, one with unread lines with a
+/// The tabs, each its own box: the selected one in gold on a darker backing, one with unread lines with a
 /// gold dot after its name.
 fn draw_tabs(pen: &Pen<'_>, chat_box: &ChatBox, layout: &ChatBoxLayout, hud: &mut TextHud) {
     let Some(tabs) = layout.tabs else {
@@ -349,60 +379,82 @@ fn draw_tabs(pen: &Pen<'_>, chat_box: &ChatBox, layout: &ChatBoxLayout, hud: &mu
             );
         }
     }
-    if let Some(newest) = layout.newest {
-        let rgb = if chat_box.newer() { GOLD_RGB } else { TEXT_RGB };
-        pen.panel(hud, newest, 0.5, WHITE, BORDER_ALPHA);
-        pen.centred(hud, newest, &crate::i18n::tr("VERA:ChatBoxNewest"), rgb);
-    }
 }
 
-/// The log's rows, oldest first, each its indent and runs, wrapped to the
-/// box's width: the open box's tab's newest rows, as many as the log holds,
-/// or those as far above them as it is scrolled; or the closed box's recent
-/// lines, each whole or not at all. Then how many rows it is scrolled, no
-/// further than its first line.
-fn log_rows(
+/// The open box's rows in view, oldest first, each its indent and runs: its
+/// tab's newest, as many as the log holds, or those as far above them as it is
+/// scrolled. Puts the scrollbar in `layout`, which has room of its own, so
+/// lines wrap the same with and without it.
+fn history_rows(
+    font: &BitFont,
+    chat_box: &ChatBox,
+    layout: &mut ChatBoxLayout,
+    counted: &mut CountedRows,
+) -> Vec<(i32, Vec<Run>)> {
+    let width = layout.log.w - 8 - CHAT_BOX_BAR_W;
+    // The font may change with a setting; its size and a sample tell.
+    let sample = font.text_width("Mail 0123 gW") as i32;
+    counted.key = [width, layout.line_height, sample];
+    let mut lines = chat_box.counted_lines(chat_box.tab(), counted.key);
+    for (at, line, rows) in &mut lines {
+        if *rows == 0 {
+            *rows = wrap_line(font, line, width).len().max(1);
+            counted.rows.push((*at, *rows));
+        }
+    }
+    let mut scroll = chat_box.scroll();
+    if scroll > 0 {
+        // They came below the rows being read, which stay in place.
+        let fresh = lines.iter().rev().take(chat_box.fresh());
+        scroll += fresh.map(|(_, _, rows)| rows).sum::<usize>();
+    }
+    layout.set_history(lines.iter().map(|(_, _, rows)| rows).sum(), scroll);
+
+    let mut shown: Vec<(i32, Vec<Run>)> = Vec::new();
+    // Rows below the log still to skip.
+    let mut below = layout.scroll;
+    for (_, line, rows) in lines.iter().rev() {
+        if below >= *rows {
+            below -= rows;
+            continue;
+        }
+        let mut wrapped = wrap_line(font, line, width);
+        wrapped.truncate(wrapped.len().saturating_sub(below));
+        below = 0;
+        wrapped.append(&mut shown);
+        shown = wrapped;
+        if shown.len() >= layout.lines {
+            break;
+        }
+    }
+    let extra = shown.len().saturating_sub(layout.lines);
+    shown.drain(..extra);
+    shown
+}
+
+/// The closed box's rows, oldest first, each its indent and runs: its recent
+/// lines, each whole or not at all.
+fn recent_rows(
     font: &BitFont,
     chat_box: &ChatBox,
     layout: &ChatBoxLayout,
     now_ms: u64,
-) -> (Vec<(i32, Vec<Run>)>, usize) {
+) -> Vec<(i32, Vec<Run>)> {
     let width = layout.log.w - 8;
-    let mut scroll = if layout.full { chat_box.scroll() } else { 0 };
-    let fresh = if scroll > 0 { chat_box.fresh() } else { 0 };
-    let lines = if layout.full {
-        // A line takes a row at least.
-        let count = layout.lines.saturating_add(scroll).saturating_add(fresh);
-        chat_box.lines(chat_box.tab(), count)
-    } else {
-        chat_box.recent_lines(now_ms, CHAT_BOX_RECENT_LINES)
-    };
+    let lines = chat_box.recent_lines(now_ms, CHAT_BOX_RECENT_LINES);
     let mut rows: Vec<(i32, Vec<Run>)> = Vec::new();
-    for (n, line) in lines.iter().rev().enumerate() {
+    for line in lines.iter().rev() {
         let mut wrapped = wrap_line(font, line, width);
-        if n < fresh {
-            // It came below the rows being read, which stay in place.
-            scroll += wrapped.len();
-        }
-        if !layout.full {
-            if rows.is_empty() {
-                // The newest line always shows, from its start and name.
-                wrapped.truncate(layout.lines);
-            } else if rows.len() + wrapped.len() > CHAT_BOX_RECENT_LINES.min(layout.lines) {
-                break;
-            }
+        if rows.is_empty() {
+            // The newest line always shows, from its start and name.
+            wrapped.truncate(layout.lines);
+        } else if rows.len() + wrapped.len() > CHAT_BOX_RECENT_LINES.min(layout.lines) {
+            break;
         }
         wrapped.append(&mut rows);
         rows = wrapped;
-        if n + 1 >= fresh && rows.len() >= layout.lines.saturating_add(scroll) {
-            break;
-        }
     }
-    let scroll = scroll.min(rows.len().saturating_sub(layout.lines));
-    rows.truncate(rows.len() - scroll);
-    let extra = rows.len().saturating_sub(layout.lines);
-    rows.drain(..extra);
-    (rows, scroll)
+    rows
 }
 
 /// A line's lead runs and its text's colour: the grey time, then
@@ -707,8 +759,7 @@ mod tests {
         let field = BoxRect::new(0, 0, 800, 600);
         let layout = chat_box.layout(field, metrics(&font, chat_box), 0);
         assert!(!layout.full);
-        log_rows(&font, chat_box, &layout, 0)
-            .0
+        recent_rows(&font, chat_box, &layout, 0)
             .iter()
             .map(row_text)
             .collect()
@@ -812,12 +863,13 @@ mod tests {
     fn open_rows(chat_box: &mut ChatBox) -> (ChatBoxLayout, Vec<String>) {
         let font = font();
         let field = BoxRect::new(0, 0, 800, 600);
-        let layout = chat_box.layout(field, metrics(&font, chat_box), 0);
-        let rows = log_rows(&font, chat_box, &layout, 0).0;
+        let mut layout = chat_box.layout(field, metrics(&font, chat_box), 0);
+        let rows = history_rows(&font, chat_box, &mut layout, &mut CountedRows::default());
         let mut hud = TextHud::default();
         hud.begin();
         let drawn = draw_chat_box(&font, chat_box, field, None, 0, [0.0; 2], &mut hud);
         hud.finish(&font);
+        chat_box.set_rows(drawn.counted.key, &drawn.counted.rows);
         chat_box.set_drawn(drawn.layout, drawn.names);
         (drawn.layout, rows.iter().map(row_text).collect())
     }
@@ -830,12 +882,12 @@ mod tests {
             chat_box.push(line(ChatLineKind::Public, Some("Ann"), &format!("no {n}")), 0);
         }
         let (layout, newest) = open_rows(&mut chat_box);
-        assert_eq!((layout.scroll, layout.newest), (0, None));
+        assert_eq!(layout.scroll, 0);
+        assert!(layout.bar.is_some());
         assert_eq!(newest.last().unwrap(), "09:05 Ann: no 11");
         chat_box.turn_wheel(1.0);
         let (layout, read) = open_rows(&mut chat_box);
         assert_eq!(layout.scroll, 3);
-        assert!(layout.newest.is_some());
         assert_eq!(read.last().unwrap(), "09:05 Ann: no 8");
         chat_box.push(line(ChatLineKind::Public, Some("Bob"), TWO_ROWS), 0);
         chat_box.push(line(ChatLineKind::Public, Some("Bob"), "gg"), 0);
@@ -847,8 +899,26 @@ mod tests {
         let (layout, oldest) = open_rows(&mut chat_box);
         assert_eq!(oldest.len(), layout.lines, "the log stays full");
         assert_eq!(oldest[0], "09:05 Ann: no 0");
-        chat_box.show_newest();
+        chat_box.turn_wheel(-90.0);
         assert_eq!(open_rows(&mut chat_box).1.last().unwrap(), "09:05 Bob: gg");
+    }
+
+    #[test]
+    fn the_bar_counts_wrapped_rows_and_each_line_wraps_once() {
+        let mut chat_box = ChatBox::new();
+        chat_box.toggle_pinned(0);
+        for _ in 0..10 {
+            chat_box.push(line(ChatLineKind::Public, Some("Bob"), TWO_ROWS), 0);
+        }
+        let (layout, _) = open_rows(&mut chat_box);
+        assert_eq!(layout.bar.unwrap().most, 20 - layout.lines);
+        chat_box.push(line(ChatLineKind::Public, Some("Bob"), "gg"), 0);
+        let (font, field) = (font(), BoxRect::new(0, 0, 800, 600));
+        let mut layout = chat_box.layout(field, metrics(&font, &chat_box), 0);
+        let mut counted = CountedRows::default();
+        history_rows(&font, &chat_box, &mut layout, &mut counted);
+        assert_eq!(counted.rows, [(10, 1)], "only the new line is counted");
+        assert_eq!(layout.bar.unwrap().most, 21 - layout.lines);
     }
 
     #[test]
@@ -858,7 +928,7 @@ mod tests {
         chat_box.push(line(ChatLineKind::Public, Some("Ann"), "hi"), 0);
         chat_box.turn_wheel(2.0);
         let (layout, rows) = open_rows(&mut chat_box);
-        assert_eq!((layout.scroll, layout.newest), (0, None));
+        assert_eq!((layout.scroll, layout.bar), (0, None));
         assert_eq!(rows, ["09:05 Ann: hi"]);
         assert_eq!(chat_box.scroll(), 0);
     }
