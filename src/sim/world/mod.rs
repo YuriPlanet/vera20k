@@ -102,6 +102,7 @@ pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
     NetworkQueuePass, NetworkQueues,
 };
+pub(crate) use type_tech_levels::set_object_type_tech_level;
 pub use type_tech_levels::TypeTechLevels;
 // The sound target the audio reads, kept in `vera20k-sim-world` so the audio
 // does not depend on this crate.
@@ -315,7 +316,7 @@ pub use object_entry::{EntryReadContext, FootEntryReceiver, entry_reads};
 pub use substrate::DeferredDeleteQueue;
 pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
-pub(crate) use vera20k_sim_order::sim::logic_vector::LogicVector;
+pub use vera20k_sim_order::sim::logic_vector::LogicVector;
 pub use world_map::WorldMap;
 pub(crate) use world_spawn::MoverFacts;
 pub use world_spawn::TypeFacts;
@@ -781,7 +782,7 @@ pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation;
 pub(crate) use sim_navigation_rebuild::rebuild_dynamic_navigation_full;
 #[cfg(any(test, feature = "test-support"))]
 pub use sim_navigation_rebuild::rebuild_zone_grid;
-pub(crate) use sim_object_admission::emit_debris_voxel;
+pub(crate) use sim_object_admission::{announce_incoming, emit_debris_voxel};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_state_access::assess_power_for_test;
 pub use sim_state_access::bind_shared_cell_dummy;

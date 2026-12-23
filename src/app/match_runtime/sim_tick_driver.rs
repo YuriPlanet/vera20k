@@ -357,8 +357,9 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     }
     // The match's own verdict presentation (`[EndGameScreens]`): the country's
     // banner picture on the battlefield and its banner music start together,
-    // and both answer to the in-game switch. This reads the banner half only;
-    // the score page reads its own `Score*` half (`build_score_screen_model`).
+    // and both answer to `[VERA] CustomEndGameBanner=`. This reads the banner
+    // half only; the score page reads its own `Score*` half
+    // (`build_score_screen_model`).
 
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
@@ -662,10 +663,10 @@ fn build_score_screen_model(
     // the half is the same one the native theme selection reads, so an observer
     // — which has no result of its own — keeps the retail page.
     //
-    // This is the *score page's* switch (`[VERA] CustomEndGameScore=`,
-    // Options' Custom End Game Score Screen): its background and its theme
-    // move together. The battlefield verdict — a picture over the tactical
-    // view a beat earlier — answers to its own switch and its own keys
+    // This is the *score page's* switch (`[VERA] CustomEndGameScore=`): its
+    // background and its theme move together. The battlefield verdict — a
+    // picture over the tactical view a beat earlier — answers to its own switch
+    // and its own keys
     // (`VictoryArt=`/`VictoryMusic=`), resolved in
     // `drive_local_player_outcome_exit`, so a player can keep one and drop the
     // other.
@@ -1304,8 +1305,17 @@ fn advance_in_game_runtime_mode(
     let mouse_scroll = if defer_visual_tail {
         None
     } else {
+        #[cfg(target_os = "horizon")]
+        let shell_input_blocked = crate::app::frontend::shell_transition::blocks_shell_input(
+            &state.frontend.slide_context(),
+            &state.exit,
+        );
+        #[cfg(target_os = "horizon")]
+        let stick_blocked = state.match_state.paused()
+            || state.match_state.network_wait.dialog_open()
+            || shell_input_blocked;
         let (input, world) = state.match_state.camera_mut();
-        crate::app::input::camera::sample_mouse_scroll(
+        let sampled = crate::app::input::camera::sample_mouse_scroll(
             &state.platform,
             &state.renderer,
             state.frontend.chrome.screen(),
@@ -1316,7 +1326,25 @@ fn advance_in_game_runtime_mode(
             &state.settings,
             decision.scroll_input,
             scroll_steps,
-        )
+        );
+        #[cfg(target_os = "horizon")]
+        let sampled = sampled.map(|mouse| {
+            if matches!(mode, RuntimeAdvanceMode::WallClock { .. }) {
+                let stick = crate::app::input::camera::sample_horizon_stick_scroll(
+                    &state.platform,
+                    &state.renderer,
+                    state.frontend.chrome.screen(),
+                    input,
+                    world,
+                    scroll_steps,
+                    stick_blocked,
+                );
+                (mouse.0 + stick.0, mouse.1 + stick.1)
+            } else {
+                mouse
+            }
+        });
+        sampled
     };
     if decision.run_sim {
         let tick_lane = decision.tick_lane;
@@ -1789,8 +1817,12 @@ pub(crate) fn service_beside_tick<R>(
         false,
     );
     let sampled = {
+        #[cfg(target_os = "horizon")]
+        let stick_blocked = match_state.paused()
+            || match_state.network_wait.dialog_open()
+            || frontend.shell_exit.is_some();
         let (input, world) = match_state.camera_mut();
-        crate::app::input::camera::sample_mouse_scroll(
+        let sampled = crate::app::input::camera::sample_mouse_scroll(
             platform,
             renderer,
             frontend.chrome.screen(),
@@ -1801,7 +1833,21 @@ pub(crate) fn service_beside_tick<R>(
             settings,
             decision.scroll_input,
             scroll_steps,
-        )
+        );
+        #[cfg(target_os = "horizon")]
+        let sampled = sampled.map(|mouse| {
+            let stick = crate::app::input::camera::sample_horizon_stick_scroll(
+                platform,
+                renderer,
+                frontend.chrome.screen(),
+                input,
+                world,
+                scroll_steps,
+                stick_blocked,
+            );
+            (mouse.0 + stick.0, mouse.1 + stick.1)
+        });
+        sampled
     };
     if let Some(request) = sampled {
         let (input, world) = match_state.camera_mut();

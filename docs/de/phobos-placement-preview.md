@@ -44,7 +44,15 @@ Die oben genannten b36-Namen ersetzen die älteren `BuildingPlacementGrid.Transl
 
 Ein Spieler kann die Vorschau für jedes Spiel einschalten, auch für das Original: in den Optionen unter **Experimentell → Gebäude-Platzierungsvorschau**, mit **Experimentelle Funktionen aktivieren (Hauptschalter)** (`[VERA] ExperimentalMaster=yes` und `[VERA] PlacementPreview=yes` in `VERA.INI`). Sie ist standardmäßig aus und ändert nur, was dieser Spieler sieht.
 
-Sie zeichnet dasselbe Bild wie unten beschrieben, mit 50 % Deckkraft, sofern der Typ oder eine aktive Phobos-Vorschau nichts anderes festlegt, und färbt es rot, wo das Gebäude nicht platziert werden kann. Ein Typ mit `PlacementPreview=no` zeigt weiterhin keine. Eine Mauer ohne eigene Grafik nimmt die Grafik ihres `ToOverlay=`-Overlays. Wo auch Phobos seine Vorschau zeichnet, gibt es nur einen Geist, mit der Rotfärbung.
+Sie zeichnet dasselbe Bild wie unten beschrieben, mit 50 % Deckkraft, sofern der Typ oder eine aktive Phobos-Vorschau nichts anderes festlegt, und färbt es rot, wo das Gebäude nicht platziert werden kann. Ein Typ mit `PlacementPreview=no` zeigt weiterhin keine. Wo auch Phobos seine Vorschau zeichnet, gibt es nur einen Geist, mit der Rotfärbung.
+
+Mit dieser Option nehmen drei Arten von Gebäuden eine andere Grafik als unten beschrieben:
+
+- Eine Mauer ohne eigene Grafik nimmt die Grafik ihres `ToOverlay=`-Overlays.
+- Ein Gebäude, dessen `Buildup=` sein eigenes Gebäude-SHP nennt, etwa ein animiertes Tor, zeigt dessen Frame 0 und nicht die Mitte dieses SHP. Eine Erweiterung zeigt stattdessen den im nächsten Punkt genannten Frame.
+- Eine Erweiterung (`PowersUpBuilding=`) ohne eigene Aufbauanimation nutzt die unter `Image=` angegebene Animation. Die Vorschau zeigt das Bild, bei dem die Schleife neu beginnt, normalerweise `LoopStart=`. Bei einmaligen und Pingpong-Animationen zeigt sie das erste Bild. Rückwärts laufende Animationen beginnen am anderen Ende. `PlacementPreview.ShapeFrame=` hat Vorrang. Eine Folgeanimation unter `Next=` wird nicht angezeigt.
+
+Für Gebäude, die aus einem `Picture=` gezeichnet werden, gilt nichts davon.
 
 ## Testszenario
 
@@ -78,6 +86,7 @@ Der Geist wird nach den PLACE-Zellen im Platzierungsdurchgang durch das vorhande
 - Die Vorschau verwendet die Theatereinheitenpalette für `Remap=yes`; ein Gebäude, dessen native Schublade eine separate zusätzliche Gebäudepalette auswählt, wird nicht reproduziert.
 - Die Bodenhöhe ergibt sich aus der vorzeichenbehafteten Ebene der Platzierungszelle. Brückendecks und ungewöhnliche höhenkorrigierte Zellen werden nicht separat abgefragt.
 - `ShapeFrame` wird an den letzten Frame des geladenen SHP geklemmt; die native Klemme ermöglicht ein Überschreiten des letzten Frames.
+- Der Geist einer Erweiterung wird an der Platzierungszelle gezeichnet, die installierte Erweiterung dagegen am Ursprung ihres Trägergebäudes, verschoben um dessen `PowerUpNLocXX=`/`PowerUpNLocYY=`; beide können daher einige Zellen auseinanderliegen.
 - Der Geist zeichnet nur das Rumpf-/Aufbaubild; Startnummern, Aufbauanimationen, Schatten und eingebettete Schatten sind nicht Teil der Platzierungsvorschau.
 - Der Client-Switch folgt standardmäßig der Quelle (`yes`); im UI-Dokument steht `no`. Die globalen Regeln sind weiterhin standardmäßig auf `no` eingestellt, daher müssen beide aktiviert sein.
 - gamemd zeichnet die automatischen Wandfüllmarkierungen (`0x6D5730`/`0x6D59D0`/`0x6D5C50`) nach dem `0x6D528A`-Hook; VERA zeichnet die Vorschau nach jeder PLACE-Zelle, die sich nur beim Platzieren von Wänden unterscheidet.

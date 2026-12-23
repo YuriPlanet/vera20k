@@ -246,6 +246,8 @@ impl Host<'_, '_> {
                     params.id, action.target
                 ))),
             },
+            // Its `ProjectileSpec` is in module memory: `action` only.
+            super::actions::CREATE_PROJECTILE => Ok(Some(Status::Unsupported)),
             kind if super::actions::has_action(kind, self.rules) => Ok(None),
             _ => Ok(Some(Status::Unsupported)),
         }

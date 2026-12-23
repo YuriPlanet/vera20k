@@ -82,16 +82,34 @@ fn rules_with_turret_phobos(
          [Guard]\nRate=.030\nAARate={guard_aa_rate}\n\
          [Sticky]\nRate=.016\nAARate=.016\n\
          [Attack]\nRate=.016\nAARate=.016\n\
+         [InfantryTypes]\n0=PAX\n\
+         [VehicleTypes]\n0=YTNK\n\
          [BuildingTypes]\n0=DEF\n1=TDEF\n2=EMPDEF\n3=AADEF\n4=PDEF\n5=HUT\n6=DEPOT\n\
          7=FACTORY\n8=SHED\n9=DFIRE\n10=DFIRE_ONCE\n11=DFIRE_ILL\n\
+         12=DFIRE_LOADED\n13=DFIRE_ABSORB\n14=DFIRE_SELECT\n15=DFIRE_2X2\n\
+         16=DFIRE_UNIT_ABSORB\n\
          [DEF]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=Gun\n\
          CanPassiveAquire=no\nTurret={has_turret}\n\
+         [PAX]\nStrength=100\nSpeed=4\nLocomotor={{4A582744-9839-11D1-B709-00A024DDAFD1}}\n\
+         [YTNK]\nStrength=1000\nSpeed=6\nLocomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
          [DFIRE]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=SlowGun\n\
          CanPassiveAquire=no\nDeployFire=yes\nDeployFireWeapon=0\nDeployFireDelay=3\n\
          [DFIRE_ONCE]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=OnceGun\n\
          CanPassiveAquire=no\nDeployFire=yes\nDeployFireWeapon=0\nDeployFireDelay=3\n\
          [DFIRE_ILL]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=SlowGun\n\
          CanPassiveAquire=no\nCanBeOccupied=yes\nDeployFire=yes\nDeployFireWeapon=0\nDeployFireDelay=3\n\
+         [DFIRE_LOADED]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=SlowGun\n\
+         CanPassiveAquire=no\nPassengers=2\nDeployFire=yes\nDeployFireWeapon=0\nDeployFireDelay=3\n\
+         [DFIRE_ABSORB]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=SlowGun\n\
+         CanPassiveAquire=no\nPassengers=2\nSizeLimit=15\nInfantryAbsorb=yes\n\
+         DeployFire=yes\nDeployFireWeapon=0\nDeployFireDelay=3\n\
+         [DFIRE_SELECT]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=SlowGun\nSecondary=Gun\n\
+         LandTargeting=2\nCanPassiveAquire=no\nDeployFire=yes\nDeployFireWeapon=-1\nDeployFireDelay=3\n\
+         [DFIRE_2X2]\nStrength=1000\nArmor=concrete\nFoundation=2x2\nPrimary=SlowGun\n\
+         CanPassiveAquire=no\nDeployFire=yes\nDeployFireWeapon=0\nDeployFireDelay=3\n\
+         [DFIRE_UNIT_ABSORB]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=SlowGun\n\
+         CanPassiveAquire=no\nPassengers=2\nSizeLimit=15\nUnitAbsorb=yes\n\
+         DeployFire=yes\nDeployFireWeapon=0\nDeployFireDelay=3\n\
          [TDEF]\nImage=TDEFART\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=Gun\n\
          Turret=yes\nROT=5\n\
          [EMPDEF]\nStrength=1000\nArmor=concrete\nFoundation=1x1\nPrimary=Gun\nEMPulseCannon=yes\n\
@@ -1479,5 +1497,243 @@ fn building_deploy_fire_stays_off_without_phobos() {
             .iter()
             .any(|event| event.attacker_id == building),
         "the stock unload arm leaves the weapon silent"
+    );
+}
+
+fn board_passenger(sim: &mut Simulation, rules: &RuleSet, building: u64, kind: &str) -> u64 {
+    let passenger = sim
+        .construct_object_limbo_at_height(
+            kind,
+            "Americans",
+            1,
+            1,
+            0,
+            0,
+            rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("passenger");
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .get_mut(passenger)
+        .unwrap()
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
+            building, false,
+        ));
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .get_mut(building)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .cargo_mut()
+        .unwrap()
+        .board_forced_chain(&[(passenger, 1.0)]);
+    passenger
+}
+
+#[test]
+fn building_deploy_fire_runs_with_loaded_non_absorber_passengers() {
+    let rules = deploy_fire_rules();
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE_LOADED", (8, 5));
+    let passenger = board_passenger(&mut sim, &rules, building, "PAX");
+    set_mission(
+        &mut sim,
+        building,
+        MissionId::from_known(MissionType::Unload),
+        0,
+    );
+    sim.test_parts_mut().fire_events.clear_for_test();
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    assert!(
+        sim.test_parts()
+            .fire_events
+            .iter()
+            .any(|event| event.attacker_id == building),
+        "a loaded building without absorb falls through to DeployFire"
+    );
+    let mission = sim
+        .test_parts()
+        .substrate
+        .entities
+        .mission(building)
+        .unwrap();
+    assert_eq!(mission.current(), MissionId::from_known(MissionType::Unload));
+    assert_eq!(mission.dispatch_timer().delay(), 3);
+    assert_eq!(
+        sim.test_parts()
+            .substrate
+            .entities
+            .get(passenger)
+            .unwrap()
+            .passenger_role()
+            .inside_transport_id(),
+        Some(building),
+        "DeployFire leaves the cargo untouched"
+    );
+}
+
+#[test]
+fn building_deploy_fire_defers_to_loaded_infantry_absorber() {
+    let rules = deploy_fire_rules();
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE_ABSORB", (8, 5));
+    let passenger = board_passenger(&mut sim, &rules, building, "PAX");
+    set_mission(
+        &mut sim,
+        building,
+        MissionId::from_known(MissionType::Unload),
+        0,
+    );
+    sim.test_parts_mut().fire_events.clear_for_test();
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    assert!(
+        sim.test_parts()
+            .fire_events
+            .iter()
+            .all(|event| event.attacker_id != building),
+        "the stock InfantryAbsorb arm owns a loaded unload"
+    );
+    assert!(
+        sim.test_parts()
+            .substrate
+            .entities
+            .get(building)
+            .unwrap()
+            .passenger_role()
+            .cargo()
+            .unwrap()
+            .is_empty(),
+        "the absorber scan unloads the passenger"
+    );
+    assert!(!sim.test_parts().substrate.entities.in_limbo(passenger));
+    let mission = sim
+        .test_parts()
+        .substrate
+        .entities
+        .mission(building)
+        .unwrap();
+    assert_eq!(mission.current(), MissionId::from_known(MissionType::Unload));
+    assert!(mission.dispatch_timer().delay() >= 14);
+}
+
+#[test]
+fn building_deploy_fire_defers_to_loaded_unit_absorber() {
+    let rules = deploy_fire_rules();
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE_UNIT_ABSORB", (8, 5));
+    let passenger = board_passenger(&mut sim, &rules, building, "YTNK");
+    set_mission(
+        &mut sim,
+        building,
+        MissionId::from_known(MissionType::Unload),
+        0,
+    );
+    sim.test_parts_mut().fire_events.clear_for_test();
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    assert!(
+        sim.test_parts()
+            .fire_events
+            .iter()
+            .all(|event| event.attacker_id != building),
+        "the stock UnitAbsorb arm owns a loaded unload"
+    );
+    assert!(
+        sim.test_parts()
+            .substrate
+            .entities
+            .get(building)
+            .unwrap()
+            .passenger_role()
+            .cargo()
+            .unwrap()
+            .is_empty(),
+        "the absorber scan unloads the vehicle"
+    );
+    assert!(!sim.test_parts().substrate.entities.in_limbo(passenger));
+    let mission = sim
+        .test_parts()
+        .substrate
+        .entities
+        .mission(building)
+        .unwrap();
+    assert_eq!(mission.current(), MissionId::from_known(MissionType::Unload));
+    assert!(mission.dispatch_timer().delay() >= 14);
+}
+
+#[test]
+fn building_deploy_fire_weapon_minus_one_selects_the_secondary_slot() {
+    let rules = deploy_fire_rules();
+    let select_obj = rules.object("DFIRE_SELECT").unwrap();
+    assert_eq!(select_obj.deploy_fire_weapon, -1);
+    assert_eq!(select_obj.land_targeting, 2);
+    assert_eq!(select_obj.turret_count, 0);
+    assert_eq!(
+        combat_weapon::weapon_for_index(select_obj, 0, 0).and_then(|record| record.weapon_id),
+        Some("SlowGun")
+    );
+    assert_eq!(
+        combat_weapon::weapon_for_index(select_obj, 0, 1).and_then(|record| record.weapon_id),
+        Some("Gun")
+    );
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE_SELECT", (8, 5));
+    // The flat test grid's default WaterSet base makes tile 0 a water tile;
+    // clear that so the own cell is land for SelectWeapon's LandTargeting arm.
+    sim.test_parts_mut()
+        .map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .set_projectile_water_set_base(200);
+    set_mission(
+        &mut sim,
+        building,
+        MissionId::from_known(MissionType::Unload),
+        0,
+    );
+    sim.test_parts_mut().fire_events.clear_for_test();
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    let shot = sim
+        .test_parts()
+        .fire_events
+        .iter()
+        .find(|event| event.attacker_id == building)
+        .expect("DeployFire fires the selected weapon");
+    assert_eq!(
+        shot.weapon_slot,
+        combat_weapon::WeaponSlot::Secondary,
+        "SelectWeapon(own cell) uses LandTargeting=2 to choose the secondary"
+    );
+    let mission = sim
+        .test_parts()
+        .substrate
+        .entities
+        .mission(building)
+        .unwrap();
+    assert_eq!(mission.current(), MissionId::from_known(MissionType::Unload));
+    assert_eq!(mission.dispatch_timer().delay(), 3);
+}
+
+#[test]
+fn building_deploy_fire_two_by_two_building_targets_its_location_cell() {
+    let rules = deploy_fire_rules();
+    let (mut sim, building, _target) = fixture(&rules, "DFIRE_2X2", (8, 5));
+    set_mission(
+        &mut sim,
+        building,
+        MissionId::from_known(MissionType::Unload),
+        0,
+    );
+    sim.test_parts_mut().fire_events.clear_for_test();
+    sim.advance_tick(&[], Some(&rules), None, None, 67);
+    assert_eq!(
+        sim.test_parts().substrate.entities.attack_target_of(building),
+        Some(TargetKind::Cell(5, 5)),
+        "BuildingClass::GetCell is the Location cell, not a foundation offset"
+    );
+    assert!(
+        sim.test_parts()
+            .fire_events
+            .iter()
+            .any(|event| event.attacker_id == building)
     );
 }

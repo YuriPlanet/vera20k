@@ -59,8 +59,8 @@
 //!   module data from launch; otherwise at its first request.
 //! - Sines are Bhaskara's rational approximation (error under 0.2%).
 //! - `Data0` and `Data1` are read and written through `get`/`set` and
-//!   `ProjectileStep`, but no action creates a projectile yet
-//!   (`CreateProjectile` stays `Unsupported`).
+//!   `ProjectileStep`, and start as a `Fire` plan's entry or
+//!   `CreateProjectile` gives them.
 
 use std::collections::BTreeMap;
 

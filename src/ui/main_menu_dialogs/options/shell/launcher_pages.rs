@@ -376,11 +376,7 @@ pub(super) fn controls(
                 Control::Label(PageLabel::Localized("VERA:ExtensionsVeraHeading")),
                 RectPx::new(right, lower, OPTIONS_COMBO_W, 17),
             );
-            let vera_checks = [
-                Check::CommanderFeedback,
-                Check::CustomEndGameBanner,
-                Check::CustomEndGameScore,
-                Check::CustomEndGameMovie,
+            let touch_checks: &[Check] = &[
                 #[cfg(target_os = "android")]
                 Check::TouchControls,
                 #[cfg(target_os = "android")]
@@ -388,8 +384,8 @@ pub(super) fn controls(
                 #[cfg(target_os = "android")]
                 Check::PinchZoom,
             ];
-            let pitch = if cfg!(target_os = "android") { 20 } else { 24 };
-            for (i, id) in vera_checks.into_iter().enumerate() {
+            let pitch = 20;
+            for (i, &id) in touch_checks.iter().enumerate() {
                 check_with_width(
                     &mut row,
                     id,
@@ -399,14 +395,14 @@ pub(super) fn controls(
                 );
             }
             // VERA's HD art switch (`render::hd_switch`).
-            let hd_y = lower + 34 + vera_checks.len() as i32 * pitch;
+            let hd_y = lower + 34 + touch_checks.len() as i32 * pitch;
             combo(&mut row, Combo::HdLook, right, hd_y);
             #[cfg(target_os = "android")]
             {
-                // Leave the HD Art dropdown two full rows and keep the
+                // Start under Phobos's open three-row dropdown and keep the
                 // checkbox hit area clear of the reset button.
                 let reset_x = right + 50;
-                let reset_y = hd_y + 98;
+                let reset_y = under_npatch + 146;
                 check_with_width(
                     &mut row,
                     Check::ClassicTouch,

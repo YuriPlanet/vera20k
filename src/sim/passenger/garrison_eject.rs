@@ -436,9 +436,10 @@ fn eject_garrison_passengers_at_edges(
     // `0x0045806A..0x00458078`: the exit Cell's GetCoords, every occupant's
     // Unlimbo coordinate, read before the bracket.
     let exit = {
-        let cells = uninit_context
-            .terrain()
-            .or(sim.map.resolved_terrain.as_ref())
+        let cells = sim
+            .map
+            .resolved_terrain
+            .as_ref()
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         crate::sim::movement::target_cell_coord(exit_rx, exit_ry, cells.as_ref())
     };
@@ -610,7 +611,6 @@ pub(crate) fn kill_building_occupants(
         sim.map.resolved_terrain.as_ref(),
         building_id,
         context.rules(),
-        context.terrain(),
     );
 }
 
@@ -693,7 +693,6 @@ pub(crate) fn sell_building_occupants(
         sim.map.resolved_terrain.as_ref(),
         building_id,
         rules,
-        None,
     );
 
     ejected

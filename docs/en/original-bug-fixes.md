@@ -16,14 +16,106 @@ and corrects the rules data below in the same place. A map or mode that sets
 fixes follow the box alone. A data fix applies only where the rules still hold the retail value,
 so a mod that changed one of these keys keeps its own value.
 
+## The fixes at a glance
+
+This overview groups related fixes together. The tables below explain each bug, what changes
+when the option is on and where the fix came from.
+
+### Combat
+
+- Dreadnought missiles no longer hang at the map edge
+- Missiles no longer chase departing aircraft
+- Carrier planes no longer chase across the map
+- Paratroopers try nearby clear ground when the drop zone is crowded
+- No 150x Prism Tower damage on some maps
+- Cancelling a burst no longer skips the reload
+- Unfinished Prism Towers give no support
+- Garrison kills credit the right soldier
+- Troops clearing a garrison get credit for the defenders they kill
+- Chrono Legionnaires gain experience only once
+- Dominator, gas and fire kills are credited
+- Crashing aircraft neither fire nor draw fire
+- Stray anti-air shots spare the airfield
+- Ships recover when their Giant Squid dies
+- Radiation kills a soldier only once
+- Beams use the weapon that fired
+- Dogs and Terror Drones can't fire at water
+- Subs and Dolphins can't fire at shore trees
+- Units stop firing at destroyed walls
+- Captured buildings are spared fire and C4
+- Night Hawks from off the map can be shot
+- Harriers and Black Eagles don't double-shoot
+- Twin-barrelled vehicles alternate barrels
+- Elite flak units are no longer weaker
+- Elite Giant Squids no longer chase aircraft
+
+### Units
+
+- Magnetron beams end out of range
+- Stop makes a Magnetron drop its target
+- Lifted vehicles keep their speed, silently
+- Magnetrons can't lift tanks out of bunkers
+- Harvesters find the nearest refinery on huge maps
+- Hover harvesters no longer park at the factory
+- MCVs lose no health when deploying
+- Aircraft shot down off the map are removed
+- Stop no longer strands boarding passengers
+- Stopped aircraft keep their landing pad
+- Stop no longer calms berserk units
+- Guard no longer affects enemy harvesters
+- Terror Drones stay with their host when it moves
+- Terror Drones crash when their aircraft host is shot down
+- Warps leave no invisible blocked cells
+- Amphibious units warped onto water float
+- Falling or warping vehicles can't deploy
+- Undeployed soldiers react at once
+- Transports no longer unload at refineries
+- Hovercraft no longer slide through walls
+- Trees no longer block other players' infantry
+- Passengers escape a Night Hawk lost on the ground
+
+### Buildings
+
+- A sold Construction Yard gives no extra MCV
+- Frozen Construction Yards stop building
+- A lost MCV no longer prevents defeat
+- No warp from a lost or unpowered Chronosphere
+- Shipyard rally points stay on water
+- Unfinished War Factories hold their vehicles
+- Captured War Factories release their vehicle
+- RA2: tanks don't get stuck in War Factories
+- A blocked garrison stays inside alive
+- Engineer capture ends mind control
+- Airfields reload properly on attack loops
+- Newly built Psychic Sensors detect units
+- Secret Labs grant every available technology before repeating one
+- Sold buildings release their crew only once
+- Tanks leave Tank Bunkers properly
+- Service Depots repair only what is on the pad
+- Buildings under fog draw and update correctly
+- Tank Bunker pads draw completely
+- Tank Bunker walls no longer cover the next building
+
+### Computer players
+
+- Computers keep building harvesters
+- Computers first fight their nearest enemy
+- Friendly fire no longer counts as a base attack
+- Soviet computers build Nuclear Reactors
+- Damaged tanks no longer drive to Shipyards
+- Units don't switch between equal attackers
+
 ## Engine fixes
 
 Each fix was already ported for Ares, NPatch or Phobos games, with the following exceptions.
 VERA has its own fixes for remote Service Depot repairs, the airfield attack loop, the
 Dreadnought missile that flies past its target, off-centre tanks leaving a Tank Bunker
-or an RA2 War Factory, the passenger stopped under a transport, the refinery accepting
+or an RA2 War Factory, the Tank Bunker wall drawn over the building beside it,
+the passenger stopped under a transport, the refinery accepting
 a transport, the warp after losing the last Chronosphere, the carrier recall,
-the aircraft double shot, the hover wall slide, the Jumpjet that flies into
+the paratroopers dropped beside a crowd,
+the aircraft double shot, the hover wall slide, the hover harvester parked at
+its War Factory, the Jumpjet that flies into
 the map, the captured War Factory and the building frozen in fog. For the two-barrelled
 vehicle's single shots, VERA uses a narrower form of NPatch's fix. Missile aim uses a narrower
 form of the Phobos fix. The switch turns on the same code without the rest of those extensions.
@@ -44,6 +136,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | A Dreadnought missile flies past its target and hangs at the map edge | `RocketLocomotionClass::Process @ 0x006622C0` steers the pitch alone in a dive. A missile that misses can level out above the target height and fly away. The impact test (`0x006620F0`) misses it, and an out-of-bounds step leaves it alive in place. | A diving Dreadnought missile detonates when its flight levels out moving away from its destination. | None of the Ares, NPatch or Phobos rules in VERA fixes it independently. |
 | A V3 or Dreadnought missile flies far away as its target takes off | `SpawnManagerClass::AI` passes the target object to the missile at launch (`0x006B75AC..0x006B75B6`). A Night Hawk can supply its distant waypoint. A departing jet can leave the missile without a destination, so it flies toward a retreat cell. | Each missile aims at the cell occupied at launch by an aircraft or a jumpjet with a destination. Buildings keep their footprint. | [Phobos](phobos-spawner-controls.md) uses the cell for all non-building targets by default (`MissileSpawnAttackCell=yes`, hook `0x006B75AC`). |
 | Carrier aircraft pursue a target across the map | `SpawnManagerClass::AI` checks the launcher's range on starting a sortie (`0x006B7B43`), then keeps assigning the target to the wing (`0x006B76E3..0x006B7732`) even after it leaves range. | When a mobile target moves out of the parent weapon's range, the manager drops the target and recalls the aircraft. | VERA's own recall. |
+| Paratroopers fly home when the drop zone is crowded | A soldier or vehicle in the landing cell blocks the drop. The plane tries only cells it crosses within `ParadropRadius=` of the target (four cells by default). After five unsuccessful passes, it flies away with the passengers still aboard. | After a pass with no drops, the plane searches up to 31 cells from its last aim point. It prefers connected ground and looks for a clear three-by-three area before trying a single cell. It still gives up after five consecutive passes without a drop. | VERA's own fix. |
 | Prism Towers hit about 150 times too hard on some maps | `RulesClass::ReadGeneral` passes the modifier it has already multiplied by 100 to `ReadDouble` as the default (`0x0067114F`) and multiplies the result by 100 again (`0x0067116E`). A map or mode whose `[General]` lacks `PrismSupportModifier=` turns retail's 150 into 15000, so each supporting tower adds about 150 times the damage. Retail YR maps with such a `[General]`: Tour of Egypt, DryHeat, DryHeatmw, MountMoras, NearOreF and 13 campaign missions. | A `[General]` without the key keeps the value, as NPatch's fix (#2928). | NPatch plays its own fix. A game whose Rules are read the Ares way keeps Ares's fix (`1005D040`, hook `0x671152`), which divides by 100 before the read. |
 | A harvester drives to a far refinery; a team recruits a far member | `ObjectClass::DistanceSquaredXY_To_Object @ 0x005F6500` and its coordinate twin `0x005F6560` square and add in 32 bits. Past about 181 cells on one axis or 128 on a diagonal the sum wraps negative, and the far object reads as the nearest (the dock scan `0x004DEE80`, team recruiting and a team's closest member). | The squares are taken in 64 bits and clamped to `0x7FFFFFFF`, as Ares does. | Ares plays the same fix (`1005C1A0`, hook `0x5F6515`; `1005C240`, hook `0x5F6560`). |
 | Cancelling a burst skips the reload | `TechnoClass::Assign_Target` with no target (`0x006FCF5B`) resets the burst index, so stopping a Burst weapon mid-burst lets the next attack fire a fresh burst after only the short gap between shots. Stop does it, and so does Guard (G), whose Area Guard order clears the target first: a unit with a Burst weapon, such as an elite Grizzly, Rhino or Destroyer (`105mmE`, `120mmE`, `155mmE`, `Burst=2`), an Apocalypse (`120mmx`, `Burst=2`) or an IFV (`HoverMissile` `Burst=2`, elite 4), given G and Attack again between its shots fires every 3 to 5 frames (`TechnoClass::GetROF @ 0x006FCFA0`'s mid-burst `RandomRanged(3, 5)`) instead of waiting out `ROF=`. | A mid-burst index survives the cancellation, so the interrupted burst finishes and the full `ROF=` still separates bursts, as NPatch's fix (#2945). This also holds where the engine clears the target itself, as `DistributedFire=yes` does after each shot outside an Attack order (`0x006FF872..0x006FF8EB`), so an elite Aegis Cruiser (`MedusaE`, `Burst=2`) on Guard or moving keeps its bursts too. | NPatch plays the same fix. A game whose Rules are read the Ares way keeps every index (`1005D320`, hook `0x6FCF53`). |
@@ -99,6 +192,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | A Harrier or Black Eagle fires twice on one round, the "double shot" | `AircraftClass::Mission_Attack @ 0x00417FE0` charges a round only for state 4's release (`0x0041840E`), which the entry of state 1, 3 or 10 spends; an aircraft's own `DecreaseAmmo` (`0x0041B900`) does nothing. When state 4 refuses the shot because the target is just out of range (`0x00418544`), an aircraft that does not strafe goes to the follow-up state 5, left over from Red Alert. If the target came into range in the one frame between, state 5 fires (`0x004186B6`) without charging the round, and the aircraft keeps it and fires it on its next pass. Timed well, it repeats. Retail: the Harrier (`ORCA`) and the Black Eagle (`BEAG`) in YR and RA2 alike, and YR's MiGs of Boris's airstrike (`BPLN`). The strafing Hornet (`HORNET`) and Osprey (`ASW`) never reach state 5. | State 5's shot charges a round unless state 4's release already did, and the aircraft goes to state 1, whose entry spends it, as after a Fighter's shot from state 4: a Harrier with one round fires once and flies home. The shot, its Scatter and its random draw are unchanged; retail's `CurleyShuffle=yes` already sends the aircraft to state 1. An aircraft with unlimited ammo (`Ammo=-1`) has no round to charge and plays as the original. In a mod, a `Fighter=no` aircraft, whose round otherwise pays for a state-4 shot and its state-5 follow-up, also pays a round for a state-5 shot after a refused state 4, and with `CurleyShuffle=no` such a shot sends it to state 1 rather than back to state 4. | None fixes it. |
 | A transport joining a miner's path can unload at the refinery | Planning Mode copies the miner's Enter order (`0x006367B0`). The refinery accepts the docking request without checking the vehicle again (`0x0043C7F6`) and queues Unload on the sender at the pad (`0x0043C788..0x0043C7B2`). | The refinery checks the vehicle's harvester or weeder type before reserving the pad. A transport keeps its passengers. | None of the three compatibility modes fixes it. Ares's `DockUnloadCell` changes the pad location. |
 | A hovercraft given orders that keep reversing it slides into a wall and through it | `HoverLocomotionClass::Process` moves a hover unit along its own steering facing (`0x00514746..0x00514973`) and, when the step reaches another cell, only moves the unit's mark there; only the next cell of its path was asked whether it may be entered (`ProcessMovement @ 0x00514F70` → `UnitClass::Can_Enter_Cell @ 0x0073F0A0`). On a turn of more than 45 degrees `SpeedUpdate @ 0x00515ED0` asks for no speed and the unit brakes by `1 / (HoverBrake × 900)` a frame (1/27 on retail), so it coasts on its old facing for up to about 27 frames into cells nobody asked. Move orders alternating every few frames between two cells behind a wall keep it turning and coasting: an Amphibious Transport (`LCRF`) or an Amphibious APC (`SAPC`) slides into the wall cells, ends up stuck in one or comes out on the other side. Retail: every unit on the Hover locomotor: the Amphibious Transport and the Amphibious APC in YR and RA2, and in YR also the Robot Tank (`ROBO`) and Yuri's Hover Transport (`YHVR`). | Before a step that leaves the unit's cell for a cell other than its path's next one, the unit asks that cell as the original asks the next one. A cell refused outright (a closed gate, a wall or building it could only destroy, or no entry at all: impassable terrain, the map's edge, a tube crossing, or a crate for a computer player's unit), with no unit or infantry in it at the unit's height (ground or bridge deck), is not entered: the step ends at the edge of the unit's own cell, so it slides along the wall, and a unit pinned against it loses its speed. A unit pinned while its path's next cell is no longer beside it plans a new route from where it is. Cells that only other units block are entered as before, and the path's own steps, landing and putting out to water are unchanged. | None fixes it. |
+| A hover harvester from a War Factory without a rally point parks at the exit and never mines (#6778) | A tracked harvester leaves on the factory's exit track with no destination. A hovering or walking (Mech) one goes to the exit cell, and the factory, which still holds its orders, keeps that destination when it arrives. The factory then lets go, but the harvester still has the cell it stands on as its destination, and a harvester with a destination does not look for ore. A rally point, or the next vehicle pushing it off the exit, frees it. Retail: no unit; it takes a mod's harvester on the Hover or Mech locomotor. | The harvester drops the destination it has reached when the factory lets it go, then looks for ore. | None fixes it. |
 | A computer player's unit keeps switching between attackers that threaten it equally | A computer house's unit that is attacking an object and is hit by another asks the two threat scores (`TechnoClass::ShouldRetaliate`, `0x00708A81..0x00708AA8`) and refuses only an attacker that scores lower than its target. Of several equal attackers, such as the same tanks at the same health and distance, each hit turns it on the one that fired, so it keeps turning its turret and spends its shots on a new target, unlike the threat scan, which changes its pick only for a strictly greater score (`TechnoClass::Greatest_Threat @ 0x006F8DF0`). | An attacker that scores no higher than the target is refused, so the unit keeps its target; one that scores higher still draws it. | Phobos plays the same fix. NPatch's #2977 goes further: a computer house's object that holds a target does not retaliate at all, so under NPatch's fixes this comparison is never reached. Ares does not fix it. |
 | A unit chronoshifted onto an Iron-Curtained unit leaves an invisible blocked cell where it stood | `TeleportLocomotionClass::Update_Position @ 0x00718260` kills a unit that warps onto an object it may not crush, such as one under the Iron Curtain (`0x0071840F`), and its tail then puts the dead unit's occupation mark down anyway (`0x0071872C..0x00718789`), on the cell it warped from. Nothing takes the mark off again, so that cell stays marked as occupied with no one in it. | The tail leaves the mark out for a unit that is dead, in Limbo or sinking. | Phobos plays the same fix. Neither Ares nor NPatch fixes it. |
 | Once an infantryman has crossed a cell with a tree, other houses' infantry may not enter it | `InfantryClass::UnmarkCellOccupancy @ 0x00521850` resets a cell's infantry owner only once its sub-cells 2 to 4 are clear (`0x005218C8`), and a tree holds some of those sub-cells itself (a retail temperate tree, `TemperateOccupationBits=4`, sub-cell 4). So the house of the last infantryman to leave a tree's cell keeps it, and other houses' infantry are refused the cell for the rest of the game. | Each cell counts the infantry that marked it, and the last one to leave resets the owner; while one is still there it stays. The count is not saved: a load counts again the infantry standing on the map. As with Phobos's count, a Mark and a Clear that land on different cells or planes leave a count off by one, until the cell is empty again: one too high keeps the owner as the original does, one too low may reset it while an infantryman is still there. | Phobos plays the same fix. Neither Ares nor NPatch fixes it. |
@@ -108,6 +202,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | A vehicle with two side-by-side barrels fires every single shot from the same barrel | With `Burst=1`, `TechnoClass::FireAt` stores the burst index's remainder (`idiv` at `0x006FF2C5`, stored at `0x006FF2CB`), which wraps to 0, so a Unit whose fire FLH has a side offset always fires from one side. | A Unit's `Burst=1` weapon with a non-zero side offset alternates sides; a unit firing from its centre line keeps it. | VERA's form of #2949: NPatch alternates every Unit's `Burst=1` shot, a single barrel's included. An explicit `[General] AlternateSingleBurstUnitSides=` in the rules or a map decides this one whatever the box says. |
 | Buildings under Fog of War can lose part of their image or stay frozen after a Spy Satellite reveals the map | Fog stores a picture of each building. It can cut off the base of a tall building. A satellite reveals the map without thawing the picture, so an Engineer cannot enter the building until a unit approaches it. | A whole-map reveal thaws the buildings it exposes. When fog returns, it freezes the last known picture once the entire foundation is covered, even if only part was seen. The picture uses the visible building's depth mask position to keep the roof and base in view. | VERA fixes for #5909 and #5883. Only games with Fog of War freeze buildings. |
 | An empty Tank Bunker pad loses the corner covered by a tied neighbour's shadow (#6392) | Ground buildings with equal `GetYSort` values stay in submission order. A shadow drawn first writes `z=-4`, so a neighbour's bib drawn later at `z=-3` fails the depth test and a piece of its pad disappears. | Ground objects with equal `GetYSort` values lie on the same screen row. They are ordered by render Y, which draws the right one first, so the shadow of the building to its left darkens the pad instead of cutting it off. A building's own animations still draw after it. | VERA's fix for #6392. |
+| The front wall of an occupied Tank Bunker draws over the building beside it, such as a Psychic Tower's base (#6771) | The raised wall is an animation with `SpecialAnimYSort=750`, so it sorts 750 ahead of the bunker, while a 1x1 building next to the bunker sorts only 256 ahead. The neighbour draws first and the wall covers part of its base. An empty bunker has no wall. | While a vehicle is inside, the bunker, the vehicle and the walls all sort where the bunker stands and keep their own order among themselves: back wall, vehicle, front wall. A building in front of the bunker draws after all of them, and so does a vehicle standing at its left or right corner. Until the vehicle is installed, while the walls fall after it leaves, and for other buildings' animations, the original order stays. | VERA's fix for #6771. |
 
 No fix applies twice: a game with Ares, NPatch's fixes or Phobos already on plays that fix once,
 in the form the table names.

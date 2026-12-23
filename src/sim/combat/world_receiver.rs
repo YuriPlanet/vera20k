@@ -9,8 +9,8 @@ use super::*;
 use crate::rules::ruleset::SoundName;
 use crate::sim::combat::combat_aoe::AreaDamageReceiver;
 use crate::sim::credit_income;
-use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::modifiers::Immunity::Radiation;
+use crate::sim::ext_modules::{ModuleEvent, ModuleShot};
 use crate::sim::movement::{DamageRetaliation, ScatterFlags};
 use crate::sim::world::cell_grid;
 use crate::sim::world::entity_object_type;
@@ -749,6 +749,9 @@ pub struct ReceiverRun<'a> {
     /// currently applying, so a nested detonation of the same warhead cannot
     /// re-enter. Transaction-local and never saved.
     pub(crate) crit_warheads: Vec<InternedId>,
+    /// The projectile whose detonation is being committed, for Wasm module
+    /// events only ([`ModuleEvent::hits`]).
+    shot: Option<ModuleShot>,
     effects: FrameEffects<'a>,
 }
 
@@ -1568,6 +1571,7 @@ fn commit_entity(
         if starts_berserk {
             world.apply_call_follow_ups(rules, run.effects());
         }
+        let shot = run.shot;
         let Some(mut health) = receiver_health::commit_receiver_health(
             event,
             &mut caller_damage,
@@ -1576,6 +1580,7 @@ fn commit_entity(
             receiver_outcome,
             psychedelic_transition,
             run.effects(),
+            shot,
             true,
         ) else {
             break 'receiver;
@@ -3173,7 +3178,6 @@ fn emit_detonation_receivers<'r>(
                         world.map.resolved_terrain.as_ref(),
                         hit.building_id,
                         rules,
-                        None,
                     );
                 }
                 detonation_phases::settle_hit_garrison(
@@ -3661,6 +3665,19 @@ pub(crate) fn commit_projectiles(
             .interner
             .warhead_type(detonation.payload.warhead, rules)
         else {
+            // A module's `CreateProjectile` without a weapon carries no
+            // warhead: it only raises `Detonated`.
+            if world
+                .interner
+                .resolve(detonation.payload.warhead)
+                .is_empty()
+            {
+                let (triggers, interner) = (&world.trigger_runtime, &world.interner);
+                if let Some(event) = ModuleEvent::detonated(triggers, interner, rules, detonation) {
+                    world.raise_module_event(rules, run.effects(), event);
+                }
+                continue;
+            }
             log::warn!(
                 "Projectile {} dropped: missing serialized warhead {}",
                 detonation.projectile_id,
@@ -3682,6 +3699,11 @@ pub(crate) fn commit_projectiles(
         // Bare death weapons and explicit component fixtures may supply only
         // the temporary Bullet packet; do not invent a second alive flag.
         let represented_bullet = world.projectiles.get(detonation.projectile_id).is_some();
+        // A hit may detonate in turn (a death weapon, a crit), so the shot
+        // under way comes back once this one is done.
+        let outer_shot = run
+            .shot
+            .replace(ModuleShot::of(detonation, represented_bullet));
         for _ in 0..clusters {
             let clustered = world.projectiles.current_detonation(ProjectileDetonation {
                 impact: coordinate,
@@ -3862,11 +3884,8 @@ pub(crate) fn commit_projectiles(
                         rules,
                         &live_tail,
                     );
-                    world.apply_call_follow_ups(
-                        rules,
-                        &mut crate::sim::world::FrameEffects::empty(),
-                    );
                 }
+                world.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::empty());
             }
             if cluster_draws {
                 let (scatter_min, scatter_max) =
@@ -3884,6 +3903,7 @@ pub(crate) fn commit_projectiles(
                 );
             }
         }
+        run.shot = outer_shot;
         // Wasm module `Detonated` (RFC 0001 appendix 4.3) once the whole
         // detonation is done, only for a projectile that was fired.
         if represented_bullet

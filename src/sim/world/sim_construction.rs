@@ -597,6 +597,11 @@ impl Simulation {
         self.substrate.logic.contains(id)
     }
 
+    /// The turn order and its index.
+    pub fn logic(&self) -> &super::LogicVector {
+        &self.substrate.logic
+    }
+
     /// Logic scheduling order, also consumed by the current radar pipeline.
     pub fn logic_order(&self) -> &[u64] {
         self.substrate.logic.as_slice()

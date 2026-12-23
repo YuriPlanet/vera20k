@@ -120,6 +120,15 @@ impl MatchAtlases {
         }
     }
 
+    pub(crate) fn install_shell_cursors(
+        &mut self,
+        software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+        ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    ) {
+        self.software_cursor = software_cursor;
+        self.ra2_shell_cursor = ra2_shell_cursor;
+    }
+
     pub(crate) fn install_world_atlases(&mut self, install: WorldAtlasInstall) {
         self.atlas_growth.cancel();
         self.atlas_check = Default::default();

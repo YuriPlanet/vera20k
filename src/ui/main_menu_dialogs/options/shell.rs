@@ -292,7 +292,7 @@ const BOX_PITCH: i32 = 15;
 const SLIDER_PITCH: i32 = 37;
 const LIST_PITCH: i32 = 27;
 /// A box's width. Retail's are 130 DLUs, where VERA's longer captions, such as
-/// "Custom End Game Banner", wrap, and a caption that wraps loses its second
+/// "High refresh rate in battle", wrap, and a caption that wraps loses its second
 /// line to the 10-DLU height.
 const BOX_W: i32 = 160;
 /// Width of the retail resolution list's face in the chrome atlas.
@@ -922,13 +922,10 @@ impl LauncherOptionsLayout {
         let settings: Vec<Setting> = page_settings(category, plan)
             .into_iter()
             .filter(|setting| match setting {
-                // The clips play in a skirmish only (`app::commander_feedback`),
-                // and Allow cheat codes applies only to offline Skirmish/Campaign;
-                // under FF's group a 640x480 page has no row left for offline boxes.
-                Setting::Checkbox(
-                    LauncherCheckboxId::CommanderFeedback
-                    | LauncherCheckboxId::AllowCheats,
-                ) => template != PauseMenuTemplate::Internet,
+                // Allow cheat codes applies only to offline Skirmish/Campaign.
+                Setting::Checkbox(LauncherCheckboxId::AllowCheats) => {
+                    template != PauseMenuTemplate::Internet
+                }
                 _ => true,
             })
             .collect();
@@ -2453,10 +2450,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(
-                checks.len(),
-                4 + 4 * usize::from(cfg!(target_os = "android"))
-            );
+            assert_eq!(checks.len(), 4 * usize::from(cfg!(target_os = "android")));
             assert!(
                 checks
                     .iter()
@@ -3136,20 +3130,51 @@ mod tests {
         }
     }
 
-    /// Commander clips and cheat codes are offline options.
+    /// Cheat codes are an offline option.
     #[test]
-    fn offline_boxes_stay_off_an_internet_match_page() {
-        for id in [
-            LauncherCheckboxId::CommanderFeedback,
-            LauncherCheckboxId::AllowCheats,
-        ] {
-            let has_box = |internet| {
-                in_game((800, 600), Category::Gameplay, internet)
-                    .checkbox_rect(id)
-                    .is_some()
-            };
-            assert!(has_box(false), "{id:?}");
-            assert!(!has_box(true), "{id:?}");
+    fn cheat_codes_stay_off_an_internet_match_page() {
+        let has_box = |internet| {
+            in_game((800, 600), Category::Gameplay, internet)
+                .checkbox_rect(LauncherCheckboxId::AllowCheats)
+                .is_some()
+        };
+        assert!(has_box(false));
+        assert!(!has_box(true));
+    }
+
+    /// The end-game switches and Commander Clips live in VERA.INI alone.
+    #[test]
+    fn ini_only_boxes_are_on_no_options_page() {
+        let hidden = |layout: &LauncherOptionsLayout, page: &str| {
+            for (setting, _) in layout.settings() {
+                assert!(
+                    !matches!(setting, Setting::Checkbox(id) if id.ini_only()),
+                    "{page} shows {setting:?}"
+                );
+            }
+        };
+        let launcher = [
+            Category::LauncherMain,
+            Category::Enhancements,
+            Category::Experimental,
+            Category::Extensions,
+            Category::General,
+        ];
+        for category in launcher {
+            for (w, h) in [(800, 600), (1920, 1080)] {
+                hidden(
+                    &LauncherOptionsLayout::responsive(w, h, category),
+                    &format!("launcher {category:?}"),
+                );
+            }
+        }
+        for category in Category::ALL.into_iter().chain([Category::Experimental]) {
+            for internet in [false, true] {
+                hidden(
+                    &in_game((800, 600), category, internet),
+                    &format!("in-game {category:?}"),
+                );
+            }
         }
     }
 

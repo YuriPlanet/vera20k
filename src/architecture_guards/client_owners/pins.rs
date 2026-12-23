@@ -14,7 +14,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/headless.rs", 1),
     ("app/hidden_run.rs", 5),
     ("app/in_game.rs", 8),
-    ("app/initialize.rs", 1),
+    ("app/initialize.rs", 2),
     ("app/input/ime.rs", 14),
     ("app/input_driver.rs", 15),
     ("app/lan_service_driver/cooperative.rs", 1),

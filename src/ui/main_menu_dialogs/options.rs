@@ -1277,12 +1277,14 @@ pub enum LauncherCheckboxId {
     ShowStringKeys,
     /// VERA's `[EndGameScreens]` stages, each read when a match ends: the
     /// score page's picture, its music, and waiting for a beaten commander's
-    /// losing clip.
+    /// losing clip. They need a mod's or map's data, so only VERA.INI sets
+    /// them ([`Self::ini_only`]).
     CustomEndGameBanner,
     CustomEndGameScore,
     CustomEndGameMovie,
     /// A mod's or map's computer commanders play their clips in the radar in
-    /// skirmish (`docs/en/ini-commander-personalities.md`).
+    /// skirmish (`docs/en/ini-commander-personalities.md`). Set in VERA.INI
+    /// ([`Self::ini_only`]).
     CommanderFeedback,
     DetailedEvaText,
     /// Quick status rows (repair/reload countdowns today, more later).
@@ -1358,6 +1360,18 @@ impl LauncherCheckboxId {
         )
     }
 
+    /// Whether only VERA.INI (or a Play Profile file) sets it: these do
+    /// nothing without a mod's or map's own data, so no menu shows them.
+    pub const fn ini_only(self) -> bool {
+        matches!(
+            self,
+            Self::CustomEndGameBanner
+                | Self::CustomEndGameScore
+                | Self::CustomEndGameMovie
+                | Self::CommanderFeedback
+        )
+    }
+
     /// Whether a toggle publishes: retail's three apply with the accepted
     /// pack (`0x0055FAA0`); VERA's publish each change.
     const fn publishes(self) -> bool {
@@ -1391,7 +1405,8 @@ impl Setting {
     /// Whether this build exposes it in Options and desktop settings: the browser
     /// build has no VSync, High Refresh Rate or HD Map Previews, only Windows has
     /// a Graphics API to pick, and co-pilot/automation controls stay hidden from
-    /// the UI while Wasm and VERA.INI support remain active in the backend.
+    /// the UI while Wasm and VERA.INI support remain active in the backend. The
+    /// [`LauncherCheckboxId::ini_only`] boxes are hidden the same way.
     pub const fn available(self) -> bool {
         match self {
             Self::Checkbox(
@@ -1402,6 +1417,7 @@ impl Setting {
             Self::Checkbox(LauncherCheckboxId::HdMapPreviews) => HAS_HD_MAP_PREVIEWS,
             Self::List(LauncherComboId::Copilot)
             | Self::Checkbox(LauncherCheckboxId::AutomationAllowed) => false,
+            Self::Checkbox(id) => !id.ini_only(),
             _ => true,
         }
     }
@@ -2885,12 +2901,19 @@ mod tests {
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
         let boxes = LauncherCheckboxId::COUNT
             // AutomationAllowed stays in LauncherCheckboxId for VERA.INI persistence
-            // while remaining hidden from the Options UI.
+            // while remaining hidden from the Options UI, as do the three end-game
+            // switches and Commander Clips.
             - 1
+            - 4
             - 2 * usize::from(!HAS_VSYNC)
             - usize::from(!HAS_HD_MAP_PREVIEWS);
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
         assert!(!placed.contains(&Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)));
+        assert!(
+            !placed
+                .iter()
+                .any(|s| matches!(s, Setting::Checkbox(id) if id.ini_only()))
+        );
         assert!(!placed.contains(&Setting::List(LauncherComboId::Copilot)));
         assert!(
             !Category::Extensions

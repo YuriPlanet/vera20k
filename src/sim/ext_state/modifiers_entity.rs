@@ -4,7 +4,9 @@ use super::GameEntity;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ext_state::ext_state_state::ModuleSource;
 use crate::sim::ext_state::modifiers_state::Immunity;
+use crate::sim::ext_state::modifiers_state::ModuleTurret;
 use crate::sim::ext_state::modifiers_state::Stat;
+use crate::sim::ext_state::modifiers_state::TURRET_FREE;
 use crate::sim::ext_state::modifiers_state::stat_phobos;
 
 impl GameEntity {
@@ -91,6 +93,58 @@ impl GameEntity {
     /// A module `DisableWeapons` modifier holds.
     pub fn module_weapons_disabled(&self) -> bool {
         self.with_module_flag(Stat::DisableWeapons, false)
+    }
+
+    /// The rules index of the weapon a module `PrimaryWeapon` (`slot` 0) or
+    /// `SecondaryWeapon` (`slot` 1) puts in the object's own slot.
+    #[inline]
+    pub fn module_weapon(&self, slot: i32) -> Option<u32> {
+        let terms = self.module_terms()?;
+        let stat = match slot {
+            0 => Stat::PrimaryWeapon,
+            1 => Stat::SecondaryWeapon,
+            _ => return None,
+        };
+        terms.stat(stat).replace().map(|index| index as u32)
+    }
+
+    /// A module `DisableTargeting` modifier holds.
+    pub fn module_targeting_disabled(&self) -> bool {
+        self.with_module_flag(Stat::DisableTargeting, false)
+    }
+
+    /// Module modifiers leave the object `Selectable`.
+    pub fn module_selectable(&self) -> bool {
+        self.with_module_flag(Stat::Selectable, true)
+    }
+
+    /// A module `IgnoreOrders` modifier holds.
+    pub fn module_ignores_orders(&self) -> bool {
+        self.with_module_flag(Stat::IgnoreOrders, false)
+    }
+
+    /// Module modifiers leave the object `Targetable`.
+    pub fn module_targetable(&self) -> bool {
+        self.with_module_flag(Stat::Targetable, true)
+    }
+
+    /// The module turret terms: the rest direction from the hull's heading
+    /// and the widest angle to the hull, both in `FacingClass` units (65536
+    /// to the circle). `None` when no modifier touches either.
+    pub fn module_turret(&self) -> Option<ModuleTurret> {
+        let terms = self.module_terms()?;
+        let turret = ModuleTurret {
+            rest: terms
+                .stat(Stat::TurretIdleFacing)
+                .replace()
+                .map(|facing| (facing as u16) << 8),
+            limit: terms
+                .stat(Stat::TurretTurnLimit)
+                .replace()
+                .filter(|&limit| limit < TURRET_FREE as f64)
+                .map(|limit| (limit as u16) << 8),
+        };
+        (turret != ModuleTurret::default()).then_some(turret)
     }
 
     /// Whether this object is immune per `bit` of `ImmunityFlags`: `native`,
