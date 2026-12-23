@@ -3,7 +3,8 @@
 //! Simulation admission, draw composition, submit/present, transition commits,
 //! captures, and loading-after-present remain in their original source order.
 
-use super::diagnostics::state::DebugFrameStep;
+use super::audio_runtime::AppAudioRuntime;
+use super::diagnostics::state::{DebugFrameStep, DiagnosticsState};
 use super::frontend::fullscreen_movie::MoviePlayer;
 use super::frontend::movies_page::MoviesPage;
 use super::frontend::state::FrontendState;
@@ -13,8 +14,10 @@ use super::match_runtime::frame_pacer::{LocalFramePacer, MotionInterval};
 use super::match_runtime::redraw_gate::ProbeVerdict;
 use super::match_runtime::sim_tick_driver;
 use super::match_runtime::state::MatchState;
+use super::persistence::PersistenceState;
 use super::persistence::options_profile::RetailOptionsProfile;
 use super::presentation::state::MatchPresentationState;
+use super::process_assets::ProcessAssets;
 use super::renderer_state::RendererState;
 use super::shell_driver::MovieReturn;
 use super::strings::Strings;
@@ -561,6 +564,71 @@ impl App {
         result
     }
 
+    /// The client modules' frame (`ui_modules::render_frame`) and the map
+    /// button commands it returns. The fallback cell stays detached so local
+    /// UI-module queries, effects and button commands never stamp canonical
+    /// simulation state.
+    fn run_ui_modules(
+        platform: &mut PlatformState,
+        config: &crate::app::config::Config,
+        renderer: &mut RendererState,
+        diag: &mut DiagnosticsState,
+        shell_art: &mut ShellArt,
+        frontend: &mut FrontendState,
+        dialogs: &mut DialogController,
+        shell_layout: &ShellLayout,
+        maps: &mut Maps,
+        match_state: &mut MatchState,
+        shell_rules: &crate::app::shell_rules::ShellRules,
+        process_assets: &ProcessAssets,
+        strings: &mut Strings,
+        audio: &mut AppAudioRuntime,
+        persistence: &mut PersistenceState,
+        settings: &mut RetailOptionsProfile,
+        call: crate::app::ui_modules::FrameCall,
+    ) {
+        let _ui_modules = process_assets.shared_cell_dummy.detach();
+        let module_commands = {
+            let frontend = frontend.presentation_view(match_state.session_mode());
+            let mut ctx = crate::app::ui_modules::UiModuleCtx {
+                platform,
+                config,
+                renderer,
+                diag,
+                frontend,
+                match_state: match_state.presentation_mut(),
+                shell_rules,
+                process_assets,
+                strings,
+                sfx_player: &mut audio.sfx_player,
+                settings,
+            };
+            crate::app::ui_modules::render_frame(&mut ctx, call)
+        };
+        for command in module_commands {
+            crate::app::in_game_dispatch::run_button_command(
+                platform,
+                config,
+                renderer,
+                diag,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
+                command,
+                false,
+            );
+        }
+    }
+
     /// One retained production transaction. Catch-up repeats this owner,
     /// including transport, output consumers and terminal routing; it never
     /// repeats Logic inside a suspended frame or draws intermediate worlds.
@@ -573,6 +641,33 @@ impl App {
         // A tick the simulation thread ran since the last pass ends here,
         // before anything in this pass reads or routes its result.
         sim_tick_driver::finish_threaded_frame(state);
+        // The world is home until this pass lends the next tick: the client
+        // modules get the frame a picture drawn beside the last one left owed,
+        // unless the match is already ending.
+        if state.match_state.scenario_exit.is_none()
+            && !Self::local_outcome_exit_ready(&state.match_state)
+            && !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
+        {
+            Self::run_ui_modules(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.diag,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.maps,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.strings,
+                &mut state.audio,
+                &mut state.persistence,
+                &mut state.settings,
+                crate::app::ui_modules::FrameCall::BeforeTick,
+            );
+        }
         let mut main_tick_admitted = false;
         // GScreen Input reads the current native frame parity but does not
         // advance it. Hidden background service still owns Input while the
@@ -2231,52 +2326,25 @@ impl App {
         // Client extension modules (`ui.wasm`): their events and render call
         // follow the frame's service, so the picture judged below shows what
         // they changed and their console lines join this frame's messages.
-        // Hold the fallback cell detached so local UI-module queries, effects,
-        // and button commands never stamp canonical simulation state.
-        {
-            let _ui_modules = state.process_assets.shared_cell_dummy.detach();
-            let module_commands = {
-                let frontend = state
-                    .frontend
-                    .presentation_view(state.match_state.session_mode());
-                let mut ctx = crate::app::ui_modules::UiModuleCtx {
-                    platform: &state.platform,
-                    config: &state.config,
-                    renderer: &state.renderer,
-                    diag: &state.diag,
-                    frontend,
-                    match_state: state.match_state.presentation_mut(),
-                    shell_rules: &state.shell_rules,
-                    process_assets: &state.process_assets,
-                    strings: &state.strings,
-                    sfx_player: &mut state.audio.sfx_player,
-                    settings: &state.settings,
-                };
-                crate::app::ui_modules::render_frame(&mut ctx)
-            };
-            for command in module_commands {
-                crate::app::in_game_dispatch::run_button_command(
-                    &mut state.platform,
-                    &state.config,
-                    &mut state.renderer,
-                    &mut state.diag,
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &mut state.maps,
-                    &mut state.match_state,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &mut state.strings,
-                    &mut state.audio,
-                    &mut state.persistence,
-                    &mut state.settings,
-                    command,
-                    false,
-                );
-            }
-        }
+        Self::run_ui_modules(
+            &mut state.platform,
+            &state.config,
+            &mut state.renderer,
+            &mut state.diag,
+            &mut state.shell_art,
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &mut state.maps,
+            &mut state.match_state,
+            &state.shell_rules,
+            &state.process_assets,
+            &mut state.strings,
+            &mut state.audio,
+            &mut state.persistence,
+            &mut state.settings,
+            crate::app::ui_modules::FrameCall::Picture,
+        );
         // Native polls timed pause before Logic, then Manage55DDA5 afterwards.
         // Retain that admission: Action110 can enter a new hold during Logic.
         // Exact-step diagnostics already advanced their admitted frame above.
