@@ -883,13 +883,16 @@ fn tower_rules(lists: &str) -> RuleSet {
          BuildPower=POWR\n\
          [Countries]\n0=C0\n[C0]\nParentCountry=C0\n\
          [InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
-         [BuildingTypes]\n0=POWR\n1=FLAK\n2=PRISM\n3=PILL\n\
+         [BuildingTypes]\n0=POWR\n1=FLAK\n2=PRISM\n3=PILL\n4=PSYT\n5=SILO\n\
          [Warheads]\n0=AP\n\
          [POWR]\nStrength=500\nOwner=C0\nTechLevel=1\nPower=500\n\
          [FLAK]\nStrength=900\nCost=1000\nPower=-50\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\n\
          Primary=FlakGun\nAntiAirValue=25\nAntiArmorValue=0\nAntiInfantryValue=0\n\
          [PRISM]\nStrength=600\nCost=1500\nPower=-75\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\n\
          Primary=Gun\nAntiAirValue=0\nAntiArmorValue=25\nAntiInfantryValue=25\n\
+         [PSYT]\nBuildCat=Combat\nStrength=600\nCost=1500\nPower=-100\nOwner=C0\nTechLevel=1\n\
+         Primary=Gun\nAntiAirValue=0\nAntiArmorValue=25\nAntiInfantryValue=25\n\
+         [SILO]\nBuildCat=Combat\nStrength=600\nCost=2000\nPower=-100\nOwner=C0\nTechLevel=1\n\
          [PILL]\nStrength=500\nCost=500\nIsBaseDefense=yes\nOwner=C0\nTechLevel=1\n\
          Primary=Gun\nAntiAirValue=0\nAntiArmorValue=10\nAntiInfantryValue=25\n\
          [FlakGun]\nDamage=50\nROF=20\nRange=8\nProjectile=FlakProj\nWarhead=AP\n\
@@ -945,6 +948,25 @@ fn tower_plans(
                 .unwrap_or_default()
         })
         .collect()
+}
+
+#[test]
+fn a_vera_ai_commander_caps_armed_combat_towers_without_the_defense_flag() {
+    use crate::rules::vera_ai::AiProfile;
+    let rules = tower_rules("PSYT");
+    assert!(!rules.object("PSYT").unwrap().is_base_defense);
+    let plans = |profile, building| tower_plans(&rules, profile, &[(building, (2, 2))], 4);
+    assert!(
+        plans(AiProfile::Adaptive, "PSYT")
+            .iter()
+            .all(String::is_empty)
+    );
+    assert!(
+        plans(AiProfile::Adaptive, "SILO")
+            .iter()
+            .all(|id| id == "PSYT")
+    );
+    assert!(plans(AiProfile::Vera, "PSYT").iter().all(|id| id == "PSYT"));
 }
 
 /// VERA improvement (`TowerCaps=`), through the production step: with no

@@ -1638,7 +1638,7 @@ fn think_with_cache(
         if !tuning.tower_caps {
             let raid = army::air_raid(&view, &state.memory, profiles, tuning);
             return (raid.value > anti_air_defenses(&view, profiles))
-                .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, Some(&roster)))
+                .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, None))
                 .flatten();
         }
         let towers = crate::sim::ai_tower_caps::Towers::of(
@@ -1652,8 +1652,7 @@ fn think_with_cache(
         if towers.air.value <= anti_air_defenses(&view, profiles) || !towers.anti_air_room() {
             return None;
         }
-        anti_air_defense_with_roster(sim, rules, &view, profiles, Some(&roster))
-            .filter(|&index| rules.building_type_at(index).is_some_and(|ty| towers.power_for(ty)))
+        anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, Some(&towers))
     };
     // Low power first (AA defenses go dark without it), then the first war
     // factory and anti-aircraft defense, then spare power, a field's refinery,
@@ -2086,7 +2085,7 @@ fn anti_air_defense(
     profiles: &model::Profiles,
 ) -> Option<i32> {
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, view.owner);
-    anti_air_defense_with_roster(sim, rules, view, profiles, Some(&roster))
+    anti_air_defense_with_roster(sim, rules, view, profiles, &roster, None)
 }
 
 fn anti_air_defense_with_roster(
@@ -2094,7 +2093,8 @@ fn anti_air_defense_with_roster(
     rules: &RuleSet,
     view: &view::View,
     profiles: &model::Profiles,
-    roster: Option<&crate::sim::commander_bridge::PlayerBuildRoster<'_>>,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+    towers: Option<&crate::sim::ai_tower_caps::Towers>,
 ) -> Option<i32> {
     let house = sim.houses().get(&view.owner)?;
     let nodes = house.base_plan().nodes();
@@ -2109,7 +2109,10 @@ fn anti_air_defense_with_roster(
                 .iter()
                 .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES)
         })
-        .filter(|building| roster.is_some_and(|r| r.can_build(sim, rules, building)))
+        // The cheapest defense may draw more power than the next one,
+        // or already be at the cap for powered towers.
+        .filter(|building| towers.is_none_or(|caps| caps.allows(rules, building)))
+        .filter(|building| roster.can_build(sim, rules, building))
         .min_by_key(|building| (building.cost, building.base_plan_type_index))
         .map(|building| building.base_plan_type_index)
 }

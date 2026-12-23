@@ -164,7 +164,11 @@ struct Base {
 /// The Russians' construction yard and airfield; the Americans are the
 /// enemy.
 fn base() -> Base {
-    let rules = RuleSet::from_ini(&clear_ground_ini(RULES)).unwrap();
+    base_with_rules(RULES)
+}
+
+fn base_with_rules(ini: &str) -> Base {
+    let rules = RuleSet::from_ini(&clear_ground_ini(ini)).unwrap();
     let mut sim = rival_arena(&rules, 23);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
@@ -286,6 +290,37 @@ fn a_kirov_over_the_base_wants_a_flak_cannon() {
     let mut state = CommanderState::default();
     base.think(&tuning(true, false), &mut state);
     assert_ne!(state.wanted_building, Some(flak));
+}
+
+#[test]
+fn air_defense_selects_the_cheapest_tower_that_fits_power_and_caps() {
+    // The cheap flak needs 250 power, but we have only 200.
+    let mut base = base_with_rules(&RULES.replacen("Power=-50", "Power=-250", 1));
+    base.sim
+        .spawn_object("ZEP", "Americans", 9, 9, 0, &base.rules)
+        .unwrap();
+    let wanted = |base: &Base, caps| {
+        let mut state = CommanderState::default();
+        base.think(
+            &BrainTuning {
+                tower_caps: caps,
+                ..tuning(true, false)
+            },
+            &mut state,
+        );
+        state.wanted_building
+    };
+    assert_eq!(wanted(&base, false), Some(base.index("NAFLAK")));
+    assert_eq!(wanted(&base, true), Some(base.index("NASAM")));
+
+    // One missile site already fills the powered cap. The bomber
+    // still outweighs it, so the air-defense priority must check both.
+    base.sim
+        .spawn_object("NASAM", "Russians", 22, 6, 0, &base.rules)
+        .unwrap();
+    let choice = wanted(&base, true);
+    assert_ne!(choice, Some(base.index("NAFLAK")));
+    assert_ne!(choice, Some(base.index("NASAM")));
 }
 
 /// The flak cannon it wants through a think, with `TowerCaps=` as `caps`.

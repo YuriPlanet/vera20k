@@ -30,7 +30,7 @@
 //! memory and raid, so a loaded game decides as the one that was saved.
 
 use crate::map::entities::EntityCategory;
-use crate::rules::object_type::{ObjectCategory, ObjectType};
+use crate::rules::object_type::{BuildCategory, ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::commander_state::{CommanderState, Memory};
 use crate::sim::entity_store::EntityStore;
@@ -136,10 +136,20 @@ fn ground_reach(rules: &RuleSet, ty: &ObjectType) -> Option<i32> {
         .max()
 }
 
+/// The stock Psychic Tower and Grand Cannon omit IsBaseDefense. Require
+/// a usable weapon so unarmed combat buildings do not consume tower slots.
+fn base_defense(rules: &RuleSet, ty: &ObjectType) -> bool {
+    ty.is_base_defense
+        || (ty.build_cat == Some(BuildCategory::Combat)
+            && ty.cost >= POWERED_COST
+            && ty.power < 0
+            && weapons(rules, ty).next().is_some())
+}
+
 /// The kind of base defense `ty` is to `TowerCaps=`; none for what is no
 /// base defense, a wall, a gate or a tank bunker.
 pub fn tower(rules: &RuleSet, ty: &ObjectType) -> Option<Tower> {
-    if !ty.is_base_defense || ty.wall || ty.gate || ty.bunker {
+    if ty.wall || ty.gate || ty.bunker || !base_defense(rules, ty) {
         return None;
     }
     if ty.cost >= POWERED_COST && ty.power < 0 {
@@ -236,7 +246,7 @@ fn air_threat_of(
 ) -> AirThreat {
     let targets: Vec<(u16, u16)> = own
         .iter()
-        .filter(|building| !building.ty.is_base_defense && !building.ty.wall)
+        .filter(|building| !building.ty.wall && !base_defense(rules, building.ty))
         .map(|building| building.cell)
         .collect();
     let mut value = 0_i64;
@@ -282,7 +292,7 @@ fn air_threat_of(
     }
     let defenses: Vec<((u16, u16), i64)> = own
         .iter()
-        .filter(|building| building.ty.is_base_defense)
+        .filter(|building| base_defense(rules, building.ty))
         .map(|building| (building.cell, air_reach(rules, building.ty)))
         .filter(|&(_, reach)| reach > 0)
         .map(|(cell, reach)| (cell, i64::from(reach).pow(2)))
