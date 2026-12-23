@@ -4,8 +4,15 @@
 
 use super::test_support::*;
 use super::*;
+use crate::map::tube_facts::TubeId;
 use crate::rules::laser_trail_type::{LaserTrailDrawType, LaserTrailType};
+use crate::sim::attach_effect::{
+    AttachEffectDurationFactors, AttachEffectParams, AttachOutcome, AttachPolicy,
+};
 use crate::sim::combat::laser::LaserColor;
+use crate::sim::components::DriveCoord;
+use crate::sim::game_entity::GameEntity;
+use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
 
 fn at(x: i32, y: i32, z: i32) -> ProjectileCoord {
     ProjectileCoord::new(x, y, z)
@@ -327,6 +334,7 @@ fn empty_laser_trail_registry_keeps_the_presentation_state_empty_without_phobos(
         &rules,
         0,
         &|_| [0, 0, 0],
+        &BTreeMap::new(),
         &mut lasers,
         &mut bolts,
         &mut beams,
@@ -345,9 +353,692 @@ fn empty_laser_trail_registry_keeps_the_presentation_state_empty_without_phobos(
         &rules,
         0,
         &|_| [0, 0, 0],
+        &BTreeMap::new(),
         &mut lasers,
         &mut bolts,
         &mut beams,
     );
     assert!(trails.is_empty());
+}
+
+const BASE_RULES: &str = "[VehicleTypes]\n0=MTNK\n1=HTNK\n2=HTNK2\n\
+    [MTNK]\nPrimary=GUN\n[HTNK]\n[HTNK2]\n\
+    [GUN]\nProjectile=ROCKET\n[ROCKET]\n";
+
+const BASE_ART: &str = "[LaserTrailTypes]\n0=Red\n1=Blue\n2=House\n3=Solid\n4=Drop\n5=Detect\n6=NoCloak\n\
+    [Red]\nColor=255,0,0\n[Blue]\nColor=0,0,255\n\
+    [House]\nIsHouseColor=yes\nColor=1,2,3\n[Solid]\nColor=9,8,7\n\
+    [Drop]\nColor=1,1,1\nDropPodOnly=yes\n\
+    [Detect]\nColor=2,2,2\nCloakVisible=yes\nCloakVisible.DetectedOnly=yes\n\
+    [NoCloak]\nColor=3,3,3\nCloakVisible=no\n";
+
+fn rules_for(extra_rules: &str, extra_art: &str) -> RuleSet {
+    let rules_ini =
+        crate::rules::ini_parser::IniFile::from_str(&format!("{BASE_RULES}\n{extra_rules}"));
+    let art_ini = crate::rules::ini_parser::IniFile::from_str(&format!("{BASE_ART}\n{extra_art}"));
+    let mut rules =
+        RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).expect("fixture rules");
+    rules.set_phobos_for_test(true);
+    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art_ini));
+    rules
+}
+
+fn simulation_with_terrain() -> Simulation {
+    use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
+    let mut sim = Simulation::new();
+    let cells: Vec<_> = (0..128)
+        .flat_map(|y| (0..128).map(move |x| ResolvedTerrainCell::clear_for_test(x, y)))
+        .collect();
+    *sim.resolved_terrain_mut_for_test() =
+        Some(ResolvedTerrainGrid::from_cells(128, 128, cells).test_mark_decks_structural());
+    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
+        theater: "TEMPERATE".into(),
+        fill: "Clear".into(),
+        level: 0,
+        width: 128,
+        height: 128,
+        local_left: 0,
+        local_top: 0,
+        local_width: 128,
+        local_height: 128,
+    });
+    sim.session_mut_for_test().set_binary_frame_for_test(100);
+    *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(128, 128);
+    sim
+}
+
+fn add_vehicle(sim: &mut Simulation, stable_id: u64, type_name: &str) -> u64 {
+    let owner = sim.intern("Americans");
+    let type_id = sim.intern(type_name);
+    let mut entity = GameEntity::test_default(stable_id, type_name, "Americans", 10, 10);
+    entity.set_owner_for_test(owner);
+    entity.set_type_ref_for_test(type_id);
+    let id = sim.entities_mut_for_test().insert(entity);
+    sim.entities_mut_for_test()
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    id
+}
+
+fn move_vehicle(sim: &mut Simulation, id: u64, x: i32, y: i32, z: i32) {
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .expect("entity")
+        .position
+        .put_location(DriveCoord { x, y, z });
+}
+
+fn entity_cell(sim: &Simulation, id: u64) -> (u16, u16) {
+    let position = sim.entities().get(id).expect("entity").position;
+    (position.rx(), position.ry())
+}
+
+fn update(
+    trails: &mut LaserTrails,
+    sim: &Simulation,
+    rules: &RuleSet,
+    samples: &BTreeMap<u64, ProjectileLaserTrailSample>,
+    house_color: &impl Fn(InternedId) -> [u8; 3],
+) -> (Lasers, ElectricBolts, RadiationBeams) {
+    let mut lasers = Lasers::default();
+    let mut bolts = ElectricBolts::default();
+    let mut beams = RadiationBeams::default();
+    trails.update_from_sim(
+        sim,
+        rules,
+        0,
+        house_color,
+        samples,
+        &mut lasers,
+        &mut bolts,
+        &mut beams,
+    );
+    (lasers, bolts, beams)
+}
+
+fn attach_effect(
+    sim: &mut Simulation,
+    entity_id: u64,
+    rules: &RuleSet,
+    name: &str,
+) -> AttachOutcome {
+    let catalog = rules.attach_effect_types();
+    let type_index = catalog.index_of(name).expect("attach effect type");
+    let effect = catalog.types()[type_index].clone();
+    let entity = sim
+        .entities_mut_for_test()
+        .get_mut(entity_id)
+        .expect("entity");
+    entity.phobos_attach_effects_mut().attach(
+        type_index,
+        AttachEffectParams::default(),
+        &effect,
+        AttachPolicy::default(),
+        None,
+        &[],
+        AttachEffectDurationFactors::default(),
+    )
+}
+
+fn techno_trails<'a>(trails: &'a LaserTrails, id: u64) -> Option<&'a OwnerTrails> {
+    trails.owners.get(&TrailOwnerKey::Techno(id))
+}
+
+fn trail_tuple(trail: &TrailRuntime) -> (u32, [i32; 3], bool, TrailOrigin) {
+    (trail.type_index, trail.flh, trail.on_turret, trail.origin)
+}
+
+#[test]
+fn type_change_rebuilds_intrinsic_trails_and_preserves_attach_effect_trails() {
+    let rules = rules_for(
+        "[AttachEffectTypes]\n0=AE_TRAIL\n1=AE_ONCE\n[AE_TRAIL]\nLaserTrail.Type=Red\nCumulative=yes\n\
+         [AE_ONCE]\nLaserTrail.Type=Red\n",
+        "[MTNK]\nLaserTrail0.Type=Red\nLaserTrail0.FLH=10,20,30\nLaserTrail0.IsOnTurret=yes\n\
+         [HTNK]\nLaserTrail0.Type=Blue\nLaserTrail0.FLH=100,0,0\n",
+    );
+    assert!(rules.attach_effect_types().index_of("AE_TRAIL").is_some());
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    attach_effect(&mut sim, id, &rules, "AE_TRAIL");
+    let mut trails = LaserTrails::default();
+    let color = |_| [0, 0, 0];
+    let empty = BTreeMap::new();
+    update(&mut trails, &sim, &rules, &empty, &color);
+
+    let owner = techno_trails(&trails, id).expect("techno trails");
+    assert_eq!(owner.object_type, Some(sim.intern("MTNK")));
+    assert_eq!(owner.trails.len(), 2);
+    assert_eq!(
+        trail_tuple(&owner.trails[0]),
+        (0, [10, 20, 30], true, TrailOrigin::Intrinsic)
+    );
+    assert_eq!(
+        trail_tuple(&owner.trails[1]),
+        (
+            0,
+            [0, 0, 0],
+            false,
+            TrailOrigin::AttachEffect {
+                attach_type_index: 0
+            }
+        )
+    );
+
+    let htnk = sim.intern("HTNK");
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .set_type_ref_for_test(htnk);
+    update(&mut trails, &sim, &rules, &empty, &color);
+    let owner = techno_trails(&trails, id).unwrap();
+    assert_eq!(owner.object_type, Some(sim.intern("HTNK")));
+    assert_eq!(owner.trails.len(), 2);
+    assert_eq!(
+        trail_tuple(&owner.trails[0]),
+        (1, [100, 0, 0], false, TrailOrigin::Intrinsic)
+    );
+    assert_eq!(
+        trail_tuple(&owner.trails[1]),
+        (
+            0,
+            [0, 0, 0],
+            false,
+            TrailOrigin::AttachEffect {
+                attach_type_index: 0
+            }
+        )
+    );
+
+    // The next type has no LaserTrailN slots: the old intrinsic trail goes,
+    // while the AttachEffect-owned trail survives.
+    let htnk2 = sim.intern("HTNK2");
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .set_type_ref_for_test(htnk2);
+    update(&mut trails, &sim, &rules, &empty, &color);
+    let owner = techno_trails(&trails, id).unwrap();
+    assert_eq!(owner.trails.len(), 1);
+    assert_eq!(
+        owner.trails[0].origin,
+        TrailOrigin::AttachEffect {
+            attach_type_index: 0
+        }
+    );
+
+    // Removing the Techno retires its presentation owner on the next frame.
+    sim.entities_mut_for_test()
+        .remove(id)
+        .expect("remove entity");
+    update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(techno_trails(&trails, id).is_none());
+}
+
+#[test]
+fn attach_effect_trails_are_per_instance_and_removed_with_their_instance() {
+    let rules = rules_for(
+        "[AttachEffectTypes]\n0=AE_TRAIL\n1=AE_ONCE\n[AE_TRAIL]\nLaserTrail.Type=Red\nCumulative=yes\n\
+         [AE_ONCE]\nLaserTrail.Type=Red\n",
+        "",
+    );
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let mut trails = LaserTrails::default();
+    let color = |_| [0, 0, 0];
+    let empty = BTreeMap::new();
+
+    // The type-only entity has no intrinsic trail; the AE alone creates one.
+    attach_effect(&mut sim, id, &rules, "AE_TRAIL");
+    update(&mut trails, &sim, &rules, &empty, &color);
+    assert_eq!(techno_trails(&trails, id).unwrap().trails.len(), 1);
+
+    // Second cumulative instance gets its own history (the first trail had
+    // already recorded the previous location).
+    move_vehicle(&mut sim, id, 3000, 2560, 0);
+    update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(
+        attach_effect(&mut sim, id, &rules, "AE_TRAIL")
+            .attached_index()
+            .is_some()
+    );
+    move_vehicle(&mut sim, id, 3300, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(!lasers.is_empty());
+    let owner = techno_trails(&trails, id).unwrap();
+    assert_eq!(owner.trails.len(), 2);
+    assert_eq!(owner.trails[0].last_location, Some(at(3300, 2560, 0)));
+    assert_eq!(owner.trails[1].last_location, Some(at(3300, 2560, 0)));
+
+    // Removing the first instance keeps the second one's history: moving
+    // immediately after removal still emits from its old sample.
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .phobos_attach_effects_mut()
+        .remove(0);
+    move_vehicle(&mut sim, id, 3600, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(!lasers.is_empty());
+    assert_eq!(techno_trails(&trails, id).unwrap().trails.len(), 1);
+
+    // Refreshing a non-cumulative AE does not replace its trail.
+    attach_effect(&mut sim, id, &rules, "AE_ONCE");
+    update(&mut trails, &sim, &rules, &empty, &color);
+    let once_count = techno_trails(&trails, id).unwrap().trails.len();
+    let refreshed = attach_effect(&mut sim, id, &rules, "AE_ONCE");
+    assert!(matches!(refreshed, AttachOutcome::Refreshed { .. }));
+    update(&mut trails, &sim, &rules, &empty, &color);
+    assert_eq!(techno_trails(&trails, id).unwrap().trails.len(), once_count);
+
+    // Removing every instance removes the owner.
+    let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
+    while !entity.phobos_attach_effects_mut().is_empty() {
+        entity.phobos_attach_effects_mut().remove(0);
+    }
+    update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(techno_trails(&trails, id).is_none());
+}
+
+#[test]
+fn tunnel_entry_hides_and_clears_history_and_exit_starts_fresh() {
+    let rules = rules_for("", "[MTNK]\nLaserTrail0.Type=Red\n");
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let mut trails = LaserTrails::default();
+    let color = |_| [0, 0, 0];
+    let empty = BTreeMap::new();
+    update(&mut trails, &sim, &rules, &empty, &color);
+
+    move_vehicle(&mut sim, id, 2860, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(!lasers.is_empty());
+
+    // Enter the native TubeClass tunnel: the trail becomes invisible and its
+    // last location is cleared; no segment is produced while inside.
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
+            TubeId(0),
+            0,
+            DriveCoord {
+                x: 9000,
+                y: 8000,
+                z: 0,
+            },
+        )));
+    move_vehicle(&mut sim, id, 8000, 7000, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+    let trail = &techno_trails(&trails, id).unwrap().trails[0];
+    assert!(!trail.visible);
+    assert_eq!(trail.last_location, Some(at(8000, 7000, 0)));
+
+    move_vehicle(&mut sim, id, 9000, 7000, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+
+    // Exit far away: the first outside sample only seeds the new history and
+    // must not draw a line from the tunnel-side position.
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .set_low_bridge_tube_state(None);
+    move_vehicle(&mut sim, id, 20000, 20000, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+    let trail = &techno_trails(&trails, id).unwrap().trails[0];
+    assert!(trail.visible);
+    assert_eq!(trail.last_location, Some(at(20000, 20000, 0)));
+
+    move_vehicle(&mut sim, id, 20300, 20000, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(!lasers.is_empty());
+}
+
+#[test]
+fn owner_change_updates_house_color_trails_only() {
+    let rules = rules_for(
+        "",
+        "[MTNK]\nLaserTrail0.Type=House\nLaserTrail1.Type=Solid\n",
+    );
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let americans = sim.intern("Americans");
+    let russians = sim.intern("Russians");
+    let house_color = move |owner: InternedId| {
+        if owner == americans {
+            [10, 20, 30]
+        } else {
+            [200, 100, 50]
+        }
+    };
+    let mut trails = LaserTrails::default();
+    let empty = BTreeMap::new();
+    update(&mut trails, &sim, &rules, &empty, &house_color);
+    let owner = techno_trails(&trails, id).unwrap();
+    assert_eq!(owner.trails[0].current_color, [10, 20, 30]);
+    assert_eq!(owner.trails[1].current_color, [9, 8, 7]);
+
+    sim.entities_mut_for_test().change_owner(id, russians);
+    update(&mut trails, &sim, &rules, &empty, &house_color);
+    let owner = techno_trails(&trails, id).unwrap();
+    assert_eq!(owner.owner_house, Some(russians));
+    assert_eq!(owner.trails[0].current_color, [200, 100, 50]);
+    assert_eq!(owner.trails[1].current_color, [9, 8, 7]);
+}
+
+#[test]
+fn projectile_samples_use_pre_move_location_plus_velocity_and_clear_after_destruction() {
+    let rules = rules_for("", "[ROCKET]\nLaserTrail.Types=Red\n");
+    let mut sim = simulation_with_terrain();
+    let owner = sim.intern("Americans");
+    let projectile_type = sim.intern("ROCKET");
+    let mut samples = BTreeMap::new();
+    samples.insert(
+        7,
+        ProjectileLaserTrailSample {
+            id: 7,
+            projectile_type: Some(projectile_type),
+            owner: Some(owner),
+            position: at(1000, 1000, 0),
+            velocity: velocity(200.0, 0.0, 0.0),
+        },
+    );
+    let mut trails = LaserTrails::default();
+    let color = |_| [0, 0, 0];
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &samples, &color);
+    assert!(!lasers.is_empty());
+    let owner_trails = trails
+        .owners
+        .get(&TrailOwnerKey::Projectile(7))
+        .expect("projectile trails");
+    assert_eq!(owner_trails.trails.len(), 1);
+    assert_eq!(owner_trails.trails[0].type_index, 0);
+    assert_eq!(
+        owner_trails.trails[0].last_location,
+        Some(at(1200, 1000, 0))
+    );
+
+    // A projectile destroyed during the same flight phase has no sample next
+    // frame; its presentation trail owner is retired.
+    let empty = BTreeMap::new();
+    update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(trails.owners.get(&TrailOwnerKey::Projectile(7)).is_none());
+}
+
+#[test]
+fn projectile_type_change_rebuilds_trails_and_inviso_removes_them() {
+    let rules = rules_for(
+        "[HTNK]\nPrimary=GUN2\n[HTNK2]\nPrimary=GUN3\n\
+         [GUN2]\nProjectile=ROCKET2\n[GUN3]\nProjectile=INVISIBLE\n\
+         [ROCKET2]\nImage=ROCKET2\n[INVISIBLE]\nInviso=yes\n",
+        "[ROCKET]\nLaserTrail.Types=Red\n\
+         [ROCKET2]\nLaserTrail.Types=Blue\n[INVISIBLE]\nLaserTrail.Types=Red\n",
+    );
+    let mut sim = simulation_with_terrain();
+    let owner = sim.intern("Americans");
+    let rocket = sim.intern("ROCKET");
+    let rocket2 = sim.intern("ROCKET2");
+    let invisible = sim.intern("INVISIBLE");
+    let mut trails = LaserTrails::default();
+    let color = |_| [0, 0, 0];
+    let sample = |projectile_type, x| {
+        let mut samples = BTreeMap::new();
+        samples.insert(
+            7,
+            ProjectileLaserTrailSample {
+                id: 7,
+                projectile_type: Some(projectile_type),
+                owner: Some(owner),
+                position: at(x, 1000, 0),
+                velocity: velocity(200.0, 0.0, 0.0),
+            },
+        );
+        samples
+    };
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &sample(rocket, 1000), &color);
+    assert!(!lasers.is_empty());
+    assert_eq!(
+        trails
+            .owners
+            .get(&TrailOwnerKey::Projectile(7))
+            .unwrap()
+            .trails[0]
+            .type_index,
+        0
+    );
+
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &sample(rocket2, 1200), &color);
+    assert!(
+        !lasers.is_empty(),
+        "{:?}",
+        trails.owners.get(&TrailOwnerKey::Projectile(7))
+    );
+    let owner_trails = trails.owners.get(&TrailOwnerKey::Projectile(7)).unwrap();
+    assert_eq!(owner_trails.projectile_type, Some(rocket2));
+    assert_eq!(owner_trails.trails.len(), 1);
+    assert_eq!(owner_trails.trails[0].type_index, 1);
+
+    let _ = update(&mut trails, &sim, &rules, &sample(invisible, 1400), &color);
+    assert!(trails.owners.get(&TrailOwnerKey::Projectile(7)).is_none());
+}
+
+#[test]
+fn drop_pod_landing_clears_last_location_and_next_drop_does_not_reuse_it() {
+    let rules = rules_for("", "[MTNK]\nLaserTrail0.Type=Drop\n");
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let mut trails = LaserTrails::default();
+    let color = |_| [0, 0, 0];
+    let empty = BTreeMap::new();
+
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .begin_ares_drop_pod(0);
+    update(&mut trails, &sim, &rules, &empty, &color);
+    move_vehicle(&mut sim, id, 2860, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(!lasers.is_empty());
+
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .end_ares_drop_pod();
+    update(&mut trails, &sim, &rules, &empty, &color);
+    let trail = &techno_trails(&trails, id).unwrap().trails[0];
+    assert_eq!(trail.last_location, None);
+    assert!(!trail.visible);
+
+    // Another landing elsewhere starts a fresh trail instead of continuing
+    // from the previous landing site.
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .begin_ares_drop_pod(100);
+    move_vehicle(&mut sim, id, 20000, 20000, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+    move_vehicle(&mut sim, id, 20300, 20000, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(!lasers.is_empty());
+}
+
+#[test]
+fn limbo_and_uncloaking_reset_trail_history() {
+    let rules = rules_for("", "[MTNK]\nLaserTrail0.Type=NoCloak\n");
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let mut trails = LaserTrails::default();
+    let color = |_| [0, 0, 0];
+    let empty = BTreeMap::new();
+    update(&mut trails, &sim, &rules, &empty, &color);
+
+    sim.entities_mut_for_test()
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
+    move_vehicle(&mut sim, id, 20000, 20000, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+    let trail = &techno_trails(&trails, id).unwrap().trails[0];
+    assert!(!trail.visible);
+    assert_eq!(trail.last_location, None);
+
+    // Leaving limbo starts from the new location without a cross-map line.
+    sim.entities_mut_for_test()
+        .status_mut_for_test(id)
+        .unwrap()
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(false);
+    move_vehicle(&mut sim, id, 25000, 25000, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .cloak_or_insert_for_test(0)
+        .set_state_for_test(3);
+    move_vehicle(&mut sim, id, 25300, 25000, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+    assert_eq!(
+        techno_trails(&trails, id).unwrap().trails[0].last_location,
+        Some(at(25300, 25000, 0))
+    );
+}
+
+#[test]
+fn detected_only_cloak_visible_checks_viewer_ally_sensor_and_observer() {
+    let rules = rules_for("", "[MTNK]\nLaserTrail0.Type=Detect\n");
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    let viewer = sim.intern("Russians");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(viewer));
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .cloak_or_insert_for_test(0)
+        .set_state_for_test(2);
+    let mut trails = LaserTrails::default();
+    let color = |_| [0, 0, 0];
+    let empty = BTreeMap::new();
+    update(&mut trails, &sim, &rules, &empty, &color);
+
+    // Enemy viewer without a sensor: cloaked.
+    move_vehicle(&mut sim, id, 2860, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+    assert!(techno_trails(&trails, id).unwrap().trails[0].cloaked);
+
+    // The viewer's sensor at the object's cell reveals it.
+    move_vehicle(&mut sim, id, 3160, 2560, 0);
+    let (sensor_rx, sensor_ry) = entity_cell(&sim, id);
+    sim.fog_mut_for_test()
+        .increment_sensor_at(viewer, sensor_rx, sensor_ry);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(!lasers.is_empty());
+    assert!(!techno_trails(&trails, id).unwrap().trails[0].cloaked);
+
+    // An allied viewer is not gated by DetectedOnly.
+    sim.fog_mut_for_test()
+        .decrement_sensor_at_if_positive(viewer, sensor_rx, sensor_ry);
+    sim.house_alliances_mut_for_test()
+        .insert("AMERICANS".into(), ["RUSSIANS".into()].into());
+    move_vehicle(&mut sim, id, 3460, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(!lasers.is_empty());
+
+    // The current-player observer sees every cloaked trail.
+    sim.house_alliances_mut_for_test().clear();
+    sim.session_mut_for_test().set_current_house_for_test(None);
+    move_vehicle(&mut sim, id, 3760, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(!lasers.is_empty());
+}
+
+#[test]
+fn cloak_visible_false_stays_hidden_for_observer() {
+    let rules = rules_for("", "[MTNK]\nLaserTrail0.Type=NoCloak\n");
+    let mut sim = simulation_with_terrain();
+    let id = add_vehicle(&mut sim, 1, "MTNK");
+    sim.entities_mut_for_test()
+        .get_mut(id)
+        .unwrap()
+        .cloak_or_insert_for_test(0)
+        .set_state_for_test(2);
+    let mut trails = LaserTrails::default();
+    let color = |_| [0, 0, 0];
+    let empty = BTreeMap::new();
+    update(&mut trails, &sim, &rules, &empty, &color);
+    move_vehicle(&mut sim, id, 2860, 2560, 0);
+    let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(lasers.is_empty());
+    assert!(techno_trails(&trails, id).unwrap().trails[0].cloaked);
+}
+
+#[test]
+fn voxel_anim_prefers_art_trail_types_then_rules_fallback_and_retires_deleted_pieces() {
+    let rules = rules_for(
+        "[VoxelAnims]\n0=SPARK\n1=SPARK2\n\
+         [SPARK]\nImage=SPARKIMG\nDuration=75\nElasticity=0\n\
+         MinAngularVelocity=5.0\nMaxAngularVelocity=9.0\nMinZVel=24.0\nMaxZVel=28.0\nMaxXYVel=15.0\n\
+         LaserTrail.Types=Blue\n\
+         [SPARK2]\nDuration=75\nElasticity=0\n\
+         MinAngularVelocity=5.0\nMaxAngularVelocity=9.0\nMinZVel=24.0\nMaxZVel=28.0\nMaxXYVel=15.0\n\
+         LaserTrail.Types=Blue\n",
+        "[SPARKIMG]\nLaserTrail.Types=Red\n",
+    );
+    let mut sim = simulation_with_terrain();
+    let owner = sim.intern("Americans");
+    let mut rng = crate::sim::rng::SimRng::new(1);
+    for (stable_id, name) in [(1, "SPARK"), (2, "SPARK2")] {
+        let type_id = rules.voxel_anim_type_id_by_name(name).expect("voxel type");
+        let piece = crate::sim::voxel_anim::spawn_debris_piece(
+            stable_id,
+            stable_id as i32,
+            type_id,
+            rules.voxel_anim_type(type_id),
+            Some(owner),
+            glam::IVec3::new(1000, 1000, 0),
+            &mut rng,
+        )
+        .expect("debris piece");
+        sim.insert_voxel_anim_for_test(piece);
+    }
+    let mut trails = LaserTrails::default();
+    let color = |_| [0, 0, 0];
+    let empty = BTreeMap::new();
+    update(&mut trails, &sim, &rules, &empty, &color);
+    assert_eq!(
+        trails
+            .owners
+            .get(&TrailOwnerKey::VoxelAnim(1))
+            .unwrap()
+            .trails[0]
+            .type_index,
+        0,
+        "ART LaserTrail.Types overrides the Rules fallback"
+    );
+    assert_eq!(
+        trails
+            .owners
+            .get(&TrailOwnerKey::VoxelAnim(2))
+            .unwrap()
+            .trails[0]
+            .type_index,
+        1,
+        "without ART trails the VoxelAnimType Rules list is used"
+    );
+
+    sim.remove_voxel_anim_for_test(1);
+    update(&mut trails, &sim, &rules, &empty, &color);
+    assert!(trails.owners.get(&TrailOwnerKey::VoxelAnim(1)).is_none());
+    assert!(trails.owners.get(&TrailOwnerKey::VoxelAnim(2)).is_some());
 }
