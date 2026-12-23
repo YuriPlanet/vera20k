@@ -383,9 +383,10 @@ pub struct RetailOptionsProfile {
     /// match is decided — the country's `VictoryArt=`/`DefeatArt=` picture
     /// drawn over the tactical view where the retail `GRFXTXT` banner sits,
     /// and its `VictoryMusic=`/`DefeatMusic=` theme started with it. Off by
-    /// default like every VERA box, so the retail banner shows and the battle
-    /// theme runs on until the player ticks it in Options. Presentation only: the simulation never reads
-    /// it, and the score page has its own switch below.
+    /// default like every VERA extra, so the retail banner shows and the battle
+    /// theme runs on until VERA.INI or a mod's Play Profile turns it on; no menu
+    /// shows it. Presentation only: the simulation never reads it, and the score
+    /// page has its own switch below.
     custom_end_game_banner: bool,
     /// `[VERA] CustomEndGameScore=`: the score page's own picture and theme —
     /// `VictoryArt=`/`DefeatArt=` as its background instead of the side's, and
