@@ -21,6 +21,7 @@ Was das Original jeweils tut, was die Korrektur ändert und woher sie stammt, st
 - Dreadnought-Raketen hängen nicht mehr am Kartenrand
 - Raketen verfolgen keine startenden Flugzeuge
 - Trägerflugzeuge jagen nicht über die ganze Karte
+- Bei besetzter Landezone weichen Fallschirmjäger auf freie Flächen in der Nähe aus
 - Kein 150× Prismaturm-Schaden auf manchen Karten
 - Salvenabbruch spart kein Nachladen mehr
 - Unfertige Prismatürme helfen nicht mehr mit

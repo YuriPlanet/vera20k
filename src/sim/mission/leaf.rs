@@ -564,6 +564,11 @@ impl AircraftMissionLeaf {
         }
     }
 
+    /// Whether a paradrop pass was taken and no drop has restored it.
+    pub const fn lacks_paradrop_pass(&self) -> bool {
+        self.paradrop_passes < initial_paradrop_passes()
+    }
+
     pub const fn paradrop_passes(&self) -> i8 {
         self.paradrop_passes
     }
