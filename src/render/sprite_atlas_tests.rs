@@ -664,6 +664,50 @@ fn building_anim_shadow_frames_follow_each_attached_palette_context() {
     }
 }
 
+/// An animation can hold on the frame its empty loop names. That frame is past
+/// the `LoopEnd` frames that time the animation, and the slot still draws it.
+#[test]
+fn a_building_anim_that_holds_on_its_loop_end_has_that_frame() {
+    let directory = StoredFrameTestDirectory::new();
+    std::fs::write(
+        directory.0.join("HOLDTEST.SHP"),
+        raw_shp(&[([2, 2], 1); 24]),
+    )
+    .expect("write 24 physical animation frames");
+    let assets = AssetManager::from_loose_root_for_test(&directory.0);
+    let art = ArtRegistry::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[HOLDTEST]\nShadow=no\nLoopStart=21\nLoopEnd=21\nLoopCount=-1\n\
+         ShouldUseCellDrawer=no\n",
+    ));
+    let mut needed = HashSet::new();
+    let mut counts = HashMap::new();
+    let mut files = HashMap::new();
+    register_building_anim(
+        &mut needed,
+        &mut counts,
+        &mut files,
+        &assets,
+        &art,
+        None,
+        "HOLDTEST",
+        21,
+        HouseColorIndex(1),
+        &HouseColorMap::new(),
+        "tem",
+        "TEMPERATE",
+        false,
+        None,
+    );
+    assert_eq!(counts["HOLDTEST"], (21, 24));
+    assert!(needed.contains(&ShpSpriteKey {
+        palette_context: ShpPaletteContext::GlobalAnim,
+        type_id: "HOLDTEST".into(),
+        facing: 0,
+        frame: 21,
+        house_color: HouseColorIndex(0),
+    }));
+}
+
 #[test]
 fn phobos_active_anim_keeps_all_frames_and_follows_next_in_the_building_scheme() {
     use crate::rules::ini_parser::IniFile;
