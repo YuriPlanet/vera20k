@@ -28,7 +28,8 @@ and never change your original game installation.
 
 Desktop releases include **Trade Center** as an optional mod. Open **Options → Mods**,
 choose **Trade Center**, then **Use This Mod**. Start a skirmish, build a power plant,
-and place the Trade Center from the buildings tab. It costs $1,500 and uses 25 power.
+and place the Trade Center from the buildings tab. It costs $1,500, uses 25 power
+and has 750 HP with steel armour.
 
 Select the building to open **War Bonds**. **Borrow** raises credits now and commits you
 to interest and repayment. **Invest** buys a bond that pays interest but can default.

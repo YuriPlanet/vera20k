@@ -4,6 +4,9 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const config=JSON.parse(readFileSync('rules/vera.json','utf8'));
 const module=new WebAssembly.Module(readFileSync('../../data/Mods/BullionVault/rules.wasm'));
+const rules=readFileSync('../../data/Mods/BullionVault/vault-rules.ini','utf8');
+const maxHealth=Number(rules.match(/^Strength=(\d+)$/m)[1]);
+assert.equal(maxHealth,750);
 const A=1n,B=2n,site=31n,otherSite=33n;
 const balances=new Map([[A,10000n],[B,10000n]]);
 const owners=new Map([[site,A],[otherSite,B]]);
@@ -14,7 +17,7 @@ let sim,now=0,refuse=false,construction=false;
 const view=()=>new DataView(sim.memory.buffer);
 const nameAt=(p,n)=>new TextDecoder().decode(new Uint8Array(sim.memory.buffer,p,n));
 const put=(p,v)=>{view().setBigInt64(p,BigInt(v),true);return 0};
-let risk=100,choice=0,offers=0,health=900,blockLift=false;
+let risk=100,choice=0,offers=0,health=maxHealth,blockLift=false;
 const rolls=[];
 const abi={
  frame(){return now},
@@ -43,7 +46,7 @@ const abi={
    if(prop===82)return put(out,balances.get(obj));
    if(prop===87)return put(out,0);
    if(!owners.has(obj))return 1;
-   return put(out,({0:(1n<<48n)|19n,1:owners.get(obj),3:health,4:900,12:5,184:+construction,239:1})[prop]);
+   return put(out,({0:(1n<<48n)|19n,1:owners.get(obj),3:health,4:maxHealth,12:5,184:+construction,239:1})[prop]);
  },
  find(q,n,dest,cap,out){
    assert.ok(cap>=2);
@@ -75,7 +78,7 @@ const readEntries=(who=A)=>Array.from({length:5},(_,i)=>read('TCBond'+i,who)).fi
 const ids=(who=A)=>readEntries(who).map(v=>Number(v>>40n)).sort((a,b)=>a-b);
 const count=kind=>notices.filter(n=>n[1]===kind).length;
 function fresh(){
- now=0;refuse=false;construction=false;slots.clear();notices.length=0;lifts.length=0;health=900;blockLift=false;
+ now=0;refuse=false;construction=false;slots.clear();notices.length=0;lifts.length=0;health=maxHealth;blockLift=false;
  balances.set(A,30000n);balances.set(B,30000n);owners.set(site,A);owners.set(otherSite,B);
  offers=0;risk=100;choice=0;rolls.length=0;restart();
 }
@@ -372,9 +375,9 @@ assert.deepEqual(lifts,[site,site]);
 open(false,B);
 assert.deepEqual(lifts,[site,site,otherSite]);
 fresh();
-health=450;open();
+health=maxHealth/2;open();
 assert.deepEqual(lifts,[]);
-health=451;blockLift=true;open();
+health=maxHealth/2+1;blockLift=true;open();
 assert.deepEqual(lifts,[]);
 blockLift=false;open();
 assert.deepEqual(lifts,[site]);
