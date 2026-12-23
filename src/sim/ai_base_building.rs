@@ -1061,7 +1061,9 @@ pub(crate) fn choose_building(
         }
         return;
     }
-    let Some(mut index) = find_node(
+    // VERA improvement (`TowerCaps=`): while no base defense fits its caps,
+    // the generic defense nodes wait.
+    let Some(mut index) = find_node_with(
         substrate,
         interner,
         session,
@@ -1071,6 +1073,7 @@ pub(crate) fn choose_building(
         owner,
         -1,
         registry,
+        Some(type_tech_levels),
     ) else {
         return;
     };
@@ -1079,7 +1082,7 @@ pub(crate) fn choose_building(
     let node_type = plan_node(&*houses, owner, index).type_or_control;
     if !naval_allowed && rules.building_type_at(node_type).is_some_and(|ty| ty.naval) {
         remove_node(&mut *houses, owner, index);
-        let Some(next) = find_node(
+        let Some(next) = find_node_with(
             substrate,
             interner,
             session,
@@ -1089,6 +1092,7 @@ pub(crate) fn choose_building(
             owner,
             -1,
             registry,
+            Some(type_tech_levels),
         ) else {
             return;
         };
@@ -3547,10 +3551,33 @@ pub(crate) fn find_node(
     wanted: i32,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<usize> {
+    find_node_with(
+        substrate, interner, session, houses, overlays, rules, owner, wanted, registry, None,
+    )
+}
+
+/// [`find_node`]; given the type tech levels, the generic defense nodes
+/// also wait while `TowerCaps=` lets no base defense go up
+/// ([`crate::sim::ai_base_defense::capped_defenses_wait`]), as those
+/// [`defer_new_defenses`] holds back do.
+pub(crate) fn find_node_with(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &mut Houses,
+    overlays: Option<&OverlayGrid>,
+    rules: &RuleSet,
+    owner: InternedId,
+    wanted: i32,
+    registry: Option<&OverlayTypeRegistry>,
+    type_tech_levels: Option<&TypeTechLevels>,
+) -> Option<usize> {
     let policy = session.rule_policy().ai_base();
     let tech_walls = crate::sim::ai_tech_sites::tech_walls_enabled(&*houses, rules, owner);
     let mut index = 0;
     let mut defer = None;
+    let mut capped = None;
+    let mut towers = None;
     // The count is re-read every step (`0x0042EBAE`).
     while index < houses.get(&owner)?.base_plan().nodes().len() {
         let node = plan_node(&*houses, owner, index);
@@ -3576,7 +3603,19 @@ pub(crate) fn find_node(
             // in the plan and keep looking for economy or tech work.
             if node.type_or_control == -1 && !node.filled {
                 let house = houses.get(&owner)?;
-                if *defer.get_or_insert_with(|| {
+                if *capped.get_or_insert_with(|| {
+                    type_tech_levels.is_some_and(|type_tech_levels| {
+                        crate::sim::ai_base_defense::capped_defenses_wait(
+                            &substrate.entities,
+                            interner,
+                            type_tech_levels,
+                            &*houses,
+                            rules,
+                            owner,
+                            session.binary_frame(),
+                        )
+                    })
+                }) || *defer.get_or_insert_with(|| {
                     defer_new_defenses(
                         substrate,
                         interner,
@@ -3589,6 +3628,31 @@ pub(crate) fn find_node(
                     index += 1;
                     continue;
                 }
+            }
+            // VERA improvement (`TowerCaps=`): a defense past the cap the
+            // threat it has seen sets, or without power for it, waits, be
+            // it new or one that fell.
+            if let Some(ty) = rules.building_type_at(node.type_or_control)
+                && houses
+                    .get(&owner)
+                    .is_some_and(|house| house.commander_caps_towers(rules))
+                && crate::sim::ai_tower_caps::tower(rules, ty).is_some()
+                && !towers
+                    .get_or_insert_with(|| {
+                        crate::sim::ai_tower_caps::Towers::of_house(
+                            &substrate.entities,
+                            interner,
+                            &*houses,
+                            rules,
+                            owner,
+                            session.binary_frame(),
+                        )
+                    })
+                    .allows(rules, ty)
+                && !node_satisfied(substrate, overlays, rules, owner, &node, registry)
+            {
+                index += 1;
+                continue;
             }
             // Phobos `BaseClass_GetBaseNodeIndex_CheckValidBaseNode @
             // 0x42EB8E` hooks this arm's `0x50CAD0` call: a placed node whose

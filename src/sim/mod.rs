@@ -24,6 +24,7 @@
 pub(crate) mod abduction; // Ares Abductor= weapons (conductAbduction 10054A80)
 pub(crate) mod ai_base_building;
 pub(crate) mod ai_base_defense;
+pub mod ai_tower_caps; // VERA AI TowerCaps= base defenses held to the threat seen
 pub(crate) mod ai_base_site;
 pub(crate) mod ai_ore_sites; // VERA AI RefineryAtOre= refinery sites
 pub(crate) mod ai_tech_sites; // VERA AI TechSiting=/TechWalls= tech building sites

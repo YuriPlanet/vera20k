@@ -1687,15 +1687,31 @@ fn think_with_cache(
     let power_plant = |low: bool| power.filter(|need| need.low == low).and_then(|_| wanted_power());
     // While the enemy aircraft it remembers near its base outweigh its
     // anti-aircraft defenses, one more goes ahead of the rest
-    // (`AirDefense=`).
+    // (`AirDefense=`). With `TowerCaps=`, the fliers that threaten its
+    // buildings weigh, and only while its towers' cap and power have room
+    // for one (`sim::ai_tower_caps`).
     let air_defense = || {
         if !tuning.air_defense || tuning.turtle {
             return None;
         }
-        let raid = army::air_raid(&view, &state.memory, profiles, tuning);
-        (raid.value > anti_air_defenses(&view, profiles))
-            .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, Some(&roster)))
-            .flatten()
+        if !tuning.tower_caps {
+            let raid = army::air_raid(&view, &state.memory, profiles, tuning);
+            return (raid.value > anti_air_defenses(&view, profiles))
+                .then(|| anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, None))
+                .flatten();
+        }
+        let towers = crate::sim::ai_tower_caps::Towers::of(
+            sim.entities(),
+            sim.interner(),
+            rules,
+            owner,
+            Some(&state.memory),
+            crate::sim::ai_tower_caps::recent_raid(state.army.raid, state.army.raid_frame, frame),
+        );
+        if towers.air.value <= anti_air_defenses(&view, profiles) || !towers.anti_air_room() {
+            return None;
+        }
+        anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, Some(&towers))
     };
     // `RebuildBarracks=`: a barracks it lost comes back ahead of the rest.
     let lost_barracks = || {
@@ -2155,7 +2171,7 @@ fn anti_air_defense(
     profiles: &model::Profiles,
 ) -> Option<i32> {
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, view.owner);
-    anti_air_defense_with_roster(sim, rules, view, profiles, Some(&roster))
+    anti_air_defense_with_roster(sim, rules, view, profiles, &roster, None)
 }
 
 fn anti_air_defense_with_roster(
@@ -2163,7 +2179,8 @@ fn anti_air_defense_with_roster(
     rules: &RuleSet,
     view: &view::View,
     profiles: &model::Profiles,
-    roster: Option<&crate::sim::commander_bridge::PlayerBuildRoster<'_>>,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+    towers: Option<&crate::sim::ai_tower_caps::Towers>,
 ) -> Option<i32> {
     let house = sim.houses().get(&view.owner)?;
     let nodes = house.base_plan().nodes();
@@ -2178,7 +2195,10 @@ fn anti_air_defense_with_roster(
                 .iter()
                 .any(|node| node.type_or_control == index && node.retry_count >= FAILED_SITES)
         })
-        .filter(|building| roster.is_some_and(|r| r.can_build(sim, rules, building)))
+        // The cheapest defense may draw more power than the next one,
+        // or already be at the cap for powered towers.
+        .filter(|building| towers.is_none_or(|caps| caps.allows(rules, building)))
+        .filter(|building| roster.can_build(sim, rules, building))
         .min_by_key(|building| (building.cost, building.base_plan_type_index))
         .map(|building| building.base_plan_type_index)
 }
