@@ -204,6 +204,15 @@ pub struct BrainTuning {
     /// builds its cheapest anti-aircraft defense next. Off in the stable
     /// profile; on for the selectable VERA AI.
     pub air_defense: bool,
+    /// Its base plan holds each kind of base defense to a small count the
+    /// threat it has seen sets: those that hit aircraft by the enemy
+    /// aircraft that threaten its buildings (1 to 4), the power-hungry ones
+    /// (prism towers, tesla coils, psychic towers, grand cannons; 1 to 3)
+    /// and the rest (2 to 4) by its biggest raid lately; none without power
+    /// for it. Walls, gates and tank bunkers are not capped. `AirDefense=`
+    /// keeps within the same cap (`sim::ai_tower_caps`). Off in the stable
+    /// profile; on for the selectable VERA AI (`vera_ai_adaptive.ini`).
+    pub tower_caps: bool,
     /// While an enemy that may build a spy could have one, the most units
     /// that see through disguises (`DetectDisguise=`: attack dogs, Yuri
     /// Clones) it keeps home, apart from its army, covering its key
@@ -580,6 +589,7 @@ impl Default for BrainTuning {
             air_guard_percent: 0,
             air_guard_ships: false,
             air_defense: false,
+            tower_caps: false,
             spy_watch: 0,
             spy_watch_percent: 25,
             spy_watch_frames: 5400,
@@ -704,6 +714,7 @@ impl BrainTuning {
             air_guard_percent: int("AirGuardPercent", default.air_guard_percent).max(0),
             air_guard_ships: section.read_bool("AirGuardShips", default.air_guard_ships),
             air_defense: section.read_bool("AirDefense", default.air_defense),
+            tower_caps: section.read_bool("TowerCaps", default.tower_caps),
             spy_watch: int("SpyWatch", default.spy_watch).max(0),
             spy_watch_percent: int("SpyWatchPercent", default.spy_watch_percent).max(0),
             spy_watch_frames: int("SpyWatchFrames", default.spy_watch_frames).max(0),
@@ -1541,6 +1552,15 @@ mod tests {
             "[VeraAIBrain]\nAirGuardShips=yes\nAirDefense=yes\nAirLessons=yes\n",
         );
         assert_eq!(keys(on.brain_tuning()), (true, true, true));
+    }
+
+    /// Capping towers is VERA AI's: the historical commanders keep building
+    /// them as before, so their replays and saves stay as they were.
+    #[test]
+    fn tower_caps_are_on_for_vera_ai_only() {
+        assert!(!BrainTuning::default().tower_caps);
+        assert!(!VeraAiRules::built_in().brain_tuning().tower_caps);
+        assert!(VeraAiRules::adaptive_settings(None).brain_tuning().tower_caps);
     }
 
     #[test]

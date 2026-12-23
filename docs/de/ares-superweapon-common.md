@@ -43,7 +43,7 @@ Die Ports folgen den installierten Ares 3.0-Komponenten, die neben dem Rust (`SW
 
 - `SW.ChargeToDrainRatio` ersetzt `[General] ChargeToDrainRatio=` für den Typ im Charge-Drain-ClickFire (`0x10035130`) und im Cameo-AnimStage (`0x10035420`). Ares-Spiele bezwingen ebenfalls die Bühne mit 54 (`0x100354C0`) und lassen Computerhäuser einen Abfluss wie menschliche Häuser umschalten.
 - `Money.DrainAmount` / `Money.DrainDelay` Transaktionen werden durchgeführt, während ein Drain ausgeführt wird, alle `DrainDelay` Frames, die auf seinem Timer verbleiben; eine unerschwingliche Menge beendet den Abfluss (`0x100358A0`). Ein menschliches Haus hört `EVA.InsufficientFunds` und sieht `Message.InsufficientFunds` auf jedem Client.
-- `SW.Unstoppable` lehnt einen Seitenleistenklick auf einen Entleerungstyp ab (`0x10034DA0`).
+- `SW.Unstoppable` lehnt einen Seitenleistenklick auf einen Entleerungstyp ab (`0x10034DA0`). Bei einem `Type=Battery` mit `Money.Amount` lehnt es auch das Abschalten durch Skript, Auslöser oder Modul ab.
 - `SW.AlwaysGranted` gewährt einen verfügbaren Typ ohne Anbietergebäude (`0x10038F10`); die Verfügbarkeitstore gelten weiterhin. Zuschüsse bei geringer Leistung gelten nur für `IsPowered=yes`-Typen.
 - Der Haus-Super-Pass gehört Ares (Hook `0x50AF10`, `0x10039450`): Ein Anbieter betreibt seine Supers nur online, nicht unter EMP und betrieben, und berechnet sie nur, wenn sie auch nicht verzogen sind und nicht aufgebaut oder verkauft werden (`0x10038F10`). Ein `IsPowered=yes`-Typ wird ohne Stromversorgung oder mit geringem Stromverbrauch gehalten, jeder andere Typ ohne Ladegerät, was im Originalpass niemals der Fall ist.
 - `SW.CreateRadarEvent` fügt das Radarereignis vom Typ 13 zum Start eines neuen Typs hinzu (`0x10032ED0`).

@@ -194,7 +194,7 @@ pub fn techno_triggers_cell_inset(
     let Some(object_type) = interner.object_type(techno.type_ref(), rules) else {
         return false;
     };
-    let (_, deployed) = super::combat_weapon::deploy_weapon(object_type, techno.veterancy.rank());
+    let (_, deployed) = super::combat_weapon::deploy_weapon(techno, object_type, rules);
     let Some((weapon_id, _)) = deployed else {
         return false;
     };

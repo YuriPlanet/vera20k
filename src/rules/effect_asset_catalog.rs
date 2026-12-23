@@ -380,6 +380,21 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
             if let Some(Some(animation)) = &sw.presentation.animation {
                 insert(animation);
             }
+            // The Ares Dominator follows its own AnimClass instances for
+            // strike timing. Their damage and Next chains need physical
+            // frames even when the global defaults use different types.
+            if sw.kind == crate::rules::superweapon_type::SuperWeaponKind::PsychicDominator
+                && let Some(metadata) = rules.super_weapon_metadata(&sw.id)
+            {
+                let dom = metadata.launch().dominator();
+                for name in [&dom.first_anim, &dom.second_anim, &dom.control_anim]
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    insert(name);
+                }
+            }
         }
     }
     for warhead in rules.warheads_iter() {
@@ -908,6 +923,21 @@ mod anim_class_root_tests {
     use super::anim_class_roots;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::ruleset::RuleSet;
+
+    #[test]
+    fn roots_cover_per_weapon_ares_dominator_animations() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Animations]\n0=VORTEX\n1=BURST\n2=CONTROLFX\n\
+             [SuperWeaponTypes]\n0=Storm\n[Storm]\nType=PsychicDominator\n\
+             Dominator.FirstAnim=VORTEX\nDominator.SecondAnim=BURST\nDominator.ControlAnim=CONTROLFX\n",
+        ))
+        .unwrap();
+        let roots = anim_class_roots(&rules);
+        for name in ["VORTEX", "BURST", "CONTROLFX"] {
+            assert!(roots.iter().any(|root| root == name), "{name} missing");
+        }
+    }
 
     #[test]
     fn bridge_roots_preserve_literal_factory_tokens_and_unread_types() {

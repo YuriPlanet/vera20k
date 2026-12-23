@@ -1806,6 +1806,10 @@ pub(crate) fn greatest_threat(
     let Some((scanner_slot, scanner)) = entities.get_in_hot_slot(attacker.stable_id) else {
         return ThreatScanOutcome::default();
     };
+    // VERA: a Wasm module's `DisableTargeting` (`ext_state::modifiers`).
+    if scanner.module_targeting_disabled() {
+        return ThreatScanOutcome::default();
+    }
     let scanner_status = entities.status_at(scanner_slot);
     let scanner_mission = entities.mission_at(scanner_slot);
     let scanner_coords = object_get_coords(scanner, scanner_status.on_bridge(), terrain);
@@ -2554,7 +2558,10 @@ fn phobos_greatest_threat(
             continue;
         }
         let skip_immune = agent_mode && candidate_obj.category == ObjectCategory::Building;
-        if !candidate_obj.legal_target || (!skip_immune && candidate_obj.immune) {
+        if !candidate_obj.legal_target
+            || !candidate.module_targetable()
+            || (!skip_immune && candidate_obj.immune)
+        {
             continue;
         }
         let target_kind = Some(super::TargetKind::Entity(candidate.stable_id()));
@@ -3246,7 +3253,7 @@ fn scanner_mask<'r>(
                 ),
                 class_bits,
                 primary_warhead_spares_medium_and_wood: || {
-                    primary_warhead_spares_medium_and_wood(rules, attacker_obj, attacker.veterancy)
+                    primary_warhead_spares_medium_and_wood(rules, attacker_obj, scanner)
                 },
             },
         )?,

@@ -181,7 +181,6 @@ impl HouseMaps<'_> {
             self.fog,
             terrain,
             self.native_allocated_cell_cursor_slot,
-            &context,
         );
         let cells = std::iter::from_fn(|| {
             next_allocated_map_cell_of(
@@ -190,7 +189,6 @@ impl HouseMaps<'_> {
                 terrain,
                 self.native_allocated_cell_cursor_slot,
                 &mut walk,
-                &context,
             )
         });
         self.fog.store_map_transition(owner, cells, transition);

@@ -410,6 +410,10 @@ pub fn object_is_selectable(
     }) {
         return false;
     }
+    // VERA: a Wasm module's `Selectable` 0 (`ext_state::modifiers`).
+    if !entity.module_selectable() {
+        return false;
+    }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return true;
     };

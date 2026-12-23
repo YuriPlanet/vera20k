@@ -7,160 +7,56 @@ use crate::sim::world::LifecycleOutput;
 
 type TargetCoords = (u16, u16, SimFixed, SimFixed);
 
-/// Phobos firing-count and weapon AttachEffect hooks, the limpet intercept and
-/// the target-in-limbo gate, all before any FireAt launch branch.
+/// Reject a target in limbo before counting the firing attempt.
 pub(super) fn pre_launch_hooks(
-    world: &mut Simulation,
+    entities: &mut EntityStore,
+    terrain_objects: &TerrainObjectStore,
     rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
     snap: &AttackerSnapshot,
-    selected: &SelectedWeapon<'_>,
-    effects: &mut FrameEffects<'_>,
 ) -> Option<()> {
-    let weapon = selected.weapon;
     // ObjectCtor5F3B37 sets Abstract flag0x2 (Object, not Foot0x4).
     // FireAt6FDD88..6FDDBE refuses any Object with +81 InLimbo before
     // Suicide or launch work. Cells bypass this gate; missing IDs represent
     // retired Objects. Infantry's pre-base firing-latch clear stays above it.
     if let TargetKind::Entity(id) = snap.target {
-        if shot_phases::target_in_limbo(&world.substrate.entities, &world.terrain_objects, id) {
+        if shot_phases::target_in_limbo(entities, terrain_objects, id) {
             return None;
         }
     }
     // Phobos TechnoClass_FireAt_BeforeTruelyFire (0x6FDDC0): an admitted shot
     // counts towards DiscardOn.Firing.Count, including the branches below
     // that launch no bullet.
-    record_phobos_attach_firing(&mut world.substrate.entities, snap.stable_id, rules);
-    // Phobos `TechnoClass_FireAt_BeforeTruelyFire` (`Hooks.Firing.cpp:761`):
-    // the fired weapon's own AttachEffects list reaches the shot's target
-    // after the firing-count hook and before the limpet/suicide branches.
-    if let TargetKind::Entity(target) = snap.target
-        && !weapon.attach_effect.is_empty()
-    {
-        let warhead_ref = world.interner.intern(&selected.warhead.id);
-        let detonations = crate::sim::attach_effect::apply_weapon_attach_effects(
-            target,
-            weapon,
-            Some(snap.stable_id),
-            Some(snap.owner),
-            Some(warhead_ref),
-            rules,
-            &mut crate::sim::attach_effect::AttachEffectAnimOwners {
-                object_placement_scope_depth: world.object_placement_scope_depth(),
-                substrate: &mut world.substrate,
-                interner: &mut world.interner,
-                building_upgrade_art_names: &world.building_upgrade_art_names,
-                terrain_objects: &mut world.terrain_objects,
-                ore_growth_config: &world.ore_growth_config,
-                ore_growth_state: &mut world.ore_growth_state,
-                houses: &world.houses,
-                session: &world.session,
-                rng: &mut world.scenario_rng,
-                native_unique_ids: &mut world.native_unique_ids,
-                fog: &mut world.fog,
-                lifecycle_test_events: &mut world.lifecycle_test_events,
-                sounds: &mut world.sound_events,
-                projectiles: &mut world.projectiles,
-                waves: &mut world.waves,
-                expiry_listeners: &mut world.expiry_listeners,
-                resolved_terrain: &mut world.map.resolved_terrain,
-                shared_cell_dummy: &world.map.shared_cell_dummy,
-                overlay_grid: &mut world.map.overlay_grid,
-                smudge_grid_slot: &mut world.map.smudge_grid,
-                dirty_cells: &mut world.dirty_cells,
-                power_states: &world.power_states,
-                alpha_shapes: &mut world.alpha_shapes,
-            },
-        );
-        world.commit_projectile_detonations(rules, overlay_registry, &detonations, effects);
-    }
-    // Firestorm 2.0 `TechnoClass::Fire_At @ 0x006301A0` takes a Tiberian Sun
-    // limpet shot (`LimpetFactor=`) before any other work, returning NULL
-    // (`sim::limpet`). gamemd has no such arm; it is here, past FireAt's
-    // limbo gate, so a target in limbo takes no limpet.
-    if let TargetKind::Entity(target) = snap.target
-        && limpet_fire_at(
-            world.playfield_bounds(),
-            world.playfield_size_height(),
-            world.object_placement_scope_depth(),
-            &world.substrate.occupancy,
-            &mut world.substrate.entities,
-            &mut world.substrate.discovery_follow_ups,
-            &mut world.substrate.call_follow_ups,
-            &world.interner,
-            &world.session,
-            &mut world.fog,
-            &world.house_alliances,
-            &mut world.sound_events,
-            &mut world.houses,
-            &world.reveal_viewers,
-            &world.map.path_grid,
-            world.map.resolved_terrain.as_ref(),
-            &mut world.dirty_cells,
-            &mut world.power_states,
-            &world.trigger_runtime,
-            rules,
-            snap.stable_id,
-            target,
-            weapon,
-            effects,
-        )
-    {
-        world.apply_call_follow_ups(rules, effects);
-        return None;
-    }
+    record_phobos_attach_firing(entities, snap.stable_id, rules);
     Some(())
 }
 
-/// The weapons that return from FireAt before a bullet is created: suicide,
-/// retained systems, spawner and drain links. The caller turns `None` into a
-/// return from `emit_admitted_fire`.
+pub(super) enum EarlyExit {
+    Continue,
+    Stop,
+    Spawner,
+}
+
+/// A retained system or drain link stops here. A spawner also needs
+/// its separate reveal pass before returning without allocating a bullet.
 pub(super) fn early_weapon_exits(
-    world: &mut Simulation,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    wave_links: &ActiveWaveLinks,
     rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
     snap: &AttackerSnapshot,
-    obj: &ObjectType,
-    selected: &SelectedWeapon<'_>,
+    weapon: &WeaponType,
     target_type_ref: InternedId,
     out: &mut CombatEmit,
-    effects: &mut FrameEffects<'_>,
-) -> Option<()> {
-    let weapon = selected.weapon;
-    if weapon.suicide {
-        // Techno6FDDC0..6FDE0E: the local packet is type Strength, not
-        // current Health or weapon Damage. The real self receiver completes
-        // its nested DeathWeapon and class death before FireAt returns NULL;
-        // ordinary launch/GetROF/rearm/last-fire work is never reached.
-        // Original execution: tools/spatial_oracle/suicide_fire.json.
-        let c4 = world.interner.intern(&rules.bridge_warheads.c4_name);
-        let event = EntityDamageEvent::direct_receiver(
-            snap.stable_id,
-            obj.strength,
-            0,
-            RAD_NO_ATTACKER,
-            None,
-            c4,
-            ReceiverCallFlags {
-                ignore_defenses: true,
-                arg6: false,
-            },
-        )
-        .with_suicide_self(rules.npatch_fixes());
-        world
-            .commit_direct_damage_receiver(rules, overlay_registry, event, effects)
-            .retain_frame_notifications(&mut out.effects);
-        return None;
-    }
-    if weapon.is_sonic && world.active_wave_id(snap.stable_id).is_some() {
-        return None;
+) -> EarlyExit {
+    if weapon.is_sonic && wave_links.wave_of(snap.stable_id).is_some() {
+        return EarlyExit::Stop;
     }
     // 6FDE0E..6FDE48: direct FireAt callers also refuse a flagged weapon
     // while the actual Techno+304 Fire, +314 Railgun or +308 Spark system
     // remains retained. GetFireError is not the only admission caller, and a guessed
     // expiry tick is insufficient.
-    if shot_phases::attached_system_retained(&world.substrate.entities, weapon, snap.stable_id) {
-        return None;
+    if shot_phases::attached_system_retained(&substrate.entities, weapon, snap.stable_id) {
+        return EarlyExit::Stop;
     }
 
     // Spawner weapon: gamemd's Fire_At short-circuits here. It calls
@@ -174,8 +70,7 @@ pub(super) fn early_weapon_exits(
     // bridge-side cell (`IsOnBridge_ForFiring 0x00703B10`), from a paralysed
     // firer, and with no spawn out of regeneration (REARM).
     if weapon.spawner {
-        let alive = world
-            .substrate
+        let alive = substrate
             .spawn_manager(snap.stable_id)
             .map(|m| m.count_alive_spawns())
             .unwrap_or(0);
@@ -184,32 +79,7 @@ pub(super) fn early_weapon_exits(
         }
         //6FDF30/4D occurs even though this path returns no Bullet. It adds
         // no Scenario draw, rearm write or detach; SetTarget keeps its owner.
-        reveal_on_fire(
-            world.playfield_bounds(),
-            world.playfield_size_height(),
-            world.object_placement_scope_depth(),
-            &world.substrate.occupancy,
-            &mut world.substrate.entities,
-            &mut world.substrate.discovery_follow_ups,
-            &world.interner,
-            &mut world.terrain_objects,
-            &world.session,
-            &mut world.fog,
-            &world.house_alliances,
-            &mut world.houses,
-            &world.reveal_viewers,
-            &world.map.path_grid,
-            &world.map.resolved_terrain,
-            &mut world.dirty_cells,
-            &mut world.power_states,
-            &world.trigger_runtime,
-            rules,
-            snap.stable_id,
-            snap.target,
-            weapon.reveal_on_fire,
-            FireDisclosurePath::Spawner,
-        );
-        return None;
+        return EarlyExit::Spawner;
     }
 
     // `TechnoClass::Fire_At @ 0x006FDF5D..0x006FDF9D`: a `DrainWeapon=yes`
@@ -223,16 +93,15 @@ pub(super) fn early_weapon_exits(
     // ladder's arm K only picks the DrainWeapon against a Drainable target).
     if weapon.drain_weapon {
         if let TargetKind::Entity(target_id) = snap.target
-            && world
-                .interner
+            && interner
                 .object_type(target_type_ref, rules)
                 .is_some_and(|target_obj| target_obj.drainable)
         {
             out.drain_links.push((snap.stable_id, target_id));
         }
-        return None;
+        return EarlyExit::Stop;
     }
-    Some(())
+    EarlyExit::Continue
 }
 
 /// The post-retarget state FireAt reads for the rest of emission.
@@ -434,23 +303,22 @@ pub(super) fn emit_disk_laser(
     );
 }
 
-/// The allocated bullet and the outcome of its launch attempt.
-pub(super) struct ShotLaunchOutcome {
-    pub(super) bullet_id: u64,
-    pub(super) planned: Option<Vec<super::super::fire_plan::PlanBullet>>,
-    pub(super) weapon_id: Option<InternedId>,
-}
-
-/// Allocate the bullet and run CreateBullet's launch path, including any
-/// Wasm fire-plan delegation. A failed launch leaves `weapon_id` empty; the
-/// caller still runs the FireAt tail.
-pub(super) fn launch_shot_bullet(
-    world: &mut Simulation,
+/// Allocate and prepare the native shot before asking for a module plan.
+/// A failed trajectory still consumes the allocated identifiers.
+pub(super) fn prepare_bullet<'r>(
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    native_unique_ids: &mut Option<NativeUniqueIdCursor>,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    houses: &Houses,
+    map: &WorldMap,
+    scenario_rng: &mut SimRng,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
-    selected: &SelectedWeapon<'_>,
-    weapon: &WeaponType,
+    selected: &SelectedWeapon<'r>,
+    weapon: &'r WeaponType,
     head: &shot_phases::ShotHead,
     prepared: Option<&PreparedShot>,
     target_coords: TargetCoords,
@@ -458,121 +326,89 @@ pub(super) fn launch_shot_bullet(
     entry_target: TargetKind,
     tarcom: Option<TargetKind>,
     binary_frame: u32,
-) -> ShotLaunchOutcome {
+) -> Option<(InternedId, super::super::fire_plan::NativeShot<'r>)> {
     let (target_rx, target_ry, target_sub_x, target_sub_y) = target_coords;
     let delivery = classify_projectile_delivery(weapon, rules);
     // `CreateBullet @ 0x0046B050` (called at `0x006FE55D`) takes the bullet's
     // unique id (`0x00410230`) before the launch math, so a launch that then
     // fails has still spent one.
-    let bullet_id = world.substrate.allocate_stable_id();
-    let native_unique_id = next_native_runtime_id(&mut world.native_unique_ids);
+    let bullet_id = substrate.allocate_stable_id();
+    let native_unique_id = next_native_runtime_id(native_unique_ids);
     fireat_estimate_debit(
-        &mut world.substrate.entities,
-        &world.interner,
-        &world.session,
-        &world.houses,
+        &mut substrate.entities,
+        interner,
+        session,
+        houses,
         rules,
         snap.stable_id,
         tarcom,
         obj,
         weapon,
     );
-    let mut planned: Option<Vec<super::super::fire_plan::PlanBullet>> = None;
-    let launched_weapon = {
-        let origin = head.launch_source.coord;
-        let shot_phases::ShotLaunch {
-            target,
-            impact,
-            launch,
-            target_on_bridge,
-        } = match prepared {
-            Some(prep) => shot_phases::ShotLaunch::from(prep),
-            None => shot_phases::shot_launch(
-                &mut world.substrate,
-                &world.interner,
-                &world.terrain_objects,
-                &world.session,
-                &world.houses,
-                &world.map,
-                &mut world.scenario_rng,
-                rules,
-                snap,
-                obj,
-                selected,
-                head,
-                &delivery,
-                (target_rx, target_ry, target_sub_x, target_sub_y),
-                area_fire_cell,
-                entry_target,
-                tarcom,
-                binary_frame,
-            ),
-        };
-        if let Some((velocity, launch_speed)) = launch {
-            let (weapon_id, payload) = shot_phases::shot_payload(
-                &mut world.substrate,
-                &mut world.interner,
-                rules,
-                snap,
-                selected,
-                prepared,
-                head,
-            );
-            let bullet = super::super::FiredBullet {
-                native_unique_id,
-                source_id: snap.stable_id,
-                target,
-                target_position: impact,
-                payload,
-                max_speed: weapon.speed,
-                origin,
-                velocity,
-                speed: if delivery.guidance.is_some() {
-                    crate::sim::projectile::projectile_velocity_magnitude(velocity)
-                        .clamp(0.0, f64::from(u16::MAX)) as u16
-                } else {
-                    launch_speed.clamp(0, i32::from(u16::MAX)) as u16
-                },
-                target_on_bridge,
-                ares_nuke_sw: None,
-            };
-            let shot = super::super::fire_plan::NativeShot {
-                shooter: snap.stable_id,
-                target: snap.target,
-                target_cell: (target_rx, target_ry),
-                slot: selected.module_slot(),
-                weapon,
-                weapon_name: selected.weapon_id,
-                bullet_id,
-                bullet,
-            };
-            let plan = super::super::fire_plan::fire_plan_ask(
-                &world.trigger_runtime,
-                &world.interner,
-                rules,
-                &shot,
-            )
-            .and_then(|ask| super::super::fire_plan::fire_plan(world.decide(rules, ask)));
-            match plan {
-                None => {
-                    super::super::admit_fired_bullet(world, rules, weapon, bullet_id, bullet, true)
-                        .then_some(weapon_id)
-                }
-                Some(plan) => {
-                    planned = Some(super::super::fire_plan::launch_fire_plan(
-                        world, rules, &shot, &plan,
-                    ));
-                    Some(weapon_id)
-                }
-            }
-        } else {
-            None
-        }
+
+    let origin = head.launch_source.coord;
+    let shot_phases::ShotLaunch {
+        target,
+        impact,
+        launch,
+        target_on_bridge,
+    } = match prepared {
+        Some(prep) => shot_phases::ShotLaunch::from(prep),
+        None => shot_phases::shot_launch(
+            substrate,
+            interner,
+            terrain_objects,
+            session,
+            houses,
+            map,
+            scenario_rng,
+            rules,
+            snap,
+            obj,
+            selected,
+            head,
+            &delivery,
+            (target_rx, target_ry, target_sub_x, target_sub_y),
+            area_fire_cell,
+            entry_target,
+            tarcom,
+            binary_frame,
+        ),
     };
-    ShotLaunchOutcome {
-        bullet_id,
-        planned,
-        weapon_id: launched_weapon,
+    if let Some((velocity, launch_speed)) = launch {
+        let (weapon_id, payload) =
+            shot_phases::shot_payload(substrate, interner, rules, snap, selected, prepared, head);
+        let bullet = super::super::FiredBullet {
+            native_unique_id,
+            source_id: snap.stable_id,
+            target,
+            target_position: impact,
+            payload,
+            max_speed: weapon.speed,
+            origin,
+            velocity,
+            speed: if delivery.guidance.is_some() {
+                crate::sim::projectile::projectile_velocity_magnitude(velocity)
+                    .clamp(0.0, f64::from(u16::MAX)) as u16
+            } else {
+                launch_speed.clamp(0, i32::from(u16::MAX)) as u16
+            },
+            target_on_bridge,
+            ares_nuke_sw: None,
+        };
+        let shot = super::super::fire_plan::NativeShot {
+            shooter: snap.stable_id,
+            target: snap.target,
+            target_cell: (target_rx, target_ry),
+            slot: selected.module_slot(),
+            weapon,
+            weapon_name: selected.weapon_id,
+            bullet_id,
+            bullet,
+        };
+        Some((weapon_id, shot))
+    } else {
+        None
     }
 }
 
@@ -703,16 +539,12 @@ pub(super) fn advance_occupant_recoil_and_particles(
 }
 
 /// Ares DetachedRailgun / stock IsRailgun's line damage and attached system.
-pub(super) fn emit_railgun_stage(
-    world: &mut Simulation,
+pub(super) fn railgun_mode(
+    entities: &EntityStore,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     weapon: &WeaponType,
-    launch_source: FireAtLaunchSource,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    out: &mut CombatEmit,
-    effects: &mut FrameEffects<'_>,
-) {
+) -> Option<bool> {
     // FireAt6FF1FB..6FF26E: an IsRailgun weapon with no live +314 system runs
     // the line damage from the launch source, then builds the Railgun system
     // from there to the coordinate it returns, with no target and no House.
@@ -722,55 +554,64 @@ pub(super) fn emit_railgun_stage(
     let detached = rules.ares() && weapon.ares_visuals.is_detached_railgun;
     if detached
         || weapon.is_railgun
-            && world
-                .substrate
-                .entities
+            && entities
                 .get(snap.stable_id)
                 .is_some_and(|firer| firer.seldom.railgun_particle_system.system().is_none())
     {
-        let end = super::super::railgun::line_damage(
-            world,
-            rules,
-            overlay_registry,
-            effects,
-            &mut out.effects,
-            snap.stable_id,
-            launch_source.coord,
-            snap.target,
-            weapon,
-        );
-        let launch = glam::IVec3::new(
-            launch_source.coord.x,
-            launch_source.coord.y,
-            launch_source.coord.z,
-        );
-        let system = weapon
-            .attached_particle_system
-            .as_deref()
-            .and_then(|name| rules.ps_type_id_by_name(name))
-            .and_then(|type_id| {
-                spawn_particle_system(
-                    &mut world.substrate,
-                    &world.interner,
-                    &mut world.terrain_objects,
-                    &mut world.native_unique_ids,
-                    &mut world.lifecycle_test_events,
-                    &mut world.projectiles,
-                    world.map.resolved_terrain.as_ref(),
-                    &mut world.alpha_shapes,
-                    type_id,
-                    launch,
-                    None,
-                    Some(snap.stable_id),
-                    glam::IVec3::new(end.x, end.y, end.z),
-                    None,
-                    rules,
-                )
-            });
-        if !detached && let Some(firer) = world.substrate.entities.get_mut(snap.stable_id) {
-            let note = firer.note_names();
-            firer.bind_railgun_particle_system(system, note);
-        }
+        Some(detached)
+    } else {
+        None
+    }
+}
+
+/// Install the particle system only after resolving damage along the line.
+pub(super) fn finish_railgun(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    snap: &AttackerSnapshot,
+    weapon: &WeaponType,
+    launch_source: FireAtLaunchSource,
+    end: ProjectileCoord,
+    detached: bool,
+) {
+    let launch = glam::IVec3::new(
+        launch_source.coord.x,
+        launch_source.coord.y,
+        launch_source.coord.z,
+    );
+    let system = weapon
+        .attached_particle_system
+        .as_deref()
+        .and_then(|name| rules.ps_type_id_by_name(name))
+        .and_then(|type_id| {
+            spawn_particle_system(
+                substrate,
+                interner,
+                terrain_objects,
+                native_unique_ids,
+                lifecycle_test_events,
+                projectiles,
+                terrain,
+                alpha_shapes,
+                type_id,
+                launch,
+                None,
+                Some(snap.stable_id),
+                glam::IVec3::new(end.x, end.y, end.z),
+                None,
+                rules,
+            )
+        });
+    if !detached && let Some(firer) = substrate.entities.get_mut(snap.stable_id) {
+        let note = firer.note_names();
+        firer.bind_railgun_particle_system(system, note);
     }
 }
 
@@ -896,69 +737,6 @@ pub(super) fn play_report_sound(
     }
 }
 
-/// The muzzle anim and the Sonic wave committed beside it.
-pub(super) fn admit_muzzle_and_sonic_wave(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    selected: &SelectedWeapon<'_>,
-    weapon: &WeaponType,
-    out: &mut CombatEmit,
-    effects: &mut FrameEffects<'_>,
-) {
-    // `0x006FF394..0x006FF43F`, after GetROF: the muzzle anim, appended to the
-    // Logic vector behind this shot's bullet.
-    if let Some(event) = out.fire_events.last() {
-        crate::sim::world::damage_consequences::admit_muzzle_anim(
-            world.object_placement_scope_depth(),
-            &mut world.substrate,
-            &mut world.interner,
-            &mut world.terrain_objects,
-            &world.ore_growth_config,
-            &mut world.ore_growth_state,
-            &world.session,
-            &mut world.scenario_rng,
-            &mut world.native_unique_ids,
-            &mut world.lifecycle_test_events,
-            &mut world.sound_events,
-            &mut world.projectiles,
-            &world.effect_anims,
-            &mut world.map.resolved_terrain,
-            &world.map.shared_cell_dummy,
-            &mut world.map.overlay_grid,
-            &mut world.map.smudge_grid,
-            &mut world.dirty_cells,
-            &mut world.alpha_shapes,
-            rules,
-            event,
-            Some(&world.houses),
-        );
-        // Sonic6FF470 precedes the independent later-effect ladder.
-        if weapon.is_sonic && callbacks_enabled(&world.receiver_fixture) {
-            commit_fired_wave(
-                &mut world.substrate,
-                &world.bombs,
-                &world.interner,
-                &mut world.terrain_objects,
-                &world.session,
-                &mut world.native_unique_ids,
-                &world.fog,
-                &world.house_alliances,
-                &mut world.lifecycle_test_events,
-                &mut world.waves,
-                &mut world.active_wave_links,
-                &world.houses,
-                &world.map,
-                &world.power_states,
-                rules,
-                event,
-                0,
-                selected.index,
-            );
-            world.apply_call_follow_ups(rules, effects);
-        }
-    }
-}
-
 /// The mutually exclusive FireAt effect ladder: laser, electric bolt,
 /// radiation beam and radiation eruption.
 pub(super) fn emit_fired_effect_layers(
@@ -1048,15 +826,12 @@ pub(super) fn emit_fired_effect_layers(
 }
 
 /// Mag's linked wave or Ares OtherWaves after the four effect layers.
-pub(super) fn commit_later_wave(
-    world: &mut Simulation,
+pub(super) fn later_wave(
+    active_wave_links: &ActiveWaveLinks,
     rules: &RuleSet,
-    snap: &AttackerSnapshot,
-    selected: &SelectedWeapon<'_>,
+    shooter: u64,
     weapon: &WeaponType,
-    out: &mut CombatEmit,
-    effects: &mut FrameEffects<'_>,
-) {
+) -> Option<u8> {
     // Mag6FF5F5..6FF650 admits at most one linked Wave. The native Unit
     // constructor/update can reverse its endpoints before returning here.
     // Ares 3.0 TechnoClass_Fire_OtherWaves (10056E60, hook 0x6FF5F5): a
@@ -1064,36 +839,10 @@ pub(super) fn commit_later_wave(
     // laser wave (type 2 for `Wave.IsBigLaser`, else 1 for `Wave.IsLaser`)
     // through CreateWave, whatever wave the firer links already; the new wave
     // replaces the link (Techno+0x324).
-    let later_wave = match fire_at_effect(weapon) {
-        FireAtEffect::MagneticWave => world.active_wave_id(snap.stable_id).is_none().then_some(3),
+    match fire_at_effect(weapon) {
+        FireAtEffect::MagneticWave => active_wave_links.wave_of(shooter).is_none().then_some(3),
         FireAtEffect::None if rules.ares() => weapon.ares_visuals.laser_wave_type(),
         _ => None,
-    };
-    if let Some(wave_type) = later_wave
-        && callbacks_enabled(&world.receiver_fixture)
-        && let Some(event) = out.fire_events.last()
-    {
-        commit_fired_wave(
-            &mut world.substrate,
-            &world.bombs,
-            &world.interner,
-            &mut world.terrain_objects,
-            &world.session,
-            &mut world.native_unique_ids,
-            &world.fog,
-            &world.house_alliances,
-            &mut world.lifecycle_test_events,
-            &mut world.waves,
-            &mut world.active_wave_links,
-            &world.houses,
-            &world.map,
-            &world.power_states,
-            rules,
-            event,
-            wave_type,
-            selected.index,
-        );
-        world.apply_call_follow_ups(rules, effects);
     }
 }
 
@@ -1154,25 +903,26 @@ pub(super) fn debit_ammo_and_reveal(
     );
 }
 
-/// The FireAt tail, concrete class suffix and the disguise blink it triggers.
+/// Apply the class-specific suffix and the disguise blink after the base tail.
 pub(super) fn settle_after_shot(
-    world: &mut Simulation,
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    projectiles: &mut ProjectileStore,
+    scan_batch: &mut Option<crate::sim::world::ScanBatch>,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
     weapon: &WeaponType,
     shot_bullet: Option<u64>,
     binary_frame: u32,
-    effects: &mut FrameEffects<'_>,
 ) {
-    fireat_tail(world, rules, snap, weapon, shot_bullet, effects);
     // Concrete class FireAt suffixes follow the base tail, including
     // LimboLaunch. Ares reload / Infantry panic and Unit's firing counter /
     // Scalable work stay here for ordinary and direct mission FireAt callers.
     shot_phases::settle_class_fire(
-        &mut world.substrate.entities,
-        &world.interner,
-        &mut world.projectiles,
+        entities,
+        interner,
+        projectiles,
         rules,
         snap,
         weapon,
@@ -1185,37 +935,11 @@ pub(super) fn settle_after_shot(
     // computer's disguise detection.
     if snap.category == EntityCategory::Unit
         && obj.disguise_when_still
-        && let Some(disguise) = world
-            .substrate
-            .entities
+        && let Some(disguise) = entities
             .get_mut(snap.stable_id)
             .and_then(|entity| entity.existing_disguise_mut())
     {
         disguise.start_fire_blink(binary_frame, weapon.disguise_fake_blink_time);
-        note_disguise_blink_started(&mut world.scan_batch);
-    }
-}
-
-/// Wasm `Fire` on the shooter and `AttackedBy` on the target after launch.
-pub(super) fn emit_shot_module_events(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    snap: &AttackerSnapshot,
-    selected: &SelectedWeapon<'_>,
-    target_coords: (u16, u16),
-    bullet_id: u64,
-    planned: Option<&[super::super::fire_plan::PlanBullet]>,
-    effects: &mut FrameEffects<'_>,
-) {
-    for event in shot_phases::shot_module_events(
-        &world.trigger_runtime,
-        rules,
-        snap,
-        selected,
-        target_coords,
-        bullet_id,
-        planned,
-    ) {
-        world.raise_module_event(rules, effects, event);
+        note_disguise_blink_started(scan_batch);
     }
 }

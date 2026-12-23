@@ -79,7 +79,6 @@ fn fixture() -> (Simulation, RuleSet) {
         sim.map.resolved_terrain.as_ref(),
         1,
         &rules,
-        None,
     );
     foot_neighbors_after_unlimbo(
         &mut sim.substrate,

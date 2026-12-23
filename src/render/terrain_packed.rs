@@ -124,7 +124,7 @@ impl PackedSpriteGpu {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
-        batch: &BatchRenderer,
+        dependencies: &super::TerrainRenderDependencies,
     ) -> Self {
         let target = |format| {
             Some(wgpu::ColorTargetState {
@@ -167,7 +167,7 @@ impl PackedSpriteGpu {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Packed source layout"),
                 bind_group_layouts: &[
-                    Some(batch.camera_bind_group_layout()),
+                    Some(&dependencies.camera_layout),
                     Some(source_layout),
                     Some(material_layout),
                 ],
@@ -284,8 +284,8 @@ impl PackedSpriteGpu {
                     include_str!("zsprite_shader.wgsl")
                 ),
                 include_str!("terrain_packed_shp.wgsl"),
-                batch.texture_bind_group_layout(),
-                batch.zshape_bind_group_layout(),
+                &dependencies.texture_layout,
+                &dependencies.zshape_layout,
             ),
             mask: raster(
                 &format!(
@@ -294,8 +294,8 @@ impl PackedSpriteGpu {
                     include_str!("zsprite_shader.wgsl")
                 ),
                 include_str!("terrain_packed_mask.wgsl"),
-                batch.texture_bind_group_layout(),
-                batch.zshape_bind_group_layout(),
+                &dependencies.texture_layout,
+                &dependencies.zshape_layout,
             ),
             ui: raster(
                 &format!(
@@ -304,14 +304,14 @@ impl PackedSpriteGpu {
                     include_str!("zsprite_shader.wgsl")
                 ),
                 include_str!("terrain_packed_ui.wgsl"),
-                batch.texture_bind_group_layout(),
-                batch.zshape_bind_group_layout(),
+                &dependencies.texture_layout,
+                &dependencies.zshape_layout,
             ),
             voxel: raster(
                 include_str!("sprite_voxel_shader.wgsl"),
                 include_str!("terrain_packed_voxel.wgsl"),
-                batch.unit_atlas_bind_group_layout(),
-                batch.voxel_palette_bind_group_layout(),
+                &dependencies.unit_atlas_layout,
+                &dependencies.voxel_palette_layout,
             ),
             clear: rect_pass(
                 "vs_clear",

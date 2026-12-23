@@ -68,17 +68,18 @@
 //! like a picture; those spellings still answer so an INI written that way
 //! keeps working, but a log line asks for the rename.
 //!
-//! The player switches each *place* off on its own from Options (VERA's page),
-//! because the two places are not the same thing:
+//! VERA.INI switches each *place* on its own, because the two places are not
+//! the same thing. All are off by default and no menu shows them; a mod can turn
+//! them on in its `veraprofile.json`:
 //!
-//! * "Custom End Game Banner" (`[VERA] CustomEndGameBanner=`) is the verdict
+//! * `[VERA] CustomEndGameBanner=` is the verdict
 //!   over the living battlefield — the picture drawn where `GRFXTXT.SHP` goes,
 //!   started together with the theme this catalog names. Off keeps the retail
 //!   banner and theme.
-//! * "Custom End Game Score" (`[VERA] CustomEndGameScore=`) is the score page
+//! * `[VERA] CustomEndGameScore=` is the score page
 //!   — its own `Score*` picture as the background and its own theme. Off keeps
 //!   the retail score page, whatever else this catalog names.
-//! * "Custom End Game Movie" (`[VERA] CustomEndGameMovie=`) is the third
+//! * `[VERA] CustomEndGameMovie=` is the third
 //!   switch of the same set, and it governs the wait for a beaten commander's
 //!   closing clip rather than any art here. It delays the verdict instead of
 //!   painting something.

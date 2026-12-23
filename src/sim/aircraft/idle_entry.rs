@@ -482,11 +482,7 @@ pub(crate) fn enter_idle_mode_with(
             rules,
             &sim.interner,
         ),
-        weapon: crate::sim::combat::combat_weapon::primary_for_tier(
-            object,
-            entity.veterancy.rank(),
-        )
-        .is_some(),
+        weapon: crate::sim::combat::combat_weapon::own_primary_named(entity, object, rules),
         ammo: entity.ammo().map_or(-1, |ammo| ammo.current()),
         type_ammo: object.ammo,
         docks: !object.dock.is_empty(),

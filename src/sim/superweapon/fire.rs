@@ -63,6 +63,16 @@ impl Simulation {
         overlays: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
+        // SPECIAL_PLACE follows the cameo's manual policy. Script Fire_SW
+        // also supplies a "Manual" cell, but is not a player click.
+        if rules.ares_form()
+            && let Some(sw) = rules.super_weapon(self.interner.resolve(sw_type_id))
+            && sw.kind == SuperWeaponKind::Battery
+            && sw.money_amount != 0
+            && super::ai_fire::manual_fire_disabled(rules, sw)
+        {
+            return false;
+        }
         // The building chosen on the left support powers bar may be lost or
         // have fired by the time its launch runs (another launch inside the
         // command delay): the order runs as a stock SPECIAL_PLACE, which
@@ -110,8 +120,8 @@ impl Simulation {
     }
 
     /// `HouseClass::Fire_SW @ 0x004FAE50` for `owner`'s Super of type
-    /// `sw_type_id` at `cell`. Returns whether ClickFire called Launch, a
-    /// VERA answer: native Fire_SW returns 1 either way.
+    /// `sw_type_id` at `cell`. Returns whether ClickFire called Launch or
+    /// accepted a paid Battery stop. Native Fire_SW returns 1 either way.
     /// Manual commands and AI share this transaction; `automatic` selects
     /// the extension target requirements before any charge is consumed.
     pub fn fire_super_weapon(
@@ -175,6 +185,31 @@ impl Simulation {
         // forged rule records.
         if !ares && (selection.is_some() || sw.kind.is_extension()) {
             return false;
+        }
+        // All Fire_SW producers can stop a drain without selecting a new
+        // target, spending a shot or settling Money.Amount again.
+        if ares && inst.draining_paid_battery(sw) {
+            if selection.is_some()
+                || !inst.can_stop_paid_battery(rules, sw)
+                || !self.houses.contains_key(&owner)
+            {
+                return false;
+            }
+            // State 2 converts the timer and deactivates without Launch.
+            click_fire(
+                self,
+                rules,
+                owner,
+                sw_type_id,
+                None,
+                sw,
+                cell,
+                overlay_registry,
+                frame_effects,
+                None,
+                false,
+            );
+            return true;
         }
         // Burn a well-formed explicit source request's ID even if admission
         // later refuses (e.g. funds changed while queued). Otherwise an old
@@ -624,7 +659,9 @@ fn click_fire(
             sim.apply_call_follow_ups(rules, frame_effects);
         }
         if called_launch {
-            let launched_by = launch(
+            // Settle Money.Amount only after successful activation, just as
+            // for ordinary Ares launches. Turning off never pays a second fee.
+            dispatch_launch(
                 sim,
                 rules,
                 owner,
@@ -633,60 +670,8 @@ fn click_fire(
                 cell,
                 overlay_registry,
                 frame_effects,
+                payment,
             );
-            // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3).
-            if launched_by.is_some() {
-                raise_module_super_weapon_launched(
-                    &mut sim.substrate.call_follow_ups,
-                    &sim.interner,
-                    &sim.houses,
-                    &sim.trigger_runtime,
-                    rules,
-                    owner,
-                    sw_type_id,
-                    cell,
-                );
-                sim.apply_call_follow_ups(rules, frame_effects);
-            }
-            // Launch reaches the common SWTypeExt::Launch10032ED0 for a new
-            // type here too. Its money step never settles: Fire_SW refuses a
-            // charge-drain type with Money.Amount before this click.
-            if launched_by == Some(LaunchRoute::Ares) {
-                super::ares_presentation::on_launch(
-                    sim.object_placement_scope_depth(),
-                    &mut sim.substrate,
-                    &mut sim.interner,
-                    &mut sim.terrain_objects,
-                    &sim.ore_growth_config,
-                    &mut sim.ore_growth_state,
-                    &sim.session,
-                    &mut sim.scenario_rng,
-                    &mut sim.native_unique_ids,
-                    &sim.house_alliances,
-                    &mut sim.lifecycle_test_events,
-                    &mut sim.sound_events,
-                    &mut sim.projectiles,
-                    &mut sim.houses,
-                    &mut sim.map.resolved_terrain,
-                    &sim.map.shared_cell_dummy,
-                    &mut sim.map.overlay_grid,
-                    &mut sim.map.smudge_grid,
-                    &mut sim.dirty_cells,
-                    &sim.super_weapons,
-                    &mut sim.alpha_shapes,
-                    rules,
-                    owner,
-                    sw_type_id,
-                    cell,
-                );
-                super::raise_ares_activation_events(
-                    &mut sim.substrate.call_follow_ups,
-                    owner,
-                    sw_type_id,
-                    cell,
-                );
-                sim.apply_call_follow_ups(rules, frame_effects);
-            }
         }
         return called_launch;
     }
@@ -739,6 +724,63 @@ fn click_fire(
             return false;
         }
     }
+    dispatch_launch(
+        sim,
+        rules,
+        owner,
+        sw_type_id,
+        sw,
+        cell,
+        overlay_registry,
+        frame_effects,
+        payment,
+    );
+    // `0x006CBBDE..0x006CBC34`: a type that is neither pairs no anim.
+    let one_time = super_instance(&mut sim.super_weapons, owner, sw_type_id)
+        .is_some_and(|instance| instance.one_time);
+    //6CBB1B returns before placement-Anim retirement/recharge for one-time.
+    if !one_time && !sw.manual_control && !sw.pre_click && !sw.post_click {
+        Simulation::release_super_anim(
+            &mut sim.substrate,
+            &mut sim.super_weapons,
+            owner,
+            sw_type_id,
+        );
+    }
+    let frame = sim.session.binary_frame();
+    if let Some(instance) = sim.super_weapons.instance_mut(&owner, &sw_type_id) {
+        if selecting_paid_source {
+            // Selection neither consumes a one-time grant nor starts recharge.
+            instance.is_ready = false;
+            return true;
+        }
+        if one_time
+            && rules.fixes_original_bugs()
+            && sw.pre_click
+            && sw.kind == SuperWeaponKind::ChronoSphere
+        {
+            // End the source grant now. Keep its one-time flag until the
+            // paired destination finishes the click and consumes it.
+            instance.deactivate();
+        } else {
+            instance.finish_click_fire(sw, frame);
+        }
+    }
+    true
+}
+
+/// Keep launch callbacks and settlement in the same order for both timer paths.
+fn dispatch_launch(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    sw_type_id: InternedId,
+    sw: &SuperWeaponType,
+    cell: (u16, u16),
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+    payment: Option<(InternedId, &SuperWeaponType)>,
+) {
     let launched_by = launch(
         sim,
         rules,
@@ -749,6 +791,28 @@ fn click_fire(
         overlay_registry,
         frame_effects,
     );
+    // Installed Ares SWTypeExt::Launch10032ED0 calls Activate first and only
+    // reaches money10032FDF after success. In particular a HunterSeeker with
+    // no usable launch building still spends its charge, but never its fee.
+    // Keep one wallet/settlement owner shared with the other extension kinds.
+    if launched_by == Some(LaunchRoute::Ares)
+        && let Some((money_type, money_sw)) = payment
+        && money_sw.money_amount != 0
+        && !sw
+            .kind
+            .ares_flags()
+            .has(crate::rules::superweapon_type::AresSuperWeaponFlags::NO_MONEY)
+    {
+        super::money::transact(
+            &mut sim.sound_events,
+            &mut sim.houses,
+            owner,
+            money_type,
+            money_sw,
+        );
+    }
+    // An immediate module action can change the wallet. Notify listeners
+    // after settling the accepted launch so they cannot invalidate its fee.
     // Wasm module `SuperWeaponLaunched` (RFC 0001 appendix 4.3), after
     // SuperClass::Launch (`0x006CC390`).
     if launched_by.is_some() {
@@ -764,27 +828,7 @@ fn click_fire(
         );
         sim.apply_call_follow_ups(rules, frame_effects);
     }
-    // Installed Ares SWTypeExt::Launch10032ED0 calls Activate first and only
-    // reaches money10032FDF after success. In particular a HunterSeeker with
-    // no usable launch building still spends its charge, but never its fee.
-    // Keep one wallet/settlement owner shared with the other extension kinds.
     if launched_by == Some(LaunchRoute::Ares) {
-        // 10032FDF: skipped when the handler's Flags hold NoMoney.
-        if let Some((money_type, money_sw)) = payment
-            && money_sw.money_amount != 0
-            && !sw
-                .kind
-                .ares_flags()
-                .has(crate::rules::superweapon_type::AresSuperWeaponFlags::NO_MONEY)
-        {
-            super::money::transact(
-                &mut sim.sound_events,
-                &mut sim.houses,
-                owner,
-                money_type,
-                money_sw,
-            );
-        }
         // Common Launch10032FDF..10033242 settles first, then constructs
         // animation/sound and finally removes the queued Ready announcement.
         super::ares_presentation::on_launch(
@@ -823,38 +867,6 @@ fn click_fire(
         );
         sim.apply_call_follow_ups(rules, frame_effects);
     }
-    // `0x006CBBDE..0x006CBC34`: a type that is neither pairs no anim.
-    let one_time = super_instance(&mut sim.super_weapons, owner, sw_type_id)
-        .is_some_and(|instance| instance.one_time);
-    //6CBB1B returns before placement-Anim retirement/recharge for one-time.
-    if !one_time && !sw.manual_control && !sw.pre_click && !sw.post_click {
-        Simulation::release_super_anim(
-            &mut sim.substrate,
-            &mut sim.super_weapons,
-            owner,
-            sw_type_id,
-        );
-    }
-    let frame = sim.session.binary_frame();
-    if let Some(instance) = sim.super_weapons.instance_mut(&owner, &sw_type_id) {
-        if selecting_paid_source {
-            // Selection neither consumes a one-time grant nor starts recharge.
-            instance.is_ready = false;
-            return true;
-        }
-        if one_time
-            && rules.fixes_original_bugs()
-            && sw.pre_click
-            && sw.kind == SuperWeaponKind::ChronoSphere
-        {
-            // End the source grant now. Keep its one-time flag until the
-            // paired destination finishes the click and consumes it.
-            instance.deactivate();
-        } else {
-            instance.finish_click_fire(sw, frame);
-        }
-    }
-    true
 }
 
 /// Pure admission apart from existing type-specific refusal feedback. Reused
@@ -870,12 +882,19 @@ fn click_fire_admission(
     ares: bool,
     lightning_capacity: i32,
 ) -> bool {
-    if sw.use_charge_drain {
-        return false;
-    }
     let Some(instance) = super_instance(&mut *super_weapons, owner, sw_type_id) else {
         return false;
     };
+    if sw.use_charge_drain {
+        // Paid Battery powers enter here before ClickFire mutates the timer.
+        // Reset clears IsReady but leaves state 1 clickable. ClickFire
+        // converts the elapsed recharge into the new drain duration.
+        return ares
+            && sw.kind == SuperWeaponKind::Battery
+            && instance.is_active()
+            && !instance.is_suspended()
+            && instance.charge_drain_state() == 1;
+    }
     if !instance.click_fire_admits() && !sw.post_click {
         return false;
     }

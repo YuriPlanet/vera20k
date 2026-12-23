@@ -45,8 +45,9 @@ pub(super) fn resolve_target<'r>(
     // Wave on either slot) keep the same protection for other layouts.
     if snap.category == EntityCategory::Unit
         && has_active_wave
-        && combat_weapon::weapon_for_index(obj, snap.veterancy, 0)
-            .and_then(|record| record.weapon(rules))
+        && entities
+            .get(snap.stable_id)
+            .and_then(|entity| combat_weapon::own_primary(entity, obj, rules))
             .is_some_and(|weapon| weapon.is_sonic)
     {
         return None;
@@ -309,36 +310,32 @@ pub(super) struct FireErrorOwners<'a> {
 impl<'a> FireErrorOwners<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
-        occupancy: &'a OccupancyGrid,
-        entities: &'a EntityStore,
-        spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
+        substrate: &'a ObjectSubstrate,
         bombs: &'a crate::sim::bomb::BombList,
-        voxel_anims: &'a VoxelAnimStore,
         interner: &'a StringInterner,
         terrain_objects: &'a TerrainObjectStore,
         session: &'a ScenarioSession,
         house_alliances: &'a HouseAlliances,
         active_wave_links: &'a ActiveWaveLinks,
         houses: &'a Houses,
-        terrain: Option<&'a ResolvedTerrainGrid>,
-        overlays: Option<&'a OverlayGrid>,
+        map: &'a WorldMap,
         power_states: &'a PowerStates,
         fog: &'a crate::sim::vision::FogState,
     ) -> Self {
         Self {
-            occupancy,
-            entities,
-            spawn_managers,
+            occupancy: &substrate.occupancy,
+            entities: &substrate.entities,
+            spawn_managers: &substrate.spawn_managers,
             bombs,
-            voxel_anims,
+            voxel_anims: &substrate.voxel_anims,
             interner,
             terrain_objects,
             session,
             house_alliances,
             active_wave_links,
             houses,
-            terrain,
-            overlays,
+            terrain: map.resolved_terrain.as_ref(),
+            overlays: map.overlay_grid.as_ref(),
             power_states,
             fog,
         }
@@ -503,13 +500,11 @@ impl<'a> FireErrorOwners<'a> {
 
 /// Firestorm 2.0 `UnitClass::Firing_AI` 0x0064E770 (`0x0064E7C3..
 /// 0x0064E870`): drop a freshly webbed infantry target and queue Guard.
-pub(super) fn drop_webbed_target(
-    world: &mut Simulation,
-    rules: &RuleSet,
+pub(super) fn should_drop_webbed_target(
+    entities: &EntityStore,
     snap: &AttackerSnapshot,
     binary_frame: u32,
     selected: Option<&SelectedWeapon<'_>>,
-    effects: &mut FrameEffects<'_>,
 ) -> bool {
     if snap.category != EntityCategory::Unit {
         return false;
@@ -520,56 +515,23 @@ pub(super) fn drop_webbed_target(
     let TargetKind::Entity(target_id) = snap.target else {
         return false;
     };
-    if !world
-        .substrate
-        .entities
+    entities
         .get(target_id)
         .is_some_and(|target| target.web_outlasts_quarter(binary_frame as i32, web.duration))
-    {
-        return false;
-    }
-    let _ = world.assign_target_represented(snap.stable_id, None, rules, effects);
-    let _ = world.mission_queue_exact(
-        snap.stable_id,
-        crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
-        0,
-        world.session.binary_frame(),
-        &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-    );
-    true
 }
 
-/// Wasm module `FireAllowed` (veto) on a shot the class would fire: a refusal
-/// answers Rearm, as `DisableWeapons` does (`ext_modules::control`).
-pub(super) fn wasm_fire_allowed_code(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    snap: &AttackerSnapshot,
-    weapon_index: i32,
-    selected: Option<&SelectedWeapon<'_>>,
-    code: fire_error::FireError,
-) -> fire_error::FireError {
-    if code == fire_error::FireError::Ok
-        && crate::sim::ext_modules::fire_allowed_ask(
-            &world.trigger_runtime,
-            &world.substrate.entities,
-            rules,
-            snap.stable_id,
-            snap.target,
-            weapon_index,
-            selected.map(|weapon| weapon.weapon_id),
-        )
-        .is_some_and(|ask| world.decide(rules, ask).refuses())
-    {
-        fire_error::FireError::Rearm
-    } else {
-        code
-    }
+/// Owner action, if any, before the firing visit publishes its result.
+pub(super) enum Refusal {
+    None,
+    Turn,
+    DropTarget,
+    ClearSpawns,
+    Uncloak,
+    ResetInfantry,
 }
 
-/// Act on the GetFireError code each class's firing routine handles.
-pub(super) fn apply_fire_refusal(
-    world: &mut Simulation,
+pub(super) fn fire_refusal(
+    owners: &FireErrorOwners<'_>,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
@@ -578,235 +540,57 @@ pub(super) fn apply_fire_refusal(
     firing_at_entry: bool,
     fog_enabled: bool,
     weapon_index: i32,
-    sound_enabled: bool,
-    direction: u16,
-    binary_frame: u32,
-    reach: &mut FireReach,
-    out: &mut CombatEmit,
-    effects: &mut FrameEffects<'_>,
-) -> Option<()> {
-    match snap.category {
-        // The table at `0x00737148`.
-        EntityCategory::Unit => match code {
-            // Case 2 (`0x00736F78..0x0073701C`): a turret first sets its aim
-            // directly, before Facing_Update and without its +6AF gate.
-            // Homing projectiles can reach FACING while that latch is set.
-            // A turretless vehicle
-            // (`UnitType+0xE11`, which ReadINI sets to !`Turret=` at
-            // `0x00747759`) with no NavCom (`+0x5A4`, `0x00736FB6`) whose
-            // locomotor's Is_Moving (ILocomotion+0x10, `0x00736FE1`) is false
-            // turns its hull toward the target at its own `ROT=` (`0x00737004`)
-            // and copies the hull's destination into the turret slot
-            // (`0x0073701C`). A pending order is neither.
-            fire_error::FireError::Facing => {
-                if let Some(hull) = admission_phases::turn_to_refused_target(
-                    &mut world.substrate.entities,
-                    rules,
-                    snap.stable_id,
-                    obj,
-                    direction,
-                    binary_frame,
-                ) {
-                    reach.hull_destination = Some(hull);
-                }
-            }
-            // Case 5 (`0x00736E7E`).
-            fire_error::FireError::Illegal => {
-                if heal_weapon_drops_target(
-                    &world.substrate.entities,
-                    &world.interner,
-                    rules,
-                    selected.map(|selected| selected.weapon),
-                    snap.target,
-                    EntityCategory::Unit,
-                ) {
-                    out.remove_attack.push(snap.stable_id);
-                }
-            }
-            // Case 9 (`0x00737023`): surface only in range (`CanFireAt
-            // 0x006F77B0`).
-            fire_error::FireError::Cloaked => {
-                let in_range = FireErrorOwners::new(
-                    &world.substrate.occupancy,
-                    &world.substrate.entities,
-                    &world.substrate.spawn_managers,
-                    &world.bombs,
-                    &world.substrate.voxel_anims,
-                    &world.interner,
-                    &world.terrain_objects,
-                    &world.session,
-                    &world.house_alliances,
-                    &world.active_wave_links,
-                    &world.houses,
-                    world.map.resolved_terrain.as_ref(),
-                    world.map.overlay_grid.as_ref(),
-                    &world.power_states,
-                    &world.fog,
-                )
-                .fire_in_range(rules, fog_enabled, snap, obj, weapon_index);
-                if in_range {
-                    uncloak_to_fire(
-                        &world.session,
-                        &mut world.substrate,
-                        &mut world.sound_events,
-                        rules,
-                        obj,
-                        snap.stable_id,
-                        sound_enabled,
-                    );
-                }
-            }
-            // Case 6: a CANT shot clears a spawner's targets.
-            fire_error::FireError::Cant => {
-                crate::sim::spawn_manager::clear_all_spawn_targets(
-                    world,
-                    snap.stable_id,
-                    rules,
-                    effects,
-                );
-            }
-            _ => {}
-        },
-        EntityCategory::Infantry => {
-            if firing_at_entry {
-                if code != fire_error::FireError::Ok {
-                    refuse_infantry_firing(world, rules, snap.stable_id, effects)?;
-                }
-            } else {
-                match code {
-                    fire_error::FireError::Illegal => {
-                        if heal_weapon_drops_target(
-                            &world.substrate.entities,
-                            &world.interner,
-                            rules,
-                            selected.map(|selected| selected.weapon),
-                            snap.target,
-                            EntityCategory::Infantry,
-                        ) {
-                            out.remove_attack.push(snap.stable_id);
-                        }
-                    }
-                    fire_error::FireError::Cloaked => {
-                        // Ares 3.0 InfantryClass_UpdateFiringState_Uncloak
-                        // (1005CDD0, hook 0x52070F): as the Unit's case 9,
-                        // only in range (`CanFireAt 0x006F77B0`).
-                        let in_range = !rules.ares() || {
-                            FireErrorOwners::new(
-                                &world.substrate.occupancy,
-                                &world.substrate.entities,
-                                &world.substrate.spawn_managers,
-                                &world.bombs,
-                                &world.substrate.voxel_anims,
-                                &world.interner,
-                                &world.terrain_objects,
-                                &world.session,
-                                &world.house_alliances,
-                                &world.active_wave_links,
-                                &world.houses,
-                                world.map.resolved_terrain.as_ref(),
-                                world.map.overlay_grid.as_ref(),
-                                &world.power_states,
-                                &world.fog,
-                            )
-                            .fire_in_range(
-                                rules,
-                                fog_enabled,
-                                snap,
-                                obj,
-                                weapon_index,
-                            )
-                        };
-                        if in_range {
-                            uncloak_to_fire(
-                                &world.session,
-                                &mut world.substrate,
-                                &mut world.sound_events,
-                                rules,
-                                obj,
-                                snap.stable_id,
-                                sound_enabled,
-                            );
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        // A delayed shot is dropped on any refusal (`0x004504D7`); an ordinary
-        // one's codes were acted on by Mission_Attack (`0x0044B728`).
-        EntityCategory::Structure => {}
-        // An aircraft fires only in Mission_Attack's strike states, which act
-        // on their codes in `aircraft_release`.
-        EntityCategory::Aircraft => {}
+) -> Refusal {
+    use fire_error::FireError;
+    // A latched infantryman leaves its sequence on every refusal.
+    if firing_at_entry && code != FireError::Ok {
+        return Refusal::ResetInfantry;
     }
-    Some(())
-}
-
-fn refuse_infantry_firing(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    firer_id: u64,
-    effects: &mut FrameEffects<'_>,
-) -> Option<()> {
-    world
-        .substrate
-        .entities
-        .get_mut(firer_id)?
-        .mission_leaf
-        .set_foot_firing_sequence(0);
-    infantry_fire_refused_action(
-        world.playfield_bounds(),
-        world.playfield_size_height(),
-        world.object_placement_scope_depth(),
-        &mut world.substrate,
-        &mut world.interner,
-        &world.terrain_objects,
-        &world.session,
-        &world.debug_tools,
-        &mut world.scenario_rng,
-        &world.fog,
-        &world.house_alliances,
-        &mut world.lifecycle_test_events,
-        &mut world.sound_events,
-        &*world.team_script_vm,
-        &world.houses,
-        world.map.zone_grid.as_ref(),
-        &world.map.path_grid,
-        &world.map.resolved_terrain,
-        &world.map.shared_cell_dummy,
-        world.map.overlay_grid.as_ref(),
-        &world.ares_firestorm,
-        &world.trigger_runtime,
-        firer_id,
-        rules,
-    );
-    world.apply_call_follow_ups(rules, effects);
-    Some(())
+    match (snap.category, code) {
+        (EntityCategory::Unit, FireError::Facing) => Refusal::Turn,
+        (EntityCategory::Unit, FireError::Cant) => Refusal::ClearSpawns,
+        (EntityCategory::Unit | EntityCategory::Infantry, FireError::Illegal)
+            if heal_weapon_drops_target(
+                owners.entities,
+                owners.interner,
+                rules,
+                selected.map(|selected| selected.weapon),
+                snap.target,
+                snap.category,
+            ) =>
+        {
+            Refusal::DropTarget
+        }
+        // Only Ares infantry use the vehicle range check before uncloaking.
+        (EntityCategory::Unit | EntityCategory::Infantry, FireError::Cloaked)
+            if (snap.category == EntityCategory::Infantry && !rules.ares())
+                || owners.fire_in_range(rules, fog_enabled, snap, obj, weapon_index) =>
+        {
+            Refusal::Uncloak
+        }
+        // Structures and aircraft handle errors in their mission routines.
+        _ => Refusal::None,
+    }
 }
 
 /// Facts the post-action infantry re-check reads from before the action ran.
 pub(super) struct InfantryActionFacts {
-    pub(super) target_is_navcom: bool,
+    pub(super) action: Option<i32>,
     pub(super) was_prone: bool,
     pub(super) was_deploy_doing: bool,
     pub(super) had_navcom: bool,
 }
 
-/// Start the infantry firing action, snap its body facing, and confirm the
-/// stage is now the weapon's fire frame.
-pub(super) fn start_infantry_fire_action(
-    world: &mut Simulation,
-    rules: &RuleSet,
+/// Pick the requested action from the stance at entry. An airstrike
+/// already in its firing action restarts its stage without a new action.
+pub(super) fn infantry_action(
+    entities: &mut EntityStore,
     snap: &AttackerSnapshot,
     obj: &ObjectType,
     sequences: Option<&SequenceSet>,
     weapon_index: i32,
-    direction: u16,
-    binary_frame: u32,
-    reach: &mut FireReach,
-    effects: &mut FrameEffects<'_>,
 ) -> Option<InfantryActionFacts> {
-    let actor = world.substrate.entities.get(snap.stable_id)?;
+    let actor = entities.get(snap.stable_id)?;
     let was_prone = actor
         .infantry
         .as_ref()
@@ -820,64 +604,42 @@ pub(super) fn start_infantry_fire_action(
     } else {
         infantry_fire_action(sequences, weapon_index, was_prone, was_deploy_doing)
     };
-    //5208FE may refuse unchanged/noninterruptible/absent actions.520912
-    // raises+68D regardless of AL; the retained Doing/Stage still decides
-    // when this attempt can discharge.
-    // gamemd Infantry::Fire_At_Target52083E..520884 checks retained
-    // Doing40/41 before selecting a new ground firing action. FireFly
-    // precedes this ladder. The direct restart changes only Stage+F8.
-    if !fire_fly
+    let action = if !fire_fly
         && actor.airstrike_link().is_some()
         && actor
             .mission_leaf
             .as_infantry()
             .is_some_and(|leaf| matches!(leaf.doing(), 40 | 41))
     {
-        world
-            .substrate
-            .entities
-            .set_native_stage_value(snap.stable_id, 0);
+        entities.set_native_stage_value(snap.stable_id, 0);
+        None
     } else {
-        let answer = world.infantry_do_action(snap.stable_id, requested, false, rules);
-        world.apply_call_follow_ups(rules, effects);
-        if let Err(cause) = answer {
-            log::debug!("infantry {} firing Do_Action: {cause}", snap.stable_id);
-        }
-    }
-    let (actor, body_facing) = world
-        .substrate
-        .entities
-        .get_mut_with_body_facing(snap.stable_id)?;
-    actor.mission_leaf.set_foot_firing_sequence(1);
-    body_facing.snap(direction, binary_frame);
-    let target_is_navcom = actor.navigation.nav_com() == Some(snap.target.into());
-    if target_is_navcom {
-        //52093C/520946: shared FootStop4DF0D0 then the concrete+500
-        // receiver. That receiver owns any DoAction/Walk Stop callback.
-        actor.navigation.stop_moving();
-        let answer = world.foot_stop_driver(snap.stable_id, rules);
-        world.apply_call_follow_ups(rules, effects);
-        if let Err(cause) = answer {
-            log::debug!("infantry {} firing Stop_Driver: {cause}", snap.stable_id);
-        }
-    }
-    let (slot, actor) = world.substrate.entities.get_in_hot_slot(snap.stable_id)?;
-    let prone = actor
-        .infantry
-        .as_ref()
-        .is_some_and(|infantry| infantry.is_prone());
-    if world.substrate.entities.stage_at(slot).value()
-        != infantry_fire_frame(obj, sequences, weapon_index, prone)
-    {
-        return None;
-    }
-    reach.infantry_fire_frame = true;
+        Some(requested)
+    };
     Some(InfantryActionFacts {
-        target_is_navcom,
+        action,
         was_prone,
         was_deploy_doing,
         had_navcom,
     })
+}
+
+/// Latch firing even if the action was refused. The caller stops the
+/// driver before checking the resulting frame.
+pub(super) fn face_infantry_target(
+    entities: &mut EntityStore,
+    snap: &AttackerSnapshot,
+    direction: u16,
+    binary_frame: u32,
+) -> Option<bool> {
+    let (actor, body_facing) = entities.get_mut_with_body_facing(snap.stable_id)?;
+    actor.mission_leaf.set_foot_firing_sequence(1);
+    body_facing.snap(direction, binary_frame);
+    let target_is_navcom = actor.navigation.nav_com() == Some(snap.target.into());
+    if target_is_navcom {
+        actor.navigation.stop_moving();
+    }
+    Some(target_is_navcom)
 }
 
 /// The post-action infantry result: continue with the possibly reselected
@@ -887,13 +649,14 @@ pub(super) enum InfantryPostAction<'r> {
         selected: Option<SelectedWeapon<'r>>,
     },
     Stop,
+    Refused,
 }
 
 /// Re-check live target/weapon/legality after the firing action and facing
 /// snap. A held frame-0 decision reuses its answer unless the stance or
 /// sequence changed.
 pub(super) fn recheck_infantry_after_action<'r>(
-    world: &mut Simulation,
+    owners: &FireErrorOwners<'_>,
     rules: &'r RuleSet,
     snap: &AttackerSnapshot,
     obj: &'r ObjectType,
@@ -903,12 +666,13 @@ pub(super) fn recheck_infantry_after_action<'r>(
     weapon_index: i32,
     selected: Option<SelectedWeapon<'r>>,
     reach: &mut FireReach,
-    effects: &mut FrameEffects<'_>,
+    sequences: Option<&SequenceSet>,
+    target_is_navcom: bool,
 ) -> InfantryPostAction<'r> {
-    let Some((slot, actor)) = world.substrate.entities.get_in_hot_slot(snap.stable_id) else {
+    let Some((slot, actor)) = owners.entities.get_in_hot_slot(snap.stable_id) else {
         return InfantryPostAction::Stop;
     };
-    let target = world.substrate.entities.attack_target_at(slot).target();
+    let target = owners.entities.attack_target_at(slot).target();
     let post_doing = actor
         .mission_leaf
         .as_infantry()
@@ -917,9 +681,15 @@ pub(super) fn recheck_infantry_after_action<'r>(
         .infantry
         .as_ref()
         .is_some_and(|infantry| infantry.is_prone());
+    if owners.entities.stage_at(slot).value()
+        != infantry_fire_frame(obj, sequences, weapon_index, prone)
+    {
+        return InfantryPostAction::Stop;
+    }
+    reach.infantry_fire_frame = true;
     let reuse_frame0_ok = decided_present
         && selected.is_some()
-        && !facts.target_is_navcom
+        && !target_is_navcom
         && !facts.had_navcom
         && actor.navigation.nav_com().is_none()
         && target == Some(snap.target)
@@ -936,41 +706,21 @@ pub(super) fn recheck_infantry_after_action<'r>(
                     rules,
                     actor,
                     obj,
-                    &combat_weapon::attacker_facts(
-                        actor,
-                        world.substrate.entities.mission_at(slot),
-                        obj,
-                    ),
+                    &combat_weapon::attacker_facts(actor, owners.entities.mission_at(slot), obj),
                     target.as_ref(),
-                    &world.substrate.entities,
-                    &world.terrain_objects,
-                    world.map.overlay_grid.as_ref(),
-                    world.session.binary_frame(),
-                    &world.interner,
-                    world.map.resolved_terrain.as_ref(),
-                    fog_enabled.then_some(&world.house_alliances),
+                    owners.entities,
+                    owners.terrain_objects,
+                    owners.overlays,
+                    owners.session.binary_frame(),
+                    owners.interner,
+                    owners.terrain,
+                    fog_enabled.then_some(owners.house_alliances),
                 )?;
-                let code2 = FireErrorOwners::new(
-                    &world.substrate.occupancy,
-                    &world.substrate.entities,
-                    &world.substrate.spawn_managers,
-                    &world.bombs,
-                    &world.substrate.voxel_anims,
-                    &world.interner,
-                    &world.terrain_objects,
-                    &world.session,
-                    &world.house_alliances,
-                    &world.active_wave_links,
-                    &world.houses,
-                    world.map.resolved_terrain.as_ref(),
-                    world.map.overlay_grid.as_ref(),
-                    &world.power_states,
-                    &world.fog,
-                )
-                .fire_error_for_firer(rules, fog_enabled, obj, actor, target, idx2);
+                let code2 =
+                    owners.fire_error_for_firer(rules, fog_enabled, obj, actor, target, idx2);
                 Some((idx2, code2))
             };
-            let checked = match world.map.resolved_terrain.as_ref() {
+            let checked = match owners.terrain {
                 Some(terrain) => terrain.shared_cell_dummy().detached_touches(check).0,
                 None => check(),
             };
@@ -987,43 +737,25 @@ pub(super) fn recheck_infantry_after_action<'r>(
             rules,
             actor,
             obj,
-            &combat_weapon::attacker_facts(actor, world.substrate.entities.mission_at(slot), obj),
+            &combat_weapon::attacker_facts(actor, owners.entities.mission_at(slot), obj),
             target.as_ref(),
-            &world.substrate.entities,
-            &world.terrain_objects,
-            world.map.overlay_grid.as_ref(),
-            world.session.binary_frame(),
-            &world.interner,
-            world.map.resolved_terrain.as_ref(),
-            fog_enabled.then_some(&world.house_alliances),
+            owners.entities,
+            owners.terrain_objects,
+            owners.overlays,
+            owners.session.binary_frame(),
+            owners.interner,
+            owners.terrain,
+            fog_enabled.then_some(owners.house_alliances),
         ) else {
             return InfantryPostAction::Stop;
         };
         weapon_index = next_index;
         selected = next_selected;
-        FireErrorOwners::new(
-            &world.substrate.occupancy,
-            &world.substrate.entities,
-            &world.substrate.spawn_managers,
-            &world.bombs,
-            &world.substrate.voxel_anims,
-            &world.interner,
-            &world.terrain_objects,
-            &world.session,
-            &world.house_alliances,
-            &world.active_wave_links,
-            &world.houses,
-            world.map.resolved_terrain.as_ref(),
-            world.map.overlay_grid.as_ref(),
-            &world.power_states,
-            &world.fog,
-        )
-        .fire_error_for_firer(rules, fog_enabled, obj, actor, target, weapon_index)
+        owners.fire_error_for_firer(rules, fog_enabled, obj, actor, target, weapon_index)
     };
     reach.code = Some(code);
     if code != fire_error::FireError::Ok {
-        let _ = refuse_infantry_firing(world, rules, snap.stable_id, effects);
-        return InfantryPostAction::Stop;
+        return InfantryPostAction::Refused;
     }
     InfantryPostAction::Continue { selected }
 }

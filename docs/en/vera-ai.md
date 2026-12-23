@@ -530,6 +530,29 @@ In a LAN game, turns between command frames run at the next one.
   the commander leaves a watcher chasing one within 18 cells of its post to
   the chase, as Area Guard's own leash brings it back. In a last stand the
   watchers fight with the rest.
+- **Holds its base defenses to the threat it has seen (`TowerCaps=`).**
+  VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
+  holds each kind of base defense to a small count the threat it has seen
+  sets. Those that hit aircraft (Patriot missiles, flak and gattling
+  cannons): one per 1500 of the enemy aircraft that threaten its buildings,
+  at least one and at most four, and none while two of them reach every
+  building those aircraft threaten. Those that cost 1500 or more and draw
+  power (prism towers, tesla coils, psychic towers, grand cannons): one per
+  5000 of the raid its home guard is sized by (`Guard=`, the biggest
+  lately), for 5400 frames after it saw that raid, one to three. The rest
+  (pillboxes, sentry guns, battle bunkers): one per 3000 of that raid, two
+  to four. None goes up while the rated power of its plants, less what its
+  buildings draw, has no room for it. Walls, gates and tank bunkers are not
+  capped. An aircraft threatens a building within its weapon's reach and 3
+  cells; one that reloads at an airfield, within 20 cells; rocketeers
+  waiting out of reach do not count. A spawned aircraft weighs what its
+  launcher costs per spawn if that exceeds its own price. A Hornet counts
+  for a third of its Carrier's 2000, a missile half of its Dreadnought's 2000. A
+  missile threatens within 3 cells of where it is seen. A defense node past
+  the caps waits in the plan. A gattling cannon counts toward both the
+  air and ground totals. The base plan can build one if either has room.
+  `AirDefense=` picks the cheapest eligible defense that fits both the
+  available power and the caps.
 - **Uses each unit for what it does.** Its GIs and Guardian GIs deploy
   where an enemy their deployed weapon hurts more is in reach (a Guardian
   GI's missiles: vehicles and aircraft), hold there while one is, and
