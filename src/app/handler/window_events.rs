@@ -1482,10 +1482,6 @@ impl App {
     }
 
     fn window_event_focus(&mut self, active: bool) {
-        #[cfg(target_os = "android")]
-        if !active {
-            self.android_pointer = Default::default();
-        }
         let Some(state) = self.state.as_mut() else {
             return;
         };
@@ -1499,6 +1495,10 @@ impl App {
         #[cfg(target_os = "linux")]
         if state.platform.defer_x11_focus_loss(active) {
             return;
+        }
+        #[cfg(target_os = "android")]
+        if !active {
+            self.android_pointer = Default::default();
         }
         state.match_state.input.reset_window_cursor_motion();
         // The OS drops the cursor clip on alt-tab, so re-apply the
@@ -1743,13 +1743,6 @@ impl App {
                 path,
             ),
             WindowEvent::Ime(ime) => crate::app::input::ime::event(state, ime),
-            #[cfg(target_os = "horizon")]
-            WindowEvent::Touch(touch) if touch.phase == winit::event::TouchPhase::Ended => {
-                // The Horizon backend promotes a two-finger midpoint drag to
-                // the window's camera channel. Do not leave a synthetic
-                // single-touch left drag latched when the gesture ends.
-                state.match_state.input.cancel_tactical_drag();
-            }
             _ => {}
         }
     }

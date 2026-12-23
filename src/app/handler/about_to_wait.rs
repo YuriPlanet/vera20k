@@ -613,12 +613,11 @@ impl App {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn about_to_wait_render_while_hidden(
         state: &mut AppState,
         event_loop: &ActiveEventLoop,
         shell_scroll_wake: Option<Instant>,
-    ) -> bool {
+    ) {
         // A subscribed whole-map viewer reads its picture from the
         // frame this loop draws, not from the window. Draw it although
         // nobody sees the window, so a minimised match keeps
@@ -670,7 +669,7 @@ impl App {
             // layer, so this loop cannot ride on redraws; it wakes at
             // half the pacer bucket to hold the cadence.
             if Self::service_match_runtime(state, event_loop, true, true, false).quit_requested {
-                return true;
+                return;
             }
             let watcher_has_backlog = Self::watcher_has_catch_up_frame(
                 &state.platform,
@@ -700,7 +699,6 @@ impl App {
                 shell_scroll_wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
             );
         }
-        false
     }
 
     fn about_to_wait_render_probe(
