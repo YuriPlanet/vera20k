@@ -122,6 +122,9 @@ fn foot_mission_handler_due(entities: &EntityStore, id: u64, now: u32) -> bool {
     })
 }
 
+type FootMissionResult =
+    Result<Option<MissionHandlerEvaluation>, crate::rules::overlay_types::TiberiumImageError>;
+
 /// Re-arm the evidence-backed Foot/Unit handler subset without duplicating the
 /// legacy movement, combat, or target-selection systems.
 ///
@@ -147,67 +150,108 @@ pub(crate) fn dispatch_foot_mission(
     if !foot_mission_handler_due(&sim.substrate.entities, id, now) {
         return Ok(bridge_changed);
     }
-    let input = {
-        let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
-            return Ok(bridge_changed);
-        };
-        let entity_mission = sim.substrate.entities.mission_at(slot);
-        let category = entity.category();
-        let mission = entity_mission.current().known();
-        let depot_dock_state = crate::sim::docking::building_dock::depot_owns_enter(
-            &sim.substrate.entities,
-            &sim.interner,
-            rules,
-            id,
-        );
-        let refinery_dock_miner = !depot_dock_state
-            && matches!(
-                mission,
-                Some(MissionType::Enter) | Some(MissionType::Unload)
-            )
-            && entity.is_harvester(sim.miner(id));
-        // `FootClass::Mission_Move @ 0x004D4200` keeps its cadence while the
-        // NavCom is set (`0x004D4203`) or the locomotor's `Is_Moving` holds
-        // (`0x004D422A`); the order itself is not an input.
-        let moving = entity.navigation.nav_com().is_some()
-            || crate::sim::movement::motion_query::is_moving(entity) == Some(true);
-        MissionHandlerInput {
-            category,
-            mission,
-            refinery_dock_miner,
-            moving_or_queued: moving || entity_mission.queued() != MissionId::NONE,
-            has_attack_target: sim
-                .substrate
-                .entities
-                .attack_target_at(slot)
-                .target()
-                .is_some(),
-            // The destination slot alone, NOT the wider "is this object in
-            // motion" test above: the idle-mode selector branches on exactly
-            // that one field.
-            #[cfg(any(test, feature = "test-support"))]
-            has_destination: entity.navigation.nav_com().is_some(),
-            #[cfg(any(test, feature = "test-support"))]
-            effective_mission: entity_mission.effective().known(),
-            // Infantry Mission_Attack51F4D3 and Guard shim521320 read
-            // the native Doing27..30 family. Undeploy31 is outside it.
-            infantry_deployed_do_type: entity.infantry_deploy_doing(),
-            // Resolve the type only for the deployed Guard-family arm.
-            infantry_deploy_fire_stance: entity.infantry_deploy_doing()
-                && sim
-                    .interner
-                    .object_type(entity.type_ref(), rules)
-                    .is_some_and(|obj| {
-                        obj.deploy_fire
-                            && !deploy_shim_desolator(obj, rules.ares())
-                            && obj.undeploy_delay < 0
-                    }),
-        }
+    let Some(input) = capture_foot_mission_input(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.substrate.miners,
+        id,
+        rules,
+    ) else {
+        return Ok(bridge_changed);
     };
+    let bunker_unload = release_unit_unload_bunker(sim, id, rules, &input, ctx);
+    let mut infantry_guard_handled = false;
+    let Some(evaluation) = dispatch_foot_mission_body(
+        sim,
+        id,
+        rules,
+        ctx,
+        &input,
+        now,
+        bunker_unload,
+        &mut bridge_changed,
+        &mut infantry_guard_handled,
+    )?
+    else {
+        return Ok(bridge_changed);
+    };
+    commit_foot_mission_evaluation(
+        sim,
+        id,
+        rules,
+        ctx,
+        &input,
+        evaluation,
+        now,
+        infantry_guard_handled,
+    );
+    Ok(bridge_changed)
+}
 
-    // `UnitClass::Mission_Unload @ 0x0073D630` opens by emptying the tank
-    // bunker of a linked Unit (`0x0073D63B..0x0073D66D`), then resumes past its
-    // deploy-fire and transport arms (`0x0073D672`).
+/// Capture the handler input before any mission-family precondition or body
+/// mutates the object, so every family sees the same due-frame snapshot.
+fn capture_foot_mission_input(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    miners: &crate::sim::miner::MinerStore,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<MissionHandlerInput> {
+    let (slot, entity) = entities.get_in_hot_slot(id)?;
+    let entity_mission = entities.mission_at(slot);
+    let category = entity.category();
+    let mission = entity_mission.current().known();
+    let depot_dock_state =
+        crate::sim::docking::building_dock::depot_owns_enter(entities, interner, rules, id);
+    let refinery_dock_miner = !depot_dock_state
+        && matches!(
+            mission,
+            Some(MissionType::Enter) | Some(MissionType::Unload)
+        )
+        && entity.is_harvester(miners.get(id));
+    // `FootClass::Mission_Move @ 0x004D4200` keeps its cadence while the
+    // NavCom is set (`0x004D4203`) or the locomotor's `Is_Moving` holds
+    // (`0x004D422A`); the order itself is not an input.
+    let moving = entity.navigation.nav_com().is_some()
+        || crate::sim::movement::motion_query::is_moving(entity) == Some(true);
+    Some(MissionHandlerInput {
+        category,
+        mission,
+        refinery_dock_miner,
+        moving_or_queued: moving || entity_mission.queued() != MissionId::NONE,
+        has_attack_target: entities.attack_target_at(slot).target().is_some(),
+        // The destination slot alone, NOT the wider "is this object in
+        // motion" test above: the idle-mode selector branches on exactly
+        // that one field.
+        #[cfg(any(test, feature = "test-support"))]
+        has_destination: entity.navigation.nav_com().is_some(),
+        #[cfg(any(test, feature = "test-support"))]
+        effective_mission: entity_mission.effective().known(),
+        // Infantry Mission_Attack51F4D3 and Guard shim521320 read
+        // the native Doing27..30 family. Undeploy31 is outside it.
+        infantry_deployed_do_type: entity.infantry_deploy_doing(),
+        // Resolve the type only for the deployed Guard-family arm.
+        infantry_deploy_fire_stance: entity.infantry_deploy_doing()
+            && interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|obj| {
+                    obj.deploy_fire
+                        && !deploy_shim_desolator(obj, rules.ares())
+                        && obj.undeploy_delay < 0
+                }),
+    })
+}
+
+// `UnitClass::Mission_Unload @ 0x0073D630` opens by emptying the tank
+// bunker of a linked Unit (`0x0073D63B..0x0073D66D`), then resumes past its
+// deploy-fire and transport arms (`0x0073D672`).
+fn release_unit_unload_bunker(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    input: &MissionHandlerInput,
+    ctx: &mut super::ObjectAiCtx<'_>,
+) -> bool {
     let bunker = (input.category == EntityCategory::Unit
         && input.mission == Some(MissionType::Unload))
     .then(|| {
@@ -221,8 +265,154 @@ pub(crate) fn dispatch_foot_mission(
     if let Some(Some(building)) = bunker {
         crate::sim::docking::bunker_link::release_normal(sim, building, rules, &mut ctx.effects);
     }
-    let bunker_unload = bunker.is_some();
-    let mut infantry_guard_handled = false;
+    bunker.is_some()
+}
+
+/// Route a due foot handler to its mission-family evaluator. `Ok(None)` is the
+/// original early return before the dispatch epilogue (including a timerless
+/// handler result).
+fn dispatch_foot_mission_body(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+    now: u32,
+    bunker_unload: bool,
+    bridge_changed: &mut bool,
+    infantry_guard_handled: &mut bool,
+) -> FootMissionResult {
+    match (input.category, input.mission) {
+        (EntityCategory::Unit, Some(MissionType::Repair)) => {
+            dispatch_unit_repair(sim, id, rules, ctx, input)
+        }
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Harvest)) => {
+            dispatch_foot_harvest(sim, id, rules, ctx, input)
+        }
+        (
+            EntityCategory::Unit | EntityCategory::Infantry,
+            Some(MissionType::Move | MissionType::Patrol),
+        ) => dispatch_foot_movement(sim, id, rules, ctx, input, now),
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Enter)) => {
+            dispatch_foot_enter(sim, id, rules, ctx)
+        }
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Attack)) => {
+            dispatch_foot_attack(sim, id, rules, ctx, input)
+        }
+        (
+            EntityCategory::Unit,
+            Some(MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard),
+        ) => dispatch_unit_guard_family(sim, id, rules, ctx, input),
+        (
+            EntityCategory::Infantry,
+            Some(MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard),
+        ) => dispatch_infantry_guard_family(
+            sim,
+            id,
+            rules,
+            ctx,
+            input,
+            bridge_changed,
+            infantry_guard_handled,
+        ),
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Unload)) => {
+            dispatch_foot_unload(sim, id, rules, ctx, input, bunker_unload, bridge_changed)
+        }
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Hunt)) => {
+            dispatch_foot_hunt(sim, id, rules, ctx, input)
+        }
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Rescue)) => Ok(Some(
+            MissionHandlerEvaluation::cadence(crate::sim::mission::rescue::mission_rescue(
+                sim,
+                rules,
+                ctx.overlay_registry,
+                id,
+                &mut ctx.effects,
+            )),
+        )),
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Eaten)) => Ok(Some(
+            MissionHandlerEvaluation::cadence(crate::sim::mission::eaten::mission_eaten(
+                sim,
+                rules,
+                ctx.overlay_registry,
+                id,
+                &mut ctx.effects,
+            )),
+        )),
+        (
+            EntityCategory::Unit | EntityCategory::Infantry,
+            Some(MissionType::Capture | MissionType::Sabotage),
+        ) => Ok(Some(MissionHandlerEvaluation::cadence(
+            crate::sim::mission::capture::mission_capture(
+                sim,
+                rules,
+                ctx.overlay_registry,
+                id,
+                &mut ctx.effects,
+            ),
+        ))),
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Retreat)) => {
+            dispatch_foot_retreat(sim, id, rules, ctx, input)
+        }
+        (category, mission) => match base_mission_handler_delay(category, mission) {
+            Some(delay) => Ok(Some(MissionHandlerEvaluation::cadence(delay))),
+            None => Ok(None),
+        },
+    }
+}
+
+/// Infantry `Mission_Attack`/`Mission_Hunt` shared computer-capture arm.
+fn infantry_capture_if_due(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+) -> Option<MissionHandlerEvaluation> {
+    if computer_capture_building(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.ext_modules,
+        id,
+        rules,
+    )
+    .is_none()
+    {
+        return None;
+    }
+    let evaluation = infantry_computer_capture(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.ext_modules,
+        id,
+        rules,
+    );
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
+    Some(evaluation)
+}
+
+fn dispatch_unit_repair(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+) -> FootMissionResult {
     let evaluation = match (input.category, input.mission) {
         // Unit vtable+24C -> Mission_Repair740EF0; infantry keeps the base
         // stub. Map placements can assign Repair through Unit ReadINI743270.
@@ -256,6 +446,19 @@ pub(crate) fn dispatch_foot_mission(
             };
             MissionHandlerEvaluation::cadence(delay)
         }
+        _ => return Ok(None),
+    };
+    Ok(Some(evaluation))
+}
+
+fn dispatch_foot_harvest(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+) -> FootMissionResult {
+    let evaluation = match (input.category, input.mission) {
         // Unit vtable7F5C70+224 -> MissionHarvest73E5E0. No other mission
         // can reach this body or interpret its committed handler cursor.
         (EntityCategory::Unit, Some(MissionType::Harvest)) => {
@@ -267,10 +470,59 @@ pub(crate) fn dispatch_foot_mission(
                 &mut ctx.effects,
             )?
             else {
-                return Ok(bridge_changed);
+                return Ok(None);
             };
             MissionHandlerEvaluation::cadence(delay)
         }
+        // `InfantryClass::Mission_Harvest @ 0x00522E70` (Infantry `vt+0x224`),
+        // the slave's dig (`sim::slave_manager`).
+        (EntityCategory::Infantry, Some(MissionType::Harvest)) => {
+            let harvest = infantry_mission_harvest(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &*sim.team_script_vm,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &sim.ares_firestorm,
+                &sim.trigger_runtime,
+                id,
+                rules,
+                ctx.overlay_registry,
+            );
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            match harvest? {
+                (delay, true) => MissionHandlerEvaluation::queue(delay, MissionType::Guard),
+                (delay, false) => MissionHandlerEvaluation::cadence(delay),
+            }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(evaluation))
+}
+
+fn dispatch_foot_movement(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+    now: u32,
+) -> FootMissionResult {
+    let evaluation = match (input.category, input.mission) {
         // Unit740A90 checks the existing +6E0/+6E1/+6E2 deployment owner
         // before Door/Foot work. Any nonzero byte queues Guard(5,0) and
         // returns1 at740AEF..740B03, without cadence RNG or idle/navigation
@@ -419,238 +671,235 @@ pub(crate) fn dispatch_foot_mission(
                 sim, id, rules, ctx,
             ))
         }
-        // Unit does not override Foot Enter4D9290, and Infantry inherit it
-        // too (InfantryClass vt+0x240 is `0x004D9290`). Depot, refinery,
-        // transport, absorber and tank-bunker entries use the same body
-        // and the one dispatch timer.
-        (EntityCategory::Unit, Some(MissionType::Enter)) => {
-            MissionHandlerEvaluation::cadence(crate::sim::mission::enter::mission_enter(
-                sim,
-                rules,
-                ctx.overlay_registry,
-                id,
-                &mut ctx.effects,
-            ))
+        _ => return Ok(None),
+    };
+    Ok(Some(evaluation))
+}
+
+fn dispatch_foot_enter(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+) -> FootMissionResult {
+    Ok(Some(MissionHandlerEvaluation::cadence(
+        crate::sim::mission::enter::mission_enter(
+            sim,
+            rules,
+            ctx.overlay_registry,
+            id,
+            &mut ctx.effects,
+        ),
+    )))
+}
+
+fn foot_attack_shared(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+) -> MissionHandlerEvaluation {
+    hover_attack_reanchor(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &mut sim.substrate.call_follow_ups,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &sim.houses,
+        &sim.map,
+        rules,
+        id,
+    );
+    sim.apply_call_follow_ups(rules, &mut ctx.effects);
+    // Foot4D4E0D..4D4E53 asks Greatest_Threat(mask1) while charging,
+    // without passive scan gates or timer writes. A failed scan keeps
+    // its coil; a successful scan clears the flag even on setter refusal.
+    if sim
+        .substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| entity.seldom.tesla_charger.is_active())
+        && let Some(target) = super::target_scan::direct_greatest_threat(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &mut sim.substrate,
+            &sim.bombs,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &sim.fog,
+            &sim.house_alliances,
+            &sim.active_wave_links,
+            &*sim.team_script_vm,
+            &sim.houses,
+            &mut sim.scan_batch,
+            sim.map.zone_grid.as_ref(),
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            sim.map.bridge_state.as_ref(),
+            &sim.power_states,
+            rules,
+            ctx.overlay_registry,
+            id,
+            crate::sim::combat::ScanMission::Guard,
+        )
+    {
+        let _ = sim.assign_target_represented(id, Some(target), rules, &mut ctx.effects);
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .seldom
+            .tesla_charger
+            .clear();
+    }
+    let has_attack_target = sim.substrate.entities.attack_target_of(id).is_some();
+    // MissionAttack4D4E6A calls Approach before its Scenario cadence
+    // draw. The accepted destination is visible to this object's
+    // subsequent Drive Process, and is retained while it fires.
+    sim.approach_target(id, rules, ctx.overlay_registry, &mut ctx.effects);
+    // Foot tests TarCom before calling Approach. Only a null target
+    // at entry takes the idle exit; an Approach that clears the target
+    // does not retroactively enter this branch. Destruction, detach or
+    // Stop also clear the target through their owners, leaving the
+    // next due Attack dispatch to queue an idle mission. Firing belongs
+    // to the concrete class's separate combat host. Both branches draw
+    // cadence jitter; the half-cadence band needs a live target.
+    let idle_queue = if has_attack_target {
+        None
+    } else {
+        // Foot4D4E72 -> Techno709A54 releases a held Temporal victim
+        // before the cadence draw at4D4EA6. Stop only clears TarCom;
+        // this due Attack dispatch owns the release.
+        if input.category == EntityCategory::Unit {
+            // Unit738970 owns the Foot base, harvester selector,
+            // concrete setters and deferred queue before this draw.
+            sim.unit_enter_idle_mode(id, rules, false, &mut ctx.effects);
+            None
+        } else {
+            sim.infantry_enter_idle_mode(id, rules, ctx.overlay_registry, &mut ctx.effects);
+            None
         }
-        (EntityCategory::Infantry, Some(MissionType::Enter)) => {
-            MissionHandlerEvaluation::cadence(crate::sim::mission::enter::mission_enter(
-                sim,
-                rules,
-                ctx.overlay_registry,
-                id,
-                &mut ctx.effects,
-            ))
-        }
-        // `UnitClass::Mission_Attack @ 0x007447A0` is a tail jump to
-        // `FootClass::Mission_Attack`, so vehicles belong on this path.
-        //
-        // Infantry51F3E0 first handles the human-owned Doing27..30 arm
-        // below:51F4D3 tests House50B730,51F500 calls51F330 in-place
-        // reacquisition, then the plain Rate+Scenario(0,2) epilogue bypasses
-        // Foot's half cadence and idle exit. Guard/Sticky/AreaGuard instead
-        // enter521320 (native-compared in infantry_deployed_guard.json).
-        // Doing is the instance+6C4 action index; Type+6C4 is the separate
-        // UndeployDelay. Shared522510 establishes Doing27..30 exactly.
-        //
-        // `InfantryClass::Mission_Attack @ 0x0051F3E0` opens with its C4 arm,
-        // for every house.
-        (EntityCategory::Infantry, Some(MissionType::Attack))
-            if c4_sabotage_building(&sim.substrate.entities, &sim.interner, id, rules)
-                .is_some() =>
-        {
-            let evaluation = infantry_attack_c4(
-                &sim.substrate.entities,
-                &mut sim.substrate.call_follow_ups,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.house_alliances,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                id,
-                rules,
-            );
-            sim.apply_call_follow_ups(rules, &mut ctx.effects);
-            evaluation
-        }
-        // `InfantryClass::Mission_Attack @ 0x0051F3E0` and `Mission_Hunt @
-        // 0x0051F540` share their computer capture arm.
-        (EntityCategory::Infantry, Some(MissionType::Attack | MissionType::Hunt))
-            if computer_capture_building(
-                sim.playfield_bounds(),
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.session,
-                &sim.house_alliances,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                &sim.ext_modules,
-                id,
-                rules,
-            )
-            .is_some() =>
-        {
-            let evaluation = infantry_computer_capture(
-                sim.playfield_bounds(),
-                &sim.substrate.entities,
-                &mut sim.substrate.call_follow_ups,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.house_alliances,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.ext_modules,
-                id,
-                rules,
-            );
-            sim.apply_call_follow_ups(rules, &mut ctx.effects);
-            evaluation
-        }
-        // Deployed infantry never reach the Foot body — `InfantryClass`'s
-        // Attack slot `+0x210` is a real override at `0x0051F3E0` whose
-        // deployed arm runs the in-place re-acquire and returns the PLAIN
-        // Rate epilogue, with no half-cadence gate.
-        (EntityCategory::Infantry, Some(MissionType::Attack))
-            if input.infantry_deployed_do_type
-                && sim.substrate.entities.get(id).is_some_and(|actor| {
-                    owner_is_human(&sim.session, &sim.houses, actor.owner())
-                }) =>
-        {
-            //51F4D3's House50B730 gate precedes this deployed arm.
-            // Order is load-bearing: `0x0051F500` calls `[vtable+0x428]`
-            // FIRST and only then computes `ftol(Rate) + RandomRanged(0, 2)`.
-            // The re-acquire can install or clear a target, so running it
-            // after the draw would both reorder the state writes and move the
-            // scenario-stream position for anything the scan itself consumes.
-            let queue = infantry_deployed_attack_reacquire(sim, id, rules, input, ctx);
-            let delay = rate_epilogue(rules, MissionType::Attack, &mut sim.scenario_rng);
-            MissionHandlerEvaluation { delay, queue }
-        }
-        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Attack)) => {
-            hover_attack_reanchor(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &mut sim.substrate.call_follow_ups,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.house_alliances,
-                &sim.houses,
-                &sim.map,
-                rules,
-                id,
-            );
-            sim.apply_call_follow_ups(rules, &mut ctx.effects);
-            // Foot4D4E0D..4D4E53 asks Greatest_Threat(mask1) while charging,
-            // without passive scan gates or timer writes. A failed scan keeps
-            // its coil; a successful scan clears the flag even on setter refusal.
-            if sim
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.seldom.tesla_charger.is_active())
-                && let Some(target) = super::target_scan::direct_greatest_threat(
-                    sim.playfield_bounds(),
-                    sim.playfield_size_height(),
-                    &mut sim.substrate,
-                    &sim.bombs,
+    };
+    let cadence = rate_epilogue(rules, MissionType::Attack, &mut sim.scenario_rng);
+    let delay = if foot_dispatch_in_cadence_band(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        sim.map.resolved_terrain.as_ref(),
+        rules,
+        id,
+    ) {
+        cadence / 2
+    } else {
+        cadence
+    };
+    MissionHandlerEvaluation {
+        delay,
+        queue: idle_queue,
+    }
+}
+
+fn dispatch_foot_attack(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+) -> FootMissionResult {
+    let evaluation =
+        match (input.category, input.mission) {
+            // `UnitClass::Mission_Attack @ 0x007447A0` is a tail jump to
+            // `FootClass::Mission_Attack`, so vehicles belong on this path.
+            //
+            // Infantry51F3E0 first handles the human-owned Doing27..30 arm
+            // below:51F4D3 tests House50B730,51F500 calls51F330 in-place
+            // reacquisition, then the plain Rate+Scenario(0,2) epilogue bypasses
+            // Foot's half cadence and idle exit. Guard/Sticky/AreaGuard instead
+            // enter521320 (native-compared in infantry_deployed_guard.json).
+            // Doing is the instance+6C4 action index; Type+6C4 is the separate
+            // UndeployDelay. Shared522510 establishes Doing27..30 exactly.
+            //
+            // `InfantryClass::Mission_Attack @ 0x0051F3E0` opens with its C4 arm,
+            // for every house.
+            (EntityCategory::Infantry, Some(MissionType::Attack))
+                if c4_sabotage_building(&sim.substrate.entities, &sim.interner, id, rules)
+                    .is_some() =>
+            {
+                let evaluation = infantry_attack_c4(
+                    &sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.substrate.voxel_anims,
                     &sim.interner,
-                    &sim.type_tech_levels,
                     &sim.terrain_objects,
                     &sim.session,
-                    &mut sim.scenario_rng,
-                    &sim.fog,
                     &sim.house_alliances,
-                    &sim.active_wave_links,
-                    &*sim.team_script_vm,
                     &sim.houses,
-                    &mut sim.scan_batch,
-                    sim.map.zone_grid.as_ref(),
-                    sim.map.path_grid.as_deref(),
                     sim.map.resolved_terrain.as_ref(),
                     sim.map.overlay_grid.as_ref(),
-                    sim.map.bridge_state.as_ref(),
-                    &sim.power_states,
-                    rules,
-                    ctx.overlay_registry,
                     id,
-                    crate::sim::combat::ScanMission::Guard,
-                )
-            {
-                let _ = sim.assign_target_represented(id, Some(target), rules, &mut ctx.effects);
-                sim.substrate
-                    .entities
-                    .get_mut(id)
-                    .unwrap()
-                    .seldom
-                    .tesla_charger
-                    .clear();
+                    rules,
+                );
+                sim.apply_call_follow_ups(rules, &mut ctx.effects);
+                evaluation
             }
-            let has_attack_target = sim.substrate.entities.attack_target_of(id).is_some();
-            // MissionAttack4D4E6A calls Approach before its Scenario cadence
-            // draw. The accepted destination is visible to this object's
-            // subsequent Drive Process, and is retained while it fires.
-            sim.approach_target(id, rules, ctx.overlay_registry, &mut ctx.effects);
-            // Foot tests TarCom before calling Approach. Only a null target
-            // at entry takes the idle exit; an Approach that clears the target
-            // does not retroactively enter this branch. Destruction, detach or
-            // Stop also clear the target through their owners, leaving the
-            // next due Attack dispatch to queue an idle mission. Firing belongs
-            // to the concrete class's separate combat host. Both branches draw
-            // cadence jitter; the half-cadence band needs a live target.
-            let idle_queue = if has_attack_target {
-                None
-            } else {
-                // Foot4D4E72 -> Techno709A54 releases a held Temporal victim
-                // before the cadence draw at4D4EA6. Stop only clears TarCom;
-                // this due Attack dispatch owns the release.
-                if input.category == EntityCategory::Unit {
-                    // Unit738970 owns the Foot base, harvester selector,
-                    // concrete setters and deferred queue before this draw.
-                    sim.unit_enter_idle_mode(id, rules, false, &mut ctx.effects);
-                    None
-                } else {
-                    sim.infantry_enter_idle_mode(id, rules, ctx.overlay_registry, &mut ctx.effects);
-                    None
+            (EntityCategory::Infantry, Some(MissionType::Attack)) => {
+                if let Some(evaluation) = infantry_capture_if_due(sim, id, rules, ctx) {
+                    return Ok(Some(evaluation));
                 }
-            };
-            let cadence = rate_epilogue(rules, MissionType::Attack, &mut sim.scenario_rng);
-            let delay = if foot_dispatch_in_cadence_band(
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                sim.map.resolved_terrain.as_ref(),
-                rules,
-                id,
-            ) {
-                cadence / 2
-            } else {
-                cadence
-            };
-            MissionHandlerEvaluation {
-                delay,
-                queue: idle_queue,
+                if input.infantry_deployed_do_type
+                    && sim.substrate.entities.get(id).is_some_and(|actor| {
+                        owner_is_human(&sim.session, &sim.houses, actor.owner())
+                    })
+                {
+                    //51F4D3's House50B730 gate precedes this deployed arm.
+                    // Order is load-bearing: `0x0051F500` calls `[vtable+0x428]`
+                    // FIRST and only then computes `ftol(Rate) + RandomRanged(0, 2)`.
+                    // The re-acquire can install or clear a target, so running it
+                    // after the draw would both reorder the state writes and move the
+                    // scenario-stream position for anything the scan itself consumes.
+                    let queue = infantry_deployed_attack_reacquire(sim, id, rules, *input, ctx);
+                    let delay = rate_epilogue(rules, MissionType::Attack, &mut sim.scenario_rng);
+                    return Ok(Some(MissionHandlerEvaluation { delay, queue }));
+                }
+                foot_attack_shared(sim, id, rules, ctx, input)
             }
-        }
+            (EntityCategory::Unit, Some(MissionType::Attack)) => {
+                foot_attack_shared(sim, id, rules, ctx, input)
+            }
+            _ => return Ok(None),
+        };
+    Ok(Some(evaluation))
+}
+
+fn dispatch_infantry_guard_family(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+    bridge_changed: &mut bool,
+    infantry_guard_handled: &mut bool,
+) -> FootMissionResult {
+    let evaluation = match (input.category, input.mission) {
         // Undeployed Guard/Sticky51F620 and AreaGuard51F640 share the
         // automatic-deploy branch5214F7 before either Foot continuation.
         (
             EntityCategory::Infantry,
             Some(mission @ (MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard)),
         ) if !input.infantry_deployed_do_type => {
-            infantry_guard_handled = true;
+            *infantry_guard_handled = true;
             let delay = infantry_automatic_guard_delay(
                 sim.playfield_bounds(),
                 sim.playfield_size_height(),
@@ -701,7 +950,7 @@ pub(crate) fn dispatch_foot_mission(
                         || (object.deploy_fire && deploy_shim_desolator(object, rules.ares()))
                 }) =>
         {
-            infantry_guard_handled = true;
+            *infantry_guard_handled = true;
             let object = sim
                 .substrate
                 .entities
@@ -734,7 +983,7 @@ pub(crate) fn dispatch_foot_mission(
                     sim.map.resolved_terrain.as_ref(),
                     id,
                 ) else {
-                    return Ok(bridge_changed);
+                    return Ok(None);
                 };
                 let target = crate::sim::combat::TargetKind::Cell(at.0, at.1);
                 let actor = sim.substrate.entities.get(id).expect("deployed shim actor");
@@ -746,7 +995,7 @@ pub(crate) fn dispatch_foot_mission(
                     &sim.substrate.entities,
                     &sim.interner,
                 ) else {
-                    return Ok(bridge_changed);
+                    return Ok(None);
                 };
                 let below = {
                     let spread = weapon
@@ -800,7 +1049,7 @@ pub(crate) fn dispatch_foot_mission(
                     {
                         //52143D calls51DF60 directly: no Stage equality
                         // or Fire_At_Target action admission runs here.
-                        bridge_changed |= sim
+                        *bridge_changed |= sim
                             .commit_fire_visit(
                                 crate::sim::combat::world_fire::FireVisit::Direct {
                                     id,
@@ -843,10 +1092,10 @@ pub(crate) fn dispatch_foot_mission(
             EntityCategory::Infantry,
             Some(MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard),
         ) if input.infantry_deployed_do_type && input.infantry_deploy_fire_stance => {
-            infantry_guard_handled = true;
+            *infantry_guard_handled = true;
             // Order is native's: `[vtable+0x428]` runs FIRST, then the shim's
             // tail computes `ftol(Rate * 900)` and draws `RandomRanged(0, 2)`.
-            let queue = infantry_deployed_attack_reacquire(sim, id, rules, input, ctx);
+            let queue = infantry_deployed_attack_reacquire(sim, id, rules, *input, ctx);
             // `MissionClass::GetMissionTimerEntry @ 0x005B3A00` indexes the
             // control table on `[this+0xAC]`, the object's OWN committed
             // selector — so the shim re-arms a Guard man at `[Guard] Rate` and
@@ -858,96 +1107,35 @@ pub(crate) fn dispatch_foot_mission(
             );
             MissionHandlerEvaluation { delay, queue }
         }
-        // Infantry51F6E0 precedes the FootUnload4DA2B0 fallback. The
-        // existing class owner performs action/weapon/AssignGuard/NULLNav
-        // effects synchronously; its signed return reaches this epilogue.
-        (EntityCategory::Infantry, Some(MissionType::Unload)) => {
-            let unload = sim.infantry_mission_unload(id, rules, &mut ctx.effects);
-            sim.apply_call_follow_ups(rules, &mut ctx.effects);
-            let Ok(delay) = unload else {
-                return Ok(bridge_changed);
-            };
-            MissionHandlerEvaluation::cadence(delay)
+        (EntityCategory::Infantry, Some(MissionType::Guard)) => {
+            evaluate_foot_guard_cadence(sim, rules, id, MissionType::Guard, ctx)
         }
-        // `UnitClass::Mission_Unload @ 0x0073D630` opens with its deploy-fire
-        // arm, which returns its own delay.
-        (EntityCategory::Unit, Some(MissionType::Unload))
-            if !bunker_unload
-                && sim.substrate.entities.get(id).is_some_and(|entity| {
-                    crate::sim::deploy::unit_fires_on_deploy(&sim.interner, entity, rules)
-                }) =>
-        {
-            let (delay, changed) =
-                sim.unit_deploy_fire_unload(id, rules, ctx.overlay_registry, &mut ctx.effects);
-            bridge_changed |= changed;
-            MissionHandlerEvaluation::cadence(delay)
+        // Sticky dispatches through the SAME slot as Guard — one handler, two
+        // selectors — so it runs the Guard body (a Unit's is the override
+        // above). The cadence still comes from the object's own mission slot
+        // (the timer lookup indexes on the committed mission id, not on the
+        // handler's identity), and `[Sticky] Rate=.016` is 14 frames against
+        // Guard's 26. Stock skirmish maps park neutral civilian traffic on
+        // this.
+        (EntityCategory::Infantry, Some(MissionType::Sticky)) => {
+            evaluate_foot_guard_cadence(sim, rules, id, MissionType::Sticky, ctx)
         }
-        // The transport branch of `UnitClass::Mission_Unload @ 0x0073D630`
-        // (`Type+0x5E0 Passengers > 0`, gate `0x0073D6EC`). The handler owns
-        // its side effects and every return value — the `return 10` / `return
-        // 1` early exits and the `[Unload] Rate + RandomRanged(0, 2)`
-        // epilogue — so it is committed as a plain cadence here. The refinery
-        // (`Harvester=`), `DeploysInto=` and `IsSimpleDeployer=` branches of
-        // the same slot are dispatched to their own owners below.
-        (EntityCategory::Unit, Some(MissionType::Unload))
-            if !bunker_unload
-                && sim.substrate.entities.get(id).is_some_and(|entity| {
-                    crate::sim::transport_unload::is_vehicle_transport_type(
-                        &sim.interner,
-                        entity,
-                        rules,
-                    )
-                }) =>
-        {
-            MissionHandlerEvaluation::cadence(crate::sim::transport_unload::unit_mission_unload(
-                sim,
-                rules,
-                id,
-                &mut ctx.effects,
-            ))
+        (EntityCategory::Infantry, Some(MissionType::AreaGuard)) => {
+            evaluate_foot_area_guard(sim, id, rules, ctx)
         }
-        (EntityCategory::Unit, Some(MissionType::Unload))
-            if sim
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|e| crate::sim::mcv_deploy::is_mcv(&sim.interner, e, rules)) =>
-        {
-            MissionHandlerEvaluation::cadence(crate::sim::mcv_deploy::mission_unload(
-                sim,
-                id,
-                rules,
-                ctx.overlay_registry,
-                &mut ctx.effects,
-            ))
-        }
-        (EntityCategory::Unit, Some(MissionType::Unload))
-            if sim.substrate.entities.get(id).is_some_and(|entity| {
-                crate::sim::unit_simple_deploy::is_simple_deployer(&sim.interner, entity, rules)
-            }) =>
-        {
-            let Ok(delay) = sim.unit_simple_mission_unload(id, rules, &mut ctx.effects) else {
-                return Ok(bridge_changed);
-            };
-            MissionHandlerEvaluation::cadence(delay)
-        }
-        // The harvester branch of `UnitClass::Mission_Unload @ 0x0073D630`
-        // (`0x0073D672` → `0x0073DEE0`) for a harvester on its refinery pad.
-        (EntityCategory::Unit, Some(MissionType::Unload)) if input.refinery_dock_miner => {
-            MissionHandlerEvaluation::cadence(crate::sim::miner::mission_unload(
-                sim,
-                rules,
-                id,
-                &mut ctx.effects,
-            ))
-        }
-        // A bunkered Unit with no harvester, DeploysInto= or IsSimpleDeployer=
-        // arm (every retail `Bunkerable=` type) ends in FootClass::Mission_Unload
-        // (`0x0073DED3`, `0x004DA2B0` -> the `0x005B2EF0` stub). Its
-        // EmptyBunker has already queued Move.
-        (EntityCategory::Unit, Some(MissionType::Unload)) if bunker_unload => {
-            MissionHandlerEvaluation::cadence(crate::sim::mission::MISSION_STUB_FRAMES)
-        }
+        _ => return Ok(None),
+    };
+    Ok(Some(evaluation))
+}
+
+fn dispatch_unit_guard_family(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+) -> FootMissionResult {
+    let evaluation = match (input.category, input.mission) {
         // Guard and Sticky share the UnitClass slot (`MissionClass::AI`'s
         // table `0x005B34E8` sends both to `+0x21C` = `0x00740810`).
         (EntityCategory::Unit, Some(mission @ (MissionType::Guard | MissionType::Sticky))) => {
@@ -1033,54 +1221,6 @@ pub(crate) fn dispatch_foot_mission(
                 evaluate_foot_guard_cadence(sim, rules, id, mission, ctx)
             }
         }
-        (EntityCategory::Infantry, Some(MissionType::Guard)) => {
-            evaluate_foot_guard_cadence(sim, rules, id, MissionType::Guard, ctx)
-        }
-        // `InfantryClass::Mission_Harvest @ 0x00522E70` (Infantry `vt+0x224`),
-        // the slave's dig (`sim::slave_manager`).
-        (EntityCategory::Infantry, Some(MissionType::Harvest)) => {
-            let harvest = infantry_mission_harvest(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.terrain_objects,
-                &sim.ore_growth_config,
-                &mut sim.ore_growth_state,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.object_placement_scope,
-                &mut sim.scenario_rng,
-                &sim.fog,
-                &sim.house_alliances,
-                &mut sim.lifecycle_test_events,
-                &mut sim.sound_events,
-                &*sim.team_script_vm,
-                &sim.houses,
-                &mut sim.map,
-                &mut sim.dirty_cells,
-                &sim.ares_firestorm,
-                &sim.trigger_runtime,
-                id,
-                rules,
-                ctx.overlay_registry,
-            );
-            sim.apply_call_follow_ups(rules, &mut ctx.effects);
-            match harvest? {
-                (delay, true) => MissionHandlerEvaluation::queue(delay, MissionType::Guard),
-                (delay, false) => MissionHandlerEvaluation::cadence(delay),
-            }
-        }
-        // Sticky dispatches through the SAME slot as Guard — one handler, two
-        // selectors — so it runs the Guard body (a Unit's is the override
-        // above). The cadence still comes from the object's own mission slot
-        // (the timer lookup indexes on the committed mission id, not on the
-        // handler's identity), and `[Sticky] Rate=.016` is 14 frames against
-        // Guard's 26. Stock skirmish maps park neutral civilian traffic on
-        // this.
-        (EntityCategory::Infantry, Some(MissionType::Sticky)) => {
-            evaluate_foot_guard_cadence(sim, rules, id, MissionType::Sticky, ctx)
-        }
         // Area Guard is NOT a Guard alias — it has its own slot and its own
         // handler, and that handler owns its acquisition. The common Techno AI
         // body's passive-acquire block admits missions {Move, Harvest, Guard}
@@ -1145,9 +1285,129 @@ pub(crate) fn dispatch_foot_mission(
                 None => evaluate_foot_area_guard(sim, id, rules, ctx),
             }
         }
-        (EntityCategory::Infantry, Some(MissionType::AreaGuard)) => {
-            evaluate_foot_area_guard(sim, id, rules, ctx)
+        _ => return Ok(None),
+    };
+    Ok(Some(evaluation))
+}
+
+fn dispatch_foot_unload(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+    bunker_unload: bool,
+    bridge_changed: &mut bool,
+) -> FootMissionResult {
+    let evaluation = match (input.category, input.mission) {
+        // Infantry51F6E0 precedes the FootUnload4DA2B0 fallback. The
+        // existing class owner performs action/weapon/AssignGuard/NULLNav
+        // effects synchronously; its signed return reaches this epilogue.
+        (EntityCategory::Infantry, Some(MissionType::Unload)) => {
+            let unload = sim.infantry_mission_unload(id, rules, &mut ctx.effects);
+            sim.apply_call_follow_ups(rules, &mut ctx.effects);
+            let Ok(delay) = unload else {
+                return Ok(None);
+            };
+            MissionHandlerEvaluation::cadence(delay)
         }
+        // `UnitClass::Mission_Unload @ 0x0073D630` opens with its deploy-fire
+        // arm, which returns its own delay.
+        (EntityCategory::Unit, Some(MissionType::Unload))
+            if !bunker_unload
+                && sim.substrate.entities.get(id).is_some_and(|entity| {
+                    crate::sim::deploy::unit_fires_on_deploy(&sim.interner, entity, rules)
+                }) =>
+        {
+            let (delay, changed) =
+                sim.unit_deploy_fire_unload(id, rules, ctx.overlay_registry, &mut ctx.effects);
+            *bridge_changed |= changed;
+            MissionHandlerEvaluation::cadence(delay)
+        }
+        // The transport branch of `UnitClass::Mission_Unload @ 0x0073D630`
+        // (`Type+0x5E0 Passengers > 0`, gate `0x0073D6EC`). The handler owns
+        // its side effects and every return value — the `return 10` / `return
+        // 1` early exits and the `[Unload] Rate + RandomRanged(0, 2)`
+        // epilogue — so it is committed as a plain cadence here. The refinery
+        // (`Harvester=`), `DeploysInto=` and `IsSimpleDeployer=` branches of
+        // the same slot are dispatched to their own owners below.
+        (EntityCategory::Unit, Some(MissionType::Unload))
+            if !bunker_unload
+                && sim.substrate.entities.get(id).is_some_and(|entity| {
+                    crate::sim::transport_unload::is_vehicle_transport_type(
+                        &sim.interner,
+                        entity,
+                        rules,
+                    )
+                }) =>
+        {
+            MissionHandlerEvaluation::cadence(crate::sim::transport_unload::unit_mission_unload(
+                sim,
+                rules,
+                id,
+                &mut ctx.effects,
+            ))
+        }
+        (EntityCategory::Unit, Some(MissionType::Unload))
+            if sim
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|e| crate::sim::mcv_deploy::is_mcv(&sim.interner, e, rules)) =>
+        {
+            MissionHandlerEvaluation::cadence(crate::sim::mcv_deploy::mission_unload(
+                sim,
+                id,
+                rules,
+                ctx.overlay_registry,
+                &mut ctx.effects,
+            ))
+        }
+        (EntityCategory::Unit, Some(MissionType::Unload))
+            if sim.substrate.entities.get(id).is_some_and(|entity| {
+                crate::sim::unit_simple_deploy::is_simple_deployer(&sim.interner, entity, rules)
+            }) =>
+        {
+            let Ok(delay) = sim.unit_simple_mission_unload(id, rules, &mut ctx.effects) else {
+                return Ok(None);
+            };
+            MissionHandlerEvaluation::cadence(delay)
+        }
+        // The harvester branch of `UnitClass::Mission_Unload @ 0x0073D630`
+        // (`0x0073D672` → `0x0073DEE0`) for a harvester on its refinery pad.
+        (EntityCategory::Unit, Some(MissionType::Unload)) if input.refinery_dock_miner => {
+            MissionHandlerEvaluation::cadence(crate::sim::miner::mission_unload(
+                sim,
+                rules,
+                id,
+                &mut ctx.effects,
+            ))
+        }
+        // A bunkered Unit with no harvester, DeploysInto= or IsSimpleDeployer=
+        // arm (every retail `Bunkerable=` type) ends in FootClass::Mission_Unload
+        // (`0x0073DED3`, `0x004DA2B0` -> the `0x005B2EF0` stub). Its
+        // EmptyBunker has already queued Move.
+        (EntityCategory::Unit, Some(MissionType::Unload)) if bunker_unload => {
+            MissionHandlerEvaluation::cadence(crate::sim::mission::MISSION_STUB_FRAMES)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(evaluation))
+}
+
+fn dispatch_foot_hunt(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+) -> FootMissionResult {
+    if input.category == EntityCategory::Infantry
+        && let Some(evaluation) = infantry_capture_if_due(sim, id, rules, ctx)
+    {
+        return Ok(Some(evaluation));
+    }
+    let evaluation = match (input.category, input.mission) {
         // Phobos `UnitClass_Mission_Hunt_DisallowMoving @ 0x0073EFC4`:
         // a stationary Vehicle queues Guard and takes the Guard body.
         (EntityCategory::Unit, Some(MissionType::Hunt))
@@ -1226,38 +1486,19 @@ pub(crate) fn dispatch_foot_mission(
         (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Hunt)) => {
             evaluate_foot_hunt(sim, id, rules, ctx)
         }
-        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Rescue)) => {
-            MissionHandlerEvaluation::cadence(crate::sim::mission::rescue::mission_rescue(
-                sim,
-                rules,
-                ctx.overlay_registry,
-                id,
-                &mut ctx.effects,
-            ))
-        }
-        // Foot Mission_Eaten4D4CB0, dispatched through vt+218.
-        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Eaten)) => {
-            MissionHandlerEvaluation::cadence(crate::sim::mission::eaten::mission_eaten(
-                sim,
-                rules,
-                ctx.overlay_registry,
-                id,
-                &mut ctx.effects,
-            ))
-        }
-        // `FootClass::Mission_Capture @ 0x004D4B20` (vt+0x214), which neither
-        // class overrides. Sabotage dispatches to the same slot (jump table
-        // `0x005B34E8`, entries 8 and 17).
-        (
-            EntityCategory::Unit | EntityCategory::Infantry,
-            Some(MissionType::Capture | MissionType::Sabotage),
-        ) => MissionHandlerEvaluation::cadence(crate::sim::mission::capture::mission_capture(
-            sim,
-            rules,
-            ctx.overlay_registry,
-            id,
-            &mut ctx.effects,
-        )),
+        _ => return Ok(None),
+    };
+    Ok(Some(evaluation))
+}
+
+fn dispatch_foot_retreat(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+) -> FootMissionResult {
+    let evaluation = match (input.category, input.mission) {
         (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Retreat)) => {
             let outcome = crate::sim::mission::retreat::mission_retreat(
                 sim.playfield_bounds(),
@@ -1292,18 +1533,24 @@ pub(crate) fn dispatch_foot_mission(
                 MissionType::Retreat,
             ))
         }
-        // Everything else: the object still reaches a handler and still re-arms
-        // its timer. Where that handler is the un-overridden base one, the
-        // return value is a verified constant and no RNG is drawn; where the
-        // leaf class overrides the slot with a real handler VERA has not
-        // absorbed yet, leave the timer alone rather than install a value the
-        // original never writes.
-        (category, mission) => match base_mission_handler_delay(category, mission) {
-            Some(delay) => MissionHandlerEvaluation::cadence(delay),
-            None => return Ok(bridge_changed),
-        },
+        _ => return Ok(None),
     };
+    Ok(Some(evaluation))
+}
 
+/// Commit a completed mission-family result: the Guard shim fallback, the
+/// Wasm `MissionStep` replacement, any queued mission, and the single timer
+/// epilogue.
+fn commit_foot_mission_evaluation(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    ctx: &mut super::ObjectAiCtx<'_>,
+    input: &MissionHandlerInput,
+    evaluation: MissionHandlerEvaluation,
+    now: u32,
+    infantry_guard_handled: bool,
+) {
     #[cfg(any(test, feature = "test-support"))]
     if infantry_guard_handled {
         crate::sim::combat::receiver_fixture::observe_fire_visit(sim, id, "guard-shim-return");
@@ -1367,7 +1614,6 @@ pub(crate) fn dispatch_foot_mission(
     if let Some(mission) = sim.substrate.entities.mission_mut(id) {
         mission.write_dispatch_epilogue(now as i32, evaluation.delay);
     }
-    Ok(bridge_changed)
 }
 
 #[derive(Debug, Clone, Copy)]
